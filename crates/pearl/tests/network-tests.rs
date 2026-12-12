@@ -45,11 +45,18 @@ struct Beyond {
 
 impl Beyond {
     /// The command that asks the other side for the marker.
-    fn curl(&self) -> String {
+    fn command(&self) -> String {
         #[cfg(target_os = "linux")]
         {
-            // A runner-wide proxy must not swallow a loopback request.
-            format!("curl --noproxy '*' -s -S -m 10 {}", self.site)
+            // A runner-wide proxy must not swallow a loopback request. An
+            // opener with no proxy map says that directly; curl's no-proxy
+            // flag failed on the runner with an oversized-value error.
+            format!(
+                "python3 -c \"import urllib.request as u; \
+                 print(u.build_opener(u.ProxyHandler({{}}))\
+                 .open('{}', timeout=5).read().decode())\"",
+                self.site
+            )
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -235,7 +242,7 @@ gwt! {
     when "the human starts a run without the flag"
     then "the command is refused, and what the shell prints says so" {
         let beyond = beyond();
-        let (endpoint, served) = ask_then_answer(&beyond.curl(), beyond.marker);
+        let (endpoint, served) = ask_then_answer(&beyond.command(), beyond.marker);
 
         let root = story.dir().to_path_buf();
         let log = story.file("pearl-log.jsonl");
@@ -281,7 +288,7 @@ gwt! {
     when "the human starts a run with the flag"
     then "the command comes back with what the other side said" {
         let beyond = beyond();
-        let (endpoint, served) = ask_then_answer(&beyond.curl(), beyond.marker);
+        let (endpoint, served) = ask_then_answer(&beyond.command(), beyond.marker);
 
         let root = story.dir().to_path_buf();
         let log = story.file("pearl-log.jsonl");
