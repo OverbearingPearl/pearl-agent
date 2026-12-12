@@ -1,0 +1,134 @@
+//! A worktree comes home through one visible row. The files move only after
+//! each path is checked against the base, and the move is one undo.
+
+use pearl_core::{NodeState, Queue};
+use pearl_log::Store;
+use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError};
+use pearl_runner::Runner;
+use pearl_tools::{Ops, Policy, worktree};
+use rstest::rstest;
+use tempfile::TempDir;
+
+struct Never;
+
+impl Provider for Never {
+    async fn complete(&self, _: CompletionRequest) -> Result<Completion, ProviderError> {
+        Err(ProviderError::Transport(
+            "the landing row asked the model".into(),
+        ))
+    }
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_topic_with_work_in_its_tree_when_the_landing_row_runs_then_the_trunk_takes_it_as_one_undo()
+ {
+    let dir = TempDir::new().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["config", "user.name", "Pearl Test"]);
+    git(&root, &["config", "user.email", "pearl@example.test"]);
+    std::fs::write(root.join("a.txt"), "before").unwrap();
+    git(&root, &["add", "a.txt"]);
+    git(&root, &["commit", "-qm", "first"]);
+    let made = worktree::create(&root, "landing-1").unwrap();
+    std::fs::write(made.path.join("a.txt"), "from the worktree").unwrap();
+
+    let queue = Queue::new();
+    let store = Store::open(root.join("log.jsonl")).unwrap();
+    let ops = Ops::new();
+    let mut runner = Runner::new(queue.clone(), Never, store, "mock")
+        .with_tools(&root, Policy::WorkspaceWrite)
+        .with_ops(ops.clone());
+    let (topic, _) = queue.topic("in its own tree").unwrap();
+    queue
+        .bind_worktree(topic, made.path.to_string_lossy(), root.to_string_lossy())
+        .unwrap();
+    let (row, _) = queue
+        .continue_after(topic, format!("land worktree: in its own tree {topic}"))
+        .unwrap();
+
+    runner.run().await.unwrap();
+
+    assert_eq!(queue.get(row).unwrap().state, NodeState::Done);
+    assert_eq!(
+        std::fs::read_to_string(root.join("a.txt")).unwrap(),
+        "from the worktree",
+        "the landing did not move the work into the trunk"
+    );
+    assert!(queue.worktree_of(topic).is_none(), "the topic stayed bound");
+    assert!(!made.path.exists(), "the landed worktree was left behind");
+    ops.take_back(&row.to_string())
+        .expect("the landing cannot be taken back");
+    assert_eq!(
+        std::fs::read_to_string(root.join("a.txt")).unwrap(),
+        "before",
+        "one undo did not restore the trunk"
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_path_moved_in_the_trunk_when_the_worktree_lands_then_nothing_is_overwritten() {
+    let dir = TempDir::new().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["config", "user.name", "Pearl Test"]);
+    git(&root, &["config", "user.email", "pearl@example.test"]);
+    std::fs::write(root.join("a.txt"), "before").unwrap();
+    git(&root, &["add", "a.txt"]);
+    git(&root, &["commit", "-qm", "first"]);
+    let made = worktree::create(&root, "landing-2").unwrap();
+    std::fs::write(made.path.join("a.txt"), "from the worktree").unwrap();
+    std::fs::write(root.join("a.txt"), "from the trunk").unwrap();
+
+    let queue = Queue::new();
+    let store = Store::open(root.join("log.jsonl")).unwrap();
+    let mut runner =
+        Runner::new(queue.clone(), Never, store, "mock").with_tools(&root, Policy::WorkspaceWrite);
+    let (topic, _) = queue.topic("in its own tree").unwrap();
+    queue
+        .bind_worktree(topic, made.path.to_string_lossy(), root.to_string_lossy())
+        .unwrap();
+    let (row, _) = queue
+        .continue_after(topic, format!("land worktree: in its own tree {topic}"))
+        .unwrap();
+
+    runner.run().await.unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(root.join("a.txt")).unwrap(),
+        "from the trunk",
+        "a landing overwrote a write that came after the base"
+    );
+    assert!(
+        queue.worktree_of(topic).is_some(),
+        "a refused landing lost its tree"
+    );
+    let report = queue.get(row).unwrap().result.unwrap_or_default();
+    assert!(
+        report.contains("not landed") && report.contains("a.txt"),
+        "the refusal does not say what happened: {report}"
+    );
+    assert!(
+        queue
+            .view()
+            .iter()
+            .any(|n| n.title.starts_with("resolve the worktree landing:")),
+        "a conflict opened no row for the human to read"
+    );
+}

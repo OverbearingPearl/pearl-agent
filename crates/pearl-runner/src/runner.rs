@@ -31,6 +31,12 @@ const FANOUT: &str = "subagent";
 /// The tool that lets a task stop and ask the human a question. The loop runs
 /// it itself: the answer is the human's next message, not a workspace call.
 const ASK: &str = "ask";
+/// The visible row that lands a topic's worktree. It is a row like any other:
+/// the human can hold it, move it, read why it refused (ADR 95).
+const WORKTREE_LANDING: &str = "land worktree:";
+/// The first line of that row's steering names the topic, so the runner does
+/// not have to guess which tree a title belongs to.
+const WORKTREE_TARGET: &str = "worktree-topic:";
 
 fn wants_ask(c: &pearl_provider::Completion) -> bool {
     c.tool_calls.iter().any(|t| t.function.name == ASK)
@@ -761,7 +767,14 @@ impl<P: Provider + Sync> Runner<P> {
 
     /// Share the ledger of takeable writes with the surface.
     pub fn with_ops(mut self, ops: pearl_tools::Ops) -> Self {
-        self.tools = self.tools.take().map(|t| t.with_ops(ops));
+        self.tools = self.tools.take().map(|t| t.with_ops(ops.clone()));
+        // The launch template has to share this ledger too, or a worktree
+        // landing would be recorded in one ledger and the keyboard's `z`
+        // would look in another.
+        if let (Some(root), Some(template)) = (&self.launch_root, &self.launch_tools) {
+            self.launch_tools = Some(template.rebound(root, ops.clone()));
+        }
+        self.launch_ops = Some(ops);
         self
     }
 
@@ -1550,6 +1563,16 @@ impl<P: Provider + Sync> Runner<P> {
         // before anything is measured: the room below is this row's request,
         // and a reading taken under the row before it priced the wrong line.
         let topic = self.queue.topic_of(id);
+        // A landing is a row, so the human can read it and undo it. It does
+        // not ask the model: the machine checked every path against the base
+        // before a byte moved, and a model's account of that is worth less
+        // than the ledger entry (ADR 95).
+        if let Some(target) = self.landing_target(id) {
+            self.queue.start(id)?;
+            let said = self.land_worktree(target, id)?;
+            self.queue.complete(id, said)?;
+            return Ok(Some(id));
+        }
         // The row's topic decides which tree its hands stand in. This is
         // done here, before the request is built, so the ground the model
         // reads and the files the tools touch are the same tree. Switching
@@ -2665,32 +2688,143 @@ impl<P: Provider + Sync> Runner<P> {
         Ok(())
     }
 
+    /// Which topic a landing row is for. The id travels in the row's own
+    /// steering, so a restored row knows its tree without a second index.
+    fn landing_target(&self, id: NodeId) -> Option<NodeId> {
+        let node = self.queue.get(id)?;
+        if !node.title.starts_with(WORKTREE_LANDING) {
+            return None;
+        }
+        let named = node.steering.iter().find_map(|hint| {
+            hint.text
+                .lines()
+                .find_map(|line| line.strip_prefix(WORKTREE_TARGET))
+                .and_then(|said| said.trim().parse::<NodeId>().ok())
+        });
+        named.or_else(|| {
+            node.title
+                .strip_prefix(WORKTREE_LANDING)
+                .and_then(|rest| rest.split_whitespace().last())
+                .and_then(|id| id.parse::<NodeId>().ok())
+        })
+    }
+
+    /// Put one topic's worktree into the trunk as one undoable landing.
+    /// The worktree keeps its own ledger; only this op crosses into the
+    /// launch's ledger (ADR 95).
+    fn land_worktree(&mut self, topic: NodeId, row: NodeId) -> Result<String, RunnerError> {
+        let Some(binding) = self.queue.get(topic).and_then(|node| node.worktree.clone()) else {
+            return Ok(String::from("this topic no longer has a worktree to land"));
+        };
+        let path = std::path::PathBuf::from(&binding.path);
+        let title = self
+            .queue
+            .get(topic)
+            .map(|node| node.title.clone())
+            .unwrap_or_else(|| String::from("the worktree"));
+        let base = pearl_tools::worktree::read_base(&path).map_err(|why| {
+            RunnerError::Workspace(format!("{why}; its work is still in {}", path.display()))
+        })?;
+        // The landing writes into the trunk, even though the row may sit
+        // under the topic whose tree is being landed.
+        self.stand_in_launch_root();
+        let landing = self
+            .land_from(&path, &base, &title, row)
+            .map_err(RunnerError::Workspace)?;
+        let said = match landing {
+            Landing::Landed(said) => said,
+            Landing::None => format!("nothing to land from {title}"),
+            Landing::Refused(refusal) => {
+                let mut said = format!("not landed: {}", refusal.why);
+                if let Some((conflict, worktree_text, trunk_text)) = &refusal.conflict {
+                    said.push_str(&format!(
+                        " | worktree's {}: {} | trunk's {}: {}",
+                        conflict.display(),
+                        worktree_text,
+                        conflict.display(),
+                        trunk_text
+                    ));
+                }
+                said.push_str(&format!(" | its work is still in {}", path.display()));
+                self.open_worktree_resolve_row(topic, &refusal);
+                return Ok(pearl_core::one_line(&said));
+            }
+        };
+        self.queue.unbind_worktree(topic)?;
+        let root = self
+            .launch_root
+            .clone()
+            .ok_or_else(|| RunnerError::Workspace(String::from("the launch root is unknown")))?;
+        if let Err(why) = pearl_tools::worktree::remove(&root, &path) {
+            return Ok(format!(
+                "{said}; the worktree at {} is still there: {why}",
+                path.display()
+            ));
+        }
+        Ok(said)
+    }
+
     /// Open the row that resolves a refused landing, beside the row that
     /// fanned out. The model in the next round can read the two versions and
     /// decide; a human can hold, move or cancel the row with the keys they
     /// already know. One open resolve row per parent, so a task that keeps
     /// fanning out into the same conflict does not bury the queue (M158).
     fn open_resolve_row(&mut self, parent: NodeId, refusal: &Refusal) {
-        const PREFIX: &str = "resolve the landing:";
-        let already = self.queue.view().iter().any(|n| {
-            n.title.starts_with(PREFIX)
-                && !matches!(
-                    n.state,
-                    NodeState::Done | NodeState::Failed | NodeState::Cancelled
-                )
-        });
-        if already {
+        self.open_resolve_row_with(
+            parent,
+            refusal,
+            "resolve the landing:",
+            1,
+            "the child wrote",
+        );
+    }
+
+    /// The same idea for a worktree, with a bound: a topic can touch dozens
+    /// of paths, and one `O` must not pour a hundred rows onto the queue.
+    /// The rest of the conflicts stay in the worktree and are named in the
+    /// landing row's report (ADR 95).
+    fn open_worktree_resolve_row(&mut self, topic: NodeId, refusal: &Refusal) {
+        self.open_resolve_row_with(
+            topic,
+            refusal,
+            "resolve the worktree landing:",
+            3,
+            "the worktree wrote",
+        );
+    }
+
+    fn open_resolve_row_with(
+        &mut self,
+        parent: NodeId,
+        refusal: &Refusal,
+        prefix: &str,
+        limit: usize,
+        source: &str,
+    ) {
+        let open = self
+            .queue
+            .view()
+            .iter()
+            .filter(|n| {
+                n.title.starts_with(prefix)
+                    && !matches!(
+                        n.state,
+                        NodeState::Done | NodeState::Failed | NodeState::Cancelled
+                    )
+            })
+            .count();
+        if open >= limit {
             return;
         }
         let Some((path, child_text, trunk_text)) = &refusal.conflict else {
             return;
         };
-        let title = format!("{PREFIX} {}", path.display());
+        let title = format!("{prefix} {}", path.display());
         let Ok((id, _)) = self.queue.continue_after(parent, title) else {
             return;
         };
         let words = format!(
-            "[the landing was refused] {}\nThe child wrote in {}:\n{}\nThe trunk now holds in {}:\n{}\nDecide what should become of this path.",
+            "[the landing was refused] {}\n{source} in {}:\n{}\nThe trunk now holds in {}:\n{}\nDecide what should become of this path.",
             refusal.why,
             path.display(),
             child_text,
@@ -2769,32 +2903,40 @@ impl<P: Provider + Sync> Runner<P> {
     /// copy the child was handed is what it changed, and a path the trunk has
     /// moved on from since is refused whole rather than overwritten (ADR 48).
     fn land(&self, spawned: &Spawned, row: NodeId) -> Result<Landing, String> {
-        let Some(tools) = &self.tools else {
-            return Ok(Landing::None);
-        };
-        if spawned.workspace.as_os_str().is_empty() {
-            return Ok(Landing::None);
-        }
         let title = self
             .queue
             .get(spawned.child)
             .map(|n| n.title.clone())
             .unwrap_or_default();
-        let now = Baseline::images_of_scoped(&spawned.workspace, tools.own(), &tools.scope())
+        self.land_from(&spawned.workspace, &spawned.base, &title, row)
+    }
+
+    /// The same landing for any second tree: a worktree leaves its files in
+    /// the trunk through this door, exactly as a fan-out child does (ADR 95).
+    fn land_from(
+        &self,
+        workspace: &std::path::Path,
+        base: &[(std::path::PathBuf, Image)],
+        title: &str,
+        row: NodeId,
+    ) -> Result<Landing, String> {
+        let Some(tools) = &self.tools else {
+            return Ok(Landing::None);
+        };
+        if workspace.as_os_str().is_empty() {
+            return Ok(Landing::None);
+        }
+        let now = Baseline::images_of_scoped(workspace, tools.own(), &tools.scope())
             .map_err(|e| e.to_string())?;
         let mut changed: Vec<(std::path::PathBuf, Option<Vec<u8>>)> = Vec::new();
         for (rel, image) in &now {
-            let untouched = spawned
-                .base
-                .iter()
-                .any(|(had, old)| had == rel && old == image);
+            let untouched = base.iter().any(|(had, old)| had == rel && old == image);
             if !untouched {
-                let bytes =
-                    std::fs::read(spawned.workspace.join(rel)).map_err(|e| e.to_string())?;
+                let bytes = std::fs::read(workspace.join(rel)).map_err(|e| e.to_string())?;
                 changed.push((rel.clone(), Some(bytes)));
             }
         }
-        for (rel, _) in &spawned.base {
+        for (rel, _) in base {
             if !now.iter().any(|(has, _)| has == rel) {
                 changed.push((rel.clone(), None));
             }
@@ -2824,8 +2966,7 @@ impl<P: Provider + Sync> Runner<P> {
             {
                 continue;
             }
-            let expected: Option<&Image> = spawned
-                .base
+            let expected: Option<&Image> = base
                 .iter()
                 .find(|(had, _)| had == rel)
                 .map(|(_, image)| image);
@@ -2845,7 +2986,7 @@ impl<P: Provider + Sync> Runner<P> {
                     .unwrap_or_else(|| String::from("<the trunk has no such path>"));
                 return Ok(Landing::Refused(Refusal {
                     why: format!(
-                        "{} changed in the trunk after that child started, so nothing landed",
+                        "{} changed in the trunk after {title} started, so nothing landed",
                         rel.display()
                     ),
                     conflict: Some((rel.clone(), child_text, trunk_text)),
