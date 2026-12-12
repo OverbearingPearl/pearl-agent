@@ -14,6 +14,7 @@ pub mod sandbox;
 pub mod scope;
 pub mod search;
 pub mod tool;
+pub mod worktree;
 
 pub use baseline::{
     Baseline, Own, Seen, copy_workspace, copy_workspace_except, copy_workspace_hashed,

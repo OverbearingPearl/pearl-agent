@@ -1,0 +1,98 @@
+//! Stories for the worktree a topic stands in: it lives with the repository,
+//! keeps the base the landing is checked against, and says so when it is gone.
+
+use pearl_tools::worktree;
+use tempfile::TempDir;
+
+fn repo() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    git(root, &["config", "user.name", "Pearl Test"]);
+    git(root, &["config", "user.email", "pearl@example.test"]);
+    std::fs::write(root.join("a.txt"), "before").unwrap();
+    git(root, &["add", "a.txt"]);
+    git(root, &["commit", "-qm", "first"]);
+    dir
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+#[test]
+fn given_a_git_repository_when_a_topic_gets_a_worktree_then_it_lives_under_dot_git() {
+    let dir = repo();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let made = worktree::create(&root, "topic-1").unwrap();
+
+    assert_eq!(
+        made.path,
+        root.join(".git/pearl-worktrees/topic-1"),
+        "the worktree did not live with the repository"
+    );
+    assert!(made.path.join("a.txt").exists());
+    assert!(worktree::base_path(&made.path).is_file());
+    assert!(git(&root, &["worktree", "list", "--porcelain"]).contains(made.path.to_str().unwrap()));
+}
+
+#[test]
+fn given_a_bound_topic_when_the_worktree_is_removed_then_verification_names_the_loss() {
+    let dir = repo();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let made = worktree::create(&root, "topic-2").unwrap();
+    std::fs::remove_dir_all(&made.path).unwrap();
+
+    let error = worktree::verify(&root, &made.path, &made.repo).unwrap_err();
+    assert!(
+        error.contains("worktree is gone") || error.contains("not registered"),
+        "the refusal does not name the loss: {error}"
+    );
+}
+
+#[test]
+fn given_an_existing_worktree_when_the_topic_enters_again_then_its_base_is_kept() {
+    let dir = repo();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let made = worktree::create(&root, "topic-3").unwrap();
+    std::fs::write(made.path.join("a.txt"), "changed in the worktree").unwrap();
+    let base_before = std::fs::read(worktree::base_path(&made.path)).unwrap();
+
+    let again = worktree::create(&root, "topic-3").unwrap();
+
+    assert_eq!(again.path, made.path);
+    assert_eq!(
+        std::fs::read(worktree::base_path(&again.path)).unwrap(),
+        base_before
+    );
+    assert_eq!(
+        std::fs::read_to_string(again.path.join("a.txt")).unwrap(),
+        "changed in the worktree",
+        "entering again overwrote work left in the tree"
+    );
+}
+
+#[test]
+fn given_a_worktree_when_it_is_removed_then_git_and_the_base_go_with_it() {
+    let dir = repo();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let made = worktree::create(&root, "topic-4").unwrap();
+
+    worktree::remove(&root, &made.path).unwrap();
+
+    assert!(!made.path.exists());
+    assert!(
+        !git(&root, &["worktree", "list", "--porcelain"]).contains(made.path.to_str().unwrap())
+    );
+}
