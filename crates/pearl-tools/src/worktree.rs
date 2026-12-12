@@ -72,9 +72,25 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
 }
 
-/// The top level of the repository this directory stands in, if there is one.
+/// The top level of the worktree this directory stands in, if there is one.
+/// On a linked worktree this is the linked checkout, not the repository's
+/// main one; use `git_common_dir` when the question is about the repository.
 pub fn repository(root: &Path) -> Option<PathBuf> {
     let said = git(root, &["rev-parse", "--show-toplevel"]).ok()?;
+    let path = PathBuf::from(said);
+    Some(std::fs::canonicalize(&path).unwrap_or(path))
+}
+
+/// The one `.git` directory every checkout of a repository shares. On the
+/// main checkout it is `<root>/.git`; on a linked worktree `.git` is a file,
+/// and this answers with the main checkout's directory instead. Pearl keeps
+/// its shelves here so a topic cut from either checkout finds the same tree.
+pub fn git_common_dir(root: &Path) -> Option<PathBuf> {
+    let said = git(
+        root,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .ok()?;
     let path = PathBuf::from(said);
     Some(std::fs::canonicalize(&path).unwrap_or(path))
 }
@@ -86,19 +102,17 @@ pub fn repository(root: &Path) -> Option<PathBuf> {
 /// landing carry the first one's work (ADR 95).
 pub fn create(root: &Path, topic: &str) -> Result<Made, String> {
     let root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
-    let repo =
-        repository(&root).ok_or_else(|| String::from("this launch is not in a git repository"))?;
-    if !repo.join(".git").is_dir() {
-        return Err(String::from(
-            "a linked worktree cannot hold another worktree",
-        ));
-    }
-    let shelf = repo.join(".git").join(SHELF);
+    let git_dir = git_common_dir(&root)
+        .ok_or_else(|| String::from("this launch is not in a git repository"))?;
+    // git lets a linked worktree cut another worktree; the shelf just has to
+    // live in the .git every checkout shares, because the linked checkout's
+    // own `.git` is a file pointing at it.
+    let shelf = git_dir.join(SHELF);
     std::fs::create_dir_all(&shelf).map_err(|e| e.to_string())?;
     let path = std::fs::canonicalize(&shelf).unwrap_or(shelf).join(topic);
     let made = Made {
         path: path.clone(),
-        repo: repo.display().to_string(),
+        repo: git_dir.display().to_string(),
     };
     if path.is_dir() {
         verify(&root, &path, &made.repo)?;
@@ -111,7 +125,7 @@ pub fn create(root: &Path, topic: &str) -> Result<Made, String> {
         return Ok(made);
     }
     git(
-        &repo,
+        &git_dir,
         &[
             "worktree",
             "add",
@@ -181,7 +195,7 @@ pub fn verify(root: &Path, worktree: &Path, repo: &str) -> Result<(), String> {
             worktree.display()
         ));
     }
-    let expected = repository(root)
+    let expected = git_common_dir(root)
         .ok_or_else(|| String::from("this launch is no longer in a git repository"))?;
     if expected.to_string_lossy() != repo {
         return Err(format!(
@@ -208,10 +222,10 @@ pub fn verify(root: &Path, worktree: &Path, repo: &str) -> Result<(), String> {
 
 /// Remove a worktree and the base that went with it.
 pub fn remove(root: &Path, worktree: &Path) -> Result<(), String> {
-    let repo = repository(root)
+    let git_dir = git_common_dir(root)
         .ok_or_else(|| String::from("this launch is no longer in a git repository"))?;
     git(
-        &repo,
+        &git_dir,
         &[
             "worktree",
             "remove",

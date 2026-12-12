@@ -120,7 +120,7 @@ fn given_a_topic_in_a_git_repository_when_o_is_pressed_then_the_row_lights_up() 
         "the topic is still drawn as an ordinary place: {shown}"
     );
     let binding = queue.worktree_of(topic).expect("no binding on the topic");
-    assert_eq!(binding.repo, root.to_string_lossy());
+    assert_eq!(binding.repo, root.join(".git").to_string_lossy());
     assert!(
         std::path::Path::new(&binding.path).is_dir(),
         "the marked topic has no tree behind it"

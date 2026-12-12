@@ -84,6 +84,44 @@ fn given_an_existing_worktree_when_the_topic_enters_again_then_its_base_is_kept(
 }
 
 #[test]
+fn given_a_launch_in_a_linked_worktree_when_a_topic_gets_a_tree_then_it_lives_with_the_common_repository()
+ {
+    let dir = repo();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let linked = root
+        .parent()
+        .unwrap()
+        .join(format!("pearl-linked-launch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&linked);
+    git(
+        &root,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            linked.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    let linked = std::fs::canonicalize(&linked).unwrap();
+
+    let made = worktree::create(&linked, "topic-from-linked").unwrap();
+
+    assert_eq!(
+        made.path,
+        root.join(".git/pearl-worktrees/topic-from-linked"),
+        "the tree was not cut beside the common repository: {}",
+        made.path.display()
+    );
+    assert!(made.path.join("a.txt").exists());
+    assert!(worktree::base_path(&made.path).is_file());
+    worktree::verify(&linked, &made.path, &made.repo).unwrap();
+    worktree::remove(&linked, &made.path).unwrap();
+    assert!(!made.path.exists());
+}
+
+#[test]
 fn given_a_worktree_when_it_is_removed_then_git_and_the_base_go_with_it() {
     let dir = repo();
     let root = std::fs::canonicalize(dir.path()).unwrap();
