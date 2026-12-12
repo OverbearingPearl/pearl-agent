@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 readme = "README.md"
-keywords = ["command-line-interface", "tui", "editor"]
+keywords = ["cli", "tui", "editor"]
 categories = ["development-tools"]
 
 [dependencies]
