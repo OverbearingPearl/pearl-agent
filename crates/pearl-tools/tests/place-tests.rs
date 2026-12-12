@@ -10,10 +10,22 @@ use std::path::Path;
 use std::process::Command;
 use tempfile::TempDir;
 
+/// Git refuses the verbatim prefix `canonicalize` puts on Windows paths.
+fn for_git(path: &Path) -> String {
+    let text = path.to_string_lossy().into_owned();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        text
+    }
+}
+
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
         .arg("-C")
-        .arg(dir)
+        .arg(for_git(dir))
         .args(args)
         .output()
         .expect("git");
@@ -110,7 +122,7 @@ fn given_a_detached_head_when_the_place_is_read_then_the_commit_is_named() {
     let sha = String::from_utf8(
         Command::new("git")
             .arg("-C")
-            .arg(dir.path())
+            .arg(for_git(dir.path()))
             .args(["rev-parse", "HEAD"])
             .output()
             .unwrap()

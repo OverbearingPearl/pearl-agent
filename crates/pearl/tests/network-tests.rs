@@ -13,11 +13,27 @@
 //! the other side has to be public (ADR 87). Landlock shuts every TCP
 //! connection, loopback included, so there a local server is both past the
 //! launch and independent of the runner's egress.
+//!
+//! The words that say the other side answered are returned by that side and
+//! nowhere else. A phrase from the task would make the model report an answer
+//! even when the command was refused, which is how these stories used to lie.
+//! On Linux the local request also bypasses any proxy the runner inherited:
+//! a proxy is one more thing the launch did not reach, and would turn the
+//! open-launch story into a needless timeout.
+
+#![cfg(unix)]
 
 use pearl_gwt::gwt;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::time::{Duration, Instant};
+
+/// The words only the local server can put into a command's output.
+#[cfg(target_os = "linux")]
+const LOCAL_MARKER: &str = "PEARL-OUTSIDE-OK";
+/// The words only the public server can put into a command's output.
+#[cfg(not(target_os = "linux"))]
+const PUBLIC_MARKER: &str = "Example Domain";
 
 /// An address past this machine, the words a command that reached it prints,
 /// and the server that answers on Linux, where loopback is enough.
@@ -25,6 +41,21 @@ struct Beyond {
     site: String,
     marker: &'static str,
     served: Option<std::thread::JoinHandle<bool>>,
+}
+
+impl Beyond {
+    /// The command that asks the other side for the marker.
+    fn curl(&self) -> String {
+        #[cfg(target_os = "linux")]
+        {
+            // A runner-wide proxy must not swallow a loopback request.
+            format!("curl --noproxy '*' -s -S -m 10 {}", self.site)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            format!("curl -s -S -m 20 {}", self.site)
+        }
+    }
 }
 
 fn beyond() -> Beyond {
@@ -39,7 +70,7 @@ fn beyond() -> Beyond {
         );
         let served = std::thread::spawn(move || {
             listener.set_nonblocking(true).expect("non-blocking");
-            let deadline = Instant::now() + Duration::from_secs(20);
+            let deadline = Instant::now() + Duration::from_secs(30);
             loop {
                 if Instant::now() > deadline {
                     return false;
@@ -57,7 +88,7 @@ fn beyond() -> Beyond {
                     .set_read_timeout(Some(Duration::from_secs(10)))
                     .expect("a read timeout");
                 let _ = read_request(&mut socket);
-                let body = "past this machine";
+                let body = LOCAL_MARKER;
                 let response = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\
                      Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -68,7 +99,7 @@ fn beyond() -> Beyond {
         });
         Beyond {
             site,
-            marker: "past this machine",
+            marker: LOCAL_MARKER,
             served: Some(served),
         }
     }
@@ -76,7 +107,7 @@ fn beyond() -> Beyond {
     {
         Beyond {
             site: "https://example.com".to_string(),
-            marker: "Example Domain",
+            marker: PUBLIC_MARKER,
             served: None,
         }
     }
@@ -203,10 +234,7 @@ gwt! {
     when "the human starts a run without the flag"
     then "the command is refused, and what the shell prints says so" {
         let beyond = beyond();
-        let (endpoint, served) = ask_then_answer(
-            &format!("curl -s -m 20 {}", beyond.site),
-            beyond.marker,
-        );
+        let (endpoint, served) = ask_then_answer(&beyond.curl(), beyond.marker);
 
         let root = story.dir().to_path_buf();
         let log = story.file("pearl-log.jsonl");
@@ -252,10 +280,7 @@ gwt! {
     when "the human starts a run with the flag"
     then "the command comes back with what the other side said" {
         let beyond = beyond();
-        let (endpoint, served) = ask_then_answer(
-            &format!("curl -s -m 20 {}", beyond.site),
-            beyond.marker,
-        );
+        let (endpoint, served) = ask_then_answer(&beyond.curl(), beyond.marker);
 
         let root = story.dir().to_path_buf();
         let log = story.file("pearl-log.jsonl");

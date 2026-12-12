@@ -2,7 +2,29 @@
 //! keeps the base the landing is checked against, and says so when it is gone.
 
 use pearl_tools::worktree;
+use std::path::Path;
 use tempfile::TempDir;
+
+/// A path git accepts as an argument.
+///
+/// `canonicalize` returns a verbatim path on Windows. Git turns its
+/// backslashes into slashes and then refuses the `//?/` prefix, so the prefix
+/// has to be stripped before the path is handed over.
+fn for_git(path: &Path) -> String {
+    let text = path.to_string_lossy().into_owned();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        text
+    }
+}
+
+/// The shape git prints a worktree path in.
+fn git_style(path: &Path) -> String {
+    for_git(path).replace('\\', "/")
+}
 
 fn repo() -> TempDir {
     let dir = TempDir::new().unwrap();
@@ -16,10 +38,10 @@ fn repo() -> TempDir {
     dir
 }
 
-fn git(dir: &std::path::Path, args: &[&str]) -> String {
+fn git(dir: &Path, args: &[&str]) -> String {
     let out = std::process::Command::new("git")
         .arg("-C")
-        .arg(dir)
+        .arg(for_git(dir))
         .args(args)
         .output()
         .unwrap();
@@ -44,7 +66,7 @@ fn given_a_git_repository_when_a_topic_gets_a_worktree_then_it_lives_under_dot_g
     );
     assert!(made.path.join("a.txt").exists());
     assert!(worktree::base_path(&made.path).is_file());
-    assert!(git(&root, &["worktree", "list", "--porcelain"]).contains(made.path.to_str().unwrap()));
+    assert!(git(&root, &["worktree", "list", "--porcelain"]).contains(&git_style(&made.path)));
 }
 
 #[test]
@@ -93,16 +115,10 @@ fn given_a_launch_in_a_linked_worktree_when_a_topic_gets_a_tree_then_it_lives_wi
         .unwrap()
         .join(format!("pearl-linked-launch-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&linked);
+    let linked_for_git = for_git(&linked);
     git(
         &root,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "--detach",
-            linked.to_str().unwrap(),
-            "HEAD",
-        ],
+        &["worktree", "add", "-q", "--detach", &linked_for_git, "HEAD"],
     );
     let linked = std::fs::canonicalize(&linked).unwrap();
 
@@ -130,7 +146,5 @@ fn given_a_worktree_when_it_is_removed_then_git_and_the_base_go_with_it() {
     worktree::remove(&root, &made.path).unwrap();
 
     assert!(!made.path.exists());
-    assert!(
-        !git(&root, &["worktree", "list", "--porcelain"]).contains(made.path.to_str().unwrap())
-    );
+    assert!(!git(&root, &["worktree", "list", "--porcelain"]).contains(&git_style(&made.path)));
 }
