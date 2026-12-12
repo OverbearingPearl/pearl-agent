@@ -179,6 +179,25 @@ perf-check` is the gated form, run nightly. `make release-check` fails when the
 tag and the declared crate version disagree. These are gates and reports about
 the whole workspace, not per-file findings, so they live outside `checks/`.
 
+The `downloads.yml` workflow is a report on a schedule rather than a make
+target. It asks crates.io for each published crate's daily counts, sums the
+last seven days the registry reports, and mails one table beside the
+registry's own ninety-day and all-time numbers. The daily endpoint returns
+version counts and an `extra_downloads` list; both are summed, because
+leaving the second out makes the week disagree with the registry's own
+`recent_downloads`.
+
+A 404 means the crate is not published yet. That is a state, so the job
+stays green and the summary names the crate without claiming a count. A
+timeout, a 5xx or a rate-limit answer is a failure: turning that into
+"not published" would hide a broken probe behind a green run. Mail is
+configured through `SMTP_HOST`, `SMTP_PORT` (465 for implicit TLS,
+otherwise STARTTLS), `SMTP_USER`, `SMTP_PASS` and `NOTIFY_EMAIL`. Missing
+mail secrets are a choice, not an error; an SMTP outage is logged by the
+mail step's `continue-on-error` and does not fail the run. The crate list
+comes from `main-crate`, or from every workspace member when that config
+key is empty.
+
 ## Adding a check
 
 Drop `checks/NN-name.sh` into the suite (a project that wants a private check

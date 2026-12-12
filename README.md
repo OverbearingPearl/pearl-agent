@@ -118,6 +118,23 @@ is what keeps the job honest -- it builds the versions a release is built
 from, so a raised floor is reported instead of being re-resolved down to
 something older that still compiles.
 
+## Weekly download mail
+
+The suite also writes a `Downloads` workflow. Once a week it asks crates.io
+for the download counts of this workspace's crates and mails one table:
+the last seven days the registry reports, the last ninety days and all
+time. The crate list comes from `main-crate` when the config names one,
+otherwise from every workspace member, so a workspace of small libraries
+needs no config edit. A crate the registry does not have is named as
+unpublished and is not counted; a failed lookup is a red job, because a
+broken probe must not look like an unpublished crate.
+
+`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` and `NOTIFY_EMAIL` are
+optional. With no host or recipient the job still runs and says in the
+step summary why no mail was sent. Like every other workflow, this one is
+written by `bootstrap.sh` into `.github/`; a project's own jobs belong
+there too, because `--force` replaces that directory as a whole.
+
 ## The checks
 
 There is no committed list. The table is generated from the files in
