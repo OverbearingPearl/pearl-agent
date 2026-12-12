@@ -24,8 +24,31 @@ fn for_git(path: &std::path::Path) -> String {
     }
 }
 
+/// A git call for the story's own repository, not the hook's repository.
+fn git_command() -> std::process::Command {
+    let mut command = std::process::Command::new("git");
+    for key in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+    ] {
+        command.env_remove(key);
+    }
+    for (key, _) in std::env::vars() {
+        if key.starts_with("GIT_CONFIG_KEY_") || key.starts_with("GIT_CONFIG_VALUE_") {
+            command.env_remove(key);
+        }
+    }
+    command
+}
+
 fn git(dir: &std::path::Path, args: &[&str]) {
-    let out = std::process::Command::new("git")
+    let out = git_command()
         .arg("-C")
         .arg(for_git(dir))
         .args(args)

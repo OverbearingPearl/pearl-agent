@@ -26,6 +26,33 @@ fn git_style(path: &Path) -> String {
     for_git(path).replace('\\', "/")
 }
 
+/// A git call for the story's own repository.
+///
+/// A hook that runs these stories may point `GIT_DIR` at the repository it is
+/// checking. A story that built its own repository must not inherit that, or
+/// `git init` writes the hook's bare-worktree setting into the wrong config.
+fn git_command() -> std::process::Command {
+    let mut command = std::process::Command::new("git");
+    for key in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+    ] {
+        command.env_remove(key);
+    }
+    for (key, _) in std::env::vars() {
+        if key.starts_with("GIT_CONFIG_KEY_") || key.starts_with("GIT_CONFIG_VALUE_") {
+            command.env_remove(key);
+        }
+    }
+    command
+}
+
 fn repo() -> TempDir {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
@@ -39,7 +66,7 @@ fn repo() -> TempDir {
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
+    let out = git_command()
         .arg("-C")
         .arg(for_git(dir))
         .args(args)
