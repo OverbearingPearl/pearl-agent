@@ -416,6 +416,15 @@ A launch runs several work lines at once, and `space` on a second still-queued
 line is how the human asks for it. A [lane](#lane) is a different thing: that
 is a fan-out child's copy, not one of these lines (ADR 89).
 
+### Worktree
+
+A second root belonging to one topic. `o` gives a topic a worktree under the
+repository's `.git`; `O` queues one row that lands it. The topic keeps its
+form and its serial line, wears `✚⌁` on the screen, and writes into its own
+ops ledger until the landing checks its paths against the base and crosses
+into the trunk as one undo (ADR 95). Git makes and removes the directory; it
+does not perform the landing.
+
 ### Write lane
 
 The one permission to write the [trunk](#trunk) in a launch. A tool call takes

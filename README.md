@@ -32,6 +32,9 @@ and take back; the queue is yours to edit.
   under the root share one more. Rows inside a line stay in order. One line
   writes the tree at a time; a line that needs to write says it is waiting for
   the write lane and goes on with the same round when it gets it (ADR 89).
+- A topic in a git repository can stand in its own worktree with `o`; `O`
+  queues one row that lands it. The tree is marked `✚⌁`, keeps its own undo,
+  and only a machine-checked landing crosses back into the main tree (ADR 95).
 
 ## Every write can be taken back
 
