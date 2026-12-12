@@ -32,4 +32,8 @@ pub enum Event {
     Held { id: NodeId },
     /// A running task's objective was replaced; it re-plans at the boundary.
     Redirected { id: NodeId, title: String },
+    /// A topic was given a worktree of its own.
+    WorktreeBound { id: NodeId, path: String },
+    /// A topic's worktree was taken away or landed.
+    WorktreeCleared { id: NodeId },
 }
