@@ -203,6 +203,7 @@ fn ask_then_answer(command: &str, marker: &'static str) -> (String, std::thread:
                 let said = if read.contains(marker) {
                     "the other side answered"
                 } else {
+                    eprintln!("command output without the marker:\n{read}");
                     "the command was refused"
                 };
                 serde_json::json!({
