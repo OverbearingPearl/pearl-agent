@@ -1,0 +1,86 @@
+# Keys and launches
+
+A release tag publishes one raw binary per platform on the [releases
+page](https://github.com/OverbearingPearl/pearl-agent/releases) —
+`pearl-vX.Y.Z-aarch64-apple-darwin`, `-x86_64-unknown-linux-gnu`,
+`-x86_64-pc-windows-msvc.exe`. Download it, make it executable if your system
+cares, and run it. Nothing else to install.
+
+To build from source:
+
+```sh
+cargo build --workspace
+cargo run -p pearl-agent
+DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
+```
+
+## The surface
+
+`pearl` with no argument opens the surface, because the surface is the program:
+a flat list you edit by keyboard.
+
+- `a` appends a task; `t` takes one into the hand keeping what it is doing.
+- `a`/`i` places it after this row or at the front of its level; `r` rewrites a
+  live objective; `s` steers the running one; `n` nests a part.
+- `␠` pauses or starts a row. A just-written row waits in `◇` until released.
+  On a topic it starts or stops the parts inside it without touching what is
+  already running.
+- `!` releases the focused row and every row after it; `c` cancels; `/` asks
+  beside the work; `q` leaves.
+- `⇧⏎` breaks a paragraph (`M-⏎`, `C-j` in emacs); `Tab` gives the keys back to
+  the queue while the words wait; `Esc` puts a draft down.
+- `y` copies the focused task — words, notices, answer — to the clipboard.
+- `o` gives a topic its own git worktree; `O` queues one row that lands it
+  (ADR 95).
+
+Keys are ASCII. With an input method in full-width punctuation `:` arrives as
+`：` and is not a key: make it half-width, as for every terminal program. PEARL
+does not guess an input method's state, and adds no full-width aliases.
+
+## The command line
+
+`pearl run` is the one task you fire and forget; `pearl queue` is the same
+surface as the default, kept as a name. `-C`/`--root` names the tree the tools
+read and write in, and a relative `--log` lands there: `pearl -C ../other` works
+on another project without the shell standing in it.
+
+`--log` names the file both entry points write. A named file must already hold
+a conversation — a name is a promise the file is there, and a typo or wrong tree
+is said out loud rather than answered with a new conversation in a place you
+were not looking — and only `--fresh` begins one at that path. A launch carries
+on with what the directory left: unfinished tasks stay held. Put the cursor on
+the row where you want to pick up and press `!`: that row and the rows after it
+go on, the earlier ones stay held.
+
+A `--log` on a file named by a fresh start opens the run that start left behind;
+the file before the mark is kept beside it, named after it, and the launch says
+where by absolute path.
+
+## The network flag
+
+`--allow-network` opens the network for one launch: the shell the agent runs may
+reach past this machine, and nothing else about the boundary moves — writes
+still land only under the workspace and the scratch roots. It is not a setting,
+nothing remembers it, and no task can ask for it. A launch that carries it says
+so where you read: `net:on` in the header beside the write boundary, a sentence
+in the ground the model is born with, and the launch mark in the log.
+
+Without it the sandbox keeps what it always kept: on macOS the loopback, on
+Linux and Windows nothing at all, which is the price of primitives that cannot
+name an address (ADR 87).
+
+## Endpoints and diagnostics
+
+The launch endpoint is chosen on the surface: the address list offers what
+config names, every machine `~/.authinfo` holds a key for, and the bases the
+houses publish. A house's own key in the environment (`DEEPSEEK_API_KEY`,
+`OPENAI_API_KEY`, its name in capitals) counts too, and wins over the file for
+that run. A typed address may be the whole request URL or only the base, with or
+without `https://`; a public house is only spoken to over https, and another
+API's path is read as chat with a notice. `PEARL_BASE_URL` overrides the choice
+for a local model or scripted start.
+
+`PEARL_EVENT_LOG=/tmp/keys.log` writes one line per event the surface read
+(`key Char('q') NONE`, `paste 11 chars`), for reports a code read cannot answer
+— a terminal, an input method, and a keymap disagree about who saw a keystroke,
+and this says which.
