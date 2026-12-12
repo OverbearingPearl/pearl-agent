@@ -17,8 +17,8 @@ pearl-provider = { path = "crates/pearl-provider", version = "0.1.0" }
 pearl-tools = { path = "crates/pearl-tools", version = "0.1.0" }
 pearl-runner = { path = "crates/pearl-runner", version = "0.1.0" }
 pearl-text = { git = "https://github.com/OverbearingPearl/pearl-text.git", version = "0.1.0" }
-pearl-emacs = { git = "https://github.com/OverbearingPearl/pearl-emacs.git", rev = "191d1769b636b42f0e071898ebaf364f6a4c80eb", version = "0.1.0" }
-pearl-vim = { git = "https://github.com/OverbearingPearl/pearl-vim.git", rev = "04cdd7da470c7a1be04d27fc4631bdff54c3f732", version = "0.1.0" }
+pearl-emacs = { git = "https://github.com/OverbearingPearl/pearl-emacs.git", rev = "0368b5ca616ca7c1fdc4558086160db7e7a08597", version = "0.1.0" }
+pearl-vim = { git = "https://github.com/OverbearingPearl/pearl-vim.git", rev = "b392637de78429fc279313372ec58daa54aa08ca", version = "0.1.0" }
 pearl-gwt = { git = "https://github.com/OverbearingPearl/pearl-gwt.git", version = "0.1.0" }
 pearl-tui = { path = "crates/pearl-tui", version = "0.1.0" }
 anyhow = "1"
