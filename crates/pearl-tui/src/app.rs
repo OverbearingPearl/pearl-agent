@@ -17,7 +17,7 @@ use pearl_core::{
     Settings,
 };
 use pearl_text::{Buffer, Code, Command, Encoding, Key, KeyMap, Outcome};
-use pearl_tools::Scope;
+use pearl_tools::{Scope, worktree};
 
 /// One key, one row, one sentence. The bottom row and the key screen are two
 /// views of this table, so a key named in one is named in the other and a key
@@ -452,6 +452,22 @@ const VERBS: &[Verb] = &[
         tail: false,
         en: "split the focused task: add a smaller task inside it, for work that has its own steps",
         zh: "拆分当前任务：在它里面加一个更小的任务，用来装可以单独做完的一步",
+    },
+    Verb {
+        group: "work",
+        keys: "o",
+        row: None,
+        tail: false,
+        en: "move the focused topic into a worktree of its own: its parts pause with the frame they have and go on in the new tree; a second o does nothing",
+        zh: "把当前话题移进它自己的 worktree：里面的任务带着已有进度停下，再在新树里继续；再按一次 o 不会重开一棵树",
+    },
+    Verb {
+        group: "work",
+        keys: "O",
+        row: None,
+        tail: false,
+        en: "queue one row that lands the focused topic's worktree: paths are checked against the base before anything moves, and the move is one undo",
+        zh: "排一行把当前话题的 worktree 落地：路径先跟起点比对，确认后才移动，整次移动只算一次撤销",
     },
     Verb {
         group: "work",
@@ -1056,6 +1072,103 @@ impl App {
         self.workspace = scope.root().to_path_buf();
         self.scope = scope;
         self
+    }
+
+    /// Move the focused topic into a worktree of its own. Its running parts
+    /// are held with the frame they already have, the binding is written on
+    /// the topic, and the parts go back into line -- so the next round runs
+    /// in the new tree instead of repeating the one in flight (ADR 95).
+    fn enter_worktree(&mut self) {
+        let Some(id) = self.target("worktree") else {
+            return;
+        };
+        let Some(node) = self.queue.get(id) else {
+            return;
+        };
+        if node.form != Form::Topic {
+            self.notice = Some(String::from(
+                "worktree: put the cursor on a topic; a task is not a work line",
+            ));
+            return;
+        }
+        if node.worktree.is_some() {
+            self.notice = Some(String::from(
+                "worktree: this topic is already in its own tree; O lands it",
+            ));
+            return;
+        }
+        let held: Vec<_> = node
+            .children
+            .iter()
+            .filter_map(|part| self.queue.get(*part))
+            .filter(|part| part.state == NodeState::Running)
+            .map(|part| {
+                (
+                    part.id,
+                    part.frame.clone().map(|f| f.progress).unwrap_or_default(),
+                )
+            })
+            .collect();
+        for (part, progress) in &held {
+            let _ = self.queue.hold(*part, progress.clone());
+        }
+        match worktree::create(&self.workspace, &id.to_string()) {
+            Ok(made) => {
+                if let Err(why) =
+                    self.queue
+                        .bind_worktree(id, made.path.to_string_lossy(), made.repo.clone())
+                {
+                    self.notice = Some(format!("worktree: {why}"));
+                    return;
+                }
+                for (part, _) in &held {
+                    let _ = self.queue.run(*part);
+                }
+                self.notice = Some(format!(
+                    "worktree: \"{}\" works in {}; O lands it",
+                    node.title,
+                    made.path.display()
+                ));
+            }
+            Err(why) => {
+                for (part, _) in &held {
+                    let _ = self.queue.run(*part);
+                }
+                self.notice = Some(format!("worktree: {why}"));
+            }
+        }
+    }
+
+    /// Queue the row that lands the focused topic's worktree. The runner
+    /// performs it as one machine-checked op; the key only puts the row where
+    /// the human can read it.
+    fn land_worktree(&mut self) {
+        let Some(id) = self.target("land") else {
+            return;
+        };
+        let Some(node) = self.queue.get(id) else {
+            return;
+        };
+        if node.form != Form::Topic {
+            self.notice = Some(String::from("land: put the cursor on a topic"));
+            return;
+        }
+        if node.worktree.is_none() {
+            self.notice = Some(String::from(
+                "land: this topic has no worktree; o gives it one",
+            ));
+            return;
+        }
+        let title = format!("land worktree: {} {id}", node.title);
+        match self.queue.continue_after(id, title) {
+            Ok(_) => {
+                self.notice = Some(format!(
+                    "land: one row queued to bring \"{}\" home; press ␠ on it to run it now",
+                    node.title
+                ));
+            }
+            Err(why) => self.notice = Some(format!("land: {why}")),
+        }
     }
 
     /// Share the runner's configuration, so the surface edits the same knobs.
@@ -1919,6 +2032,10 @@ impl App {
             KeyCode::Char('E') => self.open_picker(Pick::Effort),
             KeyCode::Char('w') => self.settings.cycle_window(),
             KeyCode::Char('W') => self.open_picker(Pick::Window),
+            // A lowercase key moves a topic out into its own tree; the
+            // uppercase one brings it home through one landing row.
+            KeyCode::Char('o') => self.enter_worktree(),
+            KeyCode::Char('O') => self.land_worktree(),
             KeyCode::Char('T') => self.toggle_thinking(),
             KeyCode::Char('\\') => self.settings.cycle_keys(),
             KeyCode::Char(':') => self.prompt(InputKind::Config),
