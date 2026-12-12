@@ -93,4 +93,5 @@
 | 0094 | [Why the report counts the round in hand](0094-why-the-report-counts-the-round-in-hand.md) | Accepted |
 | 0095 | [Why a topic can work in its own tree](0095-why-a-topic-can-work-in-its-own-tree.md) | Accepted |
 | 0096 | [Why the product is named pearl-agent](0096-why-the-product-is-named-pearl-agent.md) | Accepted |
+| 0097 | [Why editor search has one lite pattern dialect](0097-why-editor-search-has-one-lite-pattern-dialect.md) | Accepted |
 
