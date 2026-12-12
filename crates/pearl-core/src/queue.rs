@@ -1281,8 +1281,8 @@ impl Tree {
         // The cursor stays where the row was: the next row on that level takes
         // its place, and the one after the lift is the one the human was
         // reading. Jumping to the first root moved the screen under their
-        // hands, so the place they pressed `p` for was no longer the place
-        // they were looking at.
+        // hands, so the place they meant to put the row down was no longer
+        // the place they were looking at.
         let level = self.nodes.get(&id).and_then(|n| n.parent);
         let was = self
             .side(level)
