@@ -364,6 +364,17 @@ pub struct Runner<P: Provider> {
     settings: Settings,
     gauge: Gauge,
     tools: Option<ToolRegistry>,
+    /// The launch root and ledger, kept so a topic can go into its worktree
+    /// and come back without losing either. A line switches roots, it does
+    /// not spawn a second launch (ADR 95).
+    launch_root: Option<std::path::PathBuf>,
+    launch_tools: Option<ToolRegistry>,
+    launch_ops: Option<pearl_tools::Ops>,
+    /// One ledger per topic tree. `z` inside that tree takes back only that
+    /// tree's writes; the landing is one op in the launch ledger.
+    worktree_ops: std::collections::HashMap<NodeId, pearl_tools::Ops>,
+    /// The topic whose tree the hands are currently standing in.
+    root_for: Option<NodeId>,
     /// The launch's one write lane, shared by every line's tools.
     lane: Option<WriteLane>,
     /// The lines already held by runners in this launch. Without one, a
@@ -464,6 +475,11 @@ impl<P: Provider + Sync> Runner<P> {
             settings: Settings::new(model),
             gauge: Gauge::new(),
             tools: None,
+            launch_root: None,
+            launch_tools: None,
+            launch_ops: None,
+            worktree_ops: std::collections::HashMap::new(),
+            root_for: None,
             lane: None,
             claims: None,
             net: Network::Loopback,
@@ -555,7 +571,7 @@ impl<P: Provider + Sync> Runner<P> {
         policy: Policy,
         scope: Scope,
     ) -> Self {
-        let tools = ToolRegistry::new(root, policy)
+        let tools = ToolRegistry::new(&root, policy)
             .with_net(self.net)
             .with_scope(scope)
             .with_limit(Some(std::time::Duration::from_secs(COMMAND_LIMIT)));
@@ -565,8 +581,44 @@ impl<P: Provider + Sync> Runner<P> {
         let log = self.store.path().to_path_buf();
         tools.own().add(&log);
         tools.own().add(log.with_extension("lock"));
+        let root = root.as_ref().to_path_buf();
+        let ops = tools.ledger();
+        // Keep a template standing in the launch root. A topic that moves to
+        // a worktree changes which root and which ledger the hands use, not
+        // which launch they belong to.
+        let template = tools.rebound(&root, ops.clone());
+        self.launch_root = Some(root);
+        self.launch_ops = Some(ops);
+        self.launch_tools = Some(template);
         self.tools = Some(tools);
         self
+    }
+
+    /// Stand the hands in the root this topic works in. A topic's tree has
+    /// its own ledger, so a row there cannot change the trunk's undo history
+    /// before its landing (ADR 95).
+    fn stand_in_topic_root(&mut self, topic: NodeId, path: &std::path::Path) {
+        let Some(template) = &self.launch_tools else {
+            return;
+        };
+        let ops = self
+            .worktree_ops
+            .entry(topic)
+            .or_insert_with(pearl_tools::Ops::new)
+            .clone();
+        self.tools = Some(template.rebound(path, ops));
+        self.root_for = Some(topic);
+    }
+
+    /// Put the hands back in the launch root and its ledger.
+    fn stand_in_launch_root(&mut self) {
+        let (Some(template), Some(root), Some(ops)) =
+            (&self.launch_tools, &self.launch_root, &self.launch_ops)
+        else {
+            return;
+        };
+        self.tools = Some(template.rebound(root, ops.clone()));
+        self.root_for = None;
     }
 
     /// Keep the thinking beside the answer: in the log for the record, on the
@@ -1256,6 +1308,14 @@ impl<P: Provider + Sync> Runner<P> {
             settings: self.settings.clone(),
             gauge: self.gauge.clone(),
             tools: self.tools.as_ref().map(|tools| tools.fork_line(scratch)),
+            launch_root: self.launch_root.clone(),
+            launch_tools: match (&self.launch_tools, &self.launch_root, &self.launch_ops) {
+                (Some(tools), Some(root), Some(ops)) => Some(tools.rebound(root, ops.clone())),
+                _ => None,
+            },
+            launch_ops: self.launch_ops.clone(),
+            worktree_ops: self.worktree_ops.clone(),
+            root_for: None,
             lane: self.lane.clone(),
             claims: self.claims.clone(),
             net: self.net,
@@ -1490,6 +1550,25 @@ impl<P: Provider + Sync> Runner<P> {
         // before anything is measured: the room below is this row's request,
         // and a reading taken under the row before it priced the wrong line.
         let topic = self.queue.topic_of(id);
+        // The row's topic decides which tree its hands stand in. This is
+        // done here, before the request is built, so the ground the model
+        // reads and the files the tools touch are the same tree. Switching
+        // back to the launch root is the other half: a bare row after a
+        // worktree row must not write into that topic's tree.
+        let bound = topic.and_then(|t| {
+            self.queue
+                .get(t)
+                .and_then(|n| n.worktree.clone())
+                .map(|w| (t, std::path::PathBuf::from(w.path)))
+        });
+        let standing = self.tools.as_ref().map(|t| t.root().to_path_buf());
+        match bound {
+            Some((t, path)) if standing.as_ref() != Some(&path) => {
+                self.stand_in_topic_root(t, &path);
+            }
+            None if self.root_for.is_some() => self.stand_in_launch_root(),
+            _ => {}
+        }
         self.task = Some(id);
         self.topic = topic.map(|h| h.to_string());
         self.store.in_topic(self.topic.clone());

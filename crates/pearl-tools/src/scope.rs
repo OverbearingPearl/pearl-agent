@@ -69,6 +69,18 @@ impl Scope {
         &self.root
     }
 
+    /// Look at a different root with the same exceptions. A worktree is a
+    /// second root for the same line of work, so a path the human put back
+    /// into discovery is still put back there (ADR 95).
+    pub fn retarget(&self, root: impl AsRef<Path>) -> Self {
+        let root = root.as_ref();
+        let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        Self {
+            root,
+            inner: self.inner.clone(),
+        }
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }

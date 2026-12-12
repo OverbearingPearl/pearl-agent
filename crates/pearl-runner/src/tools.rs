@@ -594,6 +594,38 @@ impl ToolRegistry {
         self
     }
 
+    /// The same hands, standing in a different root with a different ledger.
+    ///
+    /// A worktree is another root for one topic, not another launch: the
+    /// shared net, limit, lane and own paths stay, while the workspace and
+    /// undo ledger belong to the tree the row is now in (ADR 95). The policy
+    /// becomes writable because that tree is the one this line is allowed to
+    /// change; a read-only launch keeps its refusal.
+    pub fn rebound(&self, root: impl AsRef<std::path::Path>, ops: Ops) -> Self {
+        let root = root.as_ref().to_path_buf();
+        let scope = self.scope().retarget(&root);
+        let mut workspace = Workspace::new(&root);
+        if let Some(images) = ops.images() {
+            workspace = workspace.with_images(images);
+        }
+        Self {
+            workspace,
+            policy: if self.policy == Policy::ReadOnly {
+                Policy::ReadOnly
+            } else {
+                Policy::WorkspaceWrite
+            },
+            net: self.net,
+            ops: ops.with_scope(scope),
+            task: self.task.clone(),
+            own: self.own.clone(),
+            row: self.row.clone(),
+            limit: self.limit,
+            scratch: self.scratch.clone(),
+            lane: self.lane.clone(),
+        }
+    }
+
     /// The ledger this registry records into.
     pub fn ledger(&self) -> Ops {
         self.ops.clone()
