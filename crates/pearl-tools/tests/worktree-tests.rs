@@ -2,7 +2,9 @@
 //! keeps the base the landing is checked against, and says so when it is gone.
 
 use pearl_tools::worktree;
-use std::path::Path;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use tempfile::TempDir;
 
 /// A path git accepts as an argument.
@@ -53,16 +55,95 @@ fn git_command() -> std::process::Command {
     command
 }
 
+/// Only one story may wear another process's git environment at a time.
+static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+/// The git variables a hook hands its child, held until the story ends.
+struct HookEnv {
+    dir: Option<OsString>,
+    work_tree: Option<OsString>,
+}
+
+impl HookEnv {
+    fn pointing_at(git_dir: &Path, work_tree: &Path) -> Self {
+        let held = Self {
+            dir: std::env::var_os("GIT_DIR"),
+            work_tree: std::env::var_os("GIT_WORK_TREE"),
+        };
+        // Edition 2024 marks process environment changes unsafe. The lock
+        // keeps this the only story that touches these two variables.
+        unsafe {
+            std::env::set_var("GIT_DIR", git_dir.as_os_str());
+            std::env::set_var("GIT_WORK_TREE", work_tree.as_os_str());
+        }
+        held
+    }
+}
+
+fn restore(key: &str, value: Option<OsString>) {
+    unsafe {
+        match value {
+            Some(value) => std::env::set_var(key, value),
+            None => std::env::remove_var(key),
+        }
+    }
+}
+
+impl Drop for HookEnv {
+    fn drop(&mut self) {
+        restore("GIT_DIR", self.dir.take());
+        restore("GIT_WORK_TREE", self.work_tree.take());
+    }
+}
+
 fn repo() -> TempDir {
     let dir = TempDir::new().unwrap();
-    let root = dir.path();
+    repo_at(dir.path(), "a.txt");
+    dir
+}
+
+/// A repository with one commit, at the path the story chooses.
+fn repo_at(root: &Path, file: &str) {
+    std::fs::create_dir_all(root).unwrap();
     git(root, &["init", "-q"]);
     git(root, &["config", "user.name", "Pearl Test"]);
     git(root, &["config", "user.email", "pearl@example.test"]);
-    std::fs::write(root.join("a.txt"), "before").unwrap();
-    git(root, &["add", "a.txt"]);
+    std::fs::write(root.join(file), "before").unwrap();
+    git(root, &["add", file]);
     git(root, &["commit", "-qm", "first"]);
-    dir
+}
+
+/// A launch inside a submodule, with the parent repository beside it.
+fn submodule_launch(dir: &TempDir) -> (PathBuf, PathBuf) {
+    let super_path = dir.path().join("super");
+    let sub_source = dir.path().join("sub-source");
+    repo_at(&super_path, "super.txt");
+    repo_at(&sub_source, "sub.txt");
+    let super_root = std::fs::canonicalize(&super_path).unwrap();
+    let source = git_style(&std::fs::canonicalize(&sub_source).unwrap());
+    git(
+        &super_root,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            &source,
+            "sub",
+        ],
+    );
+    let sub = std::fs::canonicalize(super_root.join("sub")).unwrap();
+    (super_root, sub)
+}
+
+/// The `.git` every checkout of the submodule shares.
+fn submodule_git_dir(sub: &Path) -> PathBuf {
+    let said = git(
+        sub,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    );
+    std::fs::canonicalize(PathBuf::from(said)).unwrap()
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -174,4 +255,85 @@ fn given_a_worktree_when_it_is_removed_then_git_and_the_base_go_with_it() {
 
     assert!(!made.path.exists());
     assert!(!git(&root, &["worktree", "list", "--porcelain"]).contains(&git_style(&made.path)));
+}
+
+#[test]
+fn given_a_launch_in_a_submodule_when_a_topic_gets_a_tree_then_it_lives_in_the_submodule() {
+    let _lock = ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = TempDir::new().unwrap();
+    let (super_root, sub) = submodule_launch(&dir);
+    let common = submodule_git_dir(&sub);
+    assert!(
+        common.starts_with(super_root.join(".git").join("modules")),
+        "the story did not build a submodule: {}",
+        common.display()
+    );
+
+    let made = worktree::create(&sub, "topic-sub").unwrap();
+
+    assert_eq!(
+        made.path,
+        common.join("pearl-worktrees/topic-sub"),
+        "the tree was not cut in the submodule's git directory"
+    );
+    assert!(made.path.join("sub.txt").exists());
+    assert!(
+        !made.path.join("super.txt").exists(),
+        "the tree came from the parent repository"
+    );
+    assert!(worktree::base_path(&made.path).is_file());
+    worktree::verify(&sub, &made.path, &made.repo).unwrap();
+    worktree::remove(&sub, &made.path).unwrap();
+    assert!(!made.path.exists());
+}
+
+#[test]
+fn given_a_hook_git_dir_when_a_topic_gets_a_tree_then_it_stays_in_the_launched_repository() {
+    let _lock = ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let launched = repo();
+    let hook = repo();
+    let root = std::fs::canonicalize(launched.path()).unwrap();
+    let hook_root = std::fs::canonicalize(hook.path()).unwrap();
+    let _env = HookEnv::pointing_at(&hook_root.join(".git"), &hook_root);
+
+    let made = worktree::create(&root, "topic-hook").unwrap();
+
+    assert_eq!(
+        made.path,
+        root.join(".git/pearl-worktrees/topic-hook"),
+        "the launcher's GIT_DIR redirected the worktree"
+    );
+    assert!(
+        !hook_root.join(".git/pearl-worktrees/topic-hook").exists(),
+        "the worktree landed in the launcher's repository"
+    );
+    worktree::verify(&root, &made.path, &made.repo).unwrap();
+    worktree::remove(&root, &made.path).unwrap();
+}
+
+#[test]
+fn given_a_hook_git_dir_and_a_submodule_launch_when_a_topic_gets_a_tree_then_it_stays_in_the_submodule()
+ {
+    let _lock = ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = TempDir::new().unwrap();
+    let (super_root, sub) = submodule_launch(&dir);
+    let common = submodule_git_dir(&sub);
+    let _env = HookEnv::pointing_at(&super_root.join(".git"), &super_root);
+
+    let made = worktree::create(&sub, "topic-sub-hook").unwrap();
+
+    assert_eq!(
+        made.path,
+        common.join("pearl-worktrees/topic-sub-hook"),
+        "the parent's GIT_DIR redirected the submodule worktree"
+    );
+    assert!(made.path.join("sub.txt").exists());
+    worktree::verify(&sub, &made.path, &made.repo).unwrap();
+    worktree::remove(&sub, &made.path).unwrap();
 }
