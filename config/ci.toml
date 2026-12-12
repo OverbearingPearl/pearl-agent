@@ -3,7 +3,7 @@
 # over ci/config.toml, so anything set here wins.
 
 crate-prefix = "pearl"
-main-crate = "pearl"
+main-crate = "pearl-agent"
 
 # The compiler this program is built with. The suite's floor is 1.85 and the
 # family's crates keep it, because they are libraries others embed; this
@@ -19,7 +19,7 @@ order = ["core", "log", "adapters", "product"]
 core = ["pearl-core"]
 log = ["pearl-log"]
 adapters = ["pearl-provider", "pearl-tools"]
-product = ["pearl-runner", "pearl-tui", "pearl"]
+product = ["pearl-runner", "pearl-tui", "pearl-agent"]
 
 # A stray debug macro is a thing to remove before committing, not a style.
 [[banned]]

@@ -128,8 +128,8 @@ make test
 
 ```sh
 cargo build --workspace
-cargo run -p pearl                      # the surface
-DEEPSEEK_API_KEY=... cargo run -p pearl -- run "summarize this repo"
+cargo run -p pearl-agent                # the surface
+DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
 ```
 
 `pearl` with no argument opens the surface, because the surface is the program:
@@ -232,6 +232,31 @@ flowchart TD
 
 You never talk to the runner directly; you shape the queue, and the queue
 drives the loop. Results flow back as queue status events.
+
+## The family
+
+PEARL ships as small crates, one repository each. The product is built from
+the first group; the editors and the test suite are separate so a host can
+take just one of them.
+
+| Crate | What it is |
+|-------|------------|
+| [pearl-agent](https://crates.io/crates/pearl-agent) | the product: queue + surface + runner |
+| [pearl-core](https://crates.io/crates/pearl-core) | the task queue |
+| [pearl-log](https://crates.io/crates/pearl-log) | the append-only log, folding as projection |
+| [pearl-provider](https://crates.io/crates/pearl-provider) | one interface over an OpenAI-compatible wire |
+| [pearl-runner](https://crates.io/crates/pearl-runner) | the loop that drains the queue |
+| [pearl-tools](https://crates.io/crates/pearl-tools) | read, edit, write, and a confined shell |
+| [pearl-tui](https://crates.io/crates/pearl-tui) | the single-focus surface |
+| [pearl-text](https://crates.io/crates/pearl-text) | characters, caret, and the edit vocabulary |
+| [pearl-vim](https://crates.io/crates/pearl-vim) | vim's keys as a state machine |
+| [pearl-emacs](https://crates.io/crates/pearl-emacs) | emacs's keys as a state machine |
+| [pearl-gwt](https://crates.io/crates/pearl-gwt) | Given-When-Then stories |
+| [pearl-keys-playground](https://crates.io/crates/pearl-keys-playground) | try the three key styles in a terminal |
+
+The editor crates build on `pearl-text`; the product builds on all three of
+them. Nothing in the family reaches back into the product, so a library stays
+usable without it.
 
 ## Reading on
 

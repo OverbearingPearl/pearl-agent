@@ -188,7 +188,7 @@ async fn given_a_night_of_list_snapshots_when_the_next_question_is_asked_then_th
 
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("night.jsonl");
-    let mut store = pearl::log(&path, false, Network::Loopback).unwrap();
+    let mut store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
 
     // A night of work as an OLDER window wrote it: two dozen tasks, each with
     // an answer worth reading, and every snapshot carrying those answers
@@ -378,7 +378,7 @@ async fn given_a_night_of_tool_results_when_the_window_comes_back_then_the_list_
 
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("night.jsonl");
-    let mut store = pearl::log(&path, false, Network::Loopback).unwrap();
+    let mut store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
 
     // A night as it is really written: a list that finished nine tasks, each
     // answer in the log where it happened, a bill for each round, and then
@@ -412,7 +412,7 @@ async fn given_a_night_of_tool_results_when_the_window_comes_back_then_the_list_
     // it. It is not a reading of the night that produced them.
     let queue = Queue::new();
     let before = held();
-    pearl::restore_queue(&store, &queue).unwrap();
+    pearl_agent::restore_queue(&store, &queue).unwrap();
     let after = grew(before);
     assert!(
         after < 4 * MIB,
@@ -444,7 +444,7 @@ async fn given_a_night_of_tool_results_when_the_window_opens_then_the_ground_is_
 
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("night.jsonl");
-    let mut store = pearl::log(&path, false, Network::Loopback).unwrap();
+    let mut store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
     let body = "z".repeat(8192);
     for i in 0..3_000 {
         store.append(Role::Tool, format!("{i} {body}")).unwrap();
@@ -456,7 +456,7 @@ async fn given_a_night_of_tool_results_when_the_window_opens_then_the_ground_is_
     );
 
     let before = held();
-    let said = pearl::ground(
+    let said = pearl_agent::ground(
         &store,
         dir.path(),
         Policy::WorkspaceWrite,

@@ -35,7 +35,7 @@ async fn given_a_greeting_placed_on_the_surface_when_the_model_is_asked_then_the
  {
     let dir = TempDir::new().unwrap();
     let store = Store::open(dir.path().join("log.jsonl")).unwrap();
-    pearl::ground(
+    pearl_agent::ground(
         &store,
         dir.path(),
         Policy::WorkspaceWrite,

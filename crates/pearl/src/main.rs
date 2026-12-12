@@ -21,12 +21,12 @@ use pearl_tui::App;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let plan = match pearl::plan(std::env::args()) {
+    let plan = match pearl_agent::plan(std::env::args()) {
         Ok(plan) => plan,
         Err(e) => e.exit(),
     };
     match plan {
-        pearl::Plan::Run {
+        pearl_agent::Plan::Run {
             task,
             model,
             log,
@@ -35,14 +35,14 @@ async fn main() -> Result<()> {
             named,
             network,
         } => run(task, model, log, root, resumed, named, network).await,
-        pearl::Plan::Surface {
+        pearl_agent::Plan::Surface {
             log,
             root,
             resumed,
             named,
             network,
         } => surface(log, root, resumed, named, network),
-        pearl::Plan::Usage { log } => usage(&log),
+        pearl_agent::Plan::Usage { log } => usage(&log),
     }
 }
 
@@ -120,7 +120,7 @@ fn usage(path: &std::path::Path) -> Result<()> {
     // process group without the terminal is not allowed to make. A report
     // says what the row names without asking the row's owner anything.
     let house = pearl_provider::auth::provider_name(&pearl_provider::auth::host_of(&base_url()));
-    let style = pearl::knobs("deepseek-chat", &house).keys();
+    let style = pearl_agent::knobs("deepseek-chat", &house).keys();
     let offered = pearl_tui::offered_keys(style, false);
     let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
     for (group, key) in &offered {
@@ -173,7 +173,7 @@ fn surface(
     // One set of knobs for the surface, the runner and the aside: a change at
     // the keyboard is in force for the next request, not the next process.
     let house = pearl_provider::auth::provider_name(&pearl_provider::auth::host_of(&base_url()));
-    let settings = pearl::knobs("deepseek-chat", &house);
+    let settings = pearl_agent::knobs("deepseek-chat", &house);
     let cred = credential();
     let gauge = pearl_core::Gauge::new();
     let scope = Scope::new(&root);
@@ -182,7 +182,7 @@ fn surface(
         .with_settings(settings.clone())
         .with_launch(base_url())
         .with_gauge(gauge.clone())
-        .with_place(root.clone(), pearl::RUNNER_POLICY)
+        .with_place(root.clone(), pearl_agent::RUNNER_POLICY)
         .with_net(network);
     if let Some(c) = &cred {
         app = app.with_provider(c.provider.clone());
@@ -205,15 +205,15 @@ fn surface(
     let kept = if resumed {
         None
     } else {
-        pearl::keep_before_fresh(&path).context("keeping the log before a fresh start")?
+        pearl_agent::keep_before_fresh(&path).context("keeping the log before a fresh start")?
     };
-    let (store, resumed) = match pearl::log(&path, resumed, network) {
+    let (store, resumed) = match pearl_agent::log(&path, resumed, network) {
         Ok(store) => (store, resumed),
         Err(pearl_log::StoreError::Nothing { .. }) if resumed && named => {
             return Err(no_log(&path));
         }
         Err(pearl_log::StoreError::Nothing { .. }) if resumed => (
-            pearl::log(&path, false, network).context("opening a fresh log")?,
+            pearl_agent::log(&path, false, network).context("opening a fresh log")?,
             false,
         ),
         Err(e) => return Err(e).context("opening the log"),
@@ -221,7 +221,7 @@ fn surface(
     // The ground, said once: what the model may touch is a promise the header
     // prints and the OS enforces, and a model that has to probe for it pays
     // for the answer with rounds.
-    match pearl::ground(&store, &root, pearl::RUNNER_POLICY, network) {
+    match pearl_agent::ground(&store, &root, pearl_agent::RUNNER_POLICY, network) {
         Ok(_) => {}
         Err(e) => app.notice = Some(format!("the ground could not be written: {e}")),
     }
@@ -239,7 +239,7 @@ fn surface(
     // run's queue back, with everything unfinished held so nothing is spent by
     // coming back.
     if resumed {
-        match pearl::restore_queue(&store, &queue) {
+        match pearl_agent::restore_queue(&store, &queue) {
             Ok(Some(count)) if count > 0 => {
                 app.notice = Some(format!(
                     "restored {count} task(s) from the last run; none of them run until you say so",
@@ -276,7 +276,7 @@ fn surface(
             None => said,
         });
     }
-    pearl::watch_queue(queue.clone(), store.clone());
+    pearl_agent::watch_queue(queue.clone(), store.clone());
     // The aside reads the log; it never appends, so a clone of the store is a
     // second reader rather than a second writer.
     let aside = Runner::new(
@@ -288,7 +288,7 @@ fn surface(
     .with_settings(settings.clone());
     // One ledger of takeable writes: the runner records, the keyboard undoes.
     let ops = pearl_tools::Ops::new();
-    let halter = pearl::spawn_runner_with_scope(
+    let halter = pearl_agent::spawn_runner_with_scope(
         root.clone(),
         queue.clone(),
         houses(&settings),
@@ -350,8 +350,8 @@ fn surface(
     let saved = settings.clone();
     let save = move || {
         saved
-            .save(pearl::config_path())
-            .map(|()| pearl::config_path().display().to_string())
+            .save(pearl_agent::config_path())
+            .map(|()| pearl_agent::config_path().display().to_string())
             .map_err(|e| e.to_string())
     };
     let file_ops = ops.clone();
@@ -440,24 +440,24 @@ async fn run(
     network: Network,
 ) -> Result<()> {
     let house = pearl_provider::auth::provider_name(&pearl_provider::auth::host_of(&base_url()));
-    let settings = pearl::knobs(&model, &house);
+    let settings = pearl_agent::knobs(&model, &house);
     let provider = houses(&settings);
     let kept = if resumed {
         None
     } else {
-        pearl::keep_before_fresh(&log).context("keeping the log before a fresh start")?
+        pearl_agent::keep_before_fresh(&log).context("keeping the log before a fresh start")?
     };
-    let store = match pearl::log(&log, resumed, network) {
+    let store = match pearl_agent::log(&log, resumed, network) {
         Ok(store) => store,
         Err(pearl_log::StoreError::Nothing { .. }) if resumed && named => {
             return Err(no_log(&log));
         }
         Err(pearl_log::StoreError::Nothing { .. }) if resumed => {
-            pearl::log(&log, false, network).context("opening a fresh log")?
+            pearl_agent::log(&log, false, network).context("opening a fresh log")?
         }
         Err(e) => return Err(e).context("opening the log"),
     };
-    pearl::ground(&store, &root, Policy::WorkspaceWrite, network).ok();
+    pearl_agent::ground(&store, &root, Policy::WorkspaceWrite, network).ok();
     if let Some(kept) = kept {
         eprintln!(
             "fresh: the run before this mark is kept at {}; `--log` it to go back",
@@ -475,9 +475,9 @@ async fn run(
     runner.run().await.context("running the queue")?;
     // The row's words, not the newest entry: a settled row's newest entry is
     // its bill, and a command that prints a price has not answered anything.
-    if let Some(said) = pearl::spoken(&queue, id) {
+    if let Some(said) = pearl_agent::spoken(&queue, id) {
         println!("{said}");
     }
-    pearl::keep(&queue, runner.log().clone());
+    pearl_agent::keep(&queue, runner.log().clone());
     Ok(())
 }

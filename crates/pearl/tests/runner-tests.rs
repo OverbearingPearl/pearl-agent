@@ -52,7 +52,7 @@ async fn given_a_runner_started_over_the_queue_when_a_task_is_placed_then_that_q
 {
     let dir = TempDir::new().unwrap();
     let queue = Queue::new();
-    let (halt, handle) = pearl::spawn_runner(
+    let (halt, handle) = pearl_agent::spawn_runner(
         dir.path().to_path_buf(),
         queue.clone(),
         Talker {
@@ -81,7 +81,7 @@ async fn given_a_runner_started_over_the_queue_when_a_task_is_placed_then_that_q
 async fn given_a_runner_when_halted_then_a_task_placed_afterwards_stays_queued() {
     let dir = TempDir::new().unwrap();
     let queue = Queue::new();
-    let (halt, handle) = pearl::spawn_runner(
+    let (halt, handle) = pearl_agent::spawn_runner(
         dir.path().to_path_buf(),
         queue.clone(),
         Talker {

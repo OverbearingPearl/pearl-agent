@@ -5,12 +5,12 @@
 
 use std::path::PathBuf;
 
-use pearl::Plan;
+use pearl_agent::Plan;
 use pearl_tools::sandbox::Network;
 use rstest::rstest;
 
 fn plan(args: &[&str]) -> Result<Plan, clap::Error> {
-    pearl::plan(args.iter().map(|a| a.to_string()))
+    pearl_agent::plan(args.iter().map(|a| a.to_string()))
 }
 
 #[rstest]

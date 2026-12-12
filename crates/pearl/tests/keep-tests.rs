@@ -41,7 +41,7 @@ async fn given_a_finished_one_shot_run_when_the_surface_opens_the_tree_then_the_
     let (id, _) = queue.append("say what work.txt is");
 
     runner.run().await.unwrap();
-    pearl::keep(&queue, store.clone());
+    pearl_agent::keep(&queue, store.clone());
 
     // The launch that ran and the launch that reads are two processes: the
     // one that held the log has to let go of it before the next one opens it.
@@ -52,7 +52,7 @@ async fn given_a_finished_one_shot_run_when_the_surface_opens_the_tree_then_the_
     // puts the list back. `no tasks yet` over a finished row is the defect.
     let reopened = Store::open(&path).unwrap();
     let list = Queue::new();
-    pearl::restore_queue(&reopened, &list).unwrap();
+    pearl_agent::restore_queue(&reopened, &list).unwrap();
 
     let row = list
         .get(id)
@@ -61,7 +61,7 @@ async fn given_a_finished_one_shot_run_when_the_surface_opens_the_tree_then_the_
     // The words are read back from the log rather than the snapshot, so the
     // list carries the row without carrying its answer twice.
     assert_eq!(
-        pearl::spoken(&list, id).as_deref(),
+        pearl_agent::spoken(&list, id).as_deref(),
         Some("ninety lines of the same sentence")
     );
 }

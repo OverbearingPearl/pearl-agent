@@ -162,7 +162,7 @@ gwt! {
         // the one that held the log has to let go before the next opens it.
         let reopened = Store::open(&log).unwrap();
         let list = Queue::new();
-        pearl::restore_queue(&reopened, &list).unwrap();
+        pearl_agent::restore_queue(&reopened, &list).unwrap();
 
         let rows = list.view();
         let row = rows
@@ -175,7 +175,7 @@ gwt! {
             "the row did not settle where the shell could find it"
         );
         assert_eq!(
-            pearl::spoken(&list, row.id).as_deref(),
+            pearl_agent::spoken(&list, row.id).as_deref(),
             Some("hello from the local endpoint"),
             "the list carries the row without carrying its answer"
         );

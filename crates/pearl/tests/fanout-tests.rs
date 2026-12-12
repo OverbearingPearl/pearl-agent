@@ -309,7 +309,7 @@ async fn given_a_child_the_human_stopped_when_the_product_is_opened_again_then_s
     let log = dir.path().join("log.jsonl");
     let queue = Queue::new();
     let store = Store::open(&log).unwrap();
-    let watching = pearl::watch_queue(queue.clone(), store.clone());
+    let watching = pearl_agent::watch_queue(queue.clone(), store.clone());
     let mut app = App::new(queue.clone());
     let mut runner = Runner::new(
         queue.clone(),
@@ -380,7 +380,7 @@ async fn given_a_child_the_human_stopped_when_the_product_is_opened_again_then_s
     // child is still a stopped child, with its work on disk.
     let store = Store::open(&log).unwrap();
     let queue = Queue::new();
-    pearl::restore_queue(&store, &queue).unwrap();
+    pearl_agent::restore_queue(&store, &queue).unwrap();
     let back = queue
         .view()
         .into_iter()

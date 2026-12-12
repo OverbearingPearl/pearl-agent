@@ -56,7 +56,7 @@ async fn given_a_task_the_model_answered_when_the_command_ends_then_its_words_ar
 
     runner.run().await.unwrap();
 
-    let said = pearl::spoken(&queue, id).expect("the row said something");
+    let said = pearl_agent::spoken(&queue, id).expect("the row said something");
     assert_eq!(
         said, "ninety lines of the same sentence",
         "the command printed something other than the answer: {said}"
@@ -86,7 +86,7 @@ async fn given_a_task_the_endpoint_refused_when_the_command_ends_then_it_prints_
 
     runner.run().await.unwrap();
 
-    let said = pearl::spoken(&queue, id).expect("a failed row says why");
+    let said = pearl_agent::spoken(&queue, id).expect("a failed row says why");
     assert!(
         said.contains("authentication failed"),
         "the command did not print the refusal: {said}"

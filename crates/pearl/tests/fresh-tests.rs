@@ -21,19 +21,19 @@ gwt! {
             .place(Request::task("the row before the mark"), Position::Last)
             .unwrap();
         {
-            let mut store = pearl::log(&path, false, Network::Loopback).unwrap();
+            let mut store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
             store.append_queue(queue.snapshot()).unwrap();
         }
 
-        let kept = pearl::keep_before_fresh(&path)
+        let kept = pearl_agent::keep_before_fresh(&path)
             .unwrap()
             .expect("no file was kept beside the log");
 
         // The fresh mark is where every reader starts: the row is gone from
         // the log it was written to.
-        let fresh = pearl::log(&path, false, Network::Loopback).unwrap();
+        let fresh = pearl_agent::log(&path, false, Network::Loopback).unwrap();
         let after = Queue::new();
-        pearl::restore_queue(&fresh, &after).unwrap();
+        pearl_agent::restore_queue(&fresh, &after).unwrap();
         assert!(
             after.view().is_empty(),
             "the fresh launch still sees the row: {:?}",
@@ -43,7 +43,7 @@ gwt! {
         // The kept file is the run before the mark, and it reads back.
         let before = Store::open(&kept).unwrap();
         let list = Queue::new();
-        pearl::restore_queue(&before, &list).unwrap();
+        pearl_agent::restore_queue(&before, &list).unwrap();
         let rows = list.view();
         assert_eq!(rows.len(), 1, "the kept file does not hold the row");
         assert_eq!(rows[0].title, "the row before the mark");
@@ -65,16 +65,16 @@ gwt! {
             .place(Request::task("the row before the mark"), Position::Last)
             .unwrap();
         {
-            let mut store = pearl::log(&path, false, Network::Loopback).unwrap();
+            let mut store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
             store.append_queue(queue.snapshot()).unwrap();
         }
 
-        let first = pearl::keep_before_fresh(&path)
+        let first = pearl_agent::keep_before_fresh(&path)
             .unwrap()
             .expect("no file was kept beside the log");
         let first_bytes = std::fs::read(&first).unwrap();
 
-        let second = pearl::keep_before_fresh(&path)
+        let second = pearl_agent::keep_before_fresh(&path)
             .unwrap()
             .expect("the second keep made no file");
 
@@ -104,7 +104,7 @@ gwt! {
         let path = dir.join("sub").join("..").join("pearl-log.jsonl");
         std::fs::write(&path, "{\"seq\":0,\"role\":\"launch\"}\n").unwrap();
 
-        let kept = pearl::keep_before_fresh(&path)
+        let kept = pearl_agent::keep_before_fresh(&path)
             .unwrap()
             .expect("no file was kept beside the log");
 

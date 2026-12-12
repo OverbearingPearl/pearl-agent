@@ -1,5 +1,5 @@
 [package]
-name = "pearl"
+name = "pearl-agent"
 description = "PEARL --- a queue-centric agent development environment."
 version.workspace = true
 edition.workspace = true
@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
+readme = "README.md"
+keywords = ["agent", "editor", "terminal", "automation"]
+categories = ["command-line-utilities"]
 
 [[bin]]
 name = "pearl"

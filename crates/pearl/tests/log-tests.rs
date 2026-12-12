@@ -31,7 +31,7 @@ fn earlier(path: &Path) {
 
 /// What the model would be sent: the view of the log, as the wire reads it.
 fn carried(path: &Path, resumed: bool) -> Vec<String> {
-    let store = pearl::log(path, resumed, Network::Loopback).unwrap();
+    let store = pearl_agent::log(path, resumed, Network::Loopback).unwrap();
     pearl_runner::replay(&pearl_log::view(&store.read().unwrap()))
         .into_iter()
         .map(|m| m.content)
@@ -66,7 +66,7 @@ fn given_a_log_file_from_an_earlier_run_when_a_launch_opens_it_then_the_file_kee
 ) {
     let path = dir.path().join("pearl-log.jsonl");
     earlier(&path);
-    let store = pearl::log(&path, false, Network::Loopback).unwrap();
+    let store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
     let kept: Vec<String> = store
         .read()
         .unwrap()
@@ -83,7 +83,7 @@ fn given_a_log_file_from_an_earlier_run_when_a_launch_opens_it_then_the_file_kee
 fn given_a_path_nothing_was_ever_written_to_when_it_is_resumed_then_it_says_so() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("nothing.jsonl");
-    let refused = pearl::log(&path, true, Network::Loopback);
+    let refused = pearl_agent::log(&path, true, Network::Loopback);
     assert!(
         refused.is_err(),
         "an empty file was resumed into a fresh log without a word"
@@ -106,9 +106,9 @@ fn given_a_path_nothing_was_ever_written_to_when_it_is_resumed_then_it_says_so()
 fn given_a_log_a_night_old_when_it_is_resumed_then_it_opens() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("night.jsonl");
-    pearl::log(&path, false, Network::Loopback).unwrap();
+    pearl_agent::log(&path, false, Network::Loopback).unwrap();
     assert!(
-        pearl::log(&path, true, Network::Loopback).is_ok(),
+        pearl_agent::log(&path, true, Network::Loopback).is_ok(),
         "a written log was refused"
     );
 }
@@ -123,13 +123,13 @@ fn given_a_run_that_left_a_list_when_it_is_resumed_then_the_queue_comes_back_hel
         let queue = Queue::new();
         queue.append("write the parser");
         queue.append("run the suite");
-        let mut store = pearl::log(&path, false, Network::Loopback).unwrap();
+        let mut store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
         store.append_queue(queue.snapshot()).unwrap();
     }
 
-    let store = pearl::log(&path, true, Network::Loopback).unwrap();
+    let store = pearl_agent::log(&path, true, Network::Loopback).unwrap();
     let queue = Queue::new();
-    let held = pearl::restore_queue(&store, &queue).unwrap();
+    let held = pearl_agent::restore_queue(&store, &queue).unwrap();
 
     assert_eq!(
         held,
@@ -151,7 +151,7 @@ fn given_a_list_edited_at_the_keyboard_when_nothing_ran_then_the_log_still_has_i
 
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("night.jsonl");
-    let mut store = pearl::log(&path, false, Network::Loopback).unwrap();
+    let mut store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
     let queue = Queue::new();
     queue.append("a task typed and never run");
     store.append_queue(queue.snapshot()).unwrap();
@@ -168,9 +168,9 @@ fn given_a_list_edited_at_the_keyboard_when_nothing_ran_then_the_log_still_has_i
 fn given_a_second_window_on_one_directory_when_it_opens_then_it_is_told_the_directory_is_taken() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("busy.jsonl");
-    let _first = pearl::log(&path, false, Network::Loopback).unwrap();
+    let _first = pearl_agent::log(&path, false, Network::Loopback).unwrap();
 
-    let second = pearl::log(&path, false, Network::Loopback);
+    let second = pearl_agent::log(&path, false, Network::Loopback);
 
     let said = second.err().map(|e| e.to_string()).unwrap_or_default();
     assert!(said.contains("one window per directory"), "{said}");
@@ -186,13 +186,13 @@ fn given_a_last_run_that_left_a_list_when_a_fresh_launch_reads_it_then_the_list_
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("old.jsonl");
     {
-        let mut first = pearl::log(&path, false, Network::Loopback).unwrap();
+        let mut first = pearl_agent::log(&path, false, Network::Loopback).unwrap();
         first.append_queue(r#"{"nodes":{},"roots":[]}"#).unwrap();
     }
     // A fresh launch writes its own mark, so the snapshot before it belongs to
     // another conversation: restoring it would empty the promise `--fresh`
     // makes.
-    let fresh = pearl::log(&path, false, Network::Loopback).unwrap();
+    let fresh = pearl_agent::log(&path, false, Network::Loopback).unwrap();
     assert_eq!(
         fresh.last_queue().unwrap(),
         None,
@@ -208,7 +208,7 @@ fn given_a_claim_left_by_a_window_that_died_when_the_next_one_opens_then_it_is_c
     // the window a human opened once and closed with the window manager.
     std::fs::write(path.with_extension("lock"), "999999\n").unwrap();
 
-    let opened = pearl::log(&path, false, Network::Loopback);
+    let opened = pearl_agent::log(&path, false, Network::Loopback);
 
     assert!(
         opened.is_ok(),
@@ -228,7 +228,7 @@ fn given_a_claim_that_names_no_process_when_the_next_one_opens_then_it_is_told_t
     let path = dir.path().join("half.jsonl");
     std::fs::write(path.with_extension("lock"), "a line nobody fini\n").unwrap();
 
-    let opened = pearl::log(&path, false, Network::Loopback);
+    let opened = pearl_agent::log(&path, false, Network::Loopback);
 
     let said = opened.err().map(|e| e.to_string()).unwrap_or_default();
     assert!(
@@ -245,11 +245,12 @@ fn given_a_claim_that_names_no_process_when_the_next_one_opens_then_it_is_told_t
 fn given_a_new_conversation_when_the_ground_is_written_then_the_model_is_told_where_writes_land() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("ground.jsonl");
-    let store = pearl::log(&path, false, Network::Loopback).unwrap();
+    let store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
     let root = dir.path().join("work");
     std::fs::create_dir_all(&root).unwrap();
 
-    let wrote = pearl::ground(&store, &root, pearl::RUNNER_POLICY, Network::Loopback).unwrap();
+    let wrote =
+        pearl_agent::ground(&store, &root, pearl_agent::RUNNER_POLICY, Network::Loopback).unwrap();
 
     assert!(wrote, "the ground was not written");
     let shown = store.read().unwrap();
@@ -272,11 +273,11 @@ fn given_a_new_conversation_when_the_ground_is_written_then_the_model_is_told_wh
 fn given_a_new_conversation_when_the_ground_is_written_then_the_model_is_told_it_can_delegate() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("ground.jsonl");
-    let store = pearl::log(&path, false, Network::Loopback).unwrap();
+    let store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
     let root = dir.path().join("work");
     std::fs::create_dir_all(&root).unwrap();
 
-    pearl::ground(&store, &root, pearl::RUNNER_POLICY, Network::Loopback).unwrap();
+    pearl_agent::ground(&store, &root, pearl_agent::RUNNER_POLICY, Network::Loopback).unwrap();
 
     let said = store
         .read()
@@ -296,11 +297,11 @@ fn given_a_new_conversation_when_the_ground_is_written_then_the_shell_is_named_t
  {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("ground.jsonl");
-    let store = pearl::log(&path, false, Network::Loopback).unwrap();
+    let store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
     let root = dir.path().join("work");
     std::fs::create_dir_all(&root).unwrap();
 
-    pearl::ground(&store, &root, pearl::RUNNER_POLICY, Network::Loopback).unwrap();
+    pearl_agent::ground(&store, &root, pearl_agent::RUNNER_POLICY, Network::Loopback).unwrap();
 
     let said = store
         .read()
@@ -337,11 +338,11 @@ fn given_a_message_that_needs_two_files_when_the_ground_is_written_then_the_mode
  {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("ground.jsonl");
-    let store = pearl::log(&path, false, Network::Loopback).unwrap();
+    let store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
     let root = dir.path().join("work");
     std::fs::create_dir_all(&root).unwrap();
 
-    pearl::ground(&store, &root, pearl::RUNNER_POLICY, Network::Loopback).unwrap();
+    pearl_agent::ground(&store, &root, pearl_agent::RUNNER_POLICY, Network::Loopback).unwrap();
 
     let said = store
         .read()
@@ -362,10 +363,22 @@ fn given_a_conversation_that_already_says_the_ground_when_it_is_written_again_th
  {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("once.jsonl");
-    let store = pearl::log(&path, false, Network::Loopback).unwrap();
-    pearl::ground(&store, dir.path(), pearl::RUNNER_POLICY, Network::Loopback).unwrap();
+    let store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
+    pearl_agent::ground(
+        &store,
+        dir.path(),
+        pearl_agent::RUNNER_POLICY,
+        Network::Loopback,
+    )
+    .unwrap();
 
-    let again = pearl::ground(&store, dir.path(), pearl::RUNNER_POLICY, Network::Loopback).unwrap();
+    let again = pearl_agent::ground(
+        &store,
+        dir.path(),
+        pearl_agent::RUNNER_POLICY,
+        Network::Loopback,
+    )
+    .unwrap();
 
     assert!(!again, "the ground was written a second time");
 }
@@ -381,9 +394,16 @@ fn given_a_conversation_that_already_says_the_ground_when_it_is_written_again_th
 fn given_a_message_that_asks_for_no_work_when_the_ground_is_written_then_it_says_the_answer_needs_no_tool()
  {
     let dir = TempDir::new().unwrap();
-    let store = pearl::log(&dir.path().join("ground.jsonl"), false, Network::Loopback).unwrap();
+    let store =
+        pearl_agent::log(&dir.path().join("ground.jsonl"), false, Network::Loopback).unwrap();
 
-    pearl::ground(&store, dir.path(), pearl::RUNNER_POLICY, Network::Loopback).unwrap();
+    pearl_agent::ground(
+        &store,
+        dir.path(),
+        pearl_agent::RUNNER_POLICY,
+        Network::Loopback,
+    )
+    .unwrap();
 
     let said = store
         .read()
@@ -413,7 +433,7 @@ fn given_a_log_whose_ground_was_written_by_an_older_build_when_it_is_opened_then
  {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("older.jsonl");
-    let store = pearl::log(&path, false, Network::Loopback).unwrap();
+    let store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
     {
         use pearl_log::Role;
         store
@@ -425,7 +445,13 @@ fn given_a_log_whose_ground_was_written_by_an_older_build_when_it_is_opened_then
             .unwrap();
     }
 
-    let wrote = pearl::ground(&store, dir.path(), pearl::RUNNER_POLICY, Network::Loopback).unwrap();
+    let wrote = pearl_agent::ground(
+        &store,
+        dir.path(),
+        pearl_agent::RUNNER_POLICY,
+        Network::Loopback,
+    )
+    .unwrap();
 
     assert!(wrote, "the log kept the words it was born with");
     let shown = store.read().unwrap();
@@ -481,7 +507,7 @@ async fn given_a_task_that_answered_and_spent_when_the_window_is_reopened_then_t
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("night.jsonl");
     {
-        let store = pearl::log(&path, false, Network::Loopback).unwrap();
+        let store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
         let mut runner = pearl_runner::Runner::new(
             Queue::new(),
             Spender {
@@ -501,9 +527,9 @@ async fn given_a_task_that_answered_and_spent_when_the_window_is_reopened_then_t
             .unwrap();
     }
 
-    let store = pearl::log(&path, true, Network::Loopback).unwrap();
+    let store = pearl_agent::log(&path, true, Network::Loopback).unwrap();
     let back = Queue::new();
-    pearl::restore_queue(&store, &back).unwrap();
+    pearl_agent::restore_queue(&store, &back).unwrap();
     let view = back.view();
     let row = view
         .iter()
@@ -536,7 +562,7 @@ fn given_a_night_of_answered_tasks_when_the_list_is_written_all_night_then_the_l
 
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("night.jsonl");
-    let mut store = pearl::log(&path, false, Network::Loopback).unwrap();
+    let mut store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
     let night = Queue::new();
     for i in 0..24 {
         let (id, _) = night.append(format!("task {i}"));
@@ -567,11 +593,11 @@ async fn given_a_task_asking_the_model_over_and_over_when_the_list_is_watched_th
 
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("night.jsonl");
-    let store = pearl::log(&path, false, Network::Loopback).unwrap();
+    let store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
     let queue = Queue::new();
     let (id, _) = queue.append("read the whole tree");
     queue.start(id).unwrap();
-    let watcher = pearl::watch_queue(queue.clone(), store);
+    let watcher = pearl_agent::watch_queue(queue.clone(), store);
 
     // A long round: the runner says what it is waiting for, and the bill
     // climbs as each request comes back. Neither is an edit to the list.
@@ -600,9 +626,9 @@ async fn given_a_task_asking_the_model_over_and_over_when_the_list_is_watched_th
     );
 
     // And what the human comes back to is still the list as it stood.
-    let store = pearl::log(&path, true, Network::Loopback).unwrap();
+    let store = pearl_agent::log(&path, true, Network::Loopback).unwrap();
     let back = Queue::new();
-    pearl::restore_queue(&store, &back).unwrap();
+    pearl_agent::restore_queue(&store, &back).unwrap();
     let view = back.view();
     let row = view.first().expect("the list did not come back");
     assert_eq!(row.title, "read the whole tree");
@@ -622,7 +648,7 @@ async fn given_children_that_answered_in_their_own_logs_when_the_window_is_reope
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("night.jsonl");
     {
-        let store = pearl::log(&path, false, Network::Loopback).unwrap();
+        let store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
         let mut runner = pearl_runner::Runner::new(
             Queue::new(),
             Spender {
@@ -643,9 +669,9 @@ async fn given_children_that_answered_in_their_own_logs_when_the_window_is_reope
             .unwrap();
     }
 
-    let store = pearl::log(&path, true, Network::Loopback).unwrap();
+    let store = pearl_agent::log(&path, true, Network::Loopback).unwrap();
     let back = Queue::new();
-    pearl::restore_queue(&store, &back).unwrap();
+    pearl_agent::restore_queue(&store, &back).unwrap();
     let view = back.view();
     for title in ["part A", "part B"] {
         let row = view
@@ -669,9 +695,13 @@ async fn given_children_that_answered_in_their_own_logs_when_the_window_is_reope
 #[rstest]
 fn given_a_task_and_a_child_when_the_ground_is_written_then_only_the_human_is_asked_for_moves() {
     let dir = TempDir::new().unwrap();
-    let told = pearl_runner::ground::words(dir.path(), pearl::RUNNER_POLICY, Network::Loopback);
-    let child =
-        pearl_runner::ground::child_words(dir.path(), pearl::RUNNER_POLICY, Network::Loopback);
+    let told =
+        pearl_runner::ground::words(dir.path(), pearl_agent::RUNNER_POLICY, Network::Loopback);
+    let child = pearl_runner::ground::child_words(
+        dir.path(),
+        pearl_agent::RUNNER_POLICY,
+        Network::Loopback,
+    );
 
     assert!(
         told.contains("```next"),
@@ -695,10 +725,10 @@ fn given_a_launch_that_may_reach_the_network_when_the_log_is_read_then_its_mark_
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("open.jsonl");
     {
-        let _launch = pearl::log(&path, false, Network::Any).unwrap();
+        let _launch = pearl_agent::log(&path, false, Network::Any).unwrap();
     }
 
-    let store = pearl::log(&path, true, Network::Loopback).unwrap();
+    let store = pearl_agent::log(&path, true, Network::Loopback).unwrap();
     let marks: Vec<String> = store
         .read()
         .unwrap()
@@ -719,10 +749,10 @@ fn given_a_launch_nobody_opened_when_the_log_is_read_then_its_mark_says_nothing(
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("shut.jsonl");
     {
-        let _launch = pearl::log(&path, false, Network::Loopback).unwrap();
+        let _launch = pearl_agent::log(&path, false, Network::Loopback).unwrap();
     }
 
-    let store = pearl::log(&path, true, Network::Loopback).unwrap();
+    let store = pearl_agent::log(&path, true, Network::Loopback).unwrap();
     let marks: Vec<String> = store
         .read()
         .unwrap()

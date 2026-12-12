@@ -210,9 +210,9 @@ async fn given_a_round_the_cache_mostly_served_when_the_window_is_reopened_then_
             .unwrap();
     }
 
-    let store = pearl::log(&path, true, Network::Loopback).unwrap();
+    let store = pearl_agent::log(&path, true, Network::Loopback).unwrap();
     let back = Queue::new();
-    pearl::restore_queue(&store, &back).unwrap();
+    pearl_agent::restore_queue(&store, &back).unwrap();
     let app = pearl_tui::App::new(back);
     let report = rows_text!(pearl_tui::report_lines(&app, 100));
     // Ten thousand tokens billed, eight thousand of them served: `2.0k+8.0k`
