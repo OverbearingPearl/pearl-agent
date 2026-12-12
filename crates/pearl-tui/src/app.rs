@@ -456,7 +456,7 @@ const VERBS: &[Verb] = &[
     Verb {
         group: "work",
         keys: "o",
-        row: None,
+        row: Some("o tree"),
         tail: false,
         en: "move the focused topic into a worktree of its own: its parts pause with the frame they have and go on in the new tree; a second o does nothing",
         zh: "把当前话题移进它自己的 worktree：里面的任务带着已有进度停下，再在新树里继续；再按一次 o 不会重开一棵树",
@@ -464,7 +464,7 @@ const VERBS: &[Verb] = &[
     Verb {
         group: "work",
         keys: "O",
-        row: None,
+        row: Some("O land"),
         tail: false,
         en: "queue one row that lands the focused topic's worktree: paths are checked against the base before anything moves, and the move is one undo",
         zh: "排一行把当前话题的 worktree 落地：路径先跟起点比对，确认后才移动，整次移动只算一次撤销",
@@ -861,6 +861,10 @@ pub struct App {
     /// Where the work lands and what it is allowed to do there. The surface
     /// reads the ground each frame; the caller says which ground it is.
     pub workspace: std::path::PathBuf,
+    /// Whether the launch root stands in a git repository, so the worktree
+    /// keys belong on the row. Asked of git once and kept; moving the ground
+    /// clears it. Without the cache a draw would fork git for every key.
+    repo: std::cell::Cell<Option<bool>>,
     pub policy: pearl_tools::sandbox::Policy,
     /// Where this launch's shell may reach. Read when the ground is refreshed,
     /// so the header says what the human gave this launch.
@@ -1008,6 +1012,7 @@ impl App {
             footprint: None,
             place: None,
             workspace: std::path::PathBuf::from("."),
+            repo: std::cell::Cell::new(None),
             policy: pearl_tools::sandbox::Policy::ReadOnly,
             net: pearl_tools::sandbox::Network::Loopback,
             scope: Scope::default(),
@@ -1056,6 +1061,7 @@ impl App {
         policy: pearl_tools::sandbox::Policy,
     ) -> Self {
         self.workspace = root.into();
+        self.repo.set(None);
         self.policy = policy;
         self
     }
@@ -1070,8 +1076,21 @@ impl App {
     /// Share the runner's discovery scope, so a key here reaches its search.
     pub fn with_scope(mut self, scope: Scope) -> Self {
         self.workspace = scope.root().to_path_buf();
+        self.repo.set(None);
         self.scope = scope;
         self
+    }
+
+    /// Whether the launch root stands in a git repository. Asked of git once,
+    /// then kept until the ground moves: the row asks on every draw, and
+    /// forking git in a draw would cost more than the keys it decides.
+    fn in_repo(&self) -> bool {
+        if let Some(yes) = self.repo.get() {
+            return yes;
+        }
+        let yes = worktree::repository(&self.workspace).is_some();
+        self.repo.set(Some(yes));
+        yes
     }
 
     /// Move the focused topic into a worktree of its own. Its running parts
@@ -3695,6 +3714,7 @@ impl App {
             };
         };
         let found = self.queue.get(id);
+        let is_topic = found.as_ref().is_some_and(|n| n.form == Form::Topic);
         let label = match verb.keys {
             // The hand's own key: with nothing in it, `␛` closes something and
             // is not one of the row's words.
@@ -3712,7 +3732,7 @@ impl App {
                 Some(_) => Some("c cancel"),
                 None => None,
             },
-            "␠" if found.is_some_and(|n| n.form == Form::Topic) => {
+            "␠" if is_topic => {
                 // A place has no state of its own: the word is about its
                 // parts, and the same key says it for all of them.
                 if self.queue.parts_can_run(id) {
@@ -3734,6 +3754,12 @@ impl App {
                     None
                 }
             }
+            // A worktree is a topic's second ground. The keys belong on the
+            // row only where both grounds exist: a repository to cut from,
+            // and a topic title under the cursor -- a task is not a work
+            // line. Both keys are shown together, so the row says the same
+            // thing before and after the tree is cut.
+            "o" | "O" => (is_topic && self.in_repo()).then_some(row),
             "R" => self.queue.can(id, Act::Retry).then_some(row),
             "!" => self.queue.can(id, Act::Start).then_some(row),
             // A row is only offered the key that takes a move back when there

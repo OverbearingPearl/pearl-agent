@@ -26,6 +26,76 @@ fn git(dir: &std::path::Path, args: &[&str]) {
     );
 }
 
+fn repo(dir: &TempDir) -> std::path::PathBuf {
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["config", "user.name", "Pearl Test"]);
+    git(&root, &["config", "user.email", "pearl@example.test"]);
+    std::fs::write(root.join("a.txt"), "before").unwrap();
+    git(&root, &["add", "a.txt"]);
+    git(&root, &["commit", "-qm", "first"]);
+    root
+}
+
+fn legend(app: &App) -> String {
+    app.key_groups()
+        .into_iter()
+        .flat_map(|(_, items)| items)
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+#[rstest]
+fn given_a_topic_in_a_git_repo_when_the_row_is_read_then_it_offers_the_worktree_keys() {
+    let dir = TempDir::new().unwrap();
+    let root = repo(&dir);
+    let queue = Queue::new();
+    let (topic, _) = queue.topic("port the parser").unwrap();
+    queue.focus_on(topic).unwrap();
+    let app = App::new(queue).with_place(root, Policy::WorkspaceWrite);
+
+    let said = legend(&app);
+
+    assert!(said.contains("o tree"), "the row forgot o: {said}");
+    assert!(said.contains("O land"), "the row forgot O: {said}");
+}
+
+#[rstest]
+fn given_a_topic_outside_a_git_repo_when_the_row_is_read_then_it_hides_the_worktree_keys() {
+    let dir = TempDir::new().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let queue = Queue::new();
+    let (topic, _) = queue.topic("port the parser").unwrap();
+    queue.focus_on(topic).unwrap();
+    let app = App::new(queue).with_place(root, Policy::WorkspaceWrite);
+
+    let said = legend(&app);
+
+    assert!(
+        !said.contains("o tree"),
+        "a tree cannot be cut here: {said}"
+    );
+    assert!(!said.contains("O land"), "nothing can land here: {said}");
+}
+
+#[rstest]
+fn given_a_task_in_a_git_repo_when_the_row_is_read_then_it_hides_the_worktree_keys() {
+    let dir = TempDir::new().unwrap();
+    let root = repo(&dir);
+    let queue = Queue::new();
+    let (task, _) = queue.append("read the notes");
+    queue.focus_on(task).unwrap();
+    let app = App::new(queue).with_place(root, Policy::WorkspaceWrite);
+
+    let said = legend(&app);
+
+    assert!(
+        !said.contains("o tree"),
+        "a task is not a work line: {said}"
+    );
+    assert!(!said.contains("O land"), "a task has no tree: {said}");
+}
+
 #[rstest]
 fn given_a_topic_in_a_git_repository_when_o_is_pressed_then_the_row_lights_up() {
     let dir = TempDir::new().unwrap();
