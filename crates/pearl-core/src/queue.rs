@@ -2133,28 +2133,32 @@ impl Tree {
         if self.focus.is_some_and(|f| !self.nodes.contains_key(&f)) {
             self.focus = self.cursor_after(node.parent, at);
         }
-        self.rehome_hand(id, node.parent, at);
+        self.rehome_places(id, node.parent, at);
         Ok(vec![Event::Withdrawn { id }])
     }
 
-    /// Where the hand's hole goes when the row that held it is gone.
+    /// Where a remembered place goes when the row that held it is gone.
     ///
-    /// A hole is a place on a level, and the level can go: dissolve takes a
-    /// topic apart under it, drop takes the whole topic away. Either way the
-    /// row in the hand was standing inside the row that went, so it belongs
-    /// where that row stood, in its own order among the rows that took its
-    /// place -- not inside a node nothing answers to, which is a ␛ that fails.
-    fn rehome_hand(&mut self, gone: NodeId, level: Option<NodeId>, at: usize) {
-        self.restore = match self.restore {
-            None => None,
-            Some(r) if r.id == gone => None,
-            Some(r) if r.parent == Some(gone) => Some(Restore {
-                parent: level,
-                index: at + r.index,
-                ..r
-            }),
-            Some(r) => Some(r),
-        };
+    /// A place is a level and an index, and the level can go: dissolve takes a
+    /// topic apart under it, drop takes the whole topic away. The hand's hole
+    /// and the move `Z` would put back are both such places. Each belongs
+    /// where the row that went stood, in its own order among the rows that
+    /// took its place -- not inside a node nothing answers to, which is an ␛
+    /// or a `Z` that fails. A place whose own row went with it is forgotten:
+    /// the key must not be offered for a row nobody can see.
+    fn rehome_places(&mut self, gone: NodeId, level: Option<NodeId>, at: usize) {
+        for slot in [&mut self.restore, &mut self.moved] {
+            let had = slot.take();
+            *slot = match had {
+                Some(r) if r.id == gone || !self.nodes.contains_key(&r.id) => None,
+                Some(r) if r.parent == Some(gone) => Some(Restore {
+                    parent: level,
+                    index: at + r.index,
+                    ..r
+                }),
+                other => other,
+            };
+        }
     }
 
     /// Where the cursor stands once the row it was standing on is gone: the row
@@ -2213,7 +2217,7 @@ impl Tree {
         if self.focus.is_some_and(|f| !self.nodes.contains_key(&f)) {
             self.focus = self.cursor_after(node.parent, at.unwrap_or(0));
         }
-        self.rehome_hand(id, node.parent, at.unwrap_or(0));
+        self.rehome_places(id, node.parent, at.unwrap_or(0));
         Ok(vec![])
     }
 
