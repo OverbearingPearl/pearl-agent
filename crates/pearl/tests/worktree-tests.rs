@@ -56,8 +56,25 @@ fn given_a_topic_in_a_git_repo_when_the_row_is_read_then_it_offers_the_worktree_
 
     let said = legend(&app);
 
-    assert!(said.contains("o tree"), "the row forgot o: {said}");
-    assert!(said.contains("O land"), "the row forgot O: {said}");
+    assert!(
+        said.contains("o|O worktree"),
+        "the row forgot the pair: {said}"
+    );
+}
+
+#[rstest]
+fn given_the_worktree_pair_when_help_is_read_then_both_keys_stand_on_one_row() {
+    let app = App::new(Queue::new());
+    let rows: Vec<_> = app
+        .help_groups()
+        .into_iter()
+        .flat_map(|(_, _, rows)| rows)
+        .collect();
+    let pair = rows.iter().find(|row| row.keys == "o|O");
+    assert!(pair.is_some(), "o and O are not taught as one pair");
+    let pair = pair.unwrap();
+    assert!(pair.en.contains('o') && pair.en.contains('O'));
+    assert!(pair.zh.contains('o') && pair.zh.contains('O'));
 }
 
 #[rstest]
@@ -72,10 +89,9 @@ fn given_a_topic_outside_a_git_repo_when_the_row_is_read_then_it_hides_the_workt
     let said = legend(&app);
 
     assert!(
-        !said.contains("o tree"),
+        !said.contains("o|O worktree"),
         "a tree cannot be cut here: {said}"
     );
-    assert!(!said.contains("O land"), "nothing can land here: {said}");
 }
 
 #[rstest]
@@ -90,10 +106,9 @@ fn given_a_task_in_a_git_repo_when_the_row_is_read_then_it_hides_the_worktree_ke
     let said = legend(&app);
 
     assert!(
-        !said.contains("o tree"),
+        !said.contains("o|O worktree"),
         "a task is not a work line: {said}"
     );
-    assert!(!said.contains("O land"), "a task has no tree: {said}");
 }
 
 #[rstest]

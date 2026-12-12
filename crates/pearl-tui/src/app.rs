@@ -455,19 +455,11 @@ const VERBS: &[Verb] = &[
     },
     Verb {
         group: "work",
-        keys: "o",
-        row: Some("o tree"),
+        keys: "o|O",
+        row: Some("o|O worktree"),
         tail: false,
-        en: "move the focused topic into a worktree of its own: its parts pause with the frame they have and go on in the new tree; a second o does nothing",
-        zh: "把当前话题移进它自己的 worktree：里面的任务带着已有进度停下，再在新树里继续；再按一次 o 不会重开一棵树",
-    },
-    Verb {
-        group: "work",
-        keys: "O",
-        row: Some("O land"),
-        tail: false,
-        en: "queue one row that lands the focused topic's worktree: paths are checked against the base before anything moves, and the move is one undo",
-        zh: "排一行把当前话题的 worktree 落地：路径先跟起点比对，确认后才移动，整次移动只算一次撤销",
+        en: "the topic's own tree: o moves it in, holding its parts where they are and letting them go on in the new tree (a second o does nothing); O queues one row that lands it, checking every path against the base before anything moves so the move is one undo",
+        zh: "话题自己的树：o 把它移进去，里面的任务带着已有进度停下，再在新树里继续（再按一次 o 不会重开）；O 排一行把它落地，移动前每个路径都跟起点比对，整次移动只算一次撤销",
     },
     Verb {
         group: "work",
@@ -3759,7 +3751,7 @@ impl App {
             // and a topic title under the cursor -- a task is not a work
             // line. Both keys are shown together, so the row says the same
             // thing before and after the tree is cut.
-            "o" | "O" => (is_topic && self.in_repo()).then_some(row),
+            "o|O" => (is_topic && self.in_repo()).then_some(row),
             "R" => self.queue.can(id, Act::Retry).then_some(row),
             "!" => self.queue.can(id, Act::Start).then_some(row),
             // A row is only offered the key that takes a move back when there
