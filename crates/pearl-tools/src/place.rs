@@ -6,7 +6,6 @@
 //! noticed after the files have changed.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::sandbox::{Network, Policy};
 
@@ -158,7 +157,7 @@ fn git_dir(root: &Path) -> Option<PathBuf> {
 /// How many paths git reports changed. Untracked files count: a file the agent
 /// created is a change to the tree even before anyone adds it.
 fn dirty_count(root: &Path) -> Option<usize> {
-    let out = Command::new("git")
+    let out = crate::git_command()
         .arg("-C")
         .arg(root)
         .arg("status")

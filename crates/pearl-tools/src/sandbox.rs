@@ -480,7 +480,7 @@ fn repositories_of(tree: &std::path::Path) -> Vec<std::path::PathBuf> {
 /// directory and the directory the objects are actually in, which differ for a
 /// linked worktree. A tree that is not a checkout answers nothing.
 fn git_dirs_of(tree: &std::path::Path) -> Vec<std::path::PathBuf> {
-    let out = std::process::Command::new("git")
+    let out = crate::git_command()
         .arg("-C")
         .arg(tree)
         .args([
@@ -517,7 +517,7 @@ fn git_dirs_of(tree: &std::path::Path) -> Vec<std::path::PathBuf> {
 /// the index, and nothing else in it is a directory that lives in another
 /// repository.
 fn gitlinks_of(tree: &std::path::Path) -> Vec<std::path::PathBuf> {
-    let out = std::process::Command::new("git")
+    let out = crate::git_command()
         .arg("-C")
         .arg(tree)
         .args(["ls-files", "-s", "-z"])

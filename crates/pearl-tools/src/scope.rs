@@ -9,7 +9,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Directories never discovered, whatever git's rules say. Version control
@@ -145,7 +144,7 @@ impl Scope {
             return;
         }
         let mut set = HashSet::new();
-        if let Ok(out) = Command::new("git")
+        if let Ok(out) = crate::git_command()
             .arg("-C")
             .arg(&self.root)
             .args([

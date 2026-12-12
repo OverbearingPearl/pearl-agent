@@ -82,7 +82,7 @@ fn dot_git(worktree: &Path) -> PathBuf {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = std::process::Command::new("git")
+    let out = crate::git_command()
         .arg("-C")
         .arg(for_git(dir))
         .args(args)

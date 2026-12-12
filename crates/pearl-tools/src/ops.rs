@@ -138,7 +138,7 @@ impl Undone {
 /// bare sha -- and git reads both, so neither side is resolved here.
 fn commits_since(root: &Path, head: Option<&str>) -> Option<u32> {
     let from = head?.strip_prefix("ref:").map(str::trim).unwrap_or(head?);
-    let out = std::process::Command::new("git")
+    let out = crate::git_command()
         .arg("-C")
         .arg(root)
         .args(["rev-list", "--count", &format!("{from}..HEAD")])
