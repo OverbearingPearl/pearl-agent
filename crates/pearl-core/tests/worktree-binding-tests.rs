@@ -27,6 +27,32 @@ fn given_a_topic_when_a_worktree_is_bound_then_the_snapshot_keeps_it() {
 }
 
 #[test]
+fn given_two_bound_topics_when_the_restored_list_is_read_then_both_bindings_are_offered() {
+    let queue = Queue::new();
+    let (a, _) = queue.topic("first line").unwrap();
+    let (b, _) = queue.topic("second line").unwrap();
+    queue
+        .bind_worktree(a, "/repo/.git/pearl-worktrees/a", "/repo")
+        .unwrap();
+    queue
+        .bind_worktree(b, "/repo/.git/pearl-worktrees/b", "/repo")
+        .unwrap();
+
+    let found = queue.worktrees();
+    assert_eq!(found.len(), 2, "a restart could not find both trees");
+    assert!(
+        found
+            .iter()
+            .any(|(id, w)| *id == a && w.path.ends_with("/a"))
+    );
+    assert!(
+        found
+            .iter()
+            .any(|(id, w)| *id == b && w.path.ends_with("/b"))
+    );
+}
+
+#[test]
 fn given_a_bound_topic_when_the_binding_is_cleared_then_the_snapshot_is_plain() {
     let queue = Queue::new();
     let (topic, _) = queue.topic("port the parser").unwrap();

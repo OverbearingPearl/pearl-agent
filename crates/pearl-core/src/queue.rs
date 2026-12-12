@@ -686,6 +686,16 @@ impl Queue {
         self.get(topic).and_then(|n| n.worktree.clone())
     }
 
+    /// Every binding in the list, for the launch that has to check them all
+    /// before it lets a restored row run in a tree nobody can find.
+    pub fn worktrees(&self) -> Vec<(NodeId, Worktree)> {
+        let tree = self.tree();
+        tree.nodes
+            .iter()
+            .filter_map(|(id, node)| node.worktree.clone().map(|w| (*id, w)))
+            .collect()
+    }
+
     /// Rewrite a live task in place: replace its objective and preserve the
     /// work done. A running task also gets a re-plan at the boundary. Distinct
     /// from steer (additive) and from cancel+append (which throws the progress
