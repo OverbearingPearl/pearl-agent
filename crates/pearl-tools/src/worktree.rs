@@ -14,6 +14,28 @@ use std::path::{Path, PathBuf};
 const SHELF: &str = "pearl-worktrees";
 const BASE: &str = "pearl-base.json";
 
+/// A path git can take as an argument.
+///
+/// Rust's `canonicalize` returns a verbatim path on Windows. Git turns the
+/// backslashes of `\\?\C:\...` into slashes and then refuses the `//?/`
+/// prefix, so paths handed to git lose that prefix first.
+#[cfg(windows)]
+fn for_git(path: &Path) -> String {
+    let text = path.to_string_lossy().into_owned();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        text
+    }
+}
+
+#[cfg(not(windows))]
+fn for_git(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Made {
     /// The worktree's directory, absolute and canonical.
@@ -62,7 +84,7 @@ fn dot_git(worktree: &Path) -> PathBuf {
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let out = std::process::Command::new("git")
         .arg("-C")
-        .arg(dir)
+        .arg(for_git(dir))
         .args(args)
         .output()
         .map_err(|e| format!("git could not be started: {e}"))?;
@@ -124,17 +146,10 @@ pub fn create(root: &Path, topic: &str) -> Result<Made, String> {
         }
         return Ok(made);
     }
+    let worktree = for_git(&path);
     git(
         &git_dir,
-        &[
-            "worktree",
-            "add",
-            "--quiet",
-            "--detach",
-            path.to_str()
-                .ok_or_else(|| String::from("the worktree path is not utf-8"))?,
-            "HEAD",
-        ],
+        &["worktree", "add", "--quiet", "--detach", &worktree, "HEAD"],
     )?;
     let own = Own::new();
     let scope = Scope::new(&path);
@@ -224,17 +239,8 @@ pub fn verify(root: &Path, worktree: &Path, repo: &str) -> Result<(), String> {
 pub fn remove(root: &Path, worktree: &Path) -> Result<(), String> {
     let git_dir = git_common_dir(root)
         .ok_or_else(|| String::from("this launch is no longer in a git repository"))?;
-    git(
-        &git_dir,
-        &[
-            "worktree",
-            "remove",
-            "--force",
-            worktree
-                .to_str()
-                .ok_or_else(|| String::from("the worktree path is not utf-8"))?,
-        ],
-    )?;
+    let git_path = for_git(worktree);
+    git(&git_dir, &["worktree", "remove", "--force", &git_path])?;
     let _ = std::fs::remove_file(base_path(worktree));
     Ok(())
 }

@@ -9,21 +9,78 @@
 //! The address the command reaches for is past this machine, and that is not
 //! a preference. macOS's default already reaches this machine's own
 //! addresses: Seatbelt's network filter takes `*` or `localhost` and nothing
-//! else, and `localhost` covers every address the host answers on, so a story
-//! aimed at this machine would pass with the network shut (ADR 87). The other
-//! side is therefore a public address, which a runner may not be able to
-//! reach -- a story that cannot tell the two launches apart says so in its
-//! failure rather than passing.
+//! else, and `localhost` covers every address the host answers on, so there
+//! the other side has to be public (ADR 87). Landlock shuts every TCP
+//! connection, loopback included, so there a local server is both past the
+//! launch and independent of the runner's egress.
 
 use pearl_gwt::gwt;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::time::{Duration, Instant};
 
-/// An address past this machine, and the words a command that reached it
-/// prints.
-const BEYOND: &str = "https://example.com";
-const MARKER: &str = "Example Domain";
+/// An address past this machine, the words a command that reached it prints,
+/// and the server that answers on Linux, where loopback is enough.
+struct Beyond {
+    site: String,
+    marker: &'static str,
+    served: Option<std::thread::JoinHandle<bool>>,
+}
+
+fn beyond() -> Beyond {
+    #[cfg(target_os = "linux")]
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind the other side");
+        let site = format!(
+            "http://{}",
+            listener
+                .local_addr()
+                .expect("the other side has an address")
+        );
+        let served = std::thread::spawn(move || {
+            listener.set_nonblocking(true).expect("non-blocking");
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                if Instant::now() > deadline {
+                    return false;
+                }
+                let mut socket = match listener.accept() {
+                    Ok((socket, _)) => socket,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(10));
+                        continue;
+                    }
+                    Err(_) => return false,
+                };
+                socket.set_nonblocking(false).expect("blocking");
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(10)))
+                    .expect("a read timeout");
+                let _ = read_request(&mut socket);
+                let body = "past this machine";
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                return socket.write_all(response.as_bytes()).is_ok();
+            }
+        });
+        Beyond {
+            site,
+            marker: "past this machine",
+            served: Some(served),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Beyond {
+            site: "https://example.com".to_string(),
+            marker: "Example Domain",
+            served: None,
+        }
+    }
+}
 
 /// Read one request whole: a server that answers while the client is still
 /// writing turns a passing story into a reset.
@@ -145,8 +202,11 @@ gwt! {
     given "a task whose command has to reach past this machine"
     when "the human starts a run without the flag"
     then "the command is refused, and what the shell prints says so" {
-        let (endpoint, served) =
-            ask_then_answer(&format!("curl -s -m 20 {BEYOND}"), MARKER);
+        let beyond = beyond();
+        let (endpoint, served) = ask_then_answer(
+            &format!("curl -s -m 20 {}", beyond.site),
+            beyond.marker,
+        );
 
         let root = story.dir().to_path_buf();
         let log = story.file("pearl-log.jsonl");
@@ -191,8 +251,11 @@ gwt! {
     given "a task whose command has to reach past this machine"
     when "the human starts a run with the flag"
     then "the command comes back with what the other side said" {
-        let (endpoint, served) =
-            ask_then_answer(&format!("curl -s -m 20 {BEYOND}"), MARKER);
+        let beyond = beyond();
+        let (endpoint, served) = ask_then_answer(
+            &format!("curl -s -m 20 {}", beyond.site),
+            beyond.marker,
+        );
 
         let root = story.dir().to_path_buf();
         let log = story.file("pearl-log.jsonl");
@@ -222,6 +285,12 @@ gwt! {
             "the model was never asked the round after the command ran:\n\
              stdout: {stdout}\nstderr: {stderr}"
         );
+        if let Some(other) = beyond.served {
+            assert!(
+                other.join().unwrap_or(false),
+                "the other side was never reached:\nstdout: {stdout}\nstderr: {stderr}"
+            );
+        }
         assert_eq!(
             stdout.trim(),
             "the other side answered",
