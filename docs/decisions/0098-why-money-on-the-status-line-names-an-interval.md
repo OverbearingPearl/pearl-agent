@@ -46,9 +46,10 @@ launch; unstamped bills remain in the log and in no window.
 The surface reads three half-open windows, `5m`, `1h` and `1d`, over the
 stamped bills. Each window names itself and shows the split the vendor
 billed: new prompt tokens, cache-served prompt tokens, output tokens.
-Windows are facts and never contain an invented amount. They share a second
-status row with the balance: the first row keeps the ground and the bill, and
-the meter costs a row only when it has a reading to carry.
+Windows are facts and never contain an invented amount. They get a second
+status row: the first row keeps the ground, the bill and the balance, and the
+meter costs a row only when a bill has been placed in a window. A lone
+`bal ?` never occupies a row of its own.
 
 A balance is attached to a house, not to a model or a model id. It is fetched
 off the loop into a mailbox the surface reads while drawing; a round trip

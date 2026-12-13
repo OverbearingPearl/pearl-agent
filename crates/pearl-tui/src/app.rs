@@ -4323,24 +4323,21 @@ impl App {
         if let Some(mem) = &self.footprint {
             items.push(format!("mem {mem}"));
         }
+        if let Some(balance) = self.balance_item_at(now_millis()) {
+            items.push(balance);
+        }
         if let Some(money) = self.money() {
             items.push(money);
         }
         items
     }
 
-    /// The second status row: what money is left and what the last few
-    /// minutes cost. These readings are not keys a hand reaches for, and the
-    /// windows can be long enough to push the ground off the first row, so
-    /// they get their own line rather than hiding behind `fit`.
+    /// The second status row: the last few minutes of spend. A balance is a
+    /// single state of the selected house and stays on the first row beside
+    /// the other always-on readings; three windows are a table and get a row
+    /// of their own only when there is a bill to place in one.
     pub fn meter_items(&self) -> Vec<String> {
-        let now = now_millis();
-        let mut items = Vec::new();
-        if let Some(balance) = self.balance_item_at(now) {
-            items.push(balance);
-        }
-        items.extend(self.spend_items_at(now));
-        items
+        self.spend_items_at(now_millis())
     }
 
     pub fn meter_line(&self) -> Option<String> {
@@ -4379,6 +4376,10 @@ impl App {
         let effort = self.settings.effort().map(|e| e.as_str()).unwrap_or("auto");
         let model = self.model_label();
         let mem = self.footprint.as_deref().unwrap_or("-");
+        let balance = match self.balance_item_at(now_millis()) {
+            Some(balance) => format!(" | {balance}"),
+            None => String::new(),
+        };
         let total = match self.money() {
             Some(money) => format!(" | {money}"),
             None => String::new(),
@@ -4390,7 +4391,7 @@ impl App {
         // The carry is written by the model the row is talking to, so the
         // window names one model and one price.
         format!(
-            "{model} (M) | think {effort} (E) | {} (W) | {} (\\){beside} | mem {mem}{total}",
+            "{model} (M) | think {effort} (E) | {} (W) | {} (\\){beside} | mem {mem}{balance}{total}",
             self.gauge
                 .fill_and_fold(self.settings.window(), self.settings.fold_at()),
             self.settings.keys().as_str()

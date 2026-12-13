@@ -192,11 +192,11 @@ fn given_a_log_that_folded_and_hit_cache_when_the_status_row_is_read_then_the_mo
     );
 }
 
-// A balance and the three intervals are money, not keys a hand reaches for.
-// They get a row of their own so the first row keeps the ground and the bill
-// the human reads while typing.
+// A balance is one state of the selected house and belongs on the first row
+// beside the other always-on readings. The three windows are a table: they
+// get a second row, but they do not push a lone `bal ?` down there.
 #[rstest]
-fn given_a_bill_and_a_balance_when_the_meter_is_drawn_then_the_ground_keeps_its_row() {
+fn given_a_bill_and_a_balance_when_the_meter_is_drawn_then_each_reading_keeps_its_row() {
     let gauge = pearl_core::Gauge::new();
     gauge.charge(pearl_core::Cost {
         up: 1_000,
@@ -218,12 +218,12 @@ fn given_a_bill_and_a_balance_when_the_meter_is_drawn_then_the_ground_keeps_its_
     let first = lines.next().unwrap_or_default();
     let meter = lines.next().unwrap_or_default();
     assert!(
-        first.contains("↑1.0k") && !first.contains("bal "),
-        "the meter crowded the bill off the first row: {first}"
+        first.contains("↑1.0k") && first.contains("bal 110.00 CNY"),
+        "the first row lost its bill or its balance: {first}"
     );
     assert!(
-        meter.contains("bal 110.00 CNY"),
-        "the balance left the meter row: {meter}"
+        !meter.contains("bal "),
+        "the balance was repeated on the meter row: {meter}"
     );
     for name in ["5m", "1h", "1d"] {
         assert!(
@@ -231,6 +231,33 @@ fn given_a_bill_and_a_balance_when_the_meter_is_drawn_then_the_ground_keeps_its_
             "the {name} window left the meter row: {meter}"
         );
     }
+}
+
+// A balance with no billed window has nothing to put on a meter row. It stays
+// on the header with the other state, rather than occupying a line of its own.
+#[rstest]
+fn given_only_a_balance_when_the_header_is_drawn_then_no_meter_row_appears() {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let app = App::new(Queue::new()).with_balance("deepseek", pearl_tui::BalanceState::Failed, now);
+    assert!(
+        app.meter_items().is_empty(),
+        "a balance alone created a meter row"
+    );
+    let drawn = screen(&app, 150, 22);
+    let mut lines = drawn.lines();
+    let first = lines.next().unwrap_or_default();
+    let second = lines.next().unwrap_or_default();
+    assert!(
+        first.contains("bal ?"),
+        "the balance left the header: {first}"
+    );
+    assert!(
+        !second.contains("bal ") && !second.contains("5m"),
+        "an empty meter row was drawn: {second}"
+    );
 }
 
 // A night's cost is the reading the human asked to see, and a long directory

@@ -554,10 +554,10 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     } else {
         1
     };
-    // The meter is its own row. A window can be long enough to push the
-    // ground off the first row, and the ground keeps its place there: the
-    // balance and the three intervals are readings, not keys a hand reaches
-    // for, so they do not compete with `w/W` or with where the work lands.
+    // The three windows are a table, not three more words for the first row:
+    // a long window list would push the ground off it. A balance is one state
+    // of the selected house and stays on the first row; the meter row exists
+    // only when a bill has been placed in a window.
     let inner = width.saturating_sub(2);
     let meter_items = app.meter_items();
     let meter = (!meter_items.is_empty()).then(|| fit::fit(&meter_items, inner, " | "));
