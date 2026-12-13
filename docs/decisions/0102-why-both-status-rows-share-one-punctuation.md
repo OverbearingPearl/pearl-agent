@@ -154,3 +154,11 @@ at it while everything else is inset read as pages the terminal cropped.
 This is air before a line of text, not a field, so it adds no punctuation and
 changes none; the address examples already opened with their own space and
 were left alone.
+
+## Amendment: the margin moved out of the strings
+
+[103](0103-why-the-surface-owns-the-edges.md) supersedes the spelling of both
+margins. They are no longer spaces in format strings: the surface now owns
+one column at each edge and hands every row a rectangle inside it. What this
+decision said about punctuation is unchanged -- the stub is border furniture
+and the margin is air, neither a field separator.

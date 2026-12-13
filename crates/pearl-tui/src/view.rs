@@ -5,13 +5,14 @@
 //! your attention rests, and the pane below it is what that task reported.
 
 use crate::app::{App, Panes};
+use crate::frame::{Insets, Region, Surface};
 use crate::style;
 use pearl_core::{Bill, Form, Keys, NodeState, Queue};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, List, ListItem, Padding, Paragraph};
+use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph};
 use unicode_width::UnicodeWidthChar;
 
 /// A status badge: awareness at a glance, no attention demanded.
@@ -271,15 +272,13 @@ pub fn pane_rows(app: &App, height: u16) -> (u16, u16) {
 }
 
 pub fn render(app: &App, frame: &mut Frame, area: Rect) {
-    // A rule under a title, not a box: the sides of the screen are for text.
-    // The panes give up the last column, as the header and the row do, because
-    // a character written there arms the pending wrap. The left edge keeps its
-    // column: a pane's title and its rows already begin one cell in, so the
-    // rule's name lines up with the rows it heads.
-    let area = Rect {
-        width: area.width.saturating_sub(1),
-        ..area
-    };
+    // Two rings, one owner. The surface takes the rightmost column so a
+    // character written there cannot arm the pending wrap, and each pane
+    // keeps a bottom border for its rule. The rule's name and the rows it
+    // heads are both drawn inside the surface's left column, so they line up
+    // without either string having to carry a space of its own.
+    let surface = Surface::new(area);
+    let area = surface.content();
     let (rows, _) = pane_rows(app, area.height);
     let parts = Layout::vertical([Constraint::Length(rows), Constraint::Min(0)]).split(area);
     // Leave the measured windows where a wheel event can find them. The same
@@ -299,11 +298,8 @@ fn topic(title: String) -> Block<'static> {
 /// The short stretch of rule that opens a pane's name. The hint closes the
 /// same line with a short stretch at the far right; opening the name the same
 /// way frames what the rule labels instead of leaving the left end bare.
-const RULE_STUB: &str = " ── ";
-
-/// One column of air before the report's words. The bottom row keeps the same
-/// margin, so neither page of text starts hard against the pane's left edge.
-const REPORT_PAD: Padding = Padding::new(1, 0, 0, 0);
+/// The leading column is the surface's now, not a space in this string.
+const RULE_STUB: &str = "── ";
 
 /// A topic whose rule also carries the keys that move the window it heads.
 ///
@@ -697,10 +693,11 @@ fn render_report(app: &App, frame: &mut Frame, area: Rect) {
     // The topic's rule is the same whatever the title says, so the width the
     // text wraps at is known before the title is: the count of lines decides
     // how far back "the oldest line" is, and only the drawing can count them.
-    let inner = topic(String::from(" report "))
-        .padding(REPORT_PAD)
-        .inner(area);
-    let lines = report_lines(app, inner.width as usize);
+    // The pane is a box whose bottom ring is the rule; its content is the
+    // rectangle inside that ring, with no space borrowed from the words.
+    let pane = Region::new(area).border(Insets::new(0, 0, 1, 0));
+    let inner = pane.content();
+    let lines = report_lines(app, pane.width());
     app.report_len.set(lines.len());
     // A page is the pane's own height, so a page key moves the window by
     // exactly one screenful. Measured here because the drawing is the only
@@ -725,9 +722,10 @@ fn render_report(app: &App, frame: &mut Frame, area: Rect) {
         title = format!("{title}(+{back} newer) ");
     }
     let (_, motions) = app.motion_hints();
-    let block = headed(title.clone(), hint_that_fits(area, &title, motions)).padding(REPORT_PAD);
+    let block = headed(title.clone(), hint_that_fits(area, &title, motions));
     let shown: Vec<Line> = lines[start..end].to_vec();
-    frame.render_widget(Paragraph::new(shown).block(block), area);
+    frame.render_widget(block, pane.border_box());
+    frame.render_widget(Paragraph::new(shown), inner);
 }
 
 /// The queue as the pane draws it: one row per task, in order, whether or not

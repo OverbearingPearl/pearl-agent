@@ -727,6 +727,44 @@ fn given_an_aside_when_the_frame_is_read_then_it_keeps_one_column_of_air() {
 }
 
 #[rstest]
+fn given_a_full_surface_when_every_row_is_read_then_each_keeps_one_column_of_air() {
+    // The left edge belongs to the surface, not to each line's author. The
+    // queue's rows were the last text flush against it: their cursor sat in
+    // column 0 while the rule above, the report below and the keys at the
+    // bottom all began one cell in. A frame whose rows start at different
+    // columns reads as several surfaces laid on top of each other.
+    let mut app = app_with(2);
+    app.notice = Some(String::from("restored 1 task(s) from the last run"));
+    let frame = screen(&app, 100, 24);
+    let rows: Vec<&str> = frame.lines().collect();
+
+    let header = rows.first().copied().unwrap_or_default();
+    let cursor = rows
+        .iter()
+        .find(|r| r.contains("task number"))
+        .copied()
+        .unwrap_or_default();
+    let notice = rows
+        .iter()
+        .find(|r| r.contains("restored"))
+        .copied()
+        .unwrap_or_default();
+    let keys = rows.last().copied().unwrap_or_default();
+
+    for (name, row) in [
+        ("header", header),
+        ("queue row", cursor),
+        ("notice", notice),
+        ("keys", keys),
+    ] {
+        assert!(
+            row.starts_with(' ') && !row.starts_with("  "),
+            "{name} does not keep the surface's one column: {row:?}"
+        );
+    }
+}
+
+#[rstest]
 fn given_the_arrows_when_the_row_and_the_rules_are_read_then_they_go_up_then_down_and_left_then_right()
  {
     // The pair is written the way an arrow cluster is printed -- up above

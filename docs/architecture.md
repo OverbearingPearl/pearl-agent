@@ -382,6 +382,17 @@ into the corner reads as a rule that was severed rather than one that ends. The
 gap is two cells and not one because a rule's own glyph bleeds into the cell
 beside it in most monospace fonts, so `─ ⇧⇩` is a gap the eye cannot see.
 
+The columns that frame all of this belong to `pearl-tui::frame`, not to the
+strings drawn into them (ADR 103). An `Insets` counts four edges clockwise;
+a `Region` nests margin, border, padding and content the way Textual does,
+with border-box sizing; an `Offset` moves a placed row or a caret without
+resizing it. `Surface` is the glass with one column of margin at each side:
+air before the words, and an empty last column so nothing arms the terminal's
+pending wrap. Every line -- header, rules, queue rows, report, aside, notice,
+prompt, and the picker, reader and help screens -- is rendered into a
+rectangle the surface gave it. Top and bottom are docked furniture rows,
+not air; the queue's cursor is content and keeps the report's left margin.
+
 Three places write keys -- the queue's rule, the report's rule, the bottom row
 -- and all three separate them with `·` and `|`, so a key met at the bottom and
 the same key met on a rule are punctuated the same way. `·` divides facts; `|`

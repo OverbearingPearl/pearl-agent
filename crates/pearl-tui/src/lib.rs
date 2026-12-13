@@ -12,6 +12,7 @@ pub mod clipboard;
 pub mod completion;
 pub mod draft;
 mod fit;
+pub mod frame;
 mod marks;
 mod style;
 mod view;
@@ -30,6 +31,7 @@ pub use view::{
     HELD, badge, badge_of, list_lines, list_offset, pane_rows, render, report_lines, report_offset,
 };
 
+use crate::frame::Surface;
 use std::io::{self, Stdout};
 use std::time::Duration;
 
@@ -68,7 +70,7 @@ pub fn endpoint_example_lines(
         .map(|(i, (scheme, base, path))| {
             let which = if i == 0 { "remote" } else { "local" };
             Line::from(vec![
-                Span::styled(format!(" {which:<7}"), style::dim()),
+                Span::styled(format!("{which:<7}"), style::dim()),
                 Span::styled((*scheme).to_string(), style::dim()),
                 Span::styled((*base).to_string(), style::typed()),
                 Span::styled((*path).to_string(), style::dim()),
@@ -540,11 +542,14 @@ fn draw(app: &App, frame: &mut ratatui::Frame) {
 
 fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     let area = frame.area();
-    let width = area.width as usize;
-    // The pane is two columns narrower than the glass (a border each side).
-    // Report that through the one width entry, as a resize does, so a draw and
-    // a resize set the editors through the same path.
-    app.set_draft_width(width.saturating_sub(2));
+    // The surface owns the left and right edges. Nothing painted on it may
+    // borrow a character from either column, and no line has to spell out
+    // that rule as a space of its own. The panes are two columns narrower
+    // than the glass, so report that through the one width entry: a draw and
+    // a resize then set the editors through the same path.
+    let surface = Surface::new(area);
+    let inner = surface.width();
+    app.set_draft_width(inner);
     if let Some(at) = app.picker {
         draw_picker(app, at, frame, area);
         return;
@@ -563,7 +568,7 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     // The draft takes the rows it needs before the panes see any: what the
     // human is writing is the thing that cannot be recovered if it is cut.
     let prompt_rows = if app.is_prompting() {
-        app.draft_placed(width.saturating_sub(2), app.draft_cap(area.height as usize))
+        app.draft_placed(inner, app.draft_cap(area.height as usize))
             .map_or(1, |placed| placed.lines.len().max(1))
     } else {
         1
@@ -572,7 +577,6 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     // total: a second furniture row for two amounts cost a whole line of the
     // work. The meter joins the header at its end, where a narrow window
     // drops it before it drops a key or the ground.
-    let inner = width.saturating_sub(2);
     let meter_items = app.meter_items();
     let mut constraints = vec![Constraint::Length(1)];
     constraints.push(Constraint::Min(2));
@@ -624,7 +628,10 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
             .sum::<usize>()
         + pearl_tui_wordmark_len();
     if let Some(path) = place.first_mut() {
-        let room = width.saturating_sub(others).max(10);
+        // The path is budgeted against the glass, then `header_row` fits the
+        // whole row again inside the surface's content. The extra two cells
+        // are slack for that second fit, not two columns the path may print.
+        let room = (area.width as usize).saturating_sub(others).max(10);
         // Keep the policy's word: `write:` is what makes the directory
         // a boundary rather than just a location.
         if let Some(rest) = path.strip_prefix("write:").map(String::from) {
@@ -643,40 +650,31 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     header.extend(scope);
     header.extend(s.iter().skip(4).cloned());
     header.extend(meter_items);
-    // One column of margin before the furniture, and -- counted in `inner` --
-    // the last column of every row left empty: a character written into it
-    // arms the terminal's pending wrap, and the next thing written, often the
-    // input method's composition, takes the wrap and scrolls the screen.
+    // The surface keeps the left column of air before the furniture and the
+    // last column of every row empty: a character written into it arms the
+    // terminal's pending wrap, and the next thing written, often the input
+    // method's composition, takes the wrap and scrolls the screen.
     dim(
         frame,
-        format!(" {}", header_row(&header, money.as_deref(), inner)),
-        chunks[0],
+        header_row(&header, money.as_deref(), inner),
+        surface.row(chunks[0]),
     );
     let body = 1;
     render(app, frame, chunks[body]);
     let mut row = body + 1;
     if let Some(line) = aside {
-        // The one-line messages between the report and the prompt keep the
-        // same left margin as the report's words and the bottom row's keys.
-        // A bare line reads as a page the terminal cropped; the space says
-        // this pane has an edge the message respects.
-        let widget = Paragraph::new(format!(" {line}"));
-        frame.render_widget(widget, chunks[row]);
+        let widget = Paragraph::new(line);
+        frame.render_widget(widget, surface.row(chunks[row]));
         row += 1;
     }
     if let Some(line) = &app.notice {
-        let widget = Paragraph::new(format!(" {line}")).style(style::strong());
-        frame.render_widget(widget, chunks[row]);
+        let widget = Paragraph::new(line.clone()).style(style::strong());
+        frame.render_widget(widget, surface.row(chunks[row]));
         row += 1;
     }
     if let Some(examples) = app.endpoint_examples() {
         for (i, line) in endpoint_example_lines(&examples).into_iter().enumerate() {
-            let at = Rect {
-                y: chunks[row].y + i as u16,
-                height: 1,
-                ..chunks[row]
-            };
-            frame.render_widget(Paragraph::new(line), at);
+            frame.render_widget(Paragraph::new(line), surface.line(chunks[row], i as u16));
         }
         row += 1;
     }
@@ -690,59 +688,54 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
             Some(placed) => {
                 let focused = matches!(&app.mode, Mode::Input(input) if input.focused);
                 for (i, line) in placed.lines.iter().enumerate() {
-                    let at = Rect {
-                        y: chunks[row].y + i as u16,
-                        height: 1,
-                        ..chunks[row]
-                    };
                     // A mark is drawn while the keys are in the draft and not
                     // after: a selection the human cannot act on is a rule on
                     // words they have stopped writing.
                     let spans = draft_spans(line, i, &placed.marked, focused);
-                    frame.render_widget(Paragraph::new(Line::from(spans)), at);
+                    frame.render_widget(
+                        Paragraph::new(Line::from(spans)),
+                        surface.line(chunks[row], i as u16),
+                    );
                 }
                 if focused {
-                    // `caret` is (row within the draft, column of cells): the
-                    // row is added to the chunk the draft sits in, the column
-                    // is the one the terminal is left in.
+                    // `caret` is (row within the draft, column of cells) from
+                    // the draft's own origin. The surface moves that point by
+                    // its left edge, so the caret and the words agree on where
+                    // column zero is.
                     let (at_row, at_col) = placed.caret;
-                    let at_col = at_col.min(width.saturating_sub(1)) as u16;
-                    frame.set_cursor_position((
-                        chunks[row].x + at_col,
-                        chunks[row].y + at_row as u16,
-                    ));
+                    let at_col = at_col.min(inner) as u16;
+                    let (x, y) = surface.point(chunks[row], at_col, at_row as u16);
+                    frame.set_cursor_position((x, y));
                 }
             }
             None => {
                 let (label, body) = app.prompt_parts();
-                let line = format!(" {}", fit::label_keeping(&label, &body, inner));
-                let caret = fit::width_of(&line).min(width.saturating_sub(1)) as u16;
-                frame.set_cursor_position((caret, chunks[row].y));
-                lit(frame, line, chunks[row]);
+                let line = fit::label_keeping(&label, &body, inner);
+                let caret = fit::width_of(&line).min(inner) as u16;
+                let (x, y) = surface.point(chunks[row], caret, 0);
+                frame.set_cursor_position((x, y));
+                lit(frame, line, surface.row(chunks[row]));
             }
         }
     } else {
-        // The last column of the last row stays empty here too: a character
+        // The surface leaves the last column of every row empty: a character
         // written into it arms the terminal's pending wrap, and the next thing
         // to be written -- an input method's composition, which the surface
         // neither sees nor can hold back -- takes the wrap and scrolls the
         // whole screen by one line.
         dim(
             frame,
-            format!(
-                " {}",
-                fit::fit_keeping(
-                    &app.key_items(),
-                    inner,
+            fit::fit_keeping(
+                &app.key_items(),
+                inner,
+                pearl_core::FIELD_SEP,
+                &format!(
+                    "{}{}",
                     pearl_core::FIELD_SEP,
-                    &format!(
-                        "{}{}",
-                        pearl_core::FIELD_SEP,
-                        app.tail_items().join(pearl_core::FIELD_SEP)
-                    ),
-                )
+                    app.tail_items().join(pearl_core::FIELD_SEP)
+                ),
             ),
-            chunks[row],
+            surface.row(chunks[row]),
         );
     }
 }
@@ -934,26 +927,27 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
         let hidden = lines.len() - (room - 1);
         lines.truncate(room - 1);
         lines.push(Line::styled(
-            format!(" +{hidden} more -- enlarge the window"),
+            format!("+{hidden} more -- enlarge the window"),
             style::dim(),
         ));
     }
-    frame.render_widget(Paragraph::new(lines), area);
+    frame.render_widget(Paragraph::new(lines), Surface::new(area).content());
 }
 
 /// The request in front of the cursor, wrapped, on a screen of its own. A
 /// queue row shortens a title where the glass ends and says so; this is where
 /// the rest of that sentence lives, so a cut is a shortening and not a loss.
 fn draw_read(app: &App, frame: &mut ratatui::Frame, area: Rect) {
-    let width = area.width as usize;
+    let surface = Surface::new(area);
+    let width = surface.width();
     let title = if app.read_text.is_some() {
-        " files"
+        "files"
     } else {
-        " request"
+        "request"
     };
     let mut lines = vec![Line::styled(
         format!(
-            " {title}  ({} scroll, any other key closes)",
+            "{title}  ({} scroll, any other key closes)",
             app.read_motion()
         ),
         style::strong(),
@@ -962,9 +956,9 @@ fn draw_read(app: &App, frame: &mut ratatui::Frame, area: Rect) {
         Some(text) => text.clone(),
         None => app.request_text(),
     };
-    let body: Vec<Line> = crate::view::wrap(&text, width.saturating_sub(2))
+    let body: Vec<Line> = crate::view::wrap(&text, width)
         .into_iter()
-        .map(|line| Line::raw(format!(" {line}")))
+        .map(Line::raw)
         .collect();
     let room = area.height as usize;
     if body.len() + 2 > room && room > 2 {
@@ -972,13 +966,13 @@ fn draw_read(app: &App, frame: &mut ratatui::Frame, area: Rect) {
         let at = app.read_at.min(last);
         lines.extend(body.iter().skip(at).take(room - 2).cloned());
         lines.push(Line::styled(
-            format!(" {} of {} lines", at + room - 2, body.len()),
+            format!("{} of {} lines", at + room - 2, body.len()),
             style::dim(),
         ));
     } else {
         lines.extend(body);
     }
-    frame.render_widget(Paragraph::new(lines), area);
+    frame.render_widget(Paragraph::new(lines), surface.content());
 }
 
 /// Everything the rows had to drop, on a screen of its own. A narrow window
@@ -997,9 +991,9 @@ fn draw_help(app: &App, frame: &mut ratatui::Frame, area: Rect) {
             Lang::En => en,
             Lang::Zh => zh,
         };
-        lines.push(Line::styled(format!(" {name}"), style::strong()));
+        lines.push(Line::styled(name.to_string(), style::strong()));
         for row in entries {
-            lines.push(Line::raw(format!("   {:<10} {}", row.keys, row.text(lang))));
+            lines.push(Line::raw(format!(" {:<10} {}", row.keys, row.text(lang))));
         }
     }
     // Everything here is a key with its sentence, so the screen is taller
@@ -1021,12 +1015,12 @@ fn draw_help(app: &App, frame: &mut ratatui::Frame, area: Rect) {
         let mut shown = vec![head];
         shown.extend(body.iter().skip(at).take(room - 2).cloned());
         shown.push(Line::styled(
-            format!(" {}/{}  ⇧⇩ more", at + room - 2, body.len()),
+            format!("{}/{}  ⇧⇩ more", at + room - 2, body.len()),
             style::dim(),
         ));
         lines = shown;
     }
-    frame.render_widget(Paragraph::new(lines), area);
+    frame.render_widget(Paragraph::new(lines), Surface::new(area).content());
 }
 
 /// One line for one event, for the reports that cannot be answered from the
