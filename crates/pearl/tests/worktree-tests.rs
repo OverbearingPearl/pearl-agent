@@ -81,7 +81,10 @@ fn legend(app: &App) -> String {
 }
 
 #[rstest]
-fn given_a_topic_in_a_git_repo_when_the_row_is_read_then_it_offers_the_worktree_keys() {
+fn given_a_topic_with_no_worktree_when_the_row_is_read_then_it_offers_only_o() {
+    // The row is a keyboard. With no tree to land, `O` would answer "no
+    // worktree; o gives it one" -- a key that cannot be pressed must not be
+    // printed. The two keys are one help row, but not one row on the screen.
     let dir = TempDir::new().unwrap();
     let root = repo(&dir);
     let queue = Queue::new();
@@ -92,8 +95,36 @@ fn given_a_topic_in_a_git_repo_when_the_row_is_read_then_it_offers_the_worktree_
     let said = legend(&app);
 
     assert!(
-        said.contains("o|O worktree"),
-        "the row forgot the pair: {said}"
+        said.contains("o worktree"),
+        "a topic that can take a tree lost o: {said}"
+    );
+    assert!(
+        !said.contains("O land"),
+        "a topic with no tree was offered the key that lands one: {said}"
+    );
+}
+
+#[rstest]
+fn given_a_bound_topic_when_the_row_is_read_then_it_offers_only_capital_o() {
+    let dir = TempDir::new().unwrap();
+    let root = repo(&dir);
+    let queue = Queue::new();
+    let (topic, _) = queue.topic("port the parser").unwrap();
+    queue
+        .bind_worktree(topic, "/tmp/parser-tree", &*root.to_string_lossy())
+        .unwrap();
+    queue.focus_on(topic).unwrap();
+    let app = App::new(queue).with_place(root, Policy::WorkspaceWrite);
+
+    let said = legend(&app);
+
+    assert!(
+        said.contains("O land"),
+        "a topic holding a tree lost the key that lands it: {said}"
+    );
+    assert!(
+        !said.contains("o worktree"),
+        "a topic already in a tree was offered the key that cuts another: {said}"
     );
 }
 
@@ -124,7 +155,7 @@ fn given_a_topic_outside_a_git_repo_when_the_row_is_read_then_it_hides_the_workt
     let said = legend(&app);
 
     assert!(
-        !said.contains("o|O worktree"),
+        !said.contains("o worktree") && !said.contains("O land"),
         "a tree cannot be cut here: {said}"
     );
 }
@@ -141,7 +172,7 @@ fn given_a_task_in_a_git_repo_when_the_row_is_read_then_it_hides_the_worktree_ke
     let said = legend(&app);
 
     assert!(
-        !said.contains("o|O worktree"),
+        !said.contains("o worktree") && !said.contains("O land"),
         "a task is not a work line: {said}"
     );
 }
