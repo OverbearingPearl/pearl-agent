@@ -156,6 +156,32 @@ one exception is the work the run must stop for — a dependency, `vendor/`,
 needs a row in that table in the same commit; an undeclared crate is reported,
 not exempted. The table is the only place the layers are declared.
 
+## Move the family's versions in step
+
+Every crate in the workspace shares `[workspace.package] version`, and each
+internal dependency carries that version beside its `path`. Cargo strips the
+path when it packages for the registry, so the version is all a dependent
+can resolve. A breaking change to an internal crate has to bump the minor
+for the whole workspace, not a patch on one crate: `0.1.x` means
+`>=0.1.0, <0.2.0`, so dependents take a patch silently and cannot take a
+minor at all. A crate whose version moved without the ones above it is a
+broken publish waiting to happen.
+
+Publish in `config/ci.toml`'s `layers.order`, bottom first. A crate cannot
+be published before the crates it depends on are visible in the registry,
+and a `cargo publish --dry-run` on a crate whose dependencies are still
+local passes in the workspace and fails on the registry.
+
+Before raising a minor, tighten the public surface of the crate you are
+changing. A `pub` item on a published crate is a promise to every dependent
+forever; an item a sibling does not import should be `pub(crate)` or absent.
+Do the shrinking in the same commit as the bump, so the version that becomes
+immutable is the one you meant to publish.
+
+A run ending on a published crate ends with `cargo publish --dry-run`, not
+`cargo test`. The dry run is the only check that packages the crate with its
+path dependencies stripped and resolves them against the registry.
+
 ## Record decisions in `docs/decisions/`
 
 A decision is written down when it departs from the ecosystem, when it reverses
