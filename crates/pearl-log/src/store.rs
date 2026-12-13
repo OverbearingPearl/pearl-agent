@@ -399,6 +399,18 @@ impl Store {
         self.write(Entry::answered(seq, call, content))
     }
 
+    /// A tool answer that carried a picture. The log keeps the reference, so
+    /// a replay can send the pixels again without a second copy of the file.
+    pub fn append_answered_with_images(
+        &mut self,
+        call: impl Into<String>,
+        content: impl Into<String>,
+        images: Vec<pearl_image::ImageRef>,
+    ) -> Result<u64> {
+        let seq = self.take_seq();
+        self.write(Entry::answered(seq, call, content).with_images(images))
+    }
+
     /// Append the summary of a folded range, recording the range it covers so
     /// a resumed run can show the view without paying for it again.
     pub fn append_fold(

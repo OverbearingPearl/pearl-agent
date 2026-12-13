@@ -33,7 +33,9 @@ carries. The log records references beside the entries that used them; a
 fold replaces words and never summarizes pixels. Replay reads the bytes
 back, checks the fingerprint and names a missing file in the message. Text
 and pictures share labels, so `图1` in the words names one part in the
-request (ADR 104-106).
+request. The host tool `look` returns an attached picture as an image part
+rather than a path, so a model can ask for pixels it no longer carries
+(ADR 104-106).
 
 ## Layers
 

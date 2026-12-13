@@ -2120,6 +2120,7 @@ impl<P: Provider + Sync> Runner<P> {
                             .enumerate()
                             .filter(|(_, call)| call.function.name != FANOUT)
                             .filter(|(_, call)| call.function.name != ASK)
+                            .filter(|(_, call)| call.function.name != "look")
                             .map(|(at, call)| {
                                 (
                                     at,
@@ -2193,6 +2194,32 @@ impl<P: Provider + Sync> Runner<P> {
                             // so the command's words are all there is to read.
                             _ => !looked,
                         };
+                        // `look` is a host tool: pixels are not a string, so
+                        // its answer is built here rather than by the shell
+                        // registry. The log keeps the reference beside the
+                        // tool message, so a replay sends the same picture.
+                        for call in completion
+                            .tool_calls
+                            .iter()
+                            .filter(|c| c.function.name == "look")
+                        {
+                            let args: Value = serde_json::from_str(&call.function.arguments)
+                                .unwrap_or(Value::Null);
+                            let _ = self.queue.note(id, "looking at a picture on this row");
+                            let (said, refs, parts) = match look_image(&self.queue, id, &args) {
+                                Ok(found) => found,
+                                Err(why) => (why, Vec::new(), Vec::new()),
+                            };
+                            let said = format!("{said}\n[round {rounds}]");
+                            self.store.append_answered_with_images(
+                                call.id.clone(),
+                                said.clone(),
+                                refs,
+                            )?;
+                            messages.push(
+                                ChatMessage::tool_result(call.id.clone(), said).with_images(parts),
+                            );
+                        }
                         for ((at, _), mut output) in asked.iter().zip(outputs) {
                             let call = &completion.tool_calls[*at];
                             if let Some(notice) = output.notice.clone() {
@@ -3671,6 +3698,34 @@ fn wire_images(entry: &Entry) -> (Vec<ImagePart>, Vec<String>) {
     (parts, missing)
 }
 
+fn look_image(
+    queue: &Queue,
+    id: NodeId,
+    args: &Value,
+) -> Result<(String, Vec<pearl_image::ImageRef>, Vec<ImagePart>), String> {
+    let label = args.get("label").and_then(Value::as_str);
+    let name = args.get("name").and_then(Value::as_str);
+    let found = queue.images(id).into_iter().find(|image| {
+        label.is_some_and(|l| image.label == l) || name.is_some_and(|n| image.name == n)
+    });
+    let Some(reference) = found else {
+        return Err(String::from(
+            "no picture on this row has that label or name",
+        ));
+    };
+    let bytes = std::fs::read(&reference.path)
+        .map_err(|_| format!("{} is no longer on disk", reference.name))?;
+    if !reference.matches(&bytes) {
+        return Err(format!(
+            "{} changed on disk since it was attached",
+            reference.name
+        ));
+    }
+    let said = format!("looked at 图{} {}", reference.label, reference.name);
+    let part = ImagePart::new(reference.label.clone(), reference.mime, bytes);
+    Ok((said, vec![reference], vec![part]))
+}
+
 fn request_images(messages: &[ChatMessage]) -> u32 {
     messages
         .iter()
@@ -3834,6 +3889,7 @@ fn run_suite(root: &std::path::Path, command: &str) -> Result<(), String> {
 #[cfg(test)]
 mod image_replay_tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn given_a_logged_picture_when_the_history_is_replayed_then_the_request_carries_pixels() {
@@ -3852,6 +3908,23 @@ mod image_replay_tests {
             messages[0].image_parts[0].data_url(),
             "data:image/png;base64,TWFu"
         );
+    }
+
+    #[test]
+    fn given_a_picture_on_the_row_when_the_model_looks_at_it_by_label_then_pixels_come_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shot.png");
+        std::fs::write(&path, b"Man").unwrap();
+        let queue = Queue::new();
+        let (id, _) = queue.append("look at this");
+        let reference = pearl_image::ImageRef::new("1", &path, b"Man").unwrap();
+        queue.attach_images(id, vec![reference]).unwrap();
+
+        let (said, refs, parts) = look_image(&queue, id, &json!({"label":"1"})).unwrap();
+
+        assert_eq!(said, "looked at 图1 shot.png");
+        assert_eq!(refs.len(), 1);
+        assert_eq!(parts[0].data_url(), "data:image/png;base64,TWFu");
     }
 
     #[test]

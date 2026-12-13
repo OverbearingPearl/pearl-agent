@@ -404,6 +404,11 @@ impl ToolRegistry {
                 json!({"type":"object","properties":{"path":{"type":"string"},"paths":{"type":"array","items":{"type":"string"}},"offset":{"type":"integer"},"limit":{"type":"integer"}}}),
             ),
             ToolSpec::new(
+                "look",
+                "Look again at a picture this row already carries. Pass `label` (the number beside the `📎` line in the report) or `name` (its file name). The pixels come back as an image in this tool's answer; text descriptions are not a substitute. A missing or changed file is named instead of silently skipped.",
+                json!({"type":"object","properties":{"label":{"type":"string"},"name":{"type":"string"}}}),
+            ),
+            ToolSpec::new(
                 "search",
                 "Find lines containing text across the workspace, as path:line:text. Cheaper than a shell command, which pays for a workspace baseline. `text` is literal (a leading ^ means the line starts with it), `path` narrows the search to one directory or file, named relative to the workspace root, `glob` narrows to file names and takes one pattern (`*.rs`), `ignore_case` folds case. Use this to find where something is, then read that range. A recursive `grep` in the shell answers the same question and also reads the build output and the virtualenvs the tree ignores, which in a Rust repository is tens of gigabytes.",
                 json!({"type":"object","properties":{"text":{"type":"string"},"path":{"type":"string"},"glob":{"type":"string"},"ignore_case":{"type":"boolean"}},"required":["text"]}),
