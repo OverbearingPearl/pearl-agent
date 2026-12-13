@@ -1625,6 +1625,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pearl-image"
+version = "0.2.0"
+dependencies = [
+ "rstest",
+ "serde",
+]
+
+[[package]]
 name = "pearl-log"
 version = "0.2.0"
 dependencies = [

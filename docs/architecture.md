@@ -10,6 +10,7 @@ and the mechanisms.
 | Crate | Layer | Responsibility |
 |-------|-------|----------------|
 | `pearl-core` | core | The task queue: tree data, node state machine, scheduler. The moat. |
+| `pearl-image` | core | Multimodal evidence: a row-held reference and a wire-ready picture part. |
 | `pearl-log` | log | Append-only JSONL log; fold as a projection. |
 | `pearl-provider` | adapters | One provider interface over an OpenAI-compatible wire; DeepSeek first. |
 | `pearl-tools` | adapters | Read, anchored revertible edit, write; the per-OS sandbox; the workspace baseline, the copy a fan-out gives each child, and the discovery scope that says what all of them may find. |
