@@ -34,8 +34,11 @@ fold replaces words and never summarizes pixels. Replay reads the bytes
 back, checks the fingerprint and names a missing file in the message. Text
 and pictures share labels, so `图1` in the words names one part in the
 request. The host tool `look` returns an attached picture as an image part
-rather than a path, so a model can ask for pixels it no longer carries
-(ADR 104-106).
+rather than a path, so a model can ask for pixels it no longer carries.
+When no picture is on the row, the host tool `request_image(reason)` stops
+the row and asks the human for one; answering that question carries the new
+picture into the next request with the reason beside it. A model asks for
+evidence; it never captures the screen (ADR 104-107).
 
 ## Layers
 

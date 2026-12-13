@@ -61,6 +61,42 @@ gwt! {
 }
 
 gwt! {
+    given "a row waiting because the model asked for a picture"
+    when "the human answers with only a picture"
+    then "the row carries it, resumes, and the report shows it" {
+        let (mut app, id) = vision_app();
+        app.queue.start(id).unwrap();
+        app.queue
+            .ask(
+                id,
+                "This task needs a picture: the error dialog. Attach it with s, or answer with words.",
+            )
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("error.png");
+        std::fs::write(&path, b"image bytes").unwrap();
+        app.mode = Mode::Input(Input::new(InputKind::Answer(id), ""));
+        app.paste(path.to_str().unwrap());
+
+        assert!(
+            app.prompt_line().contains("1 attached"),
+            "the answer does not say a picture is waiting"
+        );
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+        assert_eq!(
+            app.queue.get(id).unwrap().state,
+            pearl_core::NodeState::Running,
+            "the picture did not answer the question"
+        );
+        assert_eq!(app.queue.images(id).len(), 1);
+        let said = visible(&app);
+        assert!(said.contains("📎 1 error.png"), "{said}");
+        assert!(!said.contains("This task needs a picture"), "{said}");
+    }
+}
+
+gwt! {
     given "a draft with a picture pasted into the wrong row"
     when "the human presses Escape"
     then "no picture is attached and the draft is gone" {

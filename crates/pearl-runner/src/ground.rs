@@ -31,7 +31,10 @@ pub fn words(root: &Path, policy: Policy, network: Network) -> String {
          A picture on this row is named by a `📎` line in the report. Call `look` \
          with its label when you need the pixels again; a file path and a text \
          description are not the picture. If the picture left the window, `look` \
-         brings it back as an image in the tool answer.\n\n\
+         brings it back as an image in the tool answer. If the row has no picture \
+         and the pixels matter, call `request_image` with the reason and wait: the \
+         human attaches one on this row, or answers with words. Never capture a \
+         screen yourself.\n\n\
          Your first message is what the work will cost, not the work: no tool call, \
          one sentence naming the change you will make, then a block that opens with \
          ```plan, three lines -- rounds: 8, tokens: 150k, minutes: 1 -- and the \

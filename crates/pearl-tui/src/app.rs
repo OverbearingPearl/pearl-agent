@@ -3591,6 +3591,36 @@ impl App {
         }
     }
 
+    /// Copy staged pictures into the row's scratch and attach them. Returns
+    /// how many made it: a failed copy must not silently drop a picture the
+    /// human can no longer see in the draft.
+    fn attach_staged(&mut self, id: NodeId, pictures: Vec<StagedImage>) -> usize {
+        let mut attached = Vec::new();
+        for staged in pictures {
+            let path = std::env::temp_dir().join(format!(
+                "pearl-image-{}-{}-{}",
+                std::process::id(),
+                id,
+                staged.reference.label
+            ));
+            if std::fs::write(&path, &staged.bytes).is_ok() {
+                let mut reference = staged.reference;
+                reference.path = path;
+                attached.push(reference);
+            }
+        }
+        if attached.is_empty() {
+            return 0;
+        }
+        let count = attached.len();
+        let outcome = self.queue.attach_images(id, attached);
+        if self.did("attach", outcome).is_some() {
+            count
+        } else {
+            0
+        }
+    }
+
     fn commit_input(&mut self) {
         self.completion = None;
         let Mode::Input(input) = std::mem::replace(&mut self.mode, Mode::Normal) else {
@@ -3598,7 +3628,24 @@ impl App {
         };
         let aim = input.kind.aim();
         let pictures = input.pictures.clone();
-        let text = input.draft.into_text();
+        let answering = matches!(input.kind, InputKind::Answer(_));
+        // An answer wakes the runner. Attach before that wake, or the round
+        // can ask for the picture in the same breath the human supplied it.
+        let early = if answering {
+            aim.map(|id| self.attach_staged(id, pictures.clone()))
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let mut text = input.draft.into_text();
+        if answering && text.trim().is_empty() && !pictures.is_empty() {
+            let names = pictures
+                .iter()
+                .map(|p| format!("图{} {}", p.reference.label, p.reference.name))
+                .collect::<Vec<_>>()
+                .join(", ");
+            text = format!("here is the picture: {names}");
+        }
         match input.kind {
             InputKind::Topic => {
                 // A line of work starts at the root, whatever level the words
@@ -3633,8 +3680,24 @@ impl App {
                 // asks is a new one, and refusing it too would be silencing
                 // a conversation the human just joined.
                 self.declined.retain(|held| *held != id);
-                let outcome = self.queue.answer(id, text);
-                self.did("answer", outcome);
+                let outcome = self.queue.answer(id, text.clone());
+                if self.did("answer", outcome).is_none() {
+                    // The row moved while the answer was being written. Undo
+                    // the early attachment and put the whole draft back: a
+                    // human who pasted a picture must not have to find it
+                    // again on disk.
+                    if early > 0 {
+                        for staged in &pictures {
+                            let _ = self.queue.detach_image(id, &staged.reference.label);
+                        }
+                    }
+                    if !pictures.is_empty() {
+                        let mut input = Input::new(InputKind::Answer(id), text);
+                        input.pictures = pictures.clone();
+                        input.focused = false;
+                        self.mode = Mode::Input(input);
+                    }
+                }
             }
             InputKind::Nest(id) => {
                 let outcome = self
@@ -3753,32 +3816,20 @@ impl App {
         // Staged pictures become row facts only when the words land. A row
         // that refused the steering kept its draft, so its pictures stay in
         // memory with the words rather than being copied to disk somewhere
-        // the human cannot see.
-        if !pictures.is_empty()
+        // the human cannot see. An answer attached them before the wake and
+        // is counted already.
+        let attached = if early > 0 {
+            early
+        } else if !pictures.is_empty()
             && matches!(self.mode, Mode::Normal)
             && let Some(id) = aim
         {
-            let mut attached = Vec::new();
-            for staged in pictures {
-                let path = std::env::temp_dir().join(format!(
-                    "pearl-image-{}-{}-{}",
-                    std::process::id(),
-                    id,
-                    staged.reference.label
-                ));
-                if std::fs::write(&path, &staged.bytes).is_ok() {
-                    let mut reference = staged.reference;
-                    reference.path = path;
-                    attached.push(reference);
-                }
-            }
-            if !attached.is_empty() {
-                let count = attached.len();
-                let outcome = self.queue.attach_images(id, attached);
-                if self.did("attach", outcome).is_some() {
-                    self.notice = Some(format!("attached {count} picture(s) to this row"));
-                }
-            }
+            self.attach_staged(id, pictures)
+        } else {
+            0
+        };
+        if attached > 0 {
+            self.notice = Some(format!("attached {attached} picture(s) to this row"));
         }
     }
 

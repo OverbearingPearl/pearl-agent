@@ -378,6 +378,20 @@ impl Store {
             .map(|entry| entry.content))
     }
 
+    /// Append a message that carried pictures. A picture a human attaches to
+    /// a row is evidence for the conversation, not just a mark on the screen:
+    /// the reference goes into the log so the next request can carry the
+    /// pixels and a fold still takes away only words.
+    pub fn append_with_images(
+        &mut self,
+        role: crate::entry::Role,
+        content: impl Into<String>,
+        images: Vec<pearl_image::ImageRef>,
+    ) -> Result<u64> {
+        let seq = self.take_seq();
+        self.write(Entry::new(seq, role, content).with_images(images))
+    }
+
     /// Append an assistant message that asked for tools, with the calls it
     /// asked for, so a replay can answer them.
     pub fn append_asked(

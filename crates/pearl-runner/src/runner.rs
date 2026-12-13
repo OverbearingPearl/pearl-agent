@@ -32,6 +32,10 @@ const FANOUT: &str = "subagent";
 /// The tool that lets a task stop and ask the human a question. The loop runs
 /// it itself: the answer is the human's next message, not a workspace call.
 const ASK: &str = "ask";
+/// The tool that asks a human for a picture. Like `ask`, the loop waits on the
+/// row; unlike `ask`, it asks for evidence and never reaches for a screen of
+/// its own. The human attaches a picture and answers on the same row.
+const REQUEST_IMAGE: &str = "request_image";
 /// The visible row that lands a topic's worktree. It is a row like any other:
 /// the human can hold it, move it, read why it refused (ADR 95).
 const WORKTREE_LANDING: &str = "land worktree:";
@@ -40,7 +44,9 @@ const WORKTREE_LANDING: &str = "land worktree:";
 const WORKTREE_TARGET: &str = "worktree-topic:";
 
 fn wants_ask(c: &pearl_provider::Completion) -> bool {
-    c.tool_calls.iter().any(|t| t.function.name == ASK)
+    c.tool_calls
+        .iter()
+        .any(|t| t.function.name == ASK || t.function.name == REQUEST_IMAGE)
 }
 
 fn wants_fanout(c: &pearl_provider::Completion) -> bool {
@@ -471,6 +477,11 @@ pub struct Runner<P: Provider> {
     /// is told, because a page that is refused in silence is a model that
     /// writes the same page again.
     page_nothing: bool,
+    /// Pictures already put into this row's conversation. They stay on the
+    /// row as marks the human can see; only the first human turn after one is
+    /// attached carries the pixels, or the next ten rounds pay to see the
+    /// same screenshot again.
+    images_logged: std::collections::HashMap<NodeId, std::collections::HashSet<(String, u128)>>,
 }
 
 /// How many of the newest tool outputs a request carries whole. They are the
@@ -514,6 +525,7 @@ impl<P: Provider + Sync> Runner<P> {
             asking: None,
             page_refused: false,
             page_nothing: false,
+            images_logged: std::collections::HashMap::new(),
             meter: Meter::new(),
         }
     }
@@ -688,6 +700,11 @@ impl<P: Provider + Sync> Runner<P> {
             ASK,
             "Stop and ask the human one question when the answer decides what to do next and guessing would waste the work. The task waits, visibly, until they answer; the answer arrives as the next message.",
             serde_json::json!({"type":"object","properties":{"question":{"type":"string"}},"required":["question"]}),
+        ));
+        specs.push(pearl_provider::ToolSpec::new(
+            REQUEST_IMAGE,
+            "Stop and ask the human to attach a picture when pixels are needed and no picture is on this row. Say why in `reason`; the row waits until they attach one with s and a pasted picture path, or answer with words. This never takes a screenshot: asking for evidence is not capturing it.",
+            serde_json::json!({"type":"object","properties":{"reason":{"type":"string"}},"required":["reason"]}),
         ));
         specs.push(pearl_provider::ToolSpec::new(
             FANOUT,
@@ -1380,6 +1397,7 @@ impl<P: Provider + Sync> Runner<P> {
             asking: None,
             page_refused: false,
             page_nothing: false,
+            images_logged: std::collections::HashMap::new(),
         }
     }
 
@@ -1758,8 +1776,8 @@ impl<P: Provider + Sync> Runner<P> {
             // the human's words are read makes the words unreachable: pressing
             // space would stop the row again, forever, without ever seeing what
             // they said.
-            for text in self.read_steering(id)? {
-                messages.push(ChatMessage::new(Role::User, text));
+            for message in self.read_steering(id)? {
+                messages.push(message);
             }
             // Another line can write to the shared tree while this one is
             // working. Say what landed since the last round in the round that
@@ -2085,7 +2103,32 @@ impl<P: Provider + Sync> Runner<P> {
                         .and_then(|q| q.as_str())
                         .unwrap_or("")
                         .to_string();
-                    let said = self.wait_for_human(id, &question).await;
+                    let said = self.wait_for_human(id, &question, "waiting for you").await;
+                    self.store.append_answered(call.id.clone(), said.clone())?;
+                    messages.push(ChatMessage::tool_result(call.id.clone(), said));
+                }
+                // A request for a picture is the same wait with a different
+                // ask: the row says what is missing and how to supply it. No
+                // screen is captured here; the human provides the evidence.
+                for call in completion
+                    .tool_calls
+                    .iter()
+                    .filter(|c| c.function.name == REQUEST_IMAGE)
+                {
+                    let args: Value =
+                        serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
+                    let reason = args
+                        .get("reason")
+                        .and_then(|q| q.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or("the pixels matter to this task")
+                        .to_string();
+                    let question = format!(
+                        "This task needs a picture: {reason}\nAttach it on this row with s, paste the picture path into the draft, and press Enter. You can answer with words instead if you have no picture."
+                    );
+                    let said = self
+                        .wait_for_human(id, &question, "waiting for a picture")
+                        .await;
                     self.store.append_answered(call.id.clone(), said.clone())?;
                     messages.push(ChatMessage::tool_result(call.id.clone(), said));
                 }
@@ -2120,6 +2163,7 @@ impl<P: Provider + Sync> Runner<P> {
                             .enumerate()
                             .filter(|(_, call)| call.function.name != FANOUT)
                             .filter(|(_, call)| call.function.name != ASK)
+                            .filter(|(_, call)| call.function.name != REQUEST_IMAGE)
                             .filter(|(_, call)| call.function.name != "look")
                             .map(|(at, call)| {
                                 (
@@ -2211,6 +2255,15 @@ impl<P: Provider + Sync> Runner<P> {
                                 Err(why) => (why, Vec::new(), Vec::new()),
                             };
                             let said = format!("{said}\n[round {rounds}]");
+                            // The tool answer already carried these pixels.
+                            // Mark them sent so the next human turn does not
+                            // send the same picture a second time.
+                            if !refs.is_empty() {
+                                let seen = self.images_logged.entry(id).or_default();
+                                for image in &refs {
+                                    seen.insert((image.label.clone(), image.fingerprint));
+                                }
+                            }
                             self.store.append_answered_with_images(
                                 call.id.clone(),
                                 said.clone(),
@@ -2436,12 +2489,12 @@ impl<P: Provider + Sync> Runner<P> {
     /// as the human's next message, so the model reads it where a person would
     /// put it. A task taken away, finished or failed while the question stands
     /// ends the wait -- a question nobody can answer is not a reason to hang.
-    async fn wait_for_human(&mut self, id: NodeId, question: &str) -> String {
+    async fn wait_for_human(&mut self, id: NodeId, question: &str, note: &str) -> String {
         // The line is written while the row is still running: a note is only
         // kept on a running row, and asking first put the row in the state
         // that refused it -- so the one line that said the loop was waiting on
         // a human was the one line that never landed.
-        let _ = self.queue.note(id, "waiting for you");
+        let _ = self.queue.note(id, note);
         if let Err(e) = self.queue.ask(id, question) {
             return format!("ask: {e}");
         }
@@ -2477,9 +2530,22 @@ impl<P: Provider + Sync> Runner<P> {
     /// reads it from the record rather than being told it twice. A task whose
     /// state has moved on drains nothing: the words stay on the row for
     /// whoever picks the work up next.
-    fn read_steering(&mut self, id: NodeId) -> Result<Vec<String>, RunnerError> {
+    fn read_steering(&mut self, id: NodeId) -> Result<Vec<ChatMessage>, RunnerError> {
         let mut read = Vec::new();
         let mut asking = self.asking.take();
+        // Pictures belong to the row, but a request is built from the log:
+        // without this, a person attaches a screenshot, presses Enter, and the
+        // next round sees only the words. A per-row set remembers what this
+        // conversation already sent. Reading the whole log here would copy a
+        // night of work into memory just to answer one line.
+        let known = self.images_logged.get(&id).cloned().unwrap_or_default();
+        let mut fresh = Some(
+            self.queue
+                .images(id)
+                .into_iter()
+                .filter(|image| !known.contains(&(image.label.clone(), image.fingerprint)))
+                .collect::<Vec<_>>(),
+        );
         for event in Scheduler::new().at_boundary(&mut self.queue, id) {
             if let Event::SteeringInjected { text, .. } = event {
                 // The first thing the human says after a question answers it,
@@ -2491,8 +2557,38 @@ impl<P: Provider + Sync> Runner<P> {
                     Some(asked) => format!("{text}\n\n[answering: {asked}]"),
                     None => text,
                 };
-                self.store.append(EntryRole::User, text.clone())?;
-                read.push(text);
+                let images = fresh.take().unwrap_or_default();
+                if !images.is_empty() {
+                    let seen = self.images_logged.entry(id).or_default();
+                    for image in &images {
+                        seen.insert((image.label.clone(), image.fingerprint));
+                    }
+                }
+                let text = if images.is_empty() {
+                    text
+                } else {
+                    let labels = images
+                        .iter()
+                        .map(|i| format!("图{} {}", i.label, i.name))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("{text}\n\n[attached: {labels}]")
+                };
+                let message = if images.is_empty() {
+                    self.store.append(EntryRole::User, text.clone())?;
+                    ChatMessage::new(Role::User, text.clone())
+                } else {
+                    let (parts, missing) = image_parts(&images);
+                    let said = with_missing(text.clone(), missing);
+                    self.store
+                        .append_with_images(EntryRole::User, said.clone(), images)?;
+                    ChatMessage::new(Role::User, said).with_images(parts)
+                };
+                // The turn is handed back as a message too: rebuilding the
+                // conversation from the log is not guaranteed before the next
+                // request, and a picture read only from the log would be lost
+                // in the one request that answers the human.
+                read.push(message);
             }
         }
         self.asking = asking;
@@ -3678,10 +3774,10 @@ fn collapsed(
 /// The pictures an entry put on the wire, and the names of any that could not
 /// be read back. A missing file is said in the message rather than dropped in
 /// silence: the model must know that `图1` names nothing.
-fn wire_images(entry: &Entry) -> (Vec<ImagePart>, Vec<String>) {
+fn image_parts(images: &[pearl_image::ImageRef]) -> (Vec<ImagePart>, Vec<String>) {
     let mut parts = Vec::new();
     let mut missing = Vec::new();
-    for reference in &entry.images {
+    for reference in images {
         match std::fs::read(&reference.path) {
             Ok(bytes) if reference.matches(&bytes) => parts.push(ImagePart::new(
                 reference.label.clone(),
@@ -3696,6 +3792,10 @@ fn wire_images(entry: &Entry) -> (Vec<ImagePart>, Vec<String>) {
         }
     }
     (parts, missing)
+}
+
+fn wire_images(entry: &Entry) -> (Vec<ImagePart>, Vec<String>) {
+    image_parts(&entry.images)
 }
 
 fn look_image(

@@ -32,7 +32,9 @@ a flat list you edit by keyboard.
 - `y` copies the focused task — words, notices, answer — to the clipboard.
 - Paste the path of a saved picture into `s`/`n`/`r` to stage it for that row;
   the draft says how many are attached, and `␛` drops them with the words.
-  A model without image input refuses the picture.
+  A model without image input refuses the picture. When a row says it needs a
+  picture, `s` and a pasted path are the answer — words are optional. The
+  model can ask for a picture but PEARL never captures one on its own (ADR 107).
 - `o` gives a topic its own git worktree; `O` queues one row that lands it
   (ADR 95).
 - `B` asks the selected row's house for its balance again, ignoring the

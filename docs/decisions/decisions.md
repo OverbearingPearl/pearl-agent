@@ -103,4 +103,5 @@
 | 0104 | [Multimodal evidence lives in its own core crate](0104-multimodal-evidence-lives-in-its-own-core-crate.md) | Accepted |
 | 0105 | [A fold never summarizes a picture](0105-a-fold-never-summarizes-a-picture.md) | Accepted |
 | 0106 | [Pictures are staged on the draft](0106-pictures-are-staged-on-the-draft.md) | Accepted |
+| 0107 | [A model asks for a picture, it never captures one](0107-a-model-asks-for-a-picture-it-never-captures-one.md) | Accepted |
 
