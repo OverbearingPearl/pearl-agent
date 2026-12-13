@@ -271,16 +271,21 @@ impl Fetcher {
             // not keep the new target from starting its own fetch.
             self.in_flight
                 .store(false, std::sync::atomic::Ordering::SeqCst);
+            // Only a house with a key and a published endpoint becomes a
+            // target. Leaving a target behind for an unsupported house makes
+            // the next tick see `due(None)` and fire a fetch that can only
+            // fail -- turning a house with no balance into `bal ?`.
+            *target = None;
+            if key.is_none() || !supports(&house) {
+                self.publish(&house, BalanceState::Unsupported, now);
+                return;
+            }
             *target = key.as_deref().map(|key| Target {
                 house: house.clone(),
                 key: key.to_string(),
                 at: 0,
                 value: None,
             });
-            if key.is_none() || !supports(&house) {
-                self.publish(&house, BalanceState::Unsupported, now);
-                return;
-            }
             self.publish(&house, BalanceState::Pending, now);
         }
         let Some(t) = target.as_ref() else {
@@ -442,5 +447,41 @@ mod fetcher_tests {
         assert_eq!(house, "deepseek");
         assert_eq!(state, BalanceState::Ready(String::from("110.00 CNY")));
         assert_eq!(at, 1000);
+    }
+
+    #[test]
+    fn given_an_unsupported_house_when_two_ticks_pass_then_it_never_turns_into_a_failed_balance() {
+        // A dashscope row with a key has no balance endpoint. The first tick
+        // marks it Unsupported; without a target the second tick has nothing
+        // to fetch, so the status line stays silent instead of showing `bal ?`.
+        let slot: Slot = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let fetcher = Fetcher::new(
+            slot.clone(),
+            Signal::default(),
+            std::sync::Arc::new(|| (String::from("dashscope"), Some(String::from("sk-test")))),
+        );
+        fetcher.observe(1000);
+        fetcher.observe(2000);
+        let (house, state, _) = slot.lock().unwrap().clone().unwrap();
+        assert_eq!(house, "dashscope");
+        assert_eq!(
+            state,
+            BalanceState::Unsupported,
+            "an unsupported house must stay silent, not become a failed balance"
+        );
+    }
+
+    #[test]
+    fn given_a_house_with_no_key_when_two_ticks_pass_then_it_never_turns_into_a_failed_balance() {
+        let slot: Slot = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let fetcher = Fetcher::new(
+            slot.clone(),
+            Signal::default(),
+            std::sync::Arc::new(|| (String::from("deepseek"), None)),
+        );
+        fetcher.observe(1000);
+        fetcher.observe(2000);
+        let (_, state, _) = slot.lock().unwrap().clone().unwrap();
+        assert_eq!(state, BalanceState::Unsupported);
     }
 }
