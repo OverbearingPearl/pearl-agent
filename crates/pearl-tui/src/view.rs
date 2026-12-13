@@ -276,6 +276,11 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect) {
     };
     let (rows, _) = pane_rows(app, area.height);
     let parts = Layout::vertical([Constraint::Length(rows), Constraint::Min(0)]).split(area);
+    // Leave the measured windows where a wheel event can find them. The same
+    // split the panes are drawn into is the one a pointer sees, so routing a
+    // scroll by these rectangles agrees with what the eye was looking at.
+    app.queue_rect.set(parts[0]);
+    app.report_rect.set(parts[1]);
     render_list(app, frame, parts[0]);
     render_report(app, frame, parts[1]);
 }

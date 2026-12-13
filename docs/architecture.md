@@ -66,6 +66,16 @@ one in front of the eye. Reading is not a mode you enter — the queue is what t
 attention rests on while the agent generates, and the report is what it reads
 while shaping the next task.
 
+The wheel is an input like a key, not a second focus. A wheel event carries a
+cell but no window, so the view leaves the queue and report rectangles where it
+drew them (`App::queue_rect`, `App::report_rect`) and `handle_mouse` sends the
+roll to the pane holding the pointer: focus in the queue (`move_focus`), read-back
+in the report (`scroll_report`). A single-pane surface routes the whole body to
+that pane; a split routes by rectangle and leaves the other pane alone. A click
+is not a wheel and moves nothing — there is no click-to-focus. Mouse capture is
+enabled with the surface and popped on every way out, including a panic, so a
+shell never inherits it.
+
 A key that does not apply is refused by the queue, and the surface shows the
 reason on a line above the keys: `pause: this task is done, needs queued or
 running`. The message speaks of the state, not the id — the id is a handle

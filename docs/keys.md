@@ -36,6 +36,15 @@ a flat list you edit by keyboard.
   five-minute interval. A house with no balance endpoint stays silent; the
   known value is kept with a `~` if the ask fails.
 
+The wheel scrolls the window it is over: over the queue it moves the focused
+row, over the report it reads back and returns to the newest. With `1` (queue
+only) or `2` (report only) the whole body is that window; `3` splits them again.
+A wheel needs no startup flag and changes no setting. To copy a whole answer,
+use `y`, which sends clean text to the clipboard — the terminal's drag-to-select
+is a fallback on most terminals once mouse capture is on, and may need a
+modifier such as Option or Shift. A plain click does nothing: focus moves only
+by keyboard or wheel.
+
 Keys are ASCII. With an input method in full-width punctuation `:` arrives as
 `：` and is not a key: make it half-width, as for every terminal program. PEARL
 does not guess an input method's state, and adds no full-width aliases.

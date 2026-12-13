@@ -9,7 +9,8 @@
 //! Key handling is pure: it mutates the queue and the mode and needs no
 //! terminal, so the stories drive it with synthetic keys.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+use ratatui::layout::Rect;
 
 use crate::aside::Aside;
 use crate::draft;
@@ -954,6 +955,13 @@ pub struct App {
     /// a scrollback is a place only the view can measure, so the view leaves
     /// the measurement here and the next motion reads it.
     pub report_len: std::cell::Cell<usize>,
+    /// Where the two panes were laid out on the last frame. A wheel event
+    /// carries a screen cell but no notion of which window it landed in; the
+    /// view leaves both rectangles here as it draws, so the event can be
+    /// routed to the window under the pointer. A frame is drawn before the
+    /// first event is read, so there is always a layout to route against.
+    pub queue_rect: std::cell::Cell<Rect>,
+    pub report_rect: std::cell::Cell<Rect>,
     /// The document's length when the human last walked back, so the distance
     /// they chose is carried across the rounds that landed since.
     pub report_seen: std::cell::Cell<usize>,
@@ -1061,6 +1069,8 @@ impl App {
             report_back: 0,
             report_moved: false,
             report_len: std::cell::Cell::new(0),
+            queue_rect: std::cell::Cell::new(Rect::default()),
+            report_rect: std::cell::Cell::new(Rect::default()),
             report_seen: std::cell::Cell::new(0),
             report_of,
             show_thinking: false,
@@ -2153,6 +2163,47 @@ impl App {
     fn report_line(&mut self, lines: isize) -> bool {
         self.scroll_report(lines);
         true
+    }
+
+    /// Route a wheel event to the window under the pointer.
+    ///
+    /// A cell means nothing without a layout to read it against: the view
+    /// leaves both pane rectangles where it drew them, and a wheel is sent to
+    /// the one holding the pointer. In a single-pane surface there is no
+    /// choice to make -- the whole body is that pane, whatever row the pointer
+    /// is on. Buttons other than the wheel are not actions on the surface: a
+    /// click is never a stand-in for a key (there is no click-to-focus).
+    pub fn handle_mouse(&mut self, mouse: MouseEvent) -> bool {
+        let lines = match mouse.kind {
+            MouseEventKind::ScrollDown => 1,
+            MouseEventKind::ScrollUp => -1,
+            _ => return false,
+        };
+        // A screen that replaced the panes owns the wheel. Routing by a rect
+        // left behind by the last normal frame would scroll a window nobody
+        // can see.
+        if self.help || self.read || self.picker.is_some() {
+            return false;
+        }
+        let contains = |rect: Rect| {
+            mouse.column >= rect.x
+                && mouse.column < rect.x.saturating_add(rect.width)
+                && mouse.row >= rect.y
+                && mouse.row < rect.y.saturating_add(rect.height)
+        };
+        match self.panes {
+            Panes::Queue => self.queue_line(lines),
+            Panes::Report => self.report_line(lines),
+            Panes::Split => {
+                if contains(self.queue_rect.get()) {
+                    self.queue_line(lines)
+                } else if contains(self.report_rect.get()) {
+                    self.report_line(lines)
+                } else {
+                    false
+                }
+            }
+        }
     }
 
     /// Enter the focused task's level, saying so when it has none.

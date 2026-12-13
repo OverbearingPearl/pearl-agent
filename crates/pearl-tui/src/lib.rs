@@ -34,7 +34,10 @@ use std::io::{self, Stdout};
 use std::time::Duration;
 
 use crossterm::cursor::SetCursorStyle;
-use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyModifiers};
+use crossterm::event::{
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    Event, KeyModifiers,
+};
 #[cfg(not(windows))]
 use crossterm::event::{
     KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
@@ -365,6 +368,10 @@ pub fn run_with_usage(
     let mut screen = Screen::new(io::stdout(), asked);
     enable_raw_mode()?;
     execute!(stdout, EnableBracketedPaste)?;
+    // The wheel is a surface input like a key, so ask for it while the surface
+    // is live and hand the terminal back with the capture on exit. The restore
+    // path and the panic hook both pop it, so no shell is left reading cells.
+    execute!(stdout, EnableMouseCapture)?;
     execute!(stdout, EnterAlternateScreen)?;
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
@@ -468,7 +475,13 @@ pub fn restore(out: &mut impl io::Write, asked: bool) {
     // leaving the shell reading keys the next program never asked for.
     // Popping last works either way: a terminal that does not save the mode
     // sees the same two operations, only in the other order.
-    execute!(out, DisableBracketedPaste, LeaveAlternateScreen).ok();
+    execute!(
+        out,
+        DisableBracketedPaste,
+        DisableMouseCapture,
+        LeaveAlternateScreen
+    )
+    .ok();
     if asked {
         pop_key_flags(out).ok();
     }
@@ -1146,6 +1159,12 @@ fn event_loop(
                 // and one paragraph becomes a task plus a prompt nobody asked
                 // for -- the same shape an IME's unconfirmed spelling takes.
                 Event::Paste(text) => app.paste(&text),
+                // A wheel carries a cell, not a window. The surface routes it
+                // against the rectangles the last frame drew, so it reaches
+                // the pane the pointer is over (or the only pane there is).
+                Event::Mouse(mouse) => {
+                    app.handle_mouse(mouse);
+                }
                 _ => {}
             }
         }
