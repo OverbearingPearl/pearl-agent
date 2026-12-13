@@ -72,11 +72,13 @@ Nothing in the family reaches back into the product.
 
 ### What depends on what
 
-An arrow points from the crate that **uses** to the one it uses. Colour marks
-the layer; only internal crates show their modules, and no arrow ends on a
-module. Grey dashed boxes are separate repositories: a crate boundary is all a
-consumer is allowed to know. Dashed arrows are dev dependencies, present when
-the stories run and absent from the shipped binary.
+An arrow points from the crate that **uses** to the one it uses. When one
+crate uses every crate inside a layer, the arrow ends on the layer box instead
+of fanning out to its members; a partial dependency still names its crate.
+Colour marks the layer; only internal crates show their modules, and no arrow
+ends on a module. Grey dashed boxes are separate repositories: a crate
+boundary is all a consumer is allowed to know. Dashed arrows are dev
+dependencies, present when the stories run and absent from the shipped binary.
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis", "nodeSpacing": 34, "rankSpacing": 58}, "themeVariables": {"fontSize": "13px"}}}%%
@@ -109,13 +111,14 @@ flowchart TB
         core["<b>pearl-core</b><br/><small>catalog · cost · dialect · event<br/>gauge · id · next · node · plan<br/>queue · scheduler · settings · verb</small>"]
     end
 
-    subgraph family_layer["external · separate repositories"]
+    subgraph family_layer["external · editor family"]
         direction LR
         text["pearl-text"]
         vim["pearl-vim"]
         emacs["pearl-emacs"]
-        gwt["pearl-gwt"]
     end
+
+    gwt["pearl-gwt"]
 
     style product_layer fill:#f8fbff,stroke:#cbd9eb,color:#36526e
     style adapter_layer fill:#f4fbf8,stroke:#c9e6d9,color:#275447
@@ -131,9 +134,7 @@ flowchart TB
 
     agent --> runner
     agent --> tui
-    agent --> money
-    agent --> provider
-    agent --> tools
+    agent --> adapter_layer
     agent --> log
     agent --> core
 
@@ -145,9 +146,7 @@ flowchart TB
     tui --> money
     tui --> tools
     tui --> core
-    tui --> text
-    tui --> vim
-    tui --> emacs
+    tui --> family_layer
 
     money --> core
     provider --> core
