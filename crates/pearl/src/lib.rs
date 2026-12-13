@@ -146,8 +146,9 @@ enum Command {
     },
     /// Say which keys this log shows a human pressing, and leave.
     Usage {},
-    /// Refresh the local rate-card snapshot from OpenRouter's public catalog.
-    /// Needs `--allow-network`; nothing is fetched by a launch on its own.
+    /// Refresh the local rate-card snapshot from each house's own published
+    /// prices: DeepSeek's official page in yuan and OpenRouter's catalog in
+    /// dollars. Needs `--allow-network`; a launch fetches nothing by itself.
     Price {},
 }
 

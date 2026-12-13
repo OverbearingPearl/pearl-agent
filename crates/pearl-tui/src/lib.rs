@@ -554,17 +554,13 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     } else {
         1
     };
-    // The three windows are a table, not three more words for the first row:
-    // a long window list would push the ground off it. A balance is one state
-    // of the selected house and stays on the first row; the meter row exists
-    // only when a bill has been placed in a window.
+    // The windows are another reading on the same row as the balance and the
+    // total: a second furniture row for two amounts cost a whole line of the
+    // work. The meter joins the header at its end, where a narrow window
+    // drops it before it drops a key or the ground.
     let inner = width.saturating_sub(2);
     let meter_items = app.meter_items();
-    let meter = (!meter_items.is_empty()).then(|| fit::fit(&meter_items, inner, " | "));
     let mut constraints = vec![Constraint::Length(1)];
-    if meter.is_some() {
-        constraints.push(Constraint::Length(1));
-    }
     constraints.push(Constraint::Min(2));
     if aside.is_some() {
         constraints.push(Constraint::Length(1));
@@ -591,16 +587,27 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     let scope = app.scope_items();
     // The money is counted here and kept out of the row's own list: it closes
     // the row whether or not anything else fits, because a night's cost is not
-    // something a long directory name gets to hide.
-    let money_width = money.as_ref().map(|m| m.chars().count() + 3).unwrap_or(0);
-    let others: usize = s.iter().map(|i| i.chars().count() + 3).sum::<usize>()
+    // something a long directory name gets to hide. Each field pays one
+    // column for the `∙` before it, not the three a spaced dot cost.
+    let sep_cols = columns(pearl_core::FIELD_SEP);
+    let money_width = money
+        .as_ref()
+        .map(|m| m.chars().count() + sep_cols)
+        .unwrap_or(0);
+    let others: usize = s
+        .iter()
+        .map(|i| i.chars().count() + sep_cols)
+        .sum::<usize>()
         + place
             .iter()
             .skip(1)
-            .map(|i| i.chars().count() + 3)
+            .map(|i| i.chars().count() + sep_cols)
             .sum::<usize>()
         + money_width
-        + scope.iter().map(|i| i.chars().count() + 3).sum::<usize>()
+        + scope
+            .iter()
+            .map(|i| i.chars().count() + sep_cols)
+            .sum::<usize>()
         + pearl_tui_wordmark_len();
     if let Some(path) = place.first_mut() {
         let room = width.saturating_sub(others).max(10);
@@ -621,6 +628,7 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     header.extend(place);
     header.extend(scope);
     header.extend(s.iter().skip(4).cloned());
+    header.extend(meter_items);
     // One column of margin before the furniture, and -- counted in `inner` --
     // the last column of every row left empty: a character written into it
     // arms the terminal's pending wrap, and the next thing written, often the
@@ -630,10 +638,7 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
         format!(" {}", header_row(&header, money.as_deref(), inner)),
         chunks[0],
     );
-    let body = if meter.is_some() { 2 } else { 1 };
-    if let Some(line) = &meter {
-        dim(frame, format!(" {line}"), chunks[1]);
-    }
+    let body = 1;
     render(app, frame, chunks[body]);
     let mut row = body + 1;
     if let Some(line) = aside {
@@ -711,8 +716,12 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
                 fit::fit_keeping(
                     &app.key_items(),
                     inner,
-                    " · ",
-                    &format!(" · {}", app.tail_items().join(" · ")),
+                    pearl_core::FIELD_SEP,
+                    &format!(
+                        "{}{}",
+                        pearl_core::FIELD_SEP,
+                        app.tail_items().join(pearl_core::FIELD_SEP)
+                    ),
                 )
             ),
             chunks[row],
@@ -749,29 +758,30 @@ fn header_row(header: &[String], money: Option<&str>, width: usize) -> String {
         .filter(|item| !item.starts_with("folded "))
         .cloned()
         .collect();
+    let sep = pearl_core::FIELD_SEP;
     let tail = |bill: &str| match &folded {
-        Some(count) => format!("{bill} | {count}"),
+        Some(count) => format!("{bill}{sep}{count}"),
         None => bill.to_string(),
     };
     let Some(money) = money else {
         return match &folded {
-            Some(count) => fit::fit_keeping(&head, width, " | ", &format!(" | {count}")),
-            None => fit::fit(&head, width, " | "),
+            Some(count) => fit::fit_keeping(&head, width, sep, &format!("{sep}{count}")),
+            None => fit::fit(&head, width, sep),
         };
     };
     // The two items whose key a person reaches for: the window and the way out
     // of whatever mode they are in. Their own text is the test, so no count of
     // separators can drift from what `fit` actually drew.
     let named = |row: &str| head.len() > 4 && row.contains(&head[3]) && row.contains(&head[4]);
-    let with = |tail_text: &str| fit::fit_keeping(&head, width, " | ", tail_text);
-    let full = with(&tail(&format!(" | {money}")));
+    let with = |tail_text: &str| fit::fit_keeping(&head, width, sep, tail_text);
+    let full = with(&tail(&format!("{sep}{money}")));
     if named(&full) {
         return full;
     }
     // The time is the first part of a bill a tight row can do without: it is
     // the one figure a person can get back by looking at the clock.
     if let Some((shot, _time)) = money.rsplit_once(' ') {
-        let short = with(&tail(&format!(" | {shot}")));
+        let short = with(&tail(&format!("{sep}{shot}")));
         if named(&short) {
             return short;
         }
@@ -786,11 +796,11 @@ fn header_row(header: &[String], money: Option<&str>, width: usize) -> String {
             return alone;
         }
     }
-    fit::fit(&head, width, " | ")
+    fit::fit(&head, width, sep)
 }
 
 fn pearl_tui_wordmark_len() -> usize {
-    wordmark().chars().count() + 3
+    wordmark().chars().count() + columns(pearl_core::FIELD_SEP)
 }
 
 /// One dim row of furniture.

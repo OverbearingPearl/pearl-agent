@@ -143,7 +143,7 @@ fn given_a_task_in_the_hand_over_a_topic_when_the_row_is_read_then_it_names_the_
     app.handle_key(key(KeyCode::Char('t')));
     app.queue.focus_on(topic).unwrap();
 
-    let said = app.key_items().join(" · ");
+    let said = app.key_items().join("∙");
 
     assert!(
         said.contains("→ in \"parser\""),
@@ -218,7 +218,7 @@ fn given_a_task_in_the_hand_when_the_row_is_read_then_it_offers_the_keys_the_han
         .into_iter()
         .flat_map(|(_, items)| items)
         .collect::<Vec<_>>()
-        .join(" · ");
+        .join("∙");
 
     for expected in ["a place", "i first", "r rename", "A topic", "⏎ in"] {
         assert!(
@@ -508,7 +508,7 @@ fn given_an_empty_topic_in_the_hand_over_a_topic_when_the_row_is_read_then_it_as
     app.handle_key(key(KeyCode::Char('t')));
     app.queue.focus_on(host).unwrap();
 
-    let said = app.key_items().join(" · ");
+    let said = app.key_items().join("∙");
 
     assert!(
         said.contains("u steps out"),
@@ -557,5 +557,5 @@ fn legend(app: &App) -> String {
         .into_iter()
         .flat_map(|(_, items)| items)
         .collect::<Vec<_>>()
-        .join(" · ")
+        .join("∙")
 }

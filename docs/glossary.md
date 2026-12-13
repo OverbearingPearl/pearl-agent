@@ -260,7 +260,7 @@ when the room line says the window is nearly full, and no model call is spent
 on it: the round that answers is the round that folds. The report says
 `results: folded 12 older tool outputs to a line each` for the older results a
 request stops carrying whole, and the status line counts `folded 1x` beside
-`ctx 48k->96k` -- that line's own fold, printed only while its row has the
+`48k/128k ⅜` -- that line's own fold, printed only while its row has the
 cursor.
 
 ### Coverage

@@ -6,7 +6,8 @@ Date: 2026-12-13
 
 Accepted. Amended 2026-12-13: a card now belongs to a house and is read from
 that house's own source, so a DeepSeek key is never priced with OpenRouter's
-USD list price.
+USD list price. Amended again: amounts use currency glyphs, an estimate is
+marked `≈`, and a window without a price is silent.
 
 ## Context
 
@@ -62,7 +63,7 @@ machine's local time is never read into a money decision. All matching
 overrides apply in order, last writer per price field, with the base filling
 what they leave out. An override carrying an unknown condition is skipped
 rather than guessed at. The estimate is
-`fresh × prompt + cached × cached + output × completion`, marked `est`;
+`fresh × prompt + cached × cached + output × completion`, marked `≈`;
 account-level discounts, promotions and post-hoc adjustments are not
 included because a request cannot know them.
 
@@ -92,12 +93,34 @@ Refresh is the explicit `pearl price` command with `--allow-network`. It
 reads every source into one snapshot beside the config, replacing the old
 file only after at least one card parses; a single source failing is skipped
 rather than throwing away the other houses' prices. A launch reads the
-snapshot and never reaches the network to draw a number. The surface holds
-all cards and picks one at draw time from the selected row's house and model,
-so pressing `m` or `M` cannot leave a previous model's price on the line.
-Without a card for that house and model, the surface shows tokens and says
-nothing about money. A vendor's `usage.cost`, where available, is an
-actual-value path and stays distinct from `est`.
+snapshot and never reaches the network to draw a number (ADR 87). The surface
+holds all cards and picks one at draw time from the selected row's house and
+model, so pressing `m` or `M` cannot leave a previous model's price on the
+line. Without a card for that house and model, the meter is silent: the token
+total is already on the first row and a second copy earns no space. A
+vendor's `usage.cost`, where available, is an actual-value path and stays
+distinct from `≈`.
+
+There is no timer on `prices.json` and none is wanted. A refresh supplies a
+new *set* of rates and rules after a vendor changes its published page; it
+does not make an already-held rule more current. Peak and night discounts are
+conditions stored in the card -- DeepSeek's Beijing windows and weekday mask,
+OpenRouter's UTC windows -- and `rate_at` evaluates them against the clock of
+each bill, not the clock of the draw. A card captured at noon still prices an
+evening request at the evening rate, and a peak-hour bill keeps its peak rate
+when the window is drawn after the peak. A timer would spend a network round
+trip to rediscover a rule the card already holds, and would make drawing
+depend on the network. The human refreshes when a vendor announces a change;
+the checked-at stamp on each card is there to say how old that decision is.
+
+Amounts are written with one glyph where the currency has one: `¥` for yuan,
+`$` for dollars, `€` and `£` for the other two we know. Credits have no
+currency and are written bare, so the absence of a sign is the mark of
+points; a unit we do not know keeps its name rather than borrowing a sign.
+An estimate carries `≈`, tight against the number; a bare amount is what the
+endpoint reported. Amounts take two significant figures: `4.57` reads `4.6`,
+`0.006962` reads `0.0070`, and a small bill never rounds away to zero. No
+symbol converts between houses.
 
 ## Consequences
 

@@ -198,6 +198,19 @@ pub fn changed(before: Option<(&str, &str)>, house: &str, key: &str) -> bool {
     before.is_none_or(|(h, k)| h != house || k != key)
 }
 
+/// The instant a published reading is stamped with. A fresh answer is stamped
+/// with the instant it arrived, so a refresh sets the age back to `now`. A
+/// failed refresh keeps the last success's stamp, so the age grows while the
+/// number stands still and the `~` says it is unconfirmed. Stamping a success
+/// with the previous instant made a five-minute reading grow to 6m, 7m, ...
+fn publish_stamp(fresh: bool, asked: i64, previous: i64) -> i64 {
+    if fresh || previous == 0 {
+        asked
+    } else {
+        previous
+    }
+}
+
 /// Whether a refresh is due now. Kept separate from `Fetcher` so the rule can
 /// be proven without a clock, a key or a network.
 pub fn due(at: Option<i64>, now: i64, forced: bool) -> bool {
@@ -318,24 +331,24 @@ impl Fetcher {
         let _ = first;
         tokio::spawn(async move {
             let asked = now_millis();
-            let state = match crate::balance::fetch(&house, &key).await {
+            let (state, stamp) = match crate::balance::fetch(&house, &key).await {
                 Ok(balance) => {
-                    let said = format!("{} {}", balance.value, balance.unit);
+                    let said = crate::money(&balance.value, &balance.unit);
                     if let Some(t) = target_slot.lock().unwrap().as_mut() {
                         if t.house == house && t.key == key {
                             t.at = asked;
                             t.value = Some(said.clone());
                         }
                     }
-                    BalanceState::Ready(said)
+                    (BalanceState::Ready(said), publish_stamp(true, asked, at))
                 }
                 Err(_) => match value {
-                    Some(said) => BalanceState::Stale(said),
-                    None => BalanceState::Failed,
+                    Some(said) => (BalanceState::Stale(said), publish_stamp(false, asked, at)),
+                    None => (BalanceState::Failed, publish_stamp(false, asked, at)),
                 },
             };
             if current.load(std::sync::atomic::Ordering::SeqCst) == generation.wrapping_add(1) {
-                *slot.lock().unwrap() = Some((house, state, if at == 0 { asked } else { at }));
+                *slot.lock().unwrap() = Some((house, state, stamp));
             }
             in_flight.store(false, std::sync::atomic::Ordering::SeqCst);
         });
@@ -406,6 +419,15 @@ mod fetcher_tests {
     }
 
     #[test]
+    fn given_a_fresh_answer_when_it_is_published_then_the_age_starts_again() {
+        // The reading was five minutes old when the refresh was asked for.
+        // Success must stamp it now, not with the instant it replaced.
+        let asked = 1000 + TTL_MS;
+        assert_eq!(publish_stamp(true, asked, 1000), asked);
+        assert_eq!(publish_stamp(false, asked, 1000), 1000);
+    }
+
+    #[test]
     fn given_a_fresh_answer_when_five_minutes_have_not_passed_then_no_fetch_is_due() {
         assert!(!due(Some(1000), 1000 + TTL_MS - 1, false));
     }
@@ -440,12 +462,12 @@ mod fetcher_tests {
         let slot: Slot = std::sync::Arc::new(std::sync::Mutex::new(None));
         *slot.lock().unwrap() = Some((
             String::from("deepseek"),
-            BalanceState::Ready(format!("{} {}", balance.value, balance.unit)),
+            BalanceState::Ready(crate::money(&balance.value, &balance.unit)),
             1000,
         ));
         let (house, state, at) = slot.lock().unwrap().clone().unwrap();
         assert_eq!(house, "deepseek");
-        assert_eq!(state, BalanceState::Ready(String::from("110.00 CNY")));
+        assert_eq!(state, BalanceState::Ready(String::from("¥110")));
         assert_eq!(at, 1000);
     }
 

@@ -12,32 +12,32 @@ const NOW: i64 = 1797249600000;
 gwt! {
     given "a supported house with a balance answer this minute"
     when "the status line is read"
-    then "the line names the amount, its unit and the age of the reading" {
+    then "the line names the amount, its sign and the seconds until refresh" {
         let app = App::new(Queue::new()).with_balance(
             "deepseek",
-            BalanceState::Ready("110.00 CNY".into()),
+            BalanceState::Ready("¥110".into()),
             NOW - 120_000,
         );
         let line = app.balance_item_at(NOW).expect("no balance was shown");
-        assert!(line.contains("bal 110.00 CNY"), "wrong amount: {line}");
-        assert!(line.contains("2m"), "the reading has no age: {line}");
+        assert!(line.contains("bal ¥110"), "wrong amount: {line}");
+        assert!(line.contains("180s"), "no countdown to refresh: {line}");
     }
 }
 
 gwt! {
     given "a refresh that failed after a successful reading"
     when "the status line is read"
-    then "the last value stands with a wave and its old age" {
+    then "the last value stands with a wave and a due mark" {
         let app = App::new(Queue::new()).with_balance(
             "deepseek",
-            BalanceState::Stale("110.00 CNY".into()),
+            BalanceState::Stale("¥110".into()),
             NOW - 420_000,
         );
         let line = app.balance_item_at(NOW).expect("the known balance was erased");
-        assert!(line.contains("bal ~110.00 CNY"), "no stale mark: {line}");
+        assert!(line.contains("bal ~¥110"), "no stale mark: {line}");
         assert!(
-            line.contains("7m"),
-            "the age was taken from the failed refresh: {line}"
+            line.contains("due"),
+            "an overdue reading did not say due: {line}"
         );
     }
 }
@@ -75,7 +75,7 @@ gwt! {
     then "the fetcher is asked again without waiting for a round trip" {
         let signal = pearl_money::balance::Signal::default();
         let mut app = App::new(Queue::new())
-            .with_balance("deepseek", BalanceState::Ready("110.00 CNY".into()), NOW)
+            .with_balance("deepseek", BalanceState::Ready("¥110".into()), NOW)
             .with_balance_signal(signal.clone());
         app.handle_key(pearl_tui::key(KeyCode::Char('B')));
         assert!(signal.take(), "the key did not ask for a fresh balance");

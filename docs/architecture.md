@@ -235,12 +235,20 @@ end up outside what is on screen.
 ### Two rows of furniture, one at each edge
 
 The first line leads with the name and carries what the log is and where it
-stands: ` 𝗣𝗘𝗔𝗥𝗟 | deepseek/deepseek-chat (m/M) | think auto (e/E) |
-ctx 0k/128k·⅜ (w/W) | plain (\) | write:~/proj | git:main*8 | mem 14M`. The
-last line carries the keys, actions before motions. Both start one column in
-from the edge and leave the last column of the row empty, so the two rows read
-as a frame around the work rather than as the terminal's own first and last
-line, and an input method's composition has somewhere to land. Everything
+stands: ` 𝗣𝗘𝗔𝗥𝗟∙deepseek/deepseek-chat (m|M)∙auto (e|E)∙
+0k/128k ⅜ (w|W)∙plain (\)∙write:~/proj∙git:main*8∙mem 14M`. The
+last line carries the keys, actions before motions. Both rows speak one
+punctuation: `∙` (U+2219, one column, East Asian Neutral) stands between fields
+on either row; `|` inside a key hint or a motion names alternate keys, never a
+field; `/` is a path or a group of window names; a space joins parts of one
+reading (`0k/128k ⅜`, `bal ¥4.6 297s`). A reading is named by its value, not a
+category word -- effort is `auto`, the window is `0k/128k ⅜`, and the keys
+beside them say which is which. A key hint keeps its parentheses but no field
+does, so a reader never has to guess whether a pair of marks is decoration or
+structure. Both rows start one
+column in from the edge and leave the last column of the row empty, so they
+read as a frame around the work rather than as the terminal's own first and
+last line, and an input method's composition has somewhere to land. Everything
 between them is the work.
 
 The sandbox is named as a directory, because that is what it is: `write:~/proj`
@@ -260,7 +268,7 @@ another house's model, a window of 90000, or `trigger`, which has no ladder.
 
 There is no notion of which pane is active. The cursor keys always move the
 queue, the reading keys always scroll the report, and each window's rule says so
-in the style in use (`j|k task · f|b screen · h|l level` over the queue,
+in the style in use (`j|k task∙f|b screen∙h|l level` over the queue,
 `M-j|M-k line` over the report). Layout is a separate, direct choice --
 `1` queue, `2` report, `3` both, printed once in the row because it changes
 which windows exist rather than moving either one -- so no keypress has to be
@@ -356,8 +364,8 @@ it.
 
 The keys that move a window are written on that window's own rule, right-
 aligned: the name of what the window shows stays at the left, and the keys that
-move it end the same line. `queue 1-2 of 9 ────  ⇧⇩ task · PgUp|PgDn screen ·
-Home|End ends · ⇦⇨ level ──`. A space ends the name, two cells of air start
+move it end the same line. `queue 1-2 of 9 ────  ⇧⇩ task∙PgUp|PgDn screen ·
+Home|End ends∙⇦⇨ level ──`. A space ends the name, two cells of air start
 the hint, and two characters of rule close the line after it: a hint that runs
 into the corner reads as a rule that was severed rather than one that ends. The
 gap is two cells and not one because a rule's own glyph bleeds into the cell
@@ -404,7 +412,7 @@ say a key moves the queue when it moves everything.
 `?` is `help_groups()`: the same words in the table's order, and every row
 carries its sentence in both languages. The row has room for a name; a name without its meaning is a key
 nobody presses. The look group is a line per window rather than a line per
-motion kind -- `queue  ⇧⇩ one task · PgUp|PgDn one screen · Home|End the first
+motion kind -- `queue  ⇧⇩ one task∙PgUp|PgDn one screen∙Home|End the first
 task and the last` -- because the keys are what the eye is scanning for, and a
 topic per motion made a three-fact list nine lines long. The two look keys no
 window owns follow those lines: the panes key, which moves the whole surface,
@@ -528,7 +536,7 @@ sentence nobody reads.
 
 ### A narrow window drops whole items, and says so
 
-A row cut mid-word is worse than a shorter row: `ctx` without its number and
+A row cut mid-word is worse than a shorter row: `48k/` without its ceiling and
 `b b` without its key look like readings and are not. Every row is a list of
 whole items in importance order, fitted to the width, ending in `…` when
 anything was dropped. A path shortens from the left, because the tail is what
@@ -836,7 +844,7 @@ So the rule names the view, and adds the aim only when the two are different:
 `queue 1-1 of 1 → in "parser"` on a list of roots says `a` goes in there, where
 `in "parser"` alone would have claimed the rows themselves were parser's. The
 hand's row says the same place while a row is carried, in the same words: `in
-hand: one · → at the root · a place · ␛ put back …`, or `→ into "parser"` when
+hand: one∙→ at the root∙a place∙␛ put back …`, or `→ into "parser"` when
 the drop is a merge.
 
 A move is also a thing that can be taken back: `Z` puts the row just moved back
@@ -1277,43 +1285,71 @@ An empty cost is not rendered. `↑0 ↓0 0.0s` on a task that has not run is a
 claim, not a reading.
 
 A lifetime total answers no question a person can act on. Each round's bill
-carries the instant the endpoint answered, and a second status row -- the
-meter -- folds those bills into `5m`, `1h` and `1d` windows, each naming its
-span and the same `↑new+cached ↓out` split. The first row keeps the ground,
-the bill and the balance a person reads while typing; the meter costs one row
-only when a bill has been placed in a window. A stamped bill from an earlier
-launch joins them; an older bill with no stamp stays a fact nobody can place
-in time. Where a rate card has been loaded the windows also say `est …` with
-the vendor's currency; without one they say tokens only (ADR 98, ADR 99).
+carries the instant the endpoint answered and the house that billed it. The
+meter folds those bills into `5m`, `1h` and `1d` windows on the same row as
+the total; two amounts did not earn a whole line of the work. The token split
+stays as the total; the meter would only repeat it, so the meter speaks money
+alone: `1h/1d≈¥0.0042`, tight against the sign and without a second line.
+A window earns a reading only when a card can price it or the endpoint
+reported money; a narrow window drops the meter before it drops a key or the
+ground. A stamped bill from an earlier launch joins the windows; an older
+bill with no stamp stays a fact nobody can place in time (ADR 98, ADR 99).
+
+Each bill is priced where it happened, not where the eye happens to be. A
+charge carries its own house, the model that answered it and a millisecond
+stamp; the model is captured when the request goes out, before any row change.
+The meter reads each bill's rate with that card and that stamp, so a peak-hour
+request keeps its peak price even when the window is drawn after the peak, and
+an old bill is neither repriced into another house's currency nor into another
+model's rate because the selected row moved. A bill with no house or model is
+taken as this row's values, so a charge written before attribution still
+prices; a bill from another house waits for its own row. (ADR 101).
 
 The balance on the first row is a different reading. It belongs to the
 selected row's house, not to a model id, and only the five houses publishing
 a balance endpoint show one. It is fetched off the loop into a mailbox the
-surface reads while drawing, and every value carries the age of its last
-successful reading: `bal …` waits, `bal ?` never answered, `bal ~110.00 CNY
-· 7m` is a known value whose refresh failed. A five-minute TTL from the last
-successful answer and `B` for an explicit refresh are the only reasons to ask
-again; changing the selected house asks once with that house's key and drops
-the old reading, while changing model inside it does not. One request per
+surface reads while drawing. The time beside it is a countdown to the next
+refresh, not an age: `bal …` waits, `bal ?` never answered, `bal ¥4.6 297s`
+has nearly five minutes left, and `bal ~¥4.6 due` is a known value whose
+refresh is overdue. A five-minute TTL from the last successful answer and `B`
+for an explicit refresh are the only reasons to ask again; changing the
+selected house asks once with that house's key and drops the old reading,
+while changing model inside it does not. A fresh answer is stamped with its
+own instant, so a refresh starts the countdown again; a failed one keeps the
+last success's stamp, so the countdown reaches `due` in view. One request per
 target is in flight, and a late answer from a target that has changed is
 dropped. No currency conversion.
 
-A price belongs to the house that sends the bill, never to the model name
-alone. A card carries its house, and the snapshot is read into the surface as
-a set; at draw time the selected row's house and model pick one. So a model
-named `deepseek-flash` is priced in CNY from DeepSeek's own page when the row
-speaks to `api.deepseek.com`, and in USD from OpenRouter only when the row
-speaks to OpenRouter. `m` and `M` move the price with the row; a house with no
-card shows tokens and no money rather than borrowing another house's card.
-DeepSeek's peak hours are read in Beijing time (UTC+8) with a weekday mask;
+A price belongs to the house that sends the bill, and to the model that
+answered it -- never to a model name alone. A card carries its house; the
+snapshot is read into the surface as a set. At draw time each bill picks a card
+with the house and model it recorded when the request went out, so `m` and `M`
+change the card for *new* work without repricing work already billed. A model
+named `deepseek-flash` is priced in CNY from DeepSeek's own page when the bill
+came from `api.deepseek.com`, and in USD from OpenRouter only when the bill
+came from OpenRouter. A house or model with no card leaves the meter silent
+rather than borrowing one. DeepSeek's peak hours are read in Beijing time
+(UTC+8) with a weekday mask;
 Chinese public holidays are the one condition an estimate cannot evaluate and
 are named as such (ADR 99, ADR 101).
 
 Money the endpoint reported with the answer is different from a card's
-arithmetic: `usage.cost` becomes `actual 0.000123 USD` and needs no card, while
-a rate card's estimate stays `est`. A window sums actuals only when every bill
-in it reported one; otherwise the estimate takes over. Neither crosses houses
-or currencies (ADR 98, ADR 99).
+arithmetic: `usage.cost` becomes a bare `$0.00012` and needs no card, while a
+rate card's estimate carries `≈`. Both write the currency as one glyph: `¥`
+for yuan, `$` for dollars; credits, which have no currency, are written bare.
+Both use two significant figures: `4.57` reads `4.6`, `0.006962` reads
+`0.0070`, and a small bill never rounds to zero. A window sums actuals only
+when every bill in it reported one; otherwise the estimate takes over.
+Neither crosses houses or currencies (ADR 98, ADR 99).
+
+The snapshot is not fetched on a timer. Refreshing it is the explicit
+`pearl price --allow-network` command, because a launch must be able to draw
+without a network (ADR 87, ADR 99). Night and peak discounts do not depend on
+how often that command runs: they are conditions stored *inside* the card,
+and `rate_at` evaluates them against the clock of each draw. A card captured
+at noon still prices a 10pm request at the vendor's night rate. What a
+refresh buys is a *new set of rates and rules* after the vendor changes its
+page -- not a fresher reading of a rule already held (ADR 99).
 
 ### Money is an adapter, not the queue
 
@@ -1420,8 +1456,8 @@ report: motion is asked first, and it is the layer that names its own chords.
 
 ### The status bar is the control panel
 
-Every reading that has a key names it beside itself: `deepseek-reasoner (M) |
-think low (e/E) | ctx 48k/128k·⅜ (w/W) | folded 1x`, and the money closes the
+Every reading that has a key names it beside itself: `deepseek-reasoner (m|M)∙
+low (e|E)∙48k/128k ⅜ (w|W)∙folded 1x`, and the money closes the
 row in `↑601.2k+540.0k ↓17.7k 2m30s`, spelled exactly as a task's row spells
 it: the prompt split into what was new and what the cache handed back, then
 completion and time. The row carries no rate of its own. `cache 90%` was the
@@ -1429,10 +1465,10 @@ same fact as that split, told as a third number the human had to divide before
 it said anything, and a row that says one thing twice is a row read twice. The
 money closes the row and does not yield to a long path -- the ground is fitted
 from the left, and everything after it used to fall off the end with it -- but
-it does yield to the names: a row with no room for both keeps `ctx` and the way
+it does yield to the names: a row with no room for both keeps the window and the way
 out of a mode, gives up the bill's time before the bill, and the bill before
 either name. The window is stated as what it is: `48k/128k` is how full the page
-is against the ceiling `w` and `W` change, and `·⅜` is the share of that ceiling
+is against the ceiling `w` and `W` change, and the share `⅜` is the share of that ceiling
 the history folds at, which is the trigger's own value spelled as the fraction
 it is. Told as `48k→96k` the row read as two ceilings and left the key that
 moves one of them pointing at a number it does not move; a person reading `128k`
@@ -1842,7 +1878,7 @@ rounds, so no bill owns it: the round after it is simply cheaper, and a column
 of bills cannot say why. The row's cost carries the count instead -- how often
 its own history folded, how often the endpoint refused it for length, and how
 many rounds that refusal made the request leave out -- and the report prints
-them once under the round bills, as `ledger  89% cached · folded once · the
+them once under the round bills, as `ledger  89% cached∙folded once∙the
 window was full once, 10 rounds left out`. Only what happened is printed: a row
 that never folded and never overflowed has no ledger line, because a zero is a
 claim about a thing that did not happen. The cache share is the row's total

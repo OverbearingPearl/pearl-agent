@@ -24,9 +24,21 @@ struct Reading {
     prompt_total: u64,
     cache_hit: u64,
     /// The bills this launch has seen, stamped with when the endpoint
-    /// answered. A spend that names an interval needs the time of the work,
-    /// not the time someone looked at the screen.
-    bills: Vec<(i64, crate::Cost)>,
+    /// answered and which house charged them. A spend that names an interval
+    /// needs the time of the work, not the time someone looked at the screen;
+    /// a price needs the house that billed, not the row selected at draw time.
+    bills: Vec<Charge>,
+}
+
+/// One bill as the meter sees it: when it landed, who billed it, under which
+/// model, and what it cost. Kept whole so a rate can be read with the hour,
+/// house and model that were in force when the request went out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Charge {
+    pub at: i64,
+    pub house: Option<String>,
+    pub model: Option<String>,
+    pub cost: crate::Cost,
 }
 
 /// The live cost of the conversation, shared by the runner and the surface.
@@ -87,11 +99,33 @@ impl Gauge {
         self.charge_at(cost, now_millis());
     }
 
-    /// Add one round's cost at the moment the endpoint answered. The bill the
-    /// log writes carries the same stamp, so a window read from this gauge and
-    /// a window read back from the log name the same time.
+    /// Add one round's cost at the moment the endpoint answered, without a
+    /// house name. Kept for callers that have no house to give; such a bill
+    /// can be counted in tokens but has no price of its own.
     pub fn charge_at(&self, cost: crate::Cost, at: i64) {
-        self.push(cost, at, at);
+        self.push(cost, at, None, None, at);
+    }
+
+    /// Add one round's cost for the house that billed it. Kept for callers
+    /// that know the payer but not the model; such a bill falls back to the
+    /// selected row's model at draw time.
+    pub fn charge_for(&self, cost: crate::Cost, at: i64, house: impl Into<String>) {
+        self.push(cost, at, Some(house.into()), None, at);
+    }
+
+    /// Add one round's cost with the house and model that answered it. The
+    /// model is captured when the request goes out, not read back here: by
+    /// the time an answer lands the human may have changed rows. The log
+    /// writes the same stamp, house and model, so a window read here and one
+    /// read back from the log name the same work and the same price.
+    pub fn charge_for_model(
+        &self,
+        cost: crate::Cost,
+        at: i64,
+        house: impl Into<String>,
+        model: impl Into<String>,
+    ) {
+        self.push(cost, at, Some(house.into()), Some(model.into()), at);
     }
 
     /// Bills written before this launch, read back from the log. They are
@@ -99,27 +133,34 @@ impl Gauge {
     pub fn seed_bills(&self, bills: &[crate::Bill], now: i64) {
         for bill in bills {
             if let Some(at) = bill.at {
-                self.push(bill.cost, at, now);
+                self.push(bill.cost, at, bill.house.clone(), bill.model.clone(), now);
             }
         }
     }
 
-    fn push(&self, cost: crate::Cost, at: i64, now: i64) {
+    fn push(
+        &self,
+        cost: crate::Cost,
+        at: i64,
+        house: Option<String>,
+        model: Option<String>,
+        now: i64,
+    ) {
         let mut r = self.reading();
         // A bill may be charged with the time the endpoint answered, which is
         // earlier than the bill charged after it. Prune against the newest
         // bill seen, not against this one, or an older arrival erases a newer
         // one from the window.
-        let latest = r
-            .bills
-            .iter()
-            .map(|(when, _)| *when)
-            .max()
-            .unwrap_or(i64::MIN);
+        let latest = r.bills.iter().map(|c| c.at).max().unwrap_or(i64::MIN);
         let reference = now.max(latest);
         r.bills
-            .retain(|(when, _)| *when <= reference && reference - *when < DAY_MS);
-        r.bills.push((at, cost));
+            .retain(|c| c.at <= reference && reference - c.at < DAY_MS);
+        r.bills.push(Charge {
+            at,
+            house,
+            model,
+            cost,
+        });
         r.cost.add(cost);
     }
 
@@ -130,9 +171,25 @@ impl Gauge {
         let r = self.reading();
         let mut out = [crate::Cost::default(); 3];
         for (window, span) in [WINDOWS[0], WINDOWS[1], WINDOWS[2]].into_iter().enumerate() {
-            for (at, cost) in &r.bills {
-                if *at <= now && now - *at < span {
-                    out[window].add(*cost);
+            for charge in &r.bills {
+                if charge.at <= now && now - charge.at < span {
+                    out[window].add(charge.cost);
+                }
+            }
+        }
+        out
+    }
+
+    /// The same three windows as whole charges, so a price can be read with
+    /// each bill's own hour and house rather than the drawing clock and the
+    /// selected row.
+    pub fn window_charges(&self, now: i64) -> [Vec<Charge>; 3] {
+        let r = self.reading();
+        let mut out: [Vec<Charge>; 3] = Default::default();
+        for (window, span) in [WINDOWS[0], WINDOWS[1], WINDOWS[2]].into_iter().enumerate() {
+            for charge in &r.bills {
+                if charge.at <= now && now - charge.at < span {
+                    out[window].push(charge.clone());
                 }
             }
         }
@@ -159,20 +216,21 @@ impl Gauge {
     /// change, so a surface can put the keys beside it and nowhere else.
     pub fn fill(&self, window: u32) -> String {
         let r = self.reading();
-        format!("ctx {}k/{}k", r.prompt_tokens / 1000, window / 1000)
+        format!("{}k/{}k", r.prompt_tokens / 1000, window / 1000)
     }
 
-    /// The same climb, told with what the page is measured against: `ctx
-    /// 22k/128k·⅜` says how near the history is to folding, which is what a
-    /// person watching a night of work acts on, and it names both numbers that
-    /// decide it -- the window `w` and `W` change, and the share of it the
-    /// trigger sets. The share is spelled against the window rather than as a
-    /// token count so that the knob beside the reading is the one the reading
-    /// is about.
+    /// The same climb, told with what the page is measured against: `22k/128k
+    /// ⅜` says how near the history is to folding, which is what a person
+    /// watching a night of work acts on, and it names both numbers that decide
+    /// it -- the window `w` and `W` change, and the share of it the trigger
+    /// sets. The share is spelled against the window rather than as a token
+    /// count so that the knob beside the reading is the one the reading is
+    /// about. A space between the two figures keeps the share inside one
+    /// reading; `∙` is reserved for another field.
     pub fn fill_and_fold(&self, window: u32, fold: u32) -> String {
         let r = self.reading();
         format!(
-            "ctx {}k/{}k·{}",
+            "{}k/{}k {}",
             r.prompt_tokens / 1000,
             window / 1000,
             share(fold, window)
@@ -197,10 +255,12 @@ impl Gauge {
     }
 
     /// The whole reading as one line, for the surfaces that have one line.
+    /// Fields are separated by `∙`, the same mark the surface uses on its
+    /// status and action rows.
     pub fn describe(&self, window: u32, id: Option<NodeId>) -> String {
         let mut line = self.fill(window);
         for part in self.beside(id) {
-            line = format!("{line} | {part}");
+            line = format!("{line}{}{part}", crate::FIELD_SEP);
         }
         line
     }

@@ -59,7 +59,7 @@ fn given_a_gauge_and_a_window_when_it_is_described_then_it_reads_as_fill_and_fol
 fn given_no_cost_yet_when_it_is_described_then_it_says_nothing_is_measured() {
     let gauge = Gauge::new();
     let line = gauge.describe(128_000, None);
-    assert!(line.contains("ctx"), "{line}");
+    assert!(line.contains("0k/128k"), "{line}");
     assert!(
         !line.contains("folded"),
         "an empty gauge claimed a summary: {line}"

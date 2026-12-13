@@ -30,6 +30,15 @@ pub trait Provider {
         &self,
         request: CompletionRequest,
     ) -> impl std::future::Future<Output = Result<Completion, ProviderError>> + Send;
+
+    /// The house this provider bills right now. A bill carries this name so a
+    /// price can be read with the payer that was in force when the request went
+    /// out, not the row selected later at draw time. The default is unnamed:
+    /// a mock or a local wire that has no house leaves its bill unpriced by
+    /// the snapshot rather than borrowing another house's card.
+    fn house(&self) -> String {
+        String::new()
+    }
 }
 
 /// A shared provider is still one provider. Several work lines ask the same
@@ -41,5 +50,9 @@ impl<P: Provider + ?Sized> Provider for std::sync::Arc<P> {
         request: CompletionRequest,
     ) -> impl std::future::Future<Output = Result<Completion, ProviderError>> + Send {
         self.as_ref().complete(request)
+    }
+
+    fn house(&self) -> String {
+        self.as_ref().house()
     }
 }

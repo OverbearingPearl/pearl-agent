@@ -129,23 +129,116 @@ pub fn rate_at(card: &Card, at: i64, up: u64) -> Rate {
     rate
 }
 
-/// Money the endpoint reported, said in the shape the eye can compare with
-/// an estimate. No card is needed and no arithmetic is done: this is what the
-/// vendor said it charged, in USD.
+/// Two significant figures, the most a status row can say about money. A
+/// charge of ¥0.006962 is not known to the fraction of a cent the snapshot
+/// implies: the card is a price list, not an invoice, and peak rules and
+/// retries move the real figure. Two figures say the order of the bill
+/// without pretending to know its last digit, and they work at both ends of
+/// the scale: `4.57` becomes `4.6`, `0.006962` becomes `0.0070`, and a
+/// round charge never collapses to `0.0`.
+///
+/// Credits are numbers too and take the same rule: `1234` becomes `1200`.
+/// A value that cannot be read as a number is passed through untouched --
+/// a vendor's word is not ours to round.
+pub fn brief(value: &str) -> String {
+    let Ok(number) = value.trim().parse::<f64>() else {
+        return value.to_string();
+    };
+    if !number.is_finite() || number == 0.0 {
+        return value.to_string();
+    }
+    let digits = if number.abs() < 1.0 {
+        // `floor(log10)` is negative and one past the leading zeros: 0.0069
+        // gives -3, so four decimals leave two figures (`0.0070`).
+        let leading = number.abs().log10().floor().abs() as usize;
+        (leading + 1).min(9)
+    } else if number.abs() < 10.0 {
+        1
+    } else if number.abs() < 100.0 {
+        0
+    } else {
+        // A whole number above a hundred already carries two figures in its
+        // first two columns. Round to the nearest ten rather than print a
+        // fraction nobody asked for.
+        let scale = 10f64.powi(number.abs().log10().floor() as i32 - 1);
+        return format!("{:.0}", (number / scale).round() * scale);
+    };
+    format!("{:.*}", digits, number)
+}
+
+/// The one-column sign for a unit, when it has one. A price is a claim about
+/// money and has to say which money: `¥` and `$` are the signs the status line
+/// has room for. Credits have no currency sign, so they are written bare --
+/// the absence of a sign is what says the number is points rather than cash.
+/// A unit we do not know keeps its own name: guessing a sign would attribute
+/// a currency the vendor never named.
+pub fn symbol(unit: &str) -> Option<&'static str> {
+    match unit {
+        "CNY" | "RMB" | "YUAN" | "元" => Some("¥"),
+        "USD" => Some("$"),
+        "EUR" => Some("€"),
+        "GBP" => Some("£"),
+        "JPY" => Some("¥"),
+        _ => None,
+    }
+}
+
+/// Write one amount and its unit as one short token: `¥4.57`, `$0.000123`,
+/// `42` for credits, `7.5 SGD` when the unit has no known sign. No conversion
+/// happens here; the sign is only a shorter spelling of the vendor's word.
+pub fn money(value: &str, unit: &str) -> String {
+    let said = brief(value);
+    match symbol(unit) {
+        Some(sign) => format!("{sign}{said}"),
+        None => {
+            let points = unit.is_empty()
+                || unit.eq_ignore_ascii_case("credit")
+                || unit.eq_ignore_ascii_case("credits")
+                || unit.eq_ignore_ascii_case("point")
+                || unit.eq_ignore_ascii_case("points");
+            if points {
+                said
+            } else {
+                format!("{said} {unit}")
+            }
+        }
+    }
+}
+
+/// Money the endpoint reported, as the eye can compare it with an estimate.
+/// No card is needed and no arithmetic is done: this is what the vendor said
+/// it charged, in USD. A bare amount, with no `≈`, says it was reported.
 pub fn actual(nano: u64) -> String {
-    let digits = if nano < 10_000_000 { 6 } else { 4 };
-    format!("actual {:.*} USD", digits, nano as f64 / 1e9)
+    let amount = format!("{}", nano as f64 / 1e9);
+    money(&amount, "USD")
 }
 
 /// What a billed request would have cost under this card, as the human reads
-/// it: value, currency, and `est` so nobody mistakes arithmetic for an
-/// invoice. `None` when the bill is empty or the card has no rate.
+/// it. `≈` says the figure is arithmetic under a card, not an invoice; a bare
+/// amount is what the endpoint reported. `None` when the bill is empty or the
+/// card has no rate.
 pub fn estimate(card: &Card, cost: &pearl_core::Cost, at: i64) -> Option<String> {
+    // Money the endpoint reported is an invoice, not arithmetic under a card.
+    if let Some(reported) = cost.actual_usd_nano {
+        return Some(actual(reported));
+    }
+    let nano = estimate_nano(card, cost, at)?;
+    // Two figures, so a window's bill says its order without six decimals of
+    // false precision. The `≈` is tight against the amount: the sign is part
+    // of the number, not a separate field on the row.
+    let amount = format!("{}", nano as f64 / 1e9);
+    Some(format!("≈{}", money(&amount, &card.currency)))
+}
+
+/// The arithmetic behind `estimate`, in billionths of the card's currency.
+/// Whole bills are summed by callers at their own stamp before being written,
+/// so a window priced over several hours can use each hour's own rate.
+pub fn estimate_nano(card: &Card, cost: &pearl_core::Cost, at: i64) -> Option<u64> {
     if cost.rounds == 0 {
         return None;
     }
     if let Some(nano) = cost.actual_usd_nano {
-        return Some(actual(nano));
+        return Some(nano);
     }
     let cached = u64::from(cost.cached).min(u64::from(cost.up));
     let fresh = u64::from(cost.up) - cached;
@@ -154,14 +247,7 @@ pub fn estimate(card: &Card, cost: &pearl_core::Cost, at: i64) -> Option<String>
         .saturating_mul(rate.prompt)
         .saturating_add(cached.saturating_mul(rate.cached))
         .saturating_add(u64::from(cost.down).saturating_mul(rate.completion));
-    if nano == 0 {
-        return None;
-    }
-    // Below a cent, four decimals would round a real charge away. The line
-    // grows one digit rather than claim a round task cost nothing.
-    let digits = if nano < 10_000_000 { 6 } else { 4 };
-    let amount = format!("{:.*}", digits, nano as f64 / 1e9);
-    Some(format!("est {amount} {}", card.currency))
+    (nano != 0).then_some(nano)
 }
 
 fn nano(value: &str) -> Option<u64> {
@@ -488,6 +574,34 @@ mod tests {
     const OFF: i64 = 1797249600000;
 
     #[test]
+    fn given_a_currency_when_it_is_written_then_one_glyph_replaces_its_name() {
+        assert_eq!(money("4.57", "CNY"), "¥4.6");
+        assert_eq!(money("0.31", "USD"), "$0.31");
+        assert_eq!(money("7.5", "SGD"), "7.5 SGD");
+    }
+
+    #[test]
+    fn given_credits_when_they_are_written_then_no_currency_is_claimed() {
+        assert_eq!(money("42", "credits"), "42");
+        assert_eq!(money("42", "credits").chars().count(), 2);
+    }
+
+    #[test]
+    fn given_an_estimate_when_it_is_written_then_the_sign_says_so() {
+        let cost = Cost {
+            up: 1_000,
+            down: 100,
+            rounds: 1,
+            ..Cost::default()
+        };
+        assert_eq!(
+            estimate(&card(), &cost, OFF).unwrap(),
+            "≈$0.00021",
+            "a bare amount would claim the vendor invoiced it"
+        );
+    }
+
+    #[test]
     fn given_money_the_endpoint_reported_when_it_is_estimated_then_it_is_not_recomputed() {
         let cost = Cost {
             rounds: 1,
@@ -497,7 +611,7 @@ mod tests {
             ..Cost::default()
         };
         let said = estimate(&card(), &cost, OFF).unwrap();
-        assert_eq!(said, "actual 0.000123 USD");
+        assert_eq!(said, "$0.00012");
     }
 
     #[test]
@@ -523,7 +637,7 @@ mod tests {
         };
         let said = estimate(&card(), &cost, OFF).unwrap();
         // 600 fresh at 0.15/M + 400 cached at 0.006/M + 100 out at 0.60/M
-        assert!(said.starts_with("est 0.000152 USD"), "{said}");
+        assert!(said.starts_with("≈$0.00015"), "{said}");
     }
 
     #[test]

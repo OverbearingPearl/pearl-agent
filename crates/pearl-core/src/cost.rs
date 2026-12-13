@@ -101,7 +101,7 @@ impl Cost {
     }
 
     /// What the fold did to this row, in one line, or `None` when it did
-    /// nothing: `91% cached · folded twice · the window was full once, 7
+    /// nothing: `91% cached∙folded twice∙the window was full once, 7
     /// rounds left out`.
     ///
     /// The cache share is here rather than on every bill because it is a
@@ -138,7 +138,7 @@ impl Cost {
         if parts.is_empty() {
             None
         } else {
-            Some(parts.join(" · "))
+            Some(parts.join(crate::FIELD_SEP))
         }
     }
 
@@ -263,6 +263,21 @@ pub struct Bill {
     /// Old logs have no such field; they are still bills, with no window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<i64>,
+    /// The house that was billed for this round, as the selected row named it
+    /// when the request went out. A price belongs to the house that charges;
+    /// without this the surface would price an old round with whichever row
+    /// happens to be selected now, and a yuan bill could be read in dollars.
+    /// Old logs have no such field; a bill without a house has no price.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub house: Option<String>,
+    /// The model the request went out with, captured when it was sent rather
+    /// than read back after the answer. Two models of one house can have
+    /// different rates; without this an old round would be priced by whichever
+    /// model the row holds now. Old logs have no such field; a bill without a
+    /// model falls back to the selected row's model, as one without a house
+    /// falls back to its house.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 impl Bill {
@@ -273,12 +288,29 @@ impl Bill {
             added: None,
             note: note.into(),
             at: None,
+            house: None,
+            model: None,
         }
     }
 
     /// The same bill, stamped with the moment the endpoint answered.
     pub fn at(mut self, millis: i64) -> Self {
         self.at = Some(millis);
+        self
+    }
+
+    /// The same bill, named for the house that charged it. An unpriced house
+    /// is not guessed: a bill without one keeps no card and stays tokens.
+    pub fn house(mut self, name: impl Into<String>) -> Self {
+        self.house = Some(name.into());
+        self
+    }
+
+    /// The same bill, named for the model that was actually asked for. A card
+    /// is chosen with this name, not the row's current one, so switching model
+    /// inside a house cannot reprice work that was already billed.
+    pub fn model(mut self, name: impl Into<String>) -> Self {
+        self.model = Some(name.into());
         self
     }
 
@@ -290,6 +322,8 @@ impl Bill {
             added: Some(added),
             note: note.into(),
             at: None,
+            house: None,
+            model: None,
         }
     }
 
@@ -337,6 +371,8 @@ impl From<Cost> for Bill {
             added: None,
             note: String::new(),
             at: None,
+            house: None,
+            model: None,
         }
     }
 }

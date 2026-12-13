@@ -5,6 +5,8 @@ Date: 2026-12-13
 ## Status
 
 Accepted. Amends [99](0099-why-a-rate-card-is-a-snapshot-with-conditions.md).
+Amended 2026-12-13: a bill also carries the model that answered it, so the
+last approximation inside a house is removed.
 
 ## Context
 
@@ -72,9 +74,21 @@ selected row. Switching the row therefore switches the card with no separate
 state to invalidate. A vendor's reported `usage.cost` still wins over any
 estimate.
 
+A bill carries the house and the model that answered it, both stamped by the
+runner: the house when the request went out, and the model captured before the
+request was built (the answer can land after the human changed rows). The
+meter prices each bill with that pair's card and that bill's own instant, so
+moving the selected row cannot reprice an old bill into another currency or
+another model's rate, and an hour-dependent rate is read with the hour the
+request was made rather than the hour the window was drawn. A bill written
+before attribution omits either name; a missing house is taken as the selected
+row's house and a missing model as its model, the only cases where the row
+stands in for the request. No current approximation remains for a bill that
+named both.
+
 Chinese public holidays are stated as a limitation: DeepSeek bills them as
 off-peak, but no request-time rule can know them, so an estimate on such a
-weekday reads peak. The status line is arithmetic labelled `est`, never an
+weekday reads peak. The status line is arithmetic labelled `≈`, never an
 invoice, and this is one case where the arithmetic is known to be approximate
 in a named way.
 

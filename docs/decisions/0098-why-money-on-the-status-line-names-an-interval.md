@@ -4,7 +4,12 @@ Date: 2026-12-13
 
 ## Status
 
-Accepted
+Accepted. Amended 2026-12-13: windows are spoken as money alone and stay
+silent when unpriced; a successful balance refresh restamps the reading.
+Amended again: the meter joins the header, amounts use two significant
+figures with the `≈` tight to the number, the balance counts down to refresh
+instead of showing its age, and each bill is priced at its own stamp, house
+and model.
 
 ## Context
 
@@ -44,21 +49,31 @@ same instant. `Gauge::seed_bills` brings stamped bills from the log into a new
 launch; unstamped bills remain in the log and in no window.
 
 The surface reads three half-open windows, `5m`, `1h` and `1d`, over the
-stamped bills. Each window names itself and shows the split the vendor
-billed: new prompt tokens, cache-served prompt tokens, output tokens.
-Windows are facts and never contain an invented amount. They get a second
-status row: the first row keeps the ground, the bill and the balance, and the
-meter costs a row only when a bill has been placed in a window. A lone
-`bal ?` never occupies a row of its own.
+stamped bills. Each window names itself and carries money: either `usage.cost`
+the endpoint reported, or an estimate from a rate card. Windows holding the
+same reading share one label, `5m/1h/1d≈¥0.0042`. The meter sits on the header
+beside the balance and the lifetime total: two amounts on a row of their own
+cost a whole line of the work, so a narrow window drops them first. The token
+split stays with the total; repeating it in the meter made one session say the
+same thing twice. A window with neither reported money nor a card is omitted.
+Amounts take two significant figures and the `≈` is tight to the number.
+Each bill is priced at its own stamp, house and model, so a peak-hour charge
+keeps the peak rate after the peak has passed, one house's bill is never read
+in another's currency, and a model change inside a house cannot reprice work
+the earlier model already answered.
 
 A balance is attached to a house, not to a model or a model id. It is fetched
 off the loop into a mailbox the surface reads while drawing; a round trip
 never holds a key or a frame. Only houses with a published endpoint appear.
-`bal …` means in flight, `bal ?` means it never answered, `bal ~value` means
-the last successful reading is unconfirmed after a failed refresh, and every
-value carries its age from the last success. A failed refresh never makes a
-reading younger. No key, no polling, no currency conversion, no cross-house
-sum.
+`bal …` means in flight, `bal ?` means it never answered, `bal ¥4.6 297s`
+counts down to the next refresh, and `bal ~¥4.6 due` means the last successful
+reading is unconfirmed and overdue. The time is a countdown to refresh, not
+an age: an age makes a reader work out what it means, while a countdown says
+when a new number is due. A fresh answer is stamped with its own instant so
+the countdown restarts at 300s; a failed refresh keeps the last success's
+stamp so the countdown runs out in view. Stamping a success with the previous
+instant made a refreshed balance read 6m where it should read `now`. No key,
+no polling, no currency conversion, no cross-house sum.
 
 ## Consequences
 

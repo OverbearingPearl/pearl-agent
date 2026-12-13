@@ -104,7 +104,7 @@ fn given_a_window_partly_full_when_the_screen_is_drawn_then_the_fill_the_ceiling
     let app = App::new(queue).with_gauge(gauge);
     let screen = pearl_tui::screen(&app, 110, 24);
     assert!(
-        screen.contains("ctx 24k/128k·⅜"),
+        screen.contains("24k/128k ⅜"),
         "the fill, its ceiling and where it folds were invisible:\n{screen}"
     );
     assert!(
@@ -129,10 +129,10 @@ fn given_a_log_that_folded_and_hit_cache_when_the_header_is_read_then_the_window
     let items = app.settings_items();
     let knob = items
         .iter()
-        .position(|i| i.contains("(w/W)"))
+        .position(|i| i.contains("(w|W)"))
         .unwrap_or_else(|| panic!("no window key in {items:?}"));
     assert_eq!(
-        items[knob], "ctx 22k/128k·⅜ (w/W)",
+        items[knob], "22k/128k ⅜ (w|W)",
         "the window key is not on the window: {:?}",
         items[knob]
     );
@@ -192,11 +192,11 @@ fn given_a_log_that_folded_and_hit_cache_when_the_status_row_is_read_then_the_mo
     );
 }
 
-// A balance is one state of the selected house and belongs on the first row
-// beside the other always-on readings. The three windows are a table: they
-// get a second row, but they do not push a lone `bal ?` down there.
+// A balance and the priced windows are readings on the same row. A second
+// furniture row for two amounts cost a whole line of the work, so the meter
+// joins the header and a lone `bal ?` never gets a row of its own.
 #[rstest]
-fn given_a_bill_and_a_balance_when_the_meter_is_drawn_then_each_reading_keeps_its_row() {
+fn given_a_bill_and_a_balance_when_the_header_is_drawn_then_both_readings_are_on_it() {
     let gauge = pearl_core::Gauge::new();
     gauge.charge(pearl_core::Cost {
         up: 1_000,
@@ -208,26 +208,36 @@ fn given_a_bill_and_a_balance_when_the_meter_is_drawn_then_each_reading_keeps_it
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_millis() as i64;
-    let app = App::new(Queue::new()).with_gauge(gauge).with_balance(
-        "deepseek",
-        pearl_tui::BalanceState::Ready(String::from("110.00 CNY")),
-        now,
-    );
+    let card = pearl_money::Card {
+        house: String::from("deepseek"),
+        key: String::from("deepseek-chat"),
+        currency: String::from("CNY"),
+        rate: pearl_money::Rate {
+            prompt: 1_000,
+            completion: 4_000,
+            cached: 20,
+        },
+        overrides: Vec::new(),
+        source: String::from("test card"),
+        checked_at: None,
+    };
+    let app = App::new(Queue::new())
+        .with_gauge(gauge)
+        .with_rate(card)
+        .with_balance(
+            "deepseek",
+            pearl_tui::BalanceState::Ready(String::from("¥110")),
+            now,
+        );
     let drawn = screen(&app, 150, 22);
-    let mut lines = drawn.lines();
-    let first = lines.next().unwrap_or_default();
-    let meter = lines.next().unwrap_or_default();
+    let first = drawn.lines().next().unwrap_or_default();
     assert!(
-        first.contains("↑1.0k") && first.contains("bal 110.00 CNY"),
+        first.contains("↑1.0k") && first.contains("bal ¥110"),
         "the first row lost its bill or its balance: {first}"
     );
     assert!(
-        !meter.contains("bal "),
-        "the balance was repeated on the meter row: {meter}"
-    );
-    assert!(
-        meter.contains("5m/1h/1d ↑1.0k"),
-        "the equal windows did not fold together: {meter}"
+        first.contains("5m/1h/1d≈¥0.0026"),
+        "the priced windows did not join the header: {first}"
     );
 }
 
@@ -301,10 +311,10 @@ fn given_a_row_with_no_room_for_both_when_the_header_is_drawn_then_the_window_ke
         ..pearl_core::Cost::default()
     });
     let app = App::new(Queue::new()).with_gauge(gauge);
-    let drawn = screen(&app, 100, 20);
+    let drawn = screen(&app, 74, 20);
     let row = drawn.lines().next().unwrap();
     assert!(
-        row.contains("ctx 0k/128k·⅜ (w/W)") && row.contains("plain (\\"),
+        row.contains("0k/128k ⅜ (w|W)") && row.contains("plain (\\"),
         "a keyed reading was dropped for the money:\n{row}"
     );
     assert!(
@@ -313,7 +323,7 @@ fn given_a_row_with_no_room_for_both_when_the_header_is_drawn_then_the_window_ke
     );
 }
 
-// `ctx 22k/128k` answered "how full is the window" and quietly said "plenty of
+// `22k/128k` answered "how full is the window" and quietly said "plenty of
 // room", when the history in fact resets at three eighths of that. The number
 // the night is actually run at was nowhere on the surface: it could only be
 // learned by typing `:window` and reading the reply, or by seeing `folded 1x`
@@ -329,7 +339,7 @@ fn given_a_fold_point_inside_the_window_when_the_status_is_read_then_the_share_i
     let app = App::new(Queue::new()).with_settings(settings.clone());
     let line = app.settings_line();
     assert!(
-        line.contains("ctx 0k/128k·⅜"),
+        line.contains("0k/128k ⅜"),
         "the status names the fill but not the share it folds at: {line}"
     );
 
@@ -338,7 +348,7 @@ fn given_a_fold_point_inside_the_window_when_the_status_is_read_then_the_share_i
     settings.apply("window 64000").unwrap();
     let line = app.settings_line();
     assert!(
-        line.contains("ctx 0k/64k·⅜"),
+        line.contains("0k/64k ⅜"),
         "the ceiling moved without the share: {line}"
     );
 
@@ -347,7 +357,7 @@ fn given_a_fold_point_inside_the_window_when_the_status_is_read_then_the_share_i
     settings.apply("trigger 0.5").unwrap();
     let line = app.settings_line();
     assert!(
-        line.contains("ctx 0k/64k·½"),
+        line.contains("0k/64k ½"),
         "the share did not follow the trigger: {line}"
     );
 }
@@ -356,7 +366,7 @@ fn given_a_fold_point_inside_the_window_when_the_status_is_read_then_the_share_i
 fn given_a_reading_with_a_key_when_the_status_is_shown_then_the_key_is_named_beside_it() {
     let app = App::new(Queue::new());
     let line = app.settings_line();
-    for pair in [("deepseek-chat", "M"), ("think", "E"), ("ctx", "W")] {
+    for pair in [("deepseek-chat", "M"), ("auto", "E"), ("0k/128k", "W")] {
         let at = line
             .find(pair.0)
             .unwrap_or_else(|| panic!("{} missing: {line}", pair.0));
@@ -459,7 +469,7 @@ fn given_a_bill_that_will_not_fit_when_the_row_is_narrow_then_the_fold_count_rid
         ..pearl_core::Cost::default()
     });
     let app = App::new(queue).with_gauge(gauge);
-    let drawn = pearl_tui::screen(&app, 118, 24);
+    let drawn = pearl_tui::screen(&app, 92, 24);
     let first = drawn.lines().next().unwrap_or_default();
     assert!(
         first.contains("folded 12x"),
@@ -470,7 +480,7 @@ fn given_a_bill_that_will_not_fit_when_the_row_is_narrow_then_the_fold_count_rid
         "the bill was named where the count alone was owed:\n{first}"
     );
     assert!(
-        drawn.contains("(w/W)") && drawn.contains("(\\)"),
+        drawn.contains("(w|W)") && drawn.contains("(\\)"),
         "the count was kept at the cost of the keys:\n{drawn}"
     );
 }
@@ -493,7 +503,7 @@ fn given_a_tight_header_when_a_log_has_folded_then_the_count_is_still_on_the_row
         "a tight row hid the fold:\n{drawn}"
     );
     assert!(
-        drawn.contains("ctx 22k/128k"),
+        drawn.contains("22k/128k"),
         "the window's own reading went with it:\n{drawn}"
     );
 }

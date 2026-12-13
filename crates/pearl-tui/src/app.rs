@@ -409,7 +409,7 @@ const VERBS: &[Verb] = &[
     Verb {
         group: "work",
         keys: "⏎|u",
-        row: Some("⏎ in · u out"),
+        row: Some("⏎ in∙u out"),
         tail: false,
         en: "the level: ⏎ puts the words inside the row you are on, u puts them back beside it; the rule over the list names the level in force, so a step out is visible",
         zh: "层级：⏎ 让内容进到光标这一行里面，u 退回到它旁边；列表上方的标题会写明内容落在哪一层，退出也看得见",
@@ -1133,25 +1133,29 @@ impl App {
         self
     }
 
-    /// The card for the row in force: its house and its model name. A row with
-    /// no endpoint speaks to the launch base, so the house is derived from the
-    /// effective address exactly as the balance fetcher derives it. A house
-    /// with no card stays silent -- no card from another house is borrowed.
-    fn card_for_selection(&self) -> Option<&Card> {
-        if let Some(pinned) = &self.rate {
-            return Some(pinned);
-        }
+    /// The house the selected row bills. An empty-endpoint row speaks to the
+    /// launch base, so the house comes from the effective address -- the same
+    /// derivation the balance fetcher uses.
+    fn house_for_selection(&self) -> String {
         let endpoint = self.settings.endpoint();
         let endpoint = if endpoint.trim().is_empty() {
             pearl_core::catalog::normalize_endpoint(&self.launch)
         } else {
             endpoint
         };
-        let house = self.house(&endpoint);
-        let model = self.settings.chosen().model;
+        self.house(&endpoint)
+    }
+
+    /// The card for one bill: the house that billed it and the model that was
+    /// actually asked for. Both must match exactly; no card from another
+    /// house, and no card for a different model of this house, is borrowed.
+    /// A pinned card is used as-is, for a caller that already knows its rate.
+    fn card_for(&self, house: &str, model: &str) -> Option<&Card> {
+        if let Some(pinned) = &self.rate {
+            return Some(pinned);
+        }
         self.cards.iter().find(|card| {
-            card.house == house
-                && (card.key == model || card.key.rsplit('/').next() == Some(model.as_str()))
+            card.house == house && (card.key == model || card.key.rsplit('/').next() == Some(model))
         })
     }
 
@@ -1175,65 +1179,105 @@ impl App {
     }
 
     fn balance_line(&self, state: &BalanceState, at: i64, now: i64) -> String {
+        let when = || -> String {
+            let left = pearl_money::balance::TTL_MS - now.saturating_sub(at);
+            if left > 0 {
+                format!("{}s", left / 1000)
+            } else {
+                String::from("due")
+            }
+        };
         match state {
             BalanceState::Unsupported => String::new(),
             BalanceState::Pending => String::from("bal …"),
             BalanceState::Failed => String::from("bal ?"),
-            BalanceState::Ready(value) => format!("bal {value} · {}", age(at, now)),
-            BalanceState::Stale(value) => format!("bal ~{value} · {}", age(at, now)),
+            BalanceState::Ready(value) => format!("bal {value} {}", when()),
+            BalanceState::Stale(value) => format!("bal ~{value} {}", when()),
         }
     }
 
-    /// Spend in three spans, spoken as tokens and, when a rate card was
-    /// loaded, as an estimate. The word `est` is part of the number: an
-    /// estimate is arithmetic, not what the vendor invoiced.
+    /// Spend in three spans, spoken only as money. Token counts already sit
+    /// on the first row as the total; a window that can only repeat them is
+    /// left off the screen rather than spending a second row saying the same
+    /// thing. A window earns a line only when the endpoint reported money for
+    /// it or a rate card for the selected row can price it. `≈` marks an
+    /// estimate, a bare amount what the vendor invoiced.
     ///
     /// Windows holding the same reading are named together, `5m/1h/1d`,
     /// instead of repeating one number three times. A short session does not
     /// spread three copies of its only bill across the row; the names split
     /// apart the moment an older bill leaves one window outside another.
     pub fn spend_items_at(&self, now: i64) -> Vec<String> {
-        let card = self.card_for_selection();
+        let house = self.house_for_selection();
+        let current_model = self.settings.chosen().model;
         let names = ["5m", "1h", "1d"];
-        let mut groups: Vec<(String, pearl_core::Cost)> = Vec::new();
-        for (name, cost) in names.into_iter().zip(self.gauge.windows(now)) {
-            if cost.rounds == 0 {
+        // Price each bill at the hour it landed, the house that billed it and
+        // the model it asked for, then add the amounts inside a window. The
+        // card is chosen per bill: switching model inside one house cannot
+        // reprice work the earlier model already answered. A bill whose house
+        // or model is unknown (a test charge, or an old log entry) falls back
+        // to this row's values so it still prices; a bill from another house
+        // is left for that row.
+        let mut groups: Vec<(String, u64, bool, Option<String>)> = Vec::new();
+        for (name, charges) in names.into_iter().zip(self.gauge.window_charges(now)) {
+            let selected: Vec<_> = charges
+                .iter()
+                .filter(|c| c.house.as_deref().is_none_or(|h| h == house))
+                .filter(|c| c.cost.rounds > 0)
+                .collect();
+            if selected.is_empty() {
                 continue;
             }
-            if let Some((label, _)) = groups.iter_mut().find(|(_, held)| *held == cost) {
+            let mut nano = 0u64;
+            let mut all_actual = true;
+            let mut priced = true;
+            let mut unit: Option<String> = None;
+            for c in &selected {
+                if let Some(actual) = c.cost.actual_usd_nano {
+                    nano = nano.saturating_add(actual);
+                    continue;
+                }
+                all_actual = false;
+                let billed_house = c.house.as_deref().unwrap_or(&house);
+                let asked_model = c.model.as_deref().unwrap_or(&current_model);
+                match self.card_for(billed_house, asked_model) {
+                    Some(card) => {
+                        nano = nano.saturating_add(
+                            pearl_money::estimate_nano(card, &c.cost, c.at).unwrap_or(0),
+                        );
+                        if unit.is_none() {
+                            unit = Some(card.currency.clone());
+                        }
+                    }
+                    None => priced = false,
+                }
+            }
+            if !priced || nano == 0 {
+                continue;
+            }
+            if let Some((label, _, _, _)) = groups
+                .iter_mut()
+                .find(|(_, held, actual, _)| *held == nano && *actual == all_actual)
+            {
                 label.push('/');
                 label.push_str(name);
             } else {
-                groups.push((name.to_string(), cost));
+                groups.push((name.to_string(), nano, all_actual, unit));
             }
         }
-        let mut out = Vec::new();
-        for (label, cost) in groups {
-            let cached = cost.cached.min(cost.up);
-            let up = if cached > 0 {
-                format!(
-                    "{}+{}",
-                    pearl_core::tokens(cost.up - cached),
-                    pearl_core::tokens(cached)
-                )
-            } else {
-                pearl_core::tokens(cost.up)
-            };
-            let mut line = format!("{label} ↑{up} ↓{}", pearl_core::tokens(cost.down));
-            // Money the endpoint reported needs no card. Only when it did not
-            // report one is a snapshot used, and the word `est` says so.
-            if let Some(nano) = cost.actual_usd_nano {
-                line.push(' ');
-                line.push_str(&pearl_money::price::actual(nano));
-            } else if let Some(card) = card {
-                if let Some(estimate) = pearl_money::estimate(card, &cost, now) {
-                    line.push(' ');
-                    line.push_str(&estimate);
-                }
-            }
-            out.push(line);
-        }
-        out
+        groups
+            .into_iter()
+            .map(|(label, nano, all_actual, unit)| {
+                let amount = format!("{}", nano as f64 / 1e9);
+                let said = if all_actual {
+                    pearl_money::money(&amount, "USD")
+                } else {
+                    let unit = unit.as_deref().unwrap_or("USD");
+                    format!("≈{}", pearl_money::money(&amount, unit))
+                };
+                format!("{label}{said}")
+            })
+            .collect()
     }
 
     /// Say where the work lands and under which sandbox, so the surface can
@@ -2985,9 +3029,7 @@ impl App {
         // A held task is a move half made: the ways to finish or undo it sit
         // on the line, because the row is behind the draft while it is open.
         if matches!(input.kind, InputKind::EditHand) && self.hand.is_some() {
-            return Some(String::from(
-                "⏎ keep · a place here · i place first · ␛ drop",
-            ));
+            return Some(String::from("⏎ keep∙a place here∙i place first∙␛ drop"));
         }
         // vim's Normal mode has no caret sign of its own, so the words being
         // readable would be the only way to tell it from Insert: the hint says
@@ -4065,7 +4107,7 @@ impl App {
                     .filter(|rule| rule.window == window)
                     .map(|rule| format!("{} {}", rule.keys, said(rule)))
                     .collect::<Vec<_>>()
-                    .join(" · ")
+                    .join(pearl_core::FIELD_SEP)
             };
             look.push(HelpRow {
                 keys: String::from(window),
@@ -4349,13 +4391,18 @@ impl App {
     pub fn settings_items(&self) -> Vec<String> {
         let effort = self.settings.effort().map(|e| e.as_str()).unwrap_or("auto");
         let model = self.model_label();
+        // One spelling for every key on every row: alternate keys are joined
+        // by `|`, inside the parentheses that mark a key hint. `/` stays a
+        // path and a window name, `·` stays a field separator, so neither is
+        // asked to say "press one of these".
         let mut items = vec![
-            format!("{model} (m/M)"),
+            format!("{model} (m|M)"),
             match self.settings.stated_dialect() {
                 // A dialect that was stated or learned is worth the width: it
-                // is why the ladder is the length it is.
-                Some(d) => format!("think {effort}/{} (e/E)", d.as_str()),
-                None => format!("think {effort} (e/E)"),
+                // is why the ladder is the length it is. It is a second word
+                // in the same reading, not another key, so it takes a space.
+                Some(d) => format!("{effort} {} (e|E)", d.as_str()),
+                None => format!("{effort} (e|E)"),
             },
             // The climb, the ceiling it is measured against and the share it
             // folds at are one reading: `22k/128k` alone answers "how full"
@@ -4364,7 +4411,7 @@ impl App {
             // the fill, so a person who presses `w` sees which of the two
             // numbers moved.
             format!(
-                "{} (w/W)",
+                "{} (w|W)",
                 self.gauge
                     .fill_and_fold(self.settings.window(), self.settings.fold_at())
             ),
@@ -4386,17 +4433,18 @@ impl App {
         items
     }
 
-    /// The second status row: the last few minutes of spend. A balance is a
-    /// single state of the selected house and stays on the first row beside
-    /// the other always-on readings; three windows are a table and get a row
-    /// of their own only when there is a bill to place in one.
+    /// The second status row: the last few minutes of spend, as money. A
+    /// balance is a single state of the selected house and stays on the first
+    /// row beside the other always-on readings; three windows are a table and
+    /// get a row of their own only when at least one can be priced. Tokens
+    /// belong to the total on the first row and are not said twice here.
     pub fn meter_items(&self) -> Vec<String> {
         self.spend_items_at(now_millis())
     }
 
     pub fn meter_line(&self) -> Option<String> {
         let items = self.meter_items();
-        (!items.is_empty()).then(|| items.join(" | "))
+        (!items.is_empty()).then(|| items.join(pearl_core::FIELD_SEP))
     }
 
     /// What this launch has cost so far, in the same spelling a task's row
@@ -4426,26 +4474,30 @@ impl App {
             .collect()
     }
 
+    /// The one-line spelling, used where there is no column budget to fit
+    /// whole items. It follows the same grammar as the drawn rows: fields
+    /// separated by `∙`, alternate keys inside parentheses joined by `|`.
     pub fn settings_line(&self) -> String {
+        let sep = pearl_core::FIELD_SEP;
         let effort = self.settings.effort().map(|e| e.as_str()).unwrap_or("auto");
         let model = self.model_label();
         let mem = self.footprint.as_deref().unwrap_or("-");
         let balance = match self.balance_item_at(now_millis()) {
-            Some(balance) => format!(" | {balance}"),
+            Some(balance) => format!("{sep}{balance}"),
             None => String::new(),
         };
         let total = match self.money() {
-            Some(money) => format!(" | {money}"),
+            Some(money) => format!("{sep}{money}"),
             None => String::new(),
         };
         let mut beside = String::new();
         for part in self.gauge.beside(self.focused()) {
-            beside = format!("{beside} | {part}");
+            beside = format!("{beside}{sep}{part}");
         }
         // The carry is written by the model the row is talking to, so the
         // window names one model and one price.
         format!(
-            "{model} (M) | think {effort} (E) | {} (W) | {} (\\){beside} | mem {mem}{balance}{total}",
+            "{model} (m|M){sep}{effort} (e|E){sep}{} (w|W){sep}{} (\\){beside}{sep}mem {mem}{balance}{total}",
             self.gauge
                 .fill_and_fold(self.settings.window(), self.settings.fold_at()),
             self.settings.keys().as_str()
@@ -4491,24 +4543,24 @@ impl App {
     pub fn motion_hints(&self) -> (String, String) {
         match self.settings.keys() {
             Keys::Plain => (
-                String::from("⇧⇩ task · PgUp|PgDn screen · Home|End ends · ⇦⇨ level"),
-                String::from("Alt+⇧⇩ line · Alt+PgUp|PgDn screen · Alt+Home|End ends"),
+                String::from("⇧⇩ task∙PgUp|PgDn screen∙Home|End ends∙⇦⇨ level"),
+                String::from("Alt+⇧⇩ line∙Alt+PgUp|PgDn screen∙Alt+Home|End ends"),
             ),
             Keys::Vim => (
-                String::from("j|k task · f|b screen · C-d|C-u half · gg|G ends · h|l level"),
-                String::from("M-j|M-k line · M-f|M-b screen · M-C-d|M-C-u half · M-gg|M-G ends"),
+                String::from("j|k task∙f|b screen∙C-d|C-u half∙gg|G ends∙h|l level"),
+                String::from("M-j|M-k line∙M-f|M-b screen∙M-C-d|M-C-u half∙M-gg|M-G ends"),
             ),
             Keys::Emacs => {
                 let (page_down, page_up) = self.emacs_page();
                 let (oldest, newest) = self.emacs_ends();
                 (
-                    String::from("C-n|C-p task · C-v|M-v screen · M-/|M-\\ ends · ^|⏎ level"),
+                    String::from("C-n|C-p task∙C-v|M-v screen∙M-/|M-\\ ends∙^|⏎ level"),
                     // `C-l` is not named here: on a terminal that can send
                     // `C-M-v`, this hint is already the widest thing the rule
                     // has to hold, and one key more pushed the whole of it off
                     // an eighty-column screen. `?` keeps it with its sentence,
                     // and the rule's rule is whole or nothing.
-                    format!("M-n|M-p line · {page_down}|{page_up} screen · {oldest}|{newest} ends"),
+                    format!("M-n|M-p line∙{page_down}|{page_up} screen∙{oldest}|{newest} ends"),
                 )
             }
         }
@@ -4628,10 +4680,11 @@ impl App {
                 (label, body)
             }
             Mode::Normal => {
-                let tail = self.tail_items().join(" · ");
+                let sep = pearl_core::FIELD_SEP;
+                let tail = self.tail_items().join(sep);
                 (
                     String::new(),
-                    format!("{} · {tail}", self.key_items().join(" · ")),
+                    format!("{}{sep}{tail}", self.key_items().join(sep)),
                 )
             }
         }
@@ -4820,16 +4873,6 @@ fn now_millis() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
-}
-
-/// How old a reading is, in the coarsest unit that still tells the truth.
-fn age(at: i64, now: i64) -> String {
-    let seconds = (now - at).max(0) / 1000;
-    if seconds < 60 {
-        String::from("now")
-    } else {
-        format!("{}m", seconds / 60)
-    }
 }
 
 fn speak(key: &Key) -> String {

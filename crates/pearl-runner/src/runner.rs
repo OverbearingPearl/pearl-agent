@@ -1163,6 +1163,7 @@ impl<P: Provider + Sync> Runner<P> {
         ms: u64,
         note: String,
         rounds: usize,
+        asked_model: &str,
     ) {
         let billed = usage.prompt_tokens;
         self.gauge.spent_with_cache(billed, usage.cached_tokens);
@@ -1172,12 +1173,29 @@ impl<P: Provider + Sync> Runner<P> {
         let added = self.read.map(|was| billed.saturating_sub(was));
         self.read = Some(billed);
         let at = stamped_now();
+        // The payer and the model are the two things the request went out
+        // with. The house is read here while the selected row is still the
+        // one that sent it; the model was captured before the request was
+        // built, because an answer can land after the human changed rows.
+        // The bill in the log and the charge in the gauge carry the same
+        // stamp, house and model.
+        let house = self.provider.house();
         let bill = match added {
             Some(added) => pearl_core::Bill::reading(cost, added, note).at(at),
             None => pearl_core::Bill::doing(cost, note).at(at),
         };
+        let bill = bill.model(asked_model);
+        let bill = if house.is_empty() {
+            bill
+        } else {
+            bill.house(house.clone())
+        };
         self.queue.charge(id, bill);
-        self.gauge.charge_at(cost, at);
+        if house.is_empty() {
+            self.gauge.charge_at(cost, at);
+        } else {
+            self.gauge.charge_for_model(cost, at, house, asked_model);
+        }
         self.tell_the_spend(id, rounds == 1);
         self.tell_the_cache(id, added.is_some(), billed, cost.cached.min(billed));
         // The same basis the view is weighed on, calls included: a meter
@@ -1817,8 +1835,12 @@ impl<P: Provider + Sync> Runner<P> {
             // through, so the task says what it is waiting for. A note is
             // presentation: a cancelled node refuses it and the work goes on.
             let _ = self.queue.note(id, "asking the model");
+            // Captured here, before the answer and before any row change. The
+            // bill and the gauge charge are written from this name, not from
+            // whatever the selected row holds when the answer lands.
+            let asked_model = self.settings.model();
             let request = CompletionRequest {
-                model: self.settings.model(),
+                model: asked_model.clone(),
                 reasoning_effort: pearl_provider::wire::effort_word(
                     self.settings.dialect(),
                     self.settings.effort(),
@@ -1961,6 +1983,7 @@ impl<P: Provider + Sync> Runner<P> {
                     began.elapsed().as_millis() as u64,
                     String::from("no plan"),
                     rounds,
+                    &asked_model,
                 );
                 let _ = self.queue.note(id, "no plan: asking for the price again");
                 let correction = facts::plan_needed();
@@ -1990,6 +2013,7 @@ impl<P: Provider + Sync> Runner<P> {
                 began.elapsed().as_millis() as u64,
                 note,
                 rounds,
+                &asked_model,
             );
             // The promise is recorded as soon as it is read, whatever the
             // round went on to do with it. Recorded only on the way to the
@@ -2464,8 +2488,9 @@ impl<P: Provider + Sync> Runner<P> {
     pub async fn btw(&mut self, question: &str) -> Result<(String, pearl_core::Cost), RunnerError> {
         let mut messages = self.messages()?;
         messages.push(ChatMessage::new(Role::User, question.to_string()));
+        let asked_model = self.settings.model();
         let request = CompletionRequest {
-            model: self.settings.model(),
+            model: asked_model.clone(),
             reasoning_effort: pearl_provider::wire::effort_word(
                 self.settings.dialect(),
                 self.settings.effort(),
@@ -2489,7 +2514,13 @@ impl<P: Provider + Sync> Runner<P> {
         );
         cost.cached = completion.usage.cached_tokens;
         cost.actual_usd_nano = completion.usage.cost_nano_usd;
-        self.gauge.charge(cost);
+        let house = self.provider.house();
+        if house.is_empty() {
+            self.gauge.charge(cost);
+        } else {
+            self.gauge
+                .charge_for_model(cost, stamped_now(), house, asked_model);
+        }
         Ok((completion.content, cost))
     }
 
@@ -3181,8 +3212,9 @@ async fn run_child<P: Provider>(
             }
         }
         let _ = queue.note(id, "asking the model");
+        let asked_model = settings.model();
         let request = CompletionRequest {
-            model: settings.model(),
+            model: asked_model.clone(),
             reasoning_effort: pearl_provider::wire::effort_word(
                 settings.dialect(),
                 settings.effort(),
@@ -3233,9 +3265,16 @@ async fn run_child<P: Provider>(
             note = String::from("plan");
         }
         let at = stamped_now();
+        let house = provider.house();
         let bill = match added {
             Some(added) => pearl_core::Bill::reading(cost, added, note).at(at),
             None => pearl_core::Bill::doing(cost, note).at(at),
+        };
+        let bill = bill.model(asked_model.clone());
+        let bill = if house.is_empty() {
+            bill
+        } else {
+            bill.house(house.clone())
         };
         queue.charge(id, bill.clone());
         // The promise is recorded as soon as it is read, whether the round
@@ -3251,7 +3290,11 @@ async fn run_child<P: Provider>(
                 .append(EntryRole::Bill, text)
                 .map_err(|e| e.to_string())?;
         }
-        gauge.charge_at(cost, at);
+        if house.is_empty() {
+            gauge.charge_at(cost, at);
+        } else {
+            gauge.charge_for_model(cost, at, house, asked_model);
+        }
         // The child's token count joins the log's total, not the window on
         // screen: the human is still watching the parent's row.
         gauge.spent_in_child(

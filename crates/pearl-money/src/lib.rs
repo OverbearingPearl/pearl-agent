@@ -16,6 +16,7 @@ pub mod refresh;
 
 pub use balance::{Balance, balance_url, parse, supports};
 pub use price::{
-    CATALOG_URL, Card, Override, Rate, estimate, load_deepseek, load_openrouter, rate_at,
+    CATALOG_URL, Card, Override, Rate, estimate, estimate_nano, load_deepseek, load_openrouter,
+    money, rate_at, symbol,
 };
 pub use refresh::{Snapshot, load_card, refresh_catalog};

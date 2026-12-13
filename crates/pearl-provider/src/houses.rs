@@ -77,4 +77,9 @@ impl<F: Fn() -> String + Sync> Provider for Houses<F> {
             .complete(request)
             .await
     }
+
+    fn house(&self) -> String {
+        let endpoint = self.endpoint();
+        auth::provider_name(&auth::host_of(&endpoint))
+    }
 }

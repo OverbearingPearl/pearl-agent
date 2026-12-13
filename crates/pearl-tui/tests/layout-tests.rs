@@ -257,8 +257,8 @@ fn given_a_very_long_task_in_hand_when_the_row_is_read_then_the_keys_are_still_t
     app.queue.focus_on(id).unwrap();
     app.handle_key(key(KeyCode::Char('t')));
 
-    let row = app.key_items().join(" · ");
-    let held = row.split(" · → at the root").next().unwrap_or_default();
+    let row = app.key_items().join("∙");
+    let held = row.split("∙→ at the root").next().unwrap_or_default();
     assert!(
         held.chars().count() <= 33,
         "the held words were not cut: {held:?}"
@@ -314,7 +314,7 @@ fn given_a_task_in_hand_when_the_bottom_row_is_read_then_it_says_how_to_put_it_b
     app.handle_key(key(KeyCode::Char('t')));
     // A move half made has its own keyboard: the row stops being the queue's
     // and says the three things that finish or undo the move.
-    let row = app.key_items().join(" · ");
+    let row = app.key_items().join("∙");
     assert!(
         row.contains("→ at the root"),
         "the row does not say where it goes: {row}"
@@ -332,7 +332,7 @@ fn given_a_task_in_hand_when_the_bottom_row_is_read_then_it_says_how_to_put_it_b
         "the queue's keys are still on the row: {row}"
     );
     assert!(
-        !app.tail_items().join(" · ").contains("q quit"),
+        !app.tail_items().join("∙").contains("q quit"),
         "the row offers a quit it will refuse"
     );
     // What is held is a state, drawn above the row, not a key.
@@ -363,7 +363,7 @@ fn given_a_key_the_row_has_no_room_for_when_help_is_read_then_it_is_taught_anywa
     // And the knob keys are still beside their readings in the header, so the
     // two screens agree about which key changes which number.
     let header = screen(&app_with(2), 140, 12);
-    for named in ["(m/M)", "(e/E)", "(w/W)", "(\\)"] {
+    for named in ["(m|M)", "(e|E)", "(w|W)", "(\\)"] {
         assert!(
             header.contains(named),
             "the header stopped naming {named}:\n{header}"
@@ -1776,7 +1776,7 @@ fn given_a_task_in_hand_when_the_window_keys_arrive_then_queue_and_report_still_
     let mut app = app_with(4);
     app.queue.focus_on(app.queue.view()[0].id).unwrap();
     app.handle_key(key(KeyCode::Char('t')));
-    let row = app.key_items().join(" · ");
+    let row = app.key_items().join("∙");
     assert!(
         row.contains("→ at the root"),
         "the row is not the hand's: {row}"
@@ -1830,12 +1830,12 @@ fn given_a_task_in_hand_when_topic_is_pressed_then_the_row_says_it_is_one() {
     // it is a key that did nothing.
     let mut app = app_with(2);
     app.handle_key(key(KeyCode::Char('t')));
-    assert!(!app.key_items().join(" · ").contains('✚'));
+    assert!(!app.key_items().join("∙").contains('✚'));
 
     app.handle_key(key(KeyCode::Char('A')));
 
     assert_eq!(app.hand_form(), Some(pearl_core::Form::Topic));
-    let row = app.key_items().join(" · ");
+    let row = app.key_items().join("∙");
     assert!(row.contains("✚"), "the held topic is not marked: {row}");
     let notice = app.notice.clone().unwrap_or_default();
     assert!(
@@ -1866,7 +1866,7 @@ fn given_a_task_in_hand_when_the_row_is_read_then_escape_offers_to_put_it_back()
     let mut app = app_with(2);
     app.handle_key(key(KeyCode::Char('t')));
 
-    let row = app.key_items().join(" · ");
+    let row = app.key_items().join("∙");
     assert!(
         row.contains("␛ put back"),
         "the row does not offer the way back: {row}"
