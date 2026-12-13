@@ -6,7 +6,9 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pearl_core::Queue;
-use pearl_tui::{App, Panes, cell_style, key, report_lines, report_offset, row_style, screen};
+use pearl_tui::{
+    App, Aside, AsideState, Panes, cell_style, key, report_lines, report_offset, row_style, screen,
+};
 use rstest::rstest;
 
 /// The rendered text without whitespace: a wide character takes two cells and
@@ -677,6 +679,50 @@ fn given_a_report_when_the_frame_is_read_then_its_body_keeps_one_column_of_air()
     assert!(
         row.starts_with(" a add"),
         "the bottom row lost its margin: {row:?}"
+    );
+}
+
+#[rstest]
+fn given_a_notice_when_the_frame_is_read_then_it_keeps_one_column_of_air() {
+    // The notice is the same kind of sentence as the report's words and the
+    // bottom row's keys: a line the human reads at the edge of the pane. It
+    // sits flush against the edge while everything around it is inset, so it
+    // reads as a page the terminal cropped rather than a message on the pane.
+    let mut app = app_with(2);
+    app.notice = Some(String::from(
+        "restored 1 task(s) from the last run; none of them run until you say so",
+    ));
+    let frame = screen(&app, 100, 24);
+    let row = frame
+        .lines()
+        .find(|l| l.contains("restored 1 task(s)"))
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        row.starts_with(" restored"),
+        "the notice hugs the left edge: {row:?}"
+    );
+}
+
+#[rstest]
+fn given_an_aside_when_the_frame_is_read_then_it_keeps_one_column_of_air() {
+    // The aside shares the notice's row, so it keeps the notice's margin: a
+    // page with two one-line messages, one inset and one not, reads as two
+    // different surfaces laid over each other.
+    let mut app = app_with(2);
+    let mut aside = Aside::new("why does it borrow?");
+    aside.answer = Some(String::from("because the loan ends with the round"));
+    aside.state = AsideState::Answered;
+    app.aside = Some(aside);
+    let frame = screen(&app, 100, 24);
+    let row = frame
+        .lines()
+        .find(|l| l.contains("because the loan ends"))
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        row.starts_with(" btw:"),
+        "the aside hugs the left edge: {row:?}"
     );
 }
 

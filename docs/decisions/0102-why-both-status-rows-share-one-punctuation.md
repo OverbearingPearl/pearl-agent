@@ -143,3 +143,14 @@ broke the line; the continuation hangs exactly under its key.
 Neither change alters the field punctuation above. The stub is furniture on
 the border, not a separator between readings; the margin is air before a page
 of text, not a field.
+
+## Amendment: the one-line messages keep the margin too
+
+The aside and the notice sit between the report and the prompt. Both were
+drawn with a bare paragraph, flush against the left edge while the header,
+the report and the bottom row each kept one column of air. They now carry
+the same space: a screen has one left edge, and two short messages that start
+at it while everything else is inset read as pages the terminal cropped.
+This is air before a line of text, not a field, so it adds no punctuation and
+changes none; the address examples already opened with their own space and
+were left alone.

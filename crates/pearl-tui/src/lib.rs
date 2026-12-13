@@ -656,12 +656,16 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     render(app, frame, chunks[body]);
     let mut row = body + 1;
     if let Some(line) = aside {
-        let widget = Paragraph::new(line);
+        // The one-line messages between the report and the prompt keep the
+        // same left margin as the report's words and the bottom row's keys.
+        // A bare line reads as a page the terminal cropped; the space says
+        // this pane has an edge the message respects.
+        let widget = Paragraph::new(format!(" {line}"));
         frame.render_widget(widget, chunks[row]);
         row += 1;
     }
     if let Some(line) = &app.notice {
-        let widget = Paragraph::new(line.clone()).style(style::strong());
+        let widget = Paragraph::new(format!(" {line}")).style(style::strong());
         frame.render_widget(widget, chunks[row]);
         row += 1;
     }
