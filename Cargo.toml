@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
@@ -11,17 +11,17 @@ repository = "https://github.com/OverbearingPearl/pearl-agent"
 authors = ["OverbearingPearl"]
 
 [workspace.dependencies]
-pearl-core = { path = "crates/pearl-core", version = "0.1.0" }
-pearl-log = { path = "crates/pearl-log", version = "0.1.0" }
-pearl-provider = { path = "crates/pearl-provider", version = "0.1.0" }
-pearl-money = { path = "crates/pearl-money", version = "0.1.0" }
-pearl-tools = { path = "crates/pearl-tools", version = "0.1.0" }
-pearl-runner = { path = "crates/pearl-runner", version = "0.1.0" }
+pearl-core = { path = "crates/pearl-core", version = "0.2.0" }
+pearl-log = { path = "crates/pearl-log", version = "0.2.0" }
+pearl-provider = { path = "crates/pearl-provider", version = "0.2.0" }
+pearl-money = { path = "crates/pearl-money", version = "0.2.0" }
+pearl-tools = { path = "crates/pearl-tools", version = "0.2.0" }
+pearl-runner = { path = "crates/pearl-runner", version = "0.2.0" }
 pearl-text = { git = "https://github.com/OverbearingPearl/pearl-text.git", version = "0.1.0" }
 pearl-emacs = { git = "https://github.com/OverbearingPearl/pearl-emacs.git", rev = "d16528f8b170e326144da98ecef43a0aebd3a907", version = "0.1.0" }
 pearl-vim = { git = "https://github.com/OverbearingPearl/pearl-vim.git", rev = "e62bb4d114945d3765914a0c46438136a5bf695a", version = "0.1.0" }
 pearl-gwt = { git = "https://github.com/OverbearingPearl/pearl-gwt.git", version = "0.1.0" }
-pearl-tui = { path = "crates/pearl-tui", version = "0.1.0" }
+pearl-tui = { path = "crates/pearl-tui", version = "0.2.0" }
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
