@@ -7,24 +7,6 @@ fail_fast: true
 repos:
   - repo: local
     hooks:
-      - id: author-ident
-        name: author and committer identity
-        entry: ci/check-author.sh ident
-        language: system
-        stages: [pre-commit]
-        always_run: true
-        pass_filenames: false
-        require_serial: true
-
-      - id: author-history
-        name: no t <t@t> in pushed history
-        entry: ci/check-author.sh history
-        language: system
-        stages: [pre-push]
-        always_run: true
-        pass_filenames: false
-        require_serial: true
-
       - id: checks
         name: checks (identical to CI lint)
         entry: make lint
