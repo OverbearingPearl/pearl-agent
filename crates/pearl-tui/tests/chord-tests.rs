@@ -60,7 +60,7 @@ fn given_the_keyboard_chosen_when_a_chord_arrives_wearing_a_letter_then_the_lett
         // name would make the argument depend on the terminal's width.
         let drawn = screen(&app, 100, 20);
         assert!(
-            drawn.contains("plain ("),
+            drawn.contains("plain("),
             "'{letter}' with {held:?} changed the keyboard:\n{drawn}"
         );
     }
@@ -78,7 +78,7 @@ fn given_the_emacs_keyboard_when_control_meta_v_arrives_then_the_report_pages_an
     assert!(!app.read, "C-M-v opened the request screen");
     let drawn = screen(&app, 90, 20);
     assert!(
-        drawn.contains("emacs ("),
+        drawn.contains("emacs("),
         "C-M-v changed the keyboard:\n{drawn}"
     );
 }

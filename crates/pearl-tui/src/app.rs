@@ -409,7 +409,7 @@ const VERBS: &[Verb] = &[
     Verb {
         group: "work",
         keys: "⏎|u",
-        row: Some("⏎ in∙u out"),
+        row: Some("⏎ in⋮ u out"),
         tail: false,
         en: "the level: ⏎ puts the words inside the row you are on, u puts them back beside it; the rule over the list names the level in force, so a step out is visible",
         zh: "层级：⏎ 让内容进到光标这一行里面，u 退回到它旁边；列表上方的标题会写明内容落在哪一层，退出也看得见",
@@ -3029,7 +3029,7 @@ impl App {
         // A held task is a move half made: the ways to finish or undo it sit
         // on the line, because the row is behind the draft while it is open.
         if matches!(input.kind, InputKind::EditHand) && self.hand.is_some() {
-            return Some(String::from("⏎ keep∙a place here∙i place first∙␛ drop"));
+            return Some(String::from("⏎ keep⋮ a place here⋮ i place first⋮ ␛ drop"));
         }
         // vim's Normal mode has no caret sign of its own, so the words being
         // readable would be the only way to tell it from Insert: the hint says
@@ -4393,7 +4393,7 @@ impl App {
         let model = self.model_label();
         // One spelling for every key on every row: alternate keys are joined
         // by `|`, inside the parentheses that mark a key hint. `/` stays a
-        // path and a window name, `·` stays a field separator, so neither is
+        // path and a window name, `⋮` stays a field separator, so neither is
         // asked to say "press one of these".
         let mut items = vec![
             format!("{model} (m|M)"),
@@ -4415,7 +4415,7 @@ impl App {
                 self.gauge
                     .fill_and_fold(self.settings.window(), self.settings.fold_at())
             ),
-            format!("{} (\\)", self.settings.keys().as_str()),
+            format!("{}(\\)", self.settings.keys().as_str()),
         ];
         // The window's other readings come after the keys: `w` and `W` change
         // the window, and a hint beside a number it does not change is a lie
@@ -4476,7 +4476,7 @@ impl App {
 
     /// The one-line spelling, used where there is no column budget to fit
     /// whole items. It follows the same grammar as the drawn rows: fields
-    /// separated by `∙`, alternate keys inside parentheses joined by `|`.
+    /// separated by `⋮ `, alternate keys inside parentheses joined by `|`.
     pub fn settings_line(&self) -> String {
         let sep = pearl_core::FIELD_SEP;
         let effort = self.settings.effort().map(|e| e.as_str()).unwrap_or("auto");
@@ -4497,7 +4497,7 @@ impl App {
         // The carry is written by the model the row is talking to, so the
         // window names one model and one price.
         format!(
-            "{model} (m|M){sep}{effort} (e|E){sep}{} (w|W){sep}{} (\\){beside}{sep}mem {mem}{balance}{total}",
+            "{model} (m|M){sep}{effort} (e|E){sep}{} (w|W){sep}{}(\\){beside}{sep}mem {mem}{balance}{total}",
             self.gauge
                 .fill_and_fold(self.settings.window(), self.settings.fold_at()),
             self.settings.keys().as_str()
@@ -4543,24 +4543,24 @@ impl App {
     pub fn motion_hints(&self) -> (String, String) {
         match self.settings.keys() {
             Keys::Plain => (
-                String::from("⇧⇩ task∙PgUp|PgDn screen∙Home|End ends∙⇦⇨ level"),
-                String::from("Alt+⇧⇩ line∙Alt+PgUp|PgDn screen∙Alt+Home|End ends"),
+                String::from("⇧⇩ task⋮ PgUp|PgDn screen⋮ Home|End ends⋮ ⇦⇨ level"),
+                String::from("Alt+⇧⇩ line⋮ Alt+PgUp|PgDn screen⋮ Alt+Home|End ends"),
             ),
             Keys::Vim => (
-                String::from("j|k task∙f|b screen∙C-d|C-u half∙gg|G ends∙h|l level"),
-                String::from("M-j|M-k line∙M-f|M-b screen∙M-C-d|M-C-u half∙M-gg|M-G ends"),
+                String::from("j|k task⋮ f|b screen⋮ C-d|C-u half⋮ gg|G ends⋮ h|l level"),
+                String::from("M-j|M-k line⋮ M-f|M-b screen⋮ M-C-d|M-C-u half⋮ M-gg|M-G ends"),
             ),
             Keys::Emacs => {
                 let (page_down, page_up) = self.emacs_page();
                 let (oldest, newest) = self.emacs_ends();
                 (
-                    String::from("C-n|C-p task∙C-v|M-v screen∙M-/|M-\\ ends∙^|⏎ level"),
+                    String::from("C-n|C-p task⋮ C-v|M-v screen⋮ M-/|M-\\ ends⋮ ^|⏎ level"),
                     // `C-l` is not named here: on a terminal that can send
                     // `C-M-v`, this hint is already the widest thing the rule
                     // has to hold, and one key more pushed the whole of it off
                     // an eighty-column screen. `?` keeps it with its sentence,
                     // and the rule's rule is whole or nothing.
-                    format!("M-n|M-p line∙{page_down}|{page_up} screen∙{oldest}|{newest} ends"),
+                    format!("M-n|M-p line⋮ {page_down}|{page_up} screen⋮ {oldest}|{newest} ends"),
                 )
             }
         }

@@ -226,7 +226,7 @@ impl Gauge {
     /// sets. The share is spelled against the window rather than as a token
     /// count so that the knob beside the reading is the one the reading is
     /// about. A space between the two figures keeps the share inside one
-    /// reading; `∙` is reserved for another field.
+    /// reading; `⋮ ` is reserved for another field.
     pub fn fill_and_fold(&self, window: u32, fold: u32) -> String {
         let r = self.reading();
         format!(
@@ -255,7 +255,7 @@ impl Gauge {
     }
 
     /// The whole reading as one line, for the surfaces that have one line.
-    /// Fields are separated by `∙`, the same mark the surface uses on its
+    /// Fields are separated by `⋮ `, the same mark the surface uses on its
     /// status and action rows.
     pub fn describe(&self, window: u32, id: Option<NodeId>) -> String {
         let mut line = self.fill(window);

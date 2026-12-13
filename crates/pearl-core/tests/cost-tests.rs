@@ -123,7 +123,7 @@ fn given_a_retry_that_left_rounds_out_when_the_ledger_is_read_then_it_says_how_m
     cost.left_out = 5;
     assert_eq!(
         cost.ledger().as_deref(),
-        Some("0% cached∙the window was full once, 5 rounds left out")
+        Some("0% cached⋮ the window was full once, 5 rounds left out")
     );
 
     let mut one = Cost::round(900, 30, 1200);
@@ -131,7 +131,7 @@ fn given_a_retry_that_left_rounds_out_when_the_ledger_is_read_then_it_says_how_m
     one.left_out = 1;
     assert_eq!(
         one.ledger().as_deref(),
-        Some("0% cached∙the window was full 2 times, 1 round left out")
+        Some("0% cached⋮ the window was full 2 times, 1 round left out")
     );
 
     let mut folded = Cost::round(900, 30, 1200);
@@ -139,7 +139,7 @@ fn given_a_retry_that_left_rounds_out_when_the_ledger_is_read_then_it_says_how_m
     folded.window_full = 1;
     assert_eq!(
         folded.ledger().as_deref(),
-        Some("0% cached∙folded 2 times∙the window was full once")
+        Some("0% cached⋮ folded 2 times⋮ the window was full once")
     );
 }
 

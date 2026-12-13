@@ -587,8 +587,8 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     let scope = app.scope_items();
     // The money is counted here and kept out of the row's own list: it closes
     // the row whether or not anything else fits, because a night's cost is not
-    // something a long directory name gets to hide. Each field pays one
-    // column for the `∙` before it, not the three a spaced dot cost.
+    // something a long directory name gets to hide. Each field pays for the
+    // `⋮ ` before it, whatever that mark costs in columns.
     let sep_cols = columns(pearl_core::FIELD_SEP);
     let money_width = money
         .as_ref()

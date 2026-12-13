@@ -101,7 +101,7 @@ impl Cost {
     }
 
     /// What the fold did to this row, in one line, or `None` when it did
-    /// nothing: `91% cached∙folded twice∙the window was full once, 7
+    /// nothing: `91% cached⋮ folded twice⋮ the window was full once, 7
     /// rounds left out`.
     ///
     /// The cache share is here rather than on every bill because it is a

@@ -235,11 +235,11 @@ end up outside what is on screen.
 ### Two rows of furniture, one at each edge
 
 The first line leads with the name and carries what the log is and where it
-stands: ` 𝗣𝗘𝗔𝗥𝗟∙deepseek/deepseek-chat (m|M)∙auto (e|E)∙
-0k/128k ⅜ (w|W)∙plain (\)∙write:~/proj∙git:main*8∙mem 14M`. The
+stands: ` 𝗣𝗘𝗔𝗥𝗟⋮ deepseek/deepseek-chat (m|M)⋮ auto (e|E)⋮
+0k/128k ⅜ (w|W)⋮ plain(\)⋮ write:~/proj⋮ git:main*8⋮ mem 14M`. The
 last line carries the keys, actions before motions. Both rows speak one
-punctuation: `∙` (U+2219, one column, East Asian Neutral) stands between fields
-on either row; `|` inside a key hint or a motion names alternate keys, never a
+punctuation: `⋮ ` (U+22EE, East Asian Neutral, with a trailing space) stands
+between fields on either row; `|` inside a key hint or a motion names alternate keys, never a
 field; `/` is a path or a group of window names; a space joins parts of one
 reading (`0k/128k ⅜`, `bal ¥4.6 297s`). A reading is named by its value, not a
 category word -- effort is `auto`, the window is `0k/128k ⅜`, and the keys
@@ -268,7 +268,7 @@ another house's model, a window of 90000, or `trigger`, which has no ladder.
 
 There is no notion of which pane is active. The cursor keys always move the
 queue, the reading keys always scroll the report, and each window's rule says so
-in the style in use (`j|k task∙f|b screen∙h|l level` over the queue,
+in the style in use (`j|k task⋮ f|b screen⋮ h|l level` over the queue,
 `M-j|M-k line` over the report). Layout is a separate, direct choice --
 `1` queue, `2` report, `3` both, printed once in the row because it changes
 which windows exist rather than moving either one -- so no keypress has to be
@@ -364,8 +364,8 @@ it.
 
 The keys that move a window are written on that window's own rule, right-
 aligned: the name of what the window shows stays at the left, and the keys that
-move it end the same line. `queue 1-2 of 9 ────  ⇧⇩ task∙PgUp|PgDn screen ·
-Home|End ends∙⇦⇨ level ──`. A space ends the name, two cells of air start
+move it end the same line. `queue 1-2 of 9 ────  ⇧⇩ task⋮ PgUp|PgDn screen ⋮
+Home|End ends⋮ ⇦⇨ level ──`. A space ends the name, two cells of air start
 the hint, and two characters of rule close the line after it: a hint that runs
 into the corner reads as a rule that was severed rather than one that ends. The
 gap is two cells and not one because a rule's own glyph bleeds into the cell
@@ -412,7 +412,7 @@ say a key moves the queue when it moves everything.
 `?` is `help_groups()`: the same words in the table's order, and every row
 carries its sentence in both languages. The row has room for a name; a name without its meaning is a key
 nobody presses. The look group is a line per window rather than a line per
-motion kind -- `queue  ⇧⇩ one task∙PgUp|PgDn one screen∙Home|End the first
+motion kind -- `queue  ⇧⇩ one task⋮ PgUp|PgDn one screen⋮ Home|End the first
 task and the last` -- because the keys are what the eye is scanning for, and a
 topic per motion made a three-fact list nine lines long. The two look keys no
 window owns follow those lines: the panes key, which moves the whole surface,
@@ -844,7 +844,7 @@ So the rule names the view, and adds the aim only when the two are different:
 `queue 1-1 of 1 → in "parser"` on a list of roots says `a` goes in there, where
 `in "parser"` alone would have claimed the rows themselves were parser's. The
 hand's row says the same place while a row is carried, in the same words: `in
-hand: one∙→ at the root∙a place∙␛ put back …`, or `→ into "parser"` when
+hand: one⋮ → at the root⋮ a place⋮ ␛ put back …`, or `→ into "parser"` when
 the drop is a merge.
 
 A move is also a thing that can be taken back: `Z` puts the row just moved back
@@ -1456,8 +1456,9 @@ report: motion is asked first, and it is the layer that names its own chords.
 
 ### The status bar is the control panel
 
-Every reading that has a key names it beside itself: `deepseek-reasoner (m|M)∙
-low (e|E)∙48k/128k ⅜ (w|W)∙folded 1x`, and the money closes the
+Every reading that has a key names it beside itself:
+`deepseek-reasoner (m|M)⋮ low (e|E)⋮ 48k/128k ⅜ (w|W)⋮ folded 1x`, and the
+money closes the
 row in `↑601.2k+540.0k ↓17.7k 2m30s`, spelled exactly as a task's row spells
 it: the prompt split into what was new and what the cache handed back, then
 completion and time. The row carries no rate of its own. `cache 90%` was the
@@ -1878,7 +1879,7 @@ rounds, so no bill owns it: the round after it is simply cheaper, and a column
 of bills cannot say why. The row's cost carries the count instead -- how often
 its own history folded, how often the endpoint refused it for length, and how
 many rounds that refusal made the request leave out -- and the report prints
-them once under the round bills, as `ledger  89% cached∙folded once∙the
+them once under the round bills, as `ledger  89% cached⋮ folded once⋮ the
 window was full once, 10 rounds left out`. Only what happened is printed: a row
 that never folded and never overflowed has no ledger line, because a zero is a
 claim about a thing that did not happen. The cache share is the row's total

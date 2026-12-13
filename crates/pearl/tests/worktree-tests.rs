@@ -77,7 +77,7 @@ fn legend(app: &App) -> String {
         .into_iter()
         .flat_map(|(_, items)| items)
         .collect::<Vec<_>>()
-        .join("∙")
+        .join("⋮ ")
 }
 
 #[rstest]

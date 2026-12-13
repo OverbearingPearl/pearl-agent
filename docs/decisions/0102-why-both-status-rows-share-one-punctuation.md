@@ -6,9 +6,14 @@ Date: 2026-12-13
 
 Accepted. Amended 2026-12-13: the meter joined the header, `≈` is tight
 against the amount with no spaces, and the balance's trailing time is a
-countdown rather than an age. Amended again 2026-12-13: the field separator
-became the single column `∙` (U+2219, East Asian Neutral), and the `think`
-and `ctx` words were dropped from their readings.
+countdown rather than an age. Amended again 2026-12-13: the `think` and `ctx`
+words were dropped from their readings. Amended a third time 2026-12-13: the
+field separator became the spaced `⋮` (U+22EE), reversing a brief single-column
+`∙` that read as too dense against the words around it. Amended a fourth time
+2026-12-13: a key hint briefly hugged its reading with no space before the `(`;
+amended a fifth time the same day, the paired hints ` (m|M)`, ` (e|E)`, ` (w|W)`
+took their leading space back while `(\)` stayed tight, and the separator gave
+up its leading space to become `⋮ `.
 
 ## Context
 
@@ -47,29 +52,44 @@ keys, a space inside one reading, and `/` only inside a name.** Chosen.
 
 A later pass asked the separator to spend fewer columns. A spaced ` · ` costs
 three columns between every pair of fields, and a full header has a dozen of
-them. Options for one column:
+them. One field mark was tried unspaced and at a single column:
 
-**A spaced `·` kept but its spaces removed.** Rejected: an unspaced middle dot
-against `deepseek-chat` and `main` is hard to see, which was the original
-complaint about the dot inside readings.
+**`│` (box drawing vertical) or `•` (bullet), unspaced.** Rejected: both are
+East Asian Ambiguous. `fit` counts them as one column, but a Chinese terminal
+is free to draw them as two, so the row would overflow by the very columns it
+meant to save -- a wrong count is worse than a wide mark.
 
-**`│` (box drawing vertical) or `•` (bullet).** Rejected: both are East Asian
-Ambiguous. `fit` counts them as one column, but a Chinese terminal is free to
-draw them as two, so the row would overflow by the very columns it meant to
-save -- a wrong count is worse than a wide mark.
+**`∙` (U+2219 BULLET OPERATOR), unspaced.** Tried and reverted: one full column
+and East Asian Neutral, so the count was honest, but a single dot pressed
+against `deepseek-chat` and `main` read as part of those words. The row looked
+dense rather than compact, and the mark lost the job of marking a boundary.
 
-**`∙` (U+2219 BULLET OPERATOR).** Chosen: one full column, East Asian Neutral,
-so every terminal draws it in the column `fit` budgeted. It reads as a dot --
-the same meaning as before -- only bolder and alone.
+**`⋮` (U+22EE VERTICAL ELLIPSIS), spaced on both sides.** Tried: the spaces
+gave the mark air on either side, so it read as a boundary again and resolved
+the density complaint; the three vertical dots are more conspicuous than a
+middle dot at a glance. U+22EE is East Asian Neutral like U+2219, so the glyph
+itself stays one column in every terminal and `fit`'s three-column budget was
+true to the glass. But a dozen fields spent about two dozen columns on spacing
+alone.
+
+**`⋮` with a trailing space only (`⋮ `).** Chosen after that: the space after
+the mark still parts it from the next field, while dropping the one before it
+gives back a column per field to the readings. The glyph stays Neutral, so the
+two-column budget is as honest as the three was.
 
 ## Decision
 
 The header, the meter and the action row use one grammar:
 
-- `∙` separates fields. It means the same thing on every row, and costs one
-  column. It lives in `pearl_core::FIELD_SEP` so no row can spell it differently.
+- `⋮ ` separates fields. It means the same thing on every row: an East Asian
+  Neutral mark with one trailing space, enough to read as a boundary without
+  paying for a space on each side. It lives in `pearl_core::FIELD_SEP` so no
+  row can spell it differently.
 - `|` joins alternate keys, in a key hint `(m|M)` or in an action `PgUp|PgDn`.
-  Parentheses still mark a key hint; no field is parenthesised.
+  Parentheses still mark a key hint; no field is parenthesised. The paired
+  hints keep a space before the `(`: `deepseek-chat (m|M)`, `low (e|E)`,
+  `0k/128k ⅜ (w|W)`. The single keys hint hugs its value without one: `plain(\)`,
+  `vim(\)`, `emacs(\)` -- there is no pair to set off from the reading.
 - A space joins parts of a single reading: `0k/400k ⅜`, `bal ¥4.6 297s`.
   `≈` is part of the amount, not a field: `1h/1d≈¥0.0042`.
 - `/` stays inside names: a path, a `house/model` label, or the equal windows
@@ -88,13 +108,13 @@ surface with no column budget does not invent a second language.
 ## Consequences
 
 A key hint and an action key are spelled the same way, so the help table, the
-header and the bottom row teach one keyboard. Every field now pays one column
-for its separator instead of three, so a header with a dozen fields gives back
-about two dozen columns to the readings -- the directory can stay longer and
-the money stays on the row at widths that used to drop it. Two width stories in
-`config-tests.rs` were narrowed to keep testing the squeeze they were written
-for. Dropping `think` and `ctx` gave back six and four more. No reading was
-removed: the values, keys and machine labels are all still on the row.
+header and the bottom row teach one keyboard. Every field pays two columns for
+its separator: one for the Neutral glyph, one for the space after it. The
+`think` prefix gave back six columns and `ctx` four, so the row is shorter than
+it was before this punctuation pass. The two width stories in `config-tests.rs`
+that test squeezing the bill off the row were set at 86 and 96 columns to keep
+that scenario true at this width. No reading was removed: the values, keys and
+machine labels are all still on the row.
 
 Stories in `pearl-tui/tests/config-tests.rs` and `layout-tests.rs` pin the
 spelling of a key hint and the share beside a window; `window-tests.rs` pins

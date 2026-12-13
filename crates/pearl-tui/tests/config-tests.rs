@@ -311,10 +311,10 @@ fn given_a_row_with_no_room_for_both_when_the_header_is_drawn_then_the_window_ke
         ..pearl_core::Cost::default()
     });
     let app = App::new(Queue::new()).with_gauge(gauge);
-    let drawn = screen(&app, 74, 20);
+    let drawn = screen(&app, 86, 20);
     let row = drawn.lines().next().unwrap();
     assert!(
-        row.contains("0k/128k ⅜ (w|W)") && row.contains("plain (\\"),
+        row.contains("0k/128k ⅜ (w|W)") && row.contains("plain(\\)"),
         "a keyed reading was dropped for the money:\n{row}"
     );
     assert!(
@@ -469,7 +469,7 @@ fn given_a_bill_that_will_not_fit_when_the_row_is_narrow_then_the_fold_count_rid
         ..pearl_core::Cost::default()
     });
     let app = App::new(queue).with_gauge(gauge);
-    let drawn = pearl_tui::screen(&app, 92, 24);
+    let drawn = pearl_tui::screen(&app, 96, 24);
     let first = drawn.lines().next().unwrap_or_default();
     assert!(
         first.contains("folded 12x"),

@@ -410,7 +410,7 @@ fn given_any_style_when_the_style_key_is_pressed_then_the_next_keyboard_is_taken
     assert_eq!(app.settings.keys(), Keys::Vim);
     let screen = screen(&app, 120, 20);
     assert!(
-        screen.contains("vim (\\)"),
+        screen.contains("vim(\\)"),
         "the style was not named with its key:\n{screen}"
     );
 }

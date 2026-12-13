@@ -44,9 +44,9 @@ gwt! {
         gauge.charge_at(bill(1_000, 100), NOW - MINUTE);
         gauge.charge_at(bill(2_000, 200), NOW - 2 * HOUR);
         let app = App::new(Queue::new()).with_gauge(gauge).with_rate(card());
-        let lines = app.spend_items_at(NOW).join("∙");
+        let lines = app.spend_items_at(NOW).join("⋮ ");
         assert!(lines.contains("5m/1h≈$"), "the equal windows did not fold together: {lines}");
-        assert!(lines.contains("∙1d≈$"), "the day window lost the older bill: {lines}");
+        assert!(lines.contains("⋮ 1d≈$"), "the day window lost the older bill: {lines}");
         assert!(!lines.contains("5m ↑"), "the old bill fell into five minutes: {lines}");
     }
 }
@@ -67,7 +67,7 @@ gwt! {
         let app = App::new(Queue::new())
             .with_gauge(gauge)
             .with_rate(card());
-        let lines = app.spend_items_at(NOW).join("∙");
+        let lines = app.spend_items_at(NOW).join("⋮ ");
         assert_eq!(
             lines, "5m/1h/1d≈$0.0015",
             "the cache split is not in the estimate: {lines}"
@@ -82,7 +82,7 @@ gwt! {
         let gauge = Gauge::new();
         gauge.charge_at(bill(1_000, 100), NOW - MINUTE);
         let app = App::new(Queue::new()).with_gauge(gauge);
-        let lines = app.spend_items_at(NOW).join("∙");
+        let lines = app.spend_items_at(NOW).join("⋮ ");
         assert!(lines.is_empty(), "unpriced tokens were shown again: {lines}");
     }
 }
@@ -132,7 +132,7 @@ gwt! {
             .with_settings(two_house_settings())
             .with_launch("https://api.deepseek.com")
             .with_cards(vec![cny_card(), openrouter]);
-        let lines = app.spend_items_at(NOW).join("∙");
+        let lines = app.spend_items_at(NOW).join("⋮ ");
         assert!(lines.contains("¥"), "the deepseek row was priced in dollars: {lines}");
         assert!(!lines.contains('$'), "the openrouter card leaked in: {lines}");
     }
@@ -152,10 +152,10 @@ gwt! {
             .with_settings(two_house_settings())
             .with_launch("https://api.deepseek.com")
             .with_cards(vec![cny_card(), usd]);
-        let before = app.spend_items_at(NOW).join("∙");
+        let before = app.spend_items_at(NOW).join("⋮ ");
         assert!(before.contains('¥'), "first row should be deepseek: {before}");
         app.settings.cycle_model();
-        let after = app.spend_items_at(NOW).join("∙");
+        let after = app.spend_items_at(NOW).join("⋮ ");
         assert!(after.contains('$'), "second row should be openrouter: {after}");
         assert!(!after.contains('¥'), "the old house price stayed on the line: {after}");
     }
@@ -169,7 +169,7 @@ gwt! {
         gauge.charge_at(bill(3_000, 120), NOW - 1_000);
         gauge.charge_at(bill(2_000, 60), NOW - 2_000);
         let app = App::new(Queue::new()).with_gauge(gauge).with_rate(card());
-        let lines = app.spend_items_at(NOW).join("∙");
+        let lines = app.spend_items_at(NOW).join("⋮ ");
         assert_eq!(
             lines, "5m/1h/1d≈$0.00086",
             "the three equal windows were not folded: {lines}"
@@ -185,7 +185,7 @@ gwt! {
         let gauge = Gauge::new();
         gauge.charge_at(bill(9_000, 900), NOW - 25 * HOUR);
         let app = App::new(Queue::new()).with_gauge(gauge);
-        let lines = app.spend_items_at(NOW).join("∙");
+        let lines = app.spend_items_at(NOW).join("⋮ ");
         assert!(lines.is_empty(), "an old bill was counted today: {lines}");
     }
 }
@@ -206,7 +206,7 @@ gwt! {
             NOW - MINUTE,
         );
         let app = App::new(Queue::new()).with_gauge(gauge);
-        let lines = app.spend_items_at(NOW).join("∙");
+        let lines = app.spend_items_at(NOW).join("⋮ ");
         assert_eq!(lines, "5m/1h/1d$0.00012", "no actual: {lines}");
         assert!(!lines.contains('≈'), "an estimate was invented: {lines}");
     }
@@ -230,7 +230,7 @@ gwt! {
             .with_launch("https://api.deepseek.com")
             .with_cards(vec![cny, usd]);
         app.settings.cycle_model(); // to the openrouter row
-        let lines = app.spend_items_at(NOW).join("∙");
+        let lines = app.spend_items_at(NOW).join("⋮ ");
         assert!(lines.is_empty(), "a deepseek bill was priced on openrouter: {lines}");
     }
 }
@@ -272,9 +272,9 @@ gwt! {
             .with_settings(two_model_settings())
             .with_launch("https://api.deepseek.com")
             .with_cards(vec![cny_card(), reasoner_card()]);
-        assert!(app.spend_items_at(NOW).join("∙").contains("¥0.0014"));
+        assert!(app.spend_items_at(NOW).join("⋮ ").contains("¥0.0014"));
         app.settings.cycle_model(); // now deepseek-reasoner
-        let after = app.spend_items_at(NOW).join("∙");
+        let after = app.spend_items_at(NOW).join("⋮ ");
         assert!(after.contains("¥0.0014"), "flash's bill was repriced as reasoner: {after}");
         assert!(!after.contains("¥0.014"), "the reasoner rate leaked into the old bill: {after}");
     }
@@ -304,7 +304,7 @@ gwt! {
             .with_launch("https://api.deepseek.com")
             .with_cards(vec![cny_card(), reasoner_card()]);
         app.settings.cycle_model();
-        let after = app.spend_items_at(NOW).join("∙");
+        let after = app.spend_items_at(NOW).join("⋮ ");
         assert!(after.contains("¥0.0014"), "the restored bill lost its model: {after}");
     }
 }
@@ -324,7 +324,7 @@ gwt! {
             .with_cards(vec![cny_card_with_peak()]);
         // Drawn at 12:00 UTC = 20:00 Beijing, off peak. The peak bill must
         // still read at the doubled rate: 1000 tokens at ¥2/M = ¥0.0020.
-        let lines = app.spend_items_at(OFF).join("∙");
+        let lines = app.spend_items_at(OFF).join("⋮ ");
         assert!(lines.contains("¥0.0020"), "the peak bill lost its rate: {lines}");
     }
 }
