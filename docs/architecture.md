@@ -24,6 +24,17 @@ git dependencies in four repositories of their own, each carrying the suite in
 its own `ci/` subtree and the stories that prove it. `config/ci.toml` here
 declares the layers of this repository's crates only.
 
+### A picture is evidence on the row
+
+A saved picture enters through a pasted path, staged on the draft and bound
+to the row only when the draft lands. `pearl-image` owns `ImageRef`, the
+reference the row, log and report keep, and `ImagePart`, the bytes a request
+carries. The log records references beside the entries that used them; a
+fold replaces words and never summarizes pixels. Replay reads the bytes
+back, checks the fingerprint and names a missing file in the message. Text
+and pictures share labels, so `图1` in the words names one part in the
+request (ADR 104-106).
+
 ## Layers
 
 A `use` may point only downward; `config/ci.toml` declares the order and the

@@ -30,6 +30,9 @@ a flat list you edit by keyboard.
 - `⇧⏎` breaks a paragraph (`M-⏎`, `C-j` in emacs); `Tab` gives the keys back to
   the queue while the words wait; `Esc` puts a draft down.
 - `y` copies the focused task — words, notices, answer — to the clipboard.
+- Paste the path of a saved picture into `s`/`n`/`r` to stage it for that row;
+  the draft says how many are attached, and `␛` drops them with the words.
+  A model without image input refuses the picture.
 - `o` gives a topic its own git worktree; `O` queues one row that lands it
   (ADR 95).
 - `B` asks the selected row's house for its balance again, ignoring the

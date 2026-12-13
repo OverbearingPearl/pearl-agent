@@ -716,6 +716,10 @@ pub enum Mode {
 pub struct Input {
     pub kind: InputKind,
     pub draft: Buffer,
+    /// Pictures staged for this draft. The bytes wait in memory: a picture
+    /// put down with `Esc` must leave no file behind, and a picture sent to
+    /// the wrong row must not have been copied anywhere yet.
+    pub pictures: Vec<StagedImage>,
     /// The words the draft's last kill took out, waiting for `C-y`.
     ///
     /// It belongs to the draft rather than to the keystroke: a kill and the
@@ -734,10 +738,19 @@ impl Input {
         Self {
             kind,
             draft: Buffer::new(text),
+            pictures: Vec::new(),
             killed: String::new(),
             focused: true,
         }
     }
+}
+
+/// A picture waiting in the draft. The reference carries the label and the
+/// size; the bytes are held here until `Enter` makes the picture a row fact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedImage {
+    pub reference: pearl_image::ImageRef,
+    pub bytes: Vec<u8>,
 }
 
 /// What committing the prompt will do.
@@ -774,6 +787,18 @@ pub enum InputKind {
     },
     /// A path the human wants back in discovery though git ignores it.
     Scope,
+}
+
+impl InputKind {
+    /// The row this draft aims at, when there is one. Pictures need a row:
+    /// a new task does not exist until Enter places it, so a picture pasted
+    /// into `a` would have nowhere to belong when the words landed.
+    pub fn aim(&self) -> Option<NodeId> {
+        match self {
+            Self::Steer(id) | Self::Answer(id) | Self::Nest(id) | Self::Redirect(id) => Some(*id),
+            _ => None,
+        }
+    }
 }
 
 /// Which pane holds the screen. The human is either watching what the model
@@ -2801,7 +2826,9 @@ impl App {
     fn draft_holds_something(&self) -> bool {
         match &self.mode {
             Mode::Input(input) => {
-                !input.draft.text().trim().is_empty() || matches!(input.kind, InputKind::Answer(_))
+                !input.draft.text().trim().is_empty()
+                    || !input.pictures.is_empty()
+                    || matches!(input.kind, InputKind::Answer(_))
             }
             Mode::Normal => false,
         }
@@ -2824,7 +2851,9 @@ impl App {
             return self.close_blank_draft();
         }
         let words = match &self.mode {
-            Mode::Input(input) => !input.draft.text().trim().is_empty(),
+            Mode::Input(input) => {
+                !input.draft.text().trim().is_empty() || !input.pictures.is_empty()
+            }
             Mode::Normal => false,
         };
         if let Mode::Input(input) = &mut self.mode {
@@ -3549,7 +3578,12 @@ impl App {
         if text.trim().is_empty() {
             return;
         }
+        let pictures = match &self.mode {
+            Mode::Input(old) => old.pictures.clone(),
+            Mode::Normal => Vec::new(),
+        };
         let mut input = Input::new(kind, text);
+        input.pictures = pictures;
         input.focused = false;
         self.mode = Mode::Input(input);
         if let Some(notice) = &self.notice {
@@ -3562,6 +3596,8 @@ impl App {
         let Mode::Input(input) = std::mem::replace(&mut self.mode, Mode::Normal) else {
             return;
         };
+        let aim = input.kind.aim();
+        let pictures = input.pictures.clone();
         let text = input.draft.into_text();
         match input.kind {
             InputKind::Topic => {
@@ -3711,6 +3747,36 @@ impl App {
                         });
                     }
                     Err(why) => self.notice = Some(why),
+                }
+            }
+        }
+        // Staged pictures become row facts only when the words land. A row
+        // that refused the steering kept its draft, so its pictures stay in
+        // memory with the words rather than being copied to disk somewhere
+        // the human cannot see.
+        if !pictures.is_empty()
+            && matches!(self.mode, Mode::Normal)
+            && let Some(id) = aim
+        {
+            let mut attached = Vec::new();
+            for staged in pictures {
+                let path = std::env::temp_dir().join(format!(
+                    "pearl-image-{}-{}-{}",
+                    std::process::id(),
+                    id,
+                    staged.reference.label
+                ));
+                if std::fs::write(&path, &staged.bytes).is_ok() {
+                    let mut reference = staged.reference;
+                    reference.path = path;
+                    attached.push(reference);
+                }
+            }
+            if !attached.is_empty() {
+                let count = attached.len();
+                let outcome = self.queue.attach_images(id, attached);
+                if self.did("attach", outcome).is_some() {
+                    self.notice = Some(format!("attached {count} picture(s) to this row"));
                 }
             }
         }
@@ -4348,16 +4414,71 @@ impl App {
     /// prompt open there is nothing a paste is an answer to, so it places
     /// nothing.
     pub fn paste(&mut self, text: &str) {
-        let Mode::Input(input) = &mut self.mode else {
+        if !matches!(self.mode, Mode::Input(_)) {
+            self.notice = Some(String::from("no draft open: press s on the row first"));
             return;
-        };
+        }
         // The breaks are the text's own now -- a draft may hold a paragraph.
         // A tab has no column to mean anything in, so it becomes one space.
         let text = text
             .replace("\r\n", "\n")
             .replace('\r', "\n")
             .replace('\t', " ");
-        input.draft.insert(&text);
+        let path = text.trim().to_string();
+        let is_file = !path.is_empty() && std::path::Path::new(&path).is_file();
+        let house = self.house_for_selection();
+        let model = self.settings.model();
+        let vision = self
+            .card_for(&house, &model)
+            .is_some_and(|card| card.vision);
+        let mut notice = None;
+        let mut staged = None;
+        {
+            let Mode::Input(input) = &mut self.mode else {
+                unreachable!()
+            };
+            if !is_file {
+                input.draft.insert(&text);
+            } else if input.kind.aim().is_none() {
+                notice = Some(String::from("pictures need a row: press s on it first"));
+            } else if !vision {
+                notice = Some(format!(
+                    "{model} cannot read pictures; choose a model with image input"
+                ));
+            } else if input.pictures.len() >= pearl_image::MAX_PER_ROW {
+                notice = Some(String::from("a row carries at most four pictures"));
+            } else {
+                match std::fs::read(&path) {
+                    Ok(bytes) if bytes.len() <= pearl_image::MAX_BYTES_PER_ROW => {
+                        let label = (input.pictures.len() + 1).to_string();
+                        match pearl_image::ImageRef::new(&label, &path, &bytes) {
+                            Some(reference) => {
+                                notice = Some(format!("attached {} to this draft", reference.name));
+                                staged = Some(StagedImage { reference, bytes });
+                            }
+                            None => {
+                                notice =
+                                    Some(String::from("that file is not a picture PEARL can read"));
+                            }
+                        }
+                    }
+                    Ok(_) => {
+                        notice = Some(String::from("a picture may be at most ten megabytes"));
+                    }
+                    Err(why) => {
+                        notice = Some(format!("could not read that picture: {why}"));
+                    }
+                }
+            }
+        }
+        if let Some(picture) = staged
+            && let Mode::Input(input) = &mut self.mode
+        {
+            input.pictures.push(picture);
+        }
+        if notice.is_some() {
+            self.notice = notice;
+        }
     }
 
     /// The single line of keys: the groups flattened in their own order.
@@ -4711,7 +4832,7 @@ impl App {
         match &self.mode {
             Mode::Input(input) => {
                 let body = input.draft.text().to_string();
-                let label = match &input.kind {
+                let mut label = match &input.kind {
                     // The level is the one thing a human cannot read off the
                     // words they are typing, so the line that asks for them
                     // names it. Read now rather than when the line opened: the
@@ -4757,6 +4878,9 @@ impl App {
                         format!("edit model {}: model id ", n + 1)
                     }
                 };
+                if !input.pictures.is_empty() {
+                    label.push_str(&format!("{} attached · ", input.pictures.len()));
+                }
                 (label, body)
             }
             Mode::Normal => {

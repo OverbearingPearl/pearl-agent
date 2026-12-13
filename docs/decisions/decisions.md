@@ -101,4 +101,6 @@
 | 0102 | [Why both status rows share one punctuation](0102-why-both-status-rows-share-one-punctuation.md) | Accepted. Amended 2026-12-13: the meter joined the header, `≈` is tight |
 | 0103 | [Why the surface owns the edges](0103-why-the-surface-owns-the-edges.md) | Accepted. Amends [102](0102-why-both-status-rows-share-one-punctuation.md): |
 | 0104 | [Multimodal evidence lives in its own core crate](0104-multimodal-evidence-lives-in-its-own-core-crate.md) | Accepted |
+| 0105 | [A fold never summarizes a picture](0105-a-fold-never-summarizes-a-picture.md) | Accepted |
+| 0106 | [Pictures are staged on the draft](0106-pictures-are-staged-on-the-draft.md) | Accepted |
 

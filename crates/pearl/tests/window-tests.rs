@@ -24,6 +24,7 @@ fn card() -> Card {
         overrides: Vec::new(),
         source: String::from("test card"),
         checked_at: None,
+        vision: false,
     }
 }
 
@@ -100,6 +101,7 @@ fn cny_card() -> Card {
         overrides: Vec::new(),
         source: String::from("deepseek own page"),
         checked_at: None,
+        vision: false,
     }
 }
 

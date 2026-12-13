@@ -220,6 +220,7 @@ fn given_a_bill_and_a_balance_when_the_header_is_drawn_then_both_readings_are_on
         overrides: Vec::new(),
         source: String::from("test card"),
         checked_at: None,
+        vision: false,
     };
     let app = App::new(Queue::new())
         .with_gauge(gauge)

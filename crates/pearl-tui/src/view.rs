@@ -419,6 +419,10 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
             for notice in &n.notices {
                 digest = fold(digest, notice.as_bytes());
             }
+            for image in &n.images {
+                digest = fold(digest, image.label.as_bytes());
+                digest = fold(digest, image.name.as_bytes());
+            }
             // The promise is drawn above the rounds, so a plan that lands
             // without a bill moving is a row that keeps saying it promised
             // nothing.
@@ -477,6 +481,25 @@ fn lay_out(
     // answer was reached, not the answer, and the eye lands on the answer.
     let dim = style::dim();
     let mut lines: Vec<Line<'static>> = Vec::new();
+    // Pictures the human handed this row. They are evidence, not part of the
+    // answer, so they read before it and in the dim style: the eye still lands
+    // on what the model said about them.
+    if let Some(n) = node
+        && !n.images.is_empty()
+    {
+        for image in &n.images {
+            let said = format!(
+                "📎 {} {} · {} KB",
+                image.label,
+                image.name,
+                image.size.saturating_add(512) / 1024
+            );
+            for piece in wrap(&said, width) {
+                lines.push(Line::styled(piece, dim));
+            }
+        }
+        lines.push(Line::default());
+    }
     // Each round's own bill, before the answer it paid for. A task's total
     // tells you what it cost; the bills tell you which round was expensive.
     if let Some(n) = node {
