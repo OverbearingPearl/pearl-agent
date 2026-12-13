@@ -59,6 +59,7 @@ impl Provider for UnpricedFirst {
                     prompt_tokens: 1_000,
                     completion_tokens: 20,
                     cached_tokens: 0,
+                    ..Usage::default()
                 },
                 ..Completion::text(String::new(), "mock")
             }),
@@ -67,6 +68,7 @@ impl Provider for UnpricedFirst {
                     prompt_tokens: 1_200,
                     completion_tokens: 40,
                     cached_tokens: 0,
+                    ..Usage::default()
                 },
                 ..Completion::text(
                     String::from(
@@ -80,6 +82,7 @@ impl Provider for UnpricedFirst {
                     prompt_tokens: 1_400,
                     completion_tokens: 60,
                     cached_tokens: 0,
+                    ..Usage::default()
                 },
                 ..Completion::text(String::from("the answer is in good.txt"), "mock")
             }),

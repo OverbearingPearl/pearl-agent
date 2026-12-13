@@ -71,6 +71,7 @@ impl Provider for Printer {
             prompt_tokens: 1_000,
             completion_tokens: 20,
             cached_tokens: 0,
+            ..Usage::default()
         };
         Ok(done)
     }
@@ -234,6 +235,7 @@ impl Provider for Trend {
                 prompt_tokens: up,
                 completion_tokens: 20,
                 cached_tokens: cached,
+                ..Usage::default()
             },
         })
     }

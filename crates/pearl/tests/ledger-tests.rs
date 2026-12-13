@@ -85,6 +85,7 @@ impl Provider for Heavy {
             prompt_tokens: billed,
             completion_tokens: 20,
             cached_tokens: billed / 10 * 9,
+            ..Usage::default()
         };
         Ok(done)
     }

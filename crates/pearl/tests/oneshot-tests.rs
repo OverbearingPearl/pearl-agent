@@ -27,6 +27,7 @@ impl Provider for Sayer {
                 prompt_tokens: 3_176,
                 completion_tokens: 30,
                 cached_tokens: 2_858,
+                ..Usage::default()
             },
         })
     }

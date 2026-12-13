@@ -56,6 +56,7 @@ impl Provider for Script {
                     prompt_tokens: 6_000,
                     completion_tokens: 60,
                     cached_tokens: 0,
+                    ..Usage::default()
                 },
                 ..Completion::text(*text, "mock")
             }),
@@ -79,6 +80,7 @@ impl Provider for Script {
                         prompt_tokens: 6_000,
                         completion_tokens: 60,
                         cached_tokens: 0,
+                        ..Usage::default()
                     },
                     ..Completion::text(*text, "mock")
                 })
@@ -105,6 +107,7 @@ impl Provider for Script {
                         prompt_tokens: 6_000,
                         completion_tokens: 60,
                         cached_tokens: 0,
+                        ..Usage::default()
                     },
                 })
             }

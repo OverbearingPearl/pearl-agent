@@ -113,12 +113,23 @@ pub fn rate_at(card: &Card, at: i64, up: u64) -> Rate {
     rate
 }
 
+/// Money the endpoint reported, said in the shape the eye can compare with
+/// an estimate. No card is needed and no arithmetic is done: this is what the
+/// vendor said it charged, in USD.
+pub fn actual(nano: u64) -> String {
+    let digits = if nano < 10_000_000 { 6 } else { 4 };
+    format!("actual {:.*} USD", digits, nano as f64 / 1e9)
+}
+
 /// What a billed request would have cost under this card, as the human reads
 /// it: value, currency, and `est` so nobody mistakes arithmetic for an
 /// invoice. `None` when the bill is empty or the card has no rate.
-pub fn estimate(card: &Card, cost: &crate::Cost, at: i64) -> Option<String> {
+pub fn estimate(card: &Card, cost: &pearl_core::Cost, at: i64) -> Option<String> {
     if cost.rounds == 0 {
         return None;
+    }
+    if let Some(nano) = cost.actual_usd_nano {
+        return Some(actual(nano));
     }
     let cached = u64::from(cost.cached).min(u64::from(cost.up));
     let fresh = u64::from(cost.up) - cached;
@@ -266,7 +277,7 @@ fn read_override(value: &Value) -> Option<Override> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Cost;
+    use pearl_core::Cost;
 
     fn card() -> Card {
         Card {
@@ -300,6 +311,19 @@ mod tests {
     const PEAK: i64 = 1797213600000;
     // 2026-12-14 12:00 UTC is the same Monday off peak.
     const OFF: i64 = 1797249600000;
+
+    #[test]
+    fn given_money_the_endpoint_reported_when_it_is_estimated_then_it_is_not_recomputed() {
+        let cost = Cost {
+            rounds: 1,
+            up: 10_000,
+            down: 1_000,
+            actual_usd_nano: Some(123_000),
+            ..Cost::default()
+        };
+        let said = estimate(&card(), &cost, OFF).unwrap();
+        assert_eq!(said, "actual 0.000123 USD");
+    }
 
     #[test]
     fn given_a_peak_hour_when_the_rate_is_read_then_the_override_wins() {

@@ -1289,8 +1289,29 @@ selected row's house, not to a model id, and only the five houses publishing
 a balance endpoint show one. It is fetched off the loop into a mailbox the
 surface reads while drawing, and every value carries the age of its last
 successful reading: `bal …` waits, `bal ?` never answered, `bal ~110.00 CNY
-· 7m` is a known value whose refresh failed. No polling and no currency
-conversion.
+· 7m` is a known value whose refresh failed. A five-minute TTL from the last
+successful answer and `B` for an explicit refresh are the only reasons to ask
+again; changing the selected house asks once with that house's key and drops
+the old reading, while changing model inside it does not. One request per
+target is in flight, and a late answer from a target that has changed is
+dropped. No currency conversion.
+
+Money the endpoint reported with the answer is different from a card's
+arithmetic: `usage.cost` becomes `actual 0.000123 USD` and needs no card, while
+a rate card's estimate stays `est`. A window sums actuals only when every bill
+in it reported one; otherwise the estimate takes over. Neither crosses houses
+or currencies (ADR 98, ADR 99).
+
+### Money is an adapter, not the queue
+
+Balances and rate cards are facts about a house: a balance URL may live on a
+different host from the chat endpoint, and a price carries conditions that
+change with the hour. Neither is part of the queue's state machine, so
+`pearl-money` holds them beside `pearl-provider` in the adapters layer. It
+depends on `pearl-core` only for `Cost`, the provider's own token reading; the
+queue knows nothing about money. An aside is a surface state, held in
+`pearl-tui`. A dialect is a setting the queue must validate, so it stays in
+`pearl-core` (ADR 100).
 
 ### The footprint is the kernel's figure
 

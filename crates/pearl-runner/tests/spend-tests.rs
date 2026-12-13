@@ -63,6 +63,7 @@ impl Provider for Billed {
                 prompt_tokens: 600,
                 completion_tokens: 20,
                 cached_tokens: 0,
+                ..Usage::default()
             },
         })
     }

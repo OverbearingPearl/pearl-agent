@@ -107,6 +107,7 @@ impl Provider for Searcher {
             prompt_tokens: (shown / 4) as u32,
             completion_tokens: 20,
             cached_tokens: 0,
+            ..Usage::default()
         };
         Ok(done)
     }

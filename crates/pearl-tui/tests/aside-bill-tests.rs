@@ -7,7 +7,8 @@
 //! the reply is what recalls it.
 
 use crossterm::event::KeyCode;
-use pearl_core::{AsideState, Cost, Queue};
+use pearl_core::{Cost, Queue};
+use pearl_tui::AsideState;
 use pearl_tui::{Answered, App, Mode, Reply, key};
 use rstest::{fixture, rstest};
 use std::sync::Arc;
@@ -134,7 +135,7 @@ fn given_an_asking_aside_when_escape_in_normal_mode_then_the_dismissal_is_not_a_
 fn given_an_aside_still_asking_when_the_cost_is_set_then_the_state_is_untouched() {
     // The bill rides beside the state, not through it: a charge arriving early
     // or late cannot make an unanswered question look answered.
-    let mut aside = pearl_core::Aside::new("why?");
+    let mut aside = pearl_tui::Aside::new("why?");
     assert_eq!(aside.state, AsideState::Asking);
     aside.cost = Some(bill());
     assert_eq!(aside.state, AsideState::Asking);

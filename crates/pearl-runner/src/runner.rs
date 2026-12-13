@@ -1168,6 +1168,7 @@ impl<P: Provider + Sync> Runner<P> {
         self.gauge.spent_with_cache(billed, usage.cached_tokens);
         let mut cost = pearl_core::Cost::round(billed, usage.completion_tokens, ms);
         cost.cached = usage.cached_tokens;
+        cost.actual_usd_nano = usage.cost_nano_usd;
         let added = self.read.map(|was| billed.saturating_sub(was));
         self.read = Some(billed);
         let at = stamped_now();
@@ -2487,6 +2488,7 @@ impl<P: Provider + Sync> Runner<P> {
             began.elapsed().as_millis() as u64,
         );
         cost.cached = completion.usage.cached_tokens;
+        cost.actual_usd_nano = completion.usage.cost_nano_usd;
         self.gauge.charge(cost);
         Ok((completion.content, cost))
     }
@@ -3210,6 +3212,7 @@ async fn run_child<P: Provider>(
         // a bill that forgets the saving makes the fan-out the expensive part
         // of the night when it was the cheap one.
         cost.cached = completion.usage.cached_tokens;
+        cost.actual_usd_nano = completion.usage.cost_nano_usd;
         let added = read.map(|was| completion.usage.prompt_tokens.saturating_sub(was));
         read = Some(completion.usage.prompt_tokens);
         let root = tools.as_ref().map(|tools| tools.root().to_path_buf());

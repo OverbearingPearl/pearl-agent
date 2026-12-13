@@ -138,6 +138,7 @@ impl Provider for Printer {
             prompt_tokens: 1_000,
             completion_tokens: 20,
             cached_tokens: 0,
+            ..Usage::default()
         };
         Ok(done)
     }
@@ -419,6 +420,7 @@ impl Provider for Pricer {
             prompt_tokens: 4_500,
             completion_tokens: 60,
             cached_tokens: 0,
+            ..Usage::default()
         };
         Ok(done)
     }
@@ -659,6 +661,7 @@ impl Provider for Reader {
             prompt_tokens: billed,
             completion_tokens: 20,
             cached_tokens: 0,
+            ..Usage::default()
         };
         Ok(done)
     }

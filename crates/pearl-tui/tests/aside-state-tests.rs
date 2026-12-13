@@ -1,6 +1,6 @@
 //! Stories for the aside: a side question with a short, strict life.
 
-use pearl_core::{Aside, AsideError, AsideState};
+use pearl_tui::{Aside, AsideError, AsideState};
 use rstest::rstest;
 
 #[rstest]

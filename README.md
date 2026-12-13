@@ -56,6 +56,7 @@ the editors and the story crate are separate so a host can take just one.
 | `pearl-agent` | product: queue, surface, runner | [repo](https://github.com/OverbearingPearl/pearl-agent) |
 | `pearl-core` | the task queue | this workspace |
 | `pearl-log` | append-only log, fold as projection | this workspace |
+| `pearl-money` | balances and rate cards | this workspace |
 | `pearl-provider` | one OpenAI-compatible interface | this workspace |
 | `pearl-runner` | the loop that drains the queue | this workspace |
 | `pearl-tools` | read, edit, write, confined shell | this workspace |
@@ -68,6 +69,82 @@ the editors and the story crate are separate so a host can take just one.
 
 The editor crates build on `pearl-text`; the product builds on all three.
 Nothing in the family reaches back into the product.
+
+### What depends on what
+
+An arrow points from the crate that **uses** to the crate it is used by. Blue
+boxes are this workspace: their inside is drawn. Grey boxes are the family's
+separate repositories: a crate boundary is all a consumer is allowed to know.
+Dashed arrows are dev dependencies, present when the stories run and absent
+from the shipped binary.
+
+```mermaid
+flowchart TB
+    classDef internal fill:#e8f1fb,stroke:#2d6ca2,color:#17324d;
+    classDef external fill:#efefef,stroke:#7a7a7a,color:#333333;
+
+    subgraph product["product · the shipped program"]
+        direction TB
+        agent["pearl-agent<br/>lib.rs · main.rs"]
+        runner["pearl-runner<br/>facts · ground · lane · runner · spawn · tools"]
+        tui["pearl-tui<br/>app · aside · clipboard · completion · draft · fit · marks · style · view"]
+    end
+
+    subgraph adapters["adapters · edges to the world"]
+        direction TB
+        money["pearl-money<br/>balance · price · refresh"]
+        provider["pearl-provider<br/>auth · houses · openai · provider · types · wire"]
+        tools["pearl-tools<br/>baseline · footprint · fs · images · linux · ops · place · sandbox · scope · search · tool · windows · worktree"]
+    end
+
+    subgraph loglayer["log · append-only history"]
+        log["pearl-log<br/>entry · fold · store · tokens"]
+    end
+
+    subgraph corelayer["core · the queue and its vocabulary"]
+        core["pearl-core<br/>catalog · cost · dialect · event · gauge · id · next · node · plan · queue · scheduler · settings · verb"]
+    end
+
+    subgraph family["external · separate repositories"]
+        direction LR
+        text["pearl-text"]
+        vim["pearl-vim"]
+        emacs["pearl-emacs"]
+        gwt["pearl-gwt"]
+    end
+
+    agent --> runner
+    agent --> tui
+    agent --> money
+    agent --> provider
+    agent --> tools
+    agent --> log
+    agent --> core
+    runner --> provider
+    runner --> tools
+    runner --> log
+    runner --> core
+    tui --> money
+    tui --> tools
+    tui --> core
+    money --> core
+    provider --> core
+    tui --> text
+    tui --> vim
+    tui --> emacs
+    vim --> text
+    emacs --> text
+
+    agent -.->|stories| gwt
+    runner -.->|stories| gwt
+    core -.->|stories| gwt
+```
+
+The arrows never point upwards: `core` depends on nothing in this family, and
+`pearl-money` sits beside `pearl-provider` because a balance or a rate card is
+a fact about a house, not about the queue. `config/ci.toml` declares these
+layers, and `make lint` refuses a dependency that crosses against them. The
+diagram omits third-party crates; they are leaves and carry no PEARL rule.
 
 ## Details
 

@@ -96,4 +96,5 @@
 | 0097 | [Why editor search has one lite pattern dialect](0097-why-editor-search-has-one-lite-pattern-dialect.md) | Accepted |
 | 0098 | [Why money on the status line names an interval](0098-why-money-on-the-status-line-names-an-interval.md) | Accepted |
 | 0099 | [Why a rate card is a snapshot with conditions](0099-why-a-rate-card-is-a-snapshot-with-conditions.md) | Accepted |
+| 0100 | [Why money is an adapter and an aside is a surface state](0100-why-money-is-an-adapter-and-an-aside-is-a-surface-state.md) | Accepted |
 

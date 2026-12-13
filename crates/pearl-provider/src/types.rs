@@ -134,6 +134,10 @@ pub struct CompletionRequest {
 pub struct Usage {
     pub prompt_tokens: u32,
     pub completion_tokens: u32,
+    /// Money the endpoint reported with the answer, in billionths of a USD.
+    /// Only a house that publishes `usage.cost` has one; `None` never means
+    /// zero. OpenRouter names this field, and its amount is USD.
+    pub cost_nano_usd: Option<u64>,
     /// How much of the prompt the provider served from its cache. A cached
     /// token costs a tenth of an uncached one on DeepSeek, so this is the
     /// difference between a cheap conversation and an expensive one.
@@ -195,6 +199,10 @@ pub(crate) struct WireUsage {
     /// OpenAI's spelling: a details object beside the totals.
     #[serde(default)]
     pub prompt_tokens_details: Option<CacheDetails>,
+    /// OpenRouter's reporting of what the request actually cost, as a number
+    /// in USD. A vendor that does not send it leaves this absent.
+    #[serde(default)]
+    pub cost: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -225,11 +233,13 @@ impl WireResponse {
         let usage = self.usage.map_or_else(Usage::default, |u| Usage {
             prompt_tokens: u.prompt_tokens,
             completion_tokens: u.completion_tokens,
+            cost_nano_usd: u.cost.as_ref().and_then(nano_usd),
             cached_tokens: u
                 .prompt_tokens_details
                 .map(|d| d.cached_tokens)
                 .unwrap_or(0)
                 .max(u.prompt_cache_hit_tokens),
+            ..Usage::default()
         });
         Some(Completion {
             content: choice.message.content.unwrap_or_default(),
@@ -238,5 +248,41 @@ impl WireResponse {
             tool_calls: choice.message.tool_calls.unwrap_or_default(),
             usage,
         })
+    }
+}
+
+/// Read a USD amount as integer billionths. A negative, infinite or malformed
+/// amount is dropped rather than read as zero: a paid request must never be
+/// shown as free because a vendor sent an odd number.
+fn nano_usd(value: &Value) -> Option<u64> {
+    let n = match value {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.parse::<f64>().ok(),
+        _ => None,
+    }?;
+    if !n.is_finite() || n < 0.0 {
+        return None;
+    }
+    Some((n * 1e9).round() as u64)
+}
+
+#[cfg(test)]
+mod cost_tests {
+    use super::*;
+
+    #[test]
+    fn given_a_reported_cost_when_the_answer_is_read_then_it_is_kept_as_nanos() {
+        let body = r#"{"model":"m","choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":10,"completion_tokens":2,"cost":0.000123}}"#;
+        let wire: WireResponse = serde_json::from_str(body).unwrap();
+        let done = wire.into_completion().unwrap();
+        assert_eq!(done.usage.cost_nano_usd, Some(123_000));
+    }
+
+    #[test]
+    fn given_no_reported_cost_when_the_answer_is_read_then_none_is_kept() {
+        let body = r#"{"model":"m","choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":10}}"#;
+        let wire: WireResponse = serde_json::from_str(body).unwrap();
+        let done = wire.into_completion().unwrap();
+        assert_eq!(done.usage.cost_nano_usd, None);
     }
 }

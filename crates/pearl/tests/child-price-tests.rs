@@ -49,6 +49,7 @@ impl Provider for PricedChild {
             prompt_tokens: 1_000,
             completion_tokens: 40,
             cached_tokens: 0,
+            ..Usage::default()
         };
         if is_child {
             let round = self.child.fetch_add(1, std::sync::atomic::Ordering::SeqCst);

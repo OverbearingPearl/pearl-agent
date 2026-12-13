@@ -1,7 +1,8 @@
 //! Stories for the aside on the surface: a side question shown, never queued.
 
 use crossterm::event::KeyCode;
-use pearl_core::{AsideState, Queue};
+use pearl_core::Queue;
+use pearl_tui::AsideState;
 use pearl_tui::{App, key};
 use rstest::{fixture, rstest};
 

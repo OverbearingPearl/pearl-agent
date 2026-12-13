@@ -12,7 +12,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::Cost;
+use pearl_core::Cost;
 
 /// Where an aside is in its short life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

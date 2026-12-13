@@ -2,8 +2,9 @@
 //! screen says nothing about how long it took to accumulate; these windows
 //! name their own span and count only the bills that fell inside it.
 
-use pearl_core::{Card, Cost, Gauge, Queue, price::Rate};
+use pearl_core::{Cost, Gauge, Queue};
 use pearl_gwt::gwt;
+use pearl_money::{Card, Rate};
 use pearl_tui::App;
 
 const NOW: i64 = 1797249600000;
@@ -98,5 +99,27 @@ gwt! {
         let app = App::new(Queue::new()).with_gauge(gauge);
         let lines = app.spend_items_at(NOW).join(" | ");
         assert!(lines.is_empty(), "an old bill was counted today: {lines}");
+    }
+}
+
+gwt! {
+    given "money the endpoint reported and no rate card"
+    when "the spend windows are read"
+    then "the line says actual rather than asking a snapshot to guess" {
+        let gauge = Gauge::new();
+        gauge.charge_at(
+            Cost {
+                up: 1_000,
+                down: 100,
+                rounds: 1,
+                actual_usd_nano: Some(123_000),
+                ..Cost::default()
+            },
+            NOW - MINUTE,
+        );
+        let app = App::new(Queue::new()).with_gauge(gauge);
+        let lines = app.spend_items_at(NOW).join(" | ");
+        assert!(lines.contains("actual 0.000123 USD"), "no actual: {lines}");
+        assert!(!lines.contains("est "), "an estimate was invented: {lines}");
     }
 }

@@ -1572,6 +1572,7 @@ dependencies = [
  "pearl-core",
  "pearl-gwt",
  "pearl-log",
+ "pearl-money",
  "pearl-provider",
  "pearl-runner",
  "pearl-tools",
@@ -1636,6 +1637,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "pearl-money"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "pearl-core",
+ "reqwest",
+ "rstest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "pearl-provider"
 version = "0.1.0"
 dependencies = [
@@ -1694,12 +1709,14 @@ dependencies = [
  "crossterm",
  "pearl-core",
  "pearl-emacs",
+ "pearl-money",
  "pearl-text",
  "pearl-tools",
  "pearl-vim",
  "ratatui",
  "rstest",
  "serde_json",
+ "thiserror 2.0.21",
  "unicode-width",
 ]
 

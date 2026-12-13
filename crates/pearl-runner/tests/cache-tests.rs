@@ -65,6 +65,7 @@ impl Provider for Trend {
                 prompt_tokens: up,
                 completion_tokens: 20,
                 cached_tokens: cached,
+                ..Usage::default()
             },
         })
     }

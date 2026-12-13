@@ -11,11 +11,12 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::aside::Aside;
 use crate::draft;
 use pearl_core::{
-    Aside, Card, Effort, Form, Gauge, Keys, NodeId, NodeState, Position, Queue, QueueError,
-    Request, Settings, price,
+    Effort, Form, Gauge, Keys, NodeId, NodeState, Position, Queue, QueueError, Request, Settings,
 };
+use pearl_money::Card;
 use pearl_text::{Buffer, Code, Command, Encoding, Key, KeyMap, Outcome};
 use pearl_tools::{Scope, worktree};
 
@@ -582,6 +583,14 @@ const VERBS: &[Verb] = &[
     },
     Verb {
         group: "set",
+        keys: "B",
+        row: None,
+        tail: false,
+        en: "ask the selected row's house for its balance again, ignoring the refresh interval; a house with no balance endpoint stays silent",
+        zh: "让当前行的供应商重新报一次余额，不受刷新间隔限制；不支持余额的供应商保持沉默",
+    },
+    Verb {
+        group: "set",
         keys: "S",
         row: Some("S save"),
         tail: false,
@@ -960,6 +969,11 @@ pub struct App {
     /// A slot the caller fills from a background fetch. The surface only
     /// reads it while drawing: a billing round trip never holds a key.
     pub balance_slot: Option<BalanceSlot>,
+    /// The one-shot ask for a fresh balance, honored on the next driver tick.
+    pub balance_signal: Option<pearl_money::balance::Signal>,
+    /// The house the current reading belongs to. A key cannot ask a house
+    /// that publishes no endpoint to answer.
+    pub balance_house: Option<String>,
     /// The balance of the house the selected row uses, as last reported.
     pub balance: Option<BalanceState>,
     /// When that answer arrived, in milliseconds since the Unix epoch.
@@ -984,21 +998,9 @@ pub struct App {
     pub quit: bool,
 }
 
-/// The last answer a balance endpoint gave, and what has happened since.
-/// `Stale` keeps the last successful value rather than erasing it: a failed
-/// refresh says the number is unconfirmed, not that the account is empty.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BalanceState {
-    /// This house publishes no balance endpoint, or no key was found.
-    Unsupported,
-    Pending,
-    Ready(String),
-    Stale(String),
-    Failed,
-}
-
-/// A shared mailbox: `(house, state, time of the last successful answer)`.
-pub type BalanceSlot = std::sync::Arc<std::sync::Mutex<Option<(String, BalanceState, i64)>>>;
+/// The display name of the fetcher's state, re-exported so a story can say
+/// what the surface shows without importing the adapter that fetched it.
+pub use pearl_money::balance::{BalanceState, Slot as BalanceSlot};
 
 /// The name, as a single line of Unicode art. Plain letters when the window is
 /// too narrow to spend columns on a wordmark.
@@ -1060,6 +1062,8 @@ impl App {
             report: std::cell::RefCell::new(None),
             gauge: Gauge::new(),
             balance_slot: None,
+            balance_signal: None,
+            balance_house: None,
             balance: None,
             balance_at: None,
             rate: None,
@@ -1083,7 +1087,8 @@ impl App {
     }
 
     pub fn set_balance(&mut self, house: &str, state: BalanceState, at: i64) {
-        if !pearl_core::balance::supports(house) {
+        self.balance_house = Some(house.to_string());
+        if !pearl_money::supports(house) {
             self.balance = Some(BalanceState::Unsupported);
             self.balance_at = None;
             return;
@@ -1097,6 +1102,12 @@ impl App {
     /// Attach the mailbox a background fetch writes into.
     pub fn with_balance_slot(mut self, slot: BalanceSlot) -> Self {
         self.balance_slot = Some(slot);
+        self
+    }
+
+    /// Attach the one-shot ask the `B` key sets and the fetcher hears.
+    pub fn with_balance_signal(mut self, signal: pearl_money::balance::Signal) -> Self {
+        self.balance_signal = Some(signal);
         self
     }
 
@@ -1155,8 +1166,13 @@ impl App {
                 pearl_core::tokens(cost.up)
             };
             let mut line = format!("{name} ↑{up} ↓{}", pearl_core::tokens(cost.down));
-            if let Some(card) = &self.rate {
-                if let Some(estimate) = price::estimate(card, &cost, now) {
+            // Money the endpoint reported needs no card. Only when it did not
+            // report one is a snapshot used, and the word `est` says so.
+            if let Some(nano) = cost.actual_usd_nano {
+                line.push(' ');
+                line.push_str(&pearl_money::price::actual(nano));
+            } else if let Some(card) = &self.rate {
+                if let Some(estimate) = pearl_money::estimate(card, &cost, now) {
                     line.push(' ');
                     line.push_str(&estimate);
                 }
@@ -2159,6 +2175,24 @@ impl App {
                 }
             }
             KeyCode::Char('S') => self.save_requested = true,
+            // `B` asks the house of the selected row for its balance again,
+            // ignoring the TTL. The fetcher hears it on its next tick; no key
+            // is read or held on this side of the wire.
+            KeyCode::Char('B') => {
+                let house = self
+                    .balance_house
+                    .clone()
+                    .unwrap_or_else(|| self.settings.endpoint());
+                let house = pearl_core::catalog::house_of(&house).unwrap_or(house);
+                if pearl_money::supports(&house) {
+                    if let Some(signal) = &self.balance_signal {
+                        signal.request();
+                        self.notice = Some(String::from("balance: asking again"));
+                    }
+                } else {
+                    self.notice = Some(String::from("balance: this house publishes none"));
+                }
+            }
             KeyCode::Char('m') => self.settings.cycle_model(),
             KeyCode::Char('M') => self.open_picker(Pick::Model),
             KeyCode::Char('E') => self.open_picker(Pick::Effort),

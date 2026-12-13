@@ -19,6 +19,7 @@ path = "src/main.rs"
 serde_json.workspace = true
 pearl-core.workspace = true
 pearl-log.workspace = true
+pearl-money.workspace = true
 pearl-provider.workspace = true
 pearl-runner.workspace = true
 pearl-tools.workspace = true

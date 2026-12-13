@@ -2,6 +2,7 @@
 //! line. A balance is only shown for a house that publishes one, only for the
 //! key the selected row uses, and never without the age of the reading.
 
+use crossterm::event::KeyCode;
 use pearl_core::Queue;
 use pearl_gwt::gwt;
 use pearl_tui::{App, BalanceState};
@@ -65,5 +66,36 @@ gwt! {
     then "the line says a question without claiming a zero" {
         let app = App::new(Queue::new()).with_balance("deepseek", BalanceState::Failed, NOW);
         assert_eq!(app.balance_item_at(NOW).as_deref(), Some("bal ?"));
+    }
+}
+
+gwt! {
+    given "a balance signal held by the surface"
+    when "the refresh key is pressed"
+    then "the fetcher is asked again without waiting for a round trip" {
+        let signal = pearl_money::balance::Signal::default();
+        let mut app = App::new(Queue::new())
+            .with_balance("deepseek", BalanceState::Ready("110.00 CNY".into()), NOW)
+            .with_balance_signal(signal.clone());
+        app.handle_key(pearl_tui::key(KeyCode::Char('B')));
+        assert!(signal.take(), "the key did not ask for a fresh balance");
+        assert!(
+            app.balance_item_at(NOW).is_some(),
+            "asking erased the known balance"
+        );
+    }
+}
+
+gwt! {
+    given "a house with no balance endpoint"
+    when "the refresh key is pressed"
+    then "no fetch is asked for and the row stays silent" {
+        let signal = pearl_money::balance::Signal::default();
+        let mut app = App::new(Queue::new())
+            .with_balance("openai", BalanceState::Unsupported, NOW)
+            .with_balance_signal(signal.clone());
+        app.handle_key(pearl_tui::key(KeyCode::Char('B')));
+        assert!(!signal.take(), "an unsupported house asked for a balance");
+        assert_eq!(app.balance_item_at(NOW), None);
     }
 }

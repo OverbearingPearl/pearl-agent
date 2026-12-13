@@ -72,6 +72,7 @@ impl Provider for Grower {
                 prompt_tokens: prompt,
                 completion_tokens: completion,
                 cached_tokens: cached,
+                ..Usage::default()
             },
         })
     }
@@ -181,6 +182,7 @@ impl Provider for Served {
             prompt_tokens: 10_000,
             completion_tokens: 50,
             cached_tokens: 8_000,
+            ..Usage::default()
         };
         Ok(done)
     }

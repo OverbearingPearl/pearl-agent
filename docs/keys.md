@@ -32,6 +32,9 @@ a flat list you edit by keyboard.
 - `y` copies the focused task — words, notices, answer — to the clipboard.
 - `o` gives a topic its own git worktree; `O` queues one row that lands it
   (ADR 95).
+- `B` asks the selected row's house for its balance again, ignoring the
+  five-minute interval. A house with no balance endpoint stays silent; the
+  known value is kept with a `~` if the ask fails.
 
 Keys are ASCII. With an input method in full-width punctuation `:` arrives as
 `：` and is not a key: make it half-width, as for every terminal program. PEARL

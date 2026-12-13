@@ -14,6 +14,7 @@ authors = ["OverbearingPearl"]
 pearl-core = { path = "crates/pearl-core", version = "0.1.0" }
 pearl-log = { path = "crates/pearl-log", version = "0.1.0" }
 pearl-provider = { path = "crates/pearl-provider", version = "0.1.0" }
+pearl-money = { path = "crates/pearl-money", version = "0.1.0" }
 pearl-tools = { path = "crates/pearl-tools", version = "0.1.0" }
 pearl-runner = { path = "crates/pearl-runner", version = "0.1.0" }
 pearl-text = { git = "https://github.com/OverbearingPearl/pearl-text.git", version = "0.1.0" }

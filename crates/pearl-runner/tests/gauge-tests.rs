@@ -55,6 +55,7 @@ impl Provider for Costly {
                 prompt_tokens: 30_000,
                 completion_tokens: 5,
                 cached_tokens: 0,
+                ..Usage::default()
             },
         })
     }
@@ -129,6 +130,7 @@ impl Provider for Cached {
                     prompt_tokens: 1_000,
                     completion_tokens: 5,
                     cached_tokens: 900,
+                    ..Usage::default()
                 }
             },
         })
@@ -206,6 +208,7 @@ impl Provider for FanSpend {
                     prompt_tokens: 5_000,
                     completion_tokens: 3,
                     cached_tokens: 4_000,
+                    ..Usage::default()
                 },
             });
         }
@@ -229,6 +232,7 @@ impl Provider for FanSpend {
                     prompt_tokens: 30_000,
                     completion_tokens: 5,
                     cached_tokens: 0,
+                    ..Usage::default()
                 },
             });
         }
@@ -243,6 +247,7 @@ impl Provider for FanSpend {
                 prompt_tokens: 30_000,
                 completion_tokens: 5,
                 cached_tokens: 0,
+                ..Usage::default()
             },
         })
     }

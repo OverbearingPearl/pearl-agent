@@ -51,6 +51,13 @@ pub struct Cost {
     /// them is what turns "it seemed to lose track" into a number.
     #[serde(default, skip_serializing_if = "zero")]
     pub left_out: u32,
+    /// Money the endpoint reported with the answer, in billionths of a USD.
+    ///
+    /// `None` means the vendor did not report money; an estimate is not
+    /// written here. An amount the vendor reported is an invoice, not an
+    /// arithmetic claim, and the status line says `actual` for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actual_usd_nano: Option<u64>,
 }
 
 /// Whether a count is worth writing down. A log written before the cache was
@@ -74,6 +81,7 @@ impl Cost {
 
     /// Add another request's cost to this one.
     pub fn add(&mut self, other: Cost) {
+        let empty = self.rounds == 0;
         self.up = self.up.saturating_add(other.up);
         self.down = self.down.saturating_add(other.down);
         self.ms = self.ms.saturating_add(other.ms);
@@ -82,6 +90,14 @@ impl Cost {
         self.folded = self.folded.saturating_add(other.folded);
         self.window_full = self.window_full.saturating_add(other.window_full);
         self.left_out = self.left_out.saturating_add(other.left_out);
+        self.actual_usd_nano = match (self.actual_usd_nano, other.actual_usd_nano) {
+            (Some(a), Some(b)) => Some(a.saturating_add(b)),
+            // The first bill in an empty window sets the reading. A later bill
+            // without one makes the whole window unconfirmed: a part is not
+            // the sum, and the card's estimate takes over instead.
+            (None, Some(b)) if empty => Some(b),
+            _ => None,
+        };
     }
 
     /// What the fold did to this row, in one line, or `None` when it did

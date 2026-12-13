@@ -13,7 +13,9 @@ categories = ["development-tools"]
 
 [dependencies]
 serde_json.workspace = true
+thiserror.workspace = true
 pearl-core.workspace = true
+pearl-money.workspace = true
 pearl-text.workspace = true
 pearl-emacs.workspace = true
 pearl-vim.workspace = true

@@ -155,6 +155,7 @@ impl Provider for Serving {
                 prompt_tokens: 1000,
                 completion_tokens: 5,
                 cached_tokens: 900,
+                ..Usage::default()
             },
         })
     }

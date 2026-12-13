@@ -7,6 +7,7 @@
 //! the queue, so a test backend can assert on it without a terminal.
 
 mod app;
+mod aside;
 pub mod clipboard;
 pub mod completion;
 pub mod draft;
@@ -19,6 +20,7 @@ pub use app::{
     App, BalanceSlot, BalanceState, HelpRow, Input, InputKind, Lang, Mode, Panes, Pick, key,
     offered_keys, steering, wordmark,
 };
+pub use aside::{Aside, AsideError, AsideState};
 pub use draft::Placed;
 /// How many columns a piece of text takes on the glass. A row that is fitted by
 /// counting characters runs past the glass as soon as a title is written in

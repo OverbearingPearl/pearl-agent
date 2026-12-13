@@ -46,6 +46,7 @@ impl Provider for Recorder {
                 prompt_tokens: 100,
                 completion_tokens: 10,
                 cached_tokens: 0,
+                ..Usage::default()
             },
         })
     }
