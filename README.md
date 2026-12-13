@@ -72,46 +72,62 @@ Nothing in the family reaches back into the product.
 
 ### What depends on what
 
-An arrow points from the crate that **uses** to the crate it is used by. Blue
-boxes are this workspace: their inside is drawn. Grey boxes are the family's
-separate repositories: a crate boundary is all a consumer is allowed to know.
-Dashed arrows are dev dependencies, present when the stories run and absent
-from the shipped binary.
+An arrow points from the crate that **uses** to the one it uses. Colour marks
+the layer; only internal crates show their modules, and no arrow ends on a
+module. Grey dashed boxes are separate repositories: a crate boundary is all a
+consumer is allowed to know. Dashed arrows are dev dependencies, present when
+the stories run and absent from the shipped binary.
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "basis", "nodeSpacing": 34, "rankSpacing": 58}, "themeVariables": {"fontSize": "13px"}}}%%
 flowchart TB
-    classDef internal fill:#e8f1fb,stroke:#2d6ca2,color:#17324d;
-    classDef external fill:#efefef,stroke:#7a7a7a,color:#333333;
+    classDef product fill:#eef4ff,stroke:#5b7fbd,color:#17324d,stroke-width:1.4px;
+    classDef adapter fill:#eaf7f2,stroke:#3f8f75,color:#1e473b,stroke-width:1.4px;
+    classDef baselayer fill:#fff4e3,stroke:#b7791f,color:#5b3b0b,stroke-width:1.4px;
+    classDef external fill:#f4f5f7,stroke:#9aa0a6,color:#42474d,stroke-width:1.2px,stroke-dasharray:4 3;
+    classDef dev fill:#f7f1ff,stroke:#8b5cf6,color:#4c1d95,stroke-width:1.2px,stroke-dasharray:4 3;
 
-    subgraph product["product · the shipped program"]
-        direction TB
-        agent["pearl-agent<br/>lib.rs · main.rs"]
-        runner["pearl-runner<br/>facts · ground · lane · runner · spawn · tools"]
-        tui["pearl-tui<br/>app · aside · clipboard · completion · draft · fit · marks · style · view"]
+    subgraph product_layer["product · shipped program"]
+        direction LR
+        agent["<b>pearl-agent</b><br/><small>lib.rs · main.rs</small>"]
+        runner["<b>pearl-runner</b><br/><small>facts · ground · lane<br/>runner · spawn · tools</small>"]
+        tui["<b>pearl-tui</b><br/><small>app · aside · clipboard<br/>completion · draft · fit<br/>marks · style · view</small>"]
     end
 
-    subgraph adapters["adapters · edges to the world"]
-        direction TB
-        money["pearl-money<br/>balance · price · refresh"]
-        provider["pearl-provider<br/>auth · houses · openai · provider · types · wire"]
-        tools["pearl-tools<br/>baseline · footprint · fs · images · linux · ops · place · sandbox · scope · search · tool · windows · worktree"]
+    subgraph adapter_layer["adapters · edges to the world"]
+        direction LR
+        money["<b>pearl-money</b><br/><small>balance · price · refresh</small>"]
+        provider["<b>pearl-provider</b><br/><small>auth · houses · openai<br/>provider · types · wire</small>"]
+        tools["<b>pearl-tools</b><br/><small>baseline · footprint · fs<br/>images · linux · ops · place<br/>sandbox · scope · search<br/>tool · windows · worktree</small>"]
     end
 
-    subgraph loglayer["log · append-only history"]
-        log["pearl-log<br/>entry · fold · store · tokens"]
+    subgraph history_layer["log · append-only history"]
+        log["<b>pearl-log</b><br/><small>entry · fold<br/>store · tokens</small>"]
     end
 
-    subgraph corelayer["core · the queue and its vocabulary"]
-        core["pearl-core<br/>catalog · cost · dialect · event · gauge · id · next · node · plan · queue · scheduler · settings · verb"]
+    subgraph core_layer["core · queue and vocabulary"]
+        core["<b>pearl-core</b><br/><small>catalog · cost · dialect · event<br/>gauge · id · next · node · plan<br/>queue · scheduler · settings · verb</small>"]
     end
 
-    subgraph family["external · separate repositories"]
+    subgraph family_layer["external · separate repositories"]
         direction LR
         text["pearl-text"]
         vim["pearl-vim"]
         emacs["pearl-emacs"]
         gwt["pearl-gwt"]
     end
+
+    style product_layer fill:#f8fbff,stroke:#cbd9eb,color:#36526e
+    style adapter_layer fill:#f4fbf8,stroke:#c9e6d9,color:#275447
+    style history_layer fill:#fffaf1,stroke:#ecd7b4,color:#5b3b0b
+    style core_layer fill:#fffaf1,stroke:#ecd7b4,color:#5b3b0b
+    style family_layer fill:#fafafa,stroke:#d9d9d9,color:#42474d,stroke-dasharray:3 3
+
+    class agent,runner,tui product;
+    class money,provider,tools adapter;
+    class log,core baselayer;
+    class text,vim,emacs external;
+    class gwt dev;
 
     agent --> runner
     agent --> tui
@@ -120,24 +136,27 @@ flowchart TB
     agent --> tools
     agent --> log
     agent --> core
+
     runner --> provider
     runner --> tools
     runner --> log
     runner --> core
+
     tui --> money
     tui --> tools
     tui --> core
-    money --> core
-    provider --> core
     tui --> text
     tui --> vim
     tui --> emacs
+
+    money --> core
+    provider --> core
     vim --> text
     emacs --> text
 
-    agent -.->|stories| gwt
-    runner -.->|stories| gwt
-    core -.->|stories| gwt
+    agent -. stories .-> gwt
+    runner -. stories .-> gwt
+    core -. stories .-> gwt
 ```
 
 The arrows never point upwards: `core` depends on nothing in this family, and
