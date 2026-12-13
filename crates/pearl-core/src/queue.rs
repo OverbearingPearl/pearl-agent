@@ -575,6 +575,15 @@ impl Queue {
         verb.accepts_form(n.state, n.held, n.form)
     }
 
+    /// Whether a row could be made a topic: it stands at the root, is a task,
+    /// and is not in flight. `promote` asks this too, so the row that prints
+    /// `A topic` and the key that changes the row are one answer and cannot
+    /// drift into a promise the queue would refuse (a running row in the hand
+    /// used to be offered a key that turned it down).
+    pub fn can_promote(&self, id: NodeId) -> bool {
+        self.tree().can_promote(id)
+    }
+
     /// Whether `␠` on this place would run its parts: every part is stopped,
     /// or some are stopped and the rest are in flight. The surface reads this
     /// to say the word the key would say.
@@ -2008,22 +2017,30 @@ impl Tree {
         Ok(vec![self.set_state(id, NodeState::Queued)?])
     }
 
+    /// The one answer to "can this row become a topic?": it stands at the
+    /// root, is a task, and is not in flight. Both the surface's key row and
+    /// `promote` ask this, so a row that says `A topic` is a row the key takes.
+    fn can_promote(&self, id: NodeId) -> bool {
+        self.nodes.get(&id).is_some_and(|n| {
+            n.parent.is_none()
+                && n.form == Form::Task
+                && !matches!(n.state, NodeState::Running | NodeState::AwaitingInput)
+        })
+    }
+
     fn promote(&mut self, id: NodeId) -> Result<Vec<Event>> {
         let node = self.node(id)?.clone();
-        if node.parent.is_some() {
-            return Err(QueueError::WrongState {
-                id,
-                found: node.state,
-                expected: "a root task",
-            });
-        }
-        // A task that has run can still become a topic: its messages were
-        // spoken on the shared line, which every topic reads, and what it
-        // becomes is a place for work that has not been said yet. Only work in
-        // flight is refused -- something is using it.
-        if node.form != Form::Task
-            || matches!(node.state, NodeState::Running | NodeState::AwaitingInput)
-        {
+        // The two refusals stay distinct for the human: a part has to be
+        // lifted out first, while a row in flight has to settle before it can
+        // become a place.
+        if !self.can_promote(id) {
+            if node.parent.is_some() {
+                return Err(QueueError::WrongState {
+                    id,
+                    found: node.state,
+                    expected: "a root task",
+                });
+            }
             return Err(Verb::Join.wrong_state(id, node.state));
         }
         let node = self.node_mut(id)?;

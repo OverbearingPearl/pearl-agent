@@ -2442,12 +2442,7 @@ impl App {
                         // what takes it out of the topic, and it is the same
                         // lift every other move uses. A sentence that only
                         // says the rule leaves them to guess the key.
-                        let inside = self.queue.scope().is_some()
-                            || self
-                                .focused()
-                                .and_then(|id| self.queue.get(id))
-                                .is_some_and(|n| n.parent.is_some());
-                        if inside {
+                        if !self.can_make_topic() {
                             self.notice = Some(String::from(
                                 "a topic is a root: t lifts this row out of the topic, then A makes it one",
                             ));
@@ -3931,6 +3926,19 @@ impl App {
         .find(|verb| self.queue.can(id, *verb))
     }
 
+    /// Whether `A` would make a new topic here: a topic is a root, so the key
+    /// is refused inside one. The same question is asked by `handle_key` when
+    /// it refuses, so the row cannot print a key the key would turn down.
+    /// (With a row in the hand `A` means something else -- see
+    /// `Queue::can_promote` -- and `row_label` answers that in its own branch.)
+    fn can_make_topic(&self) -> bool {
+        self.queue.scope().is_none()
+            && self
+                .focused()
+                .and_then(|id| self.queue.get(id))
+                .is_none_or(|n| n.parent.is_none())
+    }
+
     /// What the row calls this key, given the task the cursor is on.
     ///
     /// The row is the keyboard of one task: a key that the queue would refuse
@@ -3973,10 +3981,15 @@ impl App {
                 // an answer over one either.
                 "i" if held_topic && over_topic => None,
                 "i" => Some(String::from("i first")),
-                // A topic cannot become a topic: the row is the keys that
-                // answer now, and this one has nothing left to say.
-                "A" if held_topic => None,
-                "A" => Some(String::from("A topic")),
+                // `A` turns the held row into a topic. The queue says whether
+                // that row can take it: a topic already is one, and work in
+                // flight has to settle first. Both the key and this row ask
+                // the same question, so the row cannot promise a refusal.
+                "A" => self.hand.and_then(|id| {
+                    self.queue
+                        .can_promote(id)
+                        .then_some(String::from("A topic"))
+                }),
                 "r" if self.hand_renameable() => Some(String::from("r rename")),
                 "r" => None,
                 "␛" => Some(String::from("␛ put back")),
@@ -3995,10 +4008,9 @@ impl App {
             // and a row is a keyboard, not a preview of one.
             return match verb.keys {
                 "a" | "i" | "/" | "T" | "S" | ":" | "1|2|3" => Some(spell(row)),
-                // A topic is a root, and a level that is already inside one
-                // has no room for another; the row keeps the key that makes
-                // parts and drops the one that would refuse.
-                "A" if self.queue.scope().is_none() => Some(spell(row)),
+                // A topic is a root: the row keeps the key that makes roots
+                // only where one can be made. The key says the same thing.
+                "A" if self.can_make_topic() => Some(spell(row)),
                 "Z" => self.queue.can_undo_move().then(|| spell(row)),
                 // `u` leaves a level and `⏎` needs a row to go into; the pair
                 // is one label, so it is shown only while the step out is a
@@ -4013,6 +4025,9 @@ impl App {
             // The hand's own key: with nothing in it, `␛` closes something and
             // is not one of the row's words.
             "␛" => None,
+            // `A` on a row (no hand) makes a new root topic. Inside one, the
+            // key answers "a topic is a root" and the row must not print it.
+            "A" => self.can_make_topic().then_some(row),
             "t" => self.queue.can(id, Act::Take).then_some(row),
             "s" => match found.map(|n| n.state) {
                 Some(NodeState::AwaitingInput) => Some("s answer"),
