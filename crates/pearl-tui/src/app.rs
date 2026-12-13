@@ -13,8 +13,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::draft;
 use pearl_core::{
-    Aside, Effort, Form, Gauge, Keys, NodeId, NodeState, Position, Queue, QueueError, Request,
-    Settings,
+    Aside, Card, Effort, Form, Gauge, Keys, NodeId, NodeState, Position, Queue, QueueError,
+    Request, Settings, price,
 };
 use pearl_text::{Buffer, Code, Command, Encoding, Key, KeyMap, Outcome};
 use pearl_tools::{Scope, worktree};
@@ -957,6 +957,16 @@ pub struct App {
     pub show_thinking: bool,
     /// What the window holds, shared with the runner.
     pub gauge: Gauge,
+    /// A slot the caller fills from a background fetch. The surface only
+    /// reads it while drawing: a billing round trip never holds a key.
+    pub balance_slot: Option<BalanceSlot>,
+    /// The balance of the house the selected row uses, as last reported.
+    pub balance: Option<BalanceState>,
+    /// When that answer arrived, in milliseconds since the Unix epoch.
+    pub balance_at: Option<i64>,
+    /// A rate card for the selected model, when one has been loaded. Without
+    /// one the spend windows show tokens and no money.
+    pub rate: Option<Card>,
     /// Whether this terminal speaks the enhanced keyboard encoding. Decided
     /// once, when the surface asks the terminal, and then read by the legend:
     /// a key the terminal cannot send is a key the legend must not name.
@@ -973,6 +983,22 @@ pub struct App {
     seen: Option<(NodeId, pearl_core::NodeState)>,
     pub quit: bool,
 }
+
+/// The last answer a balance endpoint gave, and what has happened since.
+/// `Stale` keeps the last successful value rather than erasing it: a failed
+/// refresh says the number is unconfirmed, not that the account is empty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BalanceState {
+    /// This house publishes no balance endpoint, or no key was found.
+    Unsupported,
+    Pending,
+    Ready(String),
+    Stale(String),
+    Failed,
+}
+
+/// A shared mailbox: `(house, state, time of the last successful answer)`.
+pub type BalanceSlot = std::sync::Arc<std::sync::Mutex<Option<(String, BalanceState, i64)>>>;
 
 /// The name, as a single line of Unicode art. Plain letters when the window is
 /// too narrow to spend columns on a wordmark.
@@ -1033,6 +1059,10 @@ impl App {
             show_thinking: false,
             report: std::cell::RefCell::new(None),
             gauge: Gauge::new(),
+            balance_slot: None,
+            balance: None,
+            balance_at: None,
+            rate: None,
             keys_capable: false,
             seen: None,
             quit: false,
@@ -1043,6 +1073,97 @@ impl App {
     pub fn with_gauge(mut self, gauge: Gauge) -> Self {
         self.gauge = gauge;
         self
+    }
+
+    /// Hand the surface the balance of one house. A house with no endpoint is
+    /// left silent even if a caller offers it a number.
+    pub fn with_balance(mut self, house: &str, state: BalanceState, at: i64) -> Self {
+        self.set_balance(house, state, at);
+        self
+    }
+
+    pub fn set_balance(&mut self, house: &str, state: BalanceState, at: i64) {
+        if !pearl_core::balance::supports(house) {
+            self.balance = Some(BalanceState::Unsupported);
+            self.balance_at = None;
+            return;
+        }
+        self.balance_at = matches!(state, BalanceState::Ready(_) | BalanceState::Stale(_))
+            .then_some(at)
+            .or(self.balance_at);
+        self.balance = Some(state);
+    }
+
+    /// Attach the mailbox a background fetch writes into.
+    pub fn with_balance_slot(mut self, slot: BalanceSlot) -> Self {
+        self.balance_slot = Some(slot);
+        self
+    }
+
+    /// Give the surface a rate card for the selected model.
+    pub fn with_rate(mut self, card: Card) -> Self {
+        self.rate = Some(card);
+        self
+    }
+
+    /// The balance as one status item, or nothing for a house that has no
+    /// balance to show. The age is the age of the last successful reading:
+    /// a failed refresh does not make the money younger.
+    pub fn balance_item_at(&self, now: i64) -> Option<String> {
+        if let Some(slot) = &self.balance_slot {
+            if let Ok(guard) = slot.lock() {
+                if let Some((_, state, at)) = guard.as_ref() {
+                    return (state != &BalanceState::Unsupported)
+                        .then(|| self.balance_line(state, *at, now));
+                }
+            }
+        }
+        let state = self.balance.as_ref()?;
+        if state == &BalanceState::Unsupported {
+            return None;
+        }
+        Some(self.balance_line(state, self.balance_at.unwrap_or(now), now))
+    }
+
+    fn balance_line(&self, state: &BalanceState, at: i64, now: i64) -> String {
+        match state {
+            BalanceState::Unsupported => String::new(),
+            BalanceState::Pending => String::from("bal …"),
+            BalanceState::Failed => String::from("bal ?"),
+            BalanceState::Ready(value) => format!("bal {value} · {}", age(at, now)),
+            BalanceState::Stale(value) => format!("bal ~{value} · {}", age(at, now)),
+        }
+    }
+
+    /// Spend in three spans, spoken as tokens and, when a rate card was
+    /// loaded, as an estimate. The word `est` is part of the number: an
+    /// estimate is arithmetic, not what the vendor invoiced.
+    pub fn spend_items_at(&self, now: i64) -> Vec<String> {
+        let mut out = Vec::new();
+        for (name, cost) in ["5m", "1h", "1d"].into_iter().zip(self.gauge.windows(now)) {
+            if cost.rounds == 0 {
+                continue;
+            }
+            let cached = cost.cached.min(cost.up);
+            let up = if cached > 0 {
+                format!(
+                    "{}+{}",
+                    pearl_core::tokens(cost.up - cached),
+                    pearl_core::tokens(cached)
+                )
+            } else {
+                pearl_core::tokens(cost.up)
+            };
+            let mut line = format!("{name} ↑{up} ↓{}", pearl_core::tokens(cost.down));
+            if let Some(card) = &self.rate {
+                if let Some(estimate) = price::estimate(card, &cost, now) {
+                    line.push(' ');
+                    line.push_str(&estimate);
+                }
+            }
+            out.push(line);
+        }
+        out
     }
 
     /// Say where the work lands and under which sandbox, so the surface can
@@ -4168,9 +4289,16 @@ impl App {
         if let Some(mem) = &self.footprint {
             items.push(format!("mem {mem}"));
         }
+        let now = now_millis();
+        if let Some(balance) = self.balance_item_at(now) {
+            items.push(balance);
+        }
         if let Some(money) = self.money() {
             items.push(money);
         }
+        // Intervals follow the total: a narrower window answers "what did
+        // the last few minutes cost" without erasing the lifetime reading.
+        items.extend(self.spend_items_at(now));
         items
     }
 
@@ -4205,10 +4333,20 @@ impl App {
         let effort = self.settings.effort().map(|e| e.as_str()).unwrap_or("auto");
         let model = self.model_label();
         let mem = self.footprint.as_deref().unwrap_or("-");
+        let now = now_millis();
         let total = match self.money() {
             Some(money) => format!(" | {money}"),
             None => String::new(),
         };
+        let balance = match self.balance_item_at(now) {
+            Some(balance) => format!(" | {balance}"),
+            None => String::new(),
+        };
+        let spend = self
+            .spend_items_at(now)
+            .into_iter()
+            .map(|window| format!(" | {window}"))
+            .collect::<String>();
         let mut beside = String::new();
         for part in self.gauge.beside(self.focused()) {
             beside = format!("{beside} | {part}");
@@ -4216,7 +4354,7 @@ impl App {
         // The carry is written by the model the row is talking to, so the
         // window names one model and one price.
         format!(
-            "{model} (M) | think {effort} (E) | {} (W) | {} (\\){beside} | mem {mem}{total}",
+            "{model} (M) | think {effort} (E) | {} (W) | {} (\\){beside} | mem {mem}{total}{balance}{spend}",
             self.gauge
                 .fill_and_fold(self.settings.window(), self.settings.fold_at()),
             self.settings.keys().as_str()
@@ -4586,6 +4724,23 @@ fn state_word(state: pearl_core::NodeState) -> &'static str {
 /// the whole of the dependency between the surface's terminal library and the
 /// editors, which is why the editors do not depend on one.
 /// A key as the help screen writes it: `C-j`, `M-⏎`, `S-⏎`, `⏎`.
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// How old a reading is, in the coarsest unit that still tells the truth.
+fn age(at: i64, now: i64) -> String {
+    let seconds = (now - at).max(0) / 1000;
+    if seconds < 60 {
+        String::from("now")
+    } else {
+        format!("{}m", seconds / 60)
+    }
+}
+
 fn speak(key: &Key) -> String {
     let mut said = String::new();
     if key.ctrl {

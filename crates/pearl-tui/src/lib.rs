@@ -16,7 +16,8 @@ mod style;
 mod view;
 
 pub use app::{
-    App, HelpRow, Input, InputKind, Lang, Mode, Panes, Pick, key, offered_keys, steering, wordmark,
+    App, BalanceSlot, BalanceState, HelpRow, Input, InputKind, Lang, Mode, Panes, Pick, key,
+    offered_keys, steering, wordmark,
 };
 pub use draft::Placed;
 /// How many columns a piece of text takes on the glass. A row that is fitted by

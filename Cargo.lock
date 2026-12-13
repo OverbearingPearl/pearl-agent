@@ -1576,6 +1576,7 @@ dependencies = [
  "pearl-runner",
  "pearl-tools",
  "pearl-tui",
+ "reqwest",
  "rstest",
  "serde_json",
  "tempfile",

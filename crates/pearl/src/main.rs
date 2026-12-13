@@ -43,6 +43,7 @@ async fn main() -> Result<()> {
             network,
         } => surface(log, root, resumed, named, network),
         pearl_agent::Plan::Usage { log } => usage(&log),
+        pearl_agent::Plan::Price {} => price_refresh().await,
     }
 }
 
@@ -156,6 +157,52 @@ fn usage(path: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
+/// Fetch a rate-card snapshot, once, because the human asked for it.
+///
+/// The catalog is OpenRouter's public models endpoint: no key, prices as
+/// strings, and conditional overrides for long context and UTC peak hours.
+/// The raw response is kept rather than the parsed cards so a later reader can
+/// audit what this program read. A package that cannot be parsed is refused,
+/// never written over a snapshot that worked.
+async fn price_refresh() -> Result<()> {
+    const CATALOG: &str = "https://openrouter.ai/api/v1/models";
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .context("building the price client")?;
+    let body = client
+        .get(CATALOG)
+        .send()
+        .await
+        .context("asking for the catalog")?
+        .error_for_status()
+        .context("the catalog refused the request")?
+        .text()
+        .await
+        .context("reading the catalog")?;
+    let cards = pearl_core::price::load_openrouter(&body);
+    if cards.is_empty() {
+        return Err(anyhow::anyhow!(
+            "the catalog answered, but no rate card could be read from it; the old snapshot was kept"
+        ));
+    }
+    let dir = pearl_agent::config_path()
+        .parent()
+        .context("finding the config directory")?
+        .to_path_buf();
+    std::fs::create_dir_all(&dir).context("creating the config directory")?;
+    let final_path = dir.join("prices.json");
+    let temp_path = dir.join("prices.json.tmp");
+    std::fs::write(&temp_path, &body).context("writing the snapshot")?;
+    std::fs::rename(&temp_path, &final_path).context("installing the snapshot")?;
+    println!(
+        "kept {} rate card(s) from {CATALOG} in {}; refresh again when prices change",
+        cards.len(),
+        final_path.display()
+    );
+    Ok(())
+}
+
 /// Open the live surface: the default entry point.
 ///
 /// One runner serves the queue on a background task; the surface keeps the
@@ -175,6 +222,47 @@ fn surface(
     let house = pearl_provider::auth::provider_name(&pearl_provider::auth::host_of(&base_url()));
     let settings = pearl_agent::knobs("deepseek-chat", &house);
     let cred = credential();
+    // A balance is fetched off the loop. The slot is the whole contract: the
+    // surface reads one value while drawing, and the round trip never holds
+    // a key or a frame behind a billing endpoint.
+    let balance_slot: pearl_tui::BalanceSlot = std::sync::Arc::new(std::sync::Mutex::new(None));
+    if let (Some(credential), Some(url)) = (cred.clone(), pearl_core::balance::balance_url(&house))
+    {
+        let slot = balance_slot.clone();
+        let house = house.clone();
+        let key = credential.key;
+        tokio::spawn(async move {
+            use pearl_tui::BalanceState;
+            let Ok(client) = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(3))
+                .build()
+            else {
+                return;
+            };
+            let asked = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            let answered = tokio::time::timeout(
+                std::time::Duration::from_secs(3),
+                client.get(url).bearer_auth(&key).send(),
+            )
+            .await;
+            let state = match answered {
+                Ok(Ok(response)) if response.status().is_success() => match response.text().await {
+                    Ok(body) => match pearl_core::balance::parse(&house, &body) {
+                        Ok(balance) => {
+                            BalanceState::Ready(format!("{} {}", balance.value, balance.unit))
+                        }
+                        Err(_) => BalanceState::Failed,
+                    },
+                    Err(_) => BalanceState::Failed,
+                },
+                _ => BalanceState::Failed,
+            };
+            *slot.lock().unwrap() = Some((house, state, asked));
+        });
+    }
     let gauge = pearl_core::Gauge::new();
     let scope = Scope::new(&root);
     let mut app = App::new(queue.clone())
@@ -182,6 +270,7 @@ fn surface(
         .with_settings(settings.clone())
         .with_launch(base_url())
         .with_gauge(gauge.clone())
+        .with_balance_slot(balance_slot)
         .with_place(root.clone(), pearl_agent::RUNNER_POLICY)
         .with_net(network);
     if let Some(c) = &cred {
@@ -218,6 +307,37 @@ fn surface(
         ),
         Err(e) => return Err(e).context("opening the log"),
     };
+    // Bills from earlier launches are still money spent in this directory.
+    // Only stamped ones can join a window: an old bill with no time is a
+    // number nobody can place, and is left in the log rather than guessed at.
+    {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let bills: Vec<pearl_core::Bill> = store
+            .read()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|entry| entry.role == pearl_log::Role::Bill)
+            .filter_map(|entry| serde_json::from_str(&entry.content).ok())
+            .collect();
+        gauge.seed_bills(&bills, now);
+    }
+    // A price snapshot is read, never fetched here. Refreshing a card is an
+    // explicit act (ADR 87); a launch must not reach the network to draw a
+    // number on the status line.
+    if let Some(dir) = pearl_agent::config_path().parent() {
+        if let Ok(text) = std::fs::read_to_string(dir.join("prices.json")) {
+            let model = settings.chosen().model;
+            if let Some(card) = pearl_core::price::load_openrouter(&text)
+                .into_iter()
+                .find(|card| card.key.ends_with(&model))
+            {
+                app = app.with_rate(card);
+            }
+        }
+    }
     // The ground, said once: what the model may touch is a promise the header
     // prints and the OS enforces, and a model that has to probe for it pays
     // for the answer with rounds.

@@ -23,6 +23,10 @@ struct Reading {
     /// figure worth watching is what the log has saved so far.
     prompt_total: u64,
     cache_hit: u64,
+    /// The bills this launch has seen, stamped with when the endpoint
+    /// answered. A spend that names an interval needs the time of the work,
+    /// not the time someone looked at the screen.
+    bills: Vec<(i64, crate::Cost)>,
 }
 
 /// The live cost of the conversation, shared by the runner and the surface.
@@ -80,7 +84,59 @@ impl Gauge {
 
     /// Add one round's cost to the running total.
     pub fn charge(&self, cost: crate::Cost) {
-        self.reading().cost.add(cost);
+        self.charge_at(cost, now_millis());
+    }
+
+    /// Add one round's cost at the moment the endpoint answered. The bill the
+    /// log writes carries the same stamp, so a window read from this gauge and
+    /// a window read back from the log name the same time.
+    pub fn charge_at(&self, cost: crate::Cost, at: i64) {
+        self.push(cost, at, at);
+    }
+
+    /// Bills written before this launch, read back from the log. They are
+    /// seeded with the current time so an old bill cannot prune a newer one.
+    pub fn seed_bills(&self, bills: &[crate::Bill], now: i64) {
+        for bill in bills {
+            if let Some(at) = bill.at {
+                self.push(bill.cost, at, now);
+            }
+        }
+    }
+
+    fn push(&self, cost: crate::Cost, at: i64, now: i64) {
+        let mut r = self.reading();
+        // A bill may be charged with the time the endpoint answered, which is
+        // earlier than the bill charged after it. Prune against the newest
+        // bill seen, not against this one, or an older arrival erases a newer
+        // one from the window.
+        let latest = r
+            .bills
+            .iter()
+            .map(|(when, _)| *when)
+            .max()
+            .unwrap_or(i64::MIN);
+        let reference = now.max(latest);
+        r.bills
+            .retain(|(when, _)| *when <= reference && reference - *when < DAY_MS);
+        r.bills.push((at, cost));
+        r.cost.add(cost);
+    }
+
+    /// The last five minutes, hour and day, each a cost of its own. A window
+    /// half-open at the near end: a bill from the future is not a bill spent
+    /// yet.
+    pub fn windows(&self, now: i64) -> [crate::Cost; 3] {
+        let r = self.reading();
+        let mut out = [crate::Cost::default(); 3];
+        for (window, span) in [WINDOWS[0], WINDOWS[1], WINDOWS[2]].into_iter().enumerate() {
+            for (at, cost) in &r.bills {
+                if *at <= now && now - *at < span {
+                    out[window].add(*cost);
+                }
+            }
+        }
+        out
     }
 
     /// What the whole directory has cost so far.
@@ -148,6 +204,20 @@ impl Gauge {
         }
         line
     }
+}
+
+/// The spans a spend line names, oldest enough to include a bill just inside
+/// the boundary. Five minutes answers "did the last task cost anything"; an
+/// hour answers "what has this session cost"; a day answers "what have I spent
+/// here". No window is a promise about a bill that has not arrived.
+const WINDOWS: [i64; 3] = [300_000, 3_600_000, 86_400_000];
+const DAY_MS: i64 = WINDOWS[2];
+
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 /// The share of a window the history folds at, spelled as the fraction a

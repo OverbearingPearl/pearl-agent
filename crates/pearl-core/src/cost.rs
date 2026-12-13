@@ -239,6 +239,14 @@ pub struct Bill {
     pub added: Option<u32>,
     /// What the request asked for, in the width of a line.
     pub note: String,
+    /// When the endpoint answered, in milliseconds since the Unix epoch.
+    ///
+    /// A bill without a time is a number with no interval: a spend window
+    /// cannot say what fell inside it, and a discount that depends on the
+    /// hour of the request would be evaluated against the hour of the report.
+    /// Old logs have no such field; they are still bills, with no window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<i64>,
 }
 
 impl Bill {
@@ -248,7 +256,14 @@ impl Bill {
             cost,
             added: None,
             note: note.into(),
+            at: None,
         }
+    }
+
+    /// The same bill, stamped with the moment the endpoint answered.
+    pub fn at(mut self, millis: i64) -> Self {
+        self.at = Some(millis);
+        self
     }
 
     /// A bill for a round that knows what it did and how much of what it read
@@ -258,6 +273,7 @@ impl Bill {
             cost,
             added: Some(added),
             note: note.into(),
+            at: None,
         }
     }
 
@@ -304,6 +320,7 @@ impl From<Cost> for Bill {
             cost,
             added: None,
             note: String::new(),
+            at: None,
         }
     }
 }

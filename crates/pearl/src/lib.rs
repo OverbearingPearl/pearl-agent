@@ -52,6 +52,9 @@ pub enum Plan {
         /// The log to read.
         log: PathBuf,
     },
+    /// Fetch a rate-card snapshot and leave. An explicit command, because a
+    /// launch drawing a number on the status line must not reach the network.
+    Price {},
     /// Run one task end to end, print what it said, and exit.
     Run {
         /// The task to carry out.
@@ -143,6 +146,9 @@ enum Command {
     },
     /// Say which keys this log shows a human pressing, and leave.
     Usage {},
+    /// Refresh the local rate-card snapshot from OpenRouter's public catalog.
+    /// Needs `--allow-network`; nothing is fetched by a launch on its own.
+    Price {},
 }
 
 /// Read the arguments into the plan they describe. A usage error, `--help` and
@@ -150,7 +156,12 @@ enum Command {
 /// exits on rather than deciding here.
 pub fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan, clap::Error> {
     let cli = Cli::try_parse_from(args)?;
-    if cli.fresh && matches!(&cli.command, Some(Command::Usage {})) {
+    if cli.fresh
+        && matches!(
+            &cli.command,
+            Some(Command::Usage {}) | Some(Command::Price {})
+        )
+    {
         return Err(clap::Error::raw(
             clap::error::ErrorKind::ArgumentConflict,
             "`--fresh` starts a conversation; the usage report opens none\n",
@@ -181,6 +192,7 @@ pub fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan, clap::Error>
             network,
         },
         Some(Command::Usage {}) => Plan::Usage { log },
+        Some(Command::Price {}) => Plan::Price {},
         Some(Command::Queue { fresh }) => Plan::Surface {
             log,
             root,

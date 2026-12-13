@@ -94,4 +94,6 @@
 | 0095 | [Why a topic can work in its own tree](0095-why-a-topic-can-work-in-its-own-tree.md) | Accepted |
 | 0096 | [Why the product is named pearl-agent](0096-why-the-product-is-named-pearl-agent.md) | Accepted |
 | 0097 | [Why editor search has one lite pattern dialect](0097-why-editor-search-has-one-lite-pattern-dialect.md) | Accepted |
+| 0098 | [Why money on the status line names an interval](0098-why-money-on-the-status-line-names-an-interval.md) | Accepted |
+| 0099 | [Why a rate card is a snapshot with conditions](0099-why-a-rate-card-is-a-snapshot-with-conditions.md) | Accepted |
 

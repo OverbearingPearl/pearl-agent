@@ -1276,6 +1276,22 @@ the eye has to identify before it can compare.
 An empty cost is not rendered. `↑0 ↓0 0.0s` on a task that has not run is a
 claim, not a reading.
 
+A lifetime total answers no question a person can act on. Each round's bill
+carries the instant the endpoint answered, and the status line folds those
+bills into `5m`, `1h` and `1d` windows, each naming its span and the same
+`↑new+cached ↓out` split. A stamped bill from an earlier launch joins them;
+an older bill with no stamp stays a fact nobody can place in time. Where a
+rate card has been loaded the windows also say `est …` with the vendor's
+currency; without one they say tokens only (ADR 98, ADR 99).
+
+The balance beside the model is a different reading. It belongs to the
+selected row's house, not to a model id, and only the five houses publishing
+a balance endpoint show one. It is fetched off the loop into a mailbox the
+surface reads while drawing, and every value carries the age of its last
+successful reading: `bal …` waits, `bal ?` never answered, `bal ~110.00 CNY
+· 7m` is a known value whose refresh failed. No polling and no currency
+conversion.
+
 ### The footprint is the kernel's figure
 
 `mem 14M` on the status line is resident memory read from the OS each frame:

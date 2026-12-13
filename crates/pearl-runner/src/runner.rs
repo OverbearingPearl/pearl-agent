@@ -91,6 +91,16 @@ fn clock() -> String {
     jiff::ZonedDateTime::now().strftime("%H:%M").to_string()
 }
 
+/// The wall clock a bill is stamped with, in epoch milliseconds. The report's
+/// `clock()` is for the eye and local time; a spend window and a discount
+/// need an instant that survives a change of time zone.
+fn stamped_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
 /// The files one tool call touches, as far as the loop can see them: a read
 /// or an edit names its path, and a shell command is scanned for tokens that
 /// look like paths in this tree. The scan over-matches nothing that matters
@@ -1160,12 +1170,13 @@ impl<P: Provider + Sync> Runner<P> {
         cost.cached = usage.cached_tokens;
         let added = self.read.map(|was| billed.saturating_sub(was));
         self.read = Some(billed);
+        let at = stamped_now();
         let bill = match added {
-            Some(added) => pearl_core::Bill::reading(cost, added, note),
-            None => pearl_core::Bill::doing(cost, note),
+            Some(added) => pearl_core::Bill::reading(cost, added, note).at(at),
+            None => pearl_core::Bill::doing(cost, note).at(at),
         };
         self.queue.charge(id, bill);
-        self.gauge.charge(cost);
+        self.gauge.charge_at(cost, at);
         self.tell_the_spend(id, rounds == 1);
         self.tell_the_cache(id, added.is_some(), billed, cost.cached.min(billed));
         // The same basis the view is weighed on, calls included: a meter
@@ -3218,9 +3229,10 @@ async fn run_child<P: Provider>(
             // once in each shape. The plan itself is still recorded below.
             note = String::from("plan");
         }
+        let at = stamped_now();
         let bill = match added {
-            Some(added) => pearl_core::Bill::reading(cost, added, note),
-            None => pearl_core::Bill::doing(cost, note),
+            Some(added) => pearl_core::Bill::reading(cost, added, note).at(at),
+            None => pearl_core::Bill::doing(cost, note).at(at),
         };
         queue.charge(id, bill.clone());
         // The promise is recorded as soon as it is read, whether the round
@@ -3236,7 +3248,7 @@ async fn run_child<P: Provider>(
                 .append(EntryRole::Bill, text)
                 .map_err(|e| e.to_string())?;
         }
-        gauge.charge(cost);
+        gauge.charge_at(cost, at);
         // The child's token count joins the log's total, not the window on
         // screen: the human is still watching the parent's row.
         gauge.spent_in_child(
