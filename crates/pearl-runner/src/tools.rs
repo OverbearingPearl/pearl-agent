@@ -52,6 +52,9 @@ pub struct ToolRegistry {
     /// when the caller does not say, which is every caller that is not the
     /// runner.
     task: String,
+    /// Every task in this line of work, so a sibling row's write is not
+    /// mistaken for another line's. Empty until a runner binds a topic.
+    topic_tasks: Vec<String>,
     /// Pearl's own state inside the workspace: the log and its claim.
     /// A baseline leaves these alone, so an undo of a command cannot rewind
     /// the conversation that recorded it.
@@ -84,6 +87,7 @@ impl ToolRegistry {
             net: Network::Loopback,
             ops,
             task: String::new(),
+            topic_tasks: Vec::new(),
             own: Own::new(),
             row: None,
             limit: None,
@@ -121,6 +125,7 @@ impl ToolRegistry {
             .with_scope(self.scope())
             .with_limit(self.limit);
         forked.own = self.own.clone();
+        forked.topic_tasks = self.topic_tasks.clone();
         forked.lane = self.lane.clone();
         forked
     }
@@ -250,6 +255,22 @@ impl ToolRegistry {
             .unwrap_or_default()
             .to_string();
         let path = self.workspace.root().join(&rel);
+        // The ledger knows whose write is whose; the filesystem does not.
+        // Refuse before reading or writing, so another line's uncommitted
+        // work survives untouched, and say what can separate the two lines.
+        if self
+            .ops
+            .written_elsewhere(self.workspace.root(), &path, &self.own_tasks())
+        {
+            return ToolOutput {
+                content: format!("conflict: {rel} is another line's file"),
+                is_error: true,
+                notice: Some(format!(
+                    "write refused: another line already wrote {rel}; put this topic in its \
+                     own tree with o (worktree) and land it when the work is done"
+                )),
+            };
+        }
         let before = std::fs::read(&path).ok();
         let output = match name {
             "edit" => EditTool {
@@ -337,6 +358,39 @@ impl ToolRegistry {
     /// one row touched rather than everything the run did.
     pub fn for_task(&mut self, task: impl Into<String>) {
         self.task = task.into();
+    }
+
+    /// Say which rows share this line's ledger. A write by a row outside this
+    /// set belongs to another line of work, and a file tool must not walk over
+    /// it; a sibling row's write is this line's own.
+    pub fn for_tasks(&mut self, tasks: Vec<String>) {
+        self.topic_tasks = tasks;
+    }
+
+    /// The rows whose writes belong to this line. A sibling row's file is
+    /// ours to commit; another topic's is not ours to touch.
+    fn own_tasks(&self) -> Vec<String> {
+        if self.topic_tasks.is_empty() {
+            vec![self.task.clone()]
+        } else {
+            self.topic_tasks.clone()
+        }
+    }
+
+    /// Pearl's own files are not another line's work. A broad `git add .`
+    /// can sweep the log, its lock and a command's output into a commit;
+    /// naming those as foreign would bury the path that matters.
+    fn is_our_state(&self, path: &std::path::Path) -> bool {
+        if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(".pearl-out-"))
+        {
+            return true;
+        }
+        let full = self.workspace.root().join(path);
+        let full = std::fs::canonicalize(&full).unwrap_or(full);
+        self.own.paths().iter().any(|ours| ours == &full)
     }
 
     /// The tool specs offered to the model: read, search, and the writers
@@ -471,6 +525,22 @@ impl ToolRegistry {
             return ToolOutput::err(format!("cannot record what the command changed: {e}"));
         }
 
+        // A commit in a shared tree can carry another line's file. The commit
+        // has landed, and `z` cannot take it back, so the path is named on the
+        // row while the human is still reading it. Git says what HEAD moved
+        // through; the ledger says which of those paths this line wrote.
+        let carried: Vec<PathBuf> = self
+            .ops
+            .carried_by_commit(
+                self.workspace.root(),
+                baseline.head(),
+                after.head(),
+                &self.own_tasks(),
+            )
+            .into_iter()
+            .filter(|path| !self.is_our_state(path))
+            .collect();
+
         // The output is a budget in bytes, and a byte is not a character:
         // cutting at 8000 landed inside a Chinese character and took the whole
         // window down with the answer the human was waiting for, so each cut
@@ -514,6 +584,17 @@ impl ToolRegistry {
                 let notice = self.refusal_notice(said);
                 output.notice = Some(notice);
             }
+        }
+        if output.notice.is_none() && !carried.is_empty() {
+            let names: Vec<String> = carried
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect();
+            output.notice = Some(format!(
+                "this commit also carried {} -- not written by this line; \
+                 the commit has landed and cannot be undone",
+                names.join(", ")
+            ));
         }
         output
     }
@@ -618,6 +699,7 @@ impl ToolRegistry {
             net: self.net,
             ops: ops.with_scope(scope),
             task: self.task.clone(),
+            topic_tasks: self.topic_tasks.clone(),
             own: self.own.clone(),
             row: self.row.clone(),
             limit: self.limit,

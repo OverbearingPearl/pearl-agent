@@ -416,6 +416,55 @@ impl Ops {
         (high, note)
     }
 
+    /// Paths a commit between two snapshots touched that `own` never wrote.
+    ///
+    /// Two lines share one trunk, so a `git add .` in one line can sweep up
+    /// another line's uncommitted file. The commit has landed and the undo
+    /// does not reach it, so the paths it carried have to be named while the
+    /// row is still being read. Git says what the range of commits touched;
+    /// the ledger says which of those paths this line's rows actually wrote.
+    pub fn carried_by_commit(
+        &self,
+        root: &Path,
+        from: Option<&str>,
+        to: Option<&str>,
+        own: &[String],
+    ) -> Vec<PathBuf> {
+        let (Some(from), Some(to)) = (from, to) else {
+            return Vec::new();
+        };
+        if from == to {
+            return Vec::new();
+        }
+        let out = crate::git_command()
+            .arg("-C")
+            .arg(root)
+            .args(["diff", "--name-only", &format!("{from}..{to}")])
+            .output();
+        let Ok(out) = out else {
+            return Vec::new();
+        };
+        if !out.status.success() {
+            return Vec::new();
+        }
+        // A topic's rows share one line of work, so a commit carrying a
+        // sibling row's file is not carrying a foreign one.
+        let mut mine: Vec<String> = Vec::new();
+        for task in own {
+            for path in self.paths_of(task, root) {
+                if !mine.contains(&path) {
+                    mine.push(path);
+                }
+            }
+        }
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|name| !name.is_empty())
+            .filter(|name| !mine.iter().any(|path| path == name))
+            .map(PathBuf::from)
+            .collect()
+    }
+
     /// The largest op id belonging to `own`, or zero when it wrote nothing.
     fn last_of(&self, own: &[String]) -> u64 {
         self.ledger()
@@ -458,6 +507,27 @@ impl Ops {
         (high, paths.into_iter().cloned().collect())
     }
 
+    /// True when a path has been written by a task outside `own`.
+    ///
+    /// A lightweight line shares the trunk with every other line. The ledger
+    /// is the only record of whose write is whose: before a file tool
+    /// overwrites a path, this says whether that path belongs to another
+    /// line, so the write can be refused while the file is still intact.
+    pub fn written_elsewhere(&self, root: &Path, path: &Path, own: &[String]) -> bool {
+        let name = relative_name(root, &path.to_path_buf());
+        self.ledger().entries.iter().any(|(_, entry)| {
+            if own.iter().any(|task| task == entry.task()) {
+                return false;
+            }
+            match entry {
+                Entry::File { path: wrote, .. } => relative_name(root, wrote) == name,
+                Entry::Shell { files, .. } | Entry::Landing { files, .. } => files
+                    .iter()
+                    .any(|file| relative_name(root, &file.path) == name),
+            }
+        })
+    }
+
     /// The work files one task wrote, named relative to `root`, oldest write
     /// first and without repeats.
     ///
@@ -483,26 +553,9 @@ impl Ops {
         // report must show one name for one file. Try both roots, then a
         // canonicalised path, and only keep the whole spelling if a path has
         // been removed and cannot be resolved any other way.
-        let canonical_root = std::fs::canonicalize(root).ok();
-        let relative = |path: &PathBuf| -> String {
-            if let Ok(name) = path.strip_prefix(root) {
-                return name.display().to_string();
-            }
-            if let Some(canonical) = canonical_root.as_ref() {
-                if let Ok(name) = path.strip_prefix(canonical) {
-                    return name.display().to_string();
-                }
-                if let Ok(resolved) = std::fs::canonicalize(path) {
-                    if let Ok(name) = resolved.strip_prefix(canonical) {
-                        return name.display().to_string();
-                    }
-                }
-            }
-            path.display().to_string()
-        };
         let mut paths: Vec<String> = Vec::new();
         let mut push = |path: &PathBuf| {
-            let name = relative(path);
+            let name = relative_name(root, path);
             if !paths.contains(&name) {
                 paths.push(name);
             }
@@ -631,4 +684,26 @@ impl Ops {
         }
         attempt
     }
+}
+
+/// One spelling for one path across the two roots macOS hands out: a shell's
+/// canonical tree and the workspace path a launch was given. A ledger entry
+/// can name a file that has since been removed, so a failed canonicalisation
+/// keeps the original spelling rather than losing the path.
+fn relative_name(root: &Path, path: &PathBuf) -> String {
+    if let Ok(name) = path.strip_prefix(root) {
+        return name.display().to_string();
+    }
+    let canonical_root = std::fs::canonicalize(root).ok();
+    if let Some(canonical) = canonical_root.as_ref() {
+        if let Ok(name) = path.strip_prefix(canonical) {
+            return name.display().to_string();
+        }
+        if let Ok(resolved) = std::fs::canonicalize(path) {
+            if let Ok(name) = resolved.strip_prefix(canonical) {
+                return name.display().to_string();
+            }
+        }
+    }
+    path.display().to_string()
 }

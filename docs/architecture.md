@@ -907,6 +907,26 @@ not take back work that came after it (ADR 28). The sentence that answers `z`
 says how many paths came back and how many commits landed since, so the human
 can tell a file undo from the commit it does not touch (ADR 13).
 
+A commit is outside that reach, and two work lines share one trunk. The ground
+therefore tells a row to commit the paths it wrote with `git commit -- <paths>`
+and names `git commit -a`, `git commit -am` and `git add .` as the forms that
+sweep another line's work into the commit. When a shell command has moved HEAD
+anyway, the runner compares the two HEADs it captured around the command with
+the paths the ledger attributes to this line's rows and names each path it did
+not write on the report. A sibling row's file is this line's work, and Pearl's
+own log, lock and command output are not another line's either; both are left
+out so the one foreign path is readable. The warning comes after the fact
+because the fact cannot be taken back: a refusal would have to inspect the
+command before it ran, and a shell can commit through a script, an editor or a
+tool of its own.
+
+The same shared trunk puts two lines' files under one path. A file tool checks
+the ledger before writing and refuses a path another line has written; the
+report names the path and tells the human to put the topic in its own tree with
+`o` and land it when the work is done. Rows of the same topic share the ledger,
+so one row's write is not a conflict for a sibling row. A worktree has a ledger
+of its own, where this refusal has nothing to see.
+
 Each op records the task it served, so `f` answers "what did this row touch?"
 from the same ledger the undo reads: the paths it is on the hook for, oldest
 first, and the count of commands that ran among them. A command's paths come

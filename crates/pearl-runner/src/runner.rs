@@ -2048,7 +2048,14 @@ impl<P: Provider + Sync> Runner<P> {
                 {
                     if let Some(tools) = &mut self.tools {
                         let tools_began = std::time::Instant::now();
+                        // A write belongs to the whole line, not just this
+                        // row: a sibling's file is ours, another topic's is
+                        // not. Bind the set before any tool can write.
+                        let own = topic
+                            .map(|t| self.queue.tasks_under(t))
+                            .unwrap_or_else(|| vec![id.to_string()]);
                         tools.for_task(id.to_string());
+                        tools.for_tasks(own);
                         // A shell command cannot be walked away from between
                         // calls, so the wait asks the row itself whether the
                         // human still wants it. This is the arming for that

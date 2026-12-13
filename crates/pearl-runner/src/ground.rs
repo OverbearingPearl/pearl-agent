@@ -121,7 +121,11 @@ fn place(root: &Path, policy: Policy, network: Network) -> String {
          answers in one line the second time. They also skip what git ignores, and a \
          recursive grep in the shell reads all of it -- build output, virtualenvs, \
          model weights, tens of gigabytes a row spends minutes on and gets one page \
-         back. Writing a file belongs to write, not a shell redirect.",
+         back. Writing a file belongs to write, not a shell redirect.\n\n\
+         Other lines of work share this tree. When you commit, name the paths you \
+         wrote with `git commit -- <paths>`; never use `git commit -a`, `git commit -am` \
+         or `git add .`, which would carry another line's uncommitted files into your \
+         commit. A commit that sweeps a file you did not write is named on your row.",
         root.display()
     )
 }
