@@ -374,9 +374,10 @@ it.
 
 The keys that move a window are written on that window's own rule, right-
 aligned: the name of what the window shows stays at the left, and the keys that
-move it end the same line. `queue 1-2 of 9 ────  ⇧⇩ task⋮ PgUp|PgDn screen ⋮
-Home|End ends⋮ ⇦⇨ level ──`. A space ends the name, two cells of air start
-the hint, and two characters of rule close the line after it: a hint that runs
+move it end the same line. ` ── queue 1-2 of 9 ────  ⇧⇩ task⋮ PgUp|PgDn screen⋮
+Home|End ends⋮ ⇦⇨ level ──`. A short rule and a space open the name; a space
+ends it, two cells of air start the hint, and two characters of rule close the
+line after it: a hint that runs
 into the corner reads as a rule that was severed rather than one that ends. The
 gap is two cells and not one because a rule's own glyph bleeds into the cell
 beside it in most monospace fonts, so `─ ⇧⇩` is a gap the eye cannot see.

@@ -124,3 +124,22 @@ grammar beside the example rows.
 Cost: a shared constant in `pearl-core`, a handful of string literals and
 their stories changed; there is no new dependency, state or branch in the
 draw path.
+
+## Amendment: both ends of a rule, and the report's margin
+
+A rule used to open flush with its name and close with `──` after the keys.
+The two ends now agree: a short `──` stub and a space open the name, so
+` ── queue 1-2 of 2 ────  ⇧⇩ task ⋮ ... ──` is framed at both ends rather
+than cut off at the left. `RULE_STUB` in `pearl-tui::view` is its one spelling.
+
+The report's words and the bottom row's keys each keep one column of air at
+the left. The row already had it; the report now sets the same left padding on
+its block, and lays its lines out at the narrower inner width so nothing is
+clipped at the right. Narrowing that width exposed a bug in `wrap`: a break on
+a space carried the space into the next line, which pushed a wrapped sentence
+one column deeper than the key it hung under. `wrap` now drops the space that
+broke the line; the continuation hangs exactly under its key.
+
+Neither change alters the field punctuation above. The stub is furniture on
+the border, not a separator between readings; the margin is air before a page
+of text, not a field.

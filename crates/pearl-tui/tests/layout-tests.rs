@@ -635,6 +635,52 @@ fn given_a_window_when_its_rule_is_read_then_air_stands_between_the_keys_and_the
 }
 
 #[rstest]
+fn given_a_window_when_its_rule_is_read_then_a_short_rule_opens_its_title() {
+    // Both ends of a rule carry a dash group: one before the name, one after
+    // the keys. A name that starts flush against the pane's edge reads as a
+    // line the terminal cut short, the same way a hint running into the far
+    // corner did. The stub is drawn dim like the rule it belongs to, so it
+    // frames the name instead of competing with it.
+    let app = app_with(2);
+    let frame = screen(&app, 200, 20);
+    for name in ["queue ", "report "] {
+        let rule = frame
+            .lines()
+            .find(|l| l.contains(name) && l.contains('─'))
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            rule.starts_with(" ── "),
+            "the rule does not open with a dash group: {rule}"
+        );
+    }
+}
+
+#[rstest]
+fn given_a_report_when_the_frame_is_read_then_its_body_keeps_one_column_of_air() {
+    // The report's words and the bottom row's keys sit one column inside the
+    // pane, the way the rule's name does. Text flush against the edge reads as
+    // a page the terminal cropped; the margin says the pane has a left edge
+    // that the words respect.
+    let app = app_with(2);
+    let frame = screen(&app, 100, 24);
+    let body = frame
+        .lines()
+        .find(|l| l.contains("no report yet"))
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        body.starts_with(" no report yet"),
+        "the report body hugs the left edge: {body:?}"
+    );
+    let row = frame.lines().last().unwrap_or_default().to_string();
+    assert!(
+        row.starts_with(" a add"),
+        "the bottom row lost its margin: {row:?}"
+    );
+}
+
+#[rstest]
 fn given_the_arrows_when_the_row_and_the_rules_are_read_then_they_go_up_then_down_and_left_then_right()
  {
     // The pair is written the way an arrow cluster is printed -- up above
@@ -1320,7 +1366,7 @@ fn given_a_topic_with_a_part_when_the_queue_is_read_then_the_part_steps_in_under
         "the part is not marked as belonging to its topic: {below}"
     );
     assert!(
-        top + 1 < rows.len() && rows[top + 2].starts_with(" queue"),
+        top + 1 < rows.len() && rows[top + 2].starts_with(" ── queue"),
         "the topic's parts did not come straight after it: {rows:?}"
     );
 }

@@ -11,7 +11,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph};
+use ratatui::widgets::{Block, Borders, List, ListItem, Padding, Paragraph};
 use unicode_width::UnicodeWidthChar;
 
 /// A status badge: awareness at a glance, no attention demanded.
@@ -107,6 +107,12 @@ pub fn wrap(text: &str, cols: usize) -> Vec<String> {
             if width + cell > glass && !current.is_empty() {
                 lines.push(std::mem::take(&mut current));
                 width = 0;
+                // The space that broke the line belongs to the line it broke:
+                // carrying it into the next one indents a wrapped sentence one
+                // column past the key it hangs under.
+                if c == ' ' {
+                    continue;
+                }
             }
             current.push(c);
             width += cell;
@@ -289,6 +295,15 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect) {
 fn topic(title: String) -> Block<'static> {
     headed(title, None)
 }
+
+/// The short stretch of rule that opens a pane's name. The hint closes the
+/// same line with a short stretch at the far right; opening the name the same
+/// way frames what the rule labels instead of leaving the left end bare.
+const RULE_STUB: &str = " ── ";
+
+/// One column of air before the report's words. The bottom row keeps the same
+/// margin, so neither page of text starts hard against the pane's left edge.
+const REPORT_PAD: Padding = Padding::new(1, 0, 0, 0);
 
 /// A topic whose rule also carries the keys that move the window it heads.
 ///
@@ -682,7 +697,9 @@ fn render_report(app: &App, frame: &mut Frame, area: Rect) {
     // The topic's rule is the same whatever the title says, so the width the
     // text wraps at is known before the title is: the count of lines decides
     // how far back "the oldest line" is, and only the drawing can count them.
-    let inner = topic(String::from(" report ")).inner(area);
+    let inner = topic(String::from(" report "))
+        .padding(REPORT_PAD)
+        .inner(area);
     let lines = report_lines(app, inner.width as usize);
     app.report_len.set(lines.len());
     // A page is the pane's own height, so a page key moves the window by
@@ -693,19 +710,22 @@ fn render_report(app: &App, frame: &mut Frame, area: Rect) {
     let start = report_offset(app, page, lines.len());
     let end = (start + page).min(lines.len());
     let back = lines.len().saturating_sub(end);
-    let mut title = String::from(" report ");
+    let mut title = format!("{RULE_STUB}report ");
     if let Some(t) = &thought {
         title = if app.show_thinking {
-            String::from(" report (thinking open) ")
+            format!("{RULE_STUB}report (thinking open) ")
         } else {
-            format!(" report (+thinking, {} lines) ", t.lines().count())
+            format!(
+                "{RULE_STUB}report (+thinking, {} lines) ",
+                t.lines().count()
+            )
         };
     }
     if back > 0 {
         title = format!("{title}(+{back} newer) ");
     }
     let (_, motions) = app.motion_hints();
-    let block = headed(title.clone(), hint_that_fits(area, &title, motions));
+    let block = headed(title.clone(), hint_that_fits(area, &title, motions)).padding(REPORT_PAD);
     let shown: Vec<Line> = lines[start..end].to_vec();
     frame.render_widget(Paragraph::new(shown).block(block), area);
 }
@@ -1069,13 +1089,13 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         .filter(|(id, _)| id.is_some())
         .count();
     let shown = if nodes.is_empty() {
-        String::from(" queue ")
+        format!("{RULE_STUB}queue ")
     } else {
         if in_window == 0 {
-            format!(" queue 0 of {} ", nodes.len())
+            format!("{RULE_STUB}queue 0 of {} ", nodes.len())
         } else {
             format!(
-                " queue {}-{} of {} ",
+                "{RULE_STUB}queue {}-{} of {} ",
                 before + 1,
                 before + in_window,
                 nodes.len()
