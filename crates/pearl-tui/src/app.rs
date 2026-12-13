@@ -4323,17 +4323,29 @@ impl App {
         if let Some(mem) = &self.footprint {
             items.push(format!("mem {mem}"));
         }
-        let now = now_millis();
-        if let Some(balance) = self.balance_item_at(now) {
-            items.push(balance);
-        }
         if let Some(money) = self.money() {
             items.push(money);
         }
-        // Intervals follow the total: a narrower window answers "what did
-        // the last few minutes cost" without erasing the lifetime reading.
+        items
+    }
+
+    /// The second status row: what money is left and what the last few
+    /// minutes cost. These readings are not keys a hand reaches for, and the
+    /// windows can be long enough to push the ground off the first row, so
+    /// they get their own line rather than hiding behind `fit`.
+    pub fn meter_items(&self) -> Vec<String> {
+        let now = now_millis();
+        let mut items = Vec::new();
+        if let Some(balance) = self.balance_item_at(now) {
+            items.push(balance);
+        }
         items.extend(self.spend_items_at(now));
         items
+    }
+
+    pub fn meter_line(&self) -> Option<String> {
+        let items = self.meter_items();
+        (!items.is_empty()).then(|| items.join(" | "))
     }
 
     /// What this launch has cost so far, in the same spelling a task's row
@@ -4367,20 +4379,10 @@ impl App {
         let effort = self.settings.effort().map(|e| e.as_str()).unwrap_or("auto");
         let model = self.model_label();
         let mem = self.footprint.as_deref().unwrap_or("-");
-        let now = now_millis();
         let total = match self.money() {
             Some(money) => format!(" | {money}"),
             None => String::new(),
         };
-        let balance = match self.balance_item_at(now) {
-            Some(balance) => format!(" | {balance}"),
-            None => String::new(),
-        };
-        let spend = self
-            .spend_items_at(now)
-            .into_iter()
-            .map(|window| format!(" | {window}"))
-            .collect::<String>();
         let mut beside = String::new();
         for part in self.gauge.beside(self.focused()) {
             beside = format!("{beside} | {part}");
@@ -4388,7 +4390,7 @@ impl App {
         // The carry is written by the model the row is talking to, so the
         // window names one model and one price.
         format!(
-            "{model} (M) | think {effort} (E) | {} (W) | {} (\\){beside} | mem {mem}{total}{balance}{spend}",
+            "{model} (M) | think {effort} (E) | {} (W) | {} (\\){beside} | mem {mem}{total}",
             self.gauge
                 .fill_and_fold(self.settings.window(), self.settings.fold_at()),
             self.settings.keys().as_str()

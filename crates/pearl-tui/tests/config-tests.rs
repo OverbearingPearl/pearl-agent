@@ -192,6 +192,47 @@ fn given_a_log_that_folded_and_hit_cache_when_the_status_row_is_read_then_the_mo
     );
 }
 
+// A balance and the three intervals are money, not keys a hand reaches for.
+// They get a row of their own so the first row keeps the ground and the bill
+// the human reads while typing.
+#[rstest]
+fn given_a_bill_and_a_balance_when_the_meter_is_drawn_then_the_ground_keeps_its_row() {
+    let gauge = pearl_core::Gauge::new();
+    gauge.charge(pearl_core::Cost {
+        up: 1_000,
+        down: 400,
+        rounds: 2,
+        ..pearl_core::Cost::default()
+    });
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let app = App::new(Queue::new()).with_gauge(gauge).with_balance(
+        "deepseek",
+        pearl_tui::BalanceState::Ready(String::from("110.00 CNY")),
+        now,
+    );
+    let drawn = screen(&app, 150, 22);
+    let mut lines = drawn.lines();
+    let first = lines.next().unwrap_or_default();
+    let meter = lines.next().unwrap_or_default();
+    assert!(
+        first.contains("↑1.0k") && !first.contains("bal "),
+        "the meter crowded the bill off the first row: {first}"
+    );
+    assert!(
+        meter.contains("bal 110.00 CNY"),
+        "the balance left the meter row: {meter}"
+    );
+    for name in ["5m", "1h", "1d"] {
+        assert!(
+            meter.contains(&format!("{name} ↑1.0k")),
+            "the {name} window left the meter row: {meter}"
+        );
+    }
+}
+
 // A night's cost is the reading the human asked to see, and a long directory
 // name used to be able to push it off the row: the ground is fitted first and
 // everything after it yielded, so three quarters of a screen of path cost the
@@ -394,13 +435,14 @@ fn given_a_bill_that_will_not_fit_when_the_row_is_narrow_then_the_fold_count_rid
     });
     let app = App::new(queue).with_gauge(gauge);
     let drawn = pearl_tui::screen(&app, 118, 24);
+    let first = drawn.lines().next().unwrap_or_default();
     assert!(
-        drawn.contains("folded 12x"),
+        first.contains("folded 12x"),
         "a row too tight for the bill hid the fold:\n{drawn}"
     );
     assert!(
-        !drawn.contains('↑'),
-        "the bill was named where the count alone was owed:\n{drawn}"
+        !first.contains('↑'),
+        "the bill was named where the count alone was owed:\n{first}"
     );
     assert!(
         drawn.contains("(w/W)") && drawn.contains("(\\)"),
