@@ -4,23 +4,15 @@ This file carries process: what a run owes, what a story owes, and where a
 decision is written. It is read before the work, so it states rules, not
 history.
 
+The human's attention has no object while the agent generates; the visible,
+editable queue and the report read beside it are both the product. A run proves
+the thesis before it proves a crate: a claim that ends at a struct field is a
+claim nobody has built.
+
 `README.md`, `docs/architecture.md`, `docs/glossary.md` and `docs/roadmap.md`
 describe one design in the present tense and are updated in the commit that
-makes them stale; a reversal rewrites the page rather than annotating it. None
-of them is a work log: a row is a promise and the acceptance that proves it, a
-record is a decision and its price, and the run that produced them belongs
-in the commit message.
-
-## What PEARL is for
-
-The human's attention has no object while the agent generates. The visible,
-editable task queue is that object, and the agent's report is what the human
-reads while shaping the next task. Both halves are the product: a queue nobody
-can read the results of is a status board, not the thing this project promised.
-
-A run proves the thesis before it proves a crate. Every claim in the design
-thread has to end at a line on a screen with a story asserting that line; a
-claim that ends at a struct field is a claim nobody has built.
+makes them stale; a reversal rewrites the page rather than annotating it. They
+are not work logs; the run that made them is in the commit message.
 
 ## A run restores a promise, and may add one
 
@@ -44,14 +36,13 @@ dependency, `vendor/`, `ci/`, or a push.
 A run ends with `make lint` green, its unit green, the binary watched with real
 keys on a real screen, and a report of what it did, what it asked, and what it
 added. A green suite is evidence about the suite; the screen is evidence about
-the product.
+the product. A run ending on a published crate also ends with
+`cargo publish --dry-run`; it is the only check that packages with path
+dependencies stripped and resolves them against the registry.
 
 It ends committed, and it does not ask: a commit is local, so a revert makes it
-right, and that is the test for a question. The message is the one the
-repository asks for — `.pi/ai-git-commit.json` when the file is there, its own
-history when it is not, and never a style borrowed from somewhere else. A green
-tree nobody committed is a diff the next run has to read backwards, and the
-sentence saying why a decision was made is the only place that reason lives.
+right, and that is the test for a question. A green tree nobody committed is a
+diff the next run has to read backwards.
 
 ## The stories are the specification
 
@@ -94,9 +85,6 @@ pressed, a screen rendered, a line read back — because an assertion on a node
 state cannot fail when the render forgets to draw it. A capability with no story
 at the second level is one nobody has promised the human.
 
-A story and a module's prose are written separately, so they disagree sometimes.
-The story is the specification; the prose is what changes.
-
 ## A report is answered by a failing test first
 
 Every report — a bug, "this is not right", a surprise at the terminal — is
@@ -117,22 +105,6 @@ owner:
 - **A state instead of an observation.** The run finished, the node said `Done`,
   and nothing asserted that a person could see the answer.
 
-## This file is amended by thinking, not by patching
-
-A report is also a question about this file: was the rule missing, or was it
-present and not followed? Answer that before adding a line.
-
-- If the rule was missing, write the rule that would have prevented the class of
-  defect, not the incident. A rule naming one bug is a patch; the next bug walks
-  past it.
-- If the rule was present and not followed, the fix is in the run, not here.
-  Adding a second sentence saying it louder is how this file becomes unread.
-- Amend by rewriting the section that is now wrong, here and on the four pages.
-  Do not append a paragraph that repeats what a page already says: if nothing
-  had to change for what is being added, it is a report, not an instruction.
-- A rule earns its place by being true on the next read. Delete the ones that
-  describe a shape that has gone; every line here is paid for on every run.
-
 ## Land large changes in small commits
 
 A change that touches more than a handful of files is several commits, not one.
@@ -141,13 +113,18 @@ than which stage it belongs to. A commit may leave `make test` red: tests are
 written before the module they describe, and a stage is done when its story
 passes, not when a commit is pretty.
 
+The message is the one the repository asks for — `.pi/ai-git-commit.json` when
+the file is there, its own history when it is not, and never a style borrowed
+from somewhere else. The sentence saying why a decision was made is the only
+place that reason lives.
+
 Commits land as the units close, inside the run, not in a pile at its end and
 not when the human asks for them. A run that finishes a unit and then waits is
 a run that has already lost the order: the hunks of two units sit in one tree,
 the red story that came first and the green one that followed look alike, and
 the reason a line was written is no longer anywhere the message can quote. The
-one exception is the work the run must stop for — a dependency, `vendor/`,
-`ci/`, a push — and that is a question, not a holding pattern.
+one exception is the work the run must stop for, and that is a question, not a
+holding pattern.
 
 ## Place a module in a layer
 
@@ -156,31 +133,23 @@ one exception is the work the run must stop for — a dependency, `vendor/`,
 needs a row in that table in the same commit; an undeclared crate is reported,
 not exempted. The table is the only place the layers are declared.
 
+Publish in that table's `layers.order`, bottom first: a crate cannot reach the
+registry before its dependencies are. Import direction and publish order are
+the same graph.
+
 ## Move the family's versions in step
 
-Every crate in the workspace shares `[workspace.package] version`, and each
-internal dependency carries that version beside its `path`. Cargo strips the
-path when it packages for the registry, so the version is all a dependent
-can resolve. A breaking change to an internal crate has to bump the minor
-for the whole workspace, not a patch on one crate: `0.1.x` means
-`>=0.1.0, <0.2.0`, so dependents take a patch silently and cannot take a
-minor at all. A crate whose version moved without the ones above it is a
-broken publish waiting to happen.
+Cargo strips the `path` from an internal dependency when it packages for the
+registry, so the version is all a dependent can resolve. A breaking change
+therefore bumps the minor for the whole workspace, not a patch on one crate:
+`0.1.x` means `>=0.1.0, <0.2.0`, so dependents take a patch silently and
+cannot take a minor at all. A crate whose version moved without the ones above
+it is a broken publish waiting to happen.
 
-Publish in `config/ci.toml`'s `layers.order`, bottom first. A crate cannot
-be published before the crates it depends on are visible in the registry,
-and a `cargo publish --dry-run` on a crate whose dependencies are still
-local passes in the workspace and fails on the registry.
-
-Before raising a minor, tighten the public surface of the crate you are
-changing. A `pub` item on a published crate is a promise to every dependent
-forever; an item a sibling does not import should be `pub(crate)` or absent.
-Do the shrinking in the same commit as the bump, so the version that becomes
-immutable is the one you meant to publish.
-
-A run ending on a published crate ends with `cargo publish --dry-run`, not
-`cargo test`. The dry run is the only check that packages the crate with its
-path dependencies stripped and resolves them against the registry.
+Before raising a minor, remove any `pub` item no sibling imports — an internal
+item, not the surface the run must ask about. Shrink in the same commit as the
+bump, so the version that becomes immutable is the one you meant to publish:
+a `pub` item on a published crate is a promise to every dependent forever.
 
 ## Record decisions in `docs/decisions/`
 
@@ -209,3 +178,19 @@ tests would choose the opposite. Ordinary implementation choices need none.
   gone is a veto against the next correct change.
 - **Read before you change.** An ADR covering the area you are about to modify
   is settled. Do not contravene one without asking.
+
+## This file is amended by thinking, not by patching
+
+A report is also a question about this file: was the rule missing, or was it
+present and not followed? Answer that before adding a line.
+
+- If the rule was missing, write the rule that would have prevented the class of
+  defect, not the incident. A rule naming one bug is a patch; the next bug walks
+  past it.
+- If the rule was present and not followed, the fix is in the run, not here.
+  Adding a second sentence saying it louder is how this file becomes unread.
+- Amend by rewriting the section that is now wrong, here and on the four pages.
+  Do not append a paragraph that repeats what a page already says: if nothing
+  had to change for what is being added, it is a report, not an instruction.
+- A rule earns its place by being true on the next read. Delete the ones that
+  describe a shape that has gone; every line here is paid for on every run.
