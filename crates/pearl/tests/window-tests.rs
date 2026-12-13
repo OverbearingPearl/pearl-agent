@@ -44,8 +44,7 @@ gwt! {
         gauge.charge_at(bill(2_000, 200), NOW - 2 * HOUR);
         let app = App::new(Queue::new()).with_gauge(gauge);
         let lines = app.spend_items_at(NOW).join(" | ");
-        assert!(lines.contains("5m ↑1.0k ↓100"), "the five-minute window is wrong: {lines}");
-        assert!(lines.contains("1h ↑1.0k ↓100"), "the hour window is wrong: {lines}");
+        assert!(lines.contains("5m/1h ↑1.0k ↓100"), "the equal windows did not fold together: {lines}");
         assert!(lines.contains("1d ↑3.0k ↓300"), "the day window lost the older bill: {lines}");
         assert!(!lines.contains("5m ↑3.0k"), "the old bill fell into five minutes: {lines}");
     }
@@ -69,7 +68,7 @@ gwt! {
             .with_rate(card());
         let lines = app.spend_items_at(NOW).join(" | ");
         assert!(
-            lines.contains("5m ↑6.0k+4.0k ↓1.0k est"),
+            lines.contains("5m/1h/1d ↑6.0k+4.0k ↓1.0k est"),
             "the cache split is not on the line: {lines}"
         );
         assert!(lines.contains("USD"), "the estimate has no unit: {lines}");
@@ -85,8 +84,25 @@ gwt! {
         gauge.charge_at(bill(1_000, 100), NOW - MINUTE);
         let app = App::new(Queue::new()).with_gauge(gauge);
         let lines = app.spend_items_at(NOW).join(" | ");
-        assert!(lines.contains("5m ↑1.0k ↓100"), "{lines}");
+        assert!(lines.contains("5m/1h/1d ↑1.0k ↓100"), "{lines}");
         assert!(!lines.contains("est"), "money appeared without a price: {lines}");
+    }
+}
+
+gwt! {
+    given "bills that all fall inside five minutes"
+    when "the spend windows are read"
+    then "one line names all three spans instead of repeating the number" {
+        let gauge = Gauge::new();
+        gauge.charge_at(bill(3_000, 120), NOW - 1_000);
+        gauge.charge_at(bill(2_000, 60), NOW - 2_000);
+        let app = App::new(Queue::new()).with_gauge(gauge);
+        let lines = app.spend_items_at(NOW).join(" | ");
+        assert_eq!(
+            lines, "5m/1h/1d ↑5.0k ↓180",
+            "the three equal windows were not folded: {lines}"
+        );
+        assert!(!lines.contains("1h ↑"), "a span was repeated: {lines}");
     }
 }
 

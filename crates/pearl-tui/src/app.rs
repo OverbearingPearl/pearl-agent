@@ -1149,12 +1149,27 @@ impl App {
     /// Spend in three spans, spoken as tokens and, when a rate card was
     /// loaded, as an estimate. The word `est` is part of the number: an
     /// estimate is arithmetic, not what the vendor invoiced.
+    ///
+    /// Windows holding the same reading are named together, `5m/1h/1d`,
+    /// instead of repeating one number three times. A short session does not
+    /// spread three copies of its only bill across the row; the names split
+    /// apart the moment an older bill leaves one window outside another.
     pub fn spend_items_at(&self, now: i64) -> Vec<String> {
-        let mut out = Vec::new();
-        for (name, cost) in ["5m", "1h", "1d"].into_iter().zip(self.gauge.windows(now)) {
+        let names = ["5m", "1h", "1d"];
+        let mut groups: Vec<(String, pearl_core::Cost)> = Vec::new();
+        for (name, cost) in names.into_iter().zip(self.gauge.windows(now)) {
             if cost.rounds == 0 {
                 continue;
             }
+            if let Some((label, _)) = groups.iter_mut().find(|(_, held)| *held == cost) {
+                label.push('/');
+                label.push_str(name);
+            } else {
+                groups.push((name.to_string(), cost));
+            }
+        }
+        let mut out = Vec::new();
+        for (label, cost) in groups {
             let cached = cost.cached.min(cost.up);
             let up = if cached > 0 {
                 format!(
@@ -1165,7 +1180,7 @@ impl App {
             } else {
                 pearl_core::tokens(cost.up)
             };
-            let mut line = format!("{name} ↑{up} ↓{}", pearl_core::tokens(cost.down));
+            let mut line = format!("{label} ↑{up} ↓{}", pearl_core::tokens(cost.down));
             // Money the endpoint reported needs no card. Only when it did not
             // report one is a snapshot used, and the word `est` says so.
             if let Some(nano) = cost.actual_usd_nano {

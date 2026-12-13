@@ -225,12 +225,10 @@ fn given_a_bill_and_a_balance_when_the_meter_is_drawn_then_each_reading_keeps_it
         !meter.contains("bal "),
         "the balance was repeated on the meter row: {meter}"
     );
-    for name in ["5m", "1h", "1d"] {
-        assert!(
-            meter.contains(&format!("{name} ↑1.0k")),
-            "the {name} window left the meter row: {meter}"
-        );
-    }
+    assert!(
+        meter.contains("5m/1h/1d ↑1.0k"),
+        "the equal windows did not fold together: {meter}"
+    );
 }
 
 // A balance with no billed window has nothing to put on a meter row. It stays
