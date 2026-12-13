@@ -97,3 +97,60 @@ fn given_a_queued_task_in_the_hand_when_the_row_is_read_then_it_offers_a_topic()
         legend(&app)
     );
 }
+
+// --- q: quit -------------------------------------------------------------
+
+#[rstest]
+fn given_a_topic_part_running_under_a_scrolled_topic_when_the_row_is_read_then_it_hides_quit() {
+    // The view unfolds a topic and all its parts depth first, so a part out of
+    // the visible window still counts. This pins that down: the way out must
+    // not disappear or appear with the scroll position. The row and the key
+    // both read the same count, so they cannot disagree about `q`.
+    let queue = Queue::new();
+    let (topic, _) = queue.topic("parser").unwrap();
+    let (part, _) = queue.add_child(topic, "the lexer").unwrap();
+    queue.start(part).unwrap();
+    queue.focus_on(topic).unwrap();
+    let app = App::new(queue);
+
+    assert!(
+        !legend(&app).contains("q quit"),
+        "a running part out of view was not counted: {}",
+        legend(&app)
+    );
+}
+
+#[rstest]
+fn given_a_topic_part_running_under_a_scrolled_topic_when_q_is_pressed_then_it_refuses() {
+    let queue = Queue::new();
+    let (topic, _) = queue.topic("parser").unwrap();
+    let (part, _) = queue.add_child(topic, "the lexer").unwrap();
+    queue.start(part).unwrap();
+    queue.focus_on(topic).unwrap();
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char('q')));
+
+    assert!(
+        !app.quit,
+        "quit walked over a running part that was out of view"
+    );
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|said| said.contains("still running")),
+        "the refusal did not say why: {:?}",
+        app.notice
+    );
+}
+
+#[rstest]
+fn given_nothing_running_when_q_is_pressed_then_it_quits() {
+    let queue = Queue::new();
+    queue.append("a task");
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char('q')));
+
+    assert!(app.quit, "the way out was refused with nothing running");
+}
