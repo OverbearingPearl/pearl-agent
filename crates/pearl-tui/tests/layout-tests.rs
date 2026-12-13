@@ -260,7 +260,7 @@ fn given_a_very_long_task_in_hand_when_the_row_is_read_then_the_keys_are_still_t
     app.handle_key(key(KeyCode::Char('t')));
 
     let row = app.key_items().join("⋮ ");
-    let held = row.split("⋮ → at the root").next().unwrap_or_default();
+    let held = row.split(" → at the root").next().unwrap_or_default();
     assert!(
         held.chars().count() <= 33,
         "the held words were not cut: {held:?}"
@@ -277,6 +277,47 @@ fn given_a_very_long_task_in_hand_when_the_row_is_read_then_the_keys_are_still_t
     assert!(
         screen.contains("␛ put back"),
         "the screen lost the keys: {screen:?}"
+    );
+}
+
+#[rstest]
+fn given_a_task_in_hand_when_the_row_is_read_then_the_aim_is_not_a_key_field() {
+    // `⋮` separates keys on this row. Putting one before the arrow made `→`
+    // read as a key the human could press, and spent a column on a separator
+    // between two halves of one sentence. The held row and where it lands are
+    // one field: no key begins with an arrow.
+    let mut app = app_with(2);
+    app.handle_key(key(KeyCode::Char('t')));
+
+    let items = app.key_items();
+
+    assert!(
+        items[0].contains("in hand:") && items[0].contains("→ at the root"),
+        "the held row and its aim were split into fields: {items:?}"
+    );
+    assert!(
+        !items.iter().skip(1).any(|item| item.starts_with('→')),
+        "the arrow was offered as a key: {items:?}"
+    );
+}
+
+#[rstest]
+fn given_an_empty_topic_in_hand_over_a_topic_when_the_row_is_read_then_the_rule_is_not_a_key_field()
+{
+    // The other reading of the aim says a topic is a root. It is the same
+    // sentence continuing, so it belongs in the held row's field too.
+    let mut app = app_with(0);
+    let (empty, _) = app.queue.topic("empty").unwrap();
+    let (host, _) = app.queue.topic("host").unwrap();
+    app.queue.focus_on(empty).unwrap();
+    app.handle_key(key(KeyCode::Char('t')));
+    app.queue.focus_on(host).unwrap();
+
+    let items = app.key_items();
+
+    assert!(
+        items[0].contains("in hand:") && items[0].contains("a topic is a root"),
+        "the held row and its rule were split into fields: {items:?}"
     );
 }
 

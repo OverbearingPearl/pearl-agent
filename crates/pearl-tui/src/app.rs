@@ -4379,7 +4379,11 @@ impl App {
             // The held row's words are the human's, and can be a paragraph:
             // the row names them in a fixed span so the keys that finish the
             // move are never pushed off the screen.
-            let mut items = vec![format!("in hand: {mark}{}", short(&title, 20))];
+            // The held row and where it would land are one sentence, so they
+            // are one field. `⋮` marks the start of another key; putting one
+            // before the arrow made `→` read as something the human could
+            // press.
+            let held = format!("in hand: {mark}{}", short(&title, 20));
             let level = self.queue.level();
             // A topic with nothing in it has nothing to merge, and a topic
             // cannot stand inside a topic: the only level that is left is the
@@ -4391,14 +4395,14 @@ impl App {
             });
             let host_topic =
                 level.filter(|id| self.queue.get(*id).is_some_and(|n| n.form == Form::Topic));
-            if host_topic.is_some() && empty_topic {
-                items.push(String::from("a topic is a root"));
+            let aim = if host_topic.is_some() && empty_topic {
+                format!("{held}, a topic is a root")
             } else {
                 // Where it is going, in the words the prompt uses, because a
                 // lift is a move half made and the half that is missing is the
                 // place. A topic dropped on a topic is a merge rather than a
                 // level, and the row says which of the two `a` will be.
-                items.push(match level {
+                let where_to = match level {
                     Some(id) => {
                         let arrow = if self.hand_form() == Some(Form::Topic) {
                             "→ into"
@@ -4408,8 +4412,10 @@ impl App {
                         format!("{arrow} \"{}\"", short(&self.title_of(id), 16))
                     }
                     None => String::from("→ at the root"),
-                });
-            }
+                };
+                format!("{held} {where_to}")
+            };
+            let mut items = vec![aim];
             items.extend(self.key_groups().into_iter().flat_map(|(_, items)| items));
             return items;
         }
