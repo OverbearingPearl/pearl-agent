@@ -13,6 +13,7 @@ use crate::lane::{LineClaims, WriteLane};
 use crate::spawn::{Spawned, SubagentPool, child_copy, child_log, read_base};
 use crate::tools::ToolRegistry;
 use pearl_core::{Event, Form, Gauge, NodeId, NodeState, Queue, Scheduler, Settings};
+use pearl_image::ImagePart;
 use pearl_log::{Entry, Meter, Role as EntryRole, Store, StoreError};
 use pearl_provider::wire::{Width, refusal_width};
 use pearl_provider::{
@@ -1001,12 +1002,7 @@ impl<P: Provider + Sync> Runner<P> {
             return None;
         }
         let cap = self.fold_at() / 4;
-        let weigh = |from: usize| -> u32 {
-            view[from..]
-                .iter()
-                .map(|e| pearl_log::estimate_text(&e.content))
-                .sum()
-        };
+        let weigh = |from: usize| -> u32 { view[from..].iter().map(|e| e.weighed_tokens()).sum() };
         while view.len() - at > 4 && weigh(at) > cap {
             at += 1;
         }
@@ -1109,8 +1105,9 @@ impl<P: Provider + Sync> Runner<P> {
         // reads is measured again rather than carried over from before it.
         self.read = None;
         self.read_view = self
-            .meter
-            .total(self.view_for_request()?.iter().flat_map(|e| e.weighed()));
+            .view_for_request()?
+            .iter()
+            .fold(0u32, |n, e| n.saturating_add(e.weighed_tokens()));
         // A fold that happens silently is indistinguishable from a model that
         // forgot: the row says how much of its own history it wrote down.
         let tail = match kept {
@@ -1164,10 +1161,12 @@ impl<P: Provider + Sync> Runner<P> {
         note: String,
         rounds: usize,
         asked_model: &str,
+        images: u32,
     ) {
         let billed = usage.prompt_tokens;
         self.gauge.spent_with_cache(billed, usage.cached_tokens);
-        let mut cost = pearl_core::Cost::round(billed, usage.completion_tokens, ms);
+        let mut cost =
+            pearl_core::Cost::round_with_images(billed, usage.completion_tokens, images, ms);
         cost.cached = usage.cached_tokens;
         cost.actual_usd_nano = usage.cost_nano_usd;
         let added = self.read.map(|was| billed.saturating_sub(was));
@@ -1211,7 +1210,11 @@ impl<P: Provider + Sync> Runner<P> {
                 .iter()
                 .map(|m| m.content.as_str())
                 .chain(calls.iter().map(|c| c.as_str())),
-        );
+        ) + messages.iter().fold(0u32, |n, m| {
+            n.saturating_add(m.image_parts.iter().fold(0u32, |sum, part| {
+                sum.saturating_add(pearl_image::estimate_tokens(&part.bytes, None, None))
+            }))
+        });
         self.meter.observe(estimated, billed);
     }
 
@@ -1633,7 +1636,10 @@ impl<P: Provider + Sync> Runner<P> {
         // thirty rounds inherits most of the window.
         self.read_view = self
             .view_for_request()
-            .map(|view| self.meter.total(view.iter().flat_map(|e| e.weighed())))
+            .map(|view| {
+                view.iter()
+                    .fold(0u32, |n, e| n.saturating_add(e.weighed_tokens()))
+            })
             .unwrap_or(0);
         self.stubbed.set(0);
         let title = self
@@ -1903,7 +1909,9 @@ impl<P: Provider + Sync> Runner<P> {
                     // guess. Taken before the ask, so the room the next round
                     // reads is the one the endpoint just refused.
                     let shown = self.view_for_request()?;
-                    let sent = self.meter.total(shown.iter().flat_map(|e| e.weighed()));
+                    let sent = shown
+                        .iter()
+                        .fold(0u32, |n, e| n.saturating_add(e.weighed_tokens()));
                     let learned = self.ceiling.map_or(sent, |seen| seen.min(sent));
                     self.ceiling = Some(learned);
                     // Without a page there is nothing to fold, so the row is
@@ -1984,6 +1992,7 @@ impl<P: Provider + Sync> Runner<P> {
                     String::from("no plan"),
                     rounds,
                     &asked_model,
+                    request_images(&messages),
                 );
                 let _ = self.queue.note(id, "no plan: asking for the price again");
                 let correction = facts::plan_needed();
@@ -2014,6 +2023,7 @@ impl<P: Provider + Sync> Runner<P> {
                 note,
                 rounds,
                 &asked_model,
+                request_images(&messages),
             );
             // The promise is recorded as soon as it is read, whatever the
             // round went on to do with it. Recorded only on the way to the
@@ -3638,6 +3648,47 @@ fn collapsed(
     out
 }
 
+/// The pictures an entry put on the wire, and the names of any that could not
+/// be read back. A missing file is said in the message rather than dropped in
+/// silence: the model must know that `图1` names nothing.
+fn wire_images(entry: &Entry) -> (Vec<ImagePart>, Vec<String>) {
+    let mut parts = Vec::new();
+    let mut missing = Vec::new();
+    for reference in &entry.images {
+        match std::fs::read(&reference.path) {
+            Ok(bytes) if reference.matches(&bytes) => parts.push(ImagePart::new(
+                reference.label.clone(),
+                reference.mime,
+                bytes,
+            )),
+            Ok(_) => missing.push(format!(
+                "{} changed on disk since it was attached",
+                reference.name
+            )),
+            Err(_) => missing.push(format!("{} is no longer on disk", reference.name)),
+        }
+    }
+    (parts, missing)
+}
+
+fn request_images(messages: &[ChatMessage]) -> u32 {
+    messages
+        .iter()
+        .fold(0u32, |n, m| n.saturating_add(m.image_parts.len() as u32))
+}
+
+fn with_missing(content: String, missing: Vec<String>) -> String {
+    if missing.is_empty() {
+        return content;
+    }
+    let note = format!("[pictures not sent: {}]", missing.join("; "));
+    if content.trim().is_empty() {
+        note
+    } else {
+        format!("{content}\n{note}")
+    }
+}
+
 pub fn replay(entries: &[Entry]) -> Vec<ChatMessage> {
     // A call is a question to the tools, and a question the conversation never
     // got an answer to is not one the endpoint will take: it refuses a request
@@ -3667,9 +3718,11 @@ pub fn replay(entries: &[Entry]) -> Vec<ChatMessage> {
         // the human's list, never into the model's conversation.
         .filter(|e| e.role != EntryRole::Queue)
         .filter_map(|e| match (e.role, e.call.as_deref()) {
-            (EntryRole::Tool, Some(call)) => asked
-                .contains(call)
-                .then(|| ChatMessage::tool_result(call, e.content.clone())),
+            (EntryRole::Tool, Some(call)) => asked.contains(call).then(|| {
+                let (parts, missing) = wire_images(e);
+                ChatMessage::tool_result(call, with_missing(e.content.clone(), missing))
+                    .with_images(parts)
+            }),
             // A tool message that names no call, or a call that names nothing
             // to send, is not a message.
             (EntryRole::Tool, None) => None,
@@ -3691,7 +3744,12 @@ pub fn replay(entries: &[Entry]) -> Vec<ChatMessage> {
                     }
                     Some(ChatMessage::assistant_calls(calls))
                 }
-                _ => Some(ChatMessage::new(provider_role(e.role), e.content.clone())),
+                _ => {
+                    let (parts, missing) = wire_images(e);
+                    let text = with_missing(e.content.clone(), missing);
+                    (!text.trim().is_empty() || !parts.is_empty())
+                        .then(|| ChatMessage::new(provider_role(e.role), text).with_images(parts))
+                }
             },
         })
         .collect()
@@ -3771,4 +3829,43 @@ fn run_suite(root: &std::path::Path, command: &str) -> Result<(), String> {
         words[words.len().saturating_sub(3)..].join(" | ")
     };
     Err(format!("the suite `{command}` refused it: {said}"))
+}
+
+#[cfg(test)]
+mod image_replay_tests {
+    use super::*;
+
+    #[test]
+    fn given_a_logged_picture_when_the_history_is_replayed_then_the_request_carries_pixels() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shot.png");
+        std::fs::write(&path, b"Man").unwrap();
+        let reference = pearl_image::ImageRef::new("1", &path, b"Man").unwrap();
+        let entry = Entry::new(1, EntryRole::User, "why 图1?").with_images(vec![reference]);
+
+        let messages = replay(&[entry]);
+
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].content, "why 图1?");
+        assert_eq!(messages[0].image_parts.len(), 1);
+        assert_eq!(
+            messages[0].image_parts[0].data_url(),
+            "data:image/png;base64,TWFu"
+        );
+    }
+
+    #[test]
+    fn given_a_picture_that_was_deleted_when_the_history_is_replayed_then_the_request_says_so() {
+        let reference = pearl_image::ImageRef::new("1", "/no/such/shot.png", b"Man").unwrap();
+        let entry = Entry::new(1, EntryRole::User, "why 图1?").with_images(vec![reference]);
+
+        let messages = replay(&[entry]);
+
+        assert_eq!(messages[0].image_parts.len(), 0);
+        assert!(
+            messages[0]
+                .content
+                .contains("shot.png is no longer on disk")
+        );
+    }
 }

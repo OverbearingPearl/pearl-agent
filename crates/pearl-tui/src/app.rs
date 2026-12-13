@@ -4927,6 +4927,10 @@ impl App {
             QueueError::NothingToPutBack => {
                 String::from("no row has been moved since the last one stayed")
             }
+            QueueError::TooManyImages => String::from("a row carries at most four pictures"),
+            QueueError::ImageBytes => {
+                String::from("a row carries at most ten megabytes of pictures")
+            }
         }
     }
 }

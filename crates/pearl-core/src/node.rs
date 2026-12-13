@@ -178,6 +178,11 @@ pub struct Node {
     /// round would have to guess at again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<crate::Plan>,
+    /// Pictures the human attached to this row. They live here, not in the
+    /// conversation: a fold replaces words and must not take the evidence
+    /// with them. The bytes stay on disk until the request needs them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<pearl_image::ImageRef>,
     pub frame: Option<Frame>,
     pub question: Option<String>,
     /// What came of the work. The log holds it as the message that answered, so
@@ -275,6 +280,7 @@ impl Node {
             children: Vec::new(),
             steering: Vec::new(),
             plan: None,
+            images: Vec::new(),
             frame: None,
             question: None,
             result: None,

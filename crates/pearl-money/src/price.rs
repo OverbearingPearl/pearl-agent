@@ -57,6 +57,11 @@ pub struct Card {
     pub overrides: Vec<Override>,
     pub source: String,
     pub checked_at: Option<String>,
+    /// Whether this exact house/model accepts pictures. Read from the
+    /// source's own modality list where one exists; absent means no, which
+    /// is the safe answer for a text-only card.
+    #[serde(default)]
+    pub vision: bool,
 }
 
 impl Override {
@@ -240,6 +245,11 @@ pub fn estimate_nano(card: &Card, cost: &pearl_core::Cost, at: i64) -> Option<u6
     if let Some(nano) = cost.actual_usd_nano {
         return Some(nano);
     }
+    // Pictures share the prompt bucket. Without a per-modality split from the
+    // endpoint there is no honest way to apply a text-only rate to them.
+    if cost.images > 0 {
+        return None;
+    }
     let cached = u64::from(cost.cached).min(u64::from(cost.up));
     let fresh = u64::from(cost.up) - cached;
     let rate = rate_at(card, at, u64::from(cost.up));
@@ -295,7 +305,12 @@ pub fn load_openrouter(body: &str) -> Vec<Card> {
                 overrides: Vec::new(),
                 source: String::from("openrouter /api/v1/models"),
                 checked_at: None,
+                vision: false,
             };
+            card.vision = model
+                .get("input_modalities")
+                .and_then(Value::as_array)
+                .is_some_and(|list| list.iter().any(|v| v.as_str() == Some("image")));
             if let Some(list) = pricing.get("overrides").and_then(Value::as_array) {
                 for rule in list {
                     if let Some(one) = read_override(rule) {
@@ -429,6 +444,7 @@ pub fn load_deepseek(body: &str) -> Vec<Card> {
                 overrides: vec![window(900, 1200), window(1400, 1800)],
                 source: String::from("deepseek /quick_start/pricing.md"),
                 checked_at: None,
+                vision: false,
             })
         })
         .collect()
@@ -565,6 +581,7 @@ mod tests {
             }],
             source: "test".into(),
             checked_at: None,
+            vision: false,
         }
     }
 
@@ -638,6 +655,26 @@ mod tests {
         let said = estimate(&card(), &cost, OFF).unwrap();
         // 600 fresh at 0.15/M + 400 cached at 0.006/M + 100 out at 0.60/M
         assert!(said.starts_with("≈$0.00015"), "{said}");
+    }
+
+    #[test]
+    fn given_a_request_with_pictures_and_no_reported_money_when_it_is_priced_then_the_amount_is_unknown()
+     {
+        let cost = Cost {
+            up: 1000,
+            down: 100,
+            images: 1,
+            rounds: 1,
+            ..Cost::default()
+        };
+        assert_eq!(estimate(&card(), &cost, OFF), None);
+    }
+
+    #[test]
+    fn given_an_image_capable_model_in_the_catalog_when_it_is_loaded_then_the_card_says_so() {
+        let body = r#"{"data":[{"id":"a/b","input_modalities":["text","image"],"pricing":{"prompt":"0.000001","completion":"0.000002"}}]}"#;
+        let cards = load_openrouter(body);
+        assert!(cards[0].vision);
     }
 
     #[test]

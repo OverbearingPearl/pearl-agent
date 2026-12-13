@@ -49,6 +49,10 @@ pub enum QueueError {
     Empty,
     #[error("no row has been put down since the last one stayed")]
     NothingToPutBack,
+    #[error("a row carries at most four pictures")]
+    TooManyImages,
+    #[error("a row carries at most ten megabytes of pictures")]
+    ImageBytes,
 }
 
 type Result<T> = std::result::Result<T, QueueError>;
@@ -248,6 +252,50 @@ impl Queue {
     /// looks asks this instead.
     pub fn with_task<R>(&self, id: NodeId, read: impl FnOnce(Option<&Node>) -> R) -> R {
         read(self.tree().nodes.get(&id))
+    }
+
+    /// Attach pictures to a row. The whole set is refused when it would
+    /// overrun the row's allowance; a half-attached row is worse than a
+    /// refused one, because the report would show only part of what the
+    /// model was told.
+    pub fn attach_images(&self, id: NodeId, add: Vec<pearl_image::ImageRef>) -> Result<()> {
+        let mut tree = self.tree();
+        let node = tree.nodes.get_mut(&id).ok_or(QueueError::Unknown(id))?;
+        let count = node.images.len().saturating_add(add.len());
+        if count > pearl_image::MAX_PER_ROW {
+            return Err(QueueError::TooManyImages);
+        }
+        let bytes = node
+            .images
+            .iter()
+            .chain(add.iter())
+            .fold(0u64, |n, image| n.saturating_add(image.size));
+        if bytes > pearl_image::MAX_BYTES_PER_ROW as u64 {
+            return Err(QueueError::ImageBytes);
+        }
+        node.images.extend(add);
+        Ok(())
+    }
+
+    /// Take one picture off a row. The file stays where it is: a wrong
+    /// attachment is a mistake in a row, not in the workspace.
+    pub fn detach_image(&self, id: NodeId, label: &str) -> Result<()> {
+        let mut tree = self.tree();
+        let node = tree.nodes.get_mut(&id).ok_or(QueueError::Unknown(id))?;
+        let before = node.images.len();
+        node.images.retain(|image| image.label != label);
+        (node.images.len() < before)
+            .then_some(())
+            .ok_or_else(|| QueueError::Unknown(id))
+    }
+
+    /// The pictures this row will carry into its next request.
+    pub fn images(&self, id: NodeId) -> Vec<pearl_image::ImageRef> {
+        self.tree()
+            .nodes
+            .get(&id)
+            .map(|node| node.images.clone())
+            .unwrap_or_default()
     }
 
     pub fn len(&self) -> usize {

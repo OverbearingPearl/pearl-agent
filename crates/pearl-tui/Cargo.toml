@@ -12,6 +12,7 @@ keywords = ["cli", "tui", "editor"]
 categories = ["development-tools"]
 
 [dependencies]
+pearl-image.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 pearl-core.workspace = true

@@ -13,6 +13,11 @@ pub struct Cost {
     pub up: u32,
     /// Completion tokens billed.
     pub down: u32,
+    /// Pictures the request carried. Their tokens are in `up` as reported by
+    /// the endpoint; this count only says why a bill cannot be priced from a
+    /// text-only rate card.
+    #[serde(default, skip_serializing_if = "zero")]
+    pub images: u32,
     /// Wall time spent waiting for the endpoint, in milliseconds.
     pub ms: u64,
     /// How many requests this covers.
@@ -69,9 +74,16 @@ fn zero(n: &u32) -> bool {
 impl Cost {
     /// A single request's cost.
     pub fn round(up: u32, down: u32, ms: u64) -> Self {
+        Self::round_with_images(up, down, 0, ms)
+    }
+
+    /// A request that carried pictures. The count is not money; it is the
+    /// reason an estimate may have to stay unknown.
+    pub fn round_with_images(up: u32, down: u32, images: u32, ms: u64) -> Self {
         Self {
             up,
             down,
+            images,
             ms,
             rounds: 1,
             cached: 0,
@@ -84,6 +96,7 @@ impl Cost {
         let empty = self.rounds == 0;
         self.up = self.up.saturating_add(other.up);
         self.down = self.down.saturating_add(other.down);
+        self.images = self.images.saturating_add(other.images);
         self.ms = self.ms.saturating_add(other.ms);
         self.rounds = self.rounds.saturating_add(other.rounds);
         self.cached = self.cached.saturating_add(other.cached);
@@ -115,6 +128,12 @@ impl Cost {
         let mut parts: Vec<String> = Vec::new();
         if let Some(rate) = self.cache_rate() {
             parts.push(format!("{rate}% cached"));
+        }
+        if self.images > 0 {
+            parts.push(match self.images {
+                1 => String::from("1 image"),
+                n => format!("{n} images"),
+            });
         }
         if self.folded > 0 {
             parts.push(match self.folded {

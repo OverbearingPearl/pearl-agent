@@ -1,7 +1,8 @@
 //! types --- the request and response shapes on the wire.
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Serialize, Serializer};
+use serde_json::{Value, json};
 
 /// The role of a chat message, as the OpenAI-compatible wire names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,10 +65,14 @@ impl ToolSpec {
 
 /// One chat message. An assistant message may carry tool calls instead of text;
 /// a tool message carries the result of one call, keyed by its id.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ChatMessage {
     pub role: Role,
     pub content: String,
+    /// Pictures that travel with this message. Empty for ordinary text, in
+    /// which case the wire still sees the old string `content`.
+    #[serde(skip)]
+    pub image_parts: Vec<pearl_image::ImagePart>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_calls: Vec<ToolCall>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -79,9 +84,17 @@ impl ChatMessage {
         Self {
             role,
             content: content.into(),
+            image_parts: Vec::new(),
             tool_calls: Vec::new(),
             tool_call_id: None,
         }
+    }
+
+    /// The same message with pictures beside its words. The text keeps its
+    /// own part, so a model that reads `图1` has both the name and the pixels.
+    pub fn with_images(mut self, parts: Vec<pearl_image::ImagePart>) -> Self {
+        self.image_parts = parts;
+        self
     }
 
     /// An assistant message that asks for tool calls.
@@ -89,6 +102,7 @@ impl ChatMessage {
         Self {
             role: Role::Assistant,
             content: String::new(),
+            image_parts: Vec::new(),
             tool_calls,
             tool_call_id: None,
         }
@@ -99,9 +113,40 @@ impl ChatMessage {
         Self {
             role: Role::Tool,
             content: content.into(),
+            image_parts: Vec::new(),
             tool_calls: Vec::new(),
             tool_call_id: Some(tool_call_id.into()),
         }
+    }
+}
+
+impl Serialize for ChatMessage {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("role", &self.role)?;
+        if self.image_parts.is_empty() {
+            map.serialize_entry("content", &self.content)?;
+        } else {
+            let mut parts = Vec::with_capacity(self.image_parts.len() + 1);
+            parts.push(json!({ "type": "text", "text": self.content }));
+            for part in &self.image_parts {
+                parts.push(json!({
+                    "type": "image_url",
+                    "image_url": { "url": part.data_url() },
+                }));
+            }
+            map.serialize_entry("content", &parts)?;
+        }
+        if !self.tool_calls.is_empty() {
+            map.serialize_entry("tool_calls", &self.tool_calls)?;
+        }
+        if let Some(id) = &self.tool_call_id {
+            map.serialize_entry("tool_call_id", id)?;
+        }
+        map.end()
     }
 }
 
@@ -284,5 +329,27 @@ mod cost_tests {
         let wire: WireResponse = serde_json::from_str(body).unwrap();
         let done = wire.into_completion().unwrap();
         assert_eq!(done.usage.cost_nano_usd, None);
+    }
+
+    #[test]
+    fn given_a_text_only_message_when_it_is_serialized_then_content_is_still_a_string() {
+        let wire = serde_json::to_value(ChatMessage::new(Role::User, "look at this")).unwrap();
+        assert_eq!(wire["content"], json!("look at this"));
+        assert!(wire.get("image_parts").is_none());
+    }
+
+    #[test]
+    fn given_a_picture_when_the_message_is_serialized_then_words_and_pixels_share_one_array() {
+        let part = pearl_image::ImagePart::new("1", pearl_image::ImageMime::Png, b"Man".to_vec());
+        let wire =
+            serde_json::to_value(ChatMessage::new(Role::User, "why 图1?").with_images(vec![part]))
+                .unwrap();
+        assert_eq!(wire["content"][0]["type"], json!("text"));
+        assert_eq!(wire["content"][0]["text"], json!("why 图1?"));
+        assert_eq!(wire["content"][1]["type"], json!("image_url"));
+        assert_eq!(
+            wire["content"][1]["image_url"]["url"],
+            json!("data:image/png;base64,TWFu")
+        );
     }
 }

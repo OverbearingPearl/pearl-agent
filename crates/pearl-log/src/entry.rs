@@ -57,6 +57,10 @@ pub struct Entry {
     pub seq: u64,
     pub role: Role,
     pub content: String,
+    /// Pictures this entry put on the wire. References only: an entry is a
+    /// line in a JSONL log, not a second store of bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<pearl_image::ImageRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub covers: Option<Coverage>,
     /// The tool calls an assistant message asked for, as JSON on the wire.
@@ -86,6 +90,7 @@ impl Entry {
             seq,
             role,
             content: content.into(),
+            images: Vec::new(),
             covers: None,
             calls: None,
             call: None,
@@ -100,6 +105,7 @@ impl Entry {
             seq,
             role: Role::Fold,
             content: content.into(),
+            images: Vec::new(),
             covers: Some(covers),
             calls: None,
             call: None,
@@ -114,6 +120,7 @@ impl Entry {
             seq,
             role: Role::Assistant,
             content: content.into(),
+            images: Vec::new(),
             covers: None,
             calls: Some(calls.into()),
             call: None,
@@ -128,6 +135,7 @@ impl Entry {
             seq,
             role: Role::Tool,
             content: content.into(),
+            images: Vec::new(),
             covers: None,
             calls: None,
             call: Some(call.into()),
@@ -150,5 +158,30 @@ impl Entry {
     /// left most of the prompt out of the decision to fold.
     pub fn weighed(&self) -> impl Iterator<Item = &str> {
         std::iter::once(self.content.as_str()).chain(self.calls.as_deref())
+    }
+
+    /// The same entry, carrying pictures on the wire. Text and pictures go
+    /// together; an entry that names `图1` without the part is a contradiction
+    /// the model cannot resolve.
+    pub fn with_images(mut self, images: Vec<pearl_image::ImageRef>) -> Self {
+        self.images = images;
+        self
+    }
+
+    /// The pictures' conservative token estimate. Never a bill: the endpoint
+    /// reports the invoice. It exists so a request full of pictures folds
+    /// before it reaches the window, not after.
+    pub fn image_tokens(&self) -> u32 {
+        self.images
+            .iter()
+            .fold(0u32, |n, image| n.saturating_add(image.tokens))
+    }
+
+    /// Text, calls and pictures in one number, in the meter's own scale.
+    pub fn weighed_tokens(&self) -> u32 {
+        let words = self.weighed().fold(0u32, |n, text| {
+            n.saturating_add(crate::tokens::estimate_text(text))
+        });
+        words.saturating_add(self.image_tokens())
     }
 }

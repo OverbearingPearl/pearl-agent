@@ -152,6 +152,7 @@ mod tests {
             overrides: Vec::new(),
             source: String::from("deepseek /pricing.md"),
             checked_at: None,
+            vision: false,
         };
         let openrouter = Card {
             house: String::from("openrouter"),
@@ -165,6 +166,7 @@ mod tests {
             overrides: Vec::new(),
             source: String::from("openrouter /api/v1/models"),
             checked_at: None,
+            vision: false,
         };
         serde_json::to_string(&Snapshot {
             cards: vec![deepseek, openrouter],

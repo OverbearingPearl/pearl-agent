@@ -13,6 +13,7 @@ categories = ["development-tools"]
 
 [dependencies]
 pearl-core.workspace = true
+pearl-image.workspace = true
 pearl-log.workspace = true
 pearl-provider.workspace = true
 pearl-tools.workspace = true
