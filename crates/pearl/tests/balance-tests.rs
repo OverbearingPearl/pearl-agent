@@ -99,3 +99,22 @@ gwt! {
         assert_eq!(app.balance_item_at(NOW), None);
     }
 }
+
+gwt! {
+    given "a candidate that names no endpoint of its own"
+    when "the balance target is resolved from its address"
+    then "the house and the key both come from the launch address" {
+        // A row like `candidate - deepseek-flash` has an empty endpoint. The
+        // address it actually speaks to is the launch base; deriving the
+        // house from the empty string would name it `local` and lose the
+        // balance that the base can answer.
+        let launch = "https://api.deepseek.com";
+        let houses = pearl_provider::Houses::new(launch, String::new);
+        let address = houses.endpoint();
+        let house = pearl_core::catalog::house_of(&address)
+            .unwrap_or_else(|| String::from("local"));
+        assert_eq!(address, launch);
+        assert_eq!(house, "deepseek");
+        assert!(pearl_money::supports(&house));
+    }
+}

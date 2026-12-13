@@ -210,13 +210,16 @@ fn surface(
         balance_slot.clone(),
         balance_signal.clone(),
         std::sync::Arc::new(move || {
-            let endpoint = live.endpoint();
+            let chosen = live.endpoint();
+            let houses = Houses::new(base_url(), move || chosen.clone());
+            // House and key must come from the same address. A row with no
+            // endpoint of its own speaks to the launch base; deriving the
+            // house from the empty string would name it `local` and hide a
+            // balance the launch base can answer.
+            let endpoint = houses.endpoint();
             let house =
                 pearl_core::catalog::house_of(&endpoint).unwrap_or_else(|| String::from("local"));
-            let chosen = endpoint.clone();
-            let key = Houses::new(base_url(), move || chosen.clone())
-                .credential()
-                .map(|c| c.key);
+            let key = houses.credential().map(|c| c.key);
             (house, key)
         }),
     );
