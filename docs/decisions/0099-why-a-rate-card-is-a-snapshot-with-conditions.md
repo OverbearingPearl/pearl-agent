@@ -4,7 +4,9 @@ Date: 2026-12-13
 
 ## Status
 
-Accepted
+Accepted. Amended 2026-12-13: a card now belongs to a house and is read from
+that house's own source, so a DeepSeek key is never priced with OpenRouter's
+USD list price.
 
 ## Context
 
@@ -31,41 +33,71 @@ absence of a stable schema. A changed page becomes silent bad arithmetic.
 
 **Take the first third-party price found and show it as a fact.** Rejected.
 Third-party datasets often derive from one another; apparent agreement is
-not verification.
+not verification. More seriously, a third party's price is what *they* charge
+at their counter, not what the vendor charges a key sent to the vendor's own
+host. OpenRouter's USD list price for `deepseek-flash` (~$0.15/M prompt) is
+not the CNY price DeepSeek bills a key at `api.deepseek.com` (¥1/M off peak,
+¥2/M peak). Showing the former against the latter put a dollar figure on a
+yuan charge, with no conversion, and used UTC peak rules where DeepSeek uses
+Beijing time. That is a wrong number, not an estimate.
 
-**Keep a dated snapshot from a structured source, price the conditions, and
-always label the result an estimate.** Chosen.
+**Keep a dated snapshot from each house's own source, price the conditions,
+and always label the result an estimate.** Chosen. A card carries the house it
+prices; matching requires the house *and* the model, never a model-name suffix
+that could borrow another vendor's card.
 
 ## Decision
 
-`pearl-core::price` owns a `Card`: a model key, a currency, a base rate in
-billionths of the currency per token, ordered conditional overrides, a source
-and a checked-at date. Integer rates avoid float drift; the display keeps the
-vendor's currency and never converts or sums across houses.
+`pearl-money::price` owns a `Card`: the **house** it prices, a model key, a
+currency, a base rate in billionths of the currency per token, ordered
+conditional overrides, a source and a checked-at date. Integer rates avoid
+float drift; the display keeps the vendor's currency and never converts or
+sums across houses.
 
 A condition is one of a small closed set: a strict minimum prompt length, a
-UTC weekday bitmask, and a half-open UTC clock window that may cross
-midnight. All matching overrides apply in order, last writer per price field,
-with the base filling what they leave out. An override carrying an unknown
-condition is skipped rather than guessed at. The estimate is
+weekday bitmask, and a half-open clock window that may cross midnight. Each
+condition names the minutes-east-of-UTC of the zone its clock is stated in --
+zero for OpenRouter's catalog, +480 for DeepSeek's Beijing peak hours. The
+machine's local time is never read into a money decision. All matching
+overrides apply in order, last writer per price field, with the base filling
+what they leave out. An override carrying an unknown condition is skipped
+rather than guessed at. The estimate is
 `fresh × prompt + cached × cached + output × completion`, marked `est`;
 account-level discounts, promotions and post-hoc adjustments are not
 included because a request cannot know them.
 
-The first source is OpenRouter's public `/api/v1/models`, the only source
-found that carries conditional pricing as structured data. Its sample
-catalog had 466 models, 86 long-context overrides and two time-window
-schedules; one malformed price (`9m0.3`) confirmed that a bad value must be
-dropped rather than read as zero. A vendor's own page remains authoritative
-where it says more: DeepSeek's schedule excludes Chinese public holidays,
-which the catalog's weekday rules cannot express.
+Each house is read from its own published source and the parsed cards are
+kept with their provenance. Two sources are installed:
+
+- **DeepSeek**, from its own `api-docs.deepseek.com/.../pricing.md`. This is a
+  stable Markdown table, not an HTML page: one column per model, six prices
+  (cache hit / cache miss / output, each off-peak and peak). The page names
+  its currency as CNY and its peak windows as Beijing time Monday to Friday
+  09:00-12:00 and 14:00-18:00. This is the number a key sent to
+  `api.deepseek.com` is actually billed at, so it is the card that house gets.
+- **OpenRouter**, from the public `/api/v1/models`. Prices are USD with
+  structured overrides for long context and UTC peak hours. Its cards are
+  tagged `house = openrouter` and are used only for a row that speaks to
+  OpenRouter; they never price another house. Its sample catalog had 466
+  models and 86 long-context overrides; one malformed price (`9m0.3`)
+  confirmed that a bad value must be dropped rather than read as zero.
+
+Chinese public holidays are the one condition DeepSeek states that a
+request-time estimate cannot evaluate: on a holiday that falls on a weekday
+the line will read peak where the vendor bills off-peak. That limitation is
+named rather than hidden; a general holiday calendar is a larger dependency
+than a status-line estimate warrants.
 
 Refresh is the explicit `pearl price` command with `--allow-network`. It
-writes the raw response to a snapshot beside the config, replacing the old
-file only after the new one parses. A launch reads the snapshot and never
-reaches the network to draw a number. Without a card, the surface shows
-tokens and says nothing about money. A vendor's `usage.cost`, where
-available, is a future actual-value path and stays distinct from `est`.
+reads every source into one snapshot beside the config, replacing the old
+file only after at least one card parses; a single source failing is skipped
+rather than throwing away the other houses' prices. A launch reads the
+snapshot and never reaches the network to draw a number. The surface holds
+all cards and picks one at draw time from the selected row's house and model,
+so pressing `m` or `M` cannot leave a previous model's price on the line.
+Without a card for that house and model, the surface shows tokens and says
+nothing about money. A vendor's `usage.cost`, where available, is an
+actual-value path and stays distinct from `est`.
 
 ## Consequences
 

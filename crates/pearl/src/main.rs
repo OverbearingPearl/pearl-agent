@@ -157,13 +157,14 @@ fn usage(path: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-/// Fetch a rate-card snapshot, once, because the human asked for it.
+/// Fetch rate cards, once, because the human asked for it.
 ///
-/// The catalog is OpenRouter's public models endpoint: no key, prices as
-/// strings, and conditional overrides for long context and UTC peak hours.
-/// The raw response is kept rather than the parsed cards so a later reader can
-/// audit what this program read. A package that cannot be parsed is refused,
-/// never written over a snapshot that worked.
+/// Each house is read from its own published source: DeepSeek from its own
+/// pricing page in CNY with Beijing peak hours, OpenRouter from its public
+/// models endpoint in USD. The parsed cards are kept with their provenance so
+/// a later reader sees exactly which house each price belongs to. A source
+/// that cannot be parsed is skipped; a snapshot with no cards at all is
+/// refused rather than written over one that worked.
 async fn price_refresh() -> Result<()> {
     let dir = pearl_agent::config_path()
         .parent()
@@ -173,8 +174,7 @@ async fn price_refresh() -> Result<()> {
         .await
         .context("refreshing the price snapshot")?;
     println!(
-        "kept {count} rate card(s) from {} in {}; refresh again when prices change",
-        pearl_money::refresh::CATALOG,
+        "kept {count} rate card(s) from each house's own source in {}; refresh again when prices change",
         dir.join("prices.json").display()
     );
     Ok(())
@@ -286,14 +286,16 @@ fn surface(
             .collect();
         gauge.seed_bills(&bills, now);
     }
-    // A price snapshot is read, never fetched here. Refreshing a card is an
+    // A price snapshot is read, never fetched here. Refreshing cards is an
     // explicit act (ADR 87); a launch must not reach the network to draw a
-    // number on the status line.
+    // number on the status line. The whole snapshot is handed to the surface,
+    // which picks the card for the selected row at draw time: a house is
+    // priced only by cards that name it, and `m`/`M` cannot leave an old
+    // model's price on the line.
     if let Some(dir) = pearl_agent::config_path().parent() {
         if let Ok(text) = std::fs::read_to_string(dir.join("prices.json")) {
-            let model = settings.chosen().model;
-            if let Some(card) = pearl_money::load_card(&text, &model) {
-                app = app.with_rate(card);
+            if let Ok(snapshot) = serde_json::from_str::<pearl_money::Snapshot>(&text) {
+                app = app.with_cards(snapshot.cards);
             }
         }
     }

@@ -978,9 +978,14 @@ pub struct App {
     pub balance: Option<BalanceState>,
     /// When that answer arrived, in milliseconds since the Unix epoch.
     pub balance_at: Option<i64>,
-    /// A rate card for the selected model, when one has been loaded. Without
-    /// one the spend windows show tokens and no money.
+    /// A rate card pinned by the caller, used as-is. A test pins one; the
+    /// product does not -- it loads the whole snapshot with `with_cards` and
+    /// lets the selected row pick the card at draw time.
     pub rate: Option<Card>,
+    /// Every card in the price snapshot, each tagged with the house it
+    /// prices. The selected row's house and model choose one at draw time, so
+    /// pressing `m` cannot leave a price from the previous model on the line.
+    pub cards: Vec<Card>,
     /// Whether this terminal speaks the enhanced keyboard encoding. Decided
     /// once, when the surface asks the terminal, and then read by the legend:
     /// a key the terminal cannot send is a key the legend must not name.
@@ -1067,6 +1072,7 @@ impl App {
             balance: None,
             balance_at: None,
             rate: None,
+            cards: Vec::new(),
             keys_capable: false,
             seen: None,
             quit: false,
@@ -1111,10 +1117,42 @@ impl App {
         self
     }
 
-    /// Give the surface a rate card for the selected model.
+    /// Pin one rate card, used as-is regardless of the selected row. The
+    /// product loads the snapshot with `with_cards` instead; a pinned card is
+    /// for a caller that already knows which card it wants.
     pub fn with_rate(mut self, card: Card) -> Self {
         self.rate = Some(card);
         self
+    }
+
+    /// Load a price snapshot. The card is chosen at draw time from the
+    /// selected row's house and model, so switching rows cannot leave a price
+    /// from another house or model on the status line.
+    pub fn with_cards(mut self, cards: Vec<Card>) -> Self {
+        self.cards = cards;
+        self
+    }
+
+    /// The card for the row in force: its house and its model name. A row with
+    /// no endpoint speaks to the launch base, so the house is derived from the
+    /// effective address exactly as the balance fetcher derives it. A house
+    /// with no card stays silent -- no card from another house is borrowed.
+    fn card_for_selection(&self) -> Option<&Card> {
+        if let Some(pinned) = &self.rate {
+            return Some(pinned);
+        }
+        let endpoint = self.settings.endpoint();
+        let endpoint = if endpoint.trim().is_empty() {
+            pearl_core::catalog::normalize_endpoint(&self.launch)
+        } else {
+            endpoint
+        };
+        let house = self.house(&endpoint);
+        let model = self.settings.chosen().model;
+        self.cards.iter().find(|card| {
+            card.house == house
+                && (card.key == model || card.key.rsplit('/').next() == Some(model.as_str()))
+        })
     }
 
     /// The balance as one status item, or nothing for a house that has no
@@ -1155,6 +1193,7 @@ impl App {
     /// spread three copies of its only bill across the row; the names split
     /// apart the moment an older bill leaves one window outside another.
     pub fn spend_items_at(&self, now: i64) -> Vec<String> {
+        let card = self.card_for_selection();
         let names = ["5m", "1h", "1d"];
         let mut groups: Vec<(String, pearl_core::Cost)> = Vec::new();
         for (name, cost) in names.into_iter().zip(self.gauge.windows(now)) {
@@ -1186,7 +1225,7 @@ impl App {
             if let Some(nano) = cost.actual_usd_nano {
                 line.push(' ');
                 line.push_str(&pearl_money::price::actual(nano));
-            } else if let Some(card) = &self.rate {
+            } else if let Some(card) = card {
                 if let Some(estimate) = pearl_money::estimate(card, &cost, now) {
                     line.push(' ');
                     line.push_str(&estimate);

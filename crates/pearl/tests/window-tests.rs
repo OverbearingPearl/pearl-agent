@@ -13,6 +13,7 @@ const HOUR: i64 = 3_600_000;
 
 fn card() -> Card {
     Card {
+        house: String::from("deepseek"),
         key: "deepseek/deepseek-chat".into(),
         currency: String::from("USD"),
         rate: Rate {
@@ -86,6 +87,80 @@ gwt! {
         let lines = app.spend_items_at(NOW).join(" | ");
         assert!(lines.contains("5m/1h/1d ↑1.0k ↓100"), "{lines}");
         assert!(!lines.contains("est"), "money appeared without a price: {lines}");
+    }
+}
+
+fn cny_card() -> Card {
+    Card {
+        house: String::from("deepseek"),
+        key: String::from("deepseek-flash"),
+        currency: String::from("CNY"),
+        rate: Rate {
+            prompt: 1000, // 1 yuan per million off peak
+            completion: 4000,
+            cached: 20,
+        },
+        overrides: Vec::new(),
+        source: String::from("deepseek own page"),
+        checked_at: None,
+    }
+}
+
+/// A config with two rows, one on each house, is what `m` cycles. The launch
+/// endpoint is DeepSeek's so the empty-endpoint first row names `deepseek`.
+fn two_house_settings() -> pearl_core::Settings {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config");
+    std::fs::write(
+        &path,
+        "candidate - deepseek-flash\ncandidate https://openrouter.ai/api/v1 deepseek-flash\nchoose 1\n",
+    )
+    .unwrap();
+    let s = pearl_core::Settings::new("deepseek-flash");
+    s.load(&path).unwrap();
+    // The tempdir must outlive load only; load copies every line into knobs.
+    s
+}
+
+gwt! {
+    given "a deepseek card in yuan and an openrouter card in dollars for the same model name"
+    when "the selected row is deepseek and the spend windows are read"
+    then "the yuan card is used and the dollars card is never borrowed" {
+        let gauge = Gauge::new();
+        gauge.charge_at(bill(1_000, 100), NOW - MINUTE);
+        let mut openrouter = card();
+        openrouter.house = String::from("openrouter");
+        let app = App::new(Queue::new())
+            .with_gauge(gauge)
+            .with_settings(two_house_settings())
+            .with_launch("https://api.deepseek.com")
+            .with_cards(vec![cny_card(), openrouter]);
+        let lines = app.spend_items_at(NOW).join(" | ");
+        assert!(lines.contains("CNY"), "the deepseek row was priced in dollars: {lines}");
+        assert!(!lines.contains("USD"), "the openrouter card leaked in: {lines}");
+    }
+}
+
+gwt! {
+    given "two houses with a card each"
+    when "the model row is switched and the spend windows are read again"
+    then "the price follows the row to the other house" {
+        let gauge = Gauge::new();
+        gauge.charge_at(bill(1_000, 100), NOW - MINUTE);
+        let mut usd = card();
+        usd.house = String::from("openrouter");
+        usd.key = String::from("deepseek/deepseek-flash");
+        let app = App::new(Queue::new())
+            .with_gauge(gauge)
+            .with_settings(two_house_settings())
+            .with_launch("https://api.deepseek.com")
+            .with_cards(vec![cny_card(), usd]);
+        let before = app.spend_items_at(NOW).join(" | ");
+        assert!(before.contains("CNY"), "first row should be deepseek: {before}");
+        app.settings.cycle_model();
+        let after = app.spend_items_at(NOW).join(" | ");
+        assert!(after.contains("USD"), "second row should be openrouter: {after}");
+        assert!(!after.contains("CNY"), "the old house price stayed on the line: {after}");
     }
 }
 

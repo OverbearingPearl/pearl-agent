@@ -95,6 +95,7 @@
 | 0096 | [Why the product is named pearl-agent](0096-why-the-product-is-named-pearl-agent.md) | Accepted |
 | 0097 | [Why editor search has one lite pattern dialect](0097-why-editor-search-has-one-lite-pattern-dialect.md) | Accepted |
 | 0098 | [Why money on the status line names an interval](0098-why-money-on-the-status-line-names-an-interval.md) | Accepted |
-| 0099 | [Why a rate card is a snapshot with conditions](0099-why-a-rate-card-is-a-snapshot-with-conditions.md) | Accepted |
+| 0099 | [Why a rate card is a snapshot with conditions](0099-why-a-rate-card-is-a-snapshot-with-conditions.md) | Accepted. Amended by [101](0101-why-a-price-belongs-to-the-house-not-the-model-name.md). |
 | 0100 | [Why money is an adapter and an aside is a surface state](0100-why-money-is-an-adapter-and-an-aside-is-a-surface-state.md) | Accepted |
+| 0101 | [Why a price belongs to the house, not the model name](0101-why-a-price-belongs-to-the-house-not-the-model-name.md) | Accepted. Amends [99](0099-why-a-rate-card-is-a-snapshot-with-conditions.md). |
 

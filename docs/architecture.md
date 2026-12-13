@@ -1298,6 +1298,17 @@ the old reading, while changing model inside it does not. One request per
 target is in flight, and a late answer from a target that has changed is
 dropped. No currency conversion.
 
+A price belongs to the house that sends the bill, never to the model name
+alone. A card carries its house, and the snapshot is read into the surface as
+a set; at draw time the selected row's house and model pick one. So a model
+named `deepseek-flash` is priced in CNY from DeepSeek's own page when the row
+speaks to `api.deepseek.com`, and in USD from OpenRouter only when the row
+speaks to OpenRouter. `m` and `M` move the price with the row; a house with no
+card shows tokens and no money rather than borrowing another house's card.
+DeepSeek's peak hours are read in Beijing time (UTC+8) with a weekday mask;
+Chinese public holidays are the one condition an estimate cannot evaluate and
+are named as such (ADR 99, ADR 101).
+
 Money the endpoint reported with the answer is different from a card's
 arithmetic: `usage.cost` becomes `actual 0.000123 USD` and needs no card, while
 a rate card's estimate stays `est`. A window sums actuals only when every bill
