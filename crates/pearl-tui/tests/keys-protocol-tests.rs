@@ -164,3 +164,40 @@ fn given_the_screen_was_handed_back_when_it_is_dropped_then_the_flags_are_popped
         "the flags were popped {popped} times: {sent:?}"
     );
 }
+
+/// A writer that turns the mouse command away, as the Windows console does
+/// when there is no capture to release. The screen is not allowed to stay
+/// borrowed just because that one command failed.
+#[derive(Default)]
+struct RefusesMouse(String);
+
+impl std::io::Write for RefusesMouse {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let text = String::from_utf8_lossy(buf);
+        if text.contains("\x1b[?1006l") {
+            return Err(std::io::Error::other("the console refused the mouse"));
+        }
+        self.0.push_str(&text);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn given_the_console_refuses_mouse_restore_when_the_screen_is_restored_then_the_screen_is_left() {
+    let mut out = RefusesMouse::default();
+    restore(&mut out, false);
+    let sent = out.0;
+
+    assert!(
+        sent.contains("\x1b[?1049l"),
+        "the screen stayed borrowed after the mouse command failed: {sent:?}"
+    );
+    assert!(
+        sent.contains("\x1b[?2004l"),
+        "paste stayed bracketed after the mouse command failed: {sent:?}"
+    );
+}

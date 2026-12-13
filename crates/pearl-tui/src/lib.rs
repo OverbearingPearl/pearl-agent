@@ -475,13 +475,14 @@ pub fn restore(out: &mut impl io::Write, asked: bool) {
     // leaving the shell reading keys the next program never asked for.
     // Popping last works either way: a terminal that does not save the mode
     // sees the same two operations, only in the other order.
-    execute!(
-        out,
-        DisableBracketedPaste,
-        DisableMouseCapture,
-        LeaveAlternateScreen
-    )
-    .ok();
+    // Each command gets its own execution. A chain is short-circuiting: one
+    // command that the console refuses would stop every command after it, and
+    // on Windows the mouse command is exactly one the console can refuse --
+    // it is sent through WinAPI, not as bytes. The screen and the paste mode
+    // must come back even when the mouse capture cannot be released.
+    execute!(out, DisableBracketedPaste).ok();
+    execute!(out, DisableMouseCapture).ok();
+    execute!(out, LeaveAlternateScreen).ok();
     if asked {
         pop_key_flags(out).ok();
     }
