@@ -9,6 +9,12 @@ and take back; the queue is yours to edit.
 
 ## Start
 
+Install from crates.io:
+
+```sh
+cargo install pearl-agent
+```
+
 A release tag publishes one raw binary per platform on the [releases
 page](https://github.com/OverbearingPearl/pearl-agent/releases). Download it,
 make it executable if your system cares, and run it.
