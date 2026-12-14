@@ -128,6 +128,50 @@ fn given_emacs_when_c_y_is_pressed_with_words_on_the_clipboard_then_the_words_la
 }
 
 #[test]
+fn given_plain_when_c_v_is_pressed_with_words_on_the_clipboard_then_the_words_land_in_the_draft() {
+    let mut app = app_vim(Keys::Plain);
+    let (id, _) = app.queue.append("task");
+    draft(&mut app, id);
+    let board = std::sync::Arc::new(FakeClipboard::words("outside words"));
+    let mut app = app.with_clipboard(board);
+
+    app.handle_key(ctrl(KeyCode::Char('v')));
+
+    let Mode::Input(input) = &app.mode else {
+        panic!("draft")
+    };
+    assert_eq!(input.draft.text(), "start outside words");
+}
+
+#[test]
+fn given_plain_when_all_is_selected_and_copied_then_the_words_reach_the_shared_clipboard() {
+    let mut app = app_vim(Keys::Plain);
+    let (id, _) = app.queue.append("task");
+    draft(&mut app, id);
+    {
+        let Mode::Input(input) = &mut app.mode else {
+            panic!("draft")
+        };
+        input.draft = pearl_text::Buffer::new("one two three");
+    }
+    let board = std::sync::Arc::new(FakeClipboard::words("stale outside"));
+    let mut app = app.with_clipboard(board.clone());
+
+    app.handle_key(ctrl(KeyCode::Char('a')));
+    app.handle_key(ctrl(KeyCode::Char('c')));
+
+    assert_eq!(
+        board.written.lock().unwrap().last().map(String::as_str),
+        Some("one two three"),
+        "C-c did not put the copy on the shared clipboard"
+    );
+    let Mode::Input(input) = &app.mode else {
+        panic!("draft")
+    };
+    assert_eq!(input.draft.text(), "one two three");
+}
+
+#[test]
 fn given_emacs_marked_words_when_meta_w_arrives_then_they_reach_the_shared_clipboard() {
     let mut app = app_vim(Keys::Emacs);
     let (id, _) = app.queue.append("task");

@@ -18,7 +18,7 @@ use pearl_core::{
     Effort, Form, Gauge, Keys, NodeId, NodeState, Position, Queue, QueueError, Request, Settings,
 };
 use pearl_money::Card;
-use pearl_text::{Buffer, Code, Command, Encoding, Key, KeyMap, Outcome};
+use pearl_text::{Buffer, Code, Command, Encoding, Key, KeyMap, Outcome, Plain};
 use pearl_tools::{Scope, worktree};
 
 /// One key, one row, one sentence. The bottom row and the key screen are two
@@ -611,8 +611,8 @@ const VERBS: &[Verb] = &[
         keys: "q|C-c",
         row: Some("q quit"),
         tail: true,
-        en: "quit, leaving the queue as it is; it waits while a task is running -- cancel the rows first -- and C-c puts a draft down and closes a list before it quits",
-        zh: "退出，队列保持原样；还有任务在跑时不退出，先把那些行取消掉；C-c 先放下草稿、关掉清单，再退出",
+        en: "quit, leaving the queue as it is; it waits while a task is running -- cancel the rows first -- and C-c puts a draft down and closes a list before it quits; in a plain field C-c copies instead",
+        zh: "退出，队列保持原样；还有任务在跑时不退出，先把那些行取消掉；C-c 先放下草稿、关掉清单，再退出；plain 输入框里 C-c 是复制",
     },
 ];
 
@@ -758,12 +758,12 @@ pub struct Input {
     /// put down with `Esc` must leave no file behind, and a picture sent to
     /// the wrong row must not have been copied anywhere yet.
     pub pictures: Vec<StagedImage>,
-    /// The words the draft's last kill took out, waiting for `C-y`.
+    /// The words the draft's last kill or copy took out, waiting for a yank.
     ///
-    /// It belongs to the draft rather than to the keystroke: a kill and the
-    /// yank that puts it back are two keypresses, and the string has to
-    /// outlive the first. `pearl_text::plain_handle` is given it, and the
-    /// editors keep their own.
+    /// It belongs to the draft rather than to the keystroke: a copy and the
+    /// paste that puts it back are two keypresses, and the string has to
+    /// outlive the first. The plain field is given it; vim and emacs keep
+    /// their own rings.
     pub killed: String,
     /// Whether the caret is in the draft. A draft that loses the caret keeps
     /// its words and its rows: `Tab` takes the keys to the work and brings
@@ -947,6 +947,7 @@ pub struct App {
     /// does not: emacs's one kill, vim's mode and register. They are both kept
     /// even while the other style is in use, because the style can change
     /// mid-draft and a half-typed paragraph outlives the keyboard.
+    pub plain: Plain,
     pub emacs: pearl_emacs::Emacs,
     pub vim: pearl_vim::Vim,
     /// The columns the editors fold to. A draw reports the glass here and so
@@ -1128,6 +1129,7 @@ impl App {
             scope: Scope::default(),
             chord_x: false,
             pending_g: None,
+            plain: Plain::new(),
             emacs: pearl_emacs::Emacs::new(),
             vim: pearl_vim::Vim::typing(),
             draft_width: std::cell::Cell::new(80),
@@ -2034,10 +2036,14 @@ impl App {
         // screen. It backs out one step before it leaves: a shell kills the
         // line with C-c and so does an editor, and a human half-way through a
         // title did not ask to lose the log. Nothing open means nothing
-        // to back out of, and then it quits.
+        // to back out of, and then it quits. A focused plain field is the
+        // exception: C-c is its copy, and Esc backs out of the draft instead.
+        let plain_copy = matches!(&self.mode, Mode::Input(input) if input.focused)
+            && self.settings.keys() == Keys::Plain;
         if key.modifiers.contains(KeyModifiers::CONTROL)
             && !meta(key.modifiers)
             && key.code == KeyCode::Char('c')
+            && !plain_copy
         {
             self.back_out();
             return;
@@ -2898,7 +2904,9 @@ impl App {
             return;
         };
         let outcome = match style {
-            Keys::Plain => pearl_text::plain_handle(key, &mut input.draft, &map, &mut input.killed),
+            Keys::Plain => self
+                .plain
+                .handle(key, &mut input.draft, &map, &mut input.killed),
             Keys::Emacs => self.emacs.handle(key, &mut input.draft, &map),
             Keys::Vim => self.vim.handle(key, &mut input.draft, &map),
         };
@@ -3224,9 +3232,9 @@ impl App {
         // the moment the query is confirmed or cancelled. The editor owns the
         // query; this side only draws it.
         let query = match self.settings.keys() {
+            Keys::Plain => self.plain.query(),
             Keys::Emacs => self.emacs.query(),
             Keys::Vim => self.vim.query(),
-            Keys::Plain => None,
         };
         if let Some(query) = query {
             return Some(match query.replacement() {
@@ -4826,7 +4834,12 @@ impl App {
             && key.code == KeyCode::Char('y')
             && key.modifiers.contains(KeyModifiers::CONTROL)
             && !key.modifiers.contains(KeyModifiers::ALT);
-        if !is_vim_paste && !is_emacs_y {
+        let is_plain_v = style == Keys::Plain
+            && matches!(&self.mode, Mode::Input(_))
+            && key.code == KeyCode::Char('v')
+            && key.modifiers.contains(KeyModifiers::CONTROL)
+            && !key.modifiers.contains(KeyModifiers::ALT);
+        if !is_vim_paste && !is_emacs_y && !is_plain_v {
             return false;
         }
         let Some(handle) = self.clipboard.clone() else {
@@ -4858,8 +4871,13 @@ impl App {
         if let Some(words) = (handle.0).read_text() {
             if is_vim_paste {
                 self.vim.feed_words(&words, words.ends_with('\n'));
-            } else {
+            } else if is_emacs_y {
                 self.emacs.feed_words(&words);
+            } else if let Mode::Input(input) = &mut self.mode {
+                // `C-v` is the plain field's yank. Filling its kill string
+                // here makes one key paste words copied outside PEARL, the
+                // same bargain vim's `p` and emacs's `C-y` already have.
+                input.killed = words;
             }
         }
         false

@@ -57,6 +57,48 @@ fn given_input_when_escape_is_pressed_twice_then_the_draft_is_let_go_without_com
 }
 
 #[rstest]
+fn given_plain_input_when_a_find_question_is_typed_then_the_hint_line_shows_it(mut surface: App) {
+    surface.handle_key(key(KeyCode::Char('a')));
+    for c in "parser".chars() {
+        surface.handle_key(key(KeyCode::Char(c)));
+    }
+    surface.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
+    for c in "parser".chars() {
+        surface.handle_key(key(KeyCode::Char(c)));
+    }
+    assert!(
+        surface
+            .draft_hint()
+            .is_some_and(|hint| hint.contains("Find: parser")),
+        "the plain question was not drawn: {:?}",
+        surface.draft_hint()
+    );
+    // Enter belongs to the question while it is open, not to the queue.
+    assert!(surface.is_prompting(), "the find submitted the draft");
+    surface.handle_key(key(KeyCode::Esc));
+    assert!(surface.is_prompting(), "cancel threw away the draft");
+}
+
+#[rstest]
+fn given_plain_input_when_undo_and_redo_arrive_then_the_last_letter_comes_back(mut surface: App) {
+    surface.handle_key(key(KeyCode::Char('a')));
+    for c in "ab".chars() {
+        surface.handle_key(key(KeyCode::Char(c)));
+    }
+    surface.handle_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL));
+    let Mode::Input(input) = &surface.mode else {
+        panic!("draft")
+    };
+    assert_eq!(input.draft.text(), "a");
+    drop(input);
+    surface.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
+    let Mode::Input(input) = &surface.mode else {
+        panic!("draft")
+    };
+    assert_eq!(input.draft.text(), "ab");
+}
+
+#[rstest]
 fn given_queued_task_when_taken_then_it_leaves_the_queue_for_the_hand(mut one_queued: App) {
     one_queued.handle_key(key(KeyCode::Char('t')));
     // The node stays in the tree while it is lifted -- that is what keeps a
