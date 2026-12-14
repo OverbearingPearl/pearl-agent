@@ -19,8 +19,11 @@ are not work logs; the run that made them is in the commit message.
 `README_zh.md` is `README.md` in Chinese, and a change to one lands in the same
 commit as the matching change to the other, section for section. Each opens with
 `[English](README.md) | [中文](README_zh.md)` so a reader on GitHub can switch.
-The rest of `docs/` and this file stay English only — a page nobody maintains
-lies in two languages.
+The Chinese page keeps the sections, the facts and the links; it is written in
+Chinese rather than translated clause by clause, so a reader who does not read
+English gets the page and not the shape of the English one. Code and terms the
+code uses stay as they are. The rest of `docs/` and this file stay English only
+— a page nobody maintains lies in two languages.
 
 ## A run restores a promise, and may add one
 

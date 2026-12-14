@@ -2,63 +2,82 @@
 
 [English](README.md) | [中文](README_zh.md)
 
-**P**ause, **e**dit, **a**sk, **r**esume — **l**ive.
+**P**ause（暂停）、**e**dit（编辑）、**a**sk（提问）、**r**esume（继续）——**l**ive（实时）。
 
-一个用 Rust 写的、以队列为中心的 agent 开发环境。在 agent 工作的同时，你塑造一个可见、可编辑的任务队列；执行在下面并行进行，而你的注意力始终是单线程的。代码归 agent 编写与收回，队列归你编辑。
+PEARL 是一个用 Rust 编写的、以队列为中心的 agent 开发环境。agent 干活的
+同时，你可以在眼前这个任务队列上随意增删改；执行在底层并行推进，而你
+的注意力只需要盯着一条线。代码由 agent 写、也由 agent 收回；队列归你编辑。
 
-## 开始
+## 快速开始
 
-从 crates.io 安装：
+用 crates.io 安装：
 
 ```sh
 cargo install pearl-agent
 ```
 
-每个发布标签都会在[发布页](https://github.com/OverbearingPearl/pearl-agent/releases)为每个平台提供一个原始可执行文件。下载它，如果你的系统需要就赋予可执行权限，然后运行。
+每次发版都会在[发布页](https://github.com/OverbearingPearl/pearl-agent/releases)上
+为各个平台提供一个单文件可执行程序。下载之后（如果系统需要）赋予执行权限，
+直接运行即可。
 
-从源码：
+从源码运行：
 
 ```sh
 cargo run -p pearl-agent
 DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
 ```
 
-不带参数的 `pearl` 会打开界面：一个用键盘编辑的平铺列表。`a` 追加，`␠` 开始或暂停，`!` 释放聚焦的行以及它后面的所有行，`z` 撤回最近一次写入。完整的按键表和所有启动参数见 [docs/keys.md](docs/keys.md)。
+不带参数运行 `pearl` 会打开操作界面：一个能直接用键盘编辑的扁平列表。
+`a` 追加一行，`␠` 开始或暂停，`!` 放行当前这一行以及它后面的所有行，
+`z` 撤销最近一次写入。完整的按键表和全部启动参数见
+[docs/keys.md](docs/keys.md)。
 
-## 它承诺什么
+## PEARL 保证什么
 
-- 一个可见的任务队列：在数据上是一棵树，在视图上是一个单一焦点的平铺列表，并且可以在 runner 工作时编辑。
-- 每一类操作——编辑、写入、shell——都被宿主操作系统限制在界内，并在 macOS、Linux 和 Windows 上可以整体撤回。
-- 一个建立在 OpenAI 兼容协议之上的 provider 接口；首先支持 DeepSeek，任何端点都可以按 URL 接入。
-- Fold 即投影：该行写出下一次请求所携带的页面，没有第二次模型调用，日志里也没有任何东西被丢弃。
+- 一个看得见的任务队列：数据上是一棵树，视图上却是单焦点的扁平列表，
+  并且能在 runner 干活的同时随时编辑。
+- 编辑、写入、shell 这三类操作，统统被宿主操作系统的沙箱限制在允许的范围内，
+  并且在 macOS、Linux 和 Windows 上都能整批撤销。
+- 在 OpenAI 兼容协议之上只暴露一套 provider 接口：默认接 DeepSeek，
+  任何兼容的端点填上 URL 就能接入。
+- 折叠（fold）即投影：这一行自己写出下一轮请求要携带的那一页，
+  既不用再调一次模型，日志里也没有任何东西被丢掉。
 
-这些保证、它们的代价以及边界见 [docs/safety.md](docs/safety.md)。PEARL 存在的原因见 [docs/story.md](docs/story.md)。
+这些保证的边界、以及维持它们要付出什么代价，见
+[docs/safety.md](docs/safety.md)。PEARL 为什么长成这个形状，见
+[docs/story.md](docs/story.md)。
 
 ## 家族
 
-每个 crate 都有自己的仓库。产品由本工作区构建；编辑器与 story crate 各自独立，好让宿主只取其中一个。
+每个 crate 都有独立的仓库。最终产品由本工作区构建；两个编辑器 crate 和
+story crate 单独成库，这样宿主可以只取用其中一部分。
 
 | Crate | 角色 | 仓库 |
 |-------|------|------|
 | `pearl-agent` | 产品：队列、界面、runner | [仓库](https://github.com/OverbearingPearl/pearl-agent) |
 | `pearl-core` | 任务队列 | 本工作区 |
-| `pearl-log` | 只追加日志，fold 即投影 | 本工作区 |
+| `pearl-log` | 只追加日志，折叠即投影 | 本工作区 |
 | `pearl-money` | 余额与价目表 | 本工作区 |
-| `pearl-provider` | 一个 OpenAI 兼容接口 | 本工作区 |
-| `pearl-runner` | 排空队列的循环 | 本工作区 |
+| `pearl-provider` | 统一的 OpenAI 兼容接口 | 本工作区 |
+| `pearl-runner` | 把队列干空的循环 | 本工作区 |
 | `pearl-tools` | 读、编辑、写、受限 shell | 本工作区 |
-| `pearl-tui` | 单一焦点的界面 | 本工作区 |
-| [`pearl-text`](https://github.com/OverbearingPearl/pearl-text) | 字符、光标、编辑词汇 | 文本地基 |
-| [`pearl-vim`](https://github.com/OverbearingPearl/pearl-vim) | 把 vim 按键做成状态机 | 编辑器 |
-| [`pearl-emacs`](https://github.com/OverbearingPearl/pearl-emacs) | 把 emacs 按键做成状态机 | 编辑器 |
+| `pearl-tui` | 单焦点界面 | 本工作区 |
+| [`pearl-text`](https://github.com/OverbearingPearl/pearl-text) | 字符、光标、编辑词汇 | 文本基础 |
+| [`pearl-vim`](https://github.com/OverbearingPearl/pearl-vim) | vim 按键的状态机 | 编辑器 |
+| [`pearl-emacs`](https://github.com/OverbearingPearl/pearl-emacs) | emacs 按键的状态机 | 编辑器 |
 | [`pearl-gwt`](https://github.com/OverbearingPearl/pearl-gwt) | Given-When-Then 故事 | 测试 |
 | [`pearl-keys-playground`](https://github.com/OverbearingPearl/pearl-keys-playground) | 试用三种按键风格 | 演示 |
 
-编辑器 crate 建立在 `pearl-text` 之上；产品建立在三者之上。家族里没有任何东西反向依赖产品。
+两个编辑器 crate 都建立在 `pearl-text` 之上，产品则把三者都用上。
+家族里没有任何东西反过来依赖产品。
 
 ### 谁依赖谁
 
-箭头从**使用**的一方指向被使用的一方。当某个 crate 使用了某一层里的每一个 crate 时，箭头落在层框上，而不是散开指向各个成员；只依赖一部分时仍然点名到具体 crate。颜色标记层；只有内部 crate 显示其模块，且没有箭头落在模块上。灰色的虚线框是独立仓库：crate 边界是使用者被允许知道的全部。虚线箭头表示 dev 依赖，它们在跑故事时存在，在发布的可执行文件里不存在。
+箭头由使用方指向被使用方。如果某个 crate 用到了某一层里的每一个 crate，
+箭头就落在层框上，而不逐条指向各成员；只用到其中一部分时，仍然点名到
+具体 crate。颜色区分层次；只有本工作区内的 crate 才展开模块，箭头也不会
+指向模块。灰色虚线框表示独立仓库——使用者被允许知道的就到 crate 边界为止。
+虚线箭头是 dev 依赖：跑故事时存在，发布的可执行文件里没有。
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "basis", "nodeSpacing": 34, "rankSpacing": 58}, "themeVariables": {"fontSize": "13px"}}}%%
@@ -138,22 +157,27 @@ flowchart TB
     core -. stories .-> gwt
 ```
 
-箭头从不指向上方：`core` 不依赖本家族中的任何东西，`pearl-money` 与 `pearl-provider` 并列，因为余额或价目表是关于某个 house 的事实，而不是关于队列的。`config/ci.toml` 声明了这些层，`make lint` 会拒绝逆着它们方向的依赖。图中省略了第三方 crate；它们是叶子，不携带任何 PEARL 的规则。
+依赖永远不朝上指：`core` 不依赖本家族里的任何东西；`pearl-money` 与
+`pearl-provider` 并列，是因为余额和价目表描述的是某个服务商（house），
+而不是队列。这些层次在 `config/ci.toml` 里声明，`make lint` 会拒绝
+违反分层的依赖。第三方 crate 没有画进图里：它们都是叶子，不带任何 PEARL 的规则。
 
-## 详情
+## 文档索引
 
 | 文档 | 内容 |
 |------|------|
-| [docs/architecture.md](docs/architecture.md) | 单元、层、机制 |
-| [docs/keys.md](docs/keys.md) | 界面按键、CLI 参数、网络、端点 |
-| [docs/safety.md](docs/safety.md) | 限制、撤回、扇出，以及它们的代价 |
+| [docs/architecture.md](docs/architecture.md) | 单元、分层与机制 |
+| [docs/keys.md](docs/keys.md) | 界面按键、命令行参数、网络与端点 |
+| [docs/safety.md](docs/safety.md) | 沙箱限制、撤销、fan-out，以及它们的代价 |
 | [docs/story.md](docs/story.md) | 为什么是这个形状，以及它不是什么 |
 | [docs/glossary.md](docs/glossary.md) | 本设计使用的词汇 |
-| [docs/roadmap.md](docs/roadmap.md) | 承诺，以及证明它们的验收 |
+| [docs/roadmap.md](docs/roadmap.md) | 承诺，以及用来证明承诺的验收 |
 | [docs/decisions/decisions.md](docs/decisions/decisions.md) | 已定下的决策 |
 | [AGENTS.md](AGENTS.md) | 工作在这里如何落地 |
 
-除本文件和 [README.md](README.md) 之外，本文档树中的其它文档（包括 `docs/` 与 `AGENTS.md`）只有英文版本。
+本文是 [README.md](README.md) 的中文版本。crate 名、命令、按键和术语保持
+英文原文，方便与代码和 `docs/` 对照；除这两个 README 之外，其余文档
+（`docs/` 下的各篇以及 `AGENTS.md`）只有英文版本。
 
 ## 许可证
 
