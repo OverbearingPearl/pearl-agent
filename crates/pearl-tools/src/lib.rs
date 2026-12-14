@@ -7,12 +7,12 @@
 pub mod baseline;
 pub mod footprint;
 pub mod fs;
-pub mod images;
 pub mod ops;
 pub mod place;
 pub mod sandbox;
 pub mod scope;
 pub mod search;
+pub mod snapshots;
 pub mod tool;
 pub mod worktree;
 
@@ -20,10 +20,10 @@ pub use baseline::{
     Baseline, Own, Seen, copy_workspace, copy_workspace_except, copy_workspace_hashed,
 };
 pub use fs::{Window, Workspace};
-pub use images::{Image, Images};
 pub use ops::Ops;
 pub use sandbox::Policy;
 pub use scope::Scope;
+pub use snapshots::{FileSnapshot, SnapshotStore};
 pub use tool::{Tool, ToolError, ToolOutput};
 
 use serde_json::Value;

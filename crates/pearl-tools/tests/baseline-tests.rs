@@ -1,4 +1,4 @@
-//! Stories for the workspace baseline: a shell op's before-image, restored.
+//! Stories for the workspace baseline: a shell op's before-snapshot, restored.
 //! Each fails without the revert it names.
 
 use pearl_tools::Baseline;

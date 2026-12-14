@@ -9,7 +9,7 @@
 //! prefix the working directory had already made true, one command in three
 //! was a grep or a sed the search and read tools answer without paying a
 //! workspace baseline, and files were written by redirect when the write
-//! tool records a before-image of just that file.
+//! tool records a before-snapshot of just that file.
 
 use pearl_tools::sandbox::{Network, Policy};
 use std::path::Path;

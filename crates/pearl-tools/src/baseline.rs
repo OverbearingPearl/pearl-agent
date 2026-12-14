@@ -1,8 +1,9 @@
 //! baseline --- a pre-operation snapshot of the workspace, for reverting shell.
 //!
-//! The edit path is revertible because each write keeps a before-image. A shell
-//! command is arbitrary, so it gets no per-write hook; instead we snapshot the
-//! workspace before it runs and again after, then keep only the paths that
+//! The edit path is revertible because each write keeps a before-snapshot. A
+//! shell command is arbitrary, so it gets no per-write hook; instead we
+//! snapshot the workspace before it runs and again after, then keep only the
+//! paths that
 //! differ. Taking the op back puts those paths back: changed files go back,
 //! created files are removed, deleted files return. The diff is what makes a
 //! shell write as checkable as a named write -- a path someone else changed
@@ -15,13 +16,13 @@
 //! log grows while the command runs, so restoring it would rewind the
 //! conversation to before the command and take the human's list with it.
 //!
-//! The bytes wait on disk, named by their content, and the image keeps only
+//! The bytes wait on disk, named by their content, and the snapshot keeps only
 //! the names. A run performs hundreds of ops over nearly the same tree, so one
 //! copy serves them all; holding a copy per op in memory is what made a long
 //! run cost gigabytes (ADR 13).
 
-use crate::images::{Image, Images};
 use crate::scope::{self, Scope};
+use crate::snapshots::{FileSnapshot, SnapshotStore};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
@@ -30,7 +31,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 /// Files never captured: pearl's own scratch, named by the op that owns it.
 /// Two tasks run at once, so one task's output file must not land in another's
-/// before-image -- that revert would delete a file a running command is
+/// before-snapshot -- that revert would delete a file a running command is
 /// still writing.
 const OWN_PREFIXES: &[&str] = &[".pearl-out-"];
 
@@ -88,21 +89,21 @@ fn absolute(path: &Path) -> PathBuf {
     }
 }
 
-/// A before-image of every work file under a root, keyed by relative path.
+/// A before-snapshot of every work file under a root, keyed by relative path.
 #[derive(Debug, Clone)]
 pub struct Baseline {
     root: PathBuf,
     /// What the repository's `HEAD` said when the snapshot was taken, when
     /// this tree is a checkout of one. Undoing an op puts files back; a commit
-    /// the op made moves this and nothing in the image follows it, so the
+    /// the op made moves this and nothing in the snapshot follows it, so the
     /// sentence the human reads has to name what stood still.
     head: Option<String>,
-    files: HashMap<PathBuf, Image>,
+    files: HashMap<PathBuf, FileSnapshot>,
     /// The bytes themselves, shared with every other op that captured into the
     /// same store. Held here so an entry outliving its ledger can still be
     /// taken back.
-    images: Arc<Images>,
-    /// Kept with the image, because a restore walks the tree again: what was
+    snapshots: Arc<SnapshotStore>,
+    /// Kept with the snapshot, because a restore walks the tree again: what was
     /// left out at capture must be left out at restore, or the undo would
     /// delete the very files it was told not to touch.
     own: Own,
@@ -122,7 +123,7 @@ pub struct Seen(Arc<Mutex<HashMap<PathBuf, Mark>>>);
 struct Mark {
     modified: std::time::SystemTime,
     len: u64,
-    image: Image,
+    snapshot: FileSnapshot,
 }
 
 impl Seen {
@@ -130,16 +131,16 @@ impl Seen {
         Self::default()
     }
 
-    /// The image of a file that has not changed since it was last read, or
+    /// The snapshot of a file that has not changed since it was last read, or
     /// `None` when it has to be read again.
     ///
     /// A mark is trusted only when it is older than the second it is being
     /// asked in. A filesystem that stamps whole seconds cannot tell two writes
     /// apart inside one second, and a command that writes a file twice would
-    /// otherwise hand the next op a before-image of the first write -- an undo
-    /// that quietly restores the wrong bytes. This is the same guard git keeps
-    /// on its index, for the same reason.
-    fn unchanged(&self, rel: &Path, meta: &fs::Metadata) -> Option<Image> {
+    /// otherwise hand the next op a before-snapshot of the first write -- an
+    /// undo that quietly restores the wrong bytes. This is the same guard git
+    /// keeps on its index, for the same reason.
+    fn unchanged(&self, rel: &Path, meta: &fs::Metadata) -> Option<FileSnapshot> {
         let modified = meta.modified().ok()?;
         let cutoff = std::time::SystemTime::now().checked_sub(std::time::Duration::from_secs(1))?;
         if modified >= cutoff {
@@ -147,10 +148,10 @@ impl Seen {
         }
         let marks = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let mark = marks.get(rel)?;
-        (mark.modified == modified && mark.len == meta.len()).then_some(mark.image)
+        (mark.modified == modified && mark.len == meta.len()).then_some(mark.snapshot)
     }
 
-    fn remember(&self, rel: &Path, meta: &fs::Metadata, image: Image) {
+    fn remember(&self, rel: &Path, meta: &fs::Metadata, snapshot: FileSnapshot) {
         let Ok(modified) = meta.modified() else {
             return;
         };
@@ -162,7 +163,7 @@ impl Seen {
                 Mark {
                     modified,
                     len: meta.len(),
-                    image,
+                    snapshot,
                 },
             );
     }
@@ -176,7 +177,7 @@ impl Baseline {
 
     /// Capture the workspace, leaving pearl's own state out of it.
     pub fn capture_except(root: impl AsRef<Path>, own: &Own) -> io::Result<Self> {
-        Self::capture_with(root, own, Arc::new(Images::open()?), &Seen::new())
+        Self::capture_with(root, own, Arc::new(SnapshotStore::open()?), &Seen::new())
     }
 
     /// Capture the workspace under one scope, so a baseline covers exactly
@@ -186,32 +187,41 @@ impl Baseline {
         own: &Own,
         scope: &Scope,
     ) -> io::Result<Self> {
-        Self::capture_scoped(root, own, scope, Arc::new(Images::open()?), &Seen::new())
+        Self::capture_scoped(
+            root,
+            own,
+            scope,
+            Arc::new(SnapshotStore::open()?),
+            &Seen::new(),
+        )
     }
 
     /// The work files under `root`, by fingerprint. A spawn records this of the
     /// copy it just made, so a landing can tell what a child changed and
     /// whether the trunk still matches what the child started from.
-    pub fn images_of(root: impl AsRef<Path>, own: &Own) -> io::Result<Vec<(PathBuf, Image)>> {
+    pub fn snapshots_of(
+        root: impl AsRef<Path>,
+        own: &Own,
+    ) -> io::Result<Vec<(PathBuf, FileSnapshot)>> {
         let scope = Scope::new(root.as_ref());
-        Self::images_of_scoped(root, own, &scope)
+        Self::snapshots_of_scoped(root, own, &scope)
     }
 
     /// The work files a scope can see, by fingerprint.
-    pub fn images_of_scoped(
+    pub fn snapshots_of_scoped(
         root: impl AsRef<Path>,
         own: &Own,
         scope: &Scope,
-    ) -> io::Result<Vec<(PathBuf, Image)>> {
+    ) -> io::Result<Vec<(PathBuf, FileSnapshot)>> {
         let root = root.as_ref();
         let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        let mut images = Vec::new();
+        let mut snapshots = Vec::new();
         visit(&root, &root, own, scope, &mut |rel, path, _| {
             let bytes = fs::read(path)?;
-            images.push((rel, Image::of(&bytes)));
+            snapshots.push((rel, FileSnapshot::of(&bytes)));
             Ok(())
         })?;
-        Ok(images)
+        Ok(snapshots)
     }
 
     /// Capture into a store the caller already holds, so a run of ops keeps one
@@ -219,18 +229,18 @@ impl Baseline {
     pub(crate) fn capture_with(
         root: impl AsRef<Path>,
         own: &Own,
-        images: Arc<Images>,
+        snapshots: Arc<SnapshotStore>,
         seen: &Seen,
     ) -> io::Result<Self> {
         let scope = Scope::new(root.as_ref());
-        Self::capture_scoped(root, own, &scope, images, seen)
+        Self::capture_scoped(root, own, &scope, snapshots, seen)
     }
 
     pub(crate) fn capture_scoped(
         root: impl AsRef<Path>,
         own: &Own,
         scope: &Scope,
-        images: Arc<Images>,
+        snapshots: Arc<SnapshotStore>,
         seen: &Seen,
     ) -> io::Result<Self> {
         let root = root.as_ref();
@@ -239,14 +249,14 @@ impl Baseline {
         // One file in hand at a time: the tree is never held whole, which is
         // the difference between a run's memory and a run's workspace.
         visit(&root, &root, own, scope, &mut |rel, path, meta| {
-            if let Some(image) = seen.unchanged(&rel, meta) {
-                files.insert(rel, image);
+            if let Some(snapshot) = seen.unchanged(&rel, meta) {
+                files.insert(rel, snapshot);
                 return Ok(());
             }
             if let Ok(bytes) = fs::read(path) {
-                let image = images.put(&bytes)?;
-                seen.remember(&rel, meta, image);
-                files.insert(rel, image);
+                let snapshot = snapshots.put(&bytes)?;
+                seen.remember(&rel, meta, snapshot);
+                files.insert(rel, snapshot);
             }
             Ok(())
         })?;
@@ -254,7 +264,7 @@ impl Baseline {
             head: head_of(&root),
             root,
             files,
-            images,
+            snapshots,
             own: own.clone(),
         })
     }
@@ -293,11 +303,11 @@ impl Baseline {
                 continue;
             }
             let before = match was {
-                Some(image) => Some(self.images.get(*image)?),
+                Some(snapshot) => Some(self.snapshots.get(*snapshot)?),
                 None => None,
             };
             let after = match is {
-                Some(image) => Some(after.images.get(*image)?),
+                Some(snapshot) => Some(after.snapshots.get(*snapshot)?),
                 None => None,
             };
             changed.push((path.clone(), before, after));
@@ -325,16 +335,16 @@ impl Baseline {
 
         // Put back every captured file that changed or went missing. Compared
         // by name, so an unchanged file costs a read and no write.
-        for (rel, image) in &self.files {
+        for (rel, snapshot) in &self.files {
             let abs = self.root.join(rel);
             let same = fs::read(&abs)
-                .map(|bytes| image.matches(&bytes))
+                .map(|bytes| snapshot.matches(&bytes))
                 .unwrap_or(false);
             if !same {
                 if let Some(parent) = abs.parent() {
                     fs::create_dir_all(parent)?;
                 }
-                fs::write(&abs, self.images.get(*image)?)?;
+                fs::write(&abs, self.snapshots.get(*snapshot)?)?;
                 touched += 1;
             }
         }
@@ -469,18 +479,18 @@ pub fn copy_workspace_except(
 /// Copy a workspace for a child and read every file once on the way.
 ///
 /// A child needs two things from the human's tree: a copy to work in, and a
-/// before-image of every file so its own edits can be undone. Taking them in
+/// before-snapshot of every file so its own edits can be undone. Taking them in
 /// one pass is the difference between reading the workspace once and reading it
 /// twice -- and the second read is pure waste, because the bytes are already in
 /// hand when the copy is made.
 ///
-/// Returns the before-image of everything copied, by path relative to the root,
-/// which is the shape a `Baseline` for the child is built from.
+/// Returns the before-snapshot of everything copied, by path relative to the
+/// root, which is the shape a `Baseline` for the child is built from.
 pub fn copy_workspace_hashed(
     src: impl AsRef<Path>,
     dest: impl AsRef<Path>,
     own: &Own,
-) -> io::Result<Vec<(PathBuf, Image)>> {
+) -> io::Result<Vec<(PathBuf, FileSnapshot)>> {
     let src = src.as_ref();
     let dest = dest.as_ref();
     // A copy inside the thing it copies recurses into itself until the path
@@ -495,9 +505,9 @@ pub fn copy_workspace_hashed(
         ));
     }
     fs::create_dir_all(dest)?;
-    let mut images = Vec::new();
-    copy_dir(&abs_src, &abs_src, dest, own, Some(&mut images))?;
-    Ok(images)
+    let mut snapshots = Vec::new();
+    copy_dir(&abs_src, &abs_src, dest, own, Some(&mut snapshots))?;
+    Ok(snapshots)
 }
 
 /// The absolute path of a destination that does not exist yet: canonicalize
@@ -531,7 +541,7 @@ fn copy_dir(
     dir: &Path,
     dest: &Path,
     own: &Own,
-    mut images: Option<&mut Vec<(PathBuf, Image)>>,
+    mut snapshots: Option<&mut Vec<(PathBuf, FileSnapshot)>>,
 ) -> io::Result<()> {
     let entries = match fs::read_dir(dir) {
         Ok(e) => e,
@@ -555,7 +565,7 @@ fn copy_dir(
         };
         if meta.is_dir() {
             fs::create_dir_all(&target)?;
-            copy_dir(root, &path, dest, own, images.as_deref_mut())?;
+            copy_dir(root, &path, dest, own, snapshots.as_deref_mut())?;
         } else if meta.is_file() {
             if own.holds(&path) || OWN_PREFIXES.iter().any(|p| name.starts_with(p)) {
                 continue;
@@ -563,8 +573,8 @@ fn copy_dir(
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent)?;
             }
-            match images.as_deref_mut() {
-                Some(images) => {
+            match snapshots.as_deref_mut() {
+                Some(snapshots) => {
                     // The bytes are wanted twice -- written once, hashed
                     // once -- and reading them once is what makes this the
                     // cheaper half of a child's start.
@@ -575,7 +585,7 @@ fn copy_dir(
                         Err(_) => continue,
                     };
                     fs::write(&target, &bytes)?;
-                    images.push((rel.to_path_buf(), Image::of(&bytes)));
+                    snapshots.push((rel.to_path_buf(), FileSnapshot::of(&bytes)));
                 }
                 None => {
                     fs::copy(&path, &target)?;

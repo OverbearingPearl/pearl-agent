@@ -1,7 +1,8 @@
 //! Stories for what a long run holds in memory.
-//! Every shell op keeps a before-image so it can be taken back, and the human
-//! watches `mem` on the status line while a run is under way. The promise is
-//! both halves at once: the process does not grow with the number of commands,
+//! Every shell op keeps a before-snapshot so it can be taken back, and the
+//! human watches `mem` on the status line while a run is under way. The
+//! promise is both halves at once: the process does not grow with the number of
+//! commands,
 //! and the oldest op is still revertible to the exact bytes it started from.
 
 use pearl_runner::{Policy, ToolRegistry};
@@ -351,8 +352,8 @@ async fn given_a_large_file_when_it_is_rewritten_many_times_then_the_process_hol
         assert!(!out.is_error, "the write did not run: {}", out.content);
     }
     let after = grew(before);
-    // Twenty writes of a two megabyte file is 40 MiB of before-images and
-    // 40 MiB of after-images if each keeps both.
+    // Twenty writes of a two megabyte file is 40 MiB of before-snapshots and
+    // 40 MiB of after-snapshots if each keeps both.
     assert!(
         after < 24 * MIB,
         "the ledger is holding a copy per write: mem grew {} MiB",

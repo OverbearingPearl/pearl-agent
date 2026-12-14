@@ -318,7 +318,7 @@ The tree a child works in, made when it is spawned. Its files are the child's
 own while it runs, so two children cannot collide; when it settles, the files it
 changed land in the trunk as one op, and a file the trunk changed meanwhile
 refuses the landing rather than being overwritten (ADR 15, ADR 48, ADR 49). The
-image the landing is a diff against is written beside the child's log, so the
+snapshot the landing is a diff against is written beside the child's log, so the
 copy can be landed after the launch that made it is gone (ADR 61).
 
 ### ADE
@@ -553,7 +553,9 @@ The resident memory the OS reports for this process, shown as `mem 14M`. The
 kernel's figure, not an estimate. What it holds is the list and the request in
 flight, never the night behind them: a request reads the conversation it will
 send and drops it, a shell op's before-image and a write's snapshot wait on
-disk, and a log a night long is streamed rather than read into memory. So the
+disk, and a log a night long is streamed rather than read into memory. `FileSnapshot`
+is the code name for those bytes; an old `before-image` in these pages and the
+ADRs means the same thing, never a multimodal picture. So the
 figure is a floor of a few megabytes plus the list's own text -- a couple of
 kilobytes a row, measured by holding two forty-row lists and comparing. It
 climbing means the list got longer, which is the work the human asked to see,
@@ -582,7 +584,7 @@ there is no count to show.
 
 ### Ops ledger
 
-The writes that can still be taken back: each shell op's before-image and the
+The writes that can still be taken back: each shell op's before-snapshot and the
 command that produced it, shared by the runner and the surface. Taking one back
 consumes it, so a second attempt says there is nothing there.
 

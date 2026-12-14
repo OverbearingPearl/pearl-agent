@@ -75,10 +75,10 @@ pub struct ToolRegistry {
 impl ToolRegistry {
     pub fn new(root: impl AsRef<std::path::Path>, policy: Policy) -> Self {
         let ops = Ops::new();
-        // One store for both halves of an undo: a shell op's before-image and
-        // a write's are the same bytes, so they wait in the same place.
-        let workspace = match ops.images() {
-            Some(images) => Workspace::new(root).with_images(images),
+        // One store for both halves of an undo: a shell op's before-snapshot
+        // and a write's are the same bytes, so they wait in the same place.
+        let workspace = match ops.snapshots() {
+            Some(snapshots) => Workspace::new(root).with_snapshots(snapshots),
             None => Workspace::new(root),
         };
         Self {
@@ -664,14 +664,14 @@ impl ToolRegistry {
     }
 
     /// Share the ledger with the surface, so an undo at the keyboard restores
-    /// the same before-images the runner recorded.
+    /// the same before-snapshots the runner recorded.
     pub fn with_ops(mut self, ops: Ops) -> Self {
         // The workspace's snapshots follow the ledger, so an undo of either
         // half reads the store the other half writes.
-        if let Some(images) = ops.images() {
+        if let Some(snapshots) = ops.snapshots() {
             let root = self.workspace.root().to_path_buf();
-            self.workspace =
-                std::mem::replace(&mut self.workspace, Workspace::new(&root)).with_images(images);
+            self.workspace = std::mem::replace(&mut self.workspace, Workspace::new(&root))
+                .with_snapshots(snapshots);
         }
         // The scope belongs to this run, not to whichever ledger handle was
         // handed over: the surface keeps editing it while the runner works.
@@ -691,8 +691,8 @@ impl ToolRegistry {
         let root = root.as_ref().to_path_buf();
         let scope = self.scope().retarget(&root);
         let mut workspace = Workspace::new(&root);
-        if let Some(images) = ops.images() {
-            workspace = workspace.with_images(images);
+        if let Some(snapshots) = ops.snapshots() {
+            workspace = workspace.with_snapshots(snapshots);
         }
         Self {
             workspace,

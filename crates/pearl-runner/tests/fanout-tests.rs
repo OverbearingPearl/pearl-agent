@@ -382,19 +382,19 @@ async fn given_a_fan_out_when_it_settles_then_the_workspace_is_as_the_human_left
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
-    // A child's log and its before-image: the image is what a child stopped
-    // before its rounds ran out is landed against when the human gives it
-    // another stretch, so it belongs to the record, not to the human's
+    // A child's log and its before-snapshot: the snapshot is what a child
+    // stopped before its rounds ran out is landed against when the human gives
+    // it another stretch, so it belongs to the record, not to the human's
     // directory.
     assert_eq!(
         logs.len(),
         4,
-        "one log and its before-image per child, and no more: {logs:?}"
+        "one log and its before-snapshot per child, and no more: {logs:?}"
     );
     for name in &logs {
         assert!(
             name.ends_with(".jsonl") || name.ends_with(".base.json"),
-            "the shelf holds something that is neither a log nor a before-image: {name}"
+            "the shelf holds something that is neither a log nor a before-snapshot: {name}"
         );
     }
 }

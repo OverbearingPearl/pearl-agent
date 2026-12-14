@@ -5,7 +5,7 @@
 //! git happens to produce (ADR 95). The base lives beside the worktree in the
 //! repository's own `.git`, so a restart finds it with the tree.
 
-use crate::{Baseline, Image, Own, Scope};
+use crate::{Baseline, FileSnapshot, Own, Scope};
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -46,11 +46,11 @@ pub struct Made {
 
 #[derive(Debug, Serialize, Deserialize)]
 struct StoredBase {
-    entries: Vec<StoredImage>,
+    entries: Vec<StoredFileSnapshot>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct StoredImage {
+struct StoredFileSnapshot {
     path: String,
     id: String,
     len: u64,
@@ -153,19 +153,19 @@ pub fn create(root: &Path, topic: &str) -> Result<Made, String> {
     )?;
     let own = Own::new();
     let scope = Scope::new(&path);
-    let images =
-        Baseline::images_of_scoped(&path, &own, &scope).map_err(|e: io::Error| e.to_string())?;
-    write_base(&path, &images)?;
+    let snapshots =
+        Baseline::snapshots_of_scoped(&path, &own, &scope).map_err(|e: io::Error| e.to_string())?;
+    write_base(&path, &snapshots)?;
     Ok(made)
 }
 
 /// Write the base beside the worktree, so a restart reads the same promise.
-pub fn write_base(worktree: &Path, images: &[(PathBuf, Image)]) -> Result<(), String> {
-    let entries = images
+pub fn write_base(worktree: &Path, snapshots: &[(PathBuf, FileSnapshot)]) -> Result<(), String> {
+    let entries = snapshots
         .iter()
-        .map(|(path, image)| {
-            let (id, len) = image.parts();
-            StoredImage {
+        .map(|(path, snapshot)| {
+            let (id, len) = snapshot.parts();
+            StoredFileSnapshot {
                 path: path.to_string_lossy().into_owned(),
                 id: format!("{id:032x}"),
                 len,
@@ -178,7 +178,7 @@ pub fn write_base(worktree: &Path, images: &[(PathBuf, Image)]) -> Result<(), St
 }
 
 /// Read back the base a landing has to be checked against.
-pub fn read_base(worktree: &Path) -> Result<Vec<(PathBuf, Image)>, String> {
+pub fn read_base(worktree: &Path) -> Result<Vec<(PathBuf, FileSnapshot)>, String> {
     let path = base_path(worktree);
     let text = std::fs::read_to_string(&path)
         .map_err(|e| format!("the worktree base at {} is missing: {e}", path.display()))?;
@@ -188,7 +188,10 @@ pub fn read_base(worktree: &Path) -> Result<Vec<(PathBuf, Image)>, String> {
         .into_iter()
         .map(|entry| {
             let id = u128::from_str_radix(&entry.id, 16).map_err(|e| e.to_string())?;
-            Ok((PathBuf::from(entry.path), Image::from_parts(id, entry.len)))
+            Ok((
+                PathBuf::from(entry.path),
+                FileSnapshot::from_parts(id, entry.len),
+            ))
         })
         .collect()
 }

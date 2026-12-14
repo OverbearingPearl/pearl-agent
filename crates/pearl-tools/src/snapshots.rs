@@ -1,4 +1,5 @@
-//! images --- before-image bytes on disk, so the ledger holds ids, not files.
+//! snapshots --- before-snapshot bytes on disk, so the ledger holds ids, not
+//! files.
 //!
 //! A command's two captures walk every work file, and a run performs hundreds
 //! of them. Held in memory that is the workspace multiplied by the number of
@@ -23,12 +24,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// One file's bytes, named by what they are. Small enough to keep one per
 /// captured path per op: the id and the length, and nothing else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Image {
+pub struct FileSnapshot {
     id: u128,
     len: u64,
 }
 
-impl Image {
+impl FileSnapshot {
     /// The id of these bytes, without writing them anywhere.
     pub fn of(bytes: &[u8]) -> Self {
         Self {
@@ -37,20 +38,20 @@ impl Image {
         }
     }
 
-    /// The two numbers this image is, so it can be written down and read
+    /// The two numbers this snapshot is, so it can be written down and read
     /// back by something that keeps it for later.
     pub fn parts(&self) -> (u128, u64) {
         (self.id, self.len)
     }
 
-    /// An image from the two numbers it was written down as. Only the writer
-    /// of those bytes can say they are still the same file, so this is for
-    /// the record of a before-image and not for checking one.
+    /// A snapshot from the two numbers it was written down as. Only the
+    /// writer of those bytes can say they are still the same file, so this is
+    /// for the record of a before-snapshot and not for checking one.
     pub fn from_parts(id: u128, len: u64) -> Self {
         Self { id, len }
     }
 
-    /// Whether `bytes` are exactly what this image names.
+    /// Whether `bytes` are exactly what this snapshot names.
     pub fn matches(&self, bytes: &[u8]) -> bool {
         bytes.len() as u64 == self.len && fingerprint(bytes) == self.id
     }
@@ -77,11 +78,11 @@ static STORES: AtomicU64 = AtomicU64::new(0);
 /// A directory of blobs, shared by every op that keeps one. Removed when the
 /// last holder drops, so a finished run leaves nothing behind.
 #[derive(Debug)]
-pub struct Images {
+pub struct SnapshotStore {
     dir: PathBuf,
 }
 
-impl Images {
+impl SnapshotStore {
     /// A store of its own. The directory is created on the first write, so a
     /// run that never captures anything leaves no trace.
     pub fn open() -> io::Result<Self> {
@@ -92,46 +93,46 @@ impl Images {
 
     /// Keep these bytes, returning what names them. Bytes already held are not
     /// written again: a hundred ops over an unchanged tree cost one copy.
-    pub fn put(&self, bytes: &[u8]) -> io::Result<Image> {
-        let image = Image::of(bytes);
-        let path = self.dir.join(image.name());
+    pub fn put(&self, bytes: &[u8]) -> io::Result<FileSnapshot> {
+        let snapshot = FileSnapshot::of(bytes);
+        let path = self.dir.join(snapshot.name());
         if path.exists() {
-            return Ok(image);
+            return Ok(snapshot);
         }
         fs::create_dir_all(&self.dir)?;
         // Written beside its name and moved into place, so a reader never sees
         // half a file and two ops writing the same bytes cannot collide.
-        let temp = self.dir.join(format!("{}.part", image.name()));
+        let temp = self.dir.join(format!("{}.part", snapshot.name()));
         fs::write(&temp, bytes)?;
         fs::rename(&temp, &path)?;
-        Ok(image)
+        Ok(snapshot)
     }
 
-    /// The bytes this image names. An image whose blob is gone, or whose bytes
-    /// are not the ones recorded, is an error the caller must report: taking
-    /// an op back is all or nothing.
-    pub fn get(&self, image: Image) -> io::Result<Vec<u8>> {
-        let path = self.dir.join(image.name());
+    /// The bytes this snapshot names. A snapshot whose blob is gone, or whose
+    /// bytes are not the ones recorded, is an error the caller must report:
+    /// taking an op back is all or nothing.
+    pub fn get(&self, snapshot: FileSnapshot) -> io::Result<Vec<u8>> {
+        let path = self.dir.join(snapshot.name());
         let bytes = fs::read(&path).map_err(|e| {
             io::Error::new(
                 e.kind(),
                 format!(
-                    "the before-image for this op is no longer on disk ({}): {e}",
+                    "the before-snapshot for this op is no longer on disk ({}): {e}",
                     path.display()
                 ),
             )
         })?;
-        if !image.matches(&bytes) {
+        if !snapshot.matches(&bytes) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "the before-image on disk is not the bytes it was recorded as",
+                "the before-snapshot on disk is not the bytes it was recorded as",
             ));
         }
         Ok(bytes)
     }
 }
 
-impl Drop for Images {
+impl Drop for SnapshotStore {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
     }
@@ -148,7 +149,7 @@ pub(crate) enum Kept {
     /// The file did not exist: taking the change back means removing it.
     Nothing,
     /// The bytes wait in a store.
-    At(Image),
+    At(FileSnapshot),
     /// No store, or its disk was full, so the bytes are held here. Undo still
     /// works; it costs what it used to cost.
     Held(Vec<u8>),
@@ -156,12 +157,12 @@ pub(crate) enum Kept {
 
 impl Kept {
     /// Save what was there, in the store when there is one.
-    pub(crate) fn save(store: Option<&Images>, before: Option<Vec<u8>>) -> Self {
+    pub(crate) fn save(store: Option<&SnapshotStore>, before: Option<Vec<u8>>) -> Self {
         match before {
             None => Kept::Nothing,
             Some(bytes) => match store {
                 Some(store) => match store.put(&bytes) {
-                    Ok(image) => Kept::At(image),
+                    Ok(snapshot) => Kept::At(snapshot),
                     // The store is the cheap way, not the only way: a full
                     // disk may not become an undo that does not work.
                     Err(_) => Kept::Held(bytes),
@@ -172,9 +173,9 @@ impl Kept {
     }
 
     /// Put it back, or say why it cannot be. The directory is made again when
-    /// the op removed it whole; a file's before-image is no good if its parent
-    /// is still missing.
-    pub(crate) fn restore(&self, path: &Path, store: Option<&Images>) -> io::Result<()> {
+    /// the op removed it whole; a file's before-snapshot is no good if its
+    /// parent is still missing.
+    pub(crate) fn restore(&self, path: &Path, store: Option<&SnapshotStore>) -> io::Result<()> {
         match self {
             Kept::Nothing => {
                 if path.exists() {
@@ -186,14 +187,14 @@ impl Kept {
                 Self::make_parent(path)?;
                 fs::write(path, bytes)
             }
-            Kept::At(image) => match store {
+            Kept::At(snapshot) => match store {
                 Some(store) => {
-                    let bytes = store.get(*image)?;
+                    let bytes = store.get(*snapshot)?;
                     Self::make_parent(path)?;
                     fs::write(path, bytes)
                 }
                 None => Err(io::Error::other(
-                    "the before-image for this change is no longer on disk",
+                    "the before-snapshot for this change is no longer on disk",
                 )),
             },
         }

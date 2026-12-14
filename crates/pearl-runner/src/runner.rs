@@ -20,7 +20,7 @@ use pearl_provider::{
     ChatMessage, Completion, CompletionRequest, Provider, ProviderError, Role, ToolCall,
 };
 use pearl_tools::sandbox::{Network, Policy};
-use pearl_tools::{Baseline, Image, Scope};
+use pearl_tools::{Baseline, FileSnapshot, Scope};
 use serde_json::Value;
 use std::path::Path;
 use tokio::sync::watch;
@@ -174,8 +174,10 @@ fn new_share(bills: &[pearl_core::Bill]) -> f64 {
 /// nothing. This is a round's own before/after, taken with the tools in hand,
 /// not a comparison across a whole row -- another line could write into that
 /// wider window, which is why the row's report reads the ledger instead.
-fn fingerprints(tools: &ToolRegistry) -> Option<Vec<(std::path::PathBuf, pearl_tools::Image)>> {
-    let mut said = pearl_tools::Baseline::images_of(tools.root(), tools.own()).ok()?;
+fn fingerprints(
+    tools: &ToolRegistry,
+) -> Option<Vec<(std::path::PathBuf, pearl_tools::FileSnapshot)>> {
+    let mut said = pearl_tools::Baseline::snapshots_of(tools.root(), tools.own()).ok()?;
     said.sort_by(|a, b| a.0.cmp(&b.0));
     Some(said)
 }
@@ -2780,7 +2782,7 @@ impl<P: Provider + Sync> Runner<P> {
         // Where the row stands decides what its last stretch leaves behind.
         //
         // A row the human stopped with the space bar is going on: the next
-        // stretch begins against the copy it was given and the before-image
+        // stretch begins against the copy it was given and the before-snapshot
         // beside its log, so a paused child keeps both (ADR 61). Its rounds
         // stop where they stand, and nothing about the stretch is landed or
         // thrown away.
@@ -3023,7 +3025,7 @@ impl<P: Provider + Sync> Runner<P> {
     /// A child that spent its rounds stopped with its work in hand: a log of
     /// every round and a copy holding what it wrote. Both are still there, and
     /// the key that goes on with a row goes on with this one -- the same log,
-    /// the same copy, and the same before-image, so the second stretch reads
+    /// the same copy, and the same before-snapshot, so the second stretch reads
     /// the first as work in progress and what it writes lands as its own.
     async fn resume_child(&mut self, id: NodeId) -> Result<Option<NodeId>, RunnerError> {
         let title = self
@@ -3100,7 +3102,7 @@ impl<P: Provider + Sync> Runner<P> {
     fn land_from(
         &self,
         workspace: &std::path::Path,
-        base: &[(std::path::PathBuf, Image)],
+        base: &[(std::path::PathBuf, FileSnapshot)],
         title: &str,
         row: NodeId,
     ) -> Result<Landing, String> {
@@ -3110,11 +3112,11 @@ impl<P: Provider + Sync> Runner<P> {
         if workspace.as_os_str().is_empty() {
             return Ok(Landing::None);
         }
-        let now = Baseline::images_of_scoped(workspace, tools.own(), &tools.scope())
+        let now = Baseline::snapshots_of_scoped(workspace, tools.own(), &tools.scope())
             .map_err(|e| e.to_string())?;
         let mut changed: Vec<(std::path::PathBuf, Option<Vec<u8>>)> = Vec::new();
-        for (rel, image) in &now {
-            let untouched = base.iter().any(|(had, old)| had == rel && old == image);
+        for (rel, snapshot) in &now {
+            let untouched = base.iter().any(|(had, old)| had == rel && old == snapshot);
             if !untouched {
                 let bytes = std::fs::read(workspace.join(rel)).map_err(|e| e.to_string())?;
                 changed.push((rel.clone(), Some(bytes)));
@@ -3150,10 +3152,10 @@ impl<P: Provider + Sync> Runner<P> {
             {
                 continue;
             }
-            let expected: Option<&Image> = base
+            let expected: Option<&FileSnapshot> = base
                 .iter()
                 .find(|(had, _)| had == rel)
-                .map(|(_, image)| image);
+                .map(|(_, snapshot)| snapshot);
             let same = match (expected, &before) {
                 (Some(old), Some(bytes)) => old.matches(bytes),
                 (None, None) => true,

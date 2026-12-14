@@ -10,7 +10,7 @@ use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::images::{Images, Kept};
+use crate::snapshots::{Kept, SnapshotStore};
 use crate::tool::ToolError;
 
 /// A workspace rooted at a directory, keeping snapshots for revert.
@@ -22,7 +22,7 @@ pub struct Workspace {
     /// writes a large file does not keep a copy of it to the end.
     snapshots: HashMap<PathBuf, Kept>,
     /// Where a snapshot waits instead of in memory, when the caller has one.
-    images: Option<Arc<Images>>,
+    snapshot_store: Option<Arc<SnapshotStore>>,
 }
 
 /// A run of lines from one file, and what was left behind.
@@ -51,13 +51,13 @@ impl Workspace {
             // An undo of a write is the same promise as an undo of a command,
             // so out of the box it waits on disk too. A store that cannot be
             // opened falls back to holding the bytes, which still undoes.
-            images: Images::open().ok().map(Arc::new),
+            snapshot_store: SnapshotStore::open().ok().map(Arc::new),
         }
     }
 
     /// Keep the snapshots on disk instead of in memory, in this store.
-    pub fn with_images(mut self, images: Arc<Images>) -> Self {
-        self.images = Some(images);
+    pub fn with_snapshots(mut self, store: Arc<SnapshotStore>) -> Self {
+        self.snapshot_store = Some(store);
         self
     }
 
@@ -123,7 +123,7 @@ impl Workspace {
             } else {
                 None
             };
-            let kept = Kept::save(self.images.as_deref(), original);
+            let kept = Kept::save(self.snapshot_store.as_deref(), original);
             self.snapshots.insert(path.to_path_buf(), kept);
         }
         Ok(())
@@ -240,7 +240,7 @@ impl Workspace {
     pub fn revert(&mut self, rel: &str) -> Result<(), ToolError> {
         let path = self.resolve(rel)?;
         if let Some(kept) = self.snapshots.remove(&path) {
-            kept.restore(&path, self.images.as_deref())?;
+            kept.restore(&path, self.snapshot_store.as_deref())?;
         }
         Ok(())
     }
@@ -250,7 +250,7 @@ impl Workspace {
         let paths: Vec<PathBuf> = self.snapshots.keys().cloned().collect();
         for path in paths {
             if let Some(kept) = self.snapshots.remove(&path) {
-                kept.restore(&path, self.images.as_deref())?;
+                kept.restore(&path, self.snapshot_store.as_deref())?;
             }
         }
         Ok(())

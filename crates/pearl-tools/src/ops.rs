@@ -7,8 +7,8 @@
 //! restores from it, without asking the loop for permission.
 
 use crate::baseline::{Baseline, Own, Seen};
-use crate::images::{Image, Images, Kept};
 use crate::scope::Scope;
+use crate::snapshots::{FileSnapshot, Kept, SnapshotStore};
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -32,12 +32,12 @@ enum Entry {
         path: PathBuf,
         /// What the file held before the op, spilled beside the log
         /// instead of held here: a two megabyte file written twenty times is
-        /// forty megabytes of before-images, and the human's undo is worth
+        /// forty megabytes of before-snapshots, and the human's undo is worth
         /// them only on disk until they ask for one.
         before: Kept,
         /// What the op wrote, as a fingerprint. The conflict check reads the
         /// file either way, so nothing is saved by keeping a copy of it.
-        after: Image,
+        after: FileSnapshot,
     },
     /// A child's work applied to the trunk as one op. Every path it changed is
     /// kept together, so one undo puts all of them back and a file someone
@@ -56,7 +56,7 @@ struct Landed {
     path: PathBuf,
     before: Kept,
     /// `None` when the landing removed the file.
-    after: Option<Image>,
+    after: Option<FileSnapshot>,
 }
 
 fn paths_to_note(paths: &[PathBuf]) -> Option<String> {
@@ -91,11 +91,11 @@ impl Entry {
 #[derive(Debug, Default)]
 struct Ledger {
     entries: HashMap<u64, Entry>,
-    /// Where the before-images wait, opened on the first capture and shared by
-    /// every op after it: a run over an unchanged tree keeps one copy of each
-    /// file, not one per command. Dropped with the ledger, which takes the
+    /// Where the before-snapshots wait, opened on the first capture and shared
+    /// by every op after it: a run over an unchanged tree keeps one copy of
+    /// each file, not one per command. Dropped with the ledger, which takes the
     /// directory with it.
-    images: Option<Arc<Images>>,
+    snapshots: Option<Arc<SnapshotStore>>,
     /// What each file looked like when it was last read, so a run of commands
     /// over an unchanged tree stats it instead of reading it again.
     seen: Seen,
@@ -109,7 +109,7 @@ struct Ledger {
 ///
 /// The two are different claims and the sentence has to keep them apart:
 /// restoring files is this undo's whole job, and a commit an op made is git's
-/// history, which no file image covers (ADR 13 skips `.git` on purpose).
+/// history, which no file snapshot covers (ADR 13 skips `.git` on purpose).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Undone {
     /// Paths put back by the restore.
@@ -185,13 +185,13 @@ impl Ops {
     /// command runs; `record` after it.
     pub fn capture(&self, root: impl AsRef<Path>, own: &Own) -> io::Result<Baseline> {
         let mut ledger = self.ledger();
-        if ledger.images.is_none() {
-            ledger.images = Some(Arc::new(Images::open()?));
+        if ledger.snapshots.is_none() {
+            ledger.snapshots = Some(Arc::new(SnapshotStore::open()?));
         }
-        let images = ledger.images.clone().expect("just opened");
+        let snapshots = ledger.snapshots.clone().expect("just opened");
         let seen = ledger.seen.clone();
         drop(ledger);
-        Baseline::capture_scoped(root, own, &self.scope, images, &seen)
+        Baseline::capture_scoped(root, own, &self.scope, snapshots, &seen)
     }
 
     /// The next free op id, so a writer never has to own a counter.
@@ -216,7 +216,7 @@ impl Ops {
         after: &Baseline,
     ) -> io::Result<()> {
         let changed = before.diff(after)?;
-        let images = self.images();
+        let snapshots = self.snapshots();
         // A snapshot names paths relative to its root; the rest of the ledger
         // names them absolutely, because an undo reads them from the process's
         // working directory, not the workspace the command ran in.
@@ -225,8 +225,8 @@ impl Ops {
             .into_iter()
             .map(|(path, was, is)| Landed {
                 path: root.join(path),
-                before: Kept::save(images.as_deref(), was),
-                after: is.as_deref().map(Image::of),
+                before: Kept::save(snapshots.as_deref(), was),
+                after: is.as_deref().map(FileSnapshot::of),
             })
             .collect();
         self.ledger().entries.insert(
@@ -253,14 +253,14 @@ impl Ops {
         before: Option<Vec<u8>>,
         after: Vec<u8>,
     ) {
-        let images = {
+        let snapshots = {
             let mut ledger = self.ledger();
-            if ledger.images.is_none() {
-                ledger.images = Images::open().ok().map(Arc::new);
+            if ledger.snapshots.is_none() {
+                ledger.snapshots = SnapshotStore::open().ok().map(Arc::new);
             }
-            ledger.images.clone()
+            ledger.snapshots.clone()
         };
-        let before = Kept::save(images.as_deref(), before);
+        let before = Kept::save(snapshots.as_deref(), before);
         self.ledger().entries.insert(
             op,
             Entry::File {
@@ -268,7 +268,7 @@ impl Ops {
                 label: label.into(),
                 path,
                 before,
-                after: Image::of(&after),
+                after: FileSnapshot::of(&after),
             },
         );
     }
@@ -284,13 +284,13 @@ impl Ops {
         label: impl Into<String>,
         files: Vec<(PathBuf, Option<Vec<u8>>, Option<Vec<u8>>)>,
     ) {
-        let images = self.images();
+        let snapshots = self.snapshots();
         let files = files
             .into_iter()
             .map(|(path, before, after)| Landed {
                 path,
-                before: Kept::save(images.as_deref(), before),
-                after: after.as_deref().map(Image::of),
+                before: Kept::save(snapshots.as_deref(), before),
+                after: after.as_deref().map(FileSnapshot::of),
             })
             .collect();
         self.ledger().entries.insert(
@@ -303,14 +303,14 @@ impl Ops {
         );
     }
 
-    /// The store the before-images wait in, opened on first use. A file tool
+    /// The store the before-snapshots wait in, opened on first use. A file tool
     /// keeps its snapshot in the same one, so the same bytes are one blob.
-    pub fn images(&self) -> Option<Arc<Images>> {
+    pub fn snapshots(&self) -> Option<Arc<SnapshotStore>> {
         let mut ledger = self.ledger();
-        if ledger.images.is_none() {
-            ledger.images = Images::open().ok().map(Arc::new);
+        if ledger.snapshots.is_none() {
+            ledger.snapshots = SnapshotStore::open().ok().map(Arc::new);
         }
-        ledger.images.clone()
+        ledger.snapshots.clone()
     }
 
     /// The live ops, oldest first, with what they were.
@@ -328,7 +328,8 @@ impl Ops {
     /// What one task touched, as words a screen can show: the paths a named
     /// write or a command actually changed, oldest first, and how many of
     /// those rounds were commands. A command no longer hides its paths behind
-    /// a whole-tree image; every path here is one the undo can name and check.
+    /// a whole-tree snapshot; every path here is one the undo can name and
+    /// check.
     pub fn report(&self, task: &str) -> Option<String> {
         let ledger = self.ledger();
         let mut ops: Vec<(u64, &Entry)> = ledger
@@ -581,15 +582,15 @@ impl Ops {
     /// the file holding the second, and the surface has no way to say so. What
     /// a human means by "take that back" is the row.
     ///
-    /// The entries are restored newest first, so the earliest before-image is
-    /// the one the row is left in -- the tree as the row found it. A path the
-    /// human (or another writer) touched after this row wrote it stops the
+    /// The entries are restored newest first, so the earliest before-snapshot
+    /// is the one the row is left in -- the tree as the row found it. A path
+    /// the human (or another writer) touched after this row wrote it stops the
     /// whole undo before anything is restored: undoing a row must not take
     /// work that came after it. A refusal leaves the row on the ledger, so
     /// once that path holds what the row wrote again, the undo can be asked
     /// for a second time.
     pub fn take_back(&self, task: &str) -> std::io::Result<Undone> {
-        let (mine, images) = {
+        let (mine, snapshots) = {
             let mut ledger = self.ledger();
             let ids: Vec<u64> = ledger
                 .entries
@@ -602,14 +603,14 @@ impl Ops {
                 .filter_map(|id| ledger.entries.remove(&id).map(|entry| (id, entry)))
                 .collect();
             mine.sort_by_key(|(id, _)| std::cmp::Reverse(*id));
-            (mine, ledger.images.clone())
+            (mine, ledger.snapshots.clone())
         };
         if mine.is_empty() {
             return Ok(Undone::default());
         }
         // What this row left, per path: the newest write's fingerprint. A file
         // holding anything else was written by someone else afterwards.
-        let mut left: std::collections::HashMap<PathBuf, Option<Image>> = HashMap::new();
+        let mut left: std::collections::HashMap<PathBuf, Option<FileSnapshot>> = HashMap::new();
         for (_, entry) in mine.iter().rev() {
             match entry {
                 Entry::File { path, after, .. } => {
@@ -650,7 +651,7 @@ impl Ops {
                         files, root, head, ..
                     } => {
                         for file in files {
-                            file.before.restore(&file.path, images.as_deref())?;
+                            file.before.restore(&file.path, snapshots.as_deref())?;
                             paths += 1;
                         }
                         // The command's first snapshot names the `HEAD` the
@@ -659,12 +660,12 @@ impl Ops {
                         commits = commits_since(root, head.as_deref());
                     }
                     Entry::File { path, before, .. } => {
-                        before.restore(path, images.as_deref())?;
+                        before.restore(path, snapshots.as_deref())?;
                         paths += 1;
                     }
                     Entry::Landing { files, .. } => {
                         for file in files {
-                            file.before.restore(&file.path, images.as_deref())?;
+                            file.before.restore(&file.path, snapshots.as_deref())?;
                             paths += 1;
                         }
                     }

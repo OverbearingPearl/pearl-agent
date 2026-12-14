@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use pearl_core::{NodeId, Queue};
 use pearl_log::Store;
-use pearl_tools::{Image, Own, copy_workspace_hashed};
+use pearl_tools::{FileSnapshot, Own, copy_workspace_hashed};
 
 use crate::runner::RunnerError;
 
@@ -36,35 +36,35 @@ pub fn child_copy(root: &Path, child: NodeId) -> PathBuf {
         .join(child.to_string())
 }
 
-/// Where a child's before-image is written down, beside its log.
+/// Where a child's before-snapshot is written down, beside its log.
 fn base_path(log: &Path) -> PathBuf {
     log.with_extension("base.json")
 }
 
-/// Keep the before-image the child was handed.
+/// Keep the before-snapshot the child was handed.
 ///
 /// The landing diffs the copy against the bytes the child started from, so
 /// that record has to outlive the process that made it: a child that stops for
 /// want of rounds goes on later, in a run that never saw the copy being made,
 /// and without this its second stretch would diff against the trunk as it
 /// stands and call every earlier write its own.
-fn write_base(log: &Path, base: &[(PathBuf, Image)]) -> std::io::Result<()> {
+fn write_base(log: &Path, base: &[(PathBuf, FileSnapshot)]) -> std::io::Result<()> {
     let named: Vec<(String, (u128, u64))> = base
         .iter()
-        .map(|(path, image)| (path.display().to_string(), image.parts()))
+        .map(|(path, snapshot)| (path.display().to_string(), snapshot.parts()))
         .collect();
     std::fs::write(base_path(log), serde_json::to_vec(&named)?)
 }
 
-/// The before-image a child was handed, as it was written when the child was
+/// The before-snapshot a child was handed, as it was written when the child was
 /// spawned. `None` when the record is not there.
-pub fn read_base(log: &Path) -> Option<Vec<(PathBuf, Image)>> {
+pub fn read_base(log: &Path) -> Option<Vec<(PathBuf, FileSnapshot)>> {
     let bytes = std::fs::read(base_path(log)).ok()?;
     let named: Vec<(String, (u128, u64))> = serde_json::from_slice(&bytes).ok()?;
     Some(
         named
             .into_iter()
-            .map(|(path, (id, len))| (PathBuf::from(path), Image::from_parts(id, len)))
+            .map(|(path, (id, len))| (PathBuf::from(path), FileSnapshot::from_parts(id, len)))
             .collect(),
     )
 }
@@ -78,7 +78,7 @@ pub struct Spawned {
     /// The copy as it was handed to the child, by fingerprint. The landing
     /// diffs against this to know what the child changed, and checks the trunk
     /// against it to know whether someone else moved first.
-    pub base: Vec<(PathBuf, Image)>,
+    pub base: Vec<(PathBuf, FileSnapshot)>,
 }
 
 /// Creates child tasks under a parent, each with a derived log and a
@@ -139,8 +139,8 @@ impl SubagentPool {
             let mut base = Vec::new();
             if let Some(src) = workspace {
                 // Copied and hashed in one pass: the bytes are in hand either
-                // way, and the child's before-image is the only other thing it
-                // needs from the human's tree.
+                // way, and the child's before-snapshot is the only other
+                // thing it needs from the human's tree.
                 let dest = child_copy(src, child);
                 base = copy_workspace_hashed(src, &dest, &self.own)
                     .map_err(|e| RunnerError::Workspace(e.to_string()))?;

@@ -943,10 +943,10 @@ undo takes a landing's paths all back. `Ops` owns the id counter, so two tasks
 on one ledger never share an op id.
 
 A row is the unit of undo, not an op: `z` takes back every write the row made,
-in reverse order, so the earliest before-image lands last and the tree is how
+in reverse order, so the earliest before-snapshot lands last and the tree is how
 the row found it (ADR 66). Repeated writes share their bytes in the
 content-addressed store, so twenty rewrites of a two-megabyte file do not cost
-forty megabytes of before-images. A row is undone only while every path it
+forty megabytes of before-snapshots. A row is undone only while every path it
 touched still holds the bytes the row left: the newest write's fingerprint is
 checked first, and a file written afterwards by the human or another row refuses
 the whole undo, naming the path and leaving every file as it is -- an undo may
@@ -1026,7 +1026,7 @@ activity line or a running total -- so a night of asking the model writes a
 handful of snapshots rather than one per round. A snapshot from an older window
 still carries its answers, and what it carries wins.
 The ledger of takeable writes is not restored: after coming back, `z` has no
-before-images and says so.
+before-snapshots and says so.
 
 One window per directory is what makes that safe. The log file carries a
 claim beside it (`pearl-log.lock`), taken exclusively when the log opens and
@@ -1862,7 +1862,7 @@ returns as text; what it changed does not need to be retyped.
 
 A child is a row, so a child that spends its rounds stops in `Paused` like any
 other, with its copy and its log kept and `␣` buying another stretch
-(`crates/pearl-runner/src/runner.rs`). The before-image the copy was taken from
+(`crates/pearl-runner/src/runner.rs`). The before-snapshot the copy was taken from
 is written beside the child's log as `parent-<child>.base.json`, because the
 landing is a diff against the tree the child was given (ADR 49) and a resumed
 child may be resumed by a later launch (ADR 61). A resumed child appends one
@@ -1989,7 +1989,7 @@ budget affords, never inside one.
 Every write lands as it happens and a row's writes are taken back together, so
 no step waits for a confirmation. A second writer is not opened by isolation
 alone: a [lane](glossary.md#lane)'s work may land only when the landing is one
-revertible op -- each changed path is recorded with its before-image, so one
+revertible op -- each changed path is recorded with its before-snapshot, so one
 undo puts the [trunk](glossary.md#trunk) back (ADR 49) -- and a conflict or a red
 test stops the landing and names the files instead of asking the human to judge
 a diff. Tests are the only automatic gate; the report is what the human reads

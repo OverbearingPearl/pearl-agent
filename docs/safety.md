@@ -11,7 +11,7 @@ systems, with nothing for you to install:
 - **Confinement** is the OS's own primitive: Seatbelt on macOS, Landlock on
   Linux, an AppContainer inside a kill-on-close Job Object on Windows. No VM,
   no FUSE, no kernel extension.
-- **Revert** is a before-image: edits keep a per-file snapshot; every shell op
+- **Revert** is a before-snapshot: edits keep a per-file snapshot; every shell op
   captures the tree on both sides and keeps the paths it changed; a child's
   files land as one op. `z` takes the focused row's writes back together,
   newest first — changed files go back, created files are removed, deleted files
@@ -32,7 +32,7 @@ systems, with nothing for you to install:
 - **Reach**: `z` takes the focused row's writes back from the keyboard and says
   how many paths came back; the model has the same move through `revert`, with
   no op to name. Neither waits for a round to finish.
-- **Independence**: a row owns its before-images, so taking one row back never
+- **Independence**: a row owns its before-snapshots, so taking one row back never
   touches another's, and a path written after that row refuses the undo.
   Subagents run at the same time, each in its own workspace copy, so one child's
   revert cannot reach another's tree (ADR 15).
