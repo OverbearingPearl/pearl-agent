@@ -5,6 +5,10 @@
 //! under it, and wins where the two disagree. Only files under the root the
 //! work stands in are read: a worktree does not inherit the words of the check-
 //! out above it, because those words describe a tree this launch was not given.
+//!
+//! Pearl keeps its own user-level file in its home (`PEARL_HOME`, or
+//! `$HOME/.pearl`): words that hold for every project, said before the tree's
+//! own and losing to them where the two disagree.
 
 use std::path::{Path, PathBuf};
 
@@ -21,13 +25,40 @@ const SKIP: &[&str] = &["target", "node_modules", "venv", "vendor"];
 const MAX_FILES: usize = 8;
 const MAX_BYTES: usize = 32 * 1024;
 
+/// The name the user-level file is said under: the ground says where the words
+/// came from, and pearl's home is not under the root the work stands in.
+pub const HOME_LABEL: &str = "~/.pearl/AGENTS.md (user-level, every project)";
+
 /// One instruction file as it was found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
-    /// Where the file stands, relative to the root the work is in.
+    /// Where the file stands, as the ground names it: relative to the root for
+    /// a tree's file, and [`HOME_LABEL`] for the user-level one.
     pub path: PathBuf,
     /// What it says.
     pub words: String,
+}
+
+/// Where pearl keeps its own files: `PEARL_HOME` when it is set, and
+/// `$HOME/.pearl` otherwise -- the directory `pearl` keeps its config in.
+pub fn home() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("PEARL_HOME") {
+        if !p.is_empty() {
+            return Some(PathBuf::from(p));
+        }
+    }
+    let home = std::env::var("HOME").ok().filter(|h| !h.is_empty())?;
+    Some(PathBuf::from(home).join(".pearl"))
+}
+
+/// The user-level file: `<home>/AGENTS.md`, read the same way a tree's files
+/// are.
+pub fn home_found(home: &Path) -> Option<Found> {
+    let words = read_words(home)?;
+    Some(Found {
+        path: PathBuf::from(HOME_LABEL),
+        words,
+    })
 }
 
 /// The instruction files under `root`, the one at the root first and the ones
@@ -40,17 +71,35 @@ pub fn discover(root: &Path) -> Vec<Found> {
 
 /// The block the ground carries, or nothing at all when the tree says nothing.
 pub fn block(root: &Path) -> String {
-    let found = discover(root);
-    if found.is_empty() {
+    block_for(home().as_deref(), root)
+}
+
+/// The same block, with pearl's home named rather than looked up, so a story
+/// states both sides without depending on the machine it runs on.
+pub fn block_for(home: Option<&Path>, root: &Path) -> String {
+    let user = home.and_then(home_found);
+    let tree = discover(root);
+    if user.is_none() && tree.is_empty() {
         return String::new();
     }
-    let mut said = String::from(
-        "\n\nInstructions this tree carries for the work in it, each under the \
-         file it came from. They are part of the task: a file nearer the work \
-         wins where two disagree.",
-    );
-    for file in found {
+    let mut said = String::new();
+    if let Some(file) = user {
+        said.push_str(
+            "\n\nInstructions kept for every project in pearl's own home, each under \
+             the file it came from. They are part of every task; words nearer the \
+             work win where two disagree.",
+        );
         said.push_str(&format!("\n\n--- {}\n{}", file.path.display(), file.words));
+    }
+    if !tree.is_empty() {
+        said.push_str(
+            "\n\nInstructions this tree carries for the work in it, each under the \
+             file it came from. They are part of the task: a file nearer the work \
+             wins where two disagree.",
+        );
+        for file in tree {
+            said.push_str(&format!("\n\n--- {}\n{}", file.path.display(), file.words));
+        }
     }
     said
 }
@@ -60,19 +109,11 @@ fn walk(root: &Path, rel: &Path, found: &mut Vec<Found>) {
         return;
     }
     let dir = root.join(rel);
-    let file = dir.join(NAME);
-    if let Ok(words) = std::fs::read_to_string(&file) {
-        let words = words
-            .trim_start_matches('\u{feff}')
-            .replace("\r\n", "\n")
-            .trim()
-            .to_string();
-        if !words.is_empty() {
-            found.push(Found {
-                path: rel.join(NAME),
-                words: clip(words),
-            });
-        }
+    if let Some(words) = read_words(&dir) {
+        found.push(Found {
+            path: rel.join(NAME),
+            words,
+        });
     }
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return;
@@ -92,6 +133,21 @@ fn walk(root: &Path, rel: &Path, found: &mut Vec<Found>) {
     for name in dirs {
         walk(root, &rel.join(name), found);
     }
+}
+
+/// The words of `<dir>/AGENTS.md`, or nothing when there is no file or it
+/// says nothing.
+fn read_words(dir: &Path) -> Option<String> {
+    let words = std::fs::read_to_string(dir.join(NAME)).ok()?;
+    let words = words
+        .trim_start_matches('\u{feff}')
+        .replace("\r\n", "\n")
+        .trim()
+        .to_string();
+    if words.is_empty() {
+        return None;
+    }
+    Some(clip(words))
 }
 
 /// Cut a file at a character boundary, saying that it was cut.
@@ -164,5 +220,58 @@ mod tests {
         std::fs::create_dir_all(dir.path().join(".git")).unwrap();
         std::fs::write(dir.path().join(".git").join(NAME), "not instructions").unwrap();
         assert!(discover(dir.path()).is_empty());
+    }
+
+    #[rstest]
+    fn given_a_user_level_file_and_a_silent_tree_when_the_ground_is_written_then_the_user_level_words_are_said()
+     {
+        let home = TempDir::new().unwrap();
+        let root = TempDir::new().unwrap();
+        std::fs::write(home.path().join(NAME), "answer in the human's tongue\r\n").unwrap();
+
+        let said = block_for(Some(home.path()), root.path());
+
+        assert!(
+            said.contains("answer in the human's tongue"),
+            "the user-level file was not said: {said}"
+        );
+        assert!(
+            said.contains(HOME_LABEL),
+            "the user-level file is not named: {said}"
+        );
+        assert!(
+            !said.contains("Instructions this tree carries"),
+            "a silent tree was given words: {said}"
+        );
+    }
+
+    #[rstest]
+    fn given_user_level_and_root_instructions_when_the_ground_is_written_then_the_tree_speaks_after_the_user_level_one()
+     {
+        let home = TempDir::new().unwrap();
+        let root = TempDir::new().unwrap();
+        std::fs::write(home.path().join(NAME), "user words").unwrap();
+        std::fs::write(root.path().join(NAME), "root words").unwrap();
+
+        let said = block_for(Some(home.path()), root.path());
+
+        let user_at = said
+            .find("user words")
+            .expect("the user-level file was not read");
+        let root_at = said.find("root words").expect("the root file was not read");
+        assert!(
+            user_at < root_at,
+            "the tree does not speak after the user-level file: {said}"
+        );
+    }
+
+    #[rstest]
+    fn given_no_user_level_file_when_the_ground_is_written_then_nothing_is_said_about_user_level() {
+        let home = TempDir::new().unwrap();
+        let root = TempDir::new().unwrap();
+
+        assert_eq!(home_found(home.path()), None);
+        assert_eq!(block_for(Some(home.path()), root.path()), "");
+        assert_eq!(block_for(None, root.path()), "");
     }
 }

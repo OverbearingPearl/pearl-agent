@@ -61,9 +61,9 @@ pub fn words(root: &Path, policy: Policy, network: Network) -> String {
     )
 }
 
-/// What the tree says about how its work is to be done: the `AGENTS.md`
-/// files under the root, plus the user-level file in pearl's home, or
-/// nothing at all when neither says anything.
+/// What the tree says about how its work is to be done: the user-level
+/// `AGENTS.md` in pearl's home first, then the `AGENTS.md` files under the
+/// root, or nothing at all when neither says anything.
 fn instructions(root: &Path) -> String {
     pearl_instructions::block(root)
 }
