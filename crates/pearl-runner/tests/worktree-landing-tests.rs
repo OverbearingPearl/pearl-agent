@@ -167,3 +167,75 @@ async fn given_a_path_moved_in_the_trunk_when_the_worktree_lands_then_nothing_is
         "a conflict opened no row for the human to read"
     );
 }
+
+#[rstest]
+#[tokio::test]
+async fn given_a_clean_path_beside_a_conflict_when_the_worktree_lands_then_the_clean_path_crosses_and_the_conflict_stays()
+ {
+    let dir = TempDir::new().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["config", "user.name", "Pearl Test"]);
+    git(&root, &["config", "user.email", "pearl@example.test"]);
+    std::fs::write(root.join("a.txt"), "before").unwrap();
+    git(&root, &["add", "a.txt"]);
+    git(&root, &["commit", "-qm", "first"]);
+    let made = worktree::create(&root, "landing-3").unwrap();
+    std::fs::write(made.path.join("a.txt"), "from the worktree").unwrap();
+    std::fs::write(made.path.join("b.txt"), "a clean addition").unwrap();
+    std::fs::write(root.join("a.txt"), "from the trunk").unwrap();
+
+    let queue = Queue::new();
+    let store = Store::open(root.join("log.jsonl")).unwrap();
+    let ops = Ops::new();
+    let mut runner = Runner::new(queue.clone(), Never, store, "mock")
+        .with_tools(&root, Policy::WorkspaceWrite)
+        .with_ops(ops.clone());
+    let (topic, _) = queue.topic("in its own tree").unwrap();
+    queue
+        .bind_worktree(topic, made.path.to_string_lossy(), root.to_string_lossy())
+        .unwrap();
+    let (row, _) = queue
+        .continue_after(topic, format!("land worktree: in its own tree {topic}"))
+        .unwrap();
+
+    runner.run().await.unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(root.join("b.txt")).unwrap(),
+        "a clean addition",
+        "a path nobody else touched stayed in the worktree"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("a.txt")).unwrap(),
+        "from the trunk",
+        "the conflicted path was overwritten"
+    );
+    assert!(
+        queue.worktree_of(topic).is_some(),
+        "a refused landing lost its tree"
+    );
+    let report = queue.get(row).unwrap().result.unwrap_or_default();
+    assert!(
+        report.contains("not landed") && report.contains("a.txt"),
+        "the refusal does not name the path it kept: {report}"
+    );
+    assert!(
+        queue
+            .view()
+            .iter()
+            .any(|n| n.title.starts_with("resolve the worktree landing:")),
+        "a conflict opened no row for the human to read"
+    );
+    ops.take_back(&row.to_string())
+        .expect("the clean half of a refused landing cannot be taken back");
+    assert!(
+        !root.join("b.txt").exists(),
+        "one undo left the clean addition behind"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("a.txt")).unwrap(),
+        "from the trunk",
+        "one undo reached a path the landing never wrote"
+    );
+}

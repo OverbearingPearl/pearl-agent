@@ -2027,14 +2027,14 @@ creates the tree under the repository's `.git/pearl-worktrees`, holds each
 running part at its saved frame, binds the topic and lets the parts go on.
 The runner stands that line's tools in the worktree with their own ops ledger,
 so `z` there reaches only that tree. `O` queues a landing row; the runner
-checks each changed path against the base kept beside the tree, writes only
-paths the trunk has not moved on, records one op in the main ledger, and lets
-git remove the tree. A trunk write that came after the base refuses the
-landing, keeps the tree, and opens a bounded resolve row instead of asking
-the model to blend a diff. Git builds and removes the directory; it never
-performs the merge. A binding whose tree is gone is reported at launch rather
-than quietly dropped, because work in that tree would otherwise read as work
-that never happened.
+checks each changed path against the base kept beside the tree and writes the
+clean paths into the trunk as one op in the main ledger. A path the trunk
+moved on after the base stays in the worktree and gets a bounded resolve row
+instead of asking the model to blend a diff; the report names every path that
+stayed. Git removes the tree only when no path was refused. Git builds and
+removes the directory; it never performs the merge. A binding whose tree is
+gone is reported at launch rather than quietly dropped, because work in that
+tree would otherwise read as work that never happened.
 
 ### An aside is not work
 

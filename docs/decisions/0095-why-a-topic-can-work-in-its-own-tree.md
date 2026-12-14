@@ -75,13 +75,13 @@ new one, so the second landing does not land the first one's work again.
 
 A topic in a worktree has its own ops ledger and tool registry rooted at that
 worktree. Its rows write there, `z` takes back writes there, and its path
-reports name that tree. Landing compares the worktree against the base,
-carries only paths that differ, verifies that the trunk still holds the base
-bytes, and refuses a path that moved. The refusal keeps the worktree and
-opens a bounded set of resolve rows; it never overwrites the trunk. A landing
-that passes is recorded in the main ledger as one op, after which the
-worktree is removed and the binding cleared. Git builds and removes the tree;
-it never performs the landing.
+reports name that tree. Landing compares the worktree against the base and
+carries the paths that differ and whose trunk bytes still match the base.
+Those clean paths cross into the trunk as one recorded op even when another
+path moved there first. A moved path is never overwritten: it stays in the
+worktree, is named in the report, and gets a bounded resolve row. The
+worktree is removed and the binding cleared only when no path was refused.
+Git builds and removes the tree; it never performs the landing.
 
 The worktree line is a line like any other: its rows stay serial, and it does
 not contend for the trunk's write lane because it is not writing the trunk.
@@ -96,7 +96,7 @@ binding, or a sentence saying the tree is gone.
 
 Cost: each bound topic adds a worktree and a base capture, and landing walks
 the worktree's changed paths against the trunk. A landing larger than the
-resolve-row limit leaves the remaining conflicts in the worktree with a
-notice, rather than filling the queue with rows. A topic whose worktree was
+resolve-row limit leaves the remaining conflicts in the worktree, named in
+the report, rather than filling the queue with rows. A topic whose worktree was
 removed behind Pearl's back is unusable until the human clears the binding;
 that refusal is deliberate, because guessing a new tree could lose work.

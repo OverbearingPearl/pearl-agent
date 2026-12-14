@@ -53,24 +53,25 @@ fn wants_fanout(c: &pearl_provider::Completion) -> bool {
     c.tool_calls.iter().any(|t| t.function.name == FANOUT)
 }
 
-/// What became of a child's landing. A refusal carries the two versions of
-/// the path that stopped it, so both the report and a follow-up row can say
-/// what the child wrote without asking anyone to open a diff (ADR 49).
+/// What became of a child's landing. A refusal carries both versions of every
+/// path the trunk moved on, so the report and the resolve rows can say what
+/// the child wrote without asking anyone to open a diff (ADR 49).
 enum Landing {
     /// The child changed nothing, or had no copy to land.
     None,
     /// The trunk took the files; the note names what landed.
     Landed(String),
-    /// The trunk moved on first, or the suite went red. The copy keeps
-    /// the child's work; the paths and both texts travel with the refusal.
+    /// The trunk moved on first, or the suite went red. Clean paths crossed
+    /// as one op; the copy keeps the rest, and the paths travel with the
+    /// refusal so the report and the resolve rows can name them.
     Refused(Refusal),
 }
 
 struct Refusal {
     why: String,
-    /// The path and its two versions when the refusal was a conflict. A red
-    /// suite refuses the whole landing, so there is no single path to name.
-    conflict: Option<(std::path::PathBuf, String, String)>,
+    /// Every path the trunk had moved on, with both versions. A red suite
+    /// refuses the whole landing and names no path.
+    conflicts: Vec<(std::path::PathBuf, String, String)>,
 }
 
 /// A file as a report can carry it: text stays readable, binary says what it
@@ -2810,7 +2811,7 @@ impl<P: Provider + Sync> Runner<P> {
                 let landing = self.land(spawn, row).unwrap_or_else(|why| {
                     Landing::Refused(Refusal {
                         why,
-                        conflict: None,
+                        conflicts: Vec::new(),
                     })
                 });
                 let landed = match landing {
@@ -2820,14 +2821,13 @@ impl<P: Provider + Sync> Runner<P> {
                     }
                     Landing::None => true,
                     Landing::Refused(refusal) => {
-                        // A landing refused on a conflict or a red suite has
-                        // left the child's files only in its copy. Throwing
-                        // that copy away made the report say work had been
-                        // done that nobody could find. Keep it and name it,
-                        // and show both versions of a conflicted path so the
-                        // next round can decide without opening a diff.
+                        // A conflict leaves the child's version of that path
+                        // in its copy. Throwing the copy away made the report
+                        // say work had been done that nobody could find. Keep
+                        // it and name every path still there, with both
+                        // versions, so the next round need not open a diff.
                         let mut said = format!("not landed: {}", refusal.why);
-                        if let Some((path, child_text, trunk_text)) = &refusal.conflict {
+                        for (path, child_text, trunk_text) in &refusal.conflicts {
                             said.push_str(&format!(
                                 " | child's {}: {} | trunk's {}: {}",
                                 path.display(),
@@ -2843,7 +2843,7 @@ impl<P: Provider + Sync> Runner<P> {
                             ));
                         }
                         let _ = self.noticed(child, round, pearl_core::one_line(&said));
-                        if refusal.conflict.is_some() {
+                        if !refusal.conflicts.is_empty() {
                             self.open_resolve_row(row, &refusal);
                         }
                         false
@@ -2922,7 +2922,7 @@ impl<P: Provider + Sync> Runner<P> {
             Landing::None => format!("nothing to land from {title}"),
             Landing::Refused(refusal) => {
                 let mut said = format!("not landed: {}", refusal.why);
-                if let Some((conflict, worktree_text, trunk_text)) = &refusal.conflict {
+                for (conflict, worktree_text, trunk_text) in &refusal.conflicts {
                     said.push_str(&format!(
                         " | worktree's {}: {} | trunk's {}: {}",
                         conflict.display(),
@@ -2987,7 +2987,7 @@ impl<P: Provider + Sync> Runner<P> {
         limit: usize,
         source: &str,
     ) {
-        let open = self
+        let mut open = self
             .queue
             .view()
             .iter()
@@ -2999,25 +2999,25 @@ impl<P: Provider + Sync> Runner<P> {
                     )
             })
             .count();
-        if open >= limit {
-            return;
+        for (path, child_text, trunk_text) in &refusal.conflicts {
+            if open >= limit {
+                break;
+            }
+            let title = format!("{prefix} {}", path.display());
+            let Ok((id, _)) = self.queue.continue_after(parent, title) else {
+                break;
+            };
+            open += 1;
+            let words = format!(
+                "[the landing was refused] {}\n{source} in {}:\n{}\nThe trunk now holds in {}:\n{}\nDecide what should become of this path.",
+                refusal.why,
+                path.display(),
+                child_text,
+                path.display(),
+                trunk_text
+            );
+            let _ = self.queue.steer(id, words);
         }
-        let Some((path, child_text, trunk_text)) = &refusal.conflict else {
-            return;
-        };
-        let title = format!("{prefix} {}", path.display());
-        let Ok((id, _)) = self.queue.continue_after(parent, title) else {
-            return;
-        };
-        let words = format!(
-            "[the landing was refused] {}\n{source} in {}:\n{}\nThe trunk now holds in {}:\n{}\nDecide what should become of this path.",
-            refusal.why,
-            path.display(),
-            child_text,
-            path.display(),
-            trunk_text
-        );
-        let _ = self.queue.steer(id, words);
     }
 
     /// Go on with a child the human gave another stretch.
@@ -3086,8 +3086,9 @@ impl<P: Provider + Sync> Runner<P> {
     }
 
     /// Put a child's files into the trunk as one op. What differs from the
-    /// copy the child was handed is what it changed, and a path the trunk has
-    /// moved on from since is refused whole rather than overwritten (ADR 48).
+    /// copy the child was handed is what it changed. Clean paths cross even
+    /// when another path has moved in the trunk; only that path stays behind
+    /// (ADR 48, ADR 95).
     fn land(&self, spawned: &Spawned, row: NodeId) -> Result<Landing, String> {
         let title = self
             .queue
@@ -3132,6 +3133,7 @@ impl<P: Provider + Sync> Runner<P> {
         }
         let root = tools.root();
         let mut files = Vec::with_capacity(changed.len());
+        let mut conflicts = Vec::new();
         for (rel, after) in &changed {
             let path = root.join(rel);
             let before = std::fs::read(&path).ok();
@@ -3170,13 +3172,8 @@ impl<P: Provider + Sync> Runner<P> {
                     .as_ref()
                     .map(|bytes| shown(bytes))
                     .unwrap_or_else(|| String::from("<the trunk has no such path>"));
-                return Ok(Landing::Refused(Refusal {
-                    why: format!(
-                        "{} changed in the trunk after {title} started, so nothing landed",
-                        rel.display()
-                    ),
-                    conflict: Some((rel.clone(), child_text, trunk_text)),
-                }));
+                conflicts.push((rel.clone(), child_text, trunk_text));
+                continue;
             }
             files.push((path, before, after.clone()));
         }
@@ -3206,18 +3203,33 @@ impl<P: Provider + Sync> Runner<P> {
                         }
                     }
                 }
-                return Ok(Landing::Refused(Refusal {
-                    why,
-                    conflict: None,
-                }));
+                return Ok(Landing::Refused(Refusal { why, conflicts }));
             }
         }
-        let ops = tools.ledger();
-        let op = ops.next_op();
-        // The row that asked for the child is the row whose undo takes the
-        // landing back: the files are in the trunk because of its round, not
-        // because of the child's own copy, which is thrown away.
-        ops.record_landing(op, row.to_string(), format!("land {title}"), files);
+        // Clean paths cross as one undo even when another path has to stay.
+        // Leaving them in the worktree because one file moved in the trunk
+        // stranded work the human could no longer find on the trunk.
+        if !files.is_empty() {
+            let ops = tools.ledger();
+            let op = ops.next_op();
+            // The row that asked for the child is the row whose undo takes the
+            // landing back: the files are in the trunk because of its round,
+            // not because of the child's own copy, which is thrown away.
+            ops.record_landing(op, row.to_string(), format!("land {title}"), files);
+        }
+        if !conflicts.is_empty() {
+            let names = conflicts
+                .iter()
+                .map(|(path, _, _)| path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Ok(Landing::Refused(Refusal {
+                why: format!(
+                    "{names} changed in the trunk after {title} started, so those paths stayed in the worktree"
+                ),
+                conflicts,
+            }));
+        }
         Ok(Landing::Landed(format!(
             "landed {landed} file(s) from {title}"
         )))
