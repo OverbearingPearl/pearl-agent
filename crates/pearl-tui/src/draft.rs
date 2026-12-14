@@ -49,73 +49,64 @@ pub fn place(
     // label would spend the glass on white.
     let first_room = width.saturating_sub(label_width).max(1);
     let row_room = width.saturating_sub(1).max(1);
-    let chars: Vec<char> = buffer.text().chars().collect();
-    let selection = buffer.selection();
-    let mut rows: Vec<(String, usize)> = vec![(String::new(), 0)];
-    let mut marked: Vec<(usize, usize, usize)> = Vec::new();
-    let mut col_in_row = 0;
-    let mut caret_row = 0;
-    let mut caret_used = 0;
-    for (i, &c) in chars.iter().enumerate() {
+    // Until we reach the caret only the last screenful can survive.
+    // After it, stop as soon as the screen is full. Keep byte slices for
+    // painting and character offsets for intersecting the selection.
+    let text = buffer.text();
+    let cap = max_rows.max(1);
+    let mut rows = std::collections::VecDeque::new();
+    let (mut byte, mut offset, mut used) = (0, 0, 0);
+    let mut room = first_room;
+    let mut position = None;
+    for (i, (at, c)) in text.char_indices().enumerate() {
         if i == buffer.caret() {
-            caret_row = rows.len() - 1;
-            caret_used = rows.last().expect("a row is always there").1;
-        }
-        if c == '\n' {
-            rows.push((String::new(), 0));
-            col_in_row = 0;
-            continue;
+            position = Some((rows.len(), used));
         }
         let cell = UnicodeWidthChar::width(c).unwrap_or(0);
-        let room = if rows.len() == 1 {
-            first_room
-        } else {
-            row_room
-        };
-        if rows.last().expect("a row is always there").1 + cell > room {
-            rows.push((String::new(), 0));
-            col_in_row = 0;
+        if c == '\n' || used + cell > room {
+            rows.push_back((&text[byte..at], offset));
+            if rows.len() == cap {
+                if position.is_some() {
+                    break;
+                }
+                rows.pop_front();
+            }
+            let skip = usize::from(c == '\n');
+            byte = at + skip;
+            offset = i + skip;
+            room = row_room;
+            used = 0;
         }
-        if let Some((from, to)) = selection
-            && i >= from
-            && i < to
-        {
-            let row_at = rows.len() - 1;
-            match marked.last_mut() {
-                Some(run) if run.0 == row_at && run.2 == col_in_row => run.2 += 1,
-                _ => marked.push((row_at, col_in_row, col_in_row + 1)),
+        if c != '\n' {
+            used += cell;
+        }
+    }
+    let (row, column) = position.unwrap_or((rows.len(), used));
+    if rows.len() < cap {
+        rows.push_back((&text[byte..], offset));
+    }
+    let shift = if row == 0 { label_width } else { 1 };
+    let caret = (row, (column + shift).min(width - 1));
+    let mut lines = Vec::with_capacity(rows.len());
+    let mut marked = Vec::new();
+    for (i, (body, start)) in rows.into_iter().enumerate() {
+        let prefix = if i == 0 { label } else { " " };
+        let mut line = prefix.to_owned();
+        if i == 0 {
+            line.push_str(&fit::head(body, width.saturating_sub(label_width)));
+        } else {
+            line.push_str(body);
+        }
+        if let Some((from, to)) = buffer.selection() {
+            let pad = prefix.chars().count();
+            let from = pad + from.saturating_sub(start);
+            let to = (pad + to.saturating_sub(start)).min(line.chars().count());
+            if from < to {
+                marked.push((i, from, to));
             }
         }
-        let row = rows.last_mut().expect("a row is always there");
-        row.0.push(c);
-        row.1 += cell;
-        col_in_row += 1;
+        lines.push(line);
     }
-    if buffer.caret() >= chars.len() {
-        caret_row = rows.len() - 1;
-        caret_used = rows.last().expect("a row is always there").1;
-    }
-
-    let max_rows = max_rows.max(1);
-    let start = (caret_row + 1).saturating_sub(max_rows).min(rows.len() - 1);
-    let end = (start + max_rows).min(rows.len());
-    let mut caret = (caret_row - start, caret_used);
-    let mut lines: Vec<String> = rows[start..end]
-        .iter()
-        .enumerate()
-        .map(|(i, (t, _))| if i == 0 { t.clone() } else { format!(" {t}") })
-        .collect();
-    // A label that the text does not know about takes its cells out of the
-    // first visible row, and the row is cut where the glass ends.
-    let kept = fit::head(&lines[0], width.saturating_sub(label_width));
-    lines[0] = format!("{label}{kept}");
-    // Every visible row carries something the text does not know about: the
-    // label on the first, the hanging margin on the rest. A caret is placed in
-    // cells, so it pays for whichever of the two it sits behind -- and a caret
-    // on a line the human opened with `C-j`, or one the glass wrapped, is a
-    // cell further right than the row it is drawn on.
-    let shift = if caret.0 == 0 { label_width } else { 1 };
-    caret.1 = (caret.1 + shift).min(width.saturating_sub(1));
 
     if let Some(hint) = hint {
         let hint_width = UnicodeWidthStr::width(hint);
@@ -125,40 +116,11 @@ pub fn place(
             let pad = width - taken - hint_width;
             lines[last].push_str(&" ".repeat(pad));
             lines[last].push_str(hint);
-            if caret == (last, taken) {
-                caret.1 = caret.1.min(taken);
-            }
-        }
-    }
-    // The window drops the rows above it, the label takes cells out of the
-    // first row it is written on, and the glass may cut that row short: a mark
-    // is moved by each of those, and a mark that ran off the row is a mark the
-    // human cannot see, so it is dropped rather than drawn in the wrong place.
-    let label_chars = label.chars().count();
-    let kept_chars = kept.chars().count();
-    let mut chosen = Vec::new();
-    for (row, from, to) in marked {
-        if row < start || row >= end {
-            continue;
-        }
-        let i = row - start;
-        // The label is written in front of the row's own characters, so a
-        // mark on the first row moves right by the label and the row then ends
-        // where the glass cut it: `label + kept` characters.
-        let (shift, limit) = if i == 0 {
-            (label_chars, label_chars + kept_chars)
-        } else {
-            (1, usize::MAX)
-        };
-        let from = (from + shift).min(limit);
-        let to = (to + shift).min(limit);
-        if from < to {
-            chosen.push((i, from, to));
         }
     }
     Placed {
         lines,
         caret,
-        marked: chosen,
+        marked,
     }
 }
