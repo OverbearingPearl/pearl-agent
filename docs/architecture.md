@@ -51,7 +51,7 @@ One shared system clipboard serves both directions and every keyboard (ADR
 writes words through an injected implementation; the surface installs the
 platform one at launch and a story installs fixed values. Each style's own
 paste key reaches it: plain's bracketed paste already carries outside words,
-while vim's `p` and emacs's `C-y` are met before the editor sees them -- a
+while vim's `p`/`P` and emacs's `C-y` are met before the editor sees them -- a
 picture is staged and the key consumed, words are fed into the style's own
 register and the key is allowed through, so `3p`, named registers and `M-y`
 keep their meaning. A yank or an emacs `M-w` copy is mirrored back out on

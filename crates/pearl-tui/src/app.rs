@@ -2834,8 +2834,9 @@ impl App {
             return;
         }
         // The shared clipboard is asked before any editor: the style's native
-        // paste key carries OS words or pixels into the draft, and an editor
-        // that keeps its own register still owns every other key (ADR 110).
+        // paste key (vim's `p`/`P`, emacs's `C-y`) carries OS words or pixels
+        // into the draft, and an editor that keeps its own register still owns
+        // every other key (ADR 110).
         if self.try_clipboard_paste(key) {
             return;
         }
@@ -4728,22 +4729,23 @@ impl App {
     /// Before the editors see a paste key, ask the shared clipboard. A picture
     /// is staged and the key consumed; words are fed into the style's own
     /// register so its native paste key still puts them where that editor
-    /// would. Returns true only when the key was consumed. A clipboard with
-    /// neither, or no clipboard installed, leaves the key to the editor as
-    /// before (ADR 110).
+    /// would. Vim's `p` and `P` both read that register, as emacs's `C-y`
+    /// reads its ring. Returns true only when the key was consumed. A
+    /// clipboard with neither, or no clipboard installed, leaves the key to
+    /// the editor as before (ADR 110).
     fn try_clipboard_paste(&mut self, key: KeyEvent) -> bool {
         let style = self.settings.keys();
-        let is_vim_p = style == Keys::Vim
+        let is_vim_paste = style == Keys::Vim
             && matches!(&self.mode, Mode::Input(_))
             && self.vim.mode() == pearl_vim::Mode::Normal
-            && key.code == KeyCode::Char('p')
+            && matches!(key.code, KeyCode::Char('p' | 'P'))
             && !key.modifiers.contains(KeyModifiers::CONTROL)
             && !key.modifiers.contains(KeyModifiers::ALT);
         let is_emacs_y = style == Keys::Emacs
             && key.code == KeyCode::Char('y')
             && key.modifiers.contains(KeyModifiers::CONTROL)
             && !key.modifiers.contains(KeyModifiers::ALT);
-        if !is_vim_p && !is_emacs_y {
+        if !is_vim_paste && !is_emacs_y {
             return false;
         }
         let Some(handle) = self.clipboard.clone() else {
@@ -4773,7 +4775,7 @@ impl App {
             return true;
         }
         if let Some(words) = (handle.0).read_text() {
-            if is_vim_p {
+            if is_vim_paste {
                 self.vim.feed_words(&words, words.ends_with('\n'));
             } else {
                 self.emacs.feed_words(&words);

@@ -6,7 +6,11 @@ Date: 2026-12-14
 
 Accepted. Amended 2026-12-14 by
 [111](0111-a-copy-fills-the-same-clipboard-as-a-kill.md): emacs's `M-w` now
-fills the kill ring too, so a copy reaches the same shared clipboard.
+fills the kill ring too, so a copy reaches the same shared clipboard. Amended
+again 2026-12-14: vim's `P` also reads the shared clipboard. Only the native
+paste keys `p`/`P`/`C-y` read outside words; `M-y`, a named register and
+`C-x r y` keep reading the editor's own store, because they ask for a place
+in that store rather than for a paste.
 
 ## Context
 
@@ -54,10 +58,10 @@ their meaning because the key still goes through the editor's own table.
 
 Two rules make the pools behave as one:
 
-- **Outside in.** Before the editor sees `p` (vim, in normal mode) or `C-y`
-  (emacs), the surface asks the shared clipboard. A picture is staged on the
-  draft and the key consumed; words are fed into the style's register and the
-  key is allowed through. A clipboard with neither leaves the key untouched.
+- **Outside in.** Before the editor sees `p` or `P` (vim, in normal mode) or
+  `C-y` (emacs), the surface asks the shared clipboard. A picture is staged
+  on the draft and the key consumed; words are fed into the style's register
+  and the key is allowed through. A clipboard with neither leaves the key untouched.
   Plain needs no hook: the terminal's bracketed paste already puts outside
   words into the draft, and a picture arrives as the empty paste ADR 108
   describes.

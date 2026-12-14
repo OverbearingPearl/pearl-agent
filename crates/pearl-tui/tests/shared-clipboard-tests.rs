@@ -62,6 +62,14 @@ fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
 }
 
+fn ctrl(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::CONTROL)
+}
+
+fn alt(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::ALT)
+}
+
 #[test]
 fn given_vim_normal_when_p_is_pressed_with_words_on_the_clipboard_then_the_words_land_in_the_draft()
 {
@@ -117,7 +125,7 @@ fn given_emacs_marked_words_when_meta_w_arrives_then_they_reach_the_shared_clipb
     for _ in 0..3 {
         app.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
     }
-    app.handle_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::ALT));
+    app.handle_key(alt(KeyCode::Char('w')));
 
     assert_eq!(
         board.written.lock().unwrap().last().map(String::as_str),
@@ -278,4 +286,163 @@ fn given_emacs_when_c_y_is_pressed_with_a_picture_then_it_is_staged() {
         panic!("draft")
     };
     assert_eq!(input.pictures.len(), 1);
+}
+
+#[test]
+fn given_emacs_caret_when_control_k_arrives_then_the_killed_words_reach_the_clipboard() {
+    let mut app = app_vim(Keys::Emacs);
+    let (id, _) = app.queue.append("task");
+    draft(&mut app, id);
+    {
+        let Mode::Input(input) = &mut app.mode else {
+            panic!("draft")
+        };
+        input.draft = pearl_text::Buffer::new("one two");
+        input.draft.set_caret(4);
+    }
+    let board = std::sync::Arc::new(FakeClipboard::words(""));
+    let mut app = app.with_clipboard(board.clone());
+
+    app.handle_key(ctrl(KeyCode::Char('k')));
+
+    assert_eq!(
+        board.written.lock().unwrap().last().map(String::as_str),
+        Some("two"),
+        "C-k is a kill and must reach the shared clipboard"
+    );
+}
+
+#[test]
+fn given_emacs_marked_words_when_control_w_arrives_then_they_reach_the_clipboard() {
+    let mut app = app_vim(Keys::Emacs);
+    let (id, _) = app.queue.append("task");
+    draft(&mut app, id);
+    {
+        let Mode::Input(input) = &mut app.mode else {
+            panic!("draft")
+        };
+        input.draft = pearl_text::Buffer::new("one two three");
+        input.draft.set_caret(4);
+    }
+    let board = std::sync::Arc::new(FakeClipboard::words(""));
+    let mut app = app.with_clipboard(board.clone());
+
+    app.handle_key(ctrl(KeyCode::Char(' ')));
+    for _ in 0..3 {
+        app.handle_key(ctrl(KeyCode::Char('f')));
+    }
+    app.handle_key(ctrl(KeyCode::Char('w')));
+
+    assert_eq!(
+        board.written.lock().unwrap().last().map(String::as_str),
+        Some("two"),
+        "C-w is a kill and must reach the shared clipboard"
+    );
+}
+
+#[test]
+fn given_an_emacs_marked_column_when_c_x_r_k_arrives_then_the_rectangle_reaches_the_clipboard() {
+    let mut app = app_vim(Keys::Emacs);
+    let (id, _) = app.queue.append("task");
+    draft(&mut app, id);
+    {
+        let Mode::Input(input) = &mut app.mode else {
+            panic!("draft")
+        };
+        input.draft = pearl_text::Buffer::new("one\ntwo");
+        input.draft.set_caret(1);
+    }
+    let board = std::sync::Arc::new(FakeClipboard::words(""));
+    let mut app = app.with_clipboard(board.clone());
+
+    app.handle_key(ctrl(KeyCode::Char(' ')));
+    app.handle_key(ctrl(KeyCode::Char('n')));
+    app.handle_key(ctrl(KeyCode::Char('x')));
+    app.handle_key(key(KeyCode::Char('r')));
+    app.handle_key(key(KeyCode::Char('k')));
+
+    assert_eq!(
+        board.written.lock().unwrap().last().map(String::as_str),
+        Some("n\nw"),
+        "a rectangle kill fills the kill ring and must be mirrored too"
+    );
+}
+
+#[test]
+fn given_vim_normal_when_x_arrives_then_the_deleted_character_reaches_the_clipboard() {
+    let mut app = app_vim(Keys::Vim);
+    let (id, _) = app.queue.append("task");
+    draft(&mut app, id);
+    app.vim = pearl_vim::Vim::starting_in(pearl_vim::Mode::Normal);
+    {
+        let Mode::Input(input) = &mut app.mode else {
+            panic!("draft")
+        };
+        input.draft = pearl_text::Buffer::new("abc");
+        input.draft.set_caret(0);
+    }
+    let board = std::sync::Arc::new(FakeClipboard::words(""));
+    let mut app = app.with_clipboard(board.clone());
+
+    app.handle_key(key(KeyCode::Char('x')));
+
+    assert_eq!(
+        board.written.lock().unwrap().last().map(String::as_str),
+        Some("a"),
+        "vim's x writes the unnamed register and must mirror it"
+    );
+}
+
+#[test]
+fn given_vim_normal_when_dd_arrives_then_the_killed_line_reaches_the_clipboard() {
+    let mut app = app_vim(Keys::Vim);
+    let (id, _) = app.queue.append("task");
+    draft(&mut app, id);
+    app.vim = pearl_vim::Vim::starting_in(pearl_vim::Mode::Normal);
+    {
+        let Mode::Input(input) = &mut app.mode else {
+            panic!("draft")
+        };
+        input.draft = pearl_text::Buffer::new("one\ntwo");
+        input.draft.set_caret(0);
+    }
+    let board = std::sync::Arc::new(FakeClipboard::words(""));
+    let mut app = app.with_clipboard(board.clone());
+
+    app.handle_key(key(KeyCode::Char('d')));
+    app.handle_key(key(KeyCode::Char('d')));
+
+    assert_eq!(
+        board.written.lock().unwrap().last().map(String::as_str),
+        Some("one\n"),
+        "a linewise kill keeps its break in the shared clipboard"
+    );
+}
+
+#[test]
+fn given_vim_normal_when_capital_p_arrives_with_words_on_the_clipboard_then_they_land_before() {
+    let mut app = app_vim(Keys::Vim);
+    let (id, _) = app.queue.append("task");
+    draft(&mut app, id);
+    app.vim = pearl_vim::Vim::starting_in(pearl_vim::Mode::Normal);
+    {
+        let Mode::Input(input) = &mut app.mode else {
+            panic!("draft")
+        };
+        input.draft = pearl_text::Buffer::new("one two");
+        input.draft.set_caret(4);
+    }
+    let board = std::sync::Arc::new(FakeClipboard::words("X"));
+    let mut app = app.with_clipboard(board);
+
+    app.handle_key(key(KeyCode::Char('P')));
+
+    let Mode::Input(input) = &app.mode else {
+        panic!("draft")
+    };
+    assert_eq!(
+        input.draft.text(),
+        "one Xtwo",
+        "P is vim's other paste key and must reach the same clipboard"
+    );
 }

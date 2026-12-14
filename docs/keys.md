@@ -37,8 +37,8 @@ a flat list you edit by keyboard.
   model can ask for a picture but PEARL never captures one on its own (ADR 107).
 - Your paste key now reaches the system clipboard whatever your keyboard.
   In plain, `C-v` (the terminal's paste) puts copied words in the draft, as
-  before; in vim, `p` in normal mode pastes both words and a screenshot; in
-  emacs, `C-y` does the same. Words go through the style's own register, so
+  before; in vim, `p` and `P` in normal mode paste both words and a screenshot;
+  in emacs, `C-y` does the same. Words go through the style's own register, so
   `yy`/`p`, `C-w`/`M-w`/`C-y` and `M-y` still mean what they always did, and a
   yank or an emacs copy inside PEARL is mirrored out to the system clipboard
   for the next paste anywhere (ADR 110, 111). A picture is staged like a
