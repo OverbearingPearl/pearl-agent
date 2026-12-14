@@ -14,14 +14,13 @@ describe one design in the present tense and are updated in the commit that
 makes them stale; a reversal rewrites the page rather than annotating it. They
 are not work logs; the run that made them is in the commit message.
 
-`README_zh.md` is `README.md` in Chinese, and the two are one page: a change to
-the English README lands in the same commit as the matching change to the
-Chinese one, section for section, and each opens with the same
-`[English](README.md) | [中文](README_zh.md)` line so a reader on GitHub can
-switch. The rest of `docs/` and this file stay English only — a translated
-document that nobody maintains is a page that lies in two languages. What the
-Chinese README may claim is still bounded by the stories, exactly as the English
-one is; a translation is not a second specification.
+## The two READMEs are one page
+
+`README_zh.md` is `README.md` in Chinese, and a change to one lands in the same
+commit as the matching change to the other, section for section. Each opens with
+`[English](README.md) | [中文](README_zh.md)` so a reader on GitHub can switch.
+The rest of `docs/` and this file stay English only — a page nobody maintains
+lies in two languages.
 
 ## A run restores a promise, and may add one
 
@@ -70,9 +69,9 @@ it is for, fixtures and `#[case]` tables, and a story parametrized by case keeps
 a hand-written name.
 
 The stories are the requirement document and the prose is its summary:
-`README.md`, `docs/architecture.md` and `docs/roadmap.md` may only claim what a
-story names. A story is written to be read as a requirement by someone who will
-never open the file:
+`README.md`, `README_zh.md`, `docs/architecture.md` and `docs/roadmap.md` may
+only claim what a story names. A story is written to be read as a requirement
+by someone who will never open the file:
 
 - **It starts where the person is** — a screen, a keystroke, a command line, a
   file on disk — never where the struct is. A story beginning "given a queue"
