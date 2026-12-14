@@ -569,12 +569,8 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     // the footer says how. Everything between them is the work.
     // The draft takes the rows it needs before the panes see any: what the
     // human is writing is the thing that cannot be recovered if it is cut.
-    let prompt_rows = if app.is_prompting() {
-        app.draft_placed(inner, app.draft_cap(area.height as usize))
-            .map_or(1, |placed| placed.lines.len().max(1))
-    } else {
-        1
-    };
+    let draft = app.draft_placed(inner, app.draft_cap(area.height as usize));
+    let prompt_rows = draft.as_ref().map_or(1, |placed| placed.lines.len().max(1));
     // The windows are another reading on the same row as the balance and the
     // total: a second furniture row for two amounts cost a whole line of the
     // work. The meter joins the header at its end, where a narrow window
@@ -686,7 +682,7 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     // you are writing is a legend that ate your input, and dimming the words
     // you are choosing is dimming the thing you are looking at.
     if app.is_prompting() {
-        match app.draft_placed(inner, prompt_rows) {
+        match draft {
             Some(placed) => {
                 let focused = matches!(&app.mode, Mode::Input(input) if input.focused);
                 for (i, line) in placed.lines.iter().enumerate() {
