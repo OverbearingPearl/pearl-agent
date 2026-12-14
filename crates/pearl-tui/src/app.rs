@@ -612,7 +612,7 @@ const VERBS: &[Verb] = &[
         row: Some("q quit"),
         tail: true,
         en: "quit, leaving the queue as it is; it waits while a task is running -- cancel the rows first -- and C-c puts a draft down and closes a list before it quits; in a plain field C-c copies instead",
-        zh: "退出，队列保持原样；还有任务在跑时不退出，先把那些行取消掉；C-c 先放下草稿、关掉清单，再退出；plain 输入框里 C-c 是复制",
+        zh: "退出，队列保持原样；还有任务在跑时不会退出，要先把那些行取消掉；C-c 会先放下草稿、关掉列表，再退出；plain 输入框里 C-c 是复制",
     },
 ];
 
