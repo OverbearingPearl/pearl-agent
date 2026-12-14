@@ -157,9 +157,13 @@ fn writing(path: &str) -> String {
 /// tests the absence of a program rather than the reading of a refusal.
 fn printing(words: &str) -> String {
     #[cfg(windows)]
-    return format!("echo {words}");
-
-    format!("printf '{words}\\n'")
+    {
+        format!("echo {words}")
+    }
+    #[cfg(not(windows))]
+    {
+        format!("printf '{words}\\n'")
+    }
 }
 
 #[rstest]

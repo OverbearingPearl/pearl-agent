@@ -90,7 +90,6 @@ fn given_plain_input_when_undo_and_redo_arrive_then_the_last_letter_comes_back(m
         panic!("draft")
     };
     assert_eq!(input.draft.text(), "a");
-    drop(input);
     surface.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
     let Mode::Input(input) = &surface.mode else {
         panic!("draft")

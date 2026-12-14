@@ -3,6 +3,11 @@
 //! read on the report which path the commit carried, because `z` cannot reach
 //! a commit to take it back.
 
+// Every story here arranges a real git tree. Windows is excluded at the file
+// level so its build does not compile helpers and imports the stories never
+// reach -- the cfg on each test alone leaves those as dead code.
+#![cfg(not(windows))]
+
 use pearl_core::Settings;
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
@@ -73,7 +78,6 @@ macro_rules! rows_text {
 }
 
 #[rstest]
-#[cfg(not(windows))]
 #[tokio::test]
 async fn given_a_commit_carried_another_lines_file_when_the_report_is_read_then_it_names_the_path()
 {

@@ -4,6 +4,11 @@
 //! human has to be told which path came from elsewhere, because the undo does
 //! not reach a commit.
 
+// Every story here arranges a real git tree. Windows is excluded at the file
+// level so its build does not compile helpers and imports the stories never
+// reach -- the cfg on each test alone leaves those as dead code.
+#![cfg(not(windows))]
+
 use pearl_runner::{Policy, ToolRegistry};
 use pearl_tools::Ops;
 use rstest::rstest;
@@ -28,7 +33,6 @@ fn git(dir: &std::path::Path, args: &[&str]) {
 }
 
 #[rstest]
-#[cfg(not(windows))]
 #[tokio::test]
 async fn given_another_line_wrote_a_file_when_this_line_commits_the_tree_then_the_report_names_what_was_carried()
  {
@@ -91,7 +95,6 @@ async fn given_another_line_wrote_a_file_when_this_line_commits_the_tree_then_th
 }
 
 #[rstest]
-#[cfg(not(windows))]
 #[tokio::test]
 async fn given_a_sibling_row_wrote_a_file_when_this_row_commits_it_then_the_file_is_not_named_as_carried()
  {

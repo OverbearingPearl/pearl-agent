@@ -27,6 +27,7 @@ struct PictureTarget {
     apple_tag: &'static str,
 }
 
+#[allow(dead_code)] // each platform reads a different field of the same table
 const PICTURE_TARGETS: &[PictureTarget] = &[
     PictureTarget {
         mime: ImageMime::Png,
