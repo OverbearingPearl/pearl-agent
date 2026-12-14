@@ -330,12 +330,12 @@ impl Ops {
     /// those rounds were commands. A command no longer hides its paths behind
     /// a whole-tree snapshot; every path here is one the undo can name and
     /// check.
-    pub fn report(&self, task: &str) -> Option<String> {
+    pub fn report(&self, tasks: &[String]) -> Option<String> {
         let ledger = self.ledger();
         let mut ops: Vec<(u64, &Entry)> = ledger
             .entries
             .iter()
-            .filter(|(_, entry)| entry.task() == task)
+            .filter(|(_, entry)| tasks.iter().any(|t| entry.task() == t.as_str()))
             .map(|(id, entry)| (*id, entry))
             .collect();
         ops.sort_by_key(|(id, _)| *id);

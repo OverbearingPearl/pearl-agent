@@ -342,7 +342,7 @@ pub fn run_with_files(
     mut answer: impl FnMut(&str) -> Result<Reply, String>,
     mut undo: impl FnMut(NodeId) -> Result<String, String>,
     mut save: impl FnMut() -> Result<String, String>,
-    mut files: impl FnMut(&str) -> Result<String, String>,
+    mut files: impl FnMut(&[String]) -> Result<String, String>,
 ) -> io::Result<()> {
     let nothing = |_: &App| {};
     run_with_usage(app, &mut answer, &mut undo, &mut save, &mut files, nothing)
@@ -356,7 +356,7 @@ pub fn run_with_usage(
     mut answer: impl FnMut(&str) -> Result<Reply, String>,
     mut undo: impl FnMut(NodeId) -> Result<String, String>,
     mut save: impl FnMut() -> Result<String, String>,
-    mut files: impl FnMut(&str) -> Result<String, String>,
+    mut files: impl FnMut(&[String]) -> Result<String, String>,
     mut done: impl FnMut(&App),
 ) -> io::Result<()> {
     // Asked before raw mode, because the answer is a round trip to the terminal
@@ -1091,7 +1091,7 @@ fn event_loop(
     answer: &mut impl FnMut(&str) -> Result<Reply, String>,
     undo: &mut impl FnMut(NodeId) -> Result<String, String>,
     save: &mut impl FnMut() -> Result<String, String>,
-    files: &mut impl FnMut(&str) -> Result<String, String>,
+    files: &mut impl FnMut(&[String]) -> Result<String, String>,
 ) -> io::Result<()> {
     let mut last_git = std::time::Instant::now() - Duration::from_secs(3);
     // The one question that is out, and the channel its answer will land on.
@@ -1189,7 +1189,11 @@ fn event_loop(
         // Ask the caller what this task touched, and show its words on the
         // read screen: the ledger lives with the files, not with the surface.
         if let Some(id) = app.files_requested.take() {
-            app.read_text = Some(match files(&id.to_string()) {
+            // The whole line, not just the row that was pressed: a topic's
+            // files are written by its parts, each under its own task id.
+            let mut line = vec![id.to_string()];
+            line.extend(app.queue.tasks_under(id));
+            app.read_text = Some(match files(&line) {
                 Ok(text) => text,
                 Err(why) => why,
             });

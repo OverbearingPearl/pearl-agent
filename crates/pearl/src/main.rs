@@ -440,9 +440,9 @@ fn surface(
             .map_err(|e| e.to_string())
     };
     let file_ops = ops.clone();
-    let files = move |task: &str| -> Result<String, String> {
+    let files = move |tasks: &[String]| -> Result<String, String> {
         Ok(file_ops
-            .report(task)
+            .report(tasks)
             .unwrap_or_else(|| String::from("nothing yet: this task has not touched a file")))
     };
     let mut usage_store = store.clone();

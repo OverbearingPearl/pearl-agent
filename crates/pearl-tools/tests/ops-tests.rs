@@ -212,12 +212,44 @@ fn given_two_tasks_on_one_ledger_when_one_is_asked_what_it_touched_then_it_names
         b"after".to_vec(),
     );
 
-    let said = ops.report("task-a").unwrap();
+    let said = ops.report(&[String::from("task-a")]).unwrap();
 
     assert!(said.contains("ours.txt"), "{said}");
     assert!(!said.contains("theirs.txt"), "{said}");
     assert!(said.contains("1 file(s)"), "{said}");
-    assert_eq!(ops.report("task-c"), None);
+    assert_eq!(ops.report(&[String::from("task-c")]), None);
+}
+
+/// A row's parts write their files under their own task ids, so a row that
+/// fanned out and never wrote itself had nothing to show for `f`.
+#[rstest]
+fn given_a_row_whose_child_wrote_a_file_when_the_line_reads_what_it_touched_then_the_childs_path_is_named()
+ {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("child.txt");
+    std::fs::write(&path, "before").unwrap();
+    let ops = Ops::new();
+    let op = ops.next_op();
+    std::fs::write(&path, "after").unwrap();
+    ops.record_file(
+        op,
+        "3",
+        "edit child.txt",
+        path.clone(),
+        Some(b"before".to_vec()),
+        b"after".to_vec(),
+    );
+
+    assert_eq!(
+        ops.report(&[String::from("1")]),
+        None,
+        "the parent row alone still sees nothing, which is why f was silent"
+    );
+    let said = ops
+        .report(&[String::from("1"), String::from("3")])
+        .expect("the line with its child said nothing");
+
+    assert!(said.contains("child.txt"), "{said}");
 }
 
 /// A report that named only the file tools' paths sent a person looking for
@@ -247,7 +279,7 @@ fn given_a_row_that_wrote_a_file_and_ran_a_command_when_it_read_what_it_touched_
     ops.record_shell(ops.next_op(), "task-a", "make a change", &before, &after)
         .unwrap();
 
-    let said = ops.report("task-a").unwrap();
+    let said = ops.report(&[String::from("task-a")]).unwrap();
 
     assert!(
         said.contains("a.txt"),
@@ -290,7 +322,7 @@ fn given_a_row_that_wrote_twice_when_it_read_what_it_touched_then_it_sees_paths_
         );
     }
 
-    let said = ops.report("task-a").unwrap();
+    let said = ops.report(&[String::from("task-a")]).unwrap();
 
     assert!(said.contains("first.txt"), "{said}");
     assert!(said.contains("second.txt"), "{said}");
