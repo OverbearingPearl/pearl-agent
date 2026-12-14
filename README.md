@@ -1,5 +1,7 @@
 # PEARL
 
+[English](README.md) | [中文](README_zh.md)
+
 **P**ause, **e**dit, **a**sk, **r**esume — **l**ive.
 
 A queue-centric agent development environment in Rust. You shape a visible,

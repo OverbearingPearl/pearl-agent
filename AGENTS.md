@@ -14,6 +14,15 @@ describe one design in the present tense and are updated in the commit that
 makes them stale; a reversal rewrites the page rather than annotating it. They
 are not work logs; the run that made them is in the commit message.
 
+`README_zh.md` is `README.md` in Chinese, and the two are one page: a change to
+the English README lands in the same commit as the matching change to the
+Chinese one, section for section, and each opens with the same
+`[English](README.md) | [中文](README_zh.md)` line so a reader on GitHub can
+switch. The rest of `docs/` and this file stay English only — a translated
+document that nobody maintains is a page that lies in two languages. What the
+Chinese README may claim is still bounded by the stories, exactly as the English
+one is; a translation is not a second specification.
+
 ## A run restores a promise, and may add one
 
 A run reads the state, chooses one unit, writes it red, makes it green, closes
