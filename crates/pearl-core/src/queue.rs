@@ -298,6 +298,20 @@ impl Queue {
             .unwrap_or_default()
     }
 
+    /// Which row already carries these bytes, if any. A picture repeated on
+    /// another row is worth a word to the human: the same evidence sent twice
+    /// is billable twice, and a draft that quietly repeats it hides that from
+    /// the person holding the keys. The fingerprint and size are the pair
+    /// `ImageRef::matches` uses, so this is the same identity the row keeps.
+    pub fn image_origin(&self, fingerprint: u128, size: u64) -> Option<NodeId> {
+        self.tree().nodes.iter().find_map(|(id, node)| {
+            node.images
+                .iter()
+                .any(|image| image.fingerprint == fingerprint && image.size == size)
+                .then_some(*id)
+        })
+    }
+
     pub fn len(&self) -> usize {
         self.tree().nodes.len()
     }

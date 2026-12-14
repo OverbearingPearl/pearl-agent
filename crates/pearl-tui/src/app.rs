@@ -1003,6 +1003,10 @@ pub struct App {
     /// The last yank value mirrored out, so an unchanged register on the next
     /// key does not rewrite the clipboard. Reset when a clipboard is installed.
     last_mirrored_yank: Option<String>,
+    /// `C-M-k` with three or more staged pictures asks which one to take
+    /// back. The next digit is the picture's label, not a word in the draft;
+    /// two or fewer keep the old last-in-first-out undo (ADR 113).
+    picture_picker: bool,
     suggested: Vec<String>,
     /// The row whose writes the human asked to take back. A row and not an
     /// op: one row's ops write over each other (ADR 66).
@@ -1113,6 +1117,7 @@ impl App {
             key_probe: None,
             clipboard: None,
             last_mirrored_yank: None,
+            picture_picker: false,
             suggested: Vec::new(),
             footprint: None,
             place: None,
@@ -2086,15 +2091,43 @@ impl App {
             self.paste_picture();
             return;
         }
+        // A numbered removal is waiting for its label. The digit is not a
+        // word: it answers the picture the human just asked to take back, and
+        // consuming it here keeps it out of every editor's draft (ADR 113).
+        if self.picture_picker {
+            if key.code == KeyCode::Esc && key.modifiers.is_empty() {
+                self.picture_picker = false;
+                self.notice = Some(String::from("kept every picture on this draft"));
+                return;
+            }
+            if let KeyCode::Char(digit) = key.code
+                && key.modifiers.is_empty()
+                && digit.is_ascii_digit()
+            {
+                self.take_numbered_picture(digit.to_digit(10).unwrap_or(0) as usize);
+                return;
+            }
+            self.picture_picker = false;
+        }
         // `C-M-k` is the undo of `C-M-i`: take the last picture back off the
-        // draft. Paired with the add key so a mistaken attach is reversible
-        // without a picker, and answered before the mode split so a key with
-        // no draft open says where to press (ADR 109).
+        // draft. With three or more the last is not necessarily the wrong
+        // one, so the key asks for a label first; with two or fewer the old
+        // last-in-first-out undo is still the shortest answer (ADR 109, 113).
         if key.modifiers.contains(KeyModifiers::CONTROL)
             && key.modifiers.contains(KeyModifiers::ALT)
             && key.code == KeyCode::Char('k')
         {
-            self.drop_picture();
+            let count = match &self.mode {
+                Mode::Input(input) => input.pictures.len(),
+                _ => 0,
+            };
+            if count > 2 && matches!(self.mode, Mode::Input(_)) {
+                self.picture_picker = true;
+                self.notice = Some(format!("which picture should go? choose 1..{count}"));
+            } else {
+                self.picture_picker = false;
+                self.drop_picture();
+            }
             return;
         }
         match &mut self.mode {
@@ -3725,6 +3758,14 @@ impl App {
 
     fn commit_input(&mut self) {
         self.completion = None;
+        self.picture_picker = false;
+        // `did` clears the notice on a successful verb. A repeated picture is
+        // a fact about the bytes, not about the last key, so carry it past
+        // the commit instead of letting the ordinary attachment line bury it.
+        let repeat_notice = self
+            .notice
+            .clone()
+            .filter(|said| said.contains("earlier row"));
         let Mode::Input(input) = std::mem::replace(&mut self.mode, Mode::Normal) else {
             return;
         };
@@ -3932,6 +3973,9 @@ impl App {
         };
         if attached > 0 {
             self.notice = Some(format!("attached {attached} picture(s) to this row"));
+        }
+        if let Some(said) = repeat_notice {
+            self.notice = Some(said);
         }
     }
 
@@ -4561,6 +4605,58 @@ impl App {
         }
     }
 
+    /// Put one picture into the aimed draft, under its next label. Every
+    /// route in -- a pasted path and the system clipboard -- meets here, so
+    /// the byte guard, the row's budget and the two repetition questions are
+    /// asked once. The same bytes on the same draft are one picture; bytes
+    /// already sent on a row get staged but are named as a repeat, because
+    /// sending them again is billable and the human should know (ADR 113).
+    fn stage_picture_bytes(
+        &mut self,
+        bytes: Vec<u8>,
+        path: std::path::PathBuf,
+        scaled: bool,
+    ) -> String {
+        let Mode::Input(input) = &self.mode else {
+            return String::from("no draft open: press s on the row first");
+        };
+        if input.pictures.len() >= pearl_image::MAX_PER_ROW {
+            return String::from("a row carries at most four pictures");
+        }
+        let used = input.pictures.iter().fold(0usize, |sum, picture| {
+            sum.saturating_add(picture.bytes.len())
+        });
+        if used.saturating_add(bytes.len()) > pearl_image::MAX_BYTES_PER_ROW {
+            return String::from("a row carries at most ten megabytes of pictures");
+        }
+        let label = (input.pictures.len() + 1).to_string();
+        let Some(reference) = pearl_image::ImageRef::new(&label, &path, &bytes) else {
+            return String::from("that is not a picture PEARL can read");
+        };
+        let repeated = self
+            .queue
+            .image_origin(reference.fingerprint, reference.size)
+            .is_some();
+        let name = reference.name.clone();
+        let Mode::Input(input) = &mut self.mode else {
+            unreachable!()
+        };
+        if input.pictures.iter().any(|p| p.reference.matches(&bytes)) {
+            return String::from("that picture is already on this draft");
+        }
+        input.pictures.push(StagedImage { reference, bytes });
+        let base = if scaled {
+            format!("scaled {name} to fit the row's guard")
+        } else {
+            format!("attached {name} to this draft")
+        };
+        if repeated {
+            format!("{base}; this picture was already attached to an earlier row")
+        } else {
+            base
+        }
+    }
+
     /// Take pasted text as text. One break is one break: `\r\n` is how
     /// Windows writes it, and turning a break into a Return would commit the
     /// prompt and leave the rest of the paste to be read as keys. With no
@@ -4601,33 +4697,33 @@ impl App {
             } else if input.pictures.len() >= pearl_image::MAX_PER_ROW {
                 notice = Some(String::from("a row carries at most four pictures"));
             } else {
+                let used = input.pictures.iter().fold(0usize, |sum, picture| {
+                    sum.saturating_add(picture.bytes.len())
+                });
+                let room = pearl_image::MAX_BYTES_PER_ROW.saturating_sub(used).max(1);
                 match std::fs::read(&path) {
-                    Ok(bytes) if bytes.len() <= pearl_image::MAX_BYTES_PER_ROW => {
-                        let label = (input.pictures.len() + 1).to_string();
-                        match pearl_image::ImageRef::new(&label, &path, &bytes) {
-                            Some(reference) => {
-                                notice = Some(format!("attached {} to this draft", reference.name));
-                                staged = Some(StagedImage { reference, bytes });
-                            }
-                            None => {
-                                notice =
-                                    Some(String::from("that file is not a picture PEARL can read"));
-                            }
+                    Ok(bytes) if bytes.len() <= room => {
+                        staged = Some((bytes, std::path::PathBuf::from(&path), false));
+                    }
+                    Ok(bytes) => match pearl_image::shrink_to_fit(&bytes, room) {
+                        Some(fit) => {
+                            let png = std::path::Path::new(&path).with_extension("png");
+                            staged = Some((fit.bytes, png, true));
                         }
-                    }
-                    Ok(_) => {
-                        notice = Some(String::from("a picture may be at most ten megabytes"));
-                    }
+                        None => {
+                            notice = Some(String::from(
+                                "that file is not a picture PEARL can read or fit",
+                            ));
+                        }
+                    },
                     Err(why) => {
                         notice = Some(format!("could not read that picture: {why}"));
                     }
                 }
             }
         }
-        if let Some(picture) = staged
-            && let Mode::Input(input) = &mut self.mode
-        {
-            input.pictures.push(picture);
+        if let Some((bytes, path, scaled)) = staged {
+            self.notice = Some(self.stage_picture_bytes(bytes, path, scaled));
         }
         if notice.is_some() {
             self.notice = notice;
@@ -4667,30 +4763,7 @@ impl App {
             let clipboard = self.clipboard.clone();
             match clipboard.and_then(|handle| (handle.0).read_picture()) {
                 None => Some(String::from("no picture on the clipboard")),
-                Some(clip) if clip.bytes.len() > pearl_clipboard::MAX_CLIPBOARD_BYTES => {
-                    Some(String::from("a picture may be at most ten megabytes"))
-                }
-                Some(clip) => {
-                    let Mode::Input(input) = &mut self.mode else {
-                        unreachable!()
-                    };
-                    if input.pictures.len() >= pearl_image::MAX_PER_ROW {
-                        Some(String::from("a row carries at most four pictures"))
-                    } else {
-                        let label = (input.pictures.len() + 1).to_string();
-                        let name = clip.name().to_string();
-                        match pearl_image::ImageRef::new(&label, &name, &clip.bytes) {
-                            Some(reference) => {
-                                input.pictures.push(StagedImage {
-                                    reference,
-                                    bytes: clip.bytes,
-                                });
-                                Some(format!("attached {name} to this draft"))
-                            }
-                            None => Some(String::from("that is not a picture PEARL can read")),
-                        }
-                    }
-                }
+                Some(clip) => Some(self.stage_clipboard_picture(clip)),
             }
         };
         if let Some(said) = notice {
@@ -4703,27 +4776,27 @@ impl App {
     /// caller has already refused a closed or unaimed draft and a text-only
     /// model, so this only decides whether the bytes fit (ADR 108, ADR 110).
     fn stage_clipboard_picture(&mut self, clip: pearl_clipboard::ClipboardPicture) -> String {
-        if clip.bytes.len() > pearl_clipboard::MAX_CLIPBOARD_BYTES {
-            return String::from("a picture may be at most ten megabytes");
-        }
-        let Mode::Input(input) = &mut self.mode else {
-            return String::from("no draft open: press s on the row first");
-        };
-        if input.pictures.len() >= pearl_image::MAX_PER_ROW {
-            return String::from("a row carries at most four pictures");
-        }
-        let label = (input.pictures.len() + 1).to_string();
         let name = clip.name().to_string();
-        match pearl_image::ImageRef::new(&label, &name, &clip.bytes) {
-            Some(reference) => {
-                input.pictures.push(StagedImage {
-                    reference,
-                    bytes: clip.bytes,
-                });
-                format!("attached {name} to this draft")
+        if clip.bytes.len() > pearl_clipboard::MAX_CLIPBOARD_BYTES {
+            let room = match &self.mode {
+                Mode::Input(input) => pearl_image::MAX_BYTES_PER_ROW.saturating_sub(
+                    input.pictures.iter().fold(0usize, |sum, picture| {
+                        sum.saturating_add(picture.bytes.len())
+                    }),
+                ),
+                _ => pearl_image::MAX_BYTES_PER_ROW,
             }
-            None => String::from("that is not a picture PEARL can read"),
+            .max(1);
+            return match pearl_image::shrink_to_fit(&clip.bytes, room) {
+                Some(fit) => self.stage_picture_bytes(
+                    fit.bytes,
+                    std::path::PathBuf::from("clipboard.png"),
+                    true,
+                ),
+                None => String::from("that picture is over ten megabytes and cannot be fitted"),
+            };
         }
+        self.stage_picture_bytes(clip.bytes, std::path::PathBuf::from(name), false)
     }
 
     /// Before the editors see a paste key, ask the shared clipboard. A picture
@@ -4856,6 +4929,27 @@ impl App {
                 }
             }
             None => String::from("no picture on this draft to remove"),
+        };
+        self.notice = Some(said);
+    }
+
+    /// Take the picture whose label the human just chose. The labels are the
+    /// order the pictures were staged in; after one goes, the rest close the
+    /// gap so the number on the screen is always the number the next key
+    /// means (ADR 113).
+    fn take_numbered_picture(&mut self, number: usize) {
+        self.picture_picker = false;
+        let said = match &mut self.mode {
+            Mode::Input(input) if number > 0 && number <= input.pictures.len() => {
+                input.pictures.remove(number - 1);
+                for (index, picture) in input.pictures.iter_mut().enumerate() {
+                    picture.reference.label = (index + 1).to_string();
+                }
+                let left = input.pictures.len();
+                format!("removed picture {number} from this draft ({left} left)")
+            }
+            Mode::Input(_) => format!("no picture {number} on this draft"),
+            _ => String::from("no draft open: press s on the row first"),
         };
         self.notice = Some(said);
     }

@@ -51,7 +51,14 @@ fn given_a_staged_picture_when_the_drop_key_is_pressed_then_the_draft_is_unattac
 #[test]
 fn given_two_staged_pictures_when_the_drop_key_is_pressed_then_only_the_last_goes() {
     let (app, id) = vision_app();
-    let mut app = app.with_picture_probe(|| Some(picture(b"clipboard pixels")));
+    // Two different pictures: identical bytes are one picture now, not two
+    // billable copies of the same evidence (ADR 113).
+    let call = std::sync::atomic::AtomicUsize::new(0);
+    let mut app = app.with_picture_probe(move || {
+        let n = call.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let bytes = format!("clipboard pixels {n}").into_bytes();
+        Some(picture(&bytes))
+    });
     app.queue.start(id).unwrap();
     app.mode = Mode::Input(Input::new(InputKind::Steer(id), "describe this"));
     app.handle_key(KeyEvent::new(KeyCode::Char('i'), CTRL_ALT_I));

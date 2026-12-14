@@ -11,8 +11,10 @@
 //! This crate knows nothing about terminals, providers or queues.
 
 use std::hash::{DefaultHasher, Hasher};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
+use image::GenericImageView;
 use serde::{Deserialize, Serialize};
 
 /// How many pictures one row may carry. A row is a unit of work, not a photo
@@ -137,6 +139,58 @@ impl ImagePart {
 
     pub fn data_url(&self) -> String {
         format!("data:{};base64,{}", self.mime.as_str(), base64(&self.bytes))
+    }
+}
+
+/// A picture brought back inside a row's byte guard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FittedImage {
+    /// PNG bytes, whatever the source format was. One wire shape keeps the
+    /// row's MIME and the scratch file honest.
+    pub bytes: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Make an oversized picture fit `max_bytes` by shrinking it, rather than
+/// refusing it. The bytes are re-encoded as PNG: the caller has to give the
+/// staged reference a `.png` name so the row does not claim the source MIME
+/// for bytes that are no longer in it.
+///
+/// `None` says the bytes are not a picture this crate can decode, or that
+/// even a one-pixel PNG would still be too large. Both are refusals, not a
+/// silent pass-through of bytes the row would reject later.
+pub fn shrink_to_fit(bytes: &[u8], max_bytes: usize) -> Option<FittedImage> {
+    if bytes.len() <= max_bytes {
+        return None;
+    }
+    let decoded = image::load_from_memory(bytes).ok()?;
+    let mut candidate = decoded.clone();
+    loop {
+        let mut out = Vec::new();
+        candidate
+            .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)
+            .ok()?;
+        if out.len() <= max_bytes {
+            let (width, height) = candidate.dimensions();
+            return Some(FittedImage {
+                bytes: out,
+                width,
+                height,
+            });
+        }
+        let (width, height) = candidate.dimensions();
+        if width <= 1 && height <= 1 {
+            return None;
+        }
+        let smaller = (
+            (width.saturating_mul(3) / 4).max(1),
+            (height.saturating_mul(3) / 4).max(1),
+        );
+        candidate = decoded.thumbnail(smaller.0, smaller.1);
+        if candidate.dimensions() == (width, height) {
+            return None;
+        }
     }
 }
 

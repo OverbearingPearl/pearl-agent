@@ -40,6 +40,8 @@ rstest = "0.29"
 jiff = "1"
 tempfile = "3"
 
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+
 [profile.dev.package."*"]
 debug = 0
 
