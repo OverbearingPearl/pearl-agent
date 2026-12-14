@@ -241,7 +241,11 @@ fn run(program: &str, args: &[&str], stdin: Option<&[u8]>) -> Option<Vec<u8>> {
         .spawn()
         .ok()?;
     if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
-        pipe.write_all(bytes).ok()?;
+        // A tool that exits before reading everything closes the pipe; that
+        // is not a failed clipboard write. `true` does it on CI, and a sink
+        // that took what it needed can do it anywhere. The child's exit
+        // status below is the authority on whether the command worked.
+        let _ = pipe.write_all(bytes);
     }
     let output = child.wait_with_output().ok()?;
     output.status.success().then_some(output.stdout)

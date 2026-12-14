@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.3.2"
+version = "0.3.3"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
@@ -11,19 +11,19 @@ repository = "https://github.com/OverbearingPearl/pearl-agent"
 authors = ["OverbearingPearl"]
 
 [workspace.dependencies]
-pearl-core = { path = "crates/pearl-core", version = "0.3.2" }
-pearl-log = { path = "crates/pearl-log", version = "0.3.2" }
-pearl-image = { path = "crates/pearl-image", version = "0.3.2" }
-pearl-provider = { path = "crates/pearl-provider", version = "0.3.2" }
-pearl-money = { path = "crates/pearl-money", version = "0.3.2" }
-pearl-clipboard = { path = "crates/pearl-clipboard", version = "0.3.2" }
-pearl-tools = { path = "crates/pearl-tools", version = "0.3.2" }
-pearl-runner = { path = "crates/pearl-runner", version = "0.3.2" }
+pearl-core = { path = "crates/pearl-core", version = "0.3.3" }
+pearl-log = { path = "crates/pearl-log", version = "0.3.3" }
+pearl-image = { path = "crates/pearl-image", version = "0.3.3" }
+pearl-provider = { path = "crates/pearl-provider", version = "0.3.3" }
+pearl-money = { path = "crates/pearl-money", version = "0.3.3" }
+pearl-clipboard = { path = "crates/pearl-clipboard", version = "0.3.3" }
+pearl-tools = { path = "crates/pearl-tools", version = "0.3.3" }
+pearl-runner = { path = "crates/pearl-runner", version = "0.3.3" }
 pearl-text = { git = "https://github.com/OverbearingPearl/pearl-text.git", version = "0.1.1" }
 pearl-emacs = { git = "https://github.com/OverbearingPearl/pearl-emacs.git", rev = "d39e699f916b625d2bff1ac2b138d4e199509bcd", version = "0.2.2" }
 pearl-vim = { git = "https://github.com/OverbearingPearl/pearl-vim.git", rev = "08bc5bd07a96cc3650cec56c9b72cd9fbcd04ce0", version = "0.2.2" }
 pearl-gwt = { git = "https://github.com/OverbearingPearl/pearl-gwt.git", version = "0.1.0" }
-pearl-tui = { path = "crates/pearl-tui", version = "0.3.2" }
+pearl-tui = { path = "crates/pearl-tui", version = "0.3.3" }
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
