@@ -39,7 +39,7 @@ pub enum ImageMime {
 }
 
 impl ImageMime {
-    pub fn as_str(self) -> &'static str {
+    fn as_str(self) -> &'static str {
         match self {
             Self::Png => "image/png",
             Self::Jpeg => "image/jpeg",
@@ -113,12 +113,6 @@ impl ImageRef {
     /// its place.
     pub fn matches(&self, bytes: &[u8]) -> bool {
         self.size == bytes.len() as u64 && self.fingerprint == fingerprint(bytes)
-    }
-
-    /// The data URL an OpenAI-compatible endpoint reads. Kept here so the
-    /// provider never has to know a MIME type or an alphabet of its own.
-    pub fn data_url(&self, bytes: &[u8]) -> String {
-        format!("data:{};base64,{}", self.mime.as_str(), base64(bytes))
     }
 }
 

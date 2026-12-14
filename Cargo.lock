@@ -1563,7 +1563,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-agent"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1587,7 +1587,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "pearl-gwt",
  "pearl-image",
@@ -1627,7 +1627,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-image"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rstest",
  "serde",
@@ -1635,7 +1635,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-log"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "pearl-image",
  "rstest",
@@ -1648,7 +1648,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-money"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "pearl-core",
@@ -1662,7 +1662,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-provider"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "pearl-core",
  "pearl-image",
@@ -1677,7 +1677,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-runner"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "futures",
  "jiff",
@@ -1703,7 +1703,7 @@ source = "git+https://github.com/OverbearingPearl/pearl-text.git#938b18cff9986b9
 
 [[package]]
 name = "pearl-tools"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "landlock",
  "rstest",
@@ -1716,7 +1716,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-tui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "crossterm",
  "pearl-core",
