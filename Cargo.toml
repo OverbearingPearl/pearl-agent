@@ -19,6 +19,7 @@ pearl-context = { path = "crates/pearl-context", version = "0.13.0" }
 pearl-runtime = { path = "crates/pearl-runtime", version = "0.13.0" }
 pearl-log = { path = "crates/pearl-log", version = "0.13.0" }
 pearl-image = { path = "crates/pearl-image", version = "0.13.0" }
+pearl-instructions = { path = "crates/pearl-instructions", version = "0.13.0" }
 pearl-provider = { git = "https://github.com/OverbearingPearl/pearl-provider.git", rev = "caae5290319fac560b942ff645b1eb943a7966ac", version = "0.7.0" }
 pearl-protocols = { git = "https://github.com/OverbearingPearl/pearl-provider.git", rev = "caae5290319fac560b942ff645b1eb943a7966ac", version = "0.7.0" }
 pearl-price = { git = "https://github.com/OverbearingPearl/pearl-money.git", rev = "498836c346b4502a8228326713356a803e11d186", version = "0.6.2" }

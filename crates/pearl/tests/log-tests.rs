@@ -513,6 +513,98 @@ fn given_a_launch_that_may_reach_the_network_when_the_log_is_read_then_its_mark_
     );
 }
 
+// A tree says how its work is to be done in AGENTS.md. The ground is where a
+// task is born, so it has to carry those words: without them the model re-
+// learns the contract of the tree from the log of another night.
+#[rstest]
+fn given_a_tree_with_instructions_when_the_ground_is_written_then_the_model_is_told_what_the_tree_says()
+ {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("work");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("AGENTS.md"),
+        "Always run the suite before you answer.\n",
+    )
+    .unwrap();
+
+    let told = pearl_runner::ground::words(&root, pearl_agent::RUNNER_POLICY, Network::Loopback);
+
+    assert!(
+        told.contains("Always run the suite before you answer."),
+        "the tree's instructions never reached the model: {told}"
+    );
+    assert!(
+        told.contains("AGENTS.md"),
+        "the instructions do not say which file they came from: {told}"
+    );
+}
+
+#[rstest]
+fn given_a_tree_with_two_instruction_files_when_the_ground_is_written_then_the_nearer_one_speaks_last()
+ {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("work");
+    std::fs::create_dir_all(root.join("crates/x")).unwrap();
+    std::fs::write(root.join("AGENTS.md"), "root words").unwrap();
+    std::fs::write(root.join("crates/x/AGENTS.md"), "nearer words").unwrap();
+
+    let told = pearl_runner::ground::words(&root, pearl_agent::RUNNER_POLICY, Network::Loopback);
+
+    let root_at = told.find("root words").expect("the root file was not read");
+    let near_at = told
+        .find("nearer words")
+        .expect("the nearer file was not read");
+    assert!(
+        root_at < near_at,
+        "the nearer file does not speak after the root one: {told}"
+    );
+    assert!(
+        told.contains("crates/x/AGENTS.md"),
+        "the nearer file is not named: {told}"
+    );
+}
+
+#[rstest]
+fn given_an_empty_instruction_file_when_the_ground_is_written_then_nothing_is_said_about_instructions()
+ {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("work");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("AGENTS.md"), "  \n\r\n").unwrap();
+
+    let told = pearl_runner::ground::words(&root, pearl_agent::RUNNER_POLICY, Network::Loopback);
+
+    assert!(
+        !told.contains("Instructions this tree carries"),
+        "an empty file was said aloud: {told}"
+    );
+}
+
+#[rstest]
+fn given_a_tree_whose_instructions_sit_in_build_output_when_the_ground_is_written_then_they_are_not_read()
+ {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("work");
+    std::fs::create_dir_all(root.join("target/debug")).unwrap();
+    std::fs::write(
+        root.join("target/debug/AGENTS.md"),
+        "words from inside target",
+    )
+    .unwrap();
+
+    let told = pearl_runner::ground::words(&root, pearl_agent::RUNNER_POLICY, Network::Loopback);
+
+    assert!(
+        !told.contains("words from inside target"),
+        "instructions were read out of build output: {told}"
+    );
+    assert!(
+        !told.contains("Instructions this tree carries"),
+        "the ground promised instructions the tree does not carry: {told}"
+    );
+}
+
 #[rstest]
 fn given_a_launch_nobody_opened_when_the_log_is_read_then_its_mark_says_nothing() {
     let dir = TempDir::new().unwrap();

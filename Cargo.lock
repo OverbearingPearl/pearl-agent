@@ -1867,6 +1867,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pearl-instructions"
+version = "0.13.0"
+dependencies = [
+ "rstest",
+ "tempfile",
+]
+
+[[package]]
 name = "pearl-log"
 version = "0.13.0"
 dependencies = [
@@ -1951,6 +1959,7 @@ dependencies = [
  "pearl-git",
  "pearl-gwt",
  "pearl-image",
+ "pearl-instructions",
  "pearl-log",
  "pearl-provider",
  "pearl-runtime",

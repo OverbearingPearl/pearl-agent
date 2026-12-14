@@ -23,6 +23,7 @@ pearl-log.workspace = true
 pearl-provider.workspace = true
 pearl-git.workspace = true
 pearl-tools.workspace = true
+pearl-instructions.workspace = true
 pearl-sandbox.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

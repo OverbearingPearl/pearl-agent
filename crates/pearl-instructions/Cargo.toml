@@ -1,0 +1,18 @@
+[package]
+name = "pearl-instructions"
+description = "The instructions a tree carries for the work in it, read from AGENTS.md files."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["agent", "instructions", "agents.md"]
+categories = ["development-tools"]
+
+[dependencies]
+
+[dev-dependencies]
+rstest.workspace = true
+tempfile.workspace = true

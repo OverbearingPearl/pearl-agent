@@ -52,7 +52,18 @@ pub fn words(root: &Path, policy: Policy, network: Network) -> String {
         "never a question or offer. If finished, omit the block. Finish with a reply that ",
         "calls no tool; that reply is what the human reads."
     );
-    body.replace("{root}", &root.display().to_string())
-        .replace("{allows}", &allows)
-        .replace("{reach}", reach)
+    format!(
+        "{}{}",
+        body.replace("{root}", &root.display().to_string())
+            .replace("{allows}", &allows)
+            .replace("{reach}", reach),
+        instructions(root)
+    )
+}
+
+/// What the tree says about how its work is to be done: the `AGENTS.md`
+/// files under the root, plus the user-level file in pearl's home, or
+/// nothing at all when neither says anything.
+fn instructions(root: &Path) -> String {
+    pearl_instructions::block(root)
 }
