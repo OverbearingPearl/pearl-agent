@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
@@ -11,19 +11,19 @@ repository = "https://github.com/OverbearingPearl/pearl-agent"
 authors = ["OverbearingPearl"]
 
 [workspace.dependencies]
-pearl-core = { path = "crates/pearl-core", version = "0.3.0" }
-pearl-log = { path = "crates/pearl-log", version = "0.3.0" }
-pearl-image = { path = "crates/pearl-image", version = "0.3.0" }
-pearl-provider = { path = "crates/pearl-provider", version = "0.3.0" }
-pearl-money = { path = "crates/pearl-money", version = "0.3.0" }
-pearl-clipboard = { path = "crates/pearl-clipboard", version = "0.3.0" }
-pearl-tools = { path = "crates/pearl-tools", version = "0.3.0" }
-pearl-runner = { path = "crates/pearl-runner", version = "0.3.0" }
+pearl-core = { path = "crates/pearl-core", version = "0.3.1" }
+pearl-log = { path = "crates/pearl-log", version = "0.3.1" }
+pearl-image = { path = "crates/pearl-image", version = "0.3.1" }
+pearl-provider = { path = "crates/pearl-provider", version = "0.3.1" }
+pearl-money = { path = "crates/pearl-money", version = "0.3.1" }
+pearl-clipboard = { path = "crates/pearl-clipboard", version = "0.3.1" }
+pearl-tools = { path = "crates/pearl-tools", version = "0.3.1" }
+pearl-runner = { path = "crates/pearl-runner", version = "0.3.1" }
 pearl-text = { git = "https://github.com/OverbearingPearl/pearl-text.git", version = "0.1.0" }
 pearl-emacs = { git = "https://github.com/OverbearingPearl/pearl-emacs.git", rev = "601a4b326b326427893f7b6246b610c8fca533f7", version = "0.2.1" }
-pearl-vim = { git = "https://github.com/OverbearingPearl/pearl-vim.git", rev = "62e24593328efe0d1184171ad2251aca6af994b6", version = "0.2.0" }
+pearl-vim = { git = "https://github.com/OverbearingPearl/pearl-vim.git", rev = "3989a948a8d2b8d35c84f80b3adf17820fb759a7", version = "0.2.1" }
 pearl-gwt = { git = "https://github.com/OverbearingPearl/pearl-gwt.git", version = "0.1.0" }
-pearl-tui = { path = "crates/pearl-tui", version = "0.3.0" }
+pearl-tui = { path = "crates/pearl-tui", version = "0.3.1" }
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }

@@ -17,6 +17,39 @@ use pearl_image::ImageMime;
 /// Ten megabytes of clipboard bytes, the same human guard a pasted path gets.
 pub const MAX_CLIPBOARD_BYTES: usize = pearl_image::MAX_BYTES_PER_ROW;
 
+/// A picture flavour in the order the platform commands try it. PNG first
+/// because screenshots land there; the rest are the formats `pearl-image`
+/// already accepts from a path, so clipboard pixels behave like pasted ones.
+#[allow(dead_code)] // each platform reads a different field of the same table
+struct PictureTarget {
+    mime: ImageMime,
+    target: &'static str,
+    apple_tag: &'static str,
+}
+
+const PICTURE_TARGETS: &[PictureTarget] = &[
+    PictureTarget {
+        mime: ImageMime::Png,
+        target: "image/png",
+        apple_tag: "PNGf",
+    },
+    PictureTarget {
+        mime: ImageMime::Jpeg,
+        target: "image/jpeg",
+        apple_tag: "JPEG",
+    },
+    PictureTarget {
+        mime: ImageMime::WebP,
+        target: "image/webp",
+        apple_tag: "WEBP",
+    },
+    PictureTarget {
+        mime: ImageMime::Gif,
+        target: "image/gif",
+        apple_tag: "GIFf",
+    },
+];
+
 /// The bytes the system clipboard offered, and the type they are. There is no
 /// path: the clipboard has no stable file, so the surface copies these bytes
 /// into its own scratch before the row keeps them.
@@ -74,16 +107,25 @@ pub struct SystemClipboard;
 impl Clipboard for SystemClipboard {
     fn read_picture(&self) -> Option<ClipboardPicture> {
         #[cfg(target_os = "macos")]
-        let run = || {
-            // AppleScript prints `«data PNGf<hex>»`, not raw bytes. The
-            // wrapper is stripped and the hex decoded here so the probe
-            // hands back the same PNG bytes a file would have given.
-            command("osascript", &["-e", "the clipboard as «class PNGf»"], None)
-                .and_then(|raw| decode_applescript_png(&raw))
+        let ask = || {
+            // AppleScript prints `«data PNGf<hex>»` (or the matching tag for
+            // another flavour), not raw bytes. Try each tag in order; a
+            // clipboard holding text yields none of them.
+            PICTURE_TARGETS.iter().find_map(|kind| {
+                let script = format!("the clipboard as «class {}»", kind.apple_tag);
+                read("osascript", &["-e", script.as_str()], None)
+                    .and_then(|raw| decode_applescript_data(&raw, kind.apple_tag))
+                    .map(|bytes| ClipboardPicture {
+                        bytes,
+                        mime: kind.mime,
+                    })
+            })
         };
         #[cfg(target_os = "windows")]
-        let run = || {
-            command(
+        let ask = || {
+            // GetImage hands back pixels, not a flavour; saving as PNG gives
+            // the same bytes PEARL gets from a pasted screenshot path.
+            read(
                 "powershell",
                 &[
                     "-NoProfile",
@@ -98,70 +140,78 @@ impl Clipboard for SystemClipboard {
                 ],
                 None,
             )
+            .map(ClipboardPicture::png)
         };
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        let run = || {
+        let ask = || {
             // X11 first, then a Wayland portal. A machine with neither gives
             // nothing, which the surface says instead of pretending a
             // picture arrived.
-            command(
-                "xclip",
-                &["-selection", "clipboard", "-t", "image/png", "-o"],
-                None,
-            )
-            .or_else(|| command("wl-paste", &["--type", "image/png"], None))
+            PICTURE_TARGETS.iter().find_map(|kind| {
+                read(
+                    "xclip",
+                    &["-selection", "clipboard", "-t", kind.target, "-o"],
+                    None,
+                )
+                .or_else(|| read("wl-paste", &["--type", kind.target], None))
+                .map(|bytes| ClipboardPicture {
+                    bytes,
+                    mime: kind.mime,
+                })
+            })
         };
 
-        run().map(ClipboardPicture::png)
+        ask()
     }
 
     fn read_text(&self) -> Option<String> {
         #[cfg(target_os = "macos")]
-        let run = || command("pbpaste", &[], None);
+        let ask = || read("pbpaste", &[], None);
         #[cfg(target_os = "windows")]
-        let run = || {
-            command(
+        let ask = || {
+            read(
                 "powershell",
                 &["-NoProfile", "-Command", "Get-Clipboard -Raw"],
                 None,
             )
         };
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        let run = || {
-            command("xclip", &["-selection", "clipboard", "-o"], None)
-                .or_else(|| command("wl-paste", &[], None))
+        let ask = || {
+            read("xclip", &["-selection", "clipboard", "-o"], None)
+                .or_else(|| read("wl-paste", &[], None))
         };
 
-        run()
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .and_then(|text| {
-                let trimmed = text.trim_end_matches(['\n', '\r']).to_string();
-                (!trimmed.is_empty()).then_some(trimmed)
-            })
+        ask().and_then(words)
     }
 
     fn write_text(&self, words: &str) -> bool {
         #[cfg(target_os = "macos")]
-        let run = || command("pbcopy", &[], Some(words.as_bytes()));
+        let ask = || run("pbcopy", &[], Some(words.as_bytes()));
         #[cfg(target_os = "windows")]
-        let run = || {
-            command(
+        let ask = || {
+            // Set-Clipboard does not read stdin on its own: the words must be
+            // piped into it or Windows copies an empty selection.
+            run(
                 "powershell",
-                &["-NoProfile", "-Command", "Set-Clipboard"],
+                &[
+                    "-NoProfile",
+                    "-Command",
+                    "[Console]::In.ReadToEnd() | Set-Clipboard",
+                ],
                 Some(words.as_bytes()),
             )
         };
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        let run = || {
-            command(
+        let ask = || {
+            run(
                 "xclip",
                 &["-selection", "clipboard"],
                 Some(words.as_bytes()),
             )
-            .or_else(|| command("wl-copy", &[], Some(words.as_bytes())))
+            .or_else(|| run("wl-copy", &[], Some(words.as_bytes())))
         };
 
-        run().is_some()
+        ask().is_some()
     }
 }
 
@@ -169,11 +219,13 @@ impl Clipboard for SystemClipboard {
 /// forks a platform command.
 pub type AnyClipboard = Arc<dyn Clipboard>;
 
-/// Run a reader command and take its stdout as bytes. Optional stdin lets a
-/// write hand words to the platform tool. stderr is dropped: a tool that
-/// cannot reach the clipboard is the same answer to the human as an empty
-/// one, and neither should paint the draft with a shell error.
-fn command(program: &str, args: &[&str], stdin: Option<&[u8]>) -> Option<Vec<u8>> {
+/// Run a platform command. Exit status is the answer; stdout is returned only
+/// because readers need it. A successful write has no stdout at all, so
+/// callers that need bytes ask [`read`] instead of treating silence as
+/// failure. stderr is dropped: a tool that cannot reach the clipboard is the
+/// same answer to the human as an empty one, and neither should paint the
+/// draft with a shell error.
+fn run(program: &str, args: &[&str], stdin: Option<&[u8]>) -> Option<Vec<u8>> {
     use std::io::Write;
     use std::process::{Command, Stdio};
 
@@ -192,18 +244,31 @@ fn command(program: &str, args: &[&str], stdin: Option<&[u8]>) -> Option<Vec<u8>
         pipe.write_all(bytes).ok()?;
     }
     let output = child.wait_with_output().ok()?;
-    if !output.status.success() || output.stdout.is_empty() {
-        return None;
-    }
-    Some(output.stdout)
+    output.status.success().then_some(output.stdout)
 }
 
-/// AppleScript writes a picture as `«data PNGf<hex bytes>»`. Decode that one
-/// wrapper; a clipboard holding text yields no PNGf and gives nothing.
+/// A reader must actually produce bytes. An empty clipboard and a missing
+/// tool look the same to the surface, and neither is worth a notice.
+fn read(program: &str, args: &[&str], stdin: Option<&[u8]>) -> Option<Vec<u8>> {
+    let bytes = run(program, args, stdin)?;
+    (!bytes.is_empty()).then_some(bytes)
+}
+
+/// The clipboard's text, exactly as the platform gave it. A trailing break
+/// carries vim's linewise meaning, and a run of spaces is still something the
+/// human copied: neither may be trimmed away here.
+fn words(bytes: Vec<u8>) -> Option<String> {
+    let text = String::from_utf8(bytes).ok()?;
+    (!text.is_empty()).then_some(text)
+}
+
+/// AppleScript writes a picture as `«data <tag><hex bytes>»`. Decode whichever
+/// tag matched; a clipboard holding text yields none of them and gives nothing.
 #[cfg(target_os = "macos")]
-fn decode_applescript_png(raw: &[u8]) -> Option<Vec<u8>> {
+fn decode_applescript_data(raw: &[u8], tag: &str) -> Option<Vec<u8>> {
     let text = std::str::from_utf8(raw).ok()?.trim();
-    let hex = text.strip_prefix("«data PNGf")?.strip_suffix('»')?;
+    let prefix = format!("«data {tag}");
+    let hex = text.strip_prefix(&prefix)?.strip_suffix('»')?;
     if hex.len() % 2 != 0 {
         return None;
     }
@@ -223,15 +288,60 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn given_applescript_png_wrapper_when_decoded_then_the_png_bytes_come_back() {
-        let png = b"\x89PNG\r\n\x1a\nbody";
-        let hex: String = png.iter().map(|b| format!("{b:02x}")).collect();
-        let wrapped = format!("«data PNGf{hex}»\n");
+    fn given_applescript_wrappers_when_decoded_then_the_picture_bytes_come_back() {
+        for (tag, bytes) in [
+            ("PNGf", b"\x89PNG\r\n\x1a\nbody".to_vec()),
+            ("JPEG", b"\xff\xd8\xff\xe0body".to_vec()),
+        ] {
+            let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+            let wrapped = format!("«data {tag}{hex}»\n");
+            assert_eq!(
+                super::decode_applescript_data(wrapped.as_bytes(), tag).unwrap(),
+                bytes
+            );
+        }
+        assert!(super::decode_applescript_data("«data PNGf0»".as_bytes(), "PNGf").is_none());
+    }
+
+    #[test]
+    fn given_every_picture_target_when_named_then_the_name_matches_the_mime() {
+        for target in super::PICTURE_TARGETS {
+            let picture = super::ClipboardPicture {
+                bytes: Vec::new(),
+                mime: target.mime,
+            };
+            assert_eq!(
+                picture.name().split('.').next_back().unwrap(),
+                match target.mime {
+                    ImageMime::Png => "png",
+                    ImageMime::Jpeg => "jpg",
+                    ImageMime::WebP => "webp",
+                    ImageMime::Gif => "gif",
+                    _ => panic!("unknown mime"),
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn given_a_silent_successful_write_when_the_command_runs_then_it_succeeds() {
+        // pbcopy, xclip, wl-copy and Set-Clipboard all succeed with no stdout.
+        // Treating that as failure would make every mirrored yank a no-op.
+        #[cfg(unix)]
+        let outcome = super::run("true", &[], Some(b"words"));
+        #[cfg(windows)]
+        let outcome = super::run("cmd", &["/C", "exit", "0"], Some(b"words"));
+        assert_eq!(outcome, Some(Vec::new()));
+    }
+
+    #[test]
+    fn given_words_with_a_trailing_break_when_read_then_the_break_survives() {
         assert_eq!(
-            super::decode_applescript_png(wrapped.as_bytes()).unwrap(),
-            png.to_vec()
+            super::words(b"one\ntwo\n".to_vec()).as_deref(),
+            Some("one\ntwo\n")
         );
-        assert!(super::decode_applescript_png("«data PNGf0»".as_bytes()).is_none());
+        assert_eq!(super::words(b"   ".to_vec()).as_deref(), Some("   "));
+        assert_eq!(super::words(Vec::new()), None);
     }
 
     #[test]

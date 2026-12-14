@@ -29,6 +29,10 @@ impl FakeClipboard {
             written: Mutex::new(Vec::new()),
         }
     }
+    /// Someone outside PEARL replaced the selection after our last mirror.
+    fn overwrite(&self, text: &str) {
+        *self.words.lock().unwrap() = Some(text.to_string());
+    }
 }
 
 impl pearl_clipboard::Clipboard for FakeClipboard {
@@ -44,6 +48,23 @@ impl pearl_clipboard::Clipboard for FakeClipboard {
         *self.words.lock().unwrap() = Some(words.to_string());
         self.written.lock().unwrap().push(words.to_string());
         true
+    }
+}
+
+fn vision_card() -> pearl_money::Card {
+    pearl_money::Card {
+        house: "any".into(),
+        key: "any".into(),
+        currency: "USD".into(),
+        rate: pearl_money::Rate {
+            prompt: 1,
+            completion: 1,
+            cached: 1,
+        },
+        overrides: Vec::new(),
+        source: "story".into(),
+        checked_at: None,
+        vision: true,
     }
 }
 
@@ -445,4 +466,96 @@ fn given_vim_normal_when_capital_p_arrives_with_words_on_the_clipboard_then_they
         "one Xtwo",
         "P is vim's other paste key and must reach the same clipboard"
     );
+}
+
+#[test]
+fn given_an_external_copy_after_a_yank_when_the_same_line_is_yanked_again_then_it_is_rewritten() {
+    let mut app = app_vim(Keys::Vim);
+    let (id, _) = app.queue.append("task");
+    draft(&mut app, id);
+    app.vim = pearl_vim::Vim::starting_in(pearl_vim::Mode::Normal);
+    app.paste("again");
+    {
+        let Mode::Input(input) = &mut app.mode else {
+            panic!("draft")
+        };
+        input.draft.set_caret(0);
+    }
+    let board = std::sync::Arc::new(FakeClipboard::words("stale"));
+    let mut app = app.with_clipboard(board.clone());
+
+    app.handle_key(key(KeyCode::Char('y')));
+    app.handle_key(key(KeyCode::Char('y')));
+    let first = board.written.lock().unwrap().last().unwrap().clone();
+    board.overwrite("outside");
+    app.handle_key(key(KeyCode::Char('y')));
+    app.handle_key(key(KeyCode::Char('y')));
+
+    let written = board.written.lock().unwrap();
+    assert_eq!(written.len(), 2, "the second yank did not write again");
+    assert_eq!(written.last().unwrap(), &first);
+    assert_eq!(board.read_text().as_deref(), Some(first.as_str()));
+}
+
+#[test]
+fn given_vim_visual_mode_when_p_arrives_with_words_on_the_clipboard_then_they_land_in_the_draft() {
+    let mut app = app_vim(Keys::Vim);
+    let (id, _) = app.queue.append("task");
+    draft(&mut app, id);
+    app.vim = pearl_vim::Vim::starting_in(pearl_vim::Mode::Visual);
+    {
+        let Mode::Input(input) = &mut app.mode else {
+            panic!("draft")
+        };
+        input.draft = pearl_text::Buffer::new("one two");
+        input.draft.set_caret(4);
+    }
+    let board = std::sync::Arc::new(FakeClipboard::words("X"));
+    let mut app = app.with_clipboard(board);
+
+    app.handle_key(key(KeyCode::Char('p')));
+
+    let Mode::Input(input) = &app.mode else {
+        panic!("draft")
+    };
+    assert!(
+        input.draft.text().contains('X'),
+        "a visual-mode p must reach the shared clipboard too"
+    );
+}
+
+#[test]
+fn given_a_named_vim_register_when_p_arrives_with_a_picture_then_the_register_wins() {
+    let mut app = app_vim(Keys::Vim).with_rate(vision_card());
+    let (id, _) = app.queue.append("task");
+    draft(&mut app, id);
+    app.vim = pearl_vim::Vim::starting_in(pearl_vim::Mode::Normal);
+    {
+        let Mode::Input(input) = &mut app.mode else {
+            panic!("draft")
+        };
+        input.draft = pearl_text::Buffer::new("one two");
+        input.draft.set_caret(0);
+    }
+    // Put the line in register a without involving the clipboard.
+    for c in ['"', 'a', 'y', 'y'] {
+        app.handle_key(key(KeyCode::Char(c)));
+    }
+    let board = std::sync::Arc::new(FakeClipboard::picture(ClipboardPicture::png(
+        b"outside pixels".to_vec(),
+    )));
+    let mut app = app.with_clipboard(board);
+
+    app.handle_key(key(KeyCode::Char('"')));
+    app.handle_key(key(KeyCode::Char('a')));
+    app.handle_key(key(KeyCode::Char('p')));
+
+    let Mode::Input(input) = &app.mode else {
+        panic!("draft")
+    };
+    assert!(
+        input.pictures.is_empty(),
+        "a named register put must not be stolen by a clipboard picture"
+    );
+    assert_eq!(input.draft.text().matches("one two").count(), 2);
 }

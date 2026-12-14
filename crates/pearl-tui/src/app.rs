@@ -4735,9 +4735,17 @@ impl App {
     /// the editor as before (ADR 110).
     fn try_clipboard_paste(&mut self, key: KeyEvent) -> bool {
         let style = self.settings.keys();
+        let vim_mode = self.vim.mode();
         let is_vim_paste = style == Keys::Vim
             && matches!(&self.mode, Mode::Input(_))
-            && self.vim.mode() == pearl_vim::Mode::Normal
+            && matches!(
+                vim_mode,
+                pearl_vim::Mode::Normal
+                    | pearl_vim::Mode::Visual
+                    | pearl_vim::Mode::VisualLine
+                    | pearl_vim::Mode::VisualBlock
+            )
+            && self.vim.named_register().is_none()
             && matches!(key.code, KeyCode::Char('p' | 'P'))
             && !key.modifiers.contains(KeyModifiers::CONTROL)
             && !key.modifiers.contains(KeyModifiers::ALT);
@@ -4811,7 +4819,13 @@ impl App {
         let Some(words) = current.filter(|w| !w.is_empty()) else {
             return;
         };
-        if self.last_mirrored_yank.as_deref() == Some(words.as_str()) {
+        // Remembering the value alone is not enough: someone outside PEARL
+        // may have replaced it since. Check the clipboard still holds these
+        // words before treating a repeated yank as already mirrored.
+        let still_shared = (handle.0).read_text().is_some_and(|on| {
+            on.trim_end_matches(['\n', '\r']) == words.trim_end_matches(['\n', '\r'])
+        });
+        if self.last_mirrored_yank.as_deref() == Some(words.as_str()) && still_shared {
             return;
         }
         if (handle.0).write_text(&words) {
