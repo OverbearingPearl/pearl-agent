@@ -45,10 +45,17 @@ const REQUEST_IMAGE: &str = "request_image";
 const SURFACE: &str = "surface";
 /// Reads the live surface by part: `all`, `screen`, `report`, or `list`.
 pub type SurfaceRead = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
+/// The tool that reads a skill the ground listed by name. The loop answers it
+/// itself: the body lives in the tree or in pearl's home, not in the workspace
+/// tools.
+const SKILL: &str = "skill";
 
 fn wants_ask(c: &pearl_provider::Completion) -> bool {
     c.tool_calls.iter().any(|t| {
-        t.function.name == ASK || t.function.name == REQUEST_IMAGE || t.function.name == SURFACE
+        t.function.name == ASK
+            || t.function.name == REQUEST_IMAGE
+            || t.function.name == SURFACE
+            || t.function.name == SKILL
     })
 }
 
@@ -430,6 +437,11 @@ impl<P: Provider + Sync> Runner<P> {
                 serde_json::json!({"type":"object","properties":{"part":{"type":"string","enum":["all","screen","report","list"]}}}),
             ));
         }
+        specs.push(pearl_provider::ToolSpec::new(
+            SKILL,
+            "Read a skill that the ground listed by name. The ground carries only each skill's name and what it does; call this with `name` when the work calls for one and its words come back in the answer.",
+            serde_json::json!({"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}),
+        ));
         specs
     }
 
@@ -2067,6 +2079,35 @@ impl<P: Provider + Sync> Runner<P> {
                         truncate_output(&said),
                     ));
                 }
+                // A skill is the loop's own move too: the ground lists names
+                // only, and the body is read from the tree or pearl's home
+                // here, when the work asks for it by name.
+                {
+                    let root = self
+                        .tools
+                        .as_ref()
+                        .map(|t| t.root().to_path_buf())
+                        .or_else(|| self.root.clone())
+                        .unwrap_or_default();
+                    for (at, call) in completion
+                        .tool_calls
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, c)| c.function.name == SKILL)
+                    {
+                        let args: Value =
+                            serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
+                        let name = args
+                            .get("name")
+                            .and_then(|q| q.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let said = pearl_skills::answer(&root, &name);
+                        self.store.append_answered(call.id.clone(), said.clone())?;
+                        tool_results[at] =
+                            Some(ChatMessage::tool_result(call.id.clone(), truncate_output(&said)));
+                    }
+                }
                 {
                     if let Some(tools) = &mut self.tools {
                         let tools_began = std::time::Instant::now();
@@ -2080,6 +2121,7 @@ impl<P: Provider + Sync> Runner<P> {
                             .filter(|(_, call)| call.function.name != ASK)
                             .filter(|(_, call)| call.function.name != REQUEST_IMAGE)
                             .filter(|(_, call)| call.function.name != SURFACE)
+                            .filter(|(_, call)| call.function.name != SKILL)
                             .filter(|(_, call)| call.function.name != "look")
                             .map(|(at, call)| {
                                 (

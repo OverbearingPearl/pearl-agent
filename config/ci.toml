@@ -17,7 +17,7 @@ msrv = "1.89"
 order = ["runtime", "core", "log", "adapters", "product"]
 [layers.members]
 runtime = ["pearl-context", "pearl-runtime"]
-core = ["pearl-core", "pearl-cost", "pearl-gauge", "pearl-settings", "pearl-image", "pearl-instructions"]
+core = ["pearl-core", "pearl-cost", "pearl-gauge", "pearl-settings", "pearl-image", "pearl-instructions", "pearl-skills"]
 log = ["pearl-log"]
 adapters = ["pearl-sandbox", "pearl-git", "pearl-tools"]
 product = ["pearl-runner", "pearl-ui", "pearl-host", "pearl-agent"]

@@ -605,6 +605,51 @@ fn given_a_tree_whose_instructions_sit_in_build_output_when_the_ground_is_writte
     );
 }
 
+// The ground carries the name and one line of each skill the tree offers, and
+// never the body: the body is what the `skill` tool returns when the work asks
+// for it, so a task pays for only the skills it calls for.
+#[rstest]
+fn given_a_tree_with_a_skill_when_the_ground_is_written_then_its_name_is_said_and_not_its_body() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("work");
+    std::fs::create_dir_all(root.join(".pearl/skills/commit")).unwrap();
+    std::fs::write(
+        root.join(".pearl/skills/commit/SKILL.md"),
+        "---\nname: commit\ndescription: commit with named paths\n---\n\
+         never use git commit -a\n",
+    )
+    .unwrap();
+
+    let told = pearl_runner::ground::words(&root, pearl_agent::RUNNER_POLICY, Network::Loopback);
+
+    assert!(
+        told.contains("commit with named paths"),
+        "the skill's name is not in the ground: {told}"
+    );
+    assert!(
+        told.contains("`skill` tool"),
+        "the ground does not say how to ask for the skill: {told}"
+    );
+    assert!(
+        !told.contains("never use git commit -a"),
+        "the skill's body was sent before it was asked for: {told}"
+    );
+}
+
+#[rstest]
+fn given_no_skills_when_the_ground_is_written_then_nothing_is_said_about_skills() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("work");
+    std::fs::create_dir_all(&root).unwrap();
+
+    let told = pearl_runner::ground::words(&root, pearl_agent::RUNNER_POLICY, Network::Loopback);
+
+    assert!(
+        !told.contains("Skills this work may call by name"),
+        "a tree with no skills was given a list of skills: {told}"
+    );
+}
+
 #[rstest]
 fn given_a_launch_nobody_opened_when_the_log_is_read_then_its_mark_says_nothing() {
     let dir = TempDir::new().unwrap();

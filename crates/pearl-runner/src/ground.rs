@@ -53,11 +53,12 @@ pub fn words(root: &Path, policy: Policy, network: Network) -> String {
         "calls no tool; that reply is what the human reads."
     );
     format!(
-        "{}{}",
+        "{}{}{}",
         body.replace("{root}", &root.display().to_string())
             .replace("{allows}", &allows)
             .replace("{reach}", reach),
-        instructions(root)
+        instructions(root),
+        skills(root)
     )
 }
 
@@ -66,4 +67,11 @@ pub fn words(root: &Path, policy: Policy, network: Network) -> String {
 /// root, or nothing at all when neither says anything.
 fn instructions(root: &Path) -> String {
     pearl_instructions::block(root)
+}
+
+/// The skills on offer by name and one line each, or nothing at all when
+/// neither pearl's home nor the tree carries one. The body is not said here:
+/// it comes back from the `skill` tool when the work asks for it.
+fn skills(root: &Path) -> String {
+    pearl_skills::names_block(root)
 }

@@ -1,0 +1,19 @@
+[package]
+name = "pearl-skills"
+description = "The skills a tree and pearl's home offer, read from SKILL.md files."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["agent", "skills", "skill.md"]
+categories = ["development-tools"]
+
+[dependencies]
+pearl-instructions.workspace = true
+
+[dev-dependencies]
+rstest.workspace = true
+tempfile.workspace = true
