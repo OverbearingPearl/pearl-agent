@@ -143,7 +143,7 @@ fn given_a_running_task_when_control_c_arrives_then_the_surface_stays_and_says_w
 }
 
 #[rstest]
-fn given_a_half_typed_prompt_when_control_c_arrives_then_the_words_are_kept_not_quit() {
+fn given_a_half_typed_prompt_when_control_c_arrives_then_plain_copies_and_escape_puts_it_down() {
     let mut app = App::new(Queue::new());
     app.handle_key(key(KeyCode::Char('a')));
     app.handle_key(key(KeyCode::Char('w')));
@@ -151,6 +151,17 @@ fn given_a_half_typed_prompt_when_control_c_arrives_then_the_words_are_kept_not_
     app.handle_key(key(KeyCode::Char('p')));
     app.handle_key(chord(KeyCode::Char('c'), KeyModifiers::CONTROL));
     assert!(!app.quit, "C-c quit the surface from inside a prompt");
+    let input = match &app.mode {
+        Mode::Input(input) => input,
+        other => panic!("the draft was closed instead of staying: {other:?}"),
+    };
+    assert_eq!(input.draft.text(), "wip", "copying changed the words");
+    assert!(input.focused, "C-c left a plain field it belongs to");
+
+    // A plain field gives C-c to copy; Esc is the key that puts the draft
+    // down, keeping the words for a later Tab.
+    app.handle_key(key(KeyCode::Esc));
+    assert!(!app.quit, "Esc quit the surface from inside a prompt");
     let input = match &app.mode {
         Mode::Input(input) => input,
         other => panic!("the draft was closed instead of put down: {other:?}"),
