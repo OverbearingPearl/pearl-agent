@@ -1,6 +1,7 @@
 //! Stories for one clipboard shared between the OS and each editor's paste key.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use pearl_clipboard::Clipboard;
 use pearl_core::{Keys, Queue, Settings};
 use pearl_image::ImageMime;
 use pearl_tui::{App, ClipboardPicture, Input, InputKind, Mode};
@@ -95,6 +96,43 @@ fn given_emacs_when_c_y_is_pressed_with_words_on_the_clipboard_then_the_words_la
         panic!("draft")
     };
     assert_eq!(input.draft.text(), "start outside words");
+}
+
+#[test]
+fn given_emacs_marked_words_when_meta_w_arrives_then_they_reach_the_shared_clipboard() {
+    let mut app = app_vim(Keys::Emacs);
+    let (id, _) = app.queue.append("task");
+    draft(&mut app, id);
+    {
+        let Mode::Input(input) = &mut app.mode else {
+            panic!("draft")
+        };
+        input.draft = pearl_text::Buffer::new("one two three");
+        input.draft.set_caret(4);
+    }
+    let board = std::sync::Arc::new(FakeClipboard::words("stale outside"));
+    let mut app = app.with_clipboard(board.clone());
+
+    app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL));
+    for _ in 0..3 {
+        app.handle_key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
+    }
+    app.handle_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::ALT));
+
+    assert_eq!(
+        board.written.lock().unwrap().last().map(String::as_str),
+        Some("two"),
+        "M-w did not put the copied words on the shared clipboard"
+    );
+    assert_eq!(board.read_text().as_deref(), Some("two"));
+    let Mode::Input(input) = &app.mode else {
+        panic!("draft")
+    };
+    assert_eq!(
+        input.draft.text(),
+        "one two three",
+        "a copy must leave the draft alone"
+    );
 }
 
 #[test]

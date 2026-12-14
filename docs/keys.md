@@ -39,10 +39,11 @@ a flat list you edit by keyboard.
   In plain, `C-v` (the terminal's paste) puts copied words in the draft, as
   before; in vim, `p` in normal mode pastes both words and a screenshot; in
   emacs, `C-y` does the same. Words go through the style's own register, so
-  `yy`/`p`, `C-w`/`C-y` and `M-y` still mean what they always did, and a yank
-  inside PEARL is mirrored out to the system clipboard for the next paste
-  anywhere (ADR 110). A picture is staged like a pasted path: same vision
-  check, four-picture and ten-megabyte limits, and `␛` drop.
+  `yy`/`p`, `C-w`/`M-w`/`C-y` and `M-y` still mean what they always did, and a
+  yank or an emacs copy inside PEARL is mirrored out to the system clipboard
+  for the next paste anywhere (ADR 110, 111). A picture is staged like a
+  pasted path: same vision check, four-picture and ten-megabyte limits, and
+  `␛` drop.
 - `C-M-i` still takes a picture straight off the clipboard when you want to
   name the act, and `C-M-k` takes the last attached picture back off the draft
   — the one just added — leaving the words alone; press it again for the one

@@ -1610,8 +1610,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-emacs"
-version = "0.2.0"
-source = "git+https://github.com/OverbearingPearl/pearl-emacs.git?rev=8c1227561bf31b38ab0650010696697f84998cc7#8c1227561bf31b38ab0650010696697f84998cc7"
+version = "0.2.1"
+source = "git+https://github.com/OverbearingPearl/pearl-emacs.git?rev=601a4b326b326427893f7b6246b610c8fca533f7#601a4b326b326427893f7b6246b610c8fca533f7"
 dependencies = [
  "pearl-text",
  "unicode-width",

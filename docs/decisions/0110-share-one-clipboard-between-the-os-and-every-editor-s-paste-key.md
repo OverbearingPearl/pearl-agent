@@ -4,7 +4,9 @@ Date: 2026-12-14
 
 ## Status
 
-Accepted
+Accepted. Amended 2026-12-14 by
+[111](0111-a-copy-fills-the-same-clipboard-as-a-kill.md): emacs's `M-w` now
+fills the kill ring too, so a copy reaches the same shared clipboard.
 
 ## Context
 

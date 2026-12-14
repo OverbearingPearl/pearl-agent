@@ -54,9 +54,9 @@ paste key reaches it: plain's bracketed paste already carries outside words,
 while vim's `p` and emacs's `C-y` are met before the editor sees them -- a
 picture is staged and the key consumed, words are fed into the style's own
 register and the key is allowed through, so `3p`, named registers and `M-y`
-keep their meaning. A yank the editor just made is mirrored back out on
-change, making the register and the system clipboard one pool. The editor
-crates stay pure text engines with no OS dependency: each gained one
+keep their meaning. A yank or an emacs `M-w` copy is mirrored back out on
+change, making the register and the system clipboard one pool (ADR 110, 111).
+The editor crates stay pure text engines with no OS dependency: each gained one
 `feed_words` door for the host to fill its register, and only the surface
 holds image bytes.
 

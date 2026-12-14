@@ -20,7 +20,7 @@ pearl-clipboard = { path = "crates/pearl-clipboard", version = "0.3.0" }
 pearl-tools = { path = "crates/pearl-tools", version = "0.3.0" }
 pearl-runner = { path = "crates/pearl-runner", version = "0.3.0" }
 pearl-text = { git = "https://github.com/OverbearingPearl/pearl-text.git", version = "0.1.0" }
-pearl-emacs = { git = "https://github.com/OverbearingPearl/pearl-emacs.git", rev = "8c1227561bf31b38ab0650010696697f84998cc7", version = "0.2.0" }
+pearl-emacs = { git = "https://github.com/OverbearingPearl/pearl-emacs.git", rev = "601a4b326b326427893f7b6246b610c8fca533f7", version = "0.2.1" }
 pearl-vim = { git = "https://github.com/OverbearingPearl/pearl-vim.git", rev = "62e24593328efe0d1184171ad2251aca6af994b6", version = "0.2.0" }
 pearl-gwt = { git = "https://github.com/OverbearingPearl/pearl-gwt.git", version = "0.1.0" }
 pearl-tui = { path = "crates/pearl-tui", version = "0.3.0" }
