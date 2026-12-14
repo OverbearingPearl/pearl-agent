@@ -4,7 +4,11 @@ Date: 2026-12-14
 
 ## Status
 
-Accepted
+Accepted; amended by ADR 110. The dedicated picture key stays, but a picture
+also arrives through each style's native paste key. The reading-on-paste
+option refused below was refused for silently attaching pixels to a text
+paste; ADR 110 stages a picture instead and sends words through the editor's
+register, so the reason no longer applies.
 
 ## Context
 

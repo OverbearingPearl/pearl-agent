@@ -704,15 +704,41 @@ impl std::fmt::Debug for KeyProbe {
     }
 }
 
-/// A picture the surface asks for on the human's key. A closure in a struct
-/// that is copied and printed needs a name to print as; the real one calls the
-/// platform clipboard, a story's returns fixed bytes (ADR 108).
+/// The shared clipboard the surface asks on a human's paste key. A trait
+/// object in a struct that is copied and printed needs a name to print as;
+/// the real one calls the platform, a story's returns fixed values (ADR 108,
+/// ADR 110).
 #[derive(Clone)]
-pub(crate) struct PictureProbe(crate::picture::PictureProbe);
+pub(crate) struct ClipboardHandle(pearl_clipboard::AnyClipboard);
 
-impl std::fmt::Debug for PictureProbe {
+impl std::fmt::Debug for ClipboardHandle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("PictureProbe")
+        f.write_str("ClipboardHandle")
+    }
+}
+
+/// A clipboard that answers only the picture question, from a closure. Used
+/// by `with_picture_probe` so a picture-only story keeps working and cannot
+/// accidentally exercise the words path.
+struct PictureOnlyClipboard(
+    std::sync::Arc<dyn Fn() -> Option<pearl_clipboard::ClipboardPicture> + Send + Sync + 'static>,
+);
+
+impl std::fmt::Debug for PictureOnlyClipboard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PictureOnlyClipboard")
+    }
+}
+
+impl pearl_clipboard::Clipboard for PictureOnlyClipboard {
+    fn read_picture(&self) -> Option<pearl_clipboard::ClipboardPicture> {
+        (self.0)()
+    }
+    fn read_text(&self) -> Option<String> {
+        None
+    }
+    fn write_text(&self, _words: &str) -> bool {
+        false
     }
 }
 
@@ -970,10 +996,13 @@ pub struct App {
     /// Whether a key can be found for an endpoint. Injected because finding
     /// one is the provider's business, not the surface's.
     key_probe: Option<KeyProbe>,
-    /// Where a picture comes from when the human presses the clipboard key.
-    /// None until installed; the surface installs the platform reader at
-    /// launch and a story installs fixed bytes.
-    picture_probe: Option<PictureProbe>,
+    /// The shared clipboard a human's paste key reads and an internal yank
+    /// mirrors into. None until installed; the surface installs the platform
+    /// reader at launch and a story installs fixed values (ADR 110).
+    clipboard: Option<ClipboardHandle>,
+    /// The last yank value mirrored out, so an unchanged register on the next
+    /// key does not rewrite the clipboard. Reset when a clipboard is installed.
+    last_mirrored_yank: Option<String>,
     suggested: Vec<String>,
     /// The row whose writes the human asked to take back. A row and not an
     /// op: one row's ops write over each other (ADR 66).
@@ -1082,7 +1111,8 @@ impl App {
             help_at: 0,
             help_lang: Lang::En,
             key_probe: None,
-            picture_probe: None,
+            clipboard: None,
+            last_mirrored_yank: None,
             suggested: Vec::new(),
             footprint: None,
             place: None,
@@ -1485,14 +1515,24 @@ impl App {
         self
     }
 
-    /// Install the reader a picture key calls. The surface installs the
-    /// platform clipboard at launch; a story installs fixed bytes so it never
-    /// touches a real clipboard.
+    /// Install a clipboard that answers only the picture question. Kept for
+    /// the picture stories written before the shared clipboard; new callers
+    /// should use `with_clipboard`.
     pub fn with_picture_probe(
         mut self,
         probe: impl Fn() -> Option<crate::picture::ClipboardPicture> + Send + Sync + 'static,
     ) -> Self {
-        self.picture_probe = Some(PictureProbe(std::sync::Arc::new(probe)));
+        self.clipboard = Some(ClipboardHandle(std::sync::Arc::new(PictureOnlyClipboard(
+            std::sync::Arc::new(probe),
+        ))));
+        self
+    }
+
+    /// Install the shared clipboard. The surface installs the platform
+    /// clipboard at launch; a story installs fixed values so no test forks a
+    /// platform command (ADR 110).
+    pub fn with_clipboard(mut self, clipboard: pearl_clipboard::AnyClipboard) -> Self {
+        self.clipboard = Some(ClipboardHandle(clipboard));
         self
     }
 
@@ -2793,6 +2833,12 @@ impl App {
         {
             return;
         }
+        // The shared clipboard is asked before any editor: the style's native
+        // paste key carries OS words or pixels into the draft, and an editor
+        // that keeps its own register still owns every other key (ADR 110).
+        if self.try_clipboard_paste(key) {
+            return;
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let key = as_key(key, ctrl, alt);
@@ -2828,6 +2874,9 @@ impl App {
             Outcome::Host(Command::Leave) => self.blur_draft(),
             _ => {}
         }
+        // A yank this key made becomes the shared clipboard's words, so the
+        // next paste from any style -- or outside PEARL -- gets the same text.
+        self.mirror_yank_to_clipboard(style);
     }
 
     /// `Tab`: the word under the caret, offered as the paths that start with
@@ -4614,10 +4663,10 @@ impl App {
                 "{model} cannot read pictures; choose a model with image input"
             ))
         } else {
-            let probe = self.picture_probe.clone();
-            match probe.and_then(|read| (read.0)()) {
+            let clipboard = self.clipboard.clone();
+            match clipboard.and_then(|handle| (handle.0).read_picture()) {
                 None => Some(String::from("no picture on the clipboard")),
-                Some(clip) if clip.bytes.len() > crate::picture::MAX_CLIPBOARD_BYTES => {
+                Some(clip) if clip.bytes.len() > pearl_clipboard::MAX_CLIPBOARD_BYTES => {
                     Some(String::from("a picture may be at most ten megabytes"))
                 }
                 Some(clip) => {
@@ -4645,6 +4694,126 @@ impl App {
         };
         if let Some(said) = notice {
             self.notice = Some(said);
+        }
+    }
+
+    /// Stage a picture the shared clipboard just offered, under the aimed
+    /// draft's next label. The checks are the ones a pasted path gets; the
+    /// caller has already refused a closed or unaimed draft and a text-only
+    /// model, so this only decides whether the bytes fit (ADR 108, ADR 110).
+    fn stage_clipboard_picture(&mut self, clip: pearl_clipboard::ClipboardPicture) -> String {
+        if clip.bytes.len() > pearl_clipboard::MAX_CLIPBOARD_BYTES {
+            return String::from("a picture may be at most ten megabytes");
+        }
+        let Mode::Input(input) = &mut self.mode else {
+            return String::from("no draft open: press s on the row first");
+        };
+        if input.pictures.len() >= pearl_image::MAX_PER_ROW {
+            return String::from("a row carries at most four pictures");
+        }
+        let label = (input.pictures.len() + 1).to_string();
+        let name = clip.name().to_string();
+        match pearl_image::ImageRef::new(&label, &name, &clip.bytes) {
+            Some(reference) => {
+                input.pictures.push(StagedImage {
+                    reference,
+                    bytes: clip.bytes,
+                });
+                format!("attached {name} to this draft")
+            }
+            None => String::from("that is not a picture PEARL can read"),
+        }
+    }
+
+    /// Before the editors see a paste key, ask the shared clipboard. A picture
+    /// is staged and the key consumed; words are fed into the style's own
+    /// register so its native paste key still puts them where that editor
+    /// would. Returns true only when the key was consumed. A clipboard with
+    /// neither, or no clipboard installed, leaves the key to the editor as
+    /// before (ADR 110).
+    fn try_clipboard_paste(&mut self, key: KeyEvent) -> bool {
+        let style = self.settings.keys();
+        let is_vim_p = style == Keys::Vim
+            && matches!(&self.mode, Mode::Input(_))
+            && self.vim.mode() == pearl_vim::Mode::Normal
+            && key.code == KeyCode::Char('p')
+            && !key.modifiers.contains(KeyModifiers::CONTROL)
+            && !key.modifiers.contains(KeyModifiers::ALT);
+        let is_emacs_y = style == Keys::Emacs
+            && key.code == KeyCode::Char('y')
+            && key.modifiers.contains(KeyModifiers::CONTROL)
+            && !key.modifiers.contains(KeyModifiers::ALT);
+        if !is_vim_p && !is_emacs_y {
+            return false;
+        }
+        let Some(handle) = self.clipboard.clone() else {
+            return false;
+        };
+        // A picture beats words: a screenshot copy puts pixels on the
+        // clipboard, and there is no text paste to fall back to for it.
+        if let Some(clip) = (handle.0).read_picture() {
+            let aim = match &self.mode {
+                Mode::Input(input) => input.kind.aim(),
+                _ => None,
+            };
+            let house = self.house_for_selection();
+            let model = self.settings.model();
+            let vision = self
+                .card_for(&house, &model)
+                .is_some_and(|card| card.vision);
+            if aim.is_none() {
+                self.notice = Some(String::from("pictures need a row: press s on it first"));
+            } else if !vision {
+                self.notice = Some(format!(
+                    "{model} cannot read pictures; choose a model with image input"
+                ));
+            } else {
+                self.notice = Some(self.stage_clipboard_picture(clip));
+            }
+            return true;
+        }
+        if let Some(words) = (handle.0).read_text() {
+            if is_vim_p {
+                self.vim.feed_words(&words, words.ends_with('\n'));
+            } else {
+                self.emacs.feed_words(&words);
+            }
+        }
+        false
+    }
+
+    /// Mirror a yank the editor just made out to the shared clipboard, so an
+    /// internal `yy`/`C-w` and an external copy land in one pool. Only a value
+    /// that changed is written: most keys leave the register alone, and a
+    /// rewrite would overwrite whatever the human copied outside PEARL.
+    fn mirror_yank_to_clipboard(&mut self, style: Keys) {
+        let Some(handle) = self.clipboard.clone() else {
+            return;
+        };
+        let current = match style {
+            Keys::Plain => match &self.mode {
+                Mode::Input(input) => Some(input.killed.clone()),
+                _ => None,
+            },
+            Keys::Emacs => {
+                let killed = self.emacs.killed();
+                (!killed.is_empty()).then(|| killed.to_string())
+            }
+            Keys::Vim => self
+                .vim
+                .registers()
+                .get(&'"')
+                .and_then(pearl_vim::Register::text)
+                .map(str::to_string),
+        };
+        let Some(words) = current.filter(|w| !w.is_empty()) else {
+            return;
+        };
+        if self.last_mirrored_yank.as_deref() == Some(words.as_str()) {
+            return;
+        }
+        if (handle.0).write_text(&words) {
+            self.last_mirrored_yank = Some(words);
         }
     }
 

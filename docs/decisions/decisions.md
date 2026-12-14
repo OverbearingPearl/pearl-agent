@@ -106,4 +106,5 @@
 | 0107 | [A model asks for a picture, it never captures one](0107-a-model-asks-for-a-picture-it-never-captures-one.md) | Accepted |
 | 0108 | [Read a picture from the system clipboard on the human's key](0108-read-a-picture-from-the-system-clipboard-on-the-human-s-key.md) | Accepted |
 | 0109 | [Take an attached picture back off the draft](0109-take-an-attached-picture-back-off-the-draft.md) | Accepted |
+| 0110 | [Share one clipboard between the OS and every editor's paste key](0110-share-one-clipboard-between-the-os-and-every-editor-s-paste-key.md) | Accepted |
 

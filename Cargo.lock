@@ -1569,6 +1569,7 @@ dependencies = [
  "clap",
  "crossterm",
  "jiff",
+ "pearl-clipboard",
  "pearl-core",
  "pearl-gwt",
  "pearl-log",
@@ -1583,6 +1584,14 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "pearl-clipboard"
+version = "0.3.0"
+dependencies = [
+ "pearl-image",
+ "rstest",
 ]
 
 [[package]]
@@ -1601,8 +1610,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-emacs"
-version = "0.1.0"
-source = "git+https://github.com/OverbearingPearl/pearl-emacs.git?rev=d16528f8b170e326144da98ecef43a0aebd3a907#d16528f8b170e326144da98ecef43a0aebd3a907"
+version = "0.2.0"
+source = "git+https://github.com/OverbearingPearl/pearl-emacs.git?rev=8c1227561bf31b38ab0650010696697f84998cc7#8c1227561bf31b38ab0650010696697f84998cc7"
 dependencies = [
  "pearl-text",
  "unicode-width",
@@ -1719,6 +1728,7 @@ name = "pearl-tui"
 version = "0.3.0"
 dependencies = [
  "crossterm",
+ "pearl-clipboard",
  "pearl-core",
  "pearl-emacs",
  "pearl-image",
@@ -1736,8 +1746,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-vim"
-version = "0.1.0"
-source = "git+https://github.com/OverbearingPearl/pearl-vim.git?rev=e62bb4d114945d3765914a0c46438136a5bf695a#e62bb4d114945d3765914a0c46438136a5bf695a"
+version = "0.2.0"
+source = "git+https://github.com/OverbearingPearl/pearl-vim.git?rev=62e24593328efe0d1184171ad2251aca6af994b6#62e24593328efe0d1184171ad2251aca6af994b6"
 dependencies = [
  "pearl-text",
  "unicode-width",

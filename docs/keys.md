@@ -35,17 +35,21 @@ a flat list you edit by keyboard.
   A model without image input refuses the picture. When a row says it needs a
   picture, `s` and a pasted path are the answer — words are optional. The
   model can ask for a picture but PEARL never captures one on its own (ADR 107).
-- `C-M-i` in a draft takes a picture straight off the system clipboard — no
-  saved file, no paste of a path. Copy a screenshot, open `s`/`n`/`r`, press
-  `C-M-i`; the same draft count, limits and `␛` drop apply as for a pasted
-  path (ADR 108). A clipboard holding no picture, or a machine without the
-  clipboard tool, says so in the notice; the path paste still works.
-- `C-M-k` takes the last attached picture back off the draft — the one just
-  added — and leaves the words alone; press it again to drop the one before.
-  While a picture is staged the prompt shows `C-M-i add · C-M-k drop`, so the
-  keys travel with the count. `␛` still drops the whole draft including its
-  words (ADR 109). The editor modes paste text with their own keys; a picture
-  is always the surface's, never the editor's.
+- Your paste key now reaches the system clipboard whatever your keyboard.
+  In plain, `C-v` (the terminal's paste) puts copied words in the draft, as
+  before; in vim, `p` in normal mode pastes both words and a screenshot; in
+  emacs, `C-y` does the same. Words go through the style's own register, so
+  `yy`/`p`, `C-w`/`C-y` and `M-y` still mean what they always did, and a yank
+  inside PEARL is mirrored out to the system clipboard for the next paste
+  anywhere (ADR 110). A picture is staged like a pasted path: same vision
+  check, four-picture and ten-megabyte limits, and `␛` drop.
+- `C-M-i` still takes a picture straight off the clipboard when you want to
+  name the act, and `C-M-k` takes the last attached picture back off the draft
+  — the one just added — leaving the words alone; press it again for the one
+  before. While a picture is staged the prompt shows `C-M-i add · C-M-k drop`.
+  `␛` still drops the whole draft including its words (ADR 108, 109). A
+  clipboard holding no picture, or a machine without the clipboard tool, says
+  so in the notice; the path paste still works.
 - `o` gives a topic its own git worktree; `O` queues one row that lands it
   (ADR 95).
 - `B` asks the selected row's house for its balance again, ignoring the

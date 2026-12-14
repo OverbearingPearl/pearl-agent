@@ -247,9 +247,10 @@ fn surface(
                 .credential()
                 .is_some()
         })
-        // The picture key asks the platform clipboard. Installed at launch so
-        // a story can install fixed bytes instead and never touch a real one.
-        .with_picture_probe(pearl_tui::picture::read_clipboard);
+        // Paste keys and yank mirroring ask the one shared system clipboard.
+        // Installed at launch so a story can install fixed values instead and
+        // never touch a real one (ADR 110).
+        .with_clipboard(std::sync::Arc::new(pearl_clipboard::SystemClipboard));
     // Coming back to a directory carries on with it; only `--fresh` begins
     // again. A directory with nothing in it is a beginning either way.
     //

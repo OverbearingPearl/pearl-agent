@@ -44,9 +44,21 @@ asks the OS through an injected probe, stages the bytes, and binds them on
 `Enter` exactly as for a pasted path. `C-M-k` takes the last staged picture
 back off, leaving the words, and the prompt shows both keys beside the count
 while a picture is staged. The clipboard belongs to the surface and the
-human's key, never to the runner or the editors (ADR 108-109). The editor
-crates are pure text engines: their paste verb reads a register of words,
-and only the surface holds image bytes.
+human's key, never to the runner (ADR 108-109).
+
+One shared system clipboard serves both directions and every keyboard (ADR
+110). `pearl-clipboard`, in the adapters layer, reads words and pixels and
+writes words through an injected implementation; the surface installs the
+platform one at launch and a story installs fixed values. Each style's own
+paste key reaches it: plain's bracketed paste already carries outside words,
+while vim's `p` and emacs's `C-y` are met before the editor sees them -- a
+picture is staged and the key consumed, words are fed into the style's own
+register and the key is allowed through, so `3p`, named registers and `M-y`
+keep their meaning. A yank the editor just made is mirrored back out on
+change, making the register and the system clipboard one pool. The editor
+crates stay pure text engines with no OS dependency: each gained one
+`feed_words` door for the host to fill its register, and only the surface
+holds image bytes.
 
 ## Layers
 
