@@ -41,8 +41,12 @@ picture into the next request with the reason beside it. A model asks for
 evidence; it never captures the screen (ADR 104-107). A person can also put a
 picture on the system clipboard and press `C-M-i` in a draft: the surface
 asks the OS through an injected probe, stages the bytes, and binds them on
-`Enter` exactly as for a pasted path. The clipboard belongs to the surface
-and the human's key, never to the runner (ADR 108).
+`Enter` exactly as for a pasted path. `C-M-k` takes the last staged picture
+back off, leaving the words, and the prompt shows both keys beside the count
+while a picture is staged. The clipboard belongs to the surface and the
+human's key, never to the runner or the editors (ADR 108-109). The editor
+crates are pure text engines: their paste verb reads a register of words,
+and only the surface holds image bytes.
 
 ## Layers
 

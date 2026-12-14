@@ -2046,6 +2046,17 @@ impl App {
             self.paste_picture();
             return;
         }
+        // `C-M-k` is the undo of `C-M-i`: take the last picture back off the
+        // draft. Paired with the add key so a mistaken attach is reversible
+        // without a picker, and answered before the mode split so a key with
+        // no draft open says where to press (ADR 109).
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && key.modifiers.contains(KeyModifiers::ALT)
+            && key.code == KeyCode::Char('k')
+        {
+            self.drop_picture();
+            return;
+        }
         match &mut self.mode {
             Mode::Input(input) if input.focused => self.handle_input_key(key),
             _ => self.handle_normal_key(key),
@@ -4637,6 +4648,33 @@ impl App {
         }
     }
 
+    /// Take the last picture back off a focused draft on the human's key.
+    /// The last is the one just attached, so a mistaken attach is undone
+    /// without a picture picker; repeated keys peel the rest in reverse. Only
+    /// the picture goes -- the words stay, and nothing has reached the row,
+    /// so no scratch file has been written to clean up (ADR 109).
+    pub fn drop_picture(&mut self) {
+        if !matches!(self.mode, Mode::Input(_)) {
+            self.notice = Some(String::from("no draft open: press s on the row first"));
+            return;
+        }
+        let Mode::Input(input) = &mut self.mode else {
+            unreachable!()
+        };
+        let said = match input.pictures.pop() {
+            Some(_) => {
+                let left = input.pictures.len();
+                if left == 0 {
+                    format!("removed 1 picture from this draft")
+                } else {
+                    format!("removed 1 picture from this draft ({left} left)")
+                }
+            }
+            None => String::from("no picture on this draft to remove"),
+        };
+        self.notice = Some(said);
+    }
+
     /// The single line of keys: the groups flattened in their own order.
     pub fn key_items(&self) -> Vec<String> {
         // A request in hand is a move half made: the row stops being the
@@ -5035,7 +5073,14 @@ impl App {
                     }
                 };
                 if !input.pictures.is_empty() {
-                    label.push_str(&format!("{} attached · ", input.pictures.len()));
+                    // The keys travel with the count they act on: a picture
+                    // the human can take back need not be memorised as a
+                    // chord. Shown only while a picture is actually staged,
+                    // so an ordinary draft keeps its clean prompt (ADR 109).
+                    label.push_str(&format!(
+                        "{} attached · C-M-i add · C-M-k drop · ",
+                        input.pictures.len()
+                    ));
                 }
                 (label, body)
             }

@@ -40,6 +40,12 @@ a flat list you edit by keyboard.
   `C-M-i`; the same draft count, limits and `␛` drop apply as for a pasted
   path (ADR 108). A clipboard holding no picture, or a machine without the
   clipboard tool, says so in the notice; the path paste still works.
+- `C-M-k` takes the last attached picture back off the draft — the one just
+  added — and leaves the words alone; press it again to drop the one before.
+  While a picture is staged the prompt shows `C-M-i add · C-M-k drop`, so the
+  keys travel with the count. `␛` still drops the whole draft including its
+  words (ADR 109). The editor modes paste text with their own keys; a picture
+  is always the surface's, never the editor's.
 - `o` gives a topic its own git worktree; `O` queues one row that lands it
   (ADR 95).
 - `B` asks the selected row's house for its balance again, ignoring the
