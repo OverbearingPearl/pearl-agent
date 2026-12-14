@@ -38,7 +38,11 @@ rather than a path, so a model can ask for pixels it no longer carries.
 When no picture is on the row, the host tool `request_image(reason)` stops
 the row and asks the human for one; answering that question carries the new
 picture into the next request with the reason beside it. A model asks for
-evidence; it never captures the screen (ADR 104-107).
+evidence; it never captures the screen (ADR 104-107). A person can also put a
+picture on the system clipboard and press `C-M-i` in a draft: the surface
+asks the OS through an injected probe, stages the bytes, and binds them on
+`Enter` exactly as for a pasted path. The clipboard belongs to the surface
+and the human's key, never to the runner (ADR 108).
 
 ## Layers
 

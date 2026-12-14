@@ -704,6 +704,18 @@ impl std::fmt::Debug for KeyProbe {
     }
 }
 
+/// A picture the surface asks for on the human's key. A closure in a struct
+/// that is copied and printed needs a name to print as; the real one calls the
+/// platform clipboard, a story's returns fixed bytes (ADR 108).
+#[derive(Clone)]
+pub(crate) struct PictureProbe(crate::picture::PictureProbe);
+
+impl std::fmt::Debug for PictureProbe {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PictureProbe")
+    }
+}
+
 /// What the surface is doing: navigating, or typing into a prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
@@ -958,6 +970,10 @@ pub struct App {
     /// Whether a key can be found for an endpoint. Injected because finding
     /// one is the provider's business, not the surface's.
     key_probe: Option<KeyProbe>,
+    /// Where a picture comes from when the human presses the clipboard key.
+    /// None until installed; the surface installs the platform reader at
+    /// launch and a story installs fixed bytes.
+    picture_probe: Option<PictureProbe>,
     suggested: Vec<String>,
     /// The row whose writes the human asked to take back. A row and not an
     /// op: one row's ops write over each other (ADR 66).
@@ -1066,6 +1082,7 @@ impl App {
             help_at: 0,
             help_lang: Lang::En,
             key_probe: None,
+            picture_probe: None,
             suggested: Vec::new(),
             footprint: None,
             place: None,
@@ -1465,6 +1482,17 @@ impl App {
 
     pub fn with_key_probe(mut self, probe: impl Fn(&str) -> bool + Send + Sync + 'static) -> Self {
         self.key_probe = Some(KeyProbe(std::sync::Arc::new(probe)));
+        self
+    }
+
+    /// Install the reader a picture key calls. The surface installs the
+    /// platform clipboard at launch; a story installs fixed bytes so it never
+    /// touches a real clipboard.
+    pub fn with_picture_probe(
+        mut self,
+        probe: impl Fn() -> Option<crate::picture::ClipboardPicture> + Send + Sync + 'static,
+    ) -> Self {
+        self.picture_probe = Some(PictureProbe(std::sync::Arc::new(probe)));
         self
     }
 
@@ -2003,6 +2031,19 @@ impl App {
         // key nobody learns.
         if let Some(n) = move_key(key) {
             self.take_move(n);
+            return;
+        }
+        // `C-M-i` reads a picture off the clipboard. It is the host's, not an
+        // editor's: the clipboard belongs to the surface holding the human's
+        // key. Answered here, before the mode split, so a key pressed with no
+        // draft open says where to press instead of being swallowed by the
+        // queue. Checked with the raw key so a differently-spelled chord still
+        // reaches it.
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && key.modifiers.contains(KeyModifiers::ALT)
+            && key.code == KeyCode::Char('i')
+        {
+            self.paste_picture();
             return;
         }
         match &mut self.mode {
@@ -4529,6 +4570,70 @@ impl App {
         }
         if notice.is_some() {
             self.notice = notice;
+        }
+    }
+
+    /// Read a picture off the system clipboard on the human's key and stage
+    /// it in the aimed draft. The checks are the ones a pasted path gets: a
+    /// draft must be open and aimed, the model must take images, and the row's
+    /// picture budget must have room. The bytes have no path of their own, so
+    /// a stable synthetic name carries the MIME to `ImageRef`; the bytes land
+    /// in scratch only on `Enter` (ADR 108).
+    pub fn paste_picture(&mut self) {
+        if !matches!(self.mode, Mode::Input(_)) {
+            self.notice = Some(String::from("no draft open: press s on the row first"));
+            return;
+        }
+        let house = self.house_for_selection();
+        let model = self.settings.model();
+        let vision = self
+            .card_for(&house, &model)
+            .is_some_and(|card| card.vision);
+        // Read only after the cheap refusals: a text-only model or a draft
+        // with no row must not fork a platform command for a picture it will
+        // throw away.
+        let aim = match &self.mode {
+            Mode::Input(input) => input.kind.aim(),
+            _ => None,
+        };
+        let notice = if aim.is_none() {
+            Some(String::from("pictures need a row: press s on it first"))
+        } else if !vision {
+            Some(format!(
+                "{model} cannot read pictures; choose a model with image input"
+            ))
+        } else {
+            let probe = self.picture_probe.clone();
+            match probe.and_then(|read| (read.0)()) {
+                None => Some(String::from("no picture on the clipboard")),
+                Some(clip) if clip.bytes.len() > crate::picture::MAX_CLIPBOARD_BYTES => {
+                    Some(String::from("a picture may be at most ten megabytes"))
+                }
+                Some(clip) => {
+                    let Mode::Input(input) = &mut self.mode else {
+                        unreachable!()
+                    };
+                    if input.pictures.len() >= pearl_image::MAX_PER_ROW {
+                        Some(String::from("a row carries at most four pictures"))
+                    } else {
+                        let label = (input.pictures.len() + 1).to_string();
+                        let name = clip.name().to_string();
+                        match pearl_image::ImageRef::new(&label, &name, &clip.bytes) {
+                            Some(reference) => {
+                                input.pictures.push(StagedImage {
+                                    reference,
+                                    bytes: clip.bytes,
+                                });
+                                Some(format!("attached {name} to this draft"))
+                            }
+                            None => Some(String::from("that is not a picture PEARL can read")),
+                        }
+                    }
+                }
+            }
+        };
+        if let Some(said) = notice {
+            self.notice = Some(said);
         }
     }
 

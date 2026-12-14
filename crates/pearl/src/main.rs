@@ -246,7 +246,10 @@ fn surface(
             Houses::new(endpoint.to_string(), String::new)
                 .credential()
                 .is_some()
-        });
+        })
+        // The picture key asks the platform clipboard. Installed at launch so
+        // a story can install fixed bytes instead and never touch a real one.
+        .with_picture_probe(pearl_tui::picture::read_clipboard);
     // Coming back to a directory carries on with it; only `--fresh` begins
     // again. A directory with nothing in it is a beginning either way.
     //

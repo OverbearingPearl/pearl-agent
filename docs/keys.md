@@ -35,6 +35,11 @@ a flat list you edit by keyboard.
   A model without image input refuses the picture. When a row says it needs a
   picture, `s` and a pasted path are the answer — words are optional. The
   model can ask for a picture but PEARL never captures one on its own (ADR 107).
+- `C-M-i` in a draft takes a picture straight off the system clipboard — no
+  saved file, no paste of a path. Copy a screenshot, open `s`/`n`/`r`, press
+  `C-M-i`; the same draft count, limits and `␛` drop apply as for a pasted
+  path (ADR 108). A clipboard holding no picture, or a machine without the
+  clipboard tool, says so in the notice; the path paste still works.
 - `o` gives a topic its own git worktree; `O` queues one row that lands it
   (ADR 95).
 - `B` asks the selected row's house for its balance again, ignoring the

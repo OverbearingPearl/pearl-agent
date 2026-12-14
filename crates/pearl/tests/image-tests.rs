@@ -4,7 +4,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pearl_gwt::gwt;
 use pearl_money::{Card, Rate};
-use pearl_tui::{App, Input, InputKind, Mode, report_lines, screen};
+use pearl_tui::{App, ClipboardPicture, Input, InputKind, Mode, report_lines, screen};
 
 fn vision_app() -> (App, pearl_core::NodeId) {
     let queue = pearl_core::Queue::new();
@@ -93,6 +93,28 @@ gwt! {
         let said = visible(&app);
         assert!(said.contains("📎 1 error.png"), "{said}");
         assert!(!said.contains("This task needs a picture"), "{said}");
+    }
+}
+
+gwt! {
+    given "a running row and a screenshot on the system clipboard"
+    when "the human presses the clipboard picture key in a steer and Enter"
+    then "the report names the picture the row now carries" {
+        let (app, id) = vision_app();
+        let mut app = app.with_picture_probe(|| Some(ClipboardPicture::png(b"clipboard pixels".to_vec())));
+        app.queue.start(id).unwrap();
+        app.mode = Mode::Input(Input::new(InputKind::Steer(id), "what is in 图1?"));
+        app.handle_key(KeyEvent::new(
+            KeyCode::Char('i'),
+            KeyModifiers::CONTROL | KeyModifiers::ALT,
+        ));
+        assert!(app.prompt_line().contains("1 attached"));
+
+        app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+        let said = visible(&app);
+        assert!(said.contains("📎 1 clipboard.png"), "{said}");
+        assert_eq!(app.queue.images(id).len(), 1);
     }
 }
 

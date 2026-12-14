@@ -14,6 +14,7 @@ pub mod draft;
 mod fit;
 pub mod frame;
 mod marks;
+pub mod picture;
 mod style;
 mod view;
 
@@ -27,6 +28,7 @@ pub use draft::Placed;
 /// counting characters runs past the glass as soon as a title is written in
 /// Chinese, so the count is in columns everywhere, and a story can ask for it.
 pub use fit::width_of as columns;
+pub use picture::{ClipboardPicture, MAX_CLIPBOARD_BYTES};
 pub use view::{
     HELD, badge, badge_of, list_lines, list_offset, pane_rows, render, report_lines, report_offset,
 };
