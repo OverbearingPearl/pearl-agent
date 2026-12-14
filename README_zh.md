@@ -16,9 +16,9 @@ PEARL 是一个用 Rust 编写的、以队列为中心的 agent 开发环境。a
 cargo install pearl-agent
 ```
 
-每次发版都会在[发布页](https://github.com/OverbearingPearl/pearl-agent/releases)上
-为各个平台提供一个单文件可执行程序。下载之后（如果系统需要）赋予执行权限，
-直接运行即可。
+每次发版时，[发布页](https://github.com/OverbearingPearl/pearl-agent/releases)
+都会为每个平台提供一个免安装的单文件程序。下载后按需赋予可执行权限，
+直接运行就行，不用再装别的。
 
 从源码运行：
 
@@ -27,10 +27,15 @@ cargo run -p pearl-agent
 DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
 ```
 
-不带参数运行 `pearl` 会打开操作界面：一个能直接用键盘编辑的扁平列表。
-`a` 追加一行，`␠` 开始或暂停，`!` 放行当前这一行以及它后面的所有行，
-`z` 撤销最近一次写入。完整的按键表和全部启动参数见
-[docs/keys.md](docs/keys.md)。
+直接输入 `pearl`（不带参数）就会打开操作界面：一列任务，按住键盘就能改。
+
+- `a`：在光标这一行后面加一条新任务。
+- `␠`（空格）：开始或暂停光标这一条任务。
+- `!`：把光标这一条以及它下面的所有任务一起放出去执行。新写好的任务默认
+  停着不动，等这一下才开始跑。
+- `z`：撤销最近一次改动。
+
+完整的按键表和所有启动参数见 [docs/keys.md](docs/keys.md)。
 
 ## PEARL 保证什么
 
