@@ -9,8 +9,11 @@ crate owns that one question, in both directions: read the words or the picture
 that are on the clipboard, and put words back onto it.
 
 The surface injects a clipboard implementation, so a story hands fixed bytes
-and no test touches a real clipboard. The image types and the human's size
-guard come from `pearl-image`; nothing here knows a row, a provider or a queue.
+and no test touches a real clipboard. Reads need bytes; writes judge exit
+status, because `pbcopy`, `xclip` and `wl-copy` succeed without printing
+anything. Text is carried exactly, trailing break included. Pictures are
+offered as PNG, JPEG, WebP or GIF; the image types and the human's size guard
+come from `pearl-image`; nothing here knows a row, a provider or a queue.
 
 ## In the family
 

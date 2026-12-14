@@ -108,4 +108,5 @@
 | 0109 | [Take an attached picture back off the draft](0109-take-an-attached-picture-back-off-the-draft.md) | Accepted |
 | 0110 | [Share one clipboard between the OS and every editor's paste key](0110-share-one-clipboard-between-the-os-and-every-editor-s-paste-key.md) | Accepted. Amended 2026-12-14: `M-w` fills the ring and vim's `P` reads the pool; see [111](0111-a-copy-fills-the-same-clipboard-as-a-kill.md) |
 | 0111 | [A copy fills the same clipboard as a kill](0111-a-copy-fills-the-same-clipboard-as-a-kill.md) | Accepted. Amends [110](0110-share-one-clipboard-between-the-os-and-every-editor-s-paste-key.md) |
+| 0112 | [The clipboard is complete only when the platform can answer](0112-the-clipboard-is-complete-only-when-the-platform-can-answer.md) | Accepted. Amends [108](0108-read-a-picture-from-the-system-clipboard-on-the-human-s-key.md) and [110](0110-share-one-clipboard-between-the-os-and-every-editor-s-paste-key.md) |
 

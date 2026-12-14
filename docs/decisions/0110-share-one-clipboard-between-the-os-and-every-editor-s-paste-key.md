@@ -7,10 +7,13 @@ Date: 2026-12-14
 Accepted. Amended 2026-12-14 by
 [111](0111-a-copy-fills-the-same-clipboard-as-a-kill.md): emacs's `M-w` now
 fills the kill ring too, so a copy reaches the same shared clipboard. Amended
-again 2026-12-14: vim's `P` also reads the shared clipboard. Only the native
-paste keys `p`/`P`/`C-y` read outside words; `M-y`, a named register and
-`C-x r y` keep reading the editor's own store, because they ask for a place
-in that store rather than for a paste.
+again 2026-12-14: vim's `P` also reads the shared clipboard. Amended by
+[112](0112-the-clipboard-is-complete-only-when-the-platform-can-answer.md):
+writes succeed on exit status, visual-mode `p`/`P` join the pool, and the
+playground shares the same words. Only the native paste keys `p`/`P`/`C-y`
+read outside words; `M-y`, a named register and `C-x r y` keep reading the
+editor's own store, because they ask for a place in that store rather than
+for a paste.
 
 ## Context
 

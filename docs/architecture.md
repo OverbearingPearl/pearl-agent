@@ -51,14 +51,19 @@ One shared system clipboard serves both directions and every keyboard (ADR
 writes words through an injected implementation; the surface installs the
 platform one at launch and a story installs fixed values. Each style's own
 paste key reaches it: plain's bracketed paste already carries outside words,
-while vim's `p`/`P` and emacs's `C-y` are met before the editor sees them -- a
-picture is staged and the key consumed, words are fed into the style's own
-register and the key is allowed through, so `3p`, named registers and `M-y`
-keep their meaning. A yank or an emacs `M-w` copy is mirrored back out on
-change, making the register and the system clipboard one pool (ADR 110, 111).
-The editor crates stay pure text engines with no OS dependency: each gained one
-`feed_words` door for the host to fill its register, and only the surface
-holds image bytes.
+while vim's `p`/`P` (normal and visual) and emacs's `C-y` are met before the
+editor sees them -- a picture is staged and the key consumed, words are fed
+into the style's own register and the key is allowed through, so `3p` and
+`M-y` keep their meaning. A named register is left to vim: it asks for a
+place in the editor's store, not for a paste. A yank or an emacs `M-w` copy is
+mirrored back out on change, and a mirror rewrites when the clipboard no
+longer holds those words, making the register and the system clipboard one
+pool (ADR 110, 111, 112). The adapter judges writes by exit status -- a
+silent `pbcopy` is still a success -- and accepts PNG, JPEG, WebP and GIF
+pictures. The editor crates stay pure text engines with no OS dependency:
+each gained a `feed_words` door, and vim also reports a pending named
+register so a host does not steal its put. `pearl-keys-playground` installs
+the same adapter for words; only PEARL holds image bytes.
 
 ## Layers
 
