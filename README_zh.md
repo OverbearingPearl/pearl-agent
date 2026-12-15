@@ -175,10 +175,11 @@ flowchart TB
 | [docs/keys.md](docs/keys.md) | 界面按键、命令行参数、网络与端点 |
 | [docs/safety.md](docs/safety.md) | 沙箱限制、撤销、fan-out，以及它们的代价 |
 | [docs/story.md](docs/story.md) | 为什么是这个形状，以及它不是什么 |
+| [docs/testing.md](docs/testing.md) | 故事要求与测试层次 |
 | [docs/glossary.md](docs/glossary.md) | 本设计使用的词汇 |
 | [docs/roadmap.md](docs/roadmap.md) | 承诺，以及用来证明承诺的验收 |
 | [docs/decisions/decisions.md](docs/decisions/decisions.md) | 已定下的决策 |
-| [AGENTS.md](AGENTS.md) | 工作在这里如何落地 |
+| [AGENTS.md](AGENTS.md) | 项目事实与必须遵守的约束 |
 
 本文是 [README.md](README.md) 的中文版本。crate 名、命令、按键和术语保持
 英文原文，方便与代码和 `docs/` 对照；除这两个 README 之外，其余文档

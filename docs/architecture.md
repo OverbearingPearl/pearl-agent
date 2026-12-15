@@ -5,6 +5,13 @@ the human edits; the runner carries each node across the wire; the log
 remembers; the tools act inside a sandbox. This page names the units, the layers,
 and the mechanisms.
 
+## Design stance
+
+The human's attention has no object while the agent generates; the visible,
+editable queue and the report read beside it are both the product. A run proves
+the thesis before it proves a crate: a claim that ends at a struct field is a
+claim nobody has built.
+
 ## Units
 
 | Crate | Layer | Responsibility |

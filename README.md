@@ -174,10 +174,11 @@ diagram omits third-party crates; they are leaves and carry no PEARL rule.
 | [docs/keys.md](docs/keys.md) | Surface keys, CLI flags, network, endpoints |
 | [docs/safety.md](docs/safety.md) | Confinement, undo, fan-out, their cost |
 | [docs/story.md](docs/story.md) | Why this shape, and what it is not |
+| [docs/testing.md](docs/testing.md) | Story requirements and test levels |
 | [docs/glossary.md](docs/glossary.md) | The words this design uses |
 | [docs/roadmap.md](docs/roadmap.md) | Promises and the acceptance that proves them |
 | [docs/decisions/decisions.md](docs/decisions/decisions.md) | Settled decisions |
-| [AGENTS.md](AGENTS.md) | How work lands here |
+| [AGENTS.md](AGENTS.md) | Project facts and constraints |
 
 ## License
 
