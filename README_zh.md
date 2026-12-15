@@ -79,6 +79,7 @@ pearl-chat "summarize this repo"
 | `pearl-tui` | 单焦点界面 | 本工作区 |
 | [`pearl-provider`](https://github.com/OverbearingPearl/pearl-provider) | 协议无关的 provider 契约 | provider 工作区 |
 | [`pearl-openai-chat-completions`](https://github.com/OverbearingPearl/pearl-provider) | OpenAI 兼容 chat completions 协议 | provider 工作区 |
+| [`pearl-protocols`](https://github.com/OverbearingPearl/pearl-provider) | 协议选择 facade | provider 工作区 |
 | [`pearl-chat`](https://github.com/OverbearingPearl/pearl-chat) | 非交互式模型 CLI | chat CLI |
 | [`pearl-text`](https://github.com/OverbearingPearl/pearl-text) | 字符、光标、编辑词汇 | 文本基础 |
 | [`pearl-vim`](https://github.com/OverbearingPearl/pearl-vim) | vim 按键的状态机 | 编辑器 |
@@ -87,7 +88,8 @@ pearl-chat "summarize this repo"
 | [`pearl-keys-playground`](https://github.com/OverbearingPearl/pearl-keys-playground) | 试用三种按键风格 | 演示 |
 
 两个编辑器 crate 都建立在 `pearl-text` 之上，协议 crate 建立在 provider 契约之上，
-产品和 `pearl-chat` 都使用 provider crate。家族里没有任何东西反过来依赖产品。
+可执行程序通过 `pearl-protocols` 选择协议。业务 crate 只依赖契约。
+家族里没有任何东西反过来依赖产品。
 
 ### 谁依赖谁
 
@@ -129,6 +131,7 @@ flowchart TB
 
     provider("pearl-provider")
     openai("pearl-openai-chat-completions")
+    protocols("pearl-protocols")
     chat("pearl-chat")
     keys("pearl-keys-playground")
     text("pearl-text")
@@ -142,7 +145,7 @@ flowchart TB
     style core_layer fill:transparent,stroke-width:1.2px
 
     class agent,runner,tui,clipboard,money,tools,log,core,image crate;
-    class provider,openai,chat,keys,text,vim,emacs,gwt external;
+    class provider,openai,protocols,chat,keys,text,vim,emacs,gwt external;
 
     agent --> runner
     agent --> tui
@@ -150,10 +153,9 @@ flowchart TB
     agent --> log
     agent --> core
     agent --> provider
-    agent --> openai
+    agent --> protocols
 
     runner --> provider
-    runner --> openai
     runner --> tools
     runner --> log
     runner --> core_layer
@@ -165,7 +167,7 @@ flowchart TB
     tui --> emacs
 
     chat --> provider
-    chat --> openai
+    chat --> protocols
 
     keys --> clipboard
     keys --> text
@@ -178,6 +180,8 @@ flowchart TB
     core --> image
     core --> provider
     openai --> provider
+    protocols --> provider
+    protocols --> openai
     vim --> text
     emacs --> text
 
@@ -193,6 +197,7 @@ flowchart TB
 并列，是因为余额和价目表描述的是某个服务商（house），而不是队列。
 这些层次在 `config/ci.toml` 里声明，`make lint` 会拒绝违反分层的依赖。
 第三方 crate 没有画进图里：它们都是叶子，不带任何 PEARL 的规则。
+业务 crate 只依赖 `pearl-provider`；可执行程序通过 `pearl-protocols` 选择协议。
 `pearl-chat` 是建立在 provider crate 之上的独立程序，
 `pearl-keys-playground` 是建立在编辑器与剪贴板 crate 之上的独立演示程序，
 两者都不属于本工作区。

@@ -9,7 +9,7 @@
 use pearl_core::{Queue, Settings};
 use pearl_log::Store;
 use pearl_provider::{
-    Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall, Usage,
+    Completion, CompletionRequest, Function, Provider, ProviderError, RefusalKind, ToolCall, Usage,
 };
 use pearl_runner::{Policy, Runner};
 use rstest::rstest;
@@ -153,6 +153,7 @@ impl Provider for WillNotTakeMore {
             return Err(ProviderError::Refused {
                 status: 400,
                 message: String::from("this model's maximum context length is exceeded"),
+                kind: RefusalKind::ContextOverflow,
             });
         }
         Ok(if n < 14 {

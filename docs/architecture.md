@@ -19,17 +19,21 @@ claim nobody has built.
 | `pearl-core` | core | The task queue: tree data, node state machine, scheduler. The moat. |
 | `pearl-image` | core | Multimodal evidence: a row-held reference and a wire-ready picture part. |
 | `pearl-log` | log | Append-only JSONL log; fold as a projection. |
-| `pearl-provider` | adapters | One provider interface over an OpenAI-compatible wire; DeepSeek first. |
+| `pearl-clipboard` | adapters | System clipboard for words and pixels through an injected host probe. |
+| `pearl-money` | adapters | Balances and rate cards; what a house says is left and what a token bill is worth. |
 | `pearl-tools` | adapters | Read, anchored revertible edit, write; the per-OS sandbox; the workspace baseline, the copy a fan-out gives each child, and the discovery scope that says what all of them may find. |
 | `pearl-runner` | product | The loop: dispatch, call, drain steering, persist. |
 | `pearl-tui` | product | The single-focus flat view: badges for awareness, a cursor for attention, the focused task's report below it, naming the act while it runs. |
 | `pearl` | product | The command line: shape a queue, run it, watch it flow. |
 
-Five crates of this design are not directories here: `pearl-gwt` (which holds
-`pearl-gwt-macros` beside it), `pearl-text`, `pearl-vim` and `pearl-emacs` are
-git dependencies in four repositories of their own, each carrying the suite in
-its own `ci/` subtree and the stories that prove it. `config/ci.toml` here
-declares the layers of this repository's crates only.
+The provider workspace is a repository of its own: `pearl-provider` holds the
+contract, `pearl-openai-chat-completions` the wire, and `pearl-protocols` the
+selection facade. Business crates depend only on the contract; executables
+select a protocol through the facade. `pearl-gwt` (which holds
+`pearl-gwt-macros` beside it), `pearl-text`, `pearl-vim`, `pearl-emacs`,
+`pearl-chat` and `pearl-keys-playground` are also repositories of their own,
+each editor and story repository carrying the suite in its own `ci/` subtree.
+`config/ci.toml` here declares the layers of this repository's crates only.
 
 ### A picture is evidence on the row
 
@@ -79,11 +83,22 @@ A `use` may point only downward; `config/ci.toml` declares the order and the
 
 ```mermaid
 flowchart TD
-    gwt["their own repositories:<br/>pearl-gwt, pearl-gwt-macros"] --> core[core: pearl-core]
+    gwt["their own repositories:<br/>pearl-gwt, pearl-gwt-macros"] --> core[core: pearl-core, pearl-image]
     core --> log[log: pearl-log]
-    log --> adapters[adapters: pearl-provider, pearl-tools]
+    log --> adapters[adapters: pearl-clipboard, pearl-money, pearl-tools]
     adapters --> product[product: pearl-runner, pearl-tui, pearl]
     editors["their own repositories:<br/>pearl-text, pearl-emacs, pearl-vim"] --> product
+
+    provider["pearl-provider<br/>external contract"]
+    openai["pearl-openai-chat-completions<br/>external protocol"]
+    protocols["pearl-protocols<br/>external facade"]
+    chat["pearl-chat<br/>external CLI"]
+    core --> provider
+    product --> protocols
+    chat --> protocols
+    protocols --> provider
+    protocols --> openai
+    openai --> provider
 ```
 
 ## Mechanisms
@@ -1427,7 +1442,7 @@ page -- not a fresher reading of a rule already held (ADR 99).
 Balances and rate cards are facts about a house: a balance URL may live on a
 different host from the chat endpoint, and a price carries conditions that
 change with the hour. Neither is part of the queue's state machine, so
-`pearl-money` holds them beside `pearl-provider` in the adapters layer. It
+`pearl-money` holds them in the adapters layer. It
 depends on `pearl-core` only for `Cost`, the provider's own token reading; the
 queue knows nothing about money. An aside is a surface state, held in
 `pearl-tui`. A dialect is a setting the queue must validate, so it stays in
@@ -1661,7 +1676,7 @@ every rung as unspoken rather than showing a shorter menu -- a menu that
 changes shape with the endpoint teaches nothing about the endpoint, and
 `xhigh` is on it because a word one house invented is still a strength the
 others can be asked for. The translation to fields
-lives in one place, `pearl-provider`'s `wire`, so the ladder and the request
+lives in one place, `pearl-openai-chat-completions`'s `wire`, so the ladder and the request
 cannot disagree about what a word means. A house that wants a number rather
 than a word -- Anthropic's `budget_tokens`, Qwen's `thinking_budget` -- gets
 one derived from the same rung, so a number house can say the whole ladder,

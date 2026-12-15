@@ -77,9 +77,9 @@ impl Provider for Printer {
     }
 }
 
-/// The bytes of one message, as they go on the wire.
+/// A stable rendering of one message, for comparing inherited history.
 fn bytes(m: &pearl_provider::ChatMessage) -> String {
-    pearl_openai_chat_completions::wire::messages_json(std::slice::from_ref(m)).unwrap()
+    format!("{m:?}")
 }
 
 #[rstest]

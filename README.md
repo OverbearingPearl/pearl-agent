@@ -77,6 +77,7 @@ repositories of their own so a host can take only what it needs.
 | `pearl-tui` | the single-focus surface | this workspace |
 | [`pearl-provider`](https://github.com/OverbearingPearl/pearl-provider) | protocol-neutral provider contract | provider workspace |
 | [`pearl-openai-chat-completions`](https://github.com/OverbearingPearl/pearl-provider) | OpenAI-compatible chat completions wire | provider workspace |
+| [`pearl-protocols`](https://github.com/OverbearingPearl/pearl-provider) | protocol selection facade | provider workspace |
 | [`pearl-chat`](https://github.com/OverbearingPearl/pearl-chat) | non-interactive model CLI | chat CLI |
 | [`pearl-text`](https://github.com/OverbearingPearl/pearl-text) | characters, caret, edit vocabulary | text ground |
 | [`pearl-vim`](https://github.com/OverbearingPearl/pearl-vim) | vim keys as a state machine | editor |
@@ -85,8 +86,9 @@ repositories of their own so a host can take only what it needs.
 | [`pearl-keys-playground`](https://github.com/OverbearingPearl/pearl-keys-playground) | try the three key styles | demo |
 
 The editor crates build on `pearl-text`, the protocol crate builds on the
-provider contract, and the product and `pearl-chat` both build on the provider
-crates. Nothing in the family reaches back into the product.
+provider contract, and executables select a wire through `pearl-protocols`.
+Business crates depend only on the contract. Nothing in the family reaches back
+into the product.
 
 ### What depends on what
 
@@ -130,6 +132,7 @@ flowchart TB
 
     provider("pearl-provider")
     openai("pearl-openai-chat-completions")
+    protocols("pearl-protocols")
     chat("pearl-chat")
     keys("pearl-keys-playground")
     text("pearl-text")
@@ -143,7 +146,7 @@ flowchart TB
     style core_layer fill:transparent,stroke-width:1.2px
 
     class agent,runner,tui,clipboard,money,tools,log,core,image crate;
-    class provider,openai,chat,keys,text,vim,emacs,gwt external;
+    class provider,openai,protocols,chat,keys,text,vim,emacs,gwt external;
 
     agent --> runner
     agent --> tui
@@ -151,10 +154,9 @@ flowchart TB
     agent --> log
     agent --> core
     agent --> provider
-    agent --> openai
+    agent --> protocols
 
     runner --> provider
-    runner --> openai
     runner --> tools
     runner --> log
     runner --> core_layer
@@ -166,7 +168,7 @@ flowchart TB
     tui --> emacs
 
     chat --> provider
-    chat --> openai
+    chat --> protocols
 
     keys --> clipboard
     keys --> text
@@ -179,6 +181,8 @@ flowchart TB
     core --> image
     core --> provider
     openai --> provider
+    protocols --> provider
+    protocols --> openai
     vim --> text
     emacs --> text
 
@@ -195,9 +199,10 @@ the protocol contract. `pearl-money` sits beside `pearl-tools` because a
 balance or a rate card is a fact about a house, not about the queue.
 `config/ci.toml` declares the workspace layers, and `make lint` refuses a
 dependency that crosses against them. The diagram omits third-party crates;
-they are leaves and carry no PEARL rule. `pearl-chat` is a separate binary
-over the provider crates, `pearl-keys-playground` is a separate demo over the
-editor and clipboard crates, and neither is part of this workspace.
+they are leaves and carry no PEARL rule. Business crates depend only on `pearl-provider`; executables select a wire
+through `pearl-protocols`. `pearl-chat` is a separate binary over the provider
+crates, `pearl-keys-playground` is a separate demo over the editor and
+clipboard crates, and neither is part of this workspace.
 
 ## Details
 

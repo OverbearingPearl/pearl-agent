@@ -14,10 +14,10 @@ use crate::spawn::{Spawned, SubagentPool, child_copy, child_log, read_base};
 use crate::tools::ToolRegistry;
 use pearl_core::{Event, Form, Gauge, NodeId, NodeState, Queue, Scheduler, Settings};
 use pearl_log::{Entry, Meter, Role as EntryRole, Store, StoreError};
-use pearl_openai_chat_completions::wire::{Width, refusal_width};
 use pearl_provider::ImagePart;
 use pearl_provider::{
-    ChatMessage, Completion, CompletionRequest, Provider, ProviderError, Role, ToolCall,
+    ChatMessage, Completion, CompletionRequest, Provider, ProviderError, RefusalKind, Role,
+    ToolCall,
 };
 use pearl_tools::sandbox::{Network, Policy};
 use pearl_tools::{Baseline, FileSnapshot, Scope};
@@ -1880,10 +1880,13 @@ impl<P: Provider + Sync> Runner<P> {
                 // us its dialect. Believing it once is cheaper than making
                 // the human read a 400 and guess which knob to set; asking
                 // again without the field is the whole correction.
-                Err(ProviderError::Refused {
-                    status,
-                    ref message,
-                }) if !taught && names_thinking(message) => {
+                Err(ProviderError::Refused { status, kind, .. })
+                    if !taught
+                        && matches!(
+                            kind,
+                            RefusalKind::ThinkingField | RefusalKind::ThinkingRung
+                        ) =>
+                {
                     taught = true;
                     // What the endpoint rejected decides how much of the
                     // ladder goes with it. A value it would not take costs
@@ -1891,7 +1894,7 @@ impl<P: Provider + Sync> Runner<P> {
                     // and filing only the one in force would leave four more
                     // 400s waiting for the human to walk into.
                     let said = match self.settings.effort() {
-                        Some(rung) if refusal_width(message) == Width::Rung => {
+                        Some(rung) if kind == RefusalKind::ThinkingRung => {
                             let said = self.settings.refuse(rung);
                             let _ = self.settings.apply("effort auto");
                             said
@@ -1913,8 +1916,9 @@ impl<P: Provider + Sync> Runner<P> {
                 // nothing, then press space and pay for it again.
                 Err(ProviderError::Refused {
                     status,
-                    ref message,
-                }) if !overflowed && names_overflow(message) => {
+                    kind: RefusalKind::ContextOverflow,
+                    ..
+                }) if !overflowed => {
                     overflowed = true;
                     // The conversation that went out was too long, and that is
                     // the only reading of the endpoint's window that is not a
@@ -3921,35 +3925,6 @@ fn provider_role(role: EntryRole) -> Role {
         // list and has no place on the wire.
         EntryRole::Queue | EntryRole::Bill | EntryRole::Usage => Role::System,
     }
-}
-
-/// Whether a refusal is about the thinking field rather than about the
-/// request as a whole. The words are the houses' own names for it; a refusal
-/// that mentions none of them is not evidence about the dialect.
-/// Whether a refusal is the endpoint saying the prompt does not fit. Each
-/// dialect says it differently, and none of them says it with a status code
-/// of its own: a 400 for length is a 400 for anything else.
-fn names_overflow(message: &str) -> bool {
-    const SAID: [&str; 6] = [
-        "context length",
-        "context_length_exceeded",
-        "context window",
-        "prompt is too long",
-        "too many tokens",
-        "exceeds the maximum number of tokens",
-    ];
-    SAID.iter().any(|s| message.contains(s))
-}
-
-fn names_thinking(message: &str) -> bool {
-    const FIELDS: [&str; 5] = [
-        "reasoning_effort",
-        "enable_thinking",
-        "thinking_budget",
-        "budget_tokens",
-        "thinking",
-    ];
-    FIELDS.iter().any(|f| message.contains(f))
 }
 
 /// Run the suite the human named, in the trunk, and say what it said when it

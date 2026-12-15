@@ -11,7 +11,9 @@
 
 use pearl_core::{NodeState, Queue, Settings};
 use pearl_log::Store;
-use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
+use pearl_provider::{
+    Completion, CompletionRequest, Function, Provider, ProviderError, RefusalKind, ToolCall,
+};
 use pearl_runner::{Policy, Runner};
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -50,6 +52,7 @@ impl Provider for Full {
                     "This model's maximum context length is 128000 tokens. \
                      However, you requested too many tokens.",
                 ),
+                kind: RefusalKind::ContextOverflow,
             });
         }
         let round = self.rounds.fetch_add(1, Ordering::SeqCst);

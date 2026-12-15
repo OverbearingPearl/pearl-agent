@@ -9,7 +9,7 @@
 
 use pearl_core::{Queue, Settings};
 use pearl_log::Store;
-use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError, Usage};
+use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError, RefusalKind, Usage};
 use pearl_runner::{Policy, Runner};
 use tempfile::TempDir;
 
@@ -41,6 +41,7 @@ impl Provider for Refuser {
         Err(ProviderError::Refused {
             status: 401,
             message: String::from("authentication failed: no key for this model"),
+            kind: RefusalKind::Other,
         })
     }
 }

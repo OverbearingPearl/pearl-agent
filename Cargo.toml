@@ -14,8 +14,8 @@ authors = ["OverbearingPearl"]
 pearl-core = { path = "crates/pearl-core", version = "0.4.0" }
 pearl-log = { path = "crates/pearl-log", version = "0.4.0" }
 pearl-image = { path = "crates/pearl-image", version = "0.4.0" }
-pearl-provider = { git = "https://github.com/OverbearingPearl/pearl-provider.git", rev = "f7cf171d33cbfe90f2aeab7a7f51aec99b0dc70f", version = "0.4.0" }
-pearl-openai-chat-completions = { git = "https://github.com/OverbearingPearl/pearl-provider.git", rev = "f7cf171d33cbfe90f2aeab7a7f51aec99b0dc70f", version = "0.4.0" }
+pearl-provider = { git = "https://github.com/OverbearingPearl/pearl-provider.git", rev = "5d3130db196c7183b410485d17c39be178b5fdc8", version = "0.4.0" }
+pearl-protocols = { git = "https://github.com/OverbearingPearl/pearl-provider.git", rev = "5d3130db196c7183b410485d17c39be178b5fdc8", version = "0.4.0" }
 pearl-money = { path = "crates/pearl-money", version = "0.4.0" }
 pearl-clipboard = { path = "crates/pearl-clipboard", version = "0.4.0" }
 pearl-tools = { path = "crates/pearl-tools", version = "0.4.0" }

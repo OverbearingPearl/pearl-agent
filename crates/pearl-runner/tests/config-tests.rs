@@ -5,7 +5,7 @@
 
 use pearl_core::{Dialect, Effort, Queue, Settings};
 use pearl_log::Store;
-use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError};
+use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError, RefusalKind};
 use pearl_runner::Runner;
 use rstest::rstest;
 use std::sync::{Arc, Mutex};
@@ -167,9 +167,17 @@ impl Provider for Refuses {
         let first = self.seen.lock().unwrap().is_empty();
         self.seen.lock().unwrap().push(request);
         if first {
+            let kind = if self.words.contains("Unsupported parameter") {
+                RefusalKind::ThinkingField
+            } else if self.words.contains("Invalid value for 'reasoning_effort'") {
+                RefusalKind::ThinkingRung
+            } else {
+                RefusalKind::Other
+            };
             return Err(ProviderError::Refused {
                 status: 400,
                 message: self.words.clone(),
+                kind,
             });
         }
         Ok(Completion::text("ok", "mock"))
