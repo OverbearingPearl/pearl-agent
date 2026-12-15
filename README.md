@@ -61,8 +61,8 @@ The guarantees, their cost and the boundaries are in
 ## The family
 
 The product is built from this workspace; the provider crates, the `pearl-chat`
-CLI, the editor crates and the story crate live in repositories of their own
-so a host can take only what it needs.
+and `pearl-keys-playground` CLIs, the editor crates and the story crate live in
+repositories of their own so a host can take only what it needs.
 
 | Crate | Role | Repository |
 |-------|------|------------|
@@ -144,6 +144,12 @@ flowchart TB
         emacs["pearl-emacs"]
     end
 
+    subgraph sibling_layer["external · sibling programs"]
+        direction LR
+        chat["<b>pearl-chat</b><br/><small>main.rs</small>"]
+        keys["<b>pearl-keys-playground</b><br/><small>main.rs</small>"]
+    end
+
     gwt["pearl-gwt"]
 
     style product_layer fill:#f8fbff,stroke:#cbd9eb,color:#36526e
@@ -152,11 +158,12 @@ flowchart TB
     style core_layer fill:#fffaf1,stroke:#ecd7b4,color:#5b3b0b
     style provider_layer fill:#fafafa,stroke:#d9d9d9,color:#42474d,stroke-dasharray:3 3
     style family_layer fill:#fafafa,stroke:#d9d9d9,color:#42474d,stroke-dasharray:3 3
+    style sibling_layer fill:#fafafa,stroke:#d9d9d9,color:#42474d,stroke-dasharray:3 3
 
     class agent,runner,tui product;
     class clipboard,money,tools adapter;
     class log,core,image baselayer;
-    class provider,openai,text,vim,emacs external;
+    class provider,openai,text,vim,emacs,chat,keys external;
     class gwt dev;
 
     agent --> runner
@@ -184,9 +191,14 @@ flowchart TB
     vim --> text
     emacs --> text
 
+    chat --> provider_layer
+    keys --> clipboard
+    keys --> family_layer
+
     agent -. stories .-> gwt
     runner -. stories .-> gwt
     core -. stories .-> gwt
+    keys -. stories .-> gwt
 ```
 
 Dependencies inside the workspace follow the layer order: `pearl-image` sits
@@ -196,7 +208,8 @@ balance or a rate card is a fact about a house, not about the queue.
 `config/ci.toml` declares the workspace layers, and `make lint` refuses a
 dependency that crosses against them. The diagram omits third-party crates;
 they are leaves and carry no PEARL rule. `pearl-chat` is a separate binary
-over the provider crates and is not part of this workspace.
+over the provider crates, `pearl-keys-playground` is a separate demo over the
+editor and clipboard crates, and neither is part of this workspace.
 
 ## Details
 

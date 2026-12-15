@@ -62,8 +62,9 @@ pearl-chat "summarize this repo"
 
 ## 家族
 
-产品由本工作区构建；provider crate、非交互式 `pearl-chat` CLI、编辑器 crate
-和 story crate 各自独立成库，这样宿主可以只取用自己需要的部分。
+产品由本工作区构建；provider crate、非交互式 `pearl-chat` 与
+`pearl-keys-playground` CLI、编辑器 crate 和 story crate 各自独立成库，
+这样宿主可以只取用自己需要的部分。
 
 | Crate | 角色 | 仓库 |
 |-------|------|------|
@@ -142,6 +143,12 @@ flowchart TB
         emacs["pearl-emacs"]
     end
 
+    subgraph sibling_layer["external · sibling programs"]
+        direction LR
+        chat["<b>pearl-chat</b><br/><small>main.rs</small>"]
+        keys["<b>pearl-keys-playground</b><br/><small>main.rs</small>"]
+    end
+
     gwt["pearl-gwt"]
 
     style product_layer fill:#f8fbff,stroke:#cbd9eb,color:#36526e
@@ -150,11 +157,12 @@ flowchart TB
     style core_layer fill:#fffaf1,stroke:#ecd7b4,color:#5b3b0b
     style provider_layer fill:#fafafa,stroke:#d9d9d9,color:#42474d,stroke-dasharray:3 3
     style family_layer fill:#fafafa,stroke:#d9d9d9,color:#42474d,stroke-dasharray:3 3
+    style sibling_layer fill:#fafafa,stroke:#d9d9d9,color:#42474d,stroke-dasharray:3 3
 
     class agent,runner,tui product;
     class clipboard,money,tools adapter;
     class log,core,image baselayer;
-    class provider,openai,text,vim,emacs external;
+    class provider,openai,text,vim,emacs,chat,keys external;
     class gwt dev;
 
     agent --> runner
@@ -182,9 +190,14 @@ flowchart TB
     vim --> text
     emacs --> text
 
+    chat --> provider_layer
+    keys --> clipboard
+    keys --> family_layer
+
     agent -. stories .-> gwt
     runner -. stories .-> gwt
     core -. stories .-> gwt
+    keys -. stories .-> gwt
 ```
 
 工作区内部的依赖遵守分层顺序：`pearl-image` 位于 core 层最底部，
@@ -192,7 +205,9 @@ flowchart TB
 并列，是因为余额和价目表描述的是某个服务商（house），而不是队列。
 这些层次在 `config/ci.toml` 里声明，`make lint` 会拒绝违反分层的依赖。
 第三方 crate 没有画进图里：它们都是叶子，不带任何 PEARL 的规则。
-`pearl-chat` 是建立在 provider crate 之上的独立程序，不属于本工作区。
+`pearl-chat` 是建立在 provider crate 之上的独立程序，
+`pearl-keys-playground` 是建立在编辑器与剪贴板 crate 之上的独立演示程序，
+两者都不属于本工作区。
 
 ## 文档索引
 
