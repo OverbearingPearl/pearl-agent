@@ -90,97 +90,88 @@ crates. Nothing in the family reaches back into the product.
 
 ### What depends on what
 
-An arrow points from the crate that **uses** to the one it uses. When one
-crate uses every crate inside a layer, the arrow ends on the layer box instead
-of fanning out to its members; a partial dependency still names its crate.
-Colour marks the layer; only internal crates show their modules, and no arrow
-ends on a module. Grey dashed boxes are separate repositories: a crate
-boundary is all a consumer is allowed to know. Dashed arrows are dev
-dependencies, present when the stories run and absent from the shipped binary.
+Rounded boxes are crates; the surrounding groups are this workspace's layers.
+Solid boxes are built here, dashed boxes live in separate repositories, and no
+arrow ends on a module. An arrow points from the crate that **uses** to the one
+it uses. When one crate uses every crate inside a layer, the arrow ends on the
+layer box instead of fanning out to its members; a partial dependency still
+names its crate. Dashed arrows are dev dependencies, present when the stories
+run and absent from the shipped binary.
 
 ```mermaid
-%%{init: {"flowchart": {"curve": "basis", "nodeSpacing": 34, "rankSpacing": 58}, "themeVariables": {"fontSize": "13px"}}}%%
+%%{init: {"flowchart": {"curve": "linear", "htmlLabels": false, "nodeSpacing": 40, "rankSpacing": 60, "padding": 12}}}%%
 flowchart TB
-    classDef product fill:#eef4ff,stroke:#5b7fbd,color:#17324d,stroke-width:1.4px;
-    classDef adapter fill:#eaf7f2,stroke:#3f8f75,color:#1e473b,stroke-width:1.4px;
-    classDef baselayer fill:#fff4e3,stroke:#b7791f,color:#5b3b0b,stroke-width:1.4px;
-    classDef external fill:#f4f5f7,stroke:#9aa0a6,color:#42474d,stroke-width:1.2px,stroke-dasharray:4 3;
-    classDef dev fill:#f7f1ff,stroke:#8b5cf6,color:#4c1d95,stroke-width:1.2px,stroke-dasharray:4 3;
+    classDef crate fill:transparent,stroke-width:1.2px;
+    classDef external fill:transparent,stroke-width:1.2px,stroke-dasharray:5 4;
 
-    subgraph product_layer["product · shipped program"]
+    subgraph product_layer["product"]
         direction LR
-        agent["<b>pearl-agent</b><br/><small>lib.rs · main.rs</small>"]
-        runner["<b>pearl-runner</b><br/><small>facts · ground · lane<br/>runner · spawn · tools</small>"]
-        tui["<b>pearl-tui</b><br/><small>app · aside · clipboard<br/>completion · draft · fit<br/>marks · style · view</small>"]
+        agent("pearl-agent")
+        runner("pearl-runner")
+        tui("pearl-tui")
     end
 
-    subgraph adapter_layer["adapters · edges to the world"]
+    subgraph adapter_layer["adapters"]
         direction LR
-        clipboard["<b>pearl-clipboard</b><br/><small>lib</small>"]
-        money["<b>pearl-money</b><br/><small>balance · price · refresh</small>"]
-        tools["<b>pearl-tools</b><br/><small>baseline · footprint · fs<br/>images · linux · ops · place<br/>sandbox · scope · search<br/>tool · windows · worktree</small>"]
+        clipboard("pearl-clipboard")
+        money("pearl-money")
+        tools("pearl-tools")
     end
 
-    subgraph history_layer["log · append-only history"]
-        log["<b>pearl-log</b><br/><small>entry · fold<br/>store · tokens</small>"]
+    subgraph log_layer["log"]
+        log("pearl-log")
     end
 
-    subgraph core_layer["core · queue and vocabulary"]
+    subgraph core_layer["core"]
         direction LR
-        core["<b>pearl-core</b><br/><small>catalog · cost · event<br/>gauge · id · next · node · plan<br/>queue · scheduler · settings · verb</small>"]
-        image["<b>pearl-image</b><br/><small>lib</small>"]
+        core("pearl-core")
+        image("pearl-image")
     end
 
-    subgraph provider_layer["external · pearl-provider"]
-        direction LR
-        provider["<b>pearl-provider</b><br/><small>auth · dialect · effort<br/>houses · provider · types</small>"]
-        openai["<b>pearl-openai-chat-completions</b><br/><small>openai · wire</small>"]
-    end
+    provider("pearl-provider")
+    openai("pearl-openai-chat-completions")
+    chat("pearl-chat")
+    keys("pearl-keys-playground")
+    text("pearl-text")
+    vim("pearl-vim")
+    emacs("pearl-emacs")
+    gwt("pearl-gwt")
 
-    subgraph family_layer["external · editor family"]
-        direction LR
-        text["pearl-text"]
-        vim["pearl-vim"]
-        emacs["pearl-emacs"]
-    end
+    style product_layer fill:transparent,stroke-width:1.2px
+    style adapter_layer fill:transparent,stroke-width:1.2px
+    style log_layer fill:transparent,stroke-width:1.2px
+    style core_layer fill:transparent,stroke-width:1.2px
 
-    subgraph sibling_layer["external · sibling programs"]
-        direction LR
-        chat["<b>pearl-chat</b><br/><small>main.rs</small>"]
-        keys["<b>pearl-keys-playground</b><br/><small>main.rs</small>"]
-    end
-
-    gwt["pearl-gwt"]
-
-    style product_layer fill:#f8fbff,stroke:#cbd9eb,color:#36526e
-    style adapter_layer fill:#f4fbf8,stroke:#c9e6d9,color:#275447
-    style history_layer fill:#fffaf1,stroke:#ecd7b4,color:#5b3b0b
-    style core_layer fill:#fffaf1,stroke:#ecd7b4,color:#5b3b0b
-    style provider_layer fill:#fafafa,stroke:#d9d9d9,color:#42474d,stroke-dasharray:3 3
-    style family_layer fill:#fafafa,stroke:#d9d9d9,color:#42474d,stroke-dasharray:3 3
-    style sibling_layer fill:#fafafa,stroke:#d9d9d9,color:#42474d,stroke-dasharray:3 3
-
-    class agent,runner,tui product;
-    class clipboard,money,tools adapter;
-    class log,core,image baselayer;
-    class provider,openai,text,vim,emacs,chat,keys external;
-    class gwt dev;
+    class agent,runner,tui,clipboard,money,tools,log,core,image crate;
+    class provider,openai,chat,keys,text,vim,emacs,gwt external;
 
     agent --> runner
     agent --> tui
     agent --> adapter_layer
     agent --> log
     agent --> core
-    agent --> provider_layer
+    agent --> provider
+    agent --> openai
 
-    runner --> provider_layer
+    runner --> provider
+    runner --> openai
     runner --> tools
     runner --> log
     runner --> core_layer
 
     tui --> adapter_layer
     tui --> core_layer
-    tui --> family_layer
+    tui --> text
+    tui --> vim
+    tui --> emacs
+
+    chat --> provider
+    chat --> openai
+
+    keys --> clipboard
+    keys --> text
+    keys --> vim
+    keys --> emacs
 
     clipboard --> image
     money --> core
@@ -191,14 +182,11 @@ flowchart TB
     vim --> text
     emacs --> text
 
-    chat --> provider_layer
-    keys --> clipboard
-    keys --> family_layer
-
     agent -. stories .-> gwt
     runner -. stories .-> gwt
     core -. stories .-> gwt
     keys -. stories .-> gwt
+    linkStyle default stroke-width:1.2px;
 ```
 
 Dependencies inside the workspace follow the layer order: `pearl-image` sits
