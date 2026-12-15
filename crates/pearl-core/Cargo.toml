@@ -12,6 +12,7 @@ keywords = ["data-structures", "queue", "editor"]
 categories = ["development-tools"]
 
 [dependencies]
+pearl-provider.workspace = true
 pearl-image.workspace = true
 serde.workspace = true
 uuid.workspace = true

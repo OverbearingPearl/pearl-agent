@@ -260,39 +260,6 @@ pub fn host_of(url: &str) -> String {
     host.split(':').next().unwrap_or(host).to_string()
 }
 
-/// The houses whose first label is a word rather than their own name. The
-/// list is short because each entry is a claim about somebody else's machine:
-/// `open.bigmodel.cn` is Zhipu, `x.ai` is xAI, the Generative Language host is
-/// Google's, and `spark-api-open` is iFlytek's Spark.
-const ODD_HOUSE: &[(&str, &str)] = &[
-    ("open.bigmodel.cn", "bigmodel"),
-    ("x.ai", "xai"),
-    ("generativelanguage.googleapis.com", "gemini"),
-    ("spark-api-open.xf-yun.com", "spark"),
-    ("dashscope-intl.aliyuncs.com", "dashscope"),
-    ("dashscope-us.aliyuncs.com", "dashscope"),
-];
-
-/// The domains whose subdomains are deployments rather than houses. A
-/// dedicated Bailian address puts its own id where the house usually sits --
-/// `llm-…`, `token-plan` -- while the vendor is the domain it lives under, and
-/// the thinking fields belong to the gateway, not to the deployment.
-const HOUSE_SUFFIX: &[(&str, &str)] = &[
-    ("maas.aliyuncs.com", "dashscope"),
-    ("maas.qwencloudapi.com", "dashscope"),
-    ("maas.qianwenaiapi.com", "dashscope"),
-];
-
-/// The house a domain names, matched at a dot boundary so a host that merely
-/// shares the vendor's letters is not claimed.
-fn suffix_house(host: &str) -> Option<&'static str> {
-    HOUSE_SUFFIX.iter().find_map(|(suffix, house)| {
-        host.strip_suffix(suffix)
-            .filter(|head| head.is_empty() || head.ends_with('.'))
-            .map(|_| *house)
-    })
-}
-
 /// The bases the houses publish for the OpenAI-compatible layer, in the order
 /// a row is offered them. Each one is a promise that a request sent there will
 /// be answered, so an entry goes in only when the house's own documentation
@@ -356,7 +323,7 @@ pub fn base_for_host(host: &str) -> Option<String> {
     // the machine and the vendor's published base supplies the path. An odd
     // house with no exact published host is left alone -- rewriting `x.ai`
     // into `api.x.ai` would be a guess about somebody else's DNS.
-    let house = suffix_house(host)?;
+    let house = pearl_provider::auth::suffix_house(host)?;
     let published = WELL_KNOWN
         .iter()
         .find(|base| provider_name(&host_of(base)) == house)?;
@@ -367,20 +334,7 @@ pub fn base_for_host(host: &str) -> Option<String> {
 
 /// The house a machine belongs to: `api.deepseek.com` is `deepseek`.
 pub fn provider_name(machine: &str) -> String {
-    let host = machine.split(':').next().unwrap_or(machine);
-    let trimmed = host.strip_prefix("api.").unwrap_or(host);
-    if let Some((_, house)) = ODD_HOUSE.iter().find(|(m, _)| *m == trimmed) {
-        return (*house).to_string();
-    }
-    if let Some(house) = suffix_house(trimmed) {
-        return house.to_string();
-    }
-    let first = trimmed.split('.').next().unwrap_or(trimmed);
-    if first.is_empty() {
-        host.to_string()
-    } else {
-        first.to_string()
-    }
+    pearl_provider::auth::provider_name(machine)
 }
 
 /// Whether a host is an address rather than a house. `localhost`, a bare

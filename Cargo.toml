@@ -14,7 +14,8 @@ authors = ["OverbearingPearl"]
 pearl-core = { path = "crates/pearl-core", version = "0.3.9" }
 pearl-log = { path = "crates/pearl-log", version = "0.3.9" }
 pearl-image = { path = "crates/pearl-image", version = "0.3.9" }
-pearl-provider = { path = "crates/pearl-provider", version = "0.3.9" }
+pearl-provider = { path = "../pearl-provider/crates/pearl-provider", version = "0.4.0" }
+pearl-openai-chat-completions = { path = "../pearl-provider/crates/pearl-openai-chat-completions", version = "0.4.0" }
 pearl-money = { path = "crates/pearl-money", version = "0.3.9" }
 pearl-clipboard = { path = "crates/pearl-clipboard", version = "0.3.9" }
 pearl-tools = { path = "crates/pearl-tools", version = "0.3.9" }

@@ -13,9 +13,9 @@ use crate::lane::{LineClaims, WriteLane};
 use crate::spawn::{Spawned, SubagentPool, child_copy, child_log, read_base};
 use crate::tools::ToolRegistry;
 use pearl_core::{Event, Form, Gauge, NodeId, NodeState, Queue, Scheduler, Settings};
-use pearl_image::ImagePart;
 use pearl_log::{Entry, Meter, Role as EntryRole, Store, StoreError};
-use pearl_provider::wire::{Width, refusal_width};
+use pearl_openai_chat_completions::wire::{Width, refusal_width};
+use pearl_provider::ImagePart;
 use pearl_provider::{
     ChatMessage, Completion, CompletionRequest, Provider, ProviderError, Role, ToolCall,
 };
@@ -719,10 +719,7 @@ impl<P: Provider + Sync> Runner<P> {
 
     /// The names on offer, for a surface or a story that asks what is possible.
     pub fn tool_names(&self) -> Vec<String> {
-        self.all_specs()
-            .iter()
-            .map(|s| s.function.name.clone())
-            .collect()
+        self.all_specs().iter().map(|s| s.name.clone()).collect()
     }
 
     /// Fan this node out and wait for the children, then report what each one
@@ -1868,15 +1865,9 @@ impl<P: Provider + Sync> Runner<P> {
             let asked_model = self.settings.model();
             let request = CompletionRequest {
                 model: asked_model.clone(),
-                reasoning_effort: pearl_provider::wire::effort_word(
-                    self.settings.dialect(),
-                    self.settings.effort(),
-                ),
-                extra: pearl_provider::wire::thinking_fields(
-                    self.settings.dialect(),
-                    self.settings.effort(),
-                    self.settings.window(),
-                ),
+                effort: self.settings.effort(),
+                dialect: self.settings.dialect(),
+                window: self.settings.window(),
                 messages: messages.clone(),
                 stream: false,
                 tools: if drunk { Vec::new() } else { specs.clone() },
@@ -2627,15 +2618,9 @@ impl<P: Provider + Sync> Runner<P> {
         let asked_model = self.settings.model();
         let request = CompletionRequest {
             model: asked_model.clone(),
-            reasoning_effort: pearl_provider::wire::effort_word(
-                self.settings.dialect(),
-                self.settings.effort(),
-            ),
-            extra: pearl_provider::wire::thinking_fields(
-                self.settings.dialect(),
-                self.settings.effort(),
-                self.settings.window(),
-            ),
+            effort: self.settings.effort(),
+            dialect: self.settings.dialect(),
+            window: self.settings.window(),
             messages,
             stream: false,
             tools: vec![],
@@ -3362,15 +3347,9 @@ async fn run_child<P: Provider>(
         let asked_model = settings.model();
         let request = CompletionRequest {
             model: asked_model.clone(),
-            reasoning_effort: pearl_provider::wire::effort_word(
-                settings.dialect(),
-                settings.effort(),
-            ),
-            extra: pearl_provider::wire::thinking_fields(
-                settings.dialect(),
-                settings.effort(),
-                settings.window(),
-            ),
+            effort: settings.effort(),
+            dialect: settings.dialect(),
+            window: settings.window(),
             messages: messages.clone(),
             stream: false,
             tools: specs.clone(),
@@ -3795,7 +3774,7 @@ fn image_parts(images: &[pearl_image::ImageRef]) -> (Vec<ImagePart>, Vec<String>
         match std::fs::read(&reference.path) {
             Ok(bytes) if reference.matches(&bytes) => parts.push(ImagePart::new(
                 reference.label.clone(),
-                reference.mime,
+                reference.mime.as_str(),
                 bytes,
             )),
             Ok(_) => missing.push(format!(
@@ -3836,7 +3815,7 @@ fn look_image(
         ));
     }
     let said = format!("looked at 图{} {}", reference.label, reference.name);
-    let part = ImagePart::new(reference.label.clone(), reference.mime, bytes);
+    let part = ImagePart::new(reference.label.clone(), reference.mime.as_str(), bytes);
     Ok((said, vec![reference], vec![part]))
 }
 

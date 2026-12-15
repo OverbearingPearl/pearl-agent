@@ -252,11 +252,7 @@ async fn given_a_read_only_launch_when_a_child_tries_to_write_then_the_copy_stay
 fn given_a_read_only_workspace_when_its_tools_are_listed_then_no_writer_is_offered() {
     let dir = TempDir::new().unwrap();
     let tools = ToolRegistry::new(dir.path(), pearl_tools::sandbox::Policy::ReadOnly);
-    let names: Vec<String> = tools
-        .specs()
-        .iter()
-        .map(|s| s.function.name.clone())
-        .collect();
+    let names: Vec<String> = tools.specs().iter().map(|s| s.name.clone()).collect();
     assert!(
         !names
             .iter()

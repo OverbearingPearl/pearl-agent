@@ -1695,6 +1695,7 @@ dependencies = [
  "pearl-gwt",
  "pearl-log",
  "pearl-money",
+ "pearl-openai-chat-completions",
  "pearl-provider",
  "pearl-runner",
  "pearl-tools",
@@ -1721,6 +1722,7 @@ version = "0.3.9"
 dependencies = [
  "pearl-gwt",
  "pearl-image",
+ "pearl-provider",
  "rstest",
  "serde",
  "serde_json",
@@ -1792,18 +1794,24 @@ dependencies = [
 ]
 
 [[package]]
-name = "pearl-provider"
-version = "0.3.9"
+name = "pearl-openai-chat-completions"
+version = "0.4.0"
 dependencies = [
- "pearl-core",
- "pearl-image",
+ "pearl-provider",
  "reqwest",
- "rstest",
  "serde",
  "serde_json",
- "tempfile",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "pearl-provider"
+version = "0.4.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1816,6 +1824,7 @@ dependencies = [
  "pearl-gwt",
  "pearl-image",
  "pearl-log",
+ "pearl-openai-chat-completions",
  "pearl-provider",
  "pearl-tools",
  "rstest",

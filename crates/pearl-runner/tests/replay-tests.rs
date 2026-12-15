@@ -104,7 +104,7 @@ async fn given_a_row_that_called_a_tool_when_the_next_round_is_asked_then_the_to
     );
     assert_eq!(asked.tool_calls[0].function.name, "read");
     // And it is on the wire, under the name the endpoint reads.
-    let body = serde_json::to_string(&after.messages).unwrap();
+    let body = pearl_openai_chat_completions::wire::messages_json(&after.messages).unwrap();
     assert!(body.contains(r#""tool_call_id":"call_0""#), "{body}");
     assert!(body.contains(r#""tool_calls":[{"#), "{body}");
 }

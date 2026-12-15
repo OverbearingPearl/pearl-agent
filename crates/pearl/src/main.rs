@@ -13,6 +13,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use pearl_core::{Position, Queue, Request};
+use pearl_openai_chat_completions::OpenAiHouses;
 use pearl_provider::Houses;
 use pearl_runner::{Policy, Runner};
 use pearl_tools::Scope;
@@ -459,9 +460,9 @@ fn surface(
 /// another OpenAI-compatible one, and whichever endpoint the chosen candidate
 /// names once the human chooses one: the endpoint is part of the choice, so it
 /// is read per request rather than fixed at launch.
-fn houses(settings: &pearl_core::Settings) -> Houses<impl Fn() -> String + use<>> {
+fn houses(settings: &pearl_core::Settings) -> OpenAiHouses<impl Fn() -> String + use<>> {
     let live = settings.clone();
-    Houses::new(base_url(), move || live.endpoint())
+    OpenAiHouses::new(base_url(), move || live.endpoint())
 }
 
 /// The addresses the human already holds a key for, completed with the

@@ -463,9 +463,9 @@ fn given_the_doors_offered_to_a_model_when_the_fanning_one_is_read_then_it_names
     let specs = runner.all_specs();
     let door = specs
         .iter()
-        .find(|s| s.function.name == "subagent")
+        .find(|s| s.name == "subagent")
         .expect("no door offers a subagent");
-    let said = door.function.description.to_lowercase();
+    let said = door.description.to_lowercase();
     assert!(
         said.contains("out of this conversation") || said.contains("not this conversation"),
         "the door does not say where the reading stays: {said}"

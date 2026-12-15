@@ -79,7 +79,7 @@ impl Provider for Printer {
 
 /// The bytes of one message, as they go on the wire.
 fn bytes(m: &pearl_provider::ChatMessage) -> String {
-    serde_json::to_string(m).unwrap()
+    pearl_openai_chat_completions::wire::messages_json(std::slice::from_ref(m)).unwrap()
 }
 
 #[rstest]

@@ -150,11 +150,7 @@ async fn given_two_rows_when_each_is_taken_back_then_each_goes_back_in_turn() {
 fn given_the_tool_list_when_it_is_read_then_taking_a_write_back_is_offered() {
     let dir = TempDir::new().unwrap();
     let registry = pearl_runner::ToolRegistry::new(dir.path(), Policy::WorkspaceWrite);
-    let names: Vec<String> = registry
-        .specs()
-        .iter()
-        .map(|s| s.function.name.clone())
-        .collect();
+    let names: Vec<String> = registry.specs().iter().map(|s| s.name.clone()).collect();
     assert!(
         names.iter().any(|n| n.contains("revert")),
         "the model cannot take its own write back: {names:?}"

@@ -107,9 +107,9 @@ fn given_the_windows_shell_when_its_tools_are_listed_then_the_commands_it_can_ru
     let specs = tools.specs();
     let bash = specs
         .iter()
-        .find(|s| s.function.name == "bash")
+        .find(|s| s.name == "bash")
         .expect("a bash tool");
-    let about = &bash.function.description;
+    let about = &bash.description;
     assert!(about.contains("findstr"), "{about}");
     assert!(about.contains("cat"), "{about}");
 }

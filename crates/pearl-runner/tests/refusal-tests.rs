@@ -169,15 +169,12 @@ fn given_the_doors_offered_to_a_model_when_the_writing_one_is_read_then_the_name
     let specs = tools.specs();
     let write = specs
         .iter()
-        .find(|s| s.function.name == "write")
+        .find(|s| s.name == "write")
         .expect("no write door");
     assert!(
-        write
-            .function
-            .description
-            .contains("relative to the workspace root"),
+        write.description.contains("relative to the workspace root"),
         "the writing door does not say which root its name is from: {}",
-        write.function.description
+        write.description
     );
 }
 

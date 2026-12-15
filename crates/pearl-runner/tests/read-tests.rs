@@ -124,11 +124,8 @@ async fn given_a_read_when_the_tools_are_offered_then_the_range_is_offered_with_
     let tools = ToolRegistry::new(dir.path(), Policy::WorkspaceWrite);
 
     let specs = tools.specs();
-    let read = specs
-        .iter()
-        .find(|s| s.function.name == "read")
-        .expect("no read");
-    let schema = read.function.parameters.to_string();
+    let read = specs.iter().find(|s| s.name == "read").expect("no read");
+    let schema = read.parameters.to_string();
     assert!(schema.contains("offset"), "no offset offered: {schema}");
     assert!(schema.contains("limit"), "no limit offered: {schema}");
 }

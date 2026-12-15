@@ -181,7 +181,7 @@ async fn given_a_search_when_the_tools_are_offered_then_finding_is_offered_besid
 
     let specs = tools.specs();
     assert!(
-        specs.iter().any(|s| s.function.name == "search"),
+        specs.iter().any(|s| s.name == "search"),
         "the model is not offered a way to find anything"
     );
 }

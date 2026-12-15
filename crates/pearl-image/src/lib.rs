@@ -41,7 +41,7 @@ pub enum ImageMime {
 }
 
 impl ImageMime {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Png => "image/png",
             Self::Jpeg => "image/jpeg",

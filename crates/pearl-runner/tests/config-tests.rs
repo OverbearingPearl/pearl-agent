@@ -91,8 +91,8 @@ async fn given_a_shared_settings_when_the_effort_is_raised_then_the_next_request
     a.run().await.unwrap();
 
     let seen = seen.lock().unwrap();
-    assert_eq!(seen[0].reasoning_effort, None);
-    assert_eq!(seen[1].reasoning_effort.as_deref(), Some("high"));
+    assert_eq!(seen[0].effort, None);
+    assert_eq!(seen[1].effort, Some(Effort::High));
 }
 
 #[rstest]
@@ -207,9 +207,9 @@ async fn given_an_endpoint_that_does_not_know_the_field_when_it_refuses_then_eve
 
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 2, "the refusal was not retried");
-    assert_eq!(seen[0].reasoning_effort.as_deref(), Some("high"));
+    assert_eq!(seen[0].effort, Some(Effort::High));
     assert_eq!(
-        seen[1].reasoning_effort, None,
+        seen[1].effort, None,
         "the retry still carried the refused field"
     );
     assert_eq!(
@@ -271,7 +271,7 @@ async fn given_an_endpoint_that_knows_the_field_and_refuses_one_value_when_it_re
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 2, "the refusal was not retried");
     assert_eq!(
-        seen[1].reasoning_effort, None,
+        seen[1].effort, None,
         "the retry still carried the refused field"
     );
     assert_eq!(
