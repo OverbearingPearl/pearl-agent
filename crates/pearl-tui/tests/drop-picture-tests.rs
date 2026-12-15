@@ -1,7 +1,7 @@
 //! Stories for taking an accidentally attached picture back off a draft.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use pearl_money::{Card, Rate};
+use pearl_price::{Card, Rate};
 use pearl_tui::{App, ClipboardPicture, Input, InputKind, Mode};
 
 const CTRL_ALT_I: KeyModifiers = KeyModifiers::CONTROL.union(KeyModifiers::ALT);

@@ -18,7 +18,7 @@ order = ["core", "log", "adapters", "product"]
 [layers.members]
 core = ["pearl-core", "pearl-image"]
 log = ["pearl-log"]
-adapters = ["pearl-clipboard", "pearl-money", "pearl-tools"]
+adapters = ["pearl-clipboard", "pearl-tools"]
 product = ["pearl-runner", "pearl-tui", "pearl-agent"]
 
 # A stray debug macro is a thing to remove before committing, not a style.

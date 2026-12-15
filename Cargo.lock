@@ -1684,17 +1684,18 @@ dependencies = [
 
 [[package]]
 name = "pearl-agent"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "clap",
  "crossterm",
  "jiff",
+ "pearl-balance",
  "pearl-clipboard",
  "pearl-core",
  "pearl-gwt",
  "pearl-log",
- "pearl-money",
+ "pearl-price",
  "pearl-protocols",
  "pearl-provider",
  "pearl-runner",
@@ -1721,8 +1722,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pearl-balance"
+version = "0.6.0"
+source = "git+https://github.com/OverbearingPearl/pearl-money.git?rev=962b665e172b462fdd65ef385736192c6f24b0fc#962b665e172b462fdd65ef385736192c6f24b0fc"
+dependencies = [
+ "reqwest",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "pearl-clipboard"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "pearl-image",
  "rstest",
@@ -1730,7 +1741,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "pearl-gwt",
  "pearl-image",
@@ -1783,7 +1794,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-image"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "image",
  "rstest",
@@ -1792,27 +1803,13 @@ dependencies = [
 
 [[package]]
 name = "pearl-log"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "pearl-image",
  "rstest",
  "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "pearl-money"
-version = "0.5.0"
-dependencies = [
- "anyhow",
- "pearl-core",
- "reqwest",
- "rstest",
- "serde",
- "serde_json",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -1843,6 +1840,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pearl-price"
+version = "0.6.0"
+source = "git+https://github.com/OverbearingPearl/pearl-money.git?rev=962b665e172b462fdd65ef385736192c6f24b0fc#962b665e172b462fdd65ef385736192c6f24b0fc"
+dependencies = [
+ "anyhow",
+ "reqwest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pearl-protocols"
 version = "0.5.0"
 source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=09e64339539bc4c4be2644f1c789bee17aa6e9ec#09e64339539bc4c4be2644f1c789bee17aa6e9ec"
@@ -1866,7 +1874,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-runner"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "futures",
  "jiff",
@@ -1891,7 +1899,7 @@ source = "git+https://github.com/OverbearingPearl/pearl-text.git#a51116a1efa3960
 
 [[package]]
 name = "pearl-tools"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "landlock",
  "rstest",
@@ -1904,14 +1912,15 @@ dependencies = [
 
 [[package]]
 name = "pearl-tui"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "crossterm",
+ "pearl-balance",
  "pearl-clipboard",
  "pearl-core",
  "pearl-emacs",
  "pearl-image",
- "pearl-money",
+ "pearl-price",
  "pearl-text",
  "pearl-tools",
  "pearl-vim",

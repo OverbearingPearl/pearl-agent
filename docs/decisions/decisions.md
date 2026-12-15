@@ -113,4 +113,5 @@
 | 0114 | [A host verb lets the editor name recentering](0114-a-host-verb-lets-the-editor-name-recentering.md) | Accepted. Extends [27](0027-why-the-editors-are-crates-of-their-own.md) and |
 | 0115 | [Why business crates see only the provider contract](0115-why-business-crates-see-only-the-provider-contract.md) | Accepted |
 | 0116 | [Why Gemini starts with generateContent](0116-why-gemini-starts-with-generatecontent.md) | Accepted |
+| 0117 | [Why price and balance are separate crates](0117-why-price-and-balance-are-separate-crates.md) | Accepted |
 

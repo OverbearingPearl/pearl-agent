@@ -4,10 +4,11 @@
 
 - `pearl-provider` (with its `pearl-openai-chat-completions`,
   `pearl-openai-responses`, `pearl-anthropic-messages`,
-  `pearl-gemini-generate-content`, and `pearl-protocols` crates), `pearl-gwt`,
-  `pearl-text`, `pearl-emacs`, and `pearl-vim` are external repositories.
-  Change one there first, then update this workspace's dependency revision and
-  `Cargo.lock`.
+  `pearl-gemini-generate-content`, and `pearl-protocols` crates), the
+  `pearl-money` workspace (`pearl-price`, `pearl-balance`, `pearl-money`),
+  `pearl-gwt`, `pearl-text`, `pearl-emacs`, and `pearl-vim` are external
+  repositories. Change one there first, then update this workspace's
+  dependency revision and `Cargo.lock`.
 - Business crates depend only on `pearl-provider`; executables select a
   protocol through `pearl-protocols`.
 - `config/ci.toml` declares the layers of this repository's crates only.

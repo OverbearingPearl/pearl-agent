@@ -60,9 +60,10 @@ The guarantees, their cost and the boundaries are in
 
 ## The family
 
-The product is built from this workspace; the provider crates, the `pearl-chat`
-and `pearl-keys-playground` CLIs, the editor crates and the story crate live in
-repositories of their own so a host can take only what it needs.
+The product is built from this workspace; the provider crates, the money
+workspace, the `pearl-chat` and `pearl-keys-playground` CLIs, the editor crates
+and the story crate live in repositories of their own so a host can take only
+what it needs.
 
 | Crate | Role | Repository |
 |-------|------|------------|
@@ -71,10 +72,12 @@ repositories of their own so a host can take only what it needs.
 | `pearl-image` | image evidence and wire-ready picture parts | this workspace |
 | `pearl-log` | append-only log, fold as projection | this workspace |
 | `pearl-clipboard` | system clipboard for words and pixels | this workspace |
-| `pearl-money` | balances and rate cards | this workspace |
 | `pearl-runner` | the loop that drains the queue | this workspace |
 | `pearl-tools` | read, edit, write, confined shell | this workspace |
 | `pearl-tui` | the single-focus surface | this workspace |
+| [`pearl-price`](https://github.com/OverbearingPearl/pearl-money) | model prices, discounts, bill estimates | money workspace |
+| [`pearl-balance`](https://github.com/OverbearingPearl/pearl-money) | account balances and credits | money workspace |
+| [`pearl-money`](https://github.com/OverbearingPearl/pearl-money) | price and balance CLI | money workspace |
 | [`pearl-provider`](https://github.com/OverbearingPearl/pearl-provider) | protocol-neutral provider contract | provider workspace |
 | [`pearl-openai-chat-completions`](https://github.com/OverbearingPearl/pearl-provider) | OpenAI-compatible chat completions wire | provider workspace |
 | [`pearl-openai-responses`](https://github.com/OverbearingPearl/pearl-provider) | OpenAI Responses API wire | provider workspace |
@@ -119,7 +122,6 @@ flowchart TB
     subgraph adapter_layer["adapters"]
         direction LR
         clipboard("pearl-clipboard")
-        money("pearl-money")
         tools("pearl-tools")
     end
 
@@ -145,14 +147,17 @@ flowchart TB
     vim("pearl-vim")
     emacs("pearl-emacs")
     gwt("pearl-gwt")
+    price("pearl-price")
+    balance("pearl-balance")
+    money("pearl-money")
 
     style product_layer fill:transparent,stroke-width:1.2px
     style adapter_layer fill:transparent,stroke-width:1.2px
     style log_layer fill:transparent,stroke-width:1.2px
     style core_layer fill:transparent,stroke-width:1.2px
 
-    class agent,runner,tui,clipboard,money,tools,log,core,image crate;
-    class provider,openai,responses,anthropic,gemini,protocols,chat,keys,text,vim,emacs,gwt external;
+    class agent,runner,tui,clipboard,tools,log,core,image crate;
+    class provider,openai,responses,anthropic,gemini,protocols,chat,keys,text,vim,emacs,gwt,price,balance,money external;
 
     agent --> runner
     agent --> tui
@@ -161,6 +166,8 @@ flowchart TB
     agent --> core
     agent --> provider
     agent --> protocols
+    agent --> price
+    agent --> balance
 
     runner --> provider
     runner --> tools
@@ -172,9 +179,12 @@ flowchart TB
     tui --> text
     tui --> vim
     tui --> emacs
+    tui --> price
+    tui --> balance
 
     chat --> provider
     chat --> protocols
+    chat --> price
 
     keys --> clipboard
     keys --> text
@@ -182,7 +192,8 @@ flowchart TB
     keys --> emacs
 
     clipboard --> image
-    money --> core
+    money --> price
+    money --> balance
     log --> image
     core --> image
     core --> provider
@@ -207,14 +218,15 @@ flowchart TB
 
 Dependencies inside the workspace follow the layer order: `pearl-image` sits
 at the bottom of the core layer, and `pearl-provider` sits beneath the core as
-the protocol contract. `pearl-money` sits beside `pearl-tools` because a
-balance or a rate card is a fact about a house, not about the queue.
-`config/ci.toml` declares the workspace layers, and `make lint` refuses a
-dependency that crosses against them. The diagram omits third-party crates;
-they are leaves and carry no PEARL rule. Business crates depend only on `pearl-provider`; executables select a wire
-through `pearl-protocols`. `pearl-chat` is a separate binary over the provider
-crates, `pearl-keys-playground` is a separate demo over the editor and
-clipboard crates, and neither is part of this workspace.
+the protocol contract. `pearl-price` and `pearl-balance` live in the money
+workspace: prices are model facts, balances are house/account facts, and
+neither belongs to the queue. `config/ci.toml` declares the workspace layers,
+and `make lint` refuses a dependency that crosses against them. The diagram
+omits third-party crates; they are leaves and carry no PEARL rule. Business
+crates depend only on `pearl-provider`; executables select a wire through
+`pearl-protocols`. `pearl-chat` is a separate binary over the provider crates
+and `pearl-price`; `pearl-keys-playground` is a separate demo over the editor
+and clipboard crates, and neither is part of this workspace.
 
 ## Details
 

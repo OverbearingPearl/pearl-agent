@@ -17,7 +17,7 @@ use crate::draft;
 use pearl_core::{
     Effort, Form, Gauge, Keys, NodeId, NodeState, Position, Queue, QueueError, Request, Settings,
 };
-use pearl_money::Card;
+use pearl_price::Card;
 use pearl_text::{Buffer, Code, Command, Encoding, Key, KeyMap, Outcome, Plain};
 use pearl_tools::{Scope, worktree};
 
@@ -1068,7 +1068,7 @@ pub struct App {
     /// reads it while drawing: a billing round trip never holds a key.
     pub balance_slot: Option<BalanceSlot>,
     /// The one-shot ask for a fresh balance, honored on the next driver tick.
-    pub balance_signal: Option<pearl_money::balance::Signal>,
+    pub balance_signal: Option<pearl_balance::Signal>,
     /// The house the current reading belongs to. A key cannot ask a house
     /// that publishes no endpoint to answer.
     pub balance_house: Option<String>,
@@ -1103,12 +1103,23 @@ pub struct App {
 
 /// The display name of the fetcher's state, re-exported so a story can say
 /// what the surface shows without importing the adapter that fetched it.
-pub use pearl_money::balance::{BalanceState, Slot as BalanceSlot};
+pub use pearl_balance::{BalanceState, Slot as BalanceSlot};
 
 /// The name, as a single line of Unicode art. Plain letters when the window is
 /// too narrow to spend columns on a wordmark.
 pub fn wordmark() -> &'static str {
     "\u{1d5e3}\u{1d5d8}\u{1d5d4}\u{1d5e5}\u{1d5df}"
+}
+
+fn price_usage(cost: &pearl_core::Cost) -> pearl_price::Usage {
+    pearl_price::Usage {
+        prompt_tokens: cost.up,
+        completion_tokens: cost.down,
+        cached_tokens: cost.cached,
+        image_parts: cost.images,
+        rounds: cost.rounds,
+        actual_usd_nano: cost.actual_usd_nano,
+    }
 }
 
 impl App {
@@ -1199,7 +1210,7 @@ impl App {
 
     pub fn set_balance(&mut self, house: &str, state: BalanceState, at: i64) {
         self.balance_house = Some(house.to_string());
-        if !pearl_money::supports(house) {
+        if !pearl_balance::supports(house) {
             self.balance = Some(BalanceState::Unsupported);
             self.balance_at = None;
             return;
@@ -1217,7 +1228,7 @@ impl App {
     }
 
     /// Attach the one-shot ask the `B` key sets and the fetcher hears.
-    pub fn with_balance_signal(mut self, signal: pearl_money::balance::Signal) -> Self {
+    pub fn with_balance_signal(mut self, signal: pearl_balance::Signal) -> Self {
         self.balance_signal = Some(signal);
         self
     }
@@ -1285,7 +1296,7 @@ impl App {
 
     fn balance_line(&self, state: &BalanceState, at: i64, now: i64) -> String {
         let when = || -> String {
-            let left = pearl_money::balance::TTL_MS - now.saturating_sub(at);
+            let left = pearl_balance::TTL_MS - now.saturating_sub(at);
             if left > 0 {
                 format!("{}s", left / 1000)
             } else {
@@ -1296,8 +1307,16 @@ impl App {
             BalanceState::Unsupported => String::new(),
             BalanceState::Pending => String::from("bal …"),
             BalanceState::Failed => String::from("bal ?"),
-            BalanceState::Ready(value) => format!("bal {value} {}", when()),
-            BalanceState::Stale(value) => format!("bal ~{value} {}", when()),
+            BalanceState::Ready(balance) => format!(
+                "bal {} {}",
+                pearl_price::money(&balance.value, &balance.unit),
+                when()
+            ),
+            BalanceState::Stale(balance) => format!(
+                "bal ~{} {}",
+                pearl_price::money(&balance.value, &balance.unit),
+                when()
+            ),
         }
     }
 
@@ -1348,7 +1367,8 @@ impl App {
                 match self.card_for(billed_house, asked_model) {
                     Some(card) => {
                         nano = nano.saturating_add(
-                            pearl_money::estimate_nano(card, &c.cost, c.at).unwrap_or(0),
+                            pearl_price::estimate_nano(card, &price_usage(&c.cost), c.at)
+                                .unwrap_or(0),
                         );
                         if unit.is_none() {
                             unit = Some(card.currency.clone());
@@ -1375,10 +1395,10 @@ impl App {
             .map(|(label, nano, all_actual, unit)| {
                 let amount = format!("{}", nano as f64 / 1e9);
                 let said = if all_actual {
-                    pearl_money::money(&amount, "USD")
+                    pearl_price::money(&amount, "USD")
                 } else {
                     let unit = unit.as_deref().unwrap_or("USD");
-                    format!("≈{}", pearl_money::money(&amount, unit))
+                    format!("≈{}", pearl_price::money(&amount, unit))
                 };
                 format!("{label}{said}")
             })
@@ -2505,7 +2525,7 @@ impl App {
                     .clone()
                     .unwrap_or_else(|| self.settings.endpoint());
                 let house = pearl_core::catalog::house_of(&house).unwrap_or(house);
-                if pearl_money::supports(&house) {
+                if pearl_balance::supports(&house) {
                     if let Some(signal) = &self.balance_signal {
                         signal.request();
                         self.notice = Some(String::from("balance: asking again"));

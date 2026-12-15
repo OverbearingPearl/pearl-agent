@@ -51,12 +51,12 @@ impl pearl_clipboard::Clipboard for FakeClipboard {
     }
 }
 
-fn vision_card() -> pearl_money::Card {
-    pearl_money::Card {
+fn vision_card() -> pearl_price::Card {
+    pearl_price::Card {
         house: "any".into(),
         key: "any".into(),
         currency: "USD".into(),
-        rate: pearl_money::Rate {
+        rate: pearl_price::Rate {
             prompt: 1,
             completion: 1,
             cached: 1,
@@ -213,11 +213,11 @@ fn given_vim_normal_when_p_is_pressed_with_a_picture_on_the_clipboard_then_it_is
     let mut app = app_vim(Keys::Vim);
     let (id, _) = app.queue.append("task");
     // A vision card so the picture is accepted.
-    let card = pearl_money::Card {
+    let card = pearl_price::Card {
         house: "any".into(),
         key: "any".into(),
         currency: "USD".into(),
-        rate: pearl_money::Rate {
+        rate: pearl_price::Rate {
             prompt: 1,
             completion: 1,
             cached: 1,
@@ -324,11 +324,11 @@ fn given_an_internal_yank_then_p_then_the_internal_words_win_not_a_stale_clipboa
 fn given_emacs_when_c_y_is_pressed_with_a_picture_then_it_is_staged() {
     let mut app = app_vim(Keys::Emacs);
     let (id, _) = app.queue.append("task");
-    let card = pearl_money::Card {
+    let card = pearl_price::Card {
         house: "any".into(),
         key: "any".into(),
         currency: "USD".into(),
-        rate: pearl_money::Rate {
+        rate: pearl_price::Rate {
             prompt: 1,
             completion: 1,
             cached: 1,

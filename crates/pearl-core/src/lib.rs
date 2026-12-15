@@ -7,7 +7,8 @@
 //!
 //! The queue's vocabulary lives here too: nodes, verbs, settings, the ledger
 //! of tokens a round spent. A number a vendor publishes about money is not
-//! part of that vocabulary; balances and rate cards live in `pearl-money`.
+//! part of that vocabulary; rate cards live in `pearl-price` and
+//! balances in `pearl-balance`.
 
 pub mod catalog;
 pub mod cost;

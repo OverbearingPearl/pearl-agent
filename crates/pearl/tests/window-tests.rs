@@ -4,7 +4,7 @@
 
 use pearl_core::{Cost, Gauge, Queue};
 use pearl_gwt::gwt;
-use pearl_money::{Card, Rate};
+use pearl_price::{Card, Rate};
 use pearl_tui::App;
 
 const NOW: i64 = 1797249600000;
@@ -255,7 +255,7 @@ fn reasoner_card() -> Card {
     Card {
         key: String::from("deepseek-reasoner"),
         // Tenfold the flash rate, so a wrong card reads as a wrong amount.
-        rate: pearl_money::Rate {
+        rate: pearl_price::Rate {
             prompt: 10_000,
             completion: 40_000,
             cached: 200,
@@ -333,12 +333,12 @@ gwt! {
 
 fn cny_card_with_peak() -> Card {
     let mut card = cny_card();
-    card.overrides = vec![pearl_money::Override {
+    card.overrides = vec![pearl_price::Override {
         days: 0b0011_1110,
         start: Some(900),
         end: Some(1200),
         tz_offset_minutes: 480,
-        rate: pearl_money::Rate {
+        rate: pearl_price::Rate {
             prompt: 2000,
             completion: 8000,
             cached: 40,
@@ -346,7 +346,7 @@ fn cny_card_with_peak() -> Card {
         has_prompt: true,
         has_completion: true,
         has_cached: true,
-        ..pearl_money::Override::default()
+        ..pearl_price::Override::default()
     }];
     card
 }

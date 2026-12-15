@@ -20,7 +20,6 @@ claim nobody has built.
 | `pearl-image` | core | Multimodal evidence: a row-held reference and a wire-ready picture part. |
 | `pearl-log` | log | Append-only JSONL log; fold as a projection. |
 | `pearl-clipboard` | adapters | System clipboard for words and pixels through an injected host probe. |
-| `pearl-money` | adapters | Balances and rate cards; what a house says is left and what a token bill is worth. |
 | `pearl-tools` | adapters | Read, anchored revertible edit, write; the per-OS sandbox; the workspace baseline, the copy a fan-out gives each child, and the discovery scope that says what all of them may find. |
 | `pearl-runner` | product | The loop: dispatch, call, drain steering, persist. |
 | `pearl-tui` | product | The single-focus flat view: badges for awareness, a cursor for attention, the focused task's report below it, naming the act while it runs. |
@@ -32,11 +31,17 @@ contract; `pearl-openai-chat-completions`, `pearl-openai-responses`,
 and `pearl-protocols` is the selection facade. Gemini speaks native
 `generateContent` first, not `streamGenerateContent`, while the contract
 returns one completion (ADR 116). Business crates depend only on the contract;
-executables select a protocol through the facade (ADR 115). `pearl-gwt` (which holds
-`pearl-gwt-macros` beside it), `pearl-text`, `pearl-vim`, `pearl-emacs`,
-`pearl-chat` and `pearl-keys-playground` are also repositories of their own,
-each editor and story repository carrying the suite in its own `ci/` subtree.
-`config/ci.toml` here declares the layers of this repository's crates only.
+executables select a protocol through the facade (ADR 115).
+
+The money workspace is another repository of its own: `pearl-price` prices
+model tokens and discounts, `pearl-balance` reports a house/account balance,
+and `pearl-money` is the CLI over both. Prices are model facts and balances
+are house/account facts; neither belongs to the queue. `pearl-gwt` (which
+holds `pearl-gwt-macros` beside it), `pearl-text`, `pearl-vim`,
+`pearl-emacs`, `pearl-chat` and `pearl-keys-playground` are also repositories
+of their own, each editor and story repository carrying the suite in its own
+`ci/` subtree. `config/ci.toml` here declares the layers of this repository's
+crates only.
 
 ### A picture is evidence on the row
 
@@ -88,7 +93,7 @@ A `use` may point only downward; `config/ci.toml` declares the order and the
 flowchart TD
     gwt["their own repositories:<br/>pearl-gwt, pearl-gwt-macros"] --> core[core: pearl-core, pearl-image]
     core --> log[log: pearl-log]
-    log --> adapters[adapters: pearl-clipboard, pearl-money, pearl-tools]
+    log --> adapters[adapters: pearl-clipboard, pearl-tools]
     adapters --> product[product: pearl-runner, pearl-tui, pearl]
     editors["their own repositories:<br/>pearl-text, pearl-emacs, pearl-vim"] --> product
 
@@ -96,9 +101,17 @@ flowchart TD
     openai["protocol crates:<br/>chat-completions · responses<br/>anthropic-messages · gemini"]
     protocols["pearl-protocols<br/>external facade"]
     chat["pearl-chat<br/>external CLI"]
+    price["pearl-price<br/>external library"]
+    balance["pearl-balance<br/>external library"]
+    money["pearl-money<br/>external CLI"]
     core --> provider
     product --> protocols
+    product --> price
+    product --> balance
     chat --> protocols
+    chat --> price
+    money --> price
+    money --> balance
     protocols --> provider
     protocols --> openai
     openai --> provider
@@ -1445,9 +1458,8 @@ page -- not a fresher reading of a rule already held (ADR 99).
 Balances and rate cards are facts about a house: a balance URL may live on a
 different host from the chat endpoint, and a price carries conditions that
 change with the hour. Neither is part of the queue's state machine, so
-`pearl-money` holds them in the adapters layer. It
-depends on `pearl-core` only for `Cost`, the provider's own token reading; the
-queue knows nothing about money. An aside is a surface state, held in
+`pearl-price` and `pearl-balance` hold them in the separate money workspace.
+They depend on no agent crate; the queue knows nothing about money. An aside is a surface state, held in
 `pearl-tui`. A dialect is a setting the queue must validate, so it stays in
 `pearl-core` (ADR 100).
 

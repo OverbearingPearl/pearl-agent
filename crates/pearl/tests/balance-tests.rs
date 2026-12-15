@@ -15,7 +15,7 @@ gwt! {
     then "the line names the amount, its sign and the seconds until refresh" {
         let app = App::new(Queue::new()).with_balance(
             "deepseek",
-            BalanceState::Ready("¥110".into()),
+            BalanceState::Ready(pearl_balance::Balance::new("deepseek", "110.00", "CNY")),
             NOW - 120_000,
         );
         let line = app.balance_item_at(NOW).expect("no balance was shown");
@@ -30,7 +30,7 @@ gwt! {
     then "the last value stands with a wave and a due mark" {
         let app = App::new(Queue::new()).with_balance(
             "deepseek",
-            BalanceState::Stale("¥110".into()),
+            BalanceState::Stale(pearl_balance::Balance::new("deepseek", "110.00", "CNY")),
             NOW - 420_000,
         );
         let line = app.balance_item_at(NOW).expect("the known balance was erased");
@@ -73,9 +73,9 @@ gwt! {
     given "a balance signal held by the surface"
     when "the refresh key is pressed"
     then "the fetcher is asked again without waiting for a round trip" {
-        let signal = pearl_money::balance::Signal::default();
+        let signal = pearl_balance::Signal::default();
         let mut app = App::new(Queue::new())
-            .with_balance("deepseek", BalanceState::Ready("¥110".into()), NOW)
+            .with_balance("deepseek", BalanceState::Ready(pearl_balance::Balance::new("deepseek", "110.00", "CNY")), NOW)
             .with_balance_signal(signal.clone());
         app.handle_key(pearl_tui::key(KeyCode::Char('B')));
         assert!(signal.take(), "the key did not ask for a fresh balance");
@@ -90,7 +90,7 @@ gwt! {
     given "a house with no balance endpoint"
     when "the refresh key is pressed"
     then "no fetch is asked for and the row stays silent" {
-        let signal = pearl_money::balance::Signal::default();
+        let signal = pearl_balance::Signal::default();
         let mut app = App::new(Queue::new())
             .with_balance("openai", BalanceState::Unsupported, NOW)
             .with_balance_signal(signal.clone());
@@ -115,6 +115,6 @@ gwt! {
             .unwrap_or_else(|| String::from("local"));
         assert_eq!(address, launch);
         assert_eq!(house, "deepseek");
-        assert!(pearl_money::supports(&house));
+        assert!(pearl_balance::supports(&house));
     }
 }

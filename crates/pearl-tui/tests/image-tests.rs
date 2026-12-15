@@ -1,7 +1,7 @@
 //! Stories for handing a picture to a row.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use pearl_money::{Card, Rate};
+use pearl_price::{Card, Rate};
 use pearl_tui::{App, Input, InputKind, Mode, report_lines};
 
 fn vision_app() -> (App, pearl_core::NodeId) {

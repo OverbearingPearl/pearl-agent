@@ -63,7 +63,7 @@ pearl-chat "summarize this repo"
 
 ## 家族
 
-产品由本工作区构建；provider crate、非交互式 `pearl-chat` 与
+产品由本工作区构建；provider crate、money 工作区、非交互式 `pearl-chat` 与
 `pearl-keys-playground` CLI、编辑器 crate 和 story crate 各自独立成库，
 这样宿主可以只取用自己需要的部分。
 
@@ -74,10 +74,12 @@ pearl-chat "summarize this repo"
 | `pearl-image` | 图片证据与请求用的图片部件 | 本工作区 |
 | `pearl-log` | 只追加日志，折叠即投影 | 本工作区 |
 | `pearl-clipboard` | 系统剪贴板的文字与图片 | 本工作区 |
-| `pearl-money` | 余额与价目表 | 本工作区 |
 | `pearl-runner` | 把队列干空的循环 | 本工作区 |
 | `pearl-tools` | 读、编辑、写、受限 shell | 本工作区 |
 | `pearl-tui` | 单焦点界面 | 本工作区 |
+| [`pearl-price`](https://github.com/OverbearingPearl/pearl-money) | 模型定价、折扣与花费估算 | money 工作区 |
+| [`pearl-balance`](https://github.com/OverbearingPearl/pearl-money) | 账户余额与积分查询 | money 工作区 |
+| [`pearl-money`](https://github.com/OverbearingPearl/pearl-money) | 定价与余额查询 CLI | money 工作区 |
 | [`pearl-provider`](https://github.com/OverbearingPearl/pearl-provider) | 协议无关的 provider 契约 | provider 工作区 |
 | [`pearl-openai-chat-completions`](https://github.com/OverbearingPearl/pearl-provider) | OpenAI 兼容 chat completions 协议 | provider 工作区 |
 | [`pearl-openai-responses`](https://github.com/OverbearingPearl/pearl-provider) | OpenAI Responses API 协议 | provider 工作区 |
@@ -119,7 +121,6 @@ flowchart TB
     subgraph adapter_layer["adapters"]
         direction LR
         clipboard("pearl-clipboard")
-        money("pearl-money")
         tools("pearl-tools")
     end
 
@@ -145,14 +146,17 @@ flowchart TB
     vim("pearl-vim")
     emacs("pearl-emacs")
     gwt("pearl-gwt")
+    price("pearl-price")
+    balance("pearl-balance")
+    money("pearl-money")
 
     style product_layer fill:transparent,stroke-width:1.2px
     style adapter_layer fill:transparent,stroke-width:1.2px
     style log_layer fill:transparent,stroke-width:1.2px
     style core_layer fill:transparent,stroke-width:1.2px
 
-    class agent,runner,tui,clipboard,money,tools,log,core,image crate;
-    class provider,openai,responses,anthropic,gemini,protocols,chat,keys,text,vim,emacs,gwt external;
+    class agent,runner,tui,clipboard,tools,log,core,image crate;
+    class provider,openai,responses,anthropic,gemini,protocols,chat,keys,text,vim,emacs,gwt,price,balance,money external;
 
     agent --> runner
     agent --> tui
@@ -161,6 +165,8 @@ flowchart TB
     agent --> core
     agent --> provider
     agent --> protocols
+    agent --> price
+    agent --> balance
 
     runner --> provider
     runner --> tools
@@ -172,9 +178,12 @@ flowchart TB
     tui --> text
     tui --> vim
     tui --> emacs
+    tui --> price
+    tui --> balance
 
     chat --> provider
     chat --> protocols
+    chat --> price
 
     keys --> clipboard
     keys --> text
@@ -182,7 +191,8 @@ flowchart TB
     keys --> emacs
 
     clipboard --> image
-    money --> core
+    money --> price
+    money --> balance
     log --> image
     core --> image
     core --> provider
@@ -206,12 +216,12 @@ flowchart TB
 ```
 
 工作区内部的依赖遵守分层顺序：`pearl-image` 位于 core 层最底部，
-`pearl-provider` 作为协议契约定在 core 之下。`pearl-money` 与 `pearl-tools`
-并列，是因为余额和价目表描述的是某个服务商（house），而不是队列。
+`pearl-provider` 作为协议契约定在 core 之下。`pearl-price` 与 `pearl-balance`
+位于 money 工作区：定价是模型事实，余额是 house/账户事实，都不属于队列。
 这些层次在 `config/ci.toml` 里声明，`make lint` 会拒绝违反分层的依赖。
 第三方 crate 没有画进图里：它们都是叶子，不带任何 PEARL 的规则。
 业务 crate 只依赖 `pearl-provider`；可执行程序通过 `pearl-protocols` 选择协议。
-`pearl-chat` 是建立在 provider crate 之上的独立程序，
+`pearl-chat` 是建立在 provider crate 与 `pearl-price` 之上的独立程序，
 `pearl-keys-playground` 是建立在编辑器与剪贴板 crate 之上的独立演示程序，
 两者都不属于本工作区。
 

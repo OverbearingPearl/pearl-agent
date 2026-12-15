@@ -1,7 +1,7 @@
 //! Stories for the life of a picture after it reaches a draft.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use pearl_money::{Card, Rate};
+use pearl_price::{Card, Rate};
 use pearl_tui::{App, Input, InputKind, Mode};
 
 fn vision_app() -> (App, pearl_core::NodeId) {

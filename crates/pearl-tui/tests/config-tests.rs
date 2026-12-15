@@ -208,11 +208,11 @@ fn given_a_bill_and_a_balance_when_the_header_is_drawn_then_both_readings_are_on
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_millis() as i64;
-    let card = pearl_money::Card {
+    let card = pearl_price::Card {
         house: String::from("deepseek"),
         key: String::from("deepseek-chat"),
         currency: String::from("CNY"),
-        rate: pearl_money::Rate {
+        rate: pearl_price::Rate {
             prompt: 1_000,
             completion: 4_000,
             cached: 20,
@@ -227,7 +227,9 @@ fn given_a_bill_and_a_balance_when_the_header_is_drawn_then_both_readings_are_on
         .with_rate(card)
         .with_balance(
             "deepseek",
-            pearl_tui::BalanceState::Ready(String::from("¥110")),
+            pearl_tui::BalanceState::Ready(pearl_balance::Balance::new(
+                "deepseek", "110.00", "CNY",
+            )),
             now,
         );
     let drawn = screen(&app, 150, 22);

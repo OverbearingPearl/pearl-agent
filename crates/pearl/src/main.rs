@@ -167,11 +167,8 @@ fn usage(path: &std::path::Path) -> Result<()> {
 /// that cannot be parsed is skipped; a snapshot with no cards at all is
 /// refused rather than written over one that worked.
 async fn price_refresh() -> Result<()> {
-    let dir = pearl_agent::config_path()
-        .parent()
-        .context("finding the config directory")?
-        .to_path_buf();
-    let count = pearl_money::refresh_catalog(&dir)
+    let dir = pearl_price::config_dir();
+    let count = pearl_price::refresh_catalog(&dir)
         .await
         .context("refreshing the price snapshot")?;
     println!(
@@ -204,10 +201,10 @@ fn surface(
     // one-in-flight rule and the generation guard; the surface only reads its
     // slot while drawing. Changing the selected row changes the target, and a
     // late answer from the old house is dropped rather than shown (ADR 98).
-    let balance_slot: pearl_money::balance::Slot = std::sync::Arc::new(std::sync::Mutex::new(None));
-    let balance_signal = pearl_money::balance::Signal::default();
+    let balance_slot: pearl_balance::Slot = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let balance_signal = pearl_balance::Signal::default();
     let live = settings.clone();
-    let fetcher = pearl_money::balance::Fetcher::new(
+    let fetcher = pearl_balance::Fetcher::new(
         balance_slot.clone(),
         balance_signal.clone(),
         std::sync::Arc::new(move || {
@@ -224,7 +221,7 @@ fn surface(
             (house, key)
         }),
     );
-    pearl_money::balance::spawn_driver(fetcher);
+    pearl_balance::spawn_driver(fetcher);
     let gauge = pearl_core::Gauge::new();
     let scope = Scope::new(&root);
     let mut app = App::new(queue.clone())
@@ -297,12 +294,8 @@ fn surface(
     // which picks the card for the selected row at draw time: a house is
     // priced only by cards that name it, and `m`/`M` cannot leave an old
     // model's price on the line.
-    if let Some(dir) = pearl_agent::config_path().parent() {
-        if let Ok(text) = std::fs::read_to_string(dir.join("prices.json")) {
-            if let Ok(snapshot) = serde_json::from_str::<pearl_money::Snapshot>(&text) {
-                app = app.with_cards(snapshot.cards);
-            }
-        }
+    if let Some(snapshot) = pearl_price::load_snapshot(&pearl_price::snapshot_path()) {
+        app = app.with_cards(snapshot.cards);
     }
     // The ground, said once: what the model may touch is a promise the header
     // prints and the OS enforces, and a model that has to probe for it pays
