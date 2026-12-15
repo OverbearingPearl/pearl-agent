@@ -37,14 +37,22 @@ DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
 
 完整的按键表和所有启动参数见 [docs/keys.md](docs/keys.md)。
 
+如果只需要一次非交互式请求，[`pearl-chat`](https://github.com/OverbearingPearl/pearl-chat)
+复用同一套 provider crate，不打开队列界面：
+
+```sh
+cargo install pearl-chat
+pearl-chat "summarize this repo"
+```
+
 ## PEARL 保证什么
 
 - 一个看得见的任务队列：数据上是一棵树，视图上却是单焦点的扁平列表，
   并且能在 runner 干活的同时随时编辑。
 - 编辑、写入、shell 这三类操作，统统被宿主操作系统的沙箱限制在允许的范围内，
   并且在 macOS、Linux 和 Windows 上都能整批撤销。
-- 在 OpenAI 兼容协议之上只暴露一套 provider 接口：默认接 DeepSeek，
-  任何兼容的端点填上 URL 就能接入。
+- 一套协议无关的 provider 契约，加上 OpenAI 兼容的 chat completions 协议实现：
+  默认接 DeepSeek，任何兼容的端点填上 URL 就能接入，后续协议也能并排扩展。
 - 折叠（fold）即投影：这一行自己写出下一轮请求要携带的那一页，
   既不用再调一次模型，日志里也没有任何东西被丢掉。
 
@@ -54,27 +62,31 @@ DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
 
 ## 家族
 
-每个 crate 都有独立的仓库。最终产品由本工作区构建；两个编辑器 crate 和
-story crate 单独成库，这样宿主可以只取用其中一部分。
+产品由本工作区构建；provider crate、非交互式 `pearl-chat` CLI、编辑器 crate
+和 story crate 各自独立成库，这样宿主可以只取用自己需要的部分。
 
 | Crate | 角色 | 仓库 |
 |-------|------|------|
 | `pearl-agent` | 产品：队列、界面、runner | [仓库](https://github.com/OverbearingPearl/pearl-agent) |
 | `pearl-core` | 任务队列 | 本工作区 |
+| `pearl-image` | 图片证据与请求用的图片部件 | 本工作区 |
 | `pearl-log` | 只追加日志，折叠即投影 | 本工作区 |
+| `pearl-clipboard` | 系统剪贴板的文字与图片 | 本工作区 |
 | `pearl-money` | 余额与价目表 | 本工作区 |
-| `pearl-provider` | 统一的 OpenAI 兼容接口 | 本工作区 |
 | `pearl-runner` | 把队列干空的循环 | 本工作区 |
 | `pearl-tools` | 读、编辑、写、受限 shell | 本工作区 |
 | `pearl-tui` | 单焦点界面 | 本工作区 |
+| [`pearl-provider`](https://github.com/OverbearingPearl/pearl-provider) | 协议无关的 provider 契约 | provider 工作区 |
+| [`pearl-openai-chat-completions`](https://github.com/OverbearingPearl/pearl-provider) | OpenAI 兼容 chat completions 协议 | provider 工作区 |
+| [`pearl-chat`](https://github.com/OverbearingPearl/pearl-chat) | 非交互式模型 CLI | chat CLI |
 | [`pearl-text`](https://github.com/OverbearingPearl/pearl-text) | 字符、光标、编辑词汇 | 文本基础 |
 | [`pearl-vim`](https://github.com/OverbearingPearl/pearl-vim) | vim 按键的状态机 | 编辑器 |
 | [`pearl-emacs`](https://github.com/OverbearingPearl/pearl-emacs) | emacs 按键的状态机 | 编辑器 |
 | [`pearl-gwt`](https://github.com/OverbearingPearl/pearl-gwt) | Given-When-Then 故事 | 测试 |
 | [`pearl-keys-playground`](https://github.com/OverbearingPearl/pearl-keys-playground) | 试用三种按键风格 | 演示 |
 
-两个编辑器 crate 都建立在 `pearl-text` 之上，产品则把三者都用上。
-家族里没有任何东西反过来依赖产品。
+两个编辑器 crate 都建立在 `pearl-text` 之上，协议 crate 建立在 provider 契约之上，
+产品和 `pearl-chat` 都使用 provider crate。家族里没有任何东西反过来依赖产品。
 
 ### 谁依赖谁
 
@@ -102,8 +114,8 @@ flowchart TB
 
     subgraph adapter_layer["adapters · edges to the world"]
         direction LR
+        clipboard["<b>pearl-clipboard</b><br/><small>lib</small>"]
         money["<b>pearl-money</b><br/><small>balance · price · refresh</small>"]
-        provider["<b>pearl-provider</b><br/><small>auth · houses · openai<br/>provider · types · wire</small>"]
         tools["<b>pearl-tools</b><br/><small>baseline · footprint · fs<br/>images · linux · ops · place<br/>sandbox · scope · search<br/>tool · windows · worktree</small>"]
     end
 
@@ -112,7 +124,15 @@ flowchart TB
     end
 
     subgraph core_layer["core · queue and vocabulary"]
-        core["<b>pearl-core</b><br/><small>catalog · cost · dialect · event<br/>gauge · id · next · node · plan<br/>queue · scheduler · settings · verb</small>"]
+        direction LR
+        core["<b>pearl-core</b><br/><small>catalog · cost · event<br/>gauge · id · next · node · plan<br/>queue · scheduler · settings · verb</small>"]
+        image["<b>pearl-image</b><br/><small>lib</small>"]
+    end
+
+    subgraph provider_layer["external · pearl-provider"]
+        direction LR
+        provider["<b>pearl-provider</b><br/><small>auth · dialect · effort<br/>houses · provider · types</small>"]
+        openai["<b>pearl-openai-chat-completions</b><br/><small>openai · wire</small>"]
     end
 
     subgraph family_layer["external · editor family"]
@@ -128,12 +148,13 @@ flowchart TB
     style adapter_layer fill:#f4fbf8,stroke:#c9e6d9,color:#275447
     style history_layer fill:#fffaf1,stroke:#ecd7b4,color:#5b3b0b
     style core_layer fill:#fffaf1,stroke:#ecd7b4,color:#5b3b0b
+    style provider_layer fill:#fafafa,stroke:#d9d9d9,color:#42474d,stroke-dasharray:3 3
     style family_layer fill:#fafafa,stroke:#d9d9d9,color:#42474d,stroke-dasharray:3 3
 
     class agent,runner,tui product;
-    class money,provider,tools adapter;
-    class log,core baselayer;
-    class text,vim,emacs external;
+    class clipboard,money,tools adapter;
+    class log,core,image baselayer;
+    class provider,openai,text,vim,emacs external;
     class gwt dev;
 
     agent --> runner
@@ -141,19 +162,23 @@ flowchart TB
     agent --> adapter_layer
     agent --> log
     agent --> core
+    agent --> provider_layer
 
-    runner --> provider
+    runner --> provider_layer
     runner --> tools
     runner --> log
-    runner --> core
+    runner --> core_layer
 
-    tui --> money
-    tui --> tools
-    tui --> core
+    tui --> adapter_layer
+    tui --> core_layer
     tui --> family_layer
 
+    clipboard --> image
     money --> core
-    provider --> core
+    log --> image
+    core --> image
+    core --> provider
+    openai --> provider
     vim --> text
     emacs --> text
 
@@ -162,10 +187,12 @@ flowchart TB
     core -. stories .-> gwt
 ```
 
-依赖永远不朝上指：`core` 不依赖本家族里的任何东西；`pearl-money` 与
-`pearl-provider` 并列，是因为余额和价目表描述的是某个服务商（house），
-而不是队列。这些层次在 `config/ci.toml` 里声明，`make lint` 会拒绝
-违反分层的依赖。第三方 crate 没有画进图里：它们都是叶子，不带任何 PEARL 的规则。
+工作区内部的依赖遵守分层顺序：`pearl-image` 位于 core 层最底部，
+`pearl-provider` 作为协议契约定在 core 之下。`pearl-money` 与 `pearl-tools`
+并列，是因为余额和价目表描述的是某个服务商（house），而不是队列。
+这些层次在 `config/ci.toml` 里声明，`make lint` 会拒绝违反分层的依赖。
+第三方 crate 没有画进图里：它们都是叶子，不带任何 PEARL 的规则。
+`pearl-chat` 是建立在 provider crate 之上的独立程序，不属于本工作区。
 
 ## 文档索引
 

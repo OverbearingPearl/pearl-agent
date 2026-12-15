@@ -33,14 +33,24 @@ DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
 after it, `z` takes the last writes back. The full key list and every launch
 flag live in [docs/keys.md](docs/keys.md).
 
+For a single non-interactive request,
+[`pearl-chat`](https://github.com/OverbearingPearl/pearl-chat) uses the same
+provider crates without opening the queue surface:
+
+```sh
+cargo install pearl-chat
+pearl-chat "summarize this repo"
+```
+
 ## What it promises
 
 - A visible task queue that is a tree in data and a single-focus flat list in
   view, editable while the runner works.
 - Every operation class — edit, write, shell — confined by the host OS and
   revertible as one undo on macOS, Linux and Windows.
-- One provider interface over an OpenAI-compatible wire; DeepSeek first, any
-  endpoint by URL.
+- A protocol-neutral provider contract with an OpenAI-compatible
+  chat-completions wire: DeepSeek first, any compatible endpoint by URL, and
+  room for more protocols beside it.
 - Fold as projection: the row writes the page the next request carries, with no
   second model call and nothing dropped from the log.
 
@@ -50,27 +60,33 @@ The guarantees, their cost and the boundaries are in
 
 ## The family
 
-Each crate has its own repository. The product is built from this workspace;
-the editors and the story crate are separate so a host can take just one.
+The product is built from this workspace; the provider crates, the `pearl-chat`
+CLI, the editor crates and the story crate live in repositories of their own
+so a host can take only what it needs.
 
 | Crate | Role | Repository |
 |-------|------|------------|
 | `pearl-agent` | product: queue, surface, runner | [repo](https://github.com/OverbearingPearl/pearl-agent) |
 | `pearl-core` | the task queue | this workspace |
+| `pearl-image` | image evidence and wire-ready picture parts | this workspace |
 | `pearl-log` | append-only log, fold as projection | this workspace |
+| `pearl-clipboard` | system clipboard for words and pixels | this workspace |
 | `pearl-money` | balances and rate cards | this workspace |
-| `pearl-provider` | one OpenAI-compatible interface | this workspace |
 | `pearl-runner` | the loop that drains the queue | this workspace |
 | `pearl-tools` | read, edit, write, confined shell | this workspace |
 | `pearl-tui` | the single-focus surface | this workspace |
+| [`pearl-provider`](https://github.com/OverbearingPearl/pearl-provider) | protocol-neutral provider contract | provider workspace |
+| [`pearl-openai-chat-completions`](https://github.com/OverbearingPearl/pearl-provider) | OpenAI-compatible chat completions wire | provider workspace |
+| [`pearl-chat`](https://github.com/OverbearingPearl/pearl-chat) | non-interactive model CLI | chat CLI |
 | [`pearl-text`](https://github.com/OverbearingPearl/pearl-text) | characters, caret, edit vocabulary | text ground |
 | [`pearl-vim`](https://github.com/OverbearingPearl/pearl-vim) | vim keys as a state machine | editor |
 | [`pearl-emacs`](https://github.com/OverbearingPearl/pearl-emacs) | emacs keys as a state machine | editor |
 | [`pearl-gwt`](https://github.com/OverbearingPearl/pearl-gwt) | Given-When-Then stories | tests |
 | [`pearl-keys-playground`](https://github.com/OverbearingPearl/pearl-keys-playground) | try the three key styles | demo |
 
-The editor crates build on `pearl-text`; the product builds on all three.
-Nothing in the family reaches back into the product.
+The editor crates build on `pearl-text`, the protocol crate builds on the
+provider contract, and the product and `pearl-chat` both build on the provider
+crates. Nothing in the family reaches back into the product.
 
 ### What depends on what
 
@@ -100,8 +116,8 @@ flowchart TB
 
     subgraph adapter_layer["adapters · edges to the world"]
         direction LR
+        clipboard["<b>pearl-clipboard</b><br/><small>lib</small>"]
         money["<b>pearl-money</b><br/><small>balance · price · refresh</small>"]
-        provider["<b>pearl-provider</b><br/><small>auth · houses · openai<br/>provider · types · wire</small>"]
         tools["<b>pearl-tools</b><br/><small>baseline · footprint · fs<br/>images · linux · ops · place<br/>sandbox · scope · search<br/>tool · windows · worktree</small>"]
     end
 
@@ -110,7 +126,15 @@ flowchart TB
     end
 
     subgraph core_layer["core · queue and vocabulary"]
-        core["<b>pearl-core</b><br/><small>catalog · cost · dialect · event<br/>gauge · id · next · node · plan<br/>queue · scheduler · settings · verb</small>"]
+        direction LR
+        core["<b>pearl-core</b><br/><small>catalog · cost · event<br/>gauge · id · next · node · plan<br/>queue · scheduler · settings · verb</small>"]
+        image["<b>pearl-image</b><br/><small>lib</small>"]
+    end
+
+    subgraph provider_layer["external · pearl-provider"]
+        direction LR
+        provider["<b>pearl-provider</b><br/><small>auth · dialect · effort<br/>houses · provider · types</small>"]
+        openai["<b>pearl-openai-chat-completions</b><br/><small>openai · wire</small>"]
     end
 
     subgraph family_layer["external · editor family"]
@@ -126,12 +150,13 @@ flowchart TB
     style adapter_layer fill:#f4fbf8,stroke:#c9e6d9,color:#275447
     style history_layer fill:#fffaf1,stroke:#ecd7b4,color:#5b3b0b
     style core_layer fill:#fffaf1,stroke:#ecd7b4,color:#5b3b0b
+    style provider_layer fill:#fafafa,stroke:#d9d9d9,color:#42474d,stroke-dasharray:3 3
     style family_layer fill:#fafafa,stroke:#d9d9d9,color:#42474d,stroke-dasharray:3 3
 
     class agent,runner,tui product;
-    class money,provider,tools adapter;
-    class log,core baselayer;
-    class text,vim,emacs external;
+    class clipboard,money,tools adapter;
+    class log,core,image baselayer;
+    class provider,openai,text,vim,emacs external;
     class gwt dev;
 
     agent --> runner
@@ -139,19 +164,23 @@ flowchart TB
     agent --> adapter_layer
     agent --> log
     agent --> core
+    agent --> provider_layer
 
-    runner --> provider
+    runner --> provider_layer
     runner --> tools
     runner --> log
-    runner --> core
+    runner --> core_layer
 
-    tui --> money
-    tui --> tools
-    tui --> core
+    tui --> adapter_layer
+    tui --> core_layer
     tui --> family_layer
 
+    clipboard --> image
     money --> core
-    provider --> core
+    log --> image
+    core --> image
+    core --> provider
+    openai --> provider
     vim --> text
     emacs --> text
 
@@ -160,11 +189,14 @@ flowchart TB
     core -. stories .-> gwt
 ```
 
-The arrows never point upwards: `core` depends on nothing in this family, and
-`pearl-money` sits beside `pearl-provider` because a balance or a rate card is
-a fact about a house, not about the queue. `config/ci.toml` declares these
-layers, and `make lint` refuses a dependency that crosses against them. The
-diagram omits third-party crates; they are leaves and carry no PEARL rule.
+Dependencies inside the workspace follow the layer order: `pearl-image` sits
+at the bottom of the core layer, and `pearl-provider` sits beneath the core as
+the protocol contract. `pearl-money` sits beside `pearl-tools` because a
+balance or a rate card is a fact about a house, not about the queue.
+`config/ci.toml` declares the workspace layers, and `make lint` refuses a
+dependency that crosses against them. The diagram omits third-party crates;
+they are leaves and carry no PEARL rule. `pearl-chat` is a separate binary
+over the provider crates and is not part of this workspace.
 
 ## Details
 
