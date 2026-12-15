@@ -51,8 +51,9 @@ pearl-chat "summarize this repo"
   并且能在 runner 干活的同时随时编辑。
 - 编辑、写入、shell 这三类操作，统统被宿主操作系统的沙箱限制在允许的范围内，
   并且在 macOS、Linux 和 Windows 上都能整批撤销。
-- 一套协议无关的 provider 契约，加上 OpenAI 兼容的 chat completions 协议实现：
-  默认接 DeepSeek，任何兼容的端点填上 URL 就能接入，后续协议也能并排扩展。
+- 一套协议无关的 provider 契约，加上 OpenAI 兼容 chat completions、OpenAI
+  Responses、Anthropic Messages 和原生 Gemini `generateContent` 协议实现：
+  默认接 DeepSeek，任何兼容的端点填上 URL 就能接入。
 - 折叠（fold）即投影：这一行自己写出下一轮请求要携带的那一页，
   既不用再调一次模型，日志里也没有任何东西被丢掉。
 
@@ -79,6 +80,9 @@ pearl-chat "summarize this repo"
 | `pearl-tui` | 单焦点界面 | 本工作区 |
 | [`pearl-provider`](https://github.com/OverbearingPearl/pearl-provider) | 协议无关的 provider 契约 | provider 工作区 |
 | [`pearl-openai-chat-completions`](https://github.com/OverbearingPearl/pearl-provider) | OpenAI 兼容 chat completions 协议 | provider 工作区 |
+| [`pearl-openai-responses`](https://github.com/OverbearingPearl/pearl-provider) | OpenAI Responses API 协议 | provider 工作区 |
+| [`pearl-anthropic-messages`](https://github.com/OverbearingPearl/pearl-provider) | Anthropic Messages API 协议 | provider 工作区 |
+| [`pearl-gemini-generate-content`](https://github.com/OverbearingPearl/pearl-provider) | 原生 Gemini generateContent 协议 | provider 工作区 |
 | [`pearl-protocols`](https://github.com/OverbearingPearl/pearl-provider) | 协议选择 facade | provider 工作区 |
 | [`pearl-chat`](https://github.com/OverbearingPearl/pearl-chat) | 非交互式模型 CLI | chat CLI |
 | [`pearl-text`](https://github.com/OverbearingPearl/pearl-text) | 字符、光标、编辑词汇 | 文本基础 |
@@ -131,6 +135,9 @@ flowchart TB
 
     provider("pearl-provider")
     openai("pearl-openai-chat-completions")
+    responses("pearl-openai-responses")
+    anthropic("pearl-anthropic-messages")
+    gemini("pearl-gemini-generate-content")
     protocols("pearl-protocols")
     chat("pearl-chat")
     keys("pearl-keys-playground")
@@ -145,7 +152,7 @@ flowchart TB
     style core_layer fill:transparent,stroke-width:1.2px
 
     class agent,runner,tui,clipboard,money,tools,log,core,image crate;
-    class provider,openai,protocols,chat,keys,text,vim,emacs,gwt external;
+    class provider,openai,responses,anthropic,gemini,protocols,chat,keys,text,vim,emacs,gwt external;
 
     agent --> runner
     agent --> tui
@@ -180,8 +187,14 @@ flowchart TB
     core --> image
     core --> provider
     openai --> provider
+    responses --> provider
+    anthropic --> provider
+    gemini --> provider
     protocols --> provider
     protocols --> openai
+    protocols --> responses
+    protocols --> anthropic
+    protocols --> gemini
     vim --> text
     emacs --> text
 

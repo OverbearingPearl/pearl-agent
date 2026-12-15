@@ -27,9 +27,12 @@ claim nobody has built.
 | `pearl` | product | The command line: shape a queue, run it, watch it flow. |
 
 The provider workspace is a repository of its own: `pearl-provider` holds the
-contract, `pearl-openai-chat-completions` the wire, and `pearl-protocols` the
-selection facade. Business crates depend only on the contract; executables
-select a protocol through the facade. `pearl-gwt` (which holds
+contract; `pearl-openai-chat-completions`, `pearl-openai-responses`,
+`pearl-anthropic-messages`, and `pearl-gemini-generate-content` hold the wires;
+and `pearl-protocols` is the selection facade. Gemini speaks native
+`generateContent` first, not `streamGenerateContent`, while the contract
+returns one completion (ADR 116). Business crates depend only on the contract;
+executables select a protocol through the facade (ADR 115). `pearl-gwt` (which holds
 `pearl-gwt-macros` beside it), `pearl-text`, `pearl-vim`, `pearl-emacs`,
 `pearl-chat` and `pearl-keys-playground` are also repositories of their own,
 each editor and story repository carrying the suite in its own `ci/` subtree.
@@ -90,7 +93,7 @@ flowchart TD
     editors["their own repositories:<br/>pearl-text, pearl-emacs, pearl-vim"] --> product
 
     provider["pearl-provider<br/>external contract"]
-    openai["pearl-openai-chat-completions<br/>external protocol"]
+    openai["protocol crates:<br/>chat-completions · responses<br/>anthropic-messages · gemini"]
     protocols["pearl-protocols<br/>external facade"]
     chat["pearl-chat<br/>external CLI"]
     core --> provider

@@ -104,11 +104,13 @@
 | 0105 | [A fold never summarizes a picture](0105-a-fold-never-summarizes-a-picture.md) | Accepted |
 | 0106 | [Pictures are staged on the draft](0106-pictures-are-staged-on-the-draft.md) | Accepted |
 | 0107 | [A model asks for a picture, it never captures one](0107-a-model-asks-for-a-picture-it-never-captures-one.md) | Accepted |
-| 0108 | [Read a picture from the system clipboard on the human's key](0108-read-a-picture-from-the-system-clipboard-on-the-human-s-key.md) | Accepted |
+| 0108 | [Read a picture from the system clipboard on the human's key](0108-read-a-picture-from-the-system-clipboard-on-the-human-s-key.md) | Accepted; amended by ADR 110. The dedicated picture key stays, but a picture |
 | 0109 | [Take an attached picture back off the draft](0109-take-an-attached-picture-back-off-the-draft.md) | Accepted |
-| 0110 | [Share one clipboard between the OS and every editor's paste key](0110-share-one-clipboard-between-the-os-and-every-editor-s-paste-key.md) | Accepted. Amended 2026-12-14: `M-w` fills the ring and vim's `P` reads the pool; see [111](0111-a-copy-fills-the-same-clipboard-as-a-kill.md) |
-| 0111 | [A copy fills the same clipboard as a kill](0111-a-copy-fills-the-same-clipboard-as-a-kill.md) | Accepted. Amends [110](0110-share-one-clipboard-between-the-os-and-every-editor-s-paste-key.md) |
-| 0112 | [The clipboard is complete only when the platform can answer](0112-the-clipboard-is-complete-only-when-the-platform-can-answer.md) | Accepted. Amends [108](0108-read-a-picture-from-the-system-clipboard-on-the-human-s-key.md) and [110](0110-share-one-clipboard-between-the-os-and-every-editor-s-paste-key.md) |
-| 0113 | [A host pages the draft, and Emacs's `C-v` spends the key](0113-a-host-pages-the-draft-and-emacs-c-v-spends-the-key.md) | Accepted. Extends [27](0027-why-the-editors-are-crates-of-their-own.md) |
-| 0114 | [A host verb lets the editor name recentering](0114-a-host-verb-lets-the-editor-name-recentering.md) | Accepted. Extends [27](0027-why-the-editors-are-crates-of-their-own.md) and [113](0113-a-host-pages-the-draft-and-emacs-c-v-spends-the-key.md) |
+| 0110 | [Share one clipboard between the OS and every editor's paste key](0110-share-one-clipboard-between-the-os-and-every-editor-s-paste-key.md) | Accepted. Amended 2026-12-14 by |
+| 0111 | [A copy fills the same clipboard as a kill](0111-a-copy-fills-the-same-clipboard-as-a-kill.md) | Accepted. Amends [110](0110-share-one-clipboard-between-the-os-and-every-editor-s-paste-key.md). |
+| 0112 | [The clipboard is complete only when the platform can answer](0112-the-clipboard-is-complete-only-when-the-platform-can-answer.md) | Accepted. Amends [108](0108-read-a-picture-from-the-system-clipboard-on-the-human-s-key.md) |
+| 0113 | [A host pages the draft, and Emacs's `C-v` spends the key](0113-a-host-pages-the-draft-and-emacs-c-v-spends-the-key.md) | Accepted. Extends [27](0027-why-the-editors-are-crates-of-their-own.md); |
+| 0114 | [A host verb lets the editor name recentering](0114-a-host-verb-lets-the-editor-name-recentering.md) | Accepted. Extends [27](0027-why-the-editors-are-crates-of-their-own.md) and |
+| 0115 | [Why business crates see only the provider contract](0115-why-business-crates-see-only-the-provider-contract.md) | Accepted |
+| 0116 | [Why Gemini starts with generateContent](0116-why-gemini-starts-with-generatecontent.md) | Accepted |
 

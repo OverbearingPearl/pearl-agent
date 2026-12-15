@@ -1709,6 +1709,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pearl-anthropic-messages"
+version = "0.4.0"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=0e98809e46d71d0ccf091195e3f9be89d0cc702c#0e98809e46d71d0ccf091195e3f9be89d0cc702c"
+dependencies = [
+ "pearl-provider",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "pearl-clipboard"
 version = "0.4.0"
 dependencies = [
@@ -1738,6 +1750,18 @@ source = "git+https://github.com/OverbearingPearl/pearl-emacs.git?rev=90f4b571af
 dependencies = [
  "pearl-text",
  "unicode-width",
+]
+
+[[package]]
+name = "pearl-gemini-generate-content"
+version = "0.4.0"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=0e98809e46d71d0ccf091195e3f9be89d0cc702c#0e98809e46d71d0ccf091195e3f9be89d0cc702c"
+dependencies = [
+ "pearl-provider",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -1796,7 +1820,7 @@ dependencies = [
 [[package]]
 name = "pearl-openai-chat-completions"
 version = "0.4.0"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=5d3130db196c7183b410485d17c39be178b5fdc8#5d3130db196c7183b410485d17c39be178b5fdc8"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=0e98809e46d71d0ccf091195e3f9be89d0cc702c#0e98809e46d71d0ccf091195e3f9be89d0cc702c"
 dependencies = [
  "pearl-provider",
  "reqwest",
@@ -1807,18 +1831,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "pearl-openai-responses"
+version = "0.4.0"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=0e98809e46d71d0ccf091195e3f9be89d0cc702c#0e98809e46d71d0ccf091195e3f9be89d0cc702c"
+dependencies = [
+ "pearl-provider",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "pearl-protocols"
 version = "0.4.0"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=5d3130db196c7183b410485d17c39be178b5fdc8#5d3130db196c7183b410485d17c39be178b5fdc8"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=0e98809e46d71d0ccf091195e3f9be89d0cc702c#0e98809e46d71d0ccf091195e3f9be89d0cc702c"
 dependencies = [
+ "pearl-anthropic-messages",
+ "pearl-gemini-generate-content",
  "pearl-openai-chat-completions",
+ "pearl-openai-responses",
  "pearl-provider",
 ]
 
 [[package]]
 name = "pearl-provider"
 version = "0.4.0"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=5d3130db196c7183b410485d17c39be178b5fdc8#5d3130db196c7183b410485d17c39be178b5fdc8"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=0e98809e46d71d0ccf091195e3f9be89d0cc702c#0e98809e46d71d0ccf091195e3f9be89d0cc702c"
 dependencies = [
  "serde",
  "serde_json",

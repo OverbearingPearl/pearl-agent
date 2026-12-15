@@ -2,10 +2,12 @@
 
 ## Dependencies
 
-- `pearl-provider` (with its `pearl-openai-chat-completions` and
-  `pearl-protocols` crates), `pearl-gwt`, `pearl-text`, `pearl-emacs`, and
-  `pearl-vim` are external repositories. Change one there first, then update
-  this workspace's dependency revision and `Cargo.lock`.
+- `pearl-provider` (with its `pearl-openai-chat-completions`,
+  `pearl-openai-responses`, `pearl-anthropic-messages`,
+  `pearl-gemini-generate-content`, and `pearl-protocols` crates), `pearl-gwt`,
+  `pearl-text`, `pearl-emacs`, and `pearl-vim` are external repositories.
+  Change one there first, then update this workspace's dependency revision and
+  `Cargo.lock`.
 - Business crates depend only on `pearl-provider`; executables select a
   protocol through `pearl-protocols`.
 - `config/ci.toml` declares the layers of this repository's crates only.

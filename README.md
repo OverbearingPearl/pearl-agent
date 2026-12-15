@@ -48,9 +48,9 @@ pearl-chat "summarize this repo"
   view, editable while the runner works.
 - Every operation class — edit, write, shell — confined by the host OS and
   revertible as one undo on macOS, Linux and Windows.
-- A protocol-neutral provider contract with an OpenAI-compatible
-  chat-completions wire: DeepSeek first, any compatible endpoint by URL, and
-  room for more protocols beside it.
+- A protocol-neutral provider contract with OpenAI-compatible chat completions,
+  OpenAI Responses, Anthropic Messages, and native Gemini `generateContent`
+  wires: DeepSeek first, any compatible endpoint by URL.
 - Fold as projection: the row writes the page the next request carries, with no
   second model call and nothing dropped from the log.
 
@@ -77,6 +77,9 @@ repositories of their own so a host can take only what it needs.
 | `pearl-tui` | the single-focus surface | this workspace |
 | [`pearl-provider`](https://github.com/OverbearingPearl/pearl-provider) | protocol-neutral provider contract | provider workspace |
 | [`pearl-openai-chat-completions`](https://github.com/OverbearingPearl/pearl-provider) | OpenAI-compatible chat completions wire | provider workspace |
+| [`pearl-openai-responses`](https://github.com/OverbearingPearl/pearl-provider) | OpenAI Responses API wire | provider workspace |
+| [`pearl-anthropic-messages`](https://github.com/OverbearingPearl/pearl-provider) | Anthropic Messages API wire | provider workspace |
+| [`pearl-gemini-generate-content`](https://github.com/OverbearingPearl/pearl-provider) | native Gemini generateContent wire | provider workspace |
 | [`pearl-protocols`](https://github.com/OverbearingPearl/pearl-provider) | protocol selection facade | provider workspace |
 | [`pearl-chat`](https://github.com/OverbearingPearl/pearl-chat) | non-interactive model CLI | chat CLI |
 | [`pearl-text`](https://github.com/OverbearingPearl/pearl-text) | characters, caret, edit vocabulary | text ground |
@@ -132,6 +135,9 @@ flowchart TB
 
     provider("pearl-provider")
     openai("pearl-openai-chat-completions")
+    responses("pearl-openai-responses")
+    anthropic("pearl-anthropic-messages")
+    gemini("pearl-gemini-generate-content")
     protocols("pearl-protocols")
     chat("pearl-chat")
     keys("pearl-keys-playground")
@@ -146,7 +152,7 @@ flowchart TB
     style core_layer fill:transparent,stroke-width:1.2px
 
     class agent,runner,tui,clipboard,money,tools,log,core,image crate;
-    class provider,openai,protocols,chat,keys,text,vim,emacs,gwt external;
+    class provider,openai,responses,anthropic,gemini,protocols,chat,keys,text,vim,emacs,gwt external;
 
     agent --> runner
     agent --> tui
@@ -181,8 +187,14 @@ flowchart TB
     core --> image
     core --> provider
     openai --> provider
+    responses --> provider
+    anthropic --> provider
+    gemini --> provider
     protocols --> provider
     protocols --> openai
+    protocols --> responses
+    protocols --> anthropic
+    protocols --> gemini
     vim --> text
     emacs --> text
 
