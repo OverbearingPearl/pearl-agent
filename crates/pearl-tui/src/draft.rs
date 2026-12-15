@@ -28,6 +28,18 @@ pub struct Placed {
     pub marked: Vec<(usize, usize, usize)>,
 }
 
+/// Where the caret's drawn row sits among the rows the window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaretPlacement {
+    /// The ordinary answer while writing: keep the caret in the window, at
+    /// its bottom edge once the draft has outgrown the box.
+    Follow,
+    /// Emacs's `C-l` cycle: middle, top, bottom, middle again.
+    Middle,
+    Top,
+    Bottom,
+}
+
 /// Lay a buffer out in `width` cells: wrapped at the glass, windowed so the
 /// caret is always one of the rows, with the label kept on the first visible
 /// row -- a prompt that hides which act is being typed has to be left to be
@@ -41,6 +53,20 @@ pub fn place(
     width: usize,
     max_rows: usize,
 ) -> Placed {
+    place_with(buffer, label, hint, width, max_rows, CaretPlacement::Follow)
+}
+
+/// The same layout with the window put where the host's key asked for it.
+/// All the rows are folded first, so a placement can show the ones after the
+/// caret too; the window is then clipped to both ends of the draft.
+pub fn place_with(
+    buffer: &Buffer,
+    label: &str,
+    hint: Option<&str>,
+    width: usize,
+    max_rows: usize,
+    placement: CaretPlacement,
+) -> Placed {
     let label_width = UnicodeWidthStr::width(label);
     let width = width.max(1);
     // The first row of the text carries the label, so it has that much less
@@ -49,12 +75,12 @@ pub fn place(
     // label would spend the glass on white.
     let first_room = width.saturating_sub(label_width).max(1);
     let row_room = width.saturating_sub(1).max(1);
-    // Until we reach the caret only the last screenful can survive.
-    // After it, stop as soon as the screen is full. Keep byte slices for
-    // painting and character offsets for intersecting the selection.
+    // Keep byte slices for painting and character offsets for intersecting
+    // the selection. The caret's row is remembered before a wrap moves the
+    // character that stands on it to the next row.
     let text = buffer.text();
     let cap = max_rows.max(1);
-    let mut rows = std::collections::VecDeque::new();
+    let mut rows: Vec<(&str, usize)> = Vec::new();
     let (mut byte, mut offset, mut used) = (0, 0, 0);
     let mut room = first_room;
     let mut position = None;
@@ -64,13 +90,7 @@ pub fn place(
         }
         let cell = UnicodeWidthChar::width(c).unwrap_or(0);
         if c == '\n' || used + cell > room {
-            rows.push_back((&text[byte..at], offset));
-            if rows.len() == cap {
-                if position.is_some() {
-                    break;
-                }
-                rows.pop_front();
-            }
+            rows.push((&text[byte..at], offset));
             let skip = usize::from(c == '\n');
             byte = at + skip;
             offset = i + skip;
@@ -81,15 +101,24 @@ pub fn place(
             used += cell;
         }
     }
-    let (row, column) = position.unwrap_or((rows.len(), used));
-    if rows.len() < cap {
-        rows.push_back((&text[byte..], offset));
+    let (full_row, column) = position.unwrap_or((rows.len(), used));
+    rows.push((&text[byte..], offset));
+    let last_start = rows.len().saturating_sub(cap);
+    let start = match placement {
+        CaretPlacement::Follow => full_row.saturating_add(1).saturating_sub(cap),
+        CaretPlacement::Middle => full_row.saturating_sub(cap / 2),
+        CaretPlacement::Top => full_row,
+        CaretPlacement::Bottom => full_row.saturating_add(1).saturating_sub(cap),
     }
+    .min(last_start);
+    let end = start.saturating_add(cap).min(rows.len());
+    let shown = &rows[start..end];
+    let row = full_row.saturating_sub(start).min(shown.len() - 1);
     let shift = if row == 0 { label_width } else { 1 };
     let caret = (row, (column + shift).min(width - 1));
-    let mut lines = Vec::with_capacity(rows.len());
+    let mut lines = Vec::with_capacity(shown.len());
     let mut marked = Vec::new();
-    for (i, (body, start)) in rows.into_iter().enumerate() {
+    for (i, (body, start)) in shown.iter().copied().enumerate() {
         let prefix = if i == 0 { label } else { " " };
         let mut line = prefix.to_owned();
         if i == 0 {

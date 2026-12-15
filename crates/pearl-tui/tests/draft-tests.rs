@@ -53,6 +53,59 @@ fn finished(reply: &str) -> Queue {
 }
 
 #[test]
+fn given_a_long_draft_when_emacs_c_l_repeats_then_the_caret_row_cycles_mid_top_bottom() {
+    let mut app = emacs_app();
+    app.handle_key(key(KeyCode::Char('a')));
+    let words = (1..=30)
+        .map(|n| format!("line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    app.paste(&words);
+    // A caret at the very end could not be centred: there are no rows after
+    // it. Put the hand in the middle of the long draft instead.
+    let into = words.split('\n').take(15).map(|line| line.len() + 1).sum();
+    match &mut app.mode {
+        pearl_tui::Mode::Input(input) => input.draft.set_caret(into),
+        other => panic!("no draft is open: {other:?}"),
+    }
+
+    let width = 78;
+    let rows = app.draft_cap(24);
+    let first = app.draft_placed(width, rows).unwrap().caret.0;
+    assert_eq!(first, rows - 1, "writing follows the caret");
+
+    let ctrl_l = with(KeyCode::Char('l'), KeyModifiers::CONTROL);
+    app.handle_key(ctrl_l);
+    let middle = app.draft_placed(width, rows).unwrap().caret.0;
+    assert_eq!(middle, rows / 2, "the first C-l did not center");
+    app.handle_key(ctrl_l);
+    let top = app.draft_placed(width, rows).unwrap().caret.0;
+    assert_eq!(top, 0, "the second C-l did not go to the top");
+    app.handle_key(ctrl_l);
+    let bottom = app.draft_placed(width, rows).unwrap().caret.0;
+    assert_eq!(bottom, rows - 1, "the third C-l did not go to the bottom");
+    assert_eq!(text(&app), words, "recentering changed the draft");
+}
+
+#[test]
+fn given_emacs_keys_when_a_number_follows_c_u_then_the_delete_repeats() {
+    let mut app = emacs_app();
+    app.handle_key(key(KeyCode::Char('a')));
+    app.paste("abcdef");
+    for _ in 0..6 {
+        app.handle_key(with(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    }
+    for event in [
+        with(KeyCode::Char('u'), KeyModifiers::CONTROL),
+        key(KeyCode::Char('3')),
+        with(KeyCode::Char('d'), KeyModifiers::CONTROL),
+    ] {
+        app.handle_key(event);
+    }
+    assert_eq!(text(&app), "def", "the surface lost the numeric argument");
+}
+
+#[test]
 fn given_a_draft_of_five_lines_when_the_screen_is_read_then_the_draft_has_five_rows() {
     let mut app = App::new(Queue::new());
     app.handle_key(key(KeyCode::Char('a')));

@@ -193,7 +193,18 @@ fn motions(style: Keys, capable: bool) -> Vec<Motion> {
                 "the oldest line and back to the newest",
                 "最旧的一行和回到最新",
             ),
-            motion("report", "C-l", "jump back to the newest", "直接回到最新"),
+            motion(
+                "report",
+                "C-l",
+                "in a report, jump back to the newest",
+                "报告里直接回到最新",
+            ),
+            motion(
+                "look",
+                "C-l",
+                "in a draft, the caret's row mid, top and bottom",
+                "草稿里光标行居中、顶、底",
+            ),
             motion(
                 "level",
                 "^|u|⌫",
@@ -954,6 +965,10 @@ pub struct App {
     /// does a resize; a key reads the latest width back out. The cell is
     /// shared because both the pane and the loop hold the surface by `&App`.
     draft_width: std::cell::Cell<usize>,
+    /// Which row of the draft the emacs `C-l` cycle last put on the glass.
+    /// `None` is the ordinary follow mode: the editor names the key, this
+    /// surface owns the rows.
+    recenter: Option<draft::CaretPlacement>,
     /// Text the surface has copied but not yet handed to the terminal: the
     /// loop owns stdout, and the surface only says what it decided.
     pub pending_copy: Option<String>,
@@ -1133,6 +1148,7 @@ impl App {
             emacs: pearl_emacs::Emacs::new(),
             vim: pearl_vim::Vim::typing(),
             draft_width: std::cell::Cell::new(80),
+            recenter: None,
             pending_copy: None,
             declined: Vec::new(),
             queue_page: std::cell::Cell::new(10),
@@ -2911,10 +2927,23 @@ impl App {
             Keys::Vim => self.vim.handle(key, &mut input.draft, &map),
         };
         match outcome {
+            Outcome::Host(Command::Recenter) => {
+                // One key cycles the same row through the three places emacs
+                // names. Any other key starts over with the view following
+                // the caret, which is how the draft behaved before C-l.
+                self.recenter = Some(match self.recenter {
+                    None | Some(draft::CaretPlacement::Follow | draft::CaretPlacement::Bottom) => {
+                        draft::CaretPlacement::Middle
+                    }
+                    Some(draft::CaretPlacement::Middle) => draft::CaretPlacement::Top,
+                    Some(draft::CaretPlacement::Top) => draft::CaretPlacement::Bottom,
+                });
+                self.notice = Some(String::from("caret row placed"));
+            }
             Outcome::Host(Command::Submit) => self.commit_input(),
             Outcome::Host(Command::Cancel) => self.put_down(),
             Outcome::Host(Command::Leave) => self.blur_draft(),
-            _ => {}
+            _ => self.recenter = None,
         }
         // A yank this key made becomes the shared clipboard's words, so the
         // next paste from any style -- or outside PEARL -- gets the same text.
@@ -3327,12 +3356,13 @@ impl App {
         let (label, _) = self.prompt_parts();
         let label = format!(" {label}");
         let hint = self.draft_hint();
-        Some(draft::place(
+        Some(draft::place_with(
             &input.draft,
             &label,
             hint.as_deref(),
             width,
             rows,
+            self.recenter.unwrap_or(draft::CaretPlacement::Follow),
         ))
     }
 
