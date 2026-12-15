@@ -1684,7 +1684,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-agent"
-version = "0.3.9"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1710,7 +1710,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-clipboard"
-version = "0.3.9"
+version = "0.4.0"
 dependencies = [
  "pearl-image",
  "rstest",
@@ -1718,7 +1718,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-core"
-version = "0.3.9"
+version = "0.4.0"
 dependencies = [
  "pearl-gwt",
  "pearl-image",
@@ -1759,7 +1759,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-image"
-version = "0.3.9"
+version = "0.4.0"
 dependencies = [
  "image",
  "rstest",
@@ -1768,7 +1768,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-log"
-version = "0.3.9"
+version = "0.4.0"
 dependencies = [
  "pearl-image",
  "rstest",
@@ -1781,7 +1781,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-money"
-version = "0.3.9"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "pearl-core",
@@ -1796,6 +1796,7 @@ dependencies = [
 [[package]]
 name = "pearl-openai-chat-completions"
 version = "0.4.0"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=f7cf171d33cbfe90f2aeab7a7f51aec99b0dc70f#f7cf171d33cbfe90f2aeab7a7f51aec99b0dc70f"
 dependencies = [
  "pearl-provider",
  "reqwest",
@@ -1808,6 +1809,7 @@ dependencies = [
 [[package]]
 name = "pearl-provider"
 version = "0.4.0"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=f7cf171d33cbfe90f2aeab7a7f51aec99b0dc70f#f7cf171d33cbfe90f2aeab7a7f51aec99b0dc70f"
 dependencies = [
  "serde",
  "serde_json",
@@ -1816,7 +1818,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-runner"
-version = "0.3.9"
+version = "0.4.0"
 dependencies = [
  "futures",
  "jiff",
@@ -1843,7 +1845,7 @@ source = "git+https://github.com/OverbearingPearl/pearl-text.git#a51116a1efa3960
 
 [[package]]
 name = "pearl-tools"
-version = "0.3.9"
+version = "0.4.0"
 dependencies = [
  "landlock",
  "rstest",
@@ -1856,7 +1858,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-tui"
-version = "0.3.9"
+version = "0.4.0"
 dependencies = [
  "crossterm",
  "pearl-clipboard",
