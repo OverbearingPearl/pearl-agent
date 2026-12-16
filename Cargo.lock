@@ -1685,7 +1685,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-agent"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -1736,7 +1736,7 @@ source = "git+https://github.com/OverbearingPearl/pearl-clipboard.git?rev=7b765d
 
 [[package]]
 name = "pearl-core"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "pearl-gwt",
  "pearl-image",
@@ -1787,7 +1787,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-image"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "image",
  "serde",
@@ -1795,7 +1795,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-log"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "pearl-image",
  "rstest",
@@ -1861,7 +1861,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-runner"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "futures",
  "jiff",
@@ -1881,7 +1881,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-sandbox"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "landlock",
  "rstest",
@@ -1892,7 +1892,7 @@ dependencies = [
 [[package]]
 name = "pearl-terminal"
 version = "0.1.0"
-source = "git+https://github.com/OverbearingPearl/pearl-terminal.git?rev=cac6215a2dc232cbe2fffde589b1b01cd6d35c97#cac6215a2dc232cbe2fffde589b1b01cd6d35c97"
+source = "git+https://github.com/OverbearingPearl/pearl-terminal.git?rev=5fa8866a12a688032d4006b50aaed5af53461fdc#5fa8866a12a688032d4006b50aaed5af53461fdc"
 dependencies = [
  "crossterm",
  "futures",
@@ -1906,7 +1906,7 @@ source = "git+https://github.com/OverbearingPearl/pearl-text.git#a51116a1efa3960
 
 [[package]]
 name = "pearl-tools"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "pearl-sandbox",
  "rstest",
@@ -1919,7 +1919,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-tui"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "crossterm",
  "pearl-balance",
