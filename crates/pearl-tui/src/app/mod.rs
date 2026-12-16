@@ -985,6 +985,9 @@ pub struct App {
     pub telemetry: bool,
     /// How far the telemetry dashboard is scrolled.
     pub telemetry_at: usize,
+    /// The animation phase, advanced by the event loop on each frame while
+    /// work is moving. A test draws at zero, so every story stays still.
+    pub pulse: std::cell::Cell<u64>,
     /// The rows the dashboard was last given. The view leaves its height here
     /// so the next scroll can clamp against what is actually on the glass.
     pub telemetry_page: std::cell::Cell<usize>,
@@ -1176,6 +1179,7 @@ impl App {
             help: false,
             telemetry: false,
             telemetry_at: 0,
+            pulse: std::cell::Cell::new(0),
             telemetry_page: std::cell::Cell::new(20),
             telemetry_total: std::cell::Cell::new(0),
             telemetry_horizon: telemetry::Horizon::default(),
@@ -1207,6 +1211,13 @@ impl App {
             seen: None,
             quit: false,
         }
+    }
+
+    /// Whether anything on the surface is alive on its own: queued work, a
+    /// running row, or a side question waiting to land. The flow of light on
+    /// the title follows this, and so does the event loop's tick.
+    pub fn busy(&self) -> bool {
+        self.queue.moving() || self.aside.as_ref().is_some_and(|aside| aside.is_asking())
     }
 
     /// Share the runner's reading of the window.

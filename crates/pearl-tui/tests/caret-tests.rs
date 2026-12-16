@@ -9,7 +9,7 @@
 use crossterm::cursor::SetCursorStyle;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pearl_core::{Keys, Queue, Settings};
-use pearl_tui::{App, caret, cursor_style, screen};
+use pearl_tui::{App, caret, columns, cursor_style, screen};
 
 fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
@@ -32,7 +32,8 @@ fn given_a_prompt_with_words_in_it_when_the_frame_is_drawn_then_the_caret_sits_a
     assert_eq!(row, 13, "the caret is not on the prompt's row:\n{drawn}");
     // The line ends with the hint the draft carries, so the caret is not at
     // the line's end: it is at the end of the words typed into it.
-    let words = line.find("write a function").expect("the words drawn") + "write a function".len();
+    let at_word = line.find("write a function").expect("the words drawn");
+    let words = columns(&line[..at_word]) + columns("write a function");
     assert_eq!(
         at as usize, words,
         "the caret is not where the typing ends: {line:?}"
@@ -107,7 +108,8 @@ fn given_a_draft_with_a_break_in_it_when_it_is_drawn_then_the_caret_is_after_the
     let bottom = drawn.lines().last().expect("a bottom row").to_string();
     let (at, row) = caret(&app, 60, 14).expect("a caret while typing");
     assert_eq!(row, 13, "the caret is not on the prompt's row:\n{drawn}");
-    let end = bottom.find("two").expect("the second line is drawn") + "two".len();
+    let at_two = bottom.find("two").expect("the second line is drawn");
+    let end = columns(&bottom[..at_two]) + columns("two");
     assert_eq!(
         at as usize, end,
         "the caret is not where the second line ends: {bottom:?}"

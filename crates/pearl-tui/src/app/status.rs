@@ -338,7 +338,7 @@ impl App {
                 ),
                 row(
                     "at a topic",
-                    "`⏎` steps into it: `a` then adds a task after the part under the cursor, `i` at the front of its parts, and `A` starts a topic of its own",
+                    "`⏎` steps into it: `a` adds after the part under the cursor, `i` at the front of its parts, and `A` starts a topic of its own",
                     "在标题上：`⏎` 先进去；进去后 `a` 加在光标那一项后面，`i` 加到最前面；`A` 另起一条工作线",
                 ),
                 row(
@@ -351,10 +351,14 @@ impl App {
         groups
     }
 
-    /// How many lines the key screen has, so scrolling knows where it ends.
+    /// How many body lines the key screen has, so scrolling knows where it
+    /// ends. Each group is a bordered card (top, rows, bottom), with one blank
+    /// line between cards; a notice, when there is one, closes the body.
     pub fn help_len(&self) -> usize {
-        let groups: usize = self.help_groups().iter().map(|(_, _, e)| 1 + e.len()).sum();
-        1 + groups + self.place_items().len()
+        let groups = self.help_groups();
+        let cards: usize = groups.iter().map(|(_, _, entries)| 2 + entries.len()).sum();
+        let gaps = groups.len().saturating_sub(1);
+        cards + gaps + usize::from(self.notice.is_some())
     }
 
     /// Move through the key screen. True when the key was a movement, so the
@@ -826,7 +830,7 @@ impl App {
             // one, because `A` changed what the row means and a screen that
             // looked the same is a key with no answer.
             let mark = match self.hand_form() {
-                Some(Form::Topic) => "✚ ",
+                Some(Form::Topic) => "◈ ",
                 _ => "",
             };
             // The held row's words are the human's, and can be a paragraph:

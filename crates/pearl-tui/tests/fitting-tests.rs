@@ -97,7 +97,7 @@ fn given_a_title_longer_than_its_row_when_the_queue_is_read_then_the_cut_is_mark
     queue.append("a title long enough to run past any narrow window the human opens");
     let app = App::new(queue);
     let drawn = screen(&app, 60, 20);
-    let row = drawn.lines().find(|l| l.contains('⟶')).unwrap_or_default();
+    let row = drawn.lines().find(|l| l.contains('❯')).unwrap_or_default();
     assert!(
         row.contains('…'),
         "a cut title was shown as the whole title: {row:?}"
@@ -115,7 +115,7 @@ fn given_a_title_in_chinese_when_the_queue_is_read_then_the_row_stops_where_the_
         .append("这是一个足够长的中文任务标题，长到必须被截断，而且要按显示宽度去算而不是按字符数");
     let app = App::new(queue);
     let drawn = screen(&app, 40, 20);
-    let row = drawn.lines().find(|l| l.contains('⟶')).unwrap_or_default();
+    let row = drawn.lines().find(|l| l.contains('❯')).unwrap_or_default();
     // A wide character is one symbol and one empty cell in the drawn frame, so
     // the row's own length is the number of cells it took.
     assert!(

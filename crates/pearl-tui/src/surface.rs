@@ -129,7 +129,10 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     // terminal's pending wrap, and the next thing written, often the input
     // method's composition, takes the wrap and scrolls the screen.
     let head = header_row(&header, money.as_deref(), inner);
-    frame.render_widget(Paragraph::new(styled_header(&head)), surface.row(chunks[0]));
+    frame.render_widget(
+        Paragraph::new(styled_header(app, &head)),
+        surface.row(chunks[0]),
+    );
     let body = 1;
     render(app, frame, chunks[body]);
     let mut row = body + 1;
@@ -158,11 +161,42 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
         match draft {
             Some(placed) => {
                 let focused = matches!(&app.mode, Mode::Input(input) if input.focused);
+                let (label, _) = app.prompt_parts();
+                let label_chars = format!(" {label}").chars().count();
+                let hint = app.draft_hint();
+                let last_row = placed.lines.len().saturating_sub(1);
                 for (i, line) in placed.lines.iter().enumerate() {
+                    // The accent rail in the surface's left margin: the input
+                    // owns these rows the way the card owns its frame, and no
+                    // column of the words moves for it.
+                    let rail = Rect {
+                        x: area.x,
+                        y: chunks[row].y.saturating_add(i as u16),
+                        width: 1,
+                        height: 1,
+                    };
+                    frame.render_widget(
+                        Paragraph::new(Span::styled(
+                            "▌",
+                            if focused {
+                                style::cursor()
+                            } else {
+                                style::dim()
+                            },
+                        )),
+                        rail,
+                    );
                     // A mark is drawn while the keys are in the draft and not
                     // after: a selection the human cannot act on is a rule on
                     // words they have stopped writing.
-                    let spans = draft_spans(line, i, &placed.marked, focused);
+                    let spans = draft_spans(
+                        line,
+                        i,
+                        &placed.marked,
+                        focused,
+                        if i == 0 { label_chars } else { 0 },
+                        if i == last_row { hint.as_deref() } else { None },
+                    );
                     frame.render_widget(
                         Paragraph::new(Line::from(spans)),
                         surface.line(chunks[row], i as u16),
@@ -185,6 +219,13 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
                 let caret = fit::width_of(&line).min(inner) as u16;
                 let (x, y) = surface.point(chunks[row], caret, 0);
                 frame.set_cursor_position((x, y));
+                let rail = Rect {
+                    x: area.x,
+                    y: chunks[row].y,
+                    width: 1,
+                    height: 1,
+                };
+                frame.render_widget(Paragraph::new(Span::styled("▌", style::cursor())), rail);
                 lit(frame, line, surface.row(chunks[row]));
             }
         }
@@ -315,42 +356,62 @@ fn pearl_tui_wordmark_len() -> usize {
 }
 
 /// One dim row of furniture.
-/// One row of a draft as spans: the marked characters in the terminal's own
-/// two colours swapped, the rest as the row is otherwise drawn. `marked` is
-/// counted in characters of the row, which is what `draft::place` keeps.
+/// One row of a draft as spans: the label is furniture with weight, the
+/// words are the terminal's ink, the hint at the far end is dim, and a mark
+/// keeps the reverse that says it can be acted on. `label_chars` counts the
+/// cells the label occupies on the first row; `hint` is only given on the
+/// row the layout put it on.
 fn draft_spans(
     line: &str,
     row: usize,
     marked: &[(usize, usize, usize)],
     focused: bool,
+    label_chars: usize,
+    hint: Option<&str>,
 ) -> Vec<Span<'static>> {
     if !focused {
         return vec![Span::styled(line.to_string(), style::dim())];
     }
-    let mut spans: Vec<Span<'static>> = Vec::new();
-    let mut at = 0;
-    for &(marked_row, from, to) in marked {
-        if marked_row != row {
-            continue;
+    let chars: Vec<char> = line.chars().collect();
+    let total = chars.len();
+    let hint_chars = match hint {
+        Some(hint) if !hint.is_empty() && line.ends_with(hint) => hint.chars().count(),
+        _ => 0,
+    };
+    let body_end = total.saturating_sub(hint_chars);
+    let marks: Vec<(usize, usize)> = marked
+        .iter()
+        .filter(|(marked_row, _, _)| *marked_row == row)
+        .map(|(_, from, to)| ((*from).min(total), (*to).min(total)))
+        .collect();
+    let style_at = |at: usize| -> ratatui::style::Style {
+        if marks.iter().any(|(from, to)| at >= *from && at < *to) {
+            style::chosen()
+        } else if at >= body_end && at >= label_chars {
+            style::dim()
+        } else if at < label_chars {
+            style::key()
+        } else {
+            ratatui::style::Style::default()
         }
-        plain(&mut spans, line, at, from);
-        let words: String = line
-            .chars()
-            .skip(from)
-            .take(to.saturating_sub(from))
-            .collect();
-        spans.push(Span::styled(words, style::chosen()));
-        at = to;
+    };
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut at = 0usize;
+    while at < total {
+        let style = style_at(at);
+        let mut end = at + 1;
+        while end < total && style_at(end) == style {
+            end += 1;
+        }
+        let words: String = chars[at..end].iter().collect();
+        if style == ratatui::style::Style::default() {
+            spans.push(Span::raw(words));
+        } else {
+            spans.push(Span::styled(words, style));
+        }
+        at = end;
     }
-    plain(&mut spans, line, at, line.chars().count());
     spans
-}
-
-fn plain(spans: &mut Vec<Span<'static>>, line: &str, from: usize, to: usize) {
-    if to > from {
-        let words: String = line.chars().skip(from).take(to - from).collect();
-        spans.push(Span::raw(words));
-    }
 }
 
 /// The style of one cell of a drawn frame, so a story can say what a single
@@ -373,12 +434,17 @@ pub fn cell_style(
 /// the money stand out; separators, paths and key hints stay quiet. The text
 /// is untouched -- a story that reads the row sees the same words it did --
 /// only the weight and the hue move.
-fn styled_header(text: &str) -> Line<'static> {
+fn styled_header(app: &App, text: &str) -> Line<'static> {
     let sep = pearl_core::FIELD_SEP;
+    let phase = if app.busy() { app.pulse.get() } else { 0 };
     let mut spans: Vec<Span<'static>> = Vec::new();
     for (i, item) in text.split(sep).enumerate() {
         if i > 0 {
             spans.push(Span::styled(sep.to_string(), style::dim()));
+        }
+        if i == 0 && phase > 0 {
+            spans.extend(style::shimmer_spans(item, style::dim(), phase));
+            continue;
         }
         let base = if i == 0 {
             style::cursor()
@@ -652,50 +718,140 @@ fn telemetry_footer(
     Line::from(spans)
 }
 
-/// Everything the rows had to drop, on a screen of its own. A narrow window
-/// may hide a key; it may not be the only place that key was ever written.
+/// The key screen: a fixed title strip, a scrolling body of rounded group
+/// cards, and a fixed hint strip with the position. The table is the same
+/// groups and the same words as the row; only the frame and the weights are
+/// the screen's own.
 fn draw_help(app: &App, frame: &mut ratatui::Frame, area: Rect) {
+    let surface = Surface::new(area);
+    let width = surface.width();
+    let content = surface.content();
+    let chunks = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(1),
+        Constraint::Length(1),
+    ])
+    .split(content);
+    let lines = help_body(app, width);
+    let room = chunks[1].height as usize;
+    let last = lines.len().saturating_sub(room);
+    let at = app.help_at.min(last);
+    frame.render_widget(Paragraph::new(help_header(app, width)), chunks[0]);
+    let shown: Vec<Line<'static>> = lines.into_iter().skip(at).take(room).collect();
+    let visible = shown.len();
+    frame.render_widget(Paragraph::new(shown), chunks[1]);
+    frame.render_widget(
+        Paragraph::new(help_footer(app, width, at, visible, room)),
+        chunks[2],
+    );
+}
+
+fn help_header(app: &App, width: usize) -> Line<'static> {
+    let zh = app.help_lang == Lang::Zh;
+    let title = if zh { "◈ 按键" } else { "◈ keys" };
+    let mut spans: Vec<Span<'static>> = vec![
+        Span::styled(title.to_string(), style::cursor()),
+        Span::raw("   "),
+        Span::styled("Tab ", style::dim()),
+        Span::styled("Eng|中", style::key()),
+    ];
+    let right = if zh {
+        "其它键关闭"
+    } else {
+        "any other key closes"
+    };
+    let used: usize = spans.iter().map(|span| fit::width_of(&span.content)).sum();
+    let rw = fit::width_of(right);
+    if width >= used + rw + 2 {
+        spans.push(Span::raw(" ".repeat(width - used - rw)));
+        spans.push(Span::styled(right.to_string(), style::dim()));
+    }
+    Line::from(spans)
+}
+
+fn help_footer(app: &App, width: usize, at: usize, visible: usize, page: usize) -> Line<'static> {
+    let zh = app.help_lang == Lang::Zh;
+    let total = app.help_len();
+    let left = format!(
+        "{} {}",
+        app.read_motion(),
+        if zh { "滚动" } else { "scroll" }
+    );
+    let right = if total > page {
+        format!(
+            "{}-{}/{total}  {}",
+            (at + 1).min(total),
+            (at + visible).min(total),
+            if zh { "⇧⇩ 更多" } else { "⇧⇩ more" }
+        )
+    } else {
+        format!("{total}{}", if zh { " 行" } else { " lines" })
+    };
+    let lw = fit::width_of(&left);
+    let rw = fit::width_of(&right);
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    if width >= lw + rw + 2 {
+        spans.push(Span::styled(left, style::dim()));
+        spans.push(Span::raw(" ".repeat(width - lw - rw)));
+        spans.push(Span::styled(right, style::dim()));
+    } else {
+        // A narrow footer keeps the page position and the scroll hint; the
+        // motion list is already taught by the keys themselves.
+        spans.push(Span::styled(fit::head(&right, width), style::dim()));
+    }
+    Line::from(spans)
+}
+
+fn help_body(app: &App, width: usize) -> Vec<Line<'static>> {
     let lang = app.help_lang;
-    let mut lines = vec![Line::styled(
-        app.help_lang.header(app.settings.keys()),
-        style::strong(),
-    )];
-    // The same groups and the same words as the row, in the table's order:
-    // here a group is a page, found by scrolling, and a page that moved with
-    // the row's fitting would be a list to learn twice.
-    for (en, zh, entries) in app.help_groups() {
+    let width = width.max(10);
+    let inner = width.saturating_sub(4);
+    let mut out: Vec<Line<'static>> = Vec::new();
+    for (i, (en, zh, entries)) in app.help_groups().into_iter().enumerate() {
+        if i > 0 {
+            out.push(Line::raw(""));
+        }
         let name = match lang {
             Lang::En => en,
             Lang::Zh => zh,
         };
-        lines.push(Line::styled(name.to_string(), style::strong()));
+        let title = fit::head(name, width.saturating_sub(5));
+        let fill = width.saturating_sub(5 + fit::width_of(&title));
+        out.push(Line::from(vec![
+            Span::styled("╭─ ", style::border()),
+            Span::styled(title, style::strong()),
+            Span::styled(format!(" {}╮", "─".repeat(fill)), style::border()),
+        ]));
         for row in entries {
-            lines.push(Line::raw(format!(" {:<10} {}", row.keys, row.text(lang))));
+            // A key that fills the ten-column gutter still needs a space
+            // before its sentence, or the two read as one word.
+            let key_cell = if fit::width_of(&row.keys) >= 10 {
+                format!("{} ", row.keys)
+            } else {
+                format!("{:<10}", row.keys)
+            };
+            let key_cell = fit::head(&key_cell, inner);
+            let key_w = fit::width_of(&key_cell);
+            let body = fit::head(row.text(lang), inner.saturating_sub(key_w));
+            let used = key_w + fit::width_of(&body);
+            let mut spans = vec![
+                Span::styled("│ ", style::border()),
+                Span::styled(key_cell, style::key()),
+                Span::raw(body),
+            ];
+            if used < inner {
+                spans.push(Span::raw(" ".repeat(inner - used)));
+            }
+            spans.push(Span::styled(" │", style::border()));
+            out.push(Line::from(spans));
         }
+        out.push(Line::from(Span::styled(
+            format!("╰{}╯", "─".repeat(width.saturating_sub(2))),
+            style::border(),
+        )));
     }
-    // Everything here is a key with its sentence, so the screen is taller
-    // than a terminal. It scrolls, and says where it is, rather than cutting
-    // the last groups off without a word. The header already carries the
-    // readings and the keys beside them; repeating them here would be a
-    // second list to keep in step with the first.
-    // What the last press did. The list owns the screen, so the sentence
-    // that says a row was dropped has to be drawn here or nowhere.
     if let Some(note) = &app.notice {
-        lines.push(Line::styled(note.clone(), style::notice()));
+        out.push(Line::styled(note.clone(), style::notice()));
     }
-    let room = area.height as usize;
-    if lines.len() > room && room > 1 {
-        let head = lines.remove(0);
-        let body = lines;
-        let last = body.len().saturating_sub(room - 2);
-        let at = app.help_at.min(last);
-        let mut shown = vec![head];
-        shown.extend(body.iter().skip(at).take(room - 2).cloned());
-        shown.push(Line::styled(
-            format!("{}/{}  ⇧⇩ more", at + room - 2, body.len()),
-            style::dim(),
-        ));
-        lines = shown;
-    }
-    frame.render_widget(Paragraph::new(lines), Surface::new(area).content());
+    out
 }

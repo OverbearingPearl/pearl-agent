@@ -12,18 +12,18 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph};
+use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, Paragraph};
 use unicode_width::UnicodeWidthChar;
 
 /// A status badge: awareness at a glance, no attention demanded.
 pub fn badge(state: NodeState) -> &'static str {
     match state {
-        NodeState::Queued => "·",
-        NodeState::Running => "▶",
+        NodeState::Queued => "○",
+        NodeState::Running => "●",
         NodeState::AwaitingInput => "?",
         NodeState::Paused => "‖",
         NodeState::Done => "✓",
-        NodeState::Failed => "✗",
+        NodeState::Failed => "×",
         NodeState::Cancelled => "⊘",
     }
 }
@@ -276,14 +276,19 @@ pub fn pane_rows(app: &App, height: u16) -> (u16, u16) {
         .queue
         .lifted()
         .is_some_and(|(_, parent, _)| hole_has_a_row(&app.queue, parent, &view));
-    let needed = u16::try_from(view.len())
+    let content_needed = u16::try_from(view.len())
         .unwrap_or(u16::MAX)
-        .saturating_add(1)
         .saturating_add(u16::from(hole));
     let half = (height / 2).max(2);
     let rows = match app.panes {
-        Panes::Split => needed.clamp(2, half),
-        Panes::Queue => height.saturating_sub(2).max(2),
+        // The box spends two rows on its borders; the content keeps the same
+        // allowance it had under a single rule, so a full queue still shows
+        // the rows it used to and a short one lets the report keep its share.
+        Panes::Split => {
+            let cap = half.saturating_sub(1).max(1);
+            content_needed.clamp(1, cap).saturating_add(2).min(height)
+        }
+        Panes::Queue => height.saturating_sub(2).max(3).min(height),
         Panes::Report => 2,
     };
     (rows, height.saturating_sub(rows))
@@ -306,11 +311,6 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect) {
     app.report_rect.set(parts[1]);
     render_list(app, frame, parts[0]);
     render_report(app, frame, parts[1]);
-}
-
-/// A pane's topic: a title and a rule beneath it, spanning the full width.
-fn topic(title: String) -> Block<'static> {
-    headed(title, None)
 }
 
 /// The short stretch of rule that opens a pane's name. The hint closes the
@@ -390,6 +390,33 @@ fn rule_hint(hint: &str) -> Line<'static> {
         spans.push(Span::styled(tail.to_string(), style::border()));
     }
     Line::from(spans)
+}
+
+/// The queue's frame: a rounded box around the working list. The report
+/// stays unboxed so a pointer can select across its lines; the queue is the
+/// one pane that is a discrete list and earns a card of its own.
+fn queue_block(title: String, hint: Option<String>, phase: u64) -> Block<'static> {
+    let title = match title.strip_prefix(RULE_STUB) {
+        Some(rest) => {
+            let mut spans = vec![Span::styled("─ ", style::border())];
+            if phase > 0 {
+                spans.extend(style::shimmer_spans(rest, style::dim(), phase));
+            } else {
+                spans.push(Span::styled(rest.to_string(), style::strong()));
+            }
+            Line::from(spans)
+        }
+        None => rule_title(&title),
+    };
+    let mut block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(style::border())
+        .title_top(title);
+    if let Some(hint) = hint {
+        block = block.title_top(rule_hint(&hint).right_aligned());
+    }
+    block
 }
 
 /// The hint, dressed for the rule: padded by a space at each end and closed by
@@ -885,8 +912,8 @@ fn list_rows_in(
     // a row the runner was about to lift -- which is the one thing a place
     // never is.
     let mark = match node.form {
-        Form::Topic => "✚",
-        _ => "·",
+        Form::Topic => "◈",
+        _ => "○",
     };
     // The level's own rows in drawing order, so the placeholder lands where
     // the row will go back rather than after its neighbours' children.
@@ -1002,7 +1029,7 @@ fn row_view(
     // both told the eye two things at once. `⟶` is the cursor's own, and it is
     // the longest mark a row can open with, so a row with nothing else on it
     // still shows where the hand is.
-    let cursor = if Some(node.id) == focus { "⟶ " } else { "  " };
+    let cursor = if Some(node.id) == focus { "❯ " } else { "  " };
     // A part steps in under its topic behind a `↳` and at its own depth, so
     // the whole row -- badge, words and bill -- moves right together. An
     // indent on the words alone left the badge straight under the topic's,
@@ -1082,7 +1109,7 @@ fn row_view(
     // queue, not a page.
     let mut first = node.title.lines().next().unwrap_or_default().to_string();
     if node.form == pearl_core::Form::Topic {
-        first.insert_str(0, "✚ ");
+        first.insert_str(0, "◈ ");
     }
     let shortened = node.title.lines().count() > 1;
     let title = if shortened {
@@ -1145,7 +1172,7 @@ fn row_view(
 /// The spans of one row: raw text by default, the badge in its state's
 /// style, the hint and the readings dim. The text is sliced by character so
 /// the painted row joins back into exactly the string `row_text` built.
-fn row_spans(row: &RowView, badge: Option<Style>) -> Vec<Span<'static>> {
+fn row_spans(row: &RowView, badge: Option<Style>, phase: u64) -> Vec<Span<'static>> {
     let chars: Vec<char> = row.text.chars().collect();
     let mut marks: Vec<(usize, usize, Option<Style>)> = Vec::new();
     if let Some(at) = row.badge_at {
@@ -1158,22 +1185,29 @@ fn row_spans(row: &RowView, badge: Option<Style>) -> Vec<Span<'static>> {
         marks.push((at, chars.len(), Some(style::dim())));
     }
     let mut spans: Vec<Span<'static>> = Vec::new();
+    let plain = |spans: &mut Vec<Span<'static>>, words: String| {
+        if phase > 0 {
+            spans.extend(style::shimmer_spans(&words, Style::default(), phase));
+        } else {
+            spans.push(Span::raw(words));
+        }
+    };
     let mut cursor = 0usize;
     for (from, to, style) in marks {
         let from = from.min(chars.len());
         let to = to.min(chars.len());
         if from > cursor {
-            spans.push(Span::raw(chars[cursor..from].iter().collect::<String>()));
+            plain(&mut spans, chars[cursor..from].iter().collect::<String>());
         }
         let piece: String = chars[from..to].iter().collect();
         match style {
             Some(style) => spans.push(Span::styled(piece, style)),
-            None => spans.push(Span::raw(piece)),
+            None => plain(&mut spans, piece),
         }
         cursor = to;
     }
     if cursor < chars.len() {
-        spans.push(Span::raw(chars[cursor..].iter().collect::<String>()));
+        plain(&mut spans, chars[cursor..].iter().collect::<String>());
     }
     spans
 }
@@ -1200,14 +1234,22 @@ fn list_offset_in(
 fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     let queue = &app.queue;
     let focus = queue.focus();
-    let block = topic(String::new());
-    let inner = block.inner(area);
+    let measuring = queue_block(String::new(), None, 0);
+    let inner = measuring.inner(area);
     let rows = inner.height as usize;
+    // One cell of air inside each vertical border, the way the telemetry
+    // cards keep theirs: a row that touches the frame reads as clipped.
+    let content = Rect {
+        x: inner.x.saturating_add(1),
+        y: inner.y,
+        width: inner.width.saturating_sub(2),
+        height: inner.height,
+    };
     // The page is the drawn height here too: a page key that moved by any
     // other number would not land a screen away from where the eye was.
     app.queue_page.set(rows.max(1));
     let nodes = queue.view();
-    let lines = list_rows_in(&nodes, queue, inner.width as usize);
+    let lines = list_rows_in(&nodes, queue, content.width as usize);
     let start = list_offset_in(&nodes, focus, rows);
     let items: Vec<ListItem> = lines
         .iter()
@@ -1235,7 +1277,12 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
             // numbers stand in a quiet column down the pane. The row's text
             // is untouched, so a copy of it still reads like the screen.
             let badge = node.as_ref().map(badge_style);
-            let spans = row_spans(row, badge);
+            let phase = if node.as_ref().is_some_and(|n| n.state == NodeState::Running) {
+                app.pulse.get()
+            } else {
+                0
+            };
+            let spans = row_spans(row, badge, phase);
             ListItem::new(Line::from(spans)).style(base)
         })
         .collect();
@@ -1290,6 +1337,8 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         }
     };
     let (motions, _) = app.motion_hints();
-    let block = headed(shown.clone(), hint_that_fits(area, &shown, motions));
-    frame.render_widget(List::new(items).block(block), area);
+    let phase = if app.busy() { app.pulse.get() } else { 0 };
+    let block = queue_block(shown.clone(), hint_that_fits(area, &shown, motions), phase);
+    frame.render_widget(block, area);
+    frame.render_widget(List::new(items), content);
 }

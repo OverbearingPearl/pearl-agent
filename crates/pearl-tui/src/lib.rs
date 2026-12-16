@@ -549,6 +549,9 @@ fn event_loop(
             // and waits for the human: the line opens itself rather than
             // waiting to be found by a key nobody has reason to press yet.
             app.offer_question();
+            if app.busy() {
+                app.pulse.set(app.pulse.get().wrapping_add(1));
+            }
             terminal.draw(|frame| draw(app, frame))?;
             // A hidden cursor still has a position, and a terminal anchors the
             // input method's unconfirmed spelling there. Left where the last

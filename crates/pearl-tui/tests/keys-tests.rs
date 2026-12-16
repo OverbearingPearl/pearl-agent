@@ -1285,16 +1285,18 @@ fn given_vim_keys_when_the_help_is_read_then_files_names_capital_f() {
     app.handle_key(key(KeyCode::Char('?')));
 
     let drawn = screen(&app, 100, 60);
+    let inside = |line: &str| {
+        line.trim_start()
+            .trim_start_matches('│')
+            .trim_start()
+            .to_string()
+    };
     assert!(
-        drawn
-            .lines()
-            .any(|line| line.trim_start().starts_with("F ")),
+        drawn.lines().any(|line| inside(line).starts_with("F ")),
         "the vim help did not name F:\n{drawn}"
     );
     assert!(
-        !drawn
-            .lines()
-            .any(|line| line.trim_start().starts_with("f ")),
+        !drawn.lines().any(|line| inside(line).starts_with("f ")),
         "the vim help still offers the page key for files:\n{drawn}"
     );
 }

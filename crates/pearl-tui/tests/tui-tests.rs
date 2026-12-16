@@ -33,7 +33,7 @@ fn given_a_focused_node_when_rendered_then_the_cursor_marks_it() {
     let screen = render_to_string(&queue, 80, 24);
     // The focus cursor precedes the focused title's line, and it is a glyph of
     // its own rather than the one a running task's badge wears.
-    assert!(screen.contains("⟶"));
+    assert!(screen.contains("❯"));
     assert!(screen.contains("the focused task"));
 }
 

@@ -20,6 +20,7 @@ use std::io::IsTerminal;
 use std::sync::OnceLock;
 
 use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Span;
 
 /// The palette this run draws with.
 ///
@@ -84,6 +85,40 @@ fn hued(style: Style, slot: Color) -> Style {
 /// Furniture: rules, hints, what the eye may skip and the hand may not.
 pub fn dim() -> Style {
     Style::default().add_modifier(Modifier::DIM)
+}
+
+/// A run of text with one moving highlight sweeping across it, left to
+/// right. `rest` is how the quiet cells are painted; the crest is always
+/// bold and accented, so a mono terminal sees the weight travel and a colour
+/// terminal sees a light move. `phase` is the event loop's frame counter:
+/// zero is the still reading a story draws, so tests never race the sweep.
+pub fn shimmer_spans(text: &str, rest: Style, phase: u64) -> Vec<Span<'static>> {
+    if phase == 0 || text.is_empty() {
+        return vec![Span::styled(text.to_string(), rest)];
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let len = chars.len();
+    let crest = len.clamp(1, 3) as isize;
+    let cycle = (len as u64).saturating_add(crest as u64).saturating_add(4);
+    let head = ((phase / 2) % cycle.max(1)) as isize - 2;
+    let active = |at: usize| {
+        let at = at as isize;
+        at <= head && at > head - crest
+    };
+    let crest_style = hued(Style::default().add_modifier(Modifier::BOLD), ACCENT);
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut at = 0usize;
+    while at < len {
+        let on = active(at);
+        let mut end = at + 1;
+        while end < len && active(end) == on {
+            end += 1;
+        }
+        let words: String = chars[at..end].iter().collect();
+        spans.push(Span::styled(words, if on { crest_style } else { rest }));
+        at = end;
+    }
+    spans
 }
 
 /// The key end of a legend item: furniture weight, with the key itself

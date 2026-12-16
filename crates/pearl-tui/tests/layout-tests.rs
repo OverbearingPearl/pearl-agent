@@ -37,6 +37,20 @@ fn topic_with_one_part() -> (App, pearl_core::NodeId) {
     (App::new(queue), topic)
 }
 
+/// The row text inside the queue's rounded frame, with the frame's border
+/// and its one cell of air removed. Stories about what a row says read here;
+/// stories about the frame itself read the whole line.
+fn in_queue(line: &str) -> &str {
+    let line = line
+        .strip_prefix(" │ ")
+        .or_else(|| line.strip_prefix(" │"))
+        .unwrap_or(line);
+    line.trim_end()
+        .strip_suffix('│')
+        .unwrap_or(line.trim_end())
+        .trim_end()
+}
+
 #[rstest]
 fn given_emacs_keys_at_eighty_columns_when_the_frame_is_drawn_then_the_report_rule_still_names_its_keys()
  {
@@ -80,16 +94,26 @@ fn given_emacs_keys_at_eighty_columns_when_the_frame_is_drawn_then_the_report_ru
 }
 
 #[rstest]
-fn given_any_surface_when_it_is_drawn_then_no_vertical_rules_steal_columns() {
+fn given_any_surface_when_it_is_drawn_then_only_the_queue_is_boxed() {
     let app = app_with(3);
     let screen = screen(&app, 60, 20);
     assert!(
-        !screen.contains('│'),
-        "the panes are still boxed:\n{screen}"
+        screen.contains("╭─ queue "),
+        "the queue has no rounded frame:\n{screen}"
     );
     assert!(
         !screen.contains('┌'),
-        "the panes are still boxed:\n{screen}"
+        "a square box is still on the screen:\n{screen}"
+    );
+    // The report stays unboxed so a pointer can select across its lines: no
+    // vertical border follows the queue's bottom edge.
+    let after = screen
+        .lines()
+        .skip_while(|line| !line.contains('╰'))
+        .skip(1);
+    assert!(
+        after.into_iter().all(|line| !line.contains('│')),
+        "the report is boxed too:\n{screen}"
     );
 }
 
@@ -515,8 +539,8 @@ fn given_a_narrow_queue_when_a_row_is_read_then_the_bill_stays_and_the_title_adm
     queue.start(id).unwrap();
     queue.charge(id, pearl_core::Cost::round(1234, 340, 2400));
     let app = App::new(queue);
-    let screen = screen(&app, 30, 12);
-    let row = screen.lines().find(|l| l.contains('▶')).unwrap_or_default();
+    let screen = screen(&app, 36, 12);
+    let row = screen.lines().find(|l| l.contains('●')).unwrap_or_default();
     // The bill is the reading; the title is the thing with a rest of it, and a
     // rest the human can ask for again is worth less than what the task cost.
     assert!(
@@ -636,8 +660,8 @@ fn given_a_window_when_its_rule_is_read_then_its_own_keys_sit_at_the_rules_end()
     // The hint is padded by a space at each end and closed by two characters of
     // rule, so it ends the line instead of running into the corner.
     assert!(
-        queue_rule.ends_with(&format!("{queue_hint} ──")),
-        "the queue's rule does not end at its keys: {queue_rule}"
+        queue_rule.ends_with(&format!("{queue_hint} ──╮")),
+        "the queue's frame does not end at its keys: {queue_rule}"
     );
     assert!(
         report_rule.ends_with(&format!("{report_hint} ──")),
@@ -692,9 +716,14 @@ fn given_a_window_when_its_rule_is_read_then_a_short_rule_opens_its_title() {
             .find(|l| l.contains(name) && l.contains('─'))
             .unwrap_or_default()
             .to_string();
+        let expected = if name == "queue " {
+            " ╭─ "
+        } else {
+            " ── "
+        };
         assert!(
-            rule.starts_with(" ── "),
-            "the rule does not open with a dash group: {rule}"
+            rule.starts_with(expected),
+            "the rule does not open with its dash group: {rule}"
         );
     }
 }
@@ -1394,7 +1423,7 @@ fn given_two_topics_at_the_root_when_the_queue_is_read_then_each_says_how_far_it
 
     let row = lines
         .iter()
-        .find(|l| l.contains("✚ parser"))
+        .find(|l| l.contains("◈ parser"))
         .unwrap_or_else(|| panic!("no topic row: {lines:?}"));
     // The count is a reading and readings stand at the right edge, so it is
     // no longer the word after the title -- it is the last thing on the row.
@@ -1420,13 +1449,13 @@ fn given_a_topic_whose_part_finished_when_the_list_is_read_then_the_topic_says_h
     // the count is the only thing that tells the human how far it got.
     let row = screen
         .lines()
-        .find(|l| l.contains("✚ parser"))
+        .find(|l| l.contains("◈ parser"))
         .unwrap_or_else(|| panic!("no topic row:\n{screen}"));
     assert!(
-        row.trim_end().ends_with("1/2"),
+        in_queue(row).ends_with("1/2"),
         "no count on the topic's row: {row:?}"
     );
-    assert!(screen.contains("⟶ ✚ parser"), "{screen}");
+    assert!(screen.contains("❯ ◈ parser"), "{screen}");
     let _ = idle;
 }
 
@@ -1443,12 +1472,12 @@ fn given_a_topic_whose_last_part_settled_when_the_list_is_read_then_the_topic_is
 
     let row = screen
         .lines()
-        .find(|l| l.contains("✚ parser"))
+        .find(|l| l.contains("◈ parser"))
         .unwrap_or_else(|| panic!("no topic row:\n{screen}"));
     // A topic has no state of its own, so it wears no badge: whether the line
     // closed is said by the count, which is all a place can be.
     assert!(
-        !row.contains('✓') && row.trim_end().ends_with("1/1"),
+        !row.contains('✓') && in_queue(row).ends_with("1/1"),
         "the topic's row did not stay a place: {row:?}"
     );
 }
@@ -1464,10 +1493,8 @@ fn given_the_start_group_when_help_is_read_then_both_ways_into_a_line_of_work_ar
     // what names the job, and it must be the one the key does.
     let start = screen.find(" start").expect("no start group");
     let line = screen[start..].lines().nth(2).unwrap_or_default();
-    assert!(
-        line.trim_start().starts_with('A'),
-        "`A` is missing from help: {line}"
-    );
+    let line = line.trim_start().trim_start_matches('│').trim_start();
+    assert!(line.starts_with('A'), "`A` is missing from help: {line}");
     assert!(line.contains("name a new topic"), "{line}");
     assert!(line.contains("in your hand"), "{line}");
 }
@@ -1483,20 +1510,20 @@ fn given_a_topic_with_a_part_when_the_queue_is_read_then_the_part_steps_in_under
     let rows: Vec<&str> = screen.lines().collect();
     let top = rows
         .iter()
-        .position(|r| r.contains("✚ parser"))
+        .position(|r| r.contains("◈ parser"))
         .expect("no topic");
-    let below = rows[top + 1];
+    let below = in_queue(rows[top + 1]);
 
     // The whole row steps in -- badge, mark and words -- so a part cannot read
     // as a sibling of the topic it belongs to.
     assert!(
         below.starts_with("  ")
-            && below.contains("· ↳ write the lexer")
-            && !below.starts_with("⟶  ·"),
+            && below.contains("○ ↳ write the lexer")
+            && !below.starts_with("❯  ○"),
         "the part is not marked as belonging to its topic: {below}"
     );
     assert!(
-        top + 1 < rows.len() && rows[top + 2].starts_with(" ── queue"),
+        top + 1 < rows.len() && rows[top + 2].contains('╰'),
         "the topic's parts did not come straight after it: {rows:?}"
     );
 }
@@ -1523,11 +1550,11 @@ fn given_a_cursor_at_every_depth_when_the_list_is_drawn_then_the_cursor_holds_co
             .find(|line| line.contains(title))
             .unwrap_or_else(|| panic!("the row for {title} left the list: {lines:?}"));
         assert!(
-            row.starts_with('⟶'),
+            row.starts_with('❯'),
             "the hand is not in column 0 on `{title}`: {row:?}"
         );
         assert_eq!(
-            row.matches('⟶').count(),
+            row.matches('❯').count(),
             1,
             "two hands on one list: {row:?}"
         );
@@ -1536,7 +1563,7 @@ fn given_a_cursor_at_every_depth_when_the_list_is_drawn_then_the_cursor_holds_co
     // The indent still does its work behind the mark: the part steps in under
     // its topic, and the part of a part one column further, so what moved out
     // of the indent is the hand's mark alone. A topic wears no badge now, so
-    // the level is read from the first thing on the row -- the mark `✚` or the
+    // the level is read from the first thing on the row -- the mark `◈` or the
     // step `↳` -- which is what the ear of the list draws at that column.
     queue.focus_on(inner).unwrap();
     let lines = pearl_tui::list_lines(&queue, 80);
@@ -1803,7 +1830,7 @@ fn given_a_part_lifted_while_looking_at_the_root_when_the_list_is_read_then_the_
     let lines: Vec<&str> = frame.lines().collect();
     let topic_at = lines
         .iter()
-        .position(|l| l.contains("parser"))
+        .position(|l| l.contains("◈ parser") && l.contains('│'))
         .expect("the topic left the list");
     let hole_at = lines
         .iter()
@@ -2006,13 +2033,13 @@ fn given_a_task_in_hand_when_topic_is_pressed_then_the_row_says_it_is_one() {
     // it is a key that did nothing.
     let mut app = app_with(2);
     app.handle_key(key(KeyCode::Char('t')));
-    assert!(!app.key_items().join("⋮ ").contains('✚'));
+    assert!(!app.key_items().join("⋮ ").contains('◈'));
 
     app.handle_key(key(KeyCode::Char('A')));
 
     assert_eq!(app.hand_form(), Some(pearl_core::Form::Topic));
     let row = app.key_items().join("⋮ ");
-    assert!(row.contains("✚"), "the held topic is not marked: {row}");
+    assert!(row.contains("◈"), "the held topic is not marked: {row}");
     let notice = app.notice.clone().unwrap_or_default();
     assert!(
         notice.contains("is a topic now"),
@@ -2066,11 +2093,12 @@ fn given_a_lifted_row_when_the_list_is_read_then_its_place_is_marked() {
 
     let screen = screen(&app, 80, 20);
     // The hint row under the list repeats the words in the hand, so it is not a
-    // row of the list: the list is what stands between the header and its rule.
+    // row of the list: the list is what stands between the queue's two borders.
     let rows: Vec<&str> = screen
         .lines()
+        .skip_while(|line| !line.contains("╭─ queue"))
         .skip(1)
-        .take_while(|line| !line.contains(" queue "))
+        .take_while(|line| !line.contains('╰'))
         .filter(|line| line.contains("task number") || line.contains("(in hand)"))
         .collect();
     assert_eq!(
@@ -2115,7 +2143,7 @@ fn given_a_task_at_work_when_the_list_is_drawn_then_its_last_reading_is_the_time
         .unwrap();
 
     assert!(
-        row.trim_end().ends_with("1m12s"),
+        in_queue(row).ends_with("1m12s"),
         "the row does not end with the time: {row}"
     );
     assert!(row.contains("↑1.2k"), "the bill left the row: {row}");
@@ -2280,21 +2308,23 @@ fn given_a_root_list_with_a_topic_when_it_is_drawn_then_the_cursor_row_is_heavy_
     );
     let cursor_row = screen
         .lines()
-        .position(|line| line.contains('⟶'))
+        .position(|line| line.contains('❯'))
         .unwrap_or_else(|| panic!("the hand is not on the screen:\n{screen}"));
-    let weight = row_style(&app, 80, 10, cursor_row as u16).1;
+    let at = screen.lines().nth(cursor_row).unwrap_or_default();
+    let x = at.chars().position(|c| c == '❯').unwrap_or(0) as u16;
+    let weight = pearl_tui::cell_style(&app, 80, 10, (x, cursor_row as u16)).1;
     assert!(
         weight.contains(ratatui::style::Modifier::BOLD),
         "the cursor's row is not the heaviest thing in the pane: {weight:?}\n{screen}"
     );
     assert_eq!(
-        screen.matches('⟶').count(),
+        screen.matches('❯').count(),
         1,
         "the screen says where the hand is more than once:\n{screen}"
     );
     let topic_row = screen
         .lines()
-        .position(|line| line.contains("✚ parser"))
+        .position(|line| line.contains("◈ parser"))
         .expect("the topic left the list");
     assert_ne!(topic_row, cursor_row, "the topic row is not the cursor");
     // The topic stands on its own row, drawn exactly as the task beside it is
@@ -2304,8 +2334,12 @@ fn given_a_root_list_with_a_topic_when_it_is_drawn_then_the_cursor_row_is_heavy_
         .lines()
         .position(|line| line.contains("other"))
         .expect("the plain task left the list");
-    let (topic_fg, topic_style) = row_style(&app, 80, 10, topic_row as u16);
-    let (task_fg, task_style) = row_style(&app, 80, 10, task_row as u16);
+    let topic_at = screen.lines().nth(topic_row).unwrap_or_default();
+    let topic_x = topic_at.chars().position(|c| c == '◈').unwrap_or(0) as u16;
+    let task_at = screen.lines().nth(task_row).unwrap_or_default();
+    let task_x = task_at.chars().position(|c| c == '○').unwrap_or(0) as u16;
+    let (topic_fg, topic_style) = pearl_tui::cell_style(&app, 80, 10, (topic_x, topic_row as u16));
+    let (task_fg, task_style) = pearl_tui::cell_style(&app, 80, 10, (task_x, task_row as u16));
     assert_eq!(
         topic_fg, task_fg,
         "the topic is painted and the task is not:\n{screen}"
@@ -2334,9 +2368,11 @@ fn given_the_cursor_on_a_topic_when_the_list_is_drawn_then_the_row_is_the_cursor
 
     let cursor_row = screen
         .lines()
-        .position(|line| line.contains('⟶'))
+        .position(|line| line.contains('❯'))
         .unwrap_or_else(|| panic!("the hand is not on the screen:\n{screen}"));
-    let (_, weight) = row_style(&app, 80, 10, cursor_row as u16);
+    let at = screen.lines().nth(cursor_row).unwrap_or_default();
+    let x = at.chars().position(|c| c == '❯').unwrap_or(0) as u16;
+    let weight = pearl_tui::cell_style(&app, 80, 10, (x, cursor_row as u16)).1;
     assert!(
         weight.contains(ratatui::style::Modifier::BOLD),
         "the topic under the hand is not the cursor's row: {weight:?}\n{screen}"
@@ -2348,7 +2384,7 @@ fn given_the_cursor_on_a_topic_when_the_list_is_drawn_then_the_row_is_the_cursor
 }
 
 /// The gutter belongs to the hand, the badge column to the state: a cursor
-/// drawn with `▶` said "running" on whatever row it stood on, and a running
+/// drawn with `●` said "running" on whatever row it stood on, and a running
 /// task under the cursor wore the same mark twice, in two columns that mean
 /// different things.
 #[rstest]
@@ -2364,18 +2400,18 @@ fn given_a_running_task_and_the_cursor_on_another_when_the_list_is_drawn_then_th
 
     let busy = screen
         .lines()
-        .find(|line| line.contains('▶') && line.contains("build the parser"))
+        .find(|line| line.contains('●') && line.contains("build the parser"))
         .unwrap_or_else(|| panic!("the running task lost its badge:\n{screen}"));
     assert!(
-        !busy.contains('⟶'),
+        !busy.contains('❯'),
         "the running badge is the cursor's glyph: {busy:?}"
     );
     let cursor = screen
         .lines()
-        .find(|line| line.contains('⟶') && line.contains("write the grammar"))
+        .find(|line| line.contains('❯') && line.contains("write the grammar"))
         .unwrap_or_else(|| panic!("the hand is not on the row it was put on:\n{screen}"));
     assert!(
-        !cursor.contains('▶'),
+        !cursor.contains('●'),
         "the cursor is the running badge's glyph: {cursor:?}"
     );
 }
@@ -2458,7 +2494,7 @@ fn given_a_correction_not_yet_read_when_the_list_is_drawn_then_the_row_counts_it
         "the row hides the correction: {row}"
     );
     assert!(
-        row.trim_end().ends_with("1m12s"),
+        in_queue(row).ends_with("1m12s"),
         "the time left the end of the row: {row}"
     );
 
@@ -2476,7 +2512,7 @@ fn given_a_correction_not_yet_read_when_the_list_is_drawn_then_the_row_counts_it
     );
 }
 
-/// A task that ended badly is told apart by its `✗` and its weight, not by
+/// A task that ended badly is told apart by its `×` and its weight, not by
 /// swapping the terminal's two colours across the row. The reversed cell was a
 /// strap of the terminal's other colour inside a list the human reads line by
 /// line, on a row they never walked to; the glyph already separates this state
@@ -2494,7 +2530,7 @@ fn given_a_failed_task_when_the_list_is_drawn_then_no_cell_of_its_row_swaps_the_
     let screen = screen(&app, 80, 10);
     let row = screen
         .lines()
-        .position(|line| line.contains('\u{2717}'))
+        .position(|line| line.contains('\u{00d7}'))
         .unwrap_or_else(|| panic!("the state is not on any row:\n{screen}")) as u16;
     let reversed: Vec<u16> = (0..80)
         .filter(|x| {
@@ -2527,7 +2563,7 @@ fn given_a_topic_taken_in_hand_when_the_row_is_read_then_the_hole_wears_the_cros
         .find(|line| line.contains("(in hand)"))
         .unwrap_or_else(|| panic!("the hole left the list:\n{frame}"));
     assert!(
-        hole.contains("✚ parser"),
+        hole.contains("◈ parser"),
         "the hole of a place did not wear the cross:\n{frame}"
     );
     assert!(

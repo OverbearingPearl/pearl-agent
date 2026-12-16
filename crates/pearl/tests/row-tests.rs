@@ -38,7 +38,7 @@ gwt! {
         let frame = screen(&app, 70, 12);
         let row = frame
             .lines()
-            .find(|line| line.contains('⟶'))
+            .find(|line| line.contains('❯'))
             .unwrap_or_default();
         assert!(
             row.contains("first…"),
