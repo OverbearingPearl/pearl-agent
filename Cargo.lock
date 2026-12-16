@@ -1684,7 +1684,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-agent"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1735,7 +1735,7 @@ source = "git+https://github.com/OverbearingPearl/pearl-clipboard.git?rev=7b765d
 
 [[package]]
 name = "pearl-core"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "pearl-gwt",
  "pearl-image",
@@ -1750,8 +1750,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-emacs"
-version = "0.2.5"
-source = "git+https://github.com/OverbearingPearl/pearl-emacs.git?rev=90f4b571af632339483c6ee15c219de6fbbe3a40#90f4b571af632339483c6ee15c219de6fbbe3a40"
+version = "0.2.6"
+source = "git+https://github.com/OverbearingPearl/pearl-emacs.git?rev=233525943c87be467d51a21803e8873711695aae#233525943c87be467d51a21803e8873711695aae"
 dependencies = [
  "pearl-text",
  "unicode-width",
@@ -1786,7 +1786,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-image"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "image",
  "serde",
@@ -1794,7 +1794,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-log"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "pearl-image",
  "rstest",
@@ -1860,7 +1860,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-runner"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "futures",
  "jiff",
@@ -1880,7 +1880,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-sandbox"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "landlock",
  "rstest",
@@ -1895,7 +1895,7 @@ source = "git+https://github.com/OverbearingPearl/pearl-text.git#a51116a1efa3960
 
 [[package]]
 name = "pearl-tools"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "pearl-sandbox",
  "rstest",
@@ -1907,7 +1907,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-tui"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "crossterm",
  "pearl-balance",
