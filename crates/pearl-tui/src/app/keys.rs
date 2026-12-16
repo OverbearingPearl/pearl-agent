@@ -63,6 +63,15 @@ impl App {
             }
             return;
         }
+        if self.telemetry {
+            // The dashboard is a page of readings, not a mode: its own motion
+            // keys scroll and Tab changes the span; anything else closes it.
+            if !self.scroll_telemetry(key) {
+                self.telemetry = false;
+                self.telemetry_at = 0;
+            }
+            return;
+        }
         if self.read {
             if !self.scroll_read(key) {
                 self.read = false;
@@ -74,6 +83,15 @@ impl App {
         if key.code == KeyCode::Char('?') && matches!(self.mode, Mode::Normal) {
             self.help = true;
             self.help_at = 0;
+            return;
+        }
+        if key.code == KeyCode::Char('d')
+            && !key.modifiers.contains(KeyModifiers::CONTROL)
+            && !meta(key.modifiers)
+            && matches!(self.mode, Mode::Normal)
+        {
+            self.telemetry = true;
+            self.telemetry_at = 0;
             return;
         }
         // `M-1`..`M-3`: the moves the answer offered, put in the line the human
@@ -340,7 +358,7 @@ impl App {
         // A screen that replaced the panes owns the wheel. Routing by a rect
         // left behind by the last normal frame would scroll a window nobody
         // can see.
-        if self.help || self.read || self.picker.is_some() {
+        if self.help || self.read || self.telemetry || self.picker.is_some() {
             return false;
         }
         let contains = |rect: Rect| {

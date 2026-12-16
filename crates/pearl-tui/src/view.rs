@@ -160,6 +160,23 @@ fn named(said: &str, names: &[String], width: usize) -> Vec<String> {
 /// question the names cannot answer.
 const NAMED_PATHS: usize = 5;
 
+/// A round's chrome line with its `round N` label picked out: the number
+/// is where the eye lands when comparing rounds, while the note and the bill
+/// stay quiet. The text is the fitted line's own.
+fn chrome_round(text: String, dim: Style) -> Line<'static> {
+    if let Some(rest) = text.strip_prefix("round ") {
+        let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
+        let at = "round ".len() + digits;
+        if digits > 0 && text[at..].starts_with("  ") {
+            return Line::from(vec![
+                Span::styled(text[..at].to_string(), style::key()),
+                Span::styled(text[at..].to_string(), dim),
+            ]);
+        }
+    }
+    Line::styled(text, dim)
+}
+
 /// One round's work and its bill, fitted to the window.
 ///
 /// The work yields first -- `…` says it did -- because the bill is the reason
@@ -320,12 +337,59 @@ const RULE_STUB: &str = "── ";
 fn headed(title: String, hint: Option<String>) -> Block<'static> {
     let mut block = Block::default()
         .borders(Borders::BOTTOM)
-        .border_style(style::border())
-        .title_bottom(Line::from(title).style(style::dim()));
+        .border_style(style::border());
+    block = block.title_bottom(rule_title(&title));
     if let Some(hint) = hint {
-        block = block.title_bottom(Line::from(hint).right_aligned().style(style::dim()));
+        block = block.title_bottom(rule_hint(&hint).right_aligned());
     }
     block
+}
+
+/// A rule's opening name: the short dash stub is rule, the name is a heading.
+fn rule_title(title: &str) -> Line<'static> {
+    if title.is_empty() {
+        return Line::default();
+    }
+    if let Some(rest) = title.strip_prefix(RULE_STUB) {
+        Line::from(vec![
+            Span::styled(RULE_STUB, style::border()),
+            Span::styled(rest.to_string(), style::strong()),
+        ])
+    } else {
+        Line::styled(title.to_string(), style::strong())
+    }
+}
+
+/// The keys a window owns, painted as key-and-sentence pairs between the
+/// rule's air and its closing stub. The text is the hint's own; only the
+/// weight says where the fingers go.
+fn rule_hint(hint: &str) -> Line<'static> {
+    let (body, tail) = match hint.strip_suffix(" ──") {
+        Some(body) => (body, Some(" ──")),
+        None => (hint, None),
+    };
+    let lead_len = body.len() - body.trim_start_matches(' ').len();
+    let (lead, rest) = body.split_at(lead_len);
+    let sep = pearl_core::FIELD_SEP;
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    if !lead.is_empty() {
+        spans.push(Span::raw(lead.to_string()));
+    }
+    for (i, item) in rest.split(sep).enumerate() {
+        if i > 0 {
+            spans.push(Span::styled(sep.to_string(), style::dim()));
+        }
+        if let Some((key, said)) = item.split_once(' ') {
+            spans.push(Span::styled(key.to_string(), style::key()));
+            spans.push(Span::styled(format!(" {said}"), style::dim()));
+        } else {
+            spans.push(Span::styled(item.to_string(), style::key()));
+        }
+    }
+    if let Some(tail) = tail {
+        spans.push(Span::styled(tail.to_string(), style::border()));
+    }
+    Line::from(spans)
 }
 
 /// The hint, dressed for the rule: padded by a space at each end and closed by
@@ -516,10 +580,13 @@ fn lay_out(
                 Some(plan) => plan.to_string(),
                 None => String::from("nothing"),
             };
-            lines.push(Line::styled(format!("promised {promise}"), dim));
+            lines.push(Line::from(vec![
+                Span::styled("promised", style::key()),
+                Span::styled(format!(" {promise}"), dim),
+            ]));
         }
         for (i, bill) in n.bills.iter().enumerate() {
-            lines.push(Line::styled(bill_line(i + 1, bill, width), dim));
+            lines.push(chrome_round(bill_line(i + 1, bill, width), dim));
         }
         // A bill is written at the end of a round, so without this line the
         // report goes quiet for the whole wait the human is living through.
@@ -528,7 +595,7 @@ fn lay_out(
         if n.state == pearl_core::NodeState::Running
             && let Some(ms) = n.round_ms()
         {
-            lines.push(Line::styled(live_line(n.bills.len() + 1, ms, width), dim));
+            lines.push(chrome_round(live_line(n.bills.len() + 1, ms, width), dim));
         }
         if !n.bills.is_empty() || n.round_ms().is_some() {
             lines.push(Line::default());
@@ -543,7 +610,10 @@ fn lay_out(
     if let Some(n) = node
         && let Some(ledger) = n.cost.ledger()
     {
-        lines.push(Line::styled(format!("ledger  {ledger}"), dim));
+        lines.push(Line::from(vec![
+            Span::styled("ledger", style::key()),
+            Span::styled(format!("  {ledger}"), dim),
+        ]));
         lines.push(Line::default());
     }
     // What the environment did to this task: a write the sandbox refused, a
@@ -552,7 +622,7 @@ fn lay_out(
     if let Some(n) = node
         && !n.notices.is_empty()
     {
-        lines.push(Line::styled(String::from("noted"), dim));
+        lines.push(Line::styled(String::from("noted"), style::key()));
         for notice in &n.notices {
             // The bullet hangs two cells in, the way the round bills do, so
             // the eye that scans the left edge finds the topic once.
@@ -625,12 +695,12 @@ fn lay_out(
         && n.state == NodeState::AwaitingInput
         && let Some(question) = n.question.as_deref()
     {
-        lines.push(Line::styled(String::from("question"), dim));
+        lines.push(Line::styled(String::from("question"), style::key()));
         lines.extend(wrap(question, width).into_iter().map(|l| Line::from(l)));
         lines.push(Line::default());
     }
     if let (Some(t), true) = (&thought, app.show_thinking) {
-        lines.push(Line::styled(String::from("thinking"), dim));
+        lines.push(Line::styled(String::from("thinking"), style::key()));
         // Thinking is drawn plainly: it is how the answer was reached, and the
         // marks in it are the model thinking aloud rather than a document.
         lines.extend(wrap(t, width).into_iter().map(|l| Line::styled(l, dim)));
@@ -638,7 +708,7 @@ fn lay_out(
         // The header belongs to the answer: a window that started under it
         // would open on the first sentence without saying what it is.
         answer_at = lines.len();
-        lines.push(Line::styled(String::from("answer"), dim));
+        lines.push(Line::styled(String::from("answer"), style::strong()));
     }
     // The answer is the terminal's own ink: it is what the human came to
     // read, and a colour of its own made it dimmer than the chrome around it.
@@ -784,6 +854,9 @@ fn hole_has_a_row(
 pub fn list_rows(queue: &Queue, width: usize) -> Vec<(Option<pearl_core::NodeId>, String)> {
     let view = queue.view();
     list_rows_in(&view, queue, width)
+        .into_iter()
+        .map(|(id, row)| (id, row.text))
+        .collect()
 }
 
 /// The same rows from a view the caller already took out of the queue, so a
@@ -793,11 +866,11 @@ fn list_rows_in(
     view: &[pearl_core::Node],
     queue: &Queue,
     width: usize,
-) -> Vec<(Option<pearl_core::NodeId>, String)> {
+) -> Vec<(Option<pearl_core::NodeId>, RowView)> {
     let focus = queue.focus();
-    let mut rows: Vec<(Option<pearl_core::NodeId>, String)> = view
+    let mut rows: Vec<(Option<pearl_core::NodeId>, RowView)> = view
         .iter()
-        .map(|node| (Some(node.id), row_text(queue, node, width, focus)))
+        .map(|node| (Some(node.id), row_view(queue, node, width, focus)))
         .collect();
     let Some((id, parent, index)) = queue.lifted() else {
         return rows;
@@ -851,7 +924,18 @@ fn list_rows_in(
         "  {indent}{mark} {} (in hand)",
         crate::fit::head(&title, width.saturating_sub(16 + indent.len()))
     );
-    rows.insert(at.min(rows.len()), (None, line));
+    rows.insert(
+        at.min(rows.len()),
+        (
+            None,
+            RowView {
+                text: line,
+                badge_at: None,
+                hint: None,
+                tail_at: None,
+            },
+        ),
+    );
     rows
 }
 
@@ -896,14 +980,23 @@ fn depth_of(queue: &Queue, at: Option<pearl_core::NodeId>) -> usize {
     depth
 }
 
-/// One row, as a string: the marks, the badge, the title, and the readings
-/// that do not yield to it.
-fn row_text(
+/// One drawn row and the cells the surface paints differently: the state
+/// badge, the `(v shows it all)` hint, and the right-aligned readings. The
+/// string is exactly what `row_text` returns; the offsets are in characters,
+/// because the spans are cut from the same characters the string carries.
+struct RowView {
+    text: String,
+    badge_at: Option<usize>,
+    hint: Option<(usize, usize)>,
+    tail_at: Option<usize>,
+}
+
+fn row_view(
     queue: &Queue,
     node: &pearl_core::Node,
     width: usize,
     focus: Option<pearl_core::NodeId>,
-) -> String {
+) -> RowView {
     // The gutter belongs to the hand, so it must not borrow a badge's glyph: a
     // `▶` here read as the same mark as a running task's, and a row that is
     // both told the eye two things at once. `⟶` is the cursor's own, and it is
@@ -1028,7 +1121,61 @@ fn row_text(
                 .saturating_sub(crate::fit::width_of(&tail)),
         )
     };
-    format!("{head_of_row}{head}{hint}{gap}{tail}")
+    let text = format!("{head_of_row}{head}{hint}{gap}{tail}");
+    let badge_at = if badge.is_empty() {
+        None
+    } else {
+        Some(cursor.chars().count() + indent.chars().count())
+    };
+    let hint_len = hint.chars().count();
+    let hint_at = head_of_row.chars().count() + head.chars().count();
+    let tail_at = if tail.is_empty() {
+        None
+    } else {
+        Some(hint_at + hint_len + gap.chars().count())
+    };
+    RowView {
+        text,
+        badge_at,
+        hint: (hint_len > 0).then_some((hint_at, hint_len)),
+        tail_at,
+    }
+}
+
+/// The spans of one row: raw text by default, the badge in its state's
+/// style, the hint and the readings dim. The text is sliced by character so
+/// the painted row joins back into exactly the string `row_text` built.
+fn row_spans(row: &RowView, badge: Option<Style>) -> Vec<Span<'static>> {
+    let chars: Vec<char> = row.text.chars().collect();
+    let mut marks: Vec<(usize, usize, Option<Style>)> = Vec::new();
+    if let Some(at) = row.badge_at {
+        marks.push((at, at + 1, badge));
+    }
+    if let Some((at, len)) = row.hint {
+        marks.push((at, at + len, Some(style::dim())));
+    }
+    if let Some(at) = row.tail_at {
+        marks.push((at, chars.len(), Some(style::dim())));
+    }
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut cursor = 0usize;
+    for (from, to, style) in marks {
+        let from = from.min(chars.len());
+        let to = to.min(chars.len());
+        if from > cursor {
+            spans.push(Span::raw(chars[cursor..from].iter().collect::<String>()));
+        }
+        let piece: String = chars[from..to].iter().collect();
+        match style {
+            Some(style) => spans.push(Span::styled(piece, style)),
+            None => spans.push(Span::raw(piece)),
+        }
+        cursor = to;
+    }
+    if cursor < chars.len() {
+        spans.push(Span::raw(chars[cursor..].iter().collect::<String>()));
+    }
+    spans
 }
 
 /// Where the queue's window starts, in document rows: the cursor's place,
@@ -1066,9 +1213,9 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         .iter()
         .skip(start)
         .take(rows)
-        .map(|(id, text)| {
+        .map(|(id, row)| {
             let node = id.and_then(|id| queue.get(id));
-            let style = match &node {
+            let base = match &node {
                 // Exactly one row is the cursor, and it is the only row drawn
                 // heavy. A topic is a row like every other row of the list and
                 // wears no weight at all: drawn heavy it was the weight of the
@@ -1079,29 +1226,17 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
                 Some(n) if Some(n.id) == focus => crate::style::cursor(),
                 _ => Style::default(),
             };
-            // The badge keeps its colour: the row is one string so a copy of it
-            // reads like the screen, and colour is drawn back on top of the
-            // badge's one cell rather than argued into the string.
-            let mut spans = vec![Span::raw(text.clone())];
             if id.is_none() {
                 // The placeholder is a hole, not a row: no badge, no weight.
-                return ListItem::new(Line::from(spans)).style(crate::style::dim());
+                return ListItem::new(Line::raw(row.text.clone())).style(crate::style::dim());
             }
-            if let Some(n) = &node {
-                // The badge sits after the cursor's two cells and this row's
-                // own indent, so its place is counted rather than fixed: the
-                // cursor holds column 0 and the badge steps in under it.
-                let at = 2 + 2 * depth_of(queue, n.parent);
-                spans = vec![
-                    Span::raw(text.chars().take(at).collect::<String>()),
-                    Span::styled(
-                        text.chars().nth(at).map(String::from).unwrap_or_default(),
-                        badge_style(n),
-                    ),
-                    Span::raw(text.chars().skip(at + 1).collect::<String>()),
-                ];
-            }
-            ListItem::new(Line::from(spans)).style(style)
+            // The badge keeps its colour, the hint and the right-hand
+            // readings recede: the title stays the row's voice and the
+            // numbers stand in a quiet column down the pane. The row's text
+            // is untouched, so a copy of it still reads like the screen.
+            let badge = node.as_ref().map(badge_style);
+            let spans = row_spans(row, badge);
+            ListItem::new(Line::from(spans)).style(base)
         })
         .collect();
     // Where the window sits in the whole, so a long queue is not a mystery.

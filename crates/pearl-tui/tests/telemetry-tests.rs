@@ -1,0 +1,225 @@
+//! Stories for the telemetry dashboard: one key opens a full screen of the
+//! readings the status row cannot hold, the keyboard style's own motion keys
+//! scroll it, Tab moves the curves' span, and any other key puts it away.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use pearl_core::{Cost, Gauge, Keys, Queue};
+use pearl_price::{Card, Rate};
+use pearl_tui::{App, screen};
+use rstest::rstest;
+
+fn key(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+fn chord(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+    KeyEvent::new(code, modifiers)
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+}
+
+fn card() -> Card {
+    Card {
+        house: String::from("deepseek"),
+        key: String::from("deepseek-chat"),
+        currency: String::from("USD"),
+        rate: Rate {
+            prompt: 150,
+            completion: 600,
+            cached: 6,
+        },
+        overrides: Vec::new(),
+        source: String::from("test card"),
+        checked_at: None,
+        vision: false,
+    }
+}
+
+fn billed_app() -> App {
+    let at = now();
+    let gauge = Gauge::new();
+    let queue = Queue::new();
+    let (id, _) = queue.append("read the parser and explain every stage");
+    queue.start(id).unwrap();
+    queue.charge(id, Cost::round(10_000, 1_000, 1_200));
+    queue.complete(id, "done").unwrap();
+    gauge.charge_at(
+        Cost {
+            up: 10_000,
+            down: 1_000,
+            cached: 4_000,
+            rounds: 2,
+            ms: 2_400,
+            ..Cost::default()
+        },
+        at - 60_000,
+    );
+    gauge.charge_at(
+        Cost {
+            up: 3_000,
+            down: 200,
+            cached: 1_000,
+            rounds: 1,
+            ms: 800,
+            ..Cost::default()
+        },
+        at - 600_000,
+    );
+    gauge.spent_with_cache(13_000, 5_000);
+    let mut app = App::new(queue)
+        .with_gauge(gauge)
+        .with_rate(card())
+        .with_launch("https://api.deepseek.com");
+    app.footprint = Some(String::from("42M"));
+    app.place = Some(String::from("write:~/proj  git:main"));
+    app
+}
+
+#[rstest]
+fn given_a_billed_launch_when_the_telemetry_key_is_pressed_then_the_screen_holds_its_readings() {
+    let mut app = billed_app();
+    app.handle_key(key(KeyCode::Char('d')));
+    assert!(app.telemetry, "d did not open the dashboard");
+    let drawn = screen(&app, 140, 45);
+    let lower = drawn.to_lowercase();
+    for needle in [
+        "telemetry",
+        "spend",
+        "windows",
+        "flow",
+        "cache",
+        "context",
+        "memory",
+        "42m",
+        "queue",
+        "house & model",
+        "deepseek-chat",
+        "price",
+        "top tasks",
+        "recent bills",
+    ] {
+        assert!(
+            lower.contains(needle),
+            "the dashboard is missing {needle:?}:\n{drawn}"
+        );
+    }
+    assert!(
+        drawn.contains("$0.15/M"),
+        "the dashboard is missing the rate card:\n{drawn}"
+    );
+    assert!(
+        drawn.contains('█') || drawn.contains('▁') || drawn.contains('▇'),
+        "the spend curve drew no blocks:\n{drawn}"
+    );
+    // The whole screen is the dashboard: the queue's legend is not under it.
+    assert!(
+        !drawn.contains("? keys"),
+        "the dashboard left the main legend on screen:\n{drawn}"
+    );
+}
+
+#[rstest]
+fn given_the_dashboard_is_open_when_any_other_key_is_pressed_then_the_queue_returns() {
+    let mut app = billed_app();
+    app.handle_key(key(KeyCode::Char('d')));
+    app.handle_key(key(KeyCode::Char('x')));
+    assert!(!app.telemetry, "another key left the dashboard open");
+    let drawn = screen(&app, 120, 30);
+    assert!(
+        !drawn.contains("recent bills"),
+        "the dashboard stayed drawn after closing:\n{drawn}"
+    );
+}
+
+#[rstest]
+fn given_the_dashboard_is_open_when_tab_is_pressed_then_the_span_cycles() {
+    let mut app = billed_app();
+    app.handle_key(key(KeyCode::Char('d')));
+    assert!(screen(&app, 120, 20).contains("last 5m"));
+    app.handle_key(key(KeyCode::Tab));
+    assert!(screen(&app, 120, 20).contains("last 1h"));
+    assert!(screen(&app, 120, 20).contains("-1h"));
+    app.handle_key(key(KeyCode::Tab));
+    assert!(screen(&app, 120, 20).contains("last 24h"));
+    app.handle_key(key(KeyCode::Tab));
+    assert!(screen(&app, 120, 20).contains("last 5m"));
+}
+
+#[rstest]
+#[case(Keys::Plain)]
+#[case(Keys::Vim)]
+#[case(Keys::Emacs)]
+fn given_any_style_when_the_dashboard_is_scrolled_then_its_own_motion_keys_move_it(
+    #[case] style: Keys,
+) {
+    let mut app = billed_app();
+    app.handle_key(key(KeyCode::Char('\\')));
+    while app.settings.keys() != style {
+        app.settings.cycle_keys();
+    }
+    app.handle_key(key(KeyCode::Char('d')));
+    let down = match style {
+        Keys::Plain => key(KeyCode::Down),
+        Keys::Vim => key(KeyCode::Char('j')),
+        Keys::Emacs => chord(KeyCode::Char('n'), KeyModifiers::CONTROL),
+    };
+    let up = match style {
+        Keys::Plain => key(KeyCode::Up),
+        Keys::Vim => key(KeyCode::Char('k')),
+        Keys::Emacs => chord(KeyCode::Char('p'), KeyModifiers::CONTROL),
+    };
+    app.handle_key(down);
+    assert_eq!(app.telemetry_at, 1, "{style:?} could not scroll down");
+    app.handle_key(up);
+    assert_eq!(app.telemetry_at, 0, "{style:?} could not scroll up");
+    assert!(app.telemetry, "a motion key closed the dashboard");
+}
+
+#[rstest]
+fn given_a_footprint_and_a_bill_when_the_header_is_drawn_then_both_readings_are_protected() {
+    let app = billed_app();
+    let drawn = screen(&app, 130, 24);
+    let first = drawn.lines().next().unwrap_or_default();
+    assert!(
+        first.contains("mem 42M"),
+        "the footprint left the header:\n{first}"
+    );
+    assert!(
+        first.contains("↑8.0k+5.0k"),
+        "the bill left the header:\n{first}"
+    );
+}
+
+#[rstest]
+fn given_memory_and_a_fold_when_the_header_is_tight_then_both_stay_beside_the_keys() {
+    let app = billed_app();
+    let id = app.queue.view()[0].id;
+    for _ in 0..12 {
+        app.gauge.folded(id);
+    }
+    let drawn = screen(&app, 96, 24);
+    let first = drawn.lines().next().unwrap_or_default();
+    assert!(
+        first.contains("(w|W)") && first.contains("(\\)"),
+        "a keyed reading was lost before the footprint or the fold:\n{first}"
+    );
+    assert!(
+        first.contains("mem 42M"),
+        "the footprint was dropped at a width that still had room for it:\n{first}"
+    );
+    assert!(
+        first.contains("folded 12x"),
+        "the fold count was dropped at a width that still had room for it:\n{first}"
+    );
+    assert!(
+        !first.contains('↑'),
+        "the bill squeezed the footprint or the fold out:\n{first}"
+    );
+}

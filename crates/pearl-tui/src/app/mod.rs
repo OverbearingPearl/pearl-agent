@@ -388,6 +388,14 @@ const VERBS: &[Verb] = &[
     },
     Verb {
         group: "look",
+        keys: "d",
+        row: Some("d telemetry"),
+        tail: false,
+        en: "open the telemetry dashboard: spend curves, tokens, latency, cache, memory, context window, the queue and the current house and model, on a screen of their own; Tab switches the time span and the keyboard's own motion keys scroll",
+        zh: "打开遥测仪表盘：花费曲线、token、延迟、缓存、内存、上下文窗口、队列以及当前供应商和模型的明细，独占一屏；Tab 切换时间跨度，当前按键风格的移动键滚动",
+    },
+    Verb {
+        group: "look",
         keys: "v",
         row: None,
         tail: false,
@@ -972,6 +980,20 @@ pub struct App {
     pub queue_page: std::cell::Cell<usize>,
     pub report_page: std::cell::Cell<usize>,
     pub help: bool,
+    /// The telemetry dashboard, on a screen of its own. Read-only: the panes
+    /// and the queue stay exactly as they were underneath.
+    pub telemetry: bool,
+    /// How far the telemetry dashboard is scrolled.
+    pub telemetry_at: usize,
+    /// The rows the dashboard was last given. The view leaves its height here
+    /// so the next scroll can clamp against what is actually on the glass.
+    pub telemetry_page: std::cell::Cell<usize>,
+    /// The dashboard's total line count as last drawn. The cards rearrange at
+    /// a width breakpoint, so the scroll clamp reads the count the glass was
+    /// actually given rather than guessing from one nominal width.
+    pub telemetry_total: std::cell::Cell<usize>,
+    /// Which span the dashboard's curves cover.
+    pub telemetry_horizon: telemetry::Horizon,
     /// The row the model list is highlighting, when it is open. The rows
     /// themselves are read from the settings each time, so an edit made from
     /// the list is in the list without a second copy to keep in step.
@@ -1152,6 +1174,11 @@ impl App {
             queue_page: std::cell::Cell::new(10),
             report_page: std::cell::Cell::new(10),
             help: false,
+            telemetry: false,
+            telemetry_at: 0,
+            telemetry_page: std::cell::Cell::new(20),
+            telemetry_total: std::cell::Cell::new(0),
+            telemetry_horizon: telemetry::Horizon::default(),
             read: false,
             read_at: 0,
             read_text: None,
@@ -1344,21 +1371,14 @@ impl App {
             let mut priced = true;
             let mut unit: Option<String> = None;
             for c in &selected {
-                if let Some(actual) = c.cost.actual_usd_nano {
-                    nano = nano.saturating_add(actual);
-                    continue;
-                }
-                all_actual = false;
-                let billed_house = c.house.as_deref().unwrap_or(&house);
-                let asked_model = c.model.as_deref().unwrap_or(&current_model);
-                match self.card_for(billed_house, asked_model) {
-                    Some(card) => {
-                        nano = nano.saturating_add(
-                            pearl_price::estimate_nano(card, &price_usage(&c.cost), c.at)
-                                .unwrap_or(0),
-                        );
-                        if unit.is_none() {
-                            unit = Some(card.currency.clone());
+                match self.priced_charge(c, &house, &current_model) {
+                    Some((part, actual, billed_unit)) => {
+                        nano = nano.saturating_add(part);
+                        if !actual {
+                            all_actual = false;
+                            if unit.is_none() {
+                                unit = billed_unit;
+                            }
                         }
                     }
                     None => priced = false,
@@ -1907,6 +1927,11 @@ impl App {
             self.read_text = None;
             return;
         }
+        if self.telemetry {
+            self.telemetry = false;
+            self.telemetry_at = 0;
+            return;
+        }
         // Nothing is open, so the chord asked to leave -- and leaving takes
         // the runner with it, exactly as `q` does. The two doors are held by
         // one refusal, so a human who reaches for either is told the same
@@ -1921,6 +1946,7 @@ impl App {
 mod keys;
 mod picker;
 mod status;
+pub(crate) mod telemetry;
 
 /// The first `room` cells of a line, with `…` when there is more.
 fn short(line: &str, room: usize) -> String {
@@ -2103,7 +2129,7 @@ fn state_word(state: pearl_core::NodeState) -> &'static str {
 /// the whole of the dependency between the surface's terminal library and the
 /// editors, which is why the editors do not depend on one.
 /// A key as the help screen writes it: `C-j`, `M-⏎`, `S-⏎`, `⏎`.
-fn now_millis() -> i64 {
+pub(crate) fn now_millis() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)

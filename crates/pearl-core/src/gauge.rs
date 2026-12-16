@@ -203,6 +203,23 @@ impl Gauge {
         self.reading().cost
     }
 
+    /// Every bill the meter is still holding, oldest to newest as they were
+    /// pushed. The dashboard draws its curves and its ledger from these; the
+    /// status row keeps using the window sums.
+    pub fn charges(&self) -> Vec<Charge> {
+        self.reading().bills.clone()
+    }
+
+    /// Prompt tokens billed since launch, children included.
+    pub fn prompt_total(&self) -> u64 {
+        self.reading().prompt_total
+    }
+
+    /// Prompt tokens the provider served from its cache since launch.
+    pub fn cache_hit(&self) -> u64 {
+        self.reading().cache_hit
+    }
+
     /// `id`'s own history folded once more.
     pub fn folded(&self, id: NodeId) {
         *self.reading().folds.entry(id).or_insert(0) += 1;

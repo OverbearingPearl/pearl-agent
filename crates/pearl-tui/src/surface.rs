@@ -32,6 +32,10 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
         draw_help(app, frame, area);
         return;
     }
+    if app.telemetry {
+        draw_telemetry(app, frame, area);
+        return;
+    }
     if app.read {
         draw_read(app, frame, area);
         return;
@@ -124,11 +128,8 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     // last column of every row empty: a character written into it arms the
     // terminal's pending wrap, and the next thing written, often the input
     // method's composition, takes the wrap and scrolls the screen.
-    dim(
-        frame,
-        header_row(&header, money.as_deref(), inner),
-        surface.row(chunks[0]),
-    );
+    let head = header_row(&header, money.as_deref(), inner);
+    frame.render_widget(Paragraph::new(styled_header(&head)), surface.row(chunks[0]));
     let body = 1;
     render(app, frame, chunks[body]);
     let mut row = body + 1;
@@ -193,18 +194,18 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
         // to be written -- an input method's composition, which the surface
         // neither sees nor can hold back -- takes the wrap and scrolls the
         // whole screen by one line.
-        dim(
-            frame,
-            fit::fit_keeping(
-                &app.key_items(),
-                inner,
+        let legend = fit::fit_keeping(
+            &app.key_items(),
+            inner,
+            pearl_core::FIELD_SEP,
+            &format!(
+                "{}{}",
                 pearl_core::FIELD_SEP,
-                &format!(
-                    "{}{}",
-                    pearl_core::FIELD_SEP,
-                    app.tail_items().join(pearl_core::FIELD_SEP)
-                ),
+                app.tail_items().join(pearl_core::FIELD_SEP)
             ),
+        );
+        frame.render_widget(
+            Paragraph::new(styled_legend(&legend)),
             surface.row(chunks[row]),
         );
     }
@@ -231,50 +232,79 @@ fn header_row(header: &[String], money: Option<&str>, width: usize) -> String {
         .iter()
         .find(|item| item.starts_with("folded "))
         .cloned();
-    // The count rides with the money: both are what the row is paying for,
-    // and a tail kept for the bill is a tail that can keep the count. The
-    // footprint is not in that tail -- nobody acts on `mem`.
+    let mem = header.iter().find(|item| item.starts_with("mem ")).cloned();
+    // The count and the footprint ride in the protected tail with the money:
+    // the count is the only sign the window gave history up, and the footprint
+    // is what the process is costing the machine while it works. The rest of
+    // the row yields before any of them does.
     let head: Vec<String> = header
         .iter()
-        .filter(|item| !item.starts_with("folded "))
+        .filter(|item| !item.starts_with("folded ") && !item.starts_with("mem "))
         .cloned()
         .collect();
     let sep = pearl_core::FIELD_SEP;
-    let tail = |bill: &str| match &folded {
-        Some(count) => format!("{bill}{sep}{count}"),
-        None => bill.to_string(),
-    };
-    let Some(money) = money else {
-        return match &folded {
-            Some(count) => fit::fit_keeping(&head, width, sep, &format!("{sep}{count}")),
-            None => fit::fit(&head, width, sep),
-        };
+    let mut readings: Vec<String> = Vec::new();
+    if let Some(mem) = &mem {
+        readings.push(mem.clone());
+    }
+    if let Some(count) = &folded {
+        readings.push(count.clone());
+    }
+    let join = |parts: &[String]| -> String {
+        parts
+            .iter()
+            .map(|part| format!("{sep}{part}"))
+            .collect::<String>()
     };
     // The two items whose key a person reaches for: the window and the way out
     // of whatever mode they are in. Their own text is the test, so no count of
     // separators can drift from what `fit` actually drew.
     let named = |row: &str| head.len() > 4 && row.contains(&head[3]) && row.contains(&head[4]);
     let with = |tail_text: &str| fit::fit_keeping(&head, width, sep, tail_text);
-    let full = with(&tail(&format!("{sep}{money}")));
-    if named(&full) {
-        return full;
-    }
-    // The time is the first part of a bill a tight row can do without: it is
-    // the one figure a person can get back by looking at the clock.
-    if let Some((shot, _time)) = money.rsplit_once(' ') {
-        let short = with(&tail(&format!("{sep}{shot}")));
-        if named(&short) {
-            return short;
+    let Some(money) = money else {
+        if readings.is_empty() {
+            return fit::fit(&head, width, sep);
         }
+        let row = with(&join(&readings));
+        if named(&row) || head.len() <= 4 {
+            return row;
+        }
+        for one in readings.iter().rev() {
+            let row = with(&join(std::slice::from_ref(one)));
+            if named(&row) {
+                return row;
+            }
+        }
+        return fit::fit(&head, width, sep);
+    };
+    // Try the protected tail in order: with the bill, and then with the parts
+    // that can still be named beside the keys when the bill cannot. The bill's
+    // own time is the first thing it gives up; a path, a scope count or the
+    // metered windows never displace the footprint or the bill.
+    let mut candidates: Vec<Vec<String>> = Vec::new();
+    candidates.push(
+        std::iter::once(money.to_string())
+            .chain(readings.iter().cloned())
+            .collect(),
+    );
+    if let Some((shot, _time)) = money.rsplit_once(' ') {
+        candidates.push(
+            std::iter::once(shot.to_string())
+                .chain(readings.iter().cloned())
+                .collect(),
+        );
     }
-    // Neither bill can be named beside the keys, so the count rides alone: it
-    // is the only sign that the window gave history up, and it costs a dozen
-    // columns where the bill costs thirty. The keys still win if even that will
-    // not sit beside them.
-    if folded.is_some() {
-        let alone = with(&tail(""));
-        if named(&alone) {
-            return alone;
+    if !readings.is_empty() {
+        candidates.push(readings.clone());
+    }
+    if let (Some(folded), Some(_)) = (&folded, &mem) {
+        candidates.push(vec![folded.clone()]);
+        candidates.push(vec![mem.clone().unwrap_or_default()]);
+    }
+    for parts in candidates {
+        let row = with(&join(&parts));
+        if named(&row) {
+            return row;
         }
     }
     fit::fit(&head, width, sep)
@@ -339,9 +369,82 @@ pub fn cell_style(
     (cell.fg, cell.modifier)
 }
 
-fn dim(frame: &mut ratatui::Frame, text: String, at: Rect) {
-    let widget = Paragraph::new(text).style(style::dim());
-    frame.render_widget(widget, at);
+/// Paint the header's fitted text in its parts: the wordmark, the model and
+/// the money stand out; separators, paths and key hints stay quiet. The text
+/// is untouched -- a story that reads the row sees the same words it did --
+/// only the weight and the hue move.
+fn styled_header(text: &str) -> Line<'static> {
+    let sep = pearl_core::FIELD_SEP;
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    for (i, item) in text.split(sep).enumerate() {
+        if i > 0 {
+            spans.push(Span::styled(sep.to_string(), style::dim()));
+        }
+        let base = if i == 0 {
+            style::cursor()
+        } else if i == 1
+            || item.starts_with('↑')
+            || item.starts_with("mem ")
+            || item.starts_with("bal ")
+        {
+            style::strong()
+        } else if item.starts_with("write:")
+            || item.starts_with("git:")
+            || item.starts_with("sandbox:")
+            || item.starts_with("net:")
+            || item.starts_with("scope")
+            || item.starts_with("folded ")
+        {
+            style::dim()
+        } else {
+            ratatui::style::Style::default()
+        };
+        push_hint(&mut spans, item, base);
+    }
+    Line::from(spans)
+}
+
+/// The key hint at the end of a reading (`(m|M)`, `(w|W)`, `(\)`) is
+/// furniture: the value is what the eye reads, the parenthesis is what the
+/// hand reaches for.
+fn push_hint(spans: &mut Vec<Span<'static>>, item: &str, base: ratatui::style::Style) {
+    if let Some(at) = item.rfind('(')
+        && item.ends_with(')')
+    {
+        spans.push(Span::styled(item[..at].to_string(), base));
+        spans.push(Span::styled(item[at..].to_string(), style::dim()));
+    } else {
+        spans.push(Span::styled(item.to_string(), base));
+    }
+}
+
+/// Paint the bottom legend by item: the key is a little heavier, the words
+/// that explain it stay dim, and the separators recede. The fitted string is
+/// the source, so a narrow row that dropped items and appended `…` still
+/// paints exactly what it drew.
+fn styled_legend(text: &str) -> Line<'static> {
+    let sep = pearl_core::FIELD_SEP;
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    for (i, item) in text.split(sep).enumerate() {
+        if i > 0 {
+            spans.push(Span::styled(sep.to_string(), style::dim()));
+        }
+        if item.starts_with("in hand:")
+            || item.starts_with('→')
+            || item.starts_with('…')
+            || !item.contains(' ')
+        {
+            spans.push(Span::styled(item.to_string(), style::dim()));
+            continue;
+        }
+        if let Some((key, rest)) = item.split_once(' ') {
+            spans.push(Span::styled(key.to_string(), style::key()));
+            spans.push(Span::styled(format!(" {rest}"), style::dim()));
+        } else {
+            spans.push(Span::styled(item.to_string(), style::dim()));
+        }
+    }
+    Line::from(spans)
 }
 
 /// The models to choose between, on a screen of their own. The row in force
@@ -443,6 +546,110 @@ fn draw_read(app: &App, frame: &mut ratatui::Frame, area: Rect) {
         lines.extend(body);
     }
     frame.render_widget(Paragraph::new(lines), surface.content());
+}
+
+/// The telemetry dashboard: a fixed title strip, a scrollable body of
+/// bordered cards, and a fixed hint strip. Wide windows get two columns;
+/// narrow ones stack the cards.
+fn draw_telemetry(app: &App, frame: &mut ratatui::Frame, area: Rect) {
+    let surface = Surface::new(area);
+    let width = surface.width();
+    let content = surface.content();
+    let chunks = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(1),
+        Constraint::Length(1),
+    ])
+    .split(content);
+    let body_height = chunks[1].height as usize;
+    let lines = app.telemetry_body(crate::app::now_millis(), width);
+    app.telemetry_total.set(lines.len());
+    app.telemetry_page.set(body_height.max(1));
+    let last = lines.len().saturating_sub(body_height);
+    let at = app.telemetry_at.min(last);
+    frame.render_widget(Paragraph::new(telemetry_header(app, width)), chunks[0]);
+    let shown: Vec<Line<'static>> = lines.into_iter().skip(at).take(body_height).collect();
+    let visible = shown.len();
+    frame.render_widget(Paragraph::new(shown), chunks[1]);
+    frame.render_widget(
+        Paragraph::new(telemetry_footer(app, width, at, visible, body_height)),
+        chunks[2],
+    );
+}
+
+fn telemetry_header(app: &App, width: usize) -> Line<'static> {
+    use crate::app::telemetry::Horizon;
+    let zh = app.help_lang == Lang::Zh;
+    let title = if zh { "◈ 遥测" } else { "◈ TELEMETRY" };
+    let tabs = [
+        ("5m", Horizon::FiveMinutes),
+        ("1h", Horizon::Hour),
+        ("24h", Horizon::Day),
+    ];
+    let mut spans: Vec<Span<'static>> = vec![
+        Span::styled(title.to_string(), style::cursor()),
+        Span::raw("  "),
+    ];
+    for (label, horizon) in tabs {
+        let active = app.telemetry_horizon == horizon;
+        spans.push(Span::styled(
+            format!(" {label} "),
+            if active {
+                style::marked()
+            } else {
+                style::dim()
+            },
+        ));
+        spans.push(Span::raw(" "));
+    }
+    let right = if zh { "● 实时" } else { "● live" };
+    let used: usize = spans.iter().map(|span| fit::width_of(&span.content)).sum();
+    let rw = fit::width_of(right);
+    if width >= used + rw + 1 {
+        spans.push(Span::raw(" ".repeat(width - used - rw)));
+        spans.push(Span::styled(right.to_string(), style::ok()));
+    }
+    Line::from(spans)
+}
+
+fn telemetry_footer(
+    app: &App,
+    width: usize,
+    at: usize,
+    visible: usize,
+    page: usize,
+) -> Line<'static> {
+    let zh = app.help_lang == Lang::Zh;
+    let hint = format!(
+        "{} {}  ·  Tab {}  ·  {}",
+        app.read_motion(),
+        if zh { "滚动" } else { "scroll" },
+        if zh { "切换跨度" } else { "span" },
+        if zh {
+            "其它键关闭"
+        } else {
+            "any other key closes"
+        },
+    );
+    let total = app.telemetry_total.get();
+    let right = if total > page {
+        format!(
+            "{}-{}/{}",
+            (at + 1).min(total),
+            (at + visible).min(total),
+            total
+        )
+    } else {
+        format!("{total}{}", if zh { " 行" } else { " lines" })
+    };
+    let hw = fit::width_of(&hint);
+    let rw = fit::width_of(&right);
+    let mut spans = vec![Span::styled(fit::head(&hint, width), style::dim())];
+    if width >= hw + rw + 2 {
+        spans.push(Span::raw(" ".repeat(width - hw - rw)));
+        spans.push(Span::styled(right, style::dim()));
+    }
+    Line::from(spans)
 }
 
 /// Everything the rows had to drop, on a screen of its own. A narrow window

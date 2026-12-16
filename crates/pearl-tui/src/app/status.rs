@@ -130,7 +130,7 @@ impl App {
             // settings. Every other word would answer "nothing is focused",
             // and a row is a keyboard, not a preview of one.
             return match verb.keys {
-                "a" | "i" | "/" | "T" | "S" | ":" | "1|2|3" => Some(spell(row)),
+                "a" | "i" | "d" | "/" | "T" | "S" | ":" | "1|2|3" => Some(spell(row)),
                 // A topic is a root: the row keeps the key that makes roots
                 // only where one can be made. The key says the same thing.
                 "A" if self.can_make_topic() => Some(spell(row)),

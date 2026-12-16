@@ -86,6 +86,16 @@ pub fn dim() -> Style {
     Style::default().add_modifier(Modifier::DIM)
 }
 
+/// The key end of a legend item: furniture weight, with the key itself
+/// heavier than the sentence beside it. No colour of its own: a key is a
+/// letter the hand reaches for, not a state the terminal has to paint.
+pub fn key() -> Style {
+    hued(
+        Style::default().add_modifier(Modifier::DIM | Modifier::BOLD),
+        ACCENT,
+    )
+}
+
 /// Emphasis: a notice, the thing the eye should land on first.
 pub fn strong() -> Style {
     Style::default().add_modifier(Modifier::BOLD)

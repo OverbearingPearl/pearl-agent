@@ -930,6 +930,15 @@ impl Queue {
         self.tree().view()
     }
 
+    /// Every node in the tree, in placement order. The dashboard reports on
+    /// the whole directory rather than the level in view.
+    pub fn all_nodes(&self) -> Vec<Node> {
+        let tree = self.tree();
+        let mut nodes: Vec<Node> = tree.nodes.values().cloned().collect();
+        nodes.sort_by_key(|node| node.serial);
+        nodes
+    }
+
     /// Whether any row may change on its own: one the runner is working on,
     /// one waiting for the human's answer, or a queued row the human has not
     /// held. The screen asks this to decide whether a frame can still change

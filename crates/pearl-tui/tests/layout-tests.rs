@@ -930,15 +930,16 @@ fn given_the_look_group_when_help_is_read_then_a_style_costs_three_lines_and_the
         .expect("help has no look group");
     // Three facts, three lines: the queue, the report, the level. A list per
     // motion kind said "page" twice and spent the screen on topics. Then the
-    // three keys the row cannot carry: the panes key moves the whole screen,
-    // so no window's rule owns it; `v` reads a request in full; and `X` puts a
-    // git-ignored path back into discovery, which is also not a row's act. The
-    // draft's keys are not here: they live in the editor's own crate and its
-    // own help; `f`, `y` and `z` act on the focused row and are in `record`.
+    // keys the row cannot carry: the panes key moves the whole screen, so no
+    // window's rule owns it; `d` opens the telemetry dashboard; `v` reads a
+    // request in full; and `X` puts a git-ignored path back into discovery,
+    // which is also not a row's act. The draft's keys are not here: they live
+    // in the editor's own crate and its own help; `f`, `y` and `z` act on the
+    // focused row and are in `record`.
     assert_eq!(
         look.len(),
-        6,
-        "the look group is {} lines, not six",
+        7,
+        "the look group is {} lines, not seven",
         look.len()
     );
     assert!(
@@ -950,8 +951,12 @@ fn given_the_look_group_when_help_is_read_then_a_style_costs_three_lines_and_the
         look[3].keys, "1|2|3",
         "the panes keys are not the fourth look line"
     );
-    assert_eq!(look[4].keys, "v", "the read key is not the fifth look line");
-    assert_eq!(look[5].keys, "X", "the scope key is not the last look line");
+    assert_eq!(
+        look[4].keys, "d",
+        "the telemetry key is not the fifth look line"
+    );
+    assert_eq!(look[5].keys, "v", "the read key is not the sixth look line");
+    assert_eq!(look[6].keys, "X", "the scope key is not the last look line");
 }
 
 #[rstest]
