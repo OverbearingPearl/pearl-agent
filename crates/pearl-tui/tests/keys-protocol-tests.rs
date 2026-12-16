@@ -8,8 +8,9 @@
 
 use pearl_tui::{pop_key_flags, push_key_flags, restore};
 
-/// What the terminal is told when the flags are pushed: `CSI > 1 u`.
-const PUSHED: &str = "\x1b[>1u";
+/// What the terminal is told when the flags are pushed: `CSI > 7 u`
+/// (disambiguate escape codes, report event types, report alternate keys).
+const PUSHED: &str = "\x1b[>7u";
 /// What it is told when the flags are popped: `CSI < 1 u`.
 const POPPED: &str = "\x1b[<1u";
 

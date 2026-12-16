@@ -23,6 +23,7 @@ pearl-tools = { path = "crates/pearl-tools", version = "0.8.1" }
 pearl-sandbox = { path = "crates/pearl-sandbox", version = "0.8.1" }
 pearl-runner = { path = "crates/pearl-runner", version = "0.8.1" }
 pearl-text = { git = "https://github.com/OverbearingPearl/pearl-text.git", version = "0.1.4" }
+pearl-terminal = { git = "https://github.com/OverbearingPearl/pearl-terminal.git", rev = "cac6215a2dc232cbe2fffde589b1b01cd6d35c97", version = "0.1.0" }
 pearl-emacs = { git = "https://github.com/OverbearingPearl/pearl-emacs.git", rev = "233525943c87be467d51a21803e8873711695aae", version = "0.2.6" }
 pearl-vim = { git = "https://github.com/OverbearingPearl/pearl-vim.git", rev = "b98e90ba4bae3bf5e65a47e716a17249174ba2d4", version = "0.2.3" }
 pearl-gwt = { git = "https://github.com/OverbearingPearl/pearl-gwt.git", version = "0.1.0" }

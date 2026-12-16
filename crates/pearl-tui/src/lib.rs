@@ -18,6 +18,12 @@ mod style;
 pub mod terminal_copy;
 mod view;
 
+/// The terminal lease, shared with every pearl screen.
+pub use pearl_terminal::screen::{Screen, pop_key_flags, push_key_flags, restore};
+mod surface;
+pub use surface::cell_style;
+use surface::draw;
+
 pub use app::{
     App, BalanceSlot, BalanceState, HelpRow, Input, InputKind, Lang, Mode, Panes, Pick, key,
     offered_keys, steering, wordmark,
@@ -38,19 +44,10 @@ use std::io::{self, Stdout};
 use std::time::Duration;
 
 use crossterm::cursor::SetCursorStyle;
-use crossterm::event::{
-    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-    Event, KeyModifiers,
-};
-#[cfg(not(windows))]
-use crossterm::event::{
-    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
-};
+use crossterm::event::{Event, KeyModifiers};
 use crossterm::execute;
-use crossterm::terminal::{
-    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
-};
 use pearl_core::NodeId;
+use pearl_terminal::{Enter, Event as TerminalEvent, Runtime};
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Layout, Rect};
 
@@ -359,25 +356,16 @@ pub fn run_with_usage(
     mut files: impl FnMut(&[String]) -> Result<String, String>,
     mut done: impl FnMut(&App),
 ) -> io::Result<()> {
-    // Asked before raw mode, because the answer is a round trip to the terminal
-    // and crossterm's own detector switches raw mode on and off around it.
-    let mut stdout = io::stdout();
-    let asked = ask_for_keys(&mut stdout, keys_capable());
+    // The lease: raw mode, the alternate buffer, paste and the mouse. The
+    // guard hands every one of them back on every way out, a panic included.
+    let mut screen = Screen::enter(io::stdout(), Enter { mouse: true })?;
+    // Asked after raw mode so the replies are not echoed, and before the
+    // runtime exists so crossterm's reader thread does not eat them. The
+    // answer decides which keys the legend may name.
+    let info = pearl_terminal::probe();
+    let asked = screen.enhance(info.encoding());
     app.keys_capable = asked;
-    restore_on_panic(asked);
-    // Armed the moment the flags are pushed, and not a line later: from here on
-    // the terminal is owed a pop, and every `?` between this line and the last
-    // frame returns without reaching the restore that used to sit at the end of
-    // this function.
-    let mut screen = Screen::new(io::stdout(), asked);
-    enable_raw_mode()?;
-    execute!(stdout, EnableBracketedPaste)?;
-    // The wheel is a surface input like a key, so ask for it while the surface
-    // is live and hand the terminal back with the capture on exit. The restore
-    // path and the panic hook both pop it, so no shell is left reading cells.
-    execute!(stdout, EnableMouseCapture)?;
-    execute!(stdout, EnterAlternateScreen)?;
-    let backend = CrosstermBackend::new(stdout);
+    let backend = CrosstermBackend::new(io::stdout());
     let mut terminal = Terminal::new(backend)?;
     let mut log = event_log();
     let result = event_loop(
@@ -391,7 +379,7 @@ pub fn run_with_usage(
     );
     // The screen is handed back here rather than after the frame's own backend
     // has been dropped: a `?` anywhere above this line, in the drawing or in
-    // the poll, is a terminal left holding a flag stack that the next program
+    // the wait, is a terminal left holding a flag stack that the next program
     // reads keys through. `Screen` says the same thing on the way out of one.
     screen.hand_back();
     // A shape set for a vim caret is a mode of the terminal, not of this
@@ -400,625 +388,6 @@ pub fn run_with_usage(
     terminal.show_cursor()?;
     done(app);
     result
-}
-
-/// Give the terminal back even when a frame panics.
-///
-/// A flag stack left pushed is a terminal whose next program reads keys it
-/// never asked for, and a panic is exactly the way out that skips the code
-/// that would have popped it.
-fn restore_on_panic(asked: bool) {
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        let mut out = io::stdout();
-        restore(&mut out, asked);
-        let _ = disable_raw_mode();
-        previous(info);
-    }));
-}
-
-/// Whether this terminal speaks the enhanced keyboard encoding.
-///
-/// A legacy terminal sends `Ctrl+v` and `Ctrl+Shift+v` as the same byte, so a
-/// key that needs Shift under Control cannot arrive at all; the kitty encoding
-/// puts the modifiers in the sequence instead. The answer decides which keys
-/// the surface can name, not just which bytes it can read: a legend that names
-/// a key the terminal cannot send is a legend that lies.
-pub fn keys_capable() -> bool {
-    crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false)
-}
-
-/// Ask the terminal for the enhanced encoding, if it speaks it.
-///
-/// The answer is what the surface remembers about the terminal, so a terminal
-/// that does not speak it is left exactly as it was found rather than sent a
-/// sequence it does not know.
-pub fn ask_for_keys(out: &mut impl io::Write, capable: bool) -> bool {
-    if !capable {
-        return false;
-    }
-    push_key_flags(out).is_ok()
-}
-
-/// Push the enhanced encoding onto the terminal's stack.
-pub fn push_key_flags(out: &mut impl io::Write) -> io::Result<()> {
-    // The Windows console has no such request, and asking anyway fails the
-    // surface on a terminal that was working: there is nothing to push.
-    #[cfg(windows)]
-    {
-        let _ = out;
-        return Ok(());
-    }
-    #[cfg(not(windows))]
-    execute!(
-        out,
-        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
-    )
-}
-
-/// Pop the enhanced encoding the surface pushed.
-pub fn pop_key_flags(out: &mut impl io::Write) -> io::Result<()> {
-    #[cfg(windows)]
-    {
-        let _ = out;
-        return Ok(());
-    }
-    #[cfg(not(windows))]
-    execute!(out, PopKeyboardEnhancementFlags)
-}
-
-/// Give the terminal back: the flags that were pushed, paste that was
-/// bracketed, and the screen that was borrowed.
-///
-/// One function for both ways out, because a terminal left holding a flag
-/// stack is a terminal whose next program reads keys it never asked for.
-pub fn restore(out: &mut impl io::Write, asked: bool) {
-    // Leave the alternate screen before popping the flags. Some terminals
-    // save the keyboard mode on entry and put it back on exit; a pop sent
-    // while still inside the alternate buffer is then undone by that restore,
-    // leaving the shell reading keys the next program never asked for.
-    // Popping last works either way: a terminal that does not save the mode
-    // sees the same two operations, only in the other order.
-    // Each command gets its own execution. A chain is short-circuiting: one
-    // command that the console refuses would stop every command after it, and
-    // on Windows the mouse command is exactly one the console can refuse --
-    // it is sent through WinAPI, not as bytes. The screen and the paste mode
-    // must come back even when the mouse capture cannot be released.
-    execute!(out, DisableBracketedPaste).ok();
-    execute!(out, DisableMouseCapture).ok();
-    execute!(out, LeaveAlternateScreen).ok();
-    if asked {
-        pop_key_flags(out).ok();
-    }
-}
-
-/// The terminal the surface borrowed, held so that it is given back on every
-/// way out -- the last frame, an error on the way to it, or a panic.
-///
-/// A function that ends with `disable_raw_mode(); restore(...)` only hands the
-/// terminal back when it gets that far. This one hands it back when it is
-/// dropped, which is the one thing Rust runs on every path.
-pub struct Screen<W: io::Write> {
-    out: W,
-    asked: bool,
-    armed: bool,
-}
-
-impl<W: io::Write> Screen<W> {
-    pub fn new(out: W, asked: bool) -> Self {
-        Screen {
-            out,
-            asked,
-            armed: true,
-        }
-    }
-
-    /// Give it back now. The first call does the work and the second does
-    /// nothing, so a caller that has already handed it back is not a caller
-    /// who pops a flag stack that is no longer pushed.
-    pub fn hand_back(&mut self) {
-        if !self.armed {
-            return;
-        }
-        self.armed = false;
-        restore(&mut self.out, self.asked);
-        // `restore` writes through `execute!`, which flushes; the raw mode
-        // comes off last so the terminal is not asked to echo the sequences on
-        // their way out.
-        io::Write::flush(&mut self.out).ok();
-        disable_raw_mode().ok();
-    }
-}
-
-impl<W: io::Write> Drop for Screen<W> {
-    fn drop(&mut self) {
-        self.hand_back();
-    }
-}
-
-/// One frame of the surface: the queue and its report, then a line for each
-/// thing the human is owed -- a side answer, a refused key, and the keys.
-fn draw(app: &App, frame: &mut ratatui::Frame) {
-    draw_screen(app, frame);
-}
-
-fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
-    let area = frame.area();
-    // The surface owns the left and right edges. Nothing painted on it may
-    // borrow a character from either column, and no line has to spell out
-    // that rule as a space of its own. The panes are two columns narrower
-    // than the glass, so report that through the one width entry: a draw and
-    // a resize then set the editors through the same path.
-    let surface = Surface::new(area);
-    let inner = surface.width();
-    app.set_draft_width(inner);
-    if let Some(at) = app.picker {
-        draw_picker(app, at, frame, area);
-        return;
-    }
-    if app.help {
-        draw_help(app, frame, area);
-        return;
-    }
-    if app.read {
-        draw_read(app, frame, area);
-        return;
-    }
-    let aside = app.aside_line();
-    // Two rows of furniture, one at each edge: the header says what and where,
-    // the footer says how. Everything between them is the work.
-    // The draft takes the rows it needs before the panes see any: what the
-    // human is writing is the thing that cannot be recovered if it is cut.
-    let draft = app.draft_placed(inner, app.draft_cap(area.height as usize));
-    let prompt_rows = draft.as_ref().map_or(1, |placed| placed.lines.len().max(1));
-    // The windows are another reading on the same row as the balance and the
-    // total: a second furniture row for two amounts cost a whole line of the
-    // work. The meter joins the header at its end, where a narrow window
-    // drops it before it drops a key or the ground.
-    let meter_items = app.meter_items();
-    let mut constraints = vec![Constraint::Length(1)];
-    constraints.push(Constraint::Min(2));
-    if aside.is_some() {
-        constraints.push(Constraint::Length(1));
-    }
-    if app.notice.is_some() {
-        constraints.push(Constraint::Length(1));
-    }
-    // The address stage is the one place a human has to produce a URL from
-    // memory, so it shows two whole ones and which part of each is theirs.
-    if app.endpoint_examples().is_some() {
-        constraints.push(Constraint::Length(2));
-    }
-    constraints.push(Constraint::Length(prompt_rows as u16));
-    let chunks = Layout::vertical(constraints).split(area);
-    // The path yields from the left, because the tail of a path is what
-    // identifies a directory. Only the ground's own item: a context reading
-    // also contains a slash and is not a path.
-    let money = app.money();
-    let mut s = app.settings_items();
-    if money.is_some() {
-        s.pop();
-    }
-    let mut place = app.place_items();
-    let scope = app.scope_items();
-    // The money is counted here and kept out of the row's own list: it closes
-    // the row whether or not anything else fits, because a night's cost is not
-    // something a long directory name gets to hide. Each field pays for the
-    // `⋮ ` before it, whatever that mark costs in columns.
-    let sep_cols = columns(pearl_core::FIELD_SEP);
-    let money_width = money
-        .as_ref()
-        .map(|m| m.chars().count() + sep_cols)
-        .unwrap_or(0);
-    let others: usize = s
-        .iter()
-        .map(|i| i.chars().count() + sep_cols)
-        .sum::<usize>()
-        + place
-            .iter()
-            .skip(1)
-            .map(|i| i.chars().count() + sep_cols)
-            .sum::<usize>()
-        + money_width
-        + scope
-            .iter()
-            .map(|i| i.chars().count() + sep_cols)
-            .sum::<usize>()
-        + pearl_tui_wordmark_len();
-    if let Some(path) = place.first_mut() {
-        // The path is budgeted against the glass, then `header_row` fits the
-        // whole row again inside the surface's content. The extra two cells
-        // are slack for that second fit, not two columns the path may print.
-        let room = (area.width as usize).saturating_sub(others).max(10);
-        // Keep the policy's word: `write:` is what makes the directory
-        // a boundary rather than just a location.
-        if let Some(rest) = path.strip_prefix("write:").map(String::from) {
-            let short = fit::tail_path(&rest, room.saturating_sub(6));
-            *path = format!("write:{short}");
-        } else {
-            *path = fit::tail_path(path, room);
-        }
-    }
-    let mut header = vec![wordmark().to_string()];
-    // The settings stand together, and the ground comes after them: on a row
-    // with no column to spare, `w/W` is what a person reaches for while the
-    // window is on their mind, and the directory under it is read once a day.
-    header.extend(s.iter().take(4).cloned());
-    header.extend(place);
-    header.extend(scope);
-    header.extend(s.iter().skip(4).cloned());
-    header.extend(meter_items);
-    // The surface keeps the left column of air before the furniture and the
-    // last column of every row empty: a character written into it arms the
-    // terminal's pending wrap, and the next thing written, often the input
-    // method's composition, takes the wrap and scrolls the screen.
-    dim(
-        frame,
-        header_row(&header, money.as_deref(), inner),
-        surface.row(chunks[0]),
-    );
-    let body = 1;
-    render(app, frame, chunks[body]);
-    let mut row = body + 1;
-    if let Some(line) = aside {
-        let widget = Paragraph::new(line);
-        frame.render_widget(widget, surface.row(chunks[row]));
-        row += 1;
-    }
-    if let Some(line) = &app.notice {
-        let widget = Paragraph::new(line.clone()).style(style::strong());
-        frame.render_widget(widget, surface.row(chunks[row]));
-        row += 1;
-    }
-    if let Some(examples) = app.endpoint_examples() {
-        for (i, line) in endpoint_example_lines(&examples).into_iter().enumerate() {
-            frame.render_widget(Paragraph::new(line), surface.line(chunks[row], i as u16));
-        }
-        row += 1;
-    }
-    // Help and quit survive every width: a window that hides how to leave is
-    // a window the human has to kill. While the human is typing, the bottom row
-    // is the prompt and it is furniture no longer: a legend that covers what
-    // you are writing is a legend that ate your input, and dimming the words
-    // you are choosing is dimming the thing you are looking at.
-    if app.is_prompting() {
-        match draft {
-            Some(placed) => {
-                let focused = matches!(&app.mode, Mode::Input(input) if input.focused);
-                for (i, line) in placed.lines.iter().enumerate() {
-                    // A mark is drawn while the keys are in the draft and not
-                    // after: a selection the human cannot act on is a rule on
-                    // words they have stopped writing.
-                    let spans = draft_spans(line, i, &placed.marked, focused);
-                    frame.render_widget(
-                        Paragraph::new(Line::from(spans)),
-                        surface.line(chunks[row], i as u16),
-                    );
-                }
-                if focused {
-                    // `caret` is (row within the draft, column of cells) from
-                    // the draft's own origin. The surface moves that point by
-                    // its left edge, so the caret and the words agree on where
-                    // column zero is.
-                    let (at_row, at_col) = placed.caret;
-                    let at_col = at_col.min(inner) as u16;
-                    let (x, y) = surface.point(chunks[row], at_col, at_row as u16);
-                    frame.set_cursor_position((x, y));
-                }
-            }
-            None => {
-                let (label, body) = app.prompt_parts();
-                let line = fit::label_keeping(&label, &body, inner);
-                let caret = fit::width_of(&line).min(inner) as u16;
-                let (x, y) = surface.point(chunks[row], caret, 0);
-                frame.set_cursor_position((x, y));
-                lit(frame, line, surface.row(chunks[row]));
-            }
-        }
-    } else {
-        // The surface leaves the last column of every row empty: a character
-        // written into it arms the terminal's pending wrap, and the next thing
-        // to be written -- an input method's composition, which the surface
-        // neither sees nor can hold back -- takes the wrap and scrolls the
-        // whole screen by one line.
-        dim(
-            frame,
-            fit::fit_keeping(
-                &app.key_items(),
-                inner,
-                pearl_core::FIELD_SEP,
-                &format!(
-                    "{}{}",
-                    pearl_core::FIELD_SEP,
-                    app.tail_items().join(pearl_core::FIELD_SEP)
-                ),
-            ),
-            surface.row(chunks[row]),
-        );
-    }
-}
-
-/// A row the human is working on, in the colour of the work.
-fn lit(frame: &mut ratatui::Frame, text: String, at: Rect) {
-    let widget = Paragraph::new(text);
-    frame.render_widget(widget, at);
-}
-
-/// The wordmark's own columns, which the rest of the header yields to.
-/// The header row: the settings and the ground, then the money last.
-///
-/// The money survives a row that has no room for it, because a night's cost is
-/// not something a long directory name gets to hide -- but not at the price of
-/// the readings that carry a key. So the money gives up its time before the row
-/// gives up the window, and gives up the row before the window's own name does.
-/// Which of those happened is read off the drawn text rather than counted in
-/// columns beforehand: a row that keeps `ctx` and `plain` is a row that still
-/// says everything a hand needs, and one that does not is not.
-fn header_row(header: &[String], money: Option<&str>, width: usize) -> String {
-    let folded = header
-        .iter()
-        .find(|item| item.starts_with("folded "))
-        .cloned();
-    // The count rides with the money: both are what the row is paying for,
-    // and a tail kept for the bill is a tail that can keep the count. The
-    // footprint is not in that tail -- nobody acts on `mem`.
-    let head: Vec<String> = header
-        .iter()
-        .filter(|item| !item.starts_with("folded "))
-        .cloned()
-        .collect();
-    let sep = pearl_core::FIELD_SEP;
-    let tail = |bill: &str| match &folded {
-        Some(count) => format!("{bill}{sep}{count}"),
-        None => bill.to_string(),
-    };
-    let Some(money) = money else {
-        return match &folded {
-            Some(count) => fit::fit_keeping(&head, width, sep, &format!("{sep}{count}")),
-            None => fit::fit(&head, width, sep),
-        };
-    };
-    // The two items whose key a person reaches for: the window and the way out
-    // of whatever mode they are in. Their own text is the test, so no count of
-    // separators can drift from what `fit` actually drew.
-    let named = |row: &str| head.len() > 4 && row.contains(&head[3]) && row.contains(&head[4]);
-    let with = |tail_text: &str| fit::fit_keeping(&head, width, sep, tail_text);
-    let full = with(&tail(&format!("{sep}{money}")));
-    if named(&full) {
-        return full;
-    }
-    // The time is the first part of a bill a tight row can do without: it is
-    // the one figure a person can get back by looking at the clock.
-    if let Some((shot, _time)) = money.rsplit_once(' ') {
-        let short = with(&tail(&format!("{sep}{shot}")));
-        if named(&short) {
-            return short;
-        }
-    }
-    // Neither bill can be named beside the keys, so the count rides alone: it
-    // is the only sign that the window gave history up, and it costs a dozen
-    // columns where the bill costs thirty. The keys still win if even that will
-    // not sit beside them.
-    if folded.is_some() {
-        let alone = with(&tail(""));
-        if named(&alone) {
-            return alone;
-        }
-    }
-    fit::fit(&head, width, sep)
-}
-
-fn pearl_tui_wordmark_len() -> usize {
-    wordmark().chars().count() + columns(pearl_core::FIELD_SEP)
-}
-
-/// One dim row of furniture.
-/// One row of a draft as spans: the marked characters in the terminal's own
-/// two colours swapped, the rest as the row is otherwise drawn. `marked` is
-/// counted in characters of the row, which is what `draft::place` keeps.
-fn draft_spans(
-    line: &str,
-    row: usize,
-    marked: &[(usize, usize, usize)],
-    focused: bool,
-) -> Vec<Span<'static>> {
-    if !focused {
-        return vec![Span::styled(line.to_string(), style::dim())];
-    }
-    let mut spans: Vec<Span<'static>> = Vec::new();
-    let mut at = 0;
-    for &(marked_row, from, to) in marked {
-        if marked_row != row {
-            continue;
-        }
-        plain(&mut spans, line, at, from);
-        let words: String = line
-            .chars()
-            .skip(from)
-            .take(to.saturating_sub(from))
-            .collect();
-        spans.push(Span::styled(words, style::chosen()));
-        at = to;
-    }
-    plain(&mut spans, line, at, line.chars().count());
-    spans
-}
-
-fn plain(spans: &mut Vec<Span<'static>>, line: &str, from: usize, to: usize) {
-    if to > from {
-        let words: String = line.chars().skip(from).take(to - from).collect();
-        spans.push(Span::raw(words));
-    }
-}
-
-/// The style of one cell of a drawn frame, so a story can say what a single
-/// character looks like: weight, dimness and the two colours the terminal
-/// swapped, and nothing about a palette this surface does not own.
-pub fn cell_style(
-    app: &App,
-    width: u16,
-    height: u16,
-    at: (u16, u16),
-) -> (ratatui::style::Color, ratatui::style::Modifier) {
-    let mut terminal = test_terminal(width, height);
-    terminal.draw(|frame| draw(app, frame)).expect("draw");
-    let buffer = terminal.backend().buffer().clone();
-    let cell = &buffer[at];
-    (cell.fg, cell.modifier)
-}
-
-fn dim(frame: &mut ratatui::Frame, text: String, at: Rect) {
-    let widget = Paragraph::new(text).style(style::dim());
-    frame.render_widget(widget, at);
-}
-
-/// The models to choose between, on a screen of their own. The row in force
-/// is marked, the highlighted row is reversed, and a row whose key cannot be
-/// found says so -- choosing it is allowed, being surprised by it is not.
-fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
-    let rows = app.picker_rows();
-    let motion = app.list_motion();
-    let topic = match app.pick_kind {
-        Pick::Model => format!("models  ({motion} move  ⏎ choose  a add  e edit  d drop  ␛ close)"),
-        Pick::Effort => format!(
-            "effort  ({motion} move  ⏎ choose  ␛ close)  {}",
-            app.settings.dialect().describe()
-        ),
-        Pick::Window => {
-            format!("window  ({motion} move  ⏎ choose  ␛ close)  tokens of prompt before a fold")
-        }
-        // The list is opened from a row, and that row is behind the list: the
-        // topic is the only thing that says which row is being sent
-        // somewhere new. Adding has no row yet, so the topic says what it
-        // will be.
-        Pick::Endpoint(row) => match row.and_then(|n| app.settings.candidates().get(n).cloned()) {
-            Some(c) => format!(
-                "address for {}  ({motion} move  ⏎ choose  ␛ close)",
-                c.label()
-            ),
-            None => format!("address for a new row  ({motion} move  ⏎ choose  ␛ close)"),
-        },
-    };
-    let mut lines = vec![Line::styled(topic, style::strong())];
-    // The mark and the opening cursor are the same answer, so they are read
-    // from the same place: a row marked one thing and opened on another makes
-    // the first press a jump.
-    let at_now = app.picker_start();
-    let count = rows.len().to_string().len();
-    for (i, row) in rows.into_iter().enumerate() {
-        let mark = if i == at_now { "*" } else { " " };
-        let n = i + 1;
-        let text = format!("{mark} {n:>count$}  {row}");
-        lines.push(if i == at {
-            Line::styled(text, style::marked())
-        } else {
-            Line::raw(text)
-        });
-    }
-    // What the last press did. The list owns the screen, so the sentence
-    // that says a row was dropped has to be drawn here or nowhere.
-    if let Some(note) = &app.notice {
-        lines.push(Line::styled(note.clone(), style::strong()));
-    }
-    let room = area.height as usize;
-    if lines.len() > room && room > 1 {
-        let hidden = lines.len() - (room - 1);
-        lines.truncate(room - 1);
-        lines.push(Line::styled(
-            format!("+{hidden} more -- enlarge the window"),
-            style::dim(),
-        ));
-    }
-    frame.render_widget(Paragraph::new(lines), Surface::new(area).content());
-}
-
-/// The request in front of the cursor, wrapped, on a screen of its own. A
-/// queue row shortens a title where the glass ends and says so; this is where
-/// the rest of that sentence lives, so a cut is a shortening and not a loss.
-fn draw_read(app: &App, frame: &mut ratatui::Frame, area: Rect) {
-    let surface = Surface::new(area);
-    let width = surface.width();
-    let title = if app.read_text.is_some() {
-        "files"
-    } else {
-        "request"
-    };
-    let mut lines = vec![Line::styled(
-        format!(
-            "{title}  ({} scroll, any other key closes)",
-            app.read_motion()
-        ),
-        style::strong(),
-    )];
-    let text = match &app.read_text {
-        Some(text) => text.clone(),
-        None => app.request_text(),
-    };
-    let body: Vec<Line> = crate::view::wrap(&text, width)
-        .into_iter()
-        .map(Line::raw)
-        .collect();
-    let room = area.height as usize;
-    if body.len() + 2 > room && room > 2 {
-        let last = body.len().saturating_sub(room - 2);
-        let at = app.read_at.min(last);
-        lines.extend(body.iter().skip(at).take(room - 2).cloned());
-        lines.push(Line::styled(
-            format!("{} of {} lines", at + room - 2, body.len()),
-            style::dim(),
-        ));
-    } else {
-        lines.extend(body);
-    }
-    frame.render_widget(Paragraph::new(lines), surface.content());
-}
-
-/// Everything the rows had to drop, on a screen of its own. A narrow window
-/// may hide a key; it may not be the only place that key was ever written.
-fn draw_help(app: &App, frame: &mut ratatui::Frame, area: Rect) {
-    let lang = app.help_lang;
-    let mut lines = vec![Line::styled(
-        app.help_lang.header(app.settings.keys()),
-        style::strong(),
-    )];
-    // The same groups and the same words as the row, in the table's order:
-    // here a group is a page, found by scrolling, and a page that moved with
-    // the row's fitting would be a list to learn twice.
-    for (en, zh, entries) in app.help_groups() {
-        let name = match lang {
-            Lang::En => en,
-            Lang::Zh => zh,
-        };
-        lines.push(Line::styled(name.to_string(), style::strong()));
-        for row in entries {
-            lines.push(Line::raw(format!(" {:<10} {}", row.keys, row.text(lang))));
-        }
-    }
-    // Everything here is a key with its sentence, so the screen is taller
-    // than a terminal. It scrolls, and says where it is, rather than cutting
-    // the last groups off without a word. The header already carries the
-    // readings and the keys beside them; repeating them here would be a
-    // second list to keep in step with the first.
-    // What the last press did. The list owns the screen, so the sentence
-    // that says a row was dropped has to be drawn here or nowhere.
-    if let Some(note) = &app.notice {
-        lines.push(Line::styled(note.clone(), style::strong()));
-    }
-    let room = area.height as usize;
-    if lines.len() > room && room > 1 {
-        let head = lines.remove(0);
-        let body = lines;
-        let last = body.len().saturating_sub(room - 2);
-        let at = app.help_at.min(last);
-        let mut shown = vec![head];
-        shown.extend(body.iter().skip(at).take(room - 2).cloned());
-        shown.push(Line::styled(
-            format!("{}/{}  ⇧⇩ more", at + room - 2, body.len()),
-            style::dim(),
-        ));
-        lines = shown;
-    }
-    frame.render_widget(Paragraph::new(lines), Surface::new(area).content());
 }
 
 /// One line for one event, for the reports that cannot be answered from the
@@ -1080,6 +449,35 @@ where
     let _ = terminal.hide_cursor();
 }
 
+/// How often a screen with work moving on it wakes to redraw. A screen at
+/// rest asks for no tick at all and parks in the terminal's reader, so an idle
+/// surface costs no frames and no wake-ups.
+const BUSY_TICK: Duration = Duration::from_millis(33);
+
+/// Whether anything on the screen is moving on its own: work in the queue, a
+/// side question waiting to land, or the aside's own countdown. Only then does
+/// the loop ask the runtime for a tick.
+fn moving(app: &App) -> bool {
+    app.aside.as_ref().is_some_and(|aside| aside.is_asking()) || app.queue.moving()
+}
+
+/// Write one terminal event to the event log, in the same words it was always
+/// written in.
+fn log_terminal(log: &mut Option<std::fs::File>, event: &TerminalEvent) {
+    let Some(log) = log.as_mut() else {
+        return;
+    };
+    use std::io::Write;
+    let described = match event {
+        TerminalEvent::Key(key) => describe_event(&Event::Key(*key)),
+        TerminalEvent::Paste(text) => describe_event(&Event::Paste(text.clone())),
+        TerminalEvent::Resize(columns, rows) => describe_event(&Event::Resize(*columns, *rows)),
+        TerminalEvent::Mouse(mouse) => describe_event(&Event::Mouse(*mouse)),
+        _ => return,
+    };
+    writeln!(log, "{described}").ok();
+}
+
 fn event_loop(
     terminal: &mut Terminal<CrosstermBackend<Stdout>>,
     app: &mut App,
@@ -1089,98 +487,106 @@ fn event_loop(
     save: &mut impl FnMut() -> Result<String, String>,
     files: &mut impl FnMut(&[String]) -> Result<String, String>,
 ) -> io::Result<()> {
-    let mut last_git = std::time::Instant::now() - Duration::from_secs(3);
-    // The one question that is out, and the channel its answer will land on.
-    // The app owns what the human sees; this loop owns the wire, so a dismissed
-    // aside takes its pending reply with it.
+    let mut runtime = Runtime::new();
     let mut sent: Option<(String, Reply)> = None;
-    while !app.quit {
-        // The kernel's own figure, refreshed each frame: an estimate on a
-        // status line invites trust in a number nobody measured.
-        app.footprint = pearl_tools::footprint::describe();
-        // A page is the window's own height, and the window measures itself
-        // as it draws: a second count of the furniture here disagreed with the
-        // rows the panes were actually given, so a page was not a screen.
-        // The branch is a file read; the dirty count is a subprocess, so it is
-        // asked for now and then rather than every frame.
-        let ask_git = app.place.is_none() || last_git.elapsed() >= Duration::from_secs(2);
-        if ask_git {
-            last_git = std::time::Instant::now();
-            // Read only when the answer is kept: the branch is a file read and
-            // the dirty count is a subprocess, and a frame that throws both
-            // away is ten reads a second nobody asked for.
-            let place = pearl_tools::place::Place::read(&app.workspace, app.policy, app.net, true);
-            app.place = Some(place.describe());
+    let mut last_footprint = std::time::Instant::now() - Duration::from_secs(10);
+    // The ground is read on its own thread: git is a subprocess and a frame
+    // must never wait on it. The latest answer is left in this slot and wakes
+    // the loop; the next frame takes it.
+    let slot: std::sync::Arc<std::sync::Mutex<Option<String>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(None));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let place_thread = {
+        let slot = slot.clone();
+        let stop = stop.clone();
+        let waker = runtime.waker();
+        let workspace = app.workspace.clone();
+        let policy = app.policy;
+        let net = app.net;
+        std::thread::Builder::new()
+            .name(String::from("pearl-place"))
+            .spawn(move || {
+                while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    let place = pearl_tools::place::Place::read(&workspace, policy, net, true);
+                    *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(place.describe());
+                    waker.wake();
+                    // Sleep in short steps so the thread leaves when the loop
+                    // exits instead of holding the process two seconds longer.
+                    for _ in 0..40 {
+                        if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                }
+            })
+            .ok()
+    };
+    let outcome = loop {
+        if app.quit {
+            break Ok(());
         }
-        // A task the runner finished has to hand the cursor on before the
-        // frame is drawn, or this frame describes work that is over.
-        app.follow();
-        // A question the model asked is the one event that stops the run and
-        // waits for the human: the line opens itself rather than waiting to be
-        // found by a key nobody has reason to press yet.
-        app.offer_question();
-        terminal.draw(|frame| draw(app, frame))?;
-        // A hidden cursor still has a position, and a terminal anchors the
-        // input method's unconfirmed spelling there. Left where the last cell
-        // was written, that is the corner of the last row: the composition
-        // starts in the last column, its second character wraps, and the row
-        // that wraps is the bottom one, so the alt screen scrolls up under the
-        // human's eyes with no keystroke in the event log to blame. Parked at
-        // the left of the bottom row there is a whole line's room for it.
-        if !app.is_prompting() {
-            park_cursor(terminal);
-        } else {
-            // The cursor was placed on the caret by the frame. Ask the
-            // terminal for the shape the live editor named so a hand in
-            // Normal sees a block and one writing sees a bar. This is a
-            // terminal state, not a cell, so it cannot be asserted on a
-            // test backend; the mapping itself is a pure function above.
-            execute!(terminal.backend_mut(), cursor_style(app.caret_shape()))?;
-        }
-        let wait = 100;
-        if event::poll(Duration::from_millis(wait))? {
-            let event = event::read()?;
-            if let Some(log) = log.as_mut() {
-                use std::io::Write;
-                writeln!(log, "{}", describe_event(&event)).ok();
+        // One frame per event or settled side effect. Between events the
+        // thread sleeps in the runtime's `next`, so an idle surface draws
+        // nothing at all.
+        {
+            // The kernel's own figure, refreshed when it is old enough to be a
+            // status line and not a census: an estimate on a row invites trust
+            // in a number nobody measured, and a syscall every frame is a tax
+            // on a screen that did not change.
+            let now = std::time::Instant::now();
+            if now.duration_since(last_footprint) >= Duration::from_secs(1) {
+                last_footprint = now;
+                app.footprint = pearl_tools::footprint::describe();
             }
-            match event {
-                Event::Key(key) => app.handle_key(key),
-                // The glass changed size. Tell the editors at once instead of
-                // waiting for the next draw: a key can arrive first, and then
-                // a reflow would fold to the width that just went away.
-                Event::Resize(columns, _) => {
-                    app.set_draft_width((columns as usize).saturating_sub(2));
-                }
-                // A paste is text. Handled as keys it is a Return per line,
-                // and one paragraph becomes a task plus a prompt nobody asked
-                // for -- the same shape an IME's unconfirmed spelling takes.
-                Event::Paste(text) => app.paste(&text),
-                // A wheel carries a cell, not a window. The surface routes it
-                // against the rectangles the last frame drew, so it reaches
-                // the pane the pointer is over (or the only pane there is).
-                Event::Mouse(mouse) => {
-                    app.handle_mouse(mouse);
-                }
-                _ => {}
+            if let Some(place) = slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                app.place = Some(place);
+            }
+            // A task the runner finished has to hand the cursor on before the
+            // frame is drawn, or this frame describes work that is over.
+            app.follow();
+            // A question the model asked is the one event that stops the run
+            // and waits for the human: the line opens itself rather than
+            // waiting to be found by a key nobody has reason to press yet.
+            app.offer_question();
+            terminal.draw(|frame| draw(app, frame))?;
+            // A hidden cursor still has a position, and a terminal anchors the
+            // input method's unconfirmed spelling there. Left where the last
+            // cell was written, that is the corner of the last row: the
+            // composition starts in the last column, its second character
+            // wraps, and the row that wraps is the bottom one, so the alt
+            // screen scrolls up under the human's eyes with no keystroke in
+            // the event log to blame. Parked at the left of the bottom row
+            // there is a whole line's room for it.
+            if !app.is_prompting() {
+                park_cursor(terminal);
+            } else {
+                // The cursor was placed on the caret by the frame. Ask the
+                // terminal for the shape the live editor named so a hand in
+                // Normal sees a block and one writing sees a bar.
+                execute!(terminal.backend_mut(), cursor_style(app.caret_shape()))?;
             }
         }
         // Hand a copied document to the terminal, which owns the clipboard,
         // and say what happened: a copy that did nothing and said nothing is
         // worse than no copy at all.
+        let mut touched = false;
         if let Some(text) = app.pending_copy.take() {
             let delivery = terminal_copy::deliver(&text);
             app.notice = Some(delivery.words(text.chars().count()));
+            touched = true;
         }
         // Keep the knobs through the caller, who owns the config file.
         if app.save_requested {
             let outcome = save();
             app.settle_save(outcome);
+            touched = true;
         }
         // Take the row's writes back through the caller, who owns the files.
         if let Some(row) = app.undo_requested {
             let outcome = undo(row);
             app.settle_undo(outcome);
+            touched = true;
         }
         // Ask the caller what this task touched, and show its words on the
         // read screen: the ledger lives with the files, not with the surface.
@@ -1195,6 +601,7 @@ fn event_loop(
             });
             app.read = true;
             app.read_at = 0;
+            touched = true;
         }
         // A reply nobody is waiting on is dropped: Esc lets the question go,
         // and an answer that arrives afterwards is for a question the surface
@@ -1210,6 +617,7 @@ fn event_loop(
                 .is_some_and(|aside| aside.is_asking() && aside.question == *sent_question);
             if !still {
                 sent = None;
+                touched = true;
             }
         }
         // Hand the question out once, through the caller who owns the model.
@@ -1228,6 +636,7 @@ fn event_loop(
                     if let Some(aside) = &mut app.aside {
                         let _ = aside.fail(why);
                     }
+                    touched = true;
                 }
             }
         }
@@ -1261,8 +670,50 @@ fn event_loop(
                         let _ = aside.fail(why);
                     }
                 }
+                touched = true;
             }
         }
+        if touched {
+            // Something settled outside a key: draw it before parking.
+            continue;
+        }
+
+        // Ask for ticks only while something on the screen is moving. At rest
+        // the thread sleeps in the terminal's reader until a key, a paste, a
+        // resize or the ground thread's wake arrives.
+        runtime.set_tick((moving(app) || sent.is_some()).then_some(BUSY_TICK));
+        match runtime.next()? {
+            TerminalEvent::Key(key) => {
+                log_terminal(log, &TerminalEvent::Key(key));
+                app.handle_key(key);
+            }
+            // The glass changed size. Tell the editors at once instead of
+            // waiting for the next draw: a key can arrive first, and then a
+            // reflow would fold to the width that just went away.
+            TerminalEvent::Resize(columns, _) => {
+                log_terminal(log, &TerminalEvent::Resize(columns, 0));
+                app.set_draft_width((columns as usize).saturating_sub(2));
+            }
+            // A paste is text. Handled as keys it is a Return per line, and
+            // one paragraph becomes a task plus a prompt nobody asked for.
+            TerminalEvent::Paste(text) => {
+                log_terminal(log, &TerminalEvent::Paste(text.clone()));
+                app.paste(&text);
+            }
+            // A wheel carries a cell, not a window. The surface routes it
+            // against the rectangles the last frame drew.
+            TerminalEvent::Mouse(mouse) => {
+                log_terminal(log, &TerminalEvent::Mouse(mouse));
+                app.handle_mouse(mouse);
+            }
+            // A tick or a wake asks for the next frame at once: the draw at
+            // the top of the loop is what takes the answer in.
+            TerminalEvent::Tick | TerminalEvent::Wake => {}
+        }
+    };
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    if let Some(handle) = place_thread {
+        let _ = handle.join();
     }
-    Ok(())
+    outcome
 }

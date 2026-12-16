@@ -14,6 +14,7 @@ categories = ["development-tools"]
 [dependencies]
 pearl-image.workspace = true
 pearl-clipboard.workspace = true
+pearl-terminal.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 pearl-core.workspace = true

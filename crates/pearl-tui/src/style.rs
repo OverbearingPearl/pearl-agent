@@ -16,7 +16,70 @@
 //! line already live -- a topic is a row of the list with a cross in front of
 //! it and no style of its own.
 
-use ratatui::style::{Modifier, Style};
+use std::io::IsTerminal;
+use std::sync::OnceLock;
+
+use ratatui::style::{Color, Modifier, Style};
+
+/// The palette this run draws with.
+///
+/// The attribute-only screen is not abandoned: it is the default everywhere
+/// the terminal has not named colour support, in pipes, in tests, and when
+/// `NO_COLOR` is set. On a 256-colour terminal the same meanings also get a
+/// calm mid-tone hue, so state, focus and notice read at a glance; every hue
+/// sits beside an attribute and a glyph, so a monochrome terminal loses
+/// nothing but the hue. `PEARL_THEME=mono|color` overrides the guess.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Theme {
+    Mono,
+    Color,
+}
+
+/// The theme chosen for this process, resolved once on first use.
+pub fn theme() -> Theme {
+    static CHOSEN: OnceLock<Theme> = OnceLock::new();
+    *CHOSEN.get_or_init(|| match std::env::var("PEARL_THEME").ok().as_deref() {
+        Some("mono") | Some("plain") => Theme::Mono,
+        Some("color") | Some("colour") => Theme::Color,
+        _ => detect_theme(),
+    })
+}
+
+fn detect_theme() -> Theme {
+    if !std::io::stdout().is_terminal() {
+        return Theme::Mono;
+    }
+    if std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty()) {
+        return Theme::Mono;
+    }
+    let truecolor = std::env::var("COLORTERM")
+        .map(|value| !value.is_empty())
+        .unwrap_or(false);
+    let term = std::env::var("TERM").unwrap_or_default();
+    if truecolor || term.contains("256color") || term.contains("kitty") || term.contains("ghostty")
+    {
+        Theme::Color
+    } else {
+        Theme::Mono
+    }
+}
+
+/// Mid-tone 256-colour slots chosen to stay legible on both dark and light
+/// grounds: never the terminal's own default, never a saturated extreme.
+const ACCENT: Color = Color::Indexed(75);
+const OK: Color = Color::Indexed(78);
+const WARN: Color = Color::Indexed(179);
+const FAIL: Color = Color::Indexed(203);
+const RULE: Color = Color::Indexed(240);
+
+/// Paint `style` with `slot` only when the colour theme is active.
+fn hued(style: Style, slot: Color) -> Style {
+    if theme() == Theme::Color {
+        style.fg(slot)
+    } else {
+        style
+    }
+}
 
 /// Furniture: rules, hints, what the eye may skip and the hand may not.
 pub fn dim() -> Style {
@@ -32,7 +95,10 @@ pub fn strong() -> Style {
 /// both drawn by the terminal, so an address split into "what you write" and
 /// "what PEARL appends" stays one line and still reads as two.
 pub fn typed() -> Style {
-    Style::default().add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+    hued(
+        Style::default().add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+        ACCENT,
+    )
 }
 
 /// The cursor's own row: weight, and nothing else. A reversed row is a solid
@@ -41,7 +107,7 @@ pub fn typed() -> Style {
 /// form; the glyph the row opens with says where the hand is, and the weight
 /// says the row is the one being read.
 pub fn cursor() -> Style {
-    Style::default().add_modifier(Modifier::BOLD)
+    hued(Style::default().add_modifier(Modifier::BOLD), ACCENT)
 }
 
 /// The words a mark has chosen, in the terminal's own two colours swapped: a
@@ -66,4 +132,38 @@ pub fn chosen() -> Style {
 /// its own in a monochrome terminal. `strong()` says `Failed`.
 pub fn marked() -> Style {
     Style::default().add_modifier(Modifier::REVERSED)
+}
+
+/// Furniture that holds a box together: the panes' rules, quieter than the
+/// words they surround, and a cool grey when hue is available.
+pub fn border() -> Style {
+    hued(Style::default().add_modifier(Modifier::DIM), RULE)
+}
+
+/// The runner is lifting this row: weight, and the accent hue.
+pub fn running() -> Style {
+    hued(Style::default().add_modifier(Modifier::BOLD), ACCENT)
+}
+
+/// The model asked the human something: weight, an underline, and amber.
+pub fn asking() -> Style {
+    hued(
+        Style::default().add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+        WARN,
+    )
+}
+
+/// A row that finished: quiet, and green when hue is available.
+pub fn ok() -> Style {
+    hued(Style::default().add_modifier(Modifier::DIM), OK)
+}
+
+/// A row that ended badly: weight and a soft red, beside its `✗`.
+pub fn failed() -> Style {
+    hued(Style::default().add_modifier(Modifier::BOLD), FAIL)
+}
+
+/// A notice or a refused key: the one line the eye should land on.
+pub fn notice() -> Style {
+    hued(Style::default().add_modifier(Modifier::BOLD), WARN)
 }

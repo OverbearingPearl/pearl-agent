@@ -1,0 +1,2303 @@
+//! app --- the interactive surface: a queue, a focus, and a hand.
+//!
+//! The surface is the queue made editable. The human moves a single focus
+//! cursor through the flat view and acts on the focused line with one key. The
+//! editing round trip is visible: `take` lifts an unexecuted node into the hand
+//! (a request held in the footer), the human edits it, and `place` puts it back
+//! at a chosen position. The hand is the loose part made visible.
+//!
+//! Key handling is pure: it mutates the queue and the mode and needs no
+//! terminal, so the stories drive it with synthetic keys.
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+use ratatui::layout::Rect;
+
+use crate::aside::Aside;
+use crate::draft;
+use pearl_core::{
+    Effort, Form, Gauge, Keys, NodeId, NodeState, Position, Queue, QueueError, Request, Settings,
+};
+use pearl_price::Card;
+use pearl_text::{Buffer, Code, Command, Encoding, Key, KeyMap, Outcome, Plain};
+use pearl_tools::{Scope, worktree};
+
+/// One key, one row, one sentence. The bottom row and the key screen are two
+/// views of this table, so a key named in one is named in the other and a key
+/// whose job changes changes it in both. `row` is `None` when a contextual
+/// line (the hand) or the header already shows the key where it applies: a
+/// reading is learned beside the reading, not in a list of letters.
+struct Verb {
+    group: &'static str,
+    /// The keys as the key screen prints them.
+    keys: &'static str,
+    /// The words the bottom row has room for.
+    row: Option<&'static str>,
+    /// Kept at the row's end, so a narrow window drops readings before it
+    /// drops the way out.
+    tail: bool,
+    en: &'static str,
+    zh: &'static str,
+}
+
+fn group_names(group: &str) -> (&'static str, &'static str) {
+    match group {
+        "start" => ("start", "开始"),
+        "look" => ("look", "浏览"),
+        "work" => ("work", "干活"),
+        "record" => ("record", "记录"),
+        "ask" => ("ask", "提问"),
+        _ => ("set", "设置"),
+    }
+}
+
+/// One window's rule, one motion at a time: the window it moves, the keys this
+/// style spells it with, and the sentence the help screen puts after them.
+///
+/// The help builds its three look rows from these, and `offered_keys` reads
+/// them for `pearl --usage`. A report of the keys nobody pressed has to come
+/// from the table the screen prints, or it will name a key that has moved --
+/// which was the whole of what the counters got right.
+/// The report's page, spelled the way this terminal can send it. Shift beside
+/// Ctrl is a fact about the terminal, not about this program: the enhanced
+/// encoding carries it and a legacy one drops it, where the same page back is
+/// the capital letter under Alt.
+fn emacs_page(capable: bool) -> (&'static str, &'static str) {
+    if capable {
+        ("C-M-v", "C-M-S-v")
+    } else {
+        ("C-M-v", "M-P")
+    }
+}
+
+/// The report's ends, spelled the way this terminal can send them. A control
+/// byte has no room for a shift and a bracket has no control byte, so `C-M-<`
+/// exists only where the encoding names the modifiers instead.
+fn emacs_ends(capable: bool) -> (&'static str, &'static str) {
+    if capable {
+        ("C-M-<", "C-M->")
+    } else {
+        ("M-<", "M->")
+    }
+}
+
+struct Motion {
+    window: &'static str,
+    keys: String,
+    en: &'static str,
+    zh: &'static str,
+}
+
+fn motion(
+    window: &'static str,
+    keys: impl Into<String>,
+    en: &'static str,
+    zh: &'static str,
+) -> Motion {
+    Motion {
+        window,
+        keys: keys.into(),
+        en,
+        zh,
+    }
+}
+
+/// The three windows' rules in the style the human chose, in the order a hand
+/// uses them: a line, a page, the ends, the level. `capable` is the terminal's
+/// own answer -- a legacy terminal cannot send `Ctrl+Shift+v`, so the emacs
+/// report names the key it can send instead.
+fn motions(style: Keys, capable: bool) -> Vec<Motion> {
+    let (page_down, page_up) = emacs_page(capable);
+    let (oldest, newest) = emacs_ends(capable);
+    match style {
+        Keys::Plain => vec![
+            motion("queue", "⇧⇩", "one task", "上下一个任务"),
+            motion("queue", "PgUp|PgDn", "one screen of them", "翻一屏"),
+            motion(
+                "queue",
+                "Home|End",
+                "the first task and the last",
+                "第一个任务和最后一个",
+            ),
+            motion("report", "Alt+⇧⇩", "one line", "上下滚动一行"),
+            motion("report", "Alt+PgUp|PgDn", "one screen", "翻一屏"),
+            motion(
+                "report",
+                "Alt+Home|End",
+                "the oldest line and back to the newest",
+                "最旧的一行和回到最新",
+            ),
+            motion(
+                "level",
+                "⇦|u|⌫",
+                "out a level: the words go beside the row",
+                "退出一层：内容写在它旁边",
+            ),
+            motion(
+                "level",
+                "⇨|⏎",
+                "in a level: the words go inside the row",
+                "进到里面：内容写进这一行",
+            ),
+        ],
+        Keys::Vim => vec![
+            motion("queue", "j|k", "one task", "上下一个任务"),
+            motion("queue", "f|b", "one screen of them", "翻一屏"),
+            motion("queue", "C-d|C-u", "half a screen", "翻半屏"),
+            motion(
+                "queue",
+                "gg|G",
+                "the first task and the last",
+                "第一个任务和最后一个",
+            ),
+            motion("report", "M-j|M-k", "one line", "上下滚动一行"),
+            motion("report", "M-f|M-b", "one screen", "翻一屏"),
+            motion("report", "M-C-d|M-C-u", "half a screen", "翻半屏"),
+            motion(
+                "report",
+                "M-gg|M-G",
+                "the oldest line and back to the newest",
+                "最旧的一行和回到最新",
+            ),
+            motion(
+                "level",
+                "h|u|⌫",
+                "out a level: the words go beside the row",
+                "退出一层：内容写在它旁边",
+            ),
+            motion(
+                "level",
+                "l|⏎",
+                "in a level: the words go inside the row",
+                "进到里面：内容写进这一行",
+            ),
+        ],
+        Keys::Emacs => vec![
+            motion("queue", "C-n|C-p", "one task", "上下一个任务"),
+            motion("queue", "C-v|M-v", "one screen of them", "翻一屏"),
+            motion(
+                "queue",
+                "M-/|M-\\",
+                "the first task and the last",
+                "第一个任务和最后一个",
+            ),
+            motion("report", "M-n|M-p", "one line", "上下滚动一行"),
+            motion(
+                "report",
+                format!("{page_down}|{page_up}"),
+                "one screen",
+                "翻一屏",
+            ),
+            motion(
+                "report",
+                format!("{oldest}|{newest}"),
+                "the oldest line and back to the newest",
+                "最旧的一行和回到最新",
+            ),
+            motion(
+                "report",
+                "C-l",
+                "in a report, jump back to the newest",
+                "报告里直接回到最新",
+            ),
+            motion(
+                "look",
+                "C-l",
+                "in a draft, the caret's row mid, top and bottom",
+                "草稿里光标行居中、顶、底",
+            ),
+            motion(
+                "level",
+                "^|u|⌫",
+                "out a level: the words go beside the row",
+                "退出一层：内容写在它旁边",
+            ),
+            motion(
+                "level",
+                "⏎",
+                "in a level: the words go inside the row",
+                "进到里面：内容写进这一行",
+            ),
+        ],
+    }
+}
+
+/// The Chinese name a window's rule carries on the screen.
+fn window_names(window: &str) -> &'static str {
+    match window {
+        "queue" => "队列",
+        "report" => "报告",
+        _ => "层级",
+    }
+}
+
+/// Every key the row and the windows name, with the group the screen prints it
+/// in.
+///
+/// `pearl --usage` reads this to say which keys a log never saw. The row is the
+/// product's own inventory of keys, so an inventory kept anywhere else would
+/// name a key that had since moved; the motions come from the same rules the
+/// help screen prints.
+pub fn offered_keys(style: Keys, capable: bool) -> Vec<(&'static str, String)> {
+    let mut offered: Vec<(&'static str, String)> = Vec::new();
+    for verb in VERBS {
+        let (group, _) = group_names(verb.group);
+        // Through `counted`, because a verb's row is written for a hand too:
+        // `Alt+1|2|3` is the screen's way of saying the three keys the log
+        // counts as `M-1`, `M-2`, `M-3`, and `--usage` reads the log.
+        for name in counted(styled_key(verb, style)) {
+            offered.push((group, name));
+        }
+    }
+    // `?` is the row's too, though the table does not carry it: `tail_items`
+    // adds it by hand. It rides with the tail's `q`, so a press of it is never
+    // called a key the row lacks.
+    if let Some(tail) = VERBS.iter().find(|verb| verb.tail) {
+        offered.push((group_names(tail.group).0, String::from("?")));
+    }
+    for rule in motions(style, capable) {
+        for name in counted(&rule.keys) {
+            offered.push(("look", name));
+        }
+    }
+    // The arrows move every window in every style; a rule names its own keys
+    // and leaves these to the hand that already knows them, so they are
+    // offered once here rather than three times in rules that do not say so.
+    for arrow in ["⇧", "⇩", "⇦", "⇨"] {
+        offered.push(("look", String::from(arrow)));
+    }
+    offered
+}
+
+/// A verb's keys as the chosen keyboard spells them.
+///
+/// An editor's hand reads `M-`; a plain keyboard has no such key written on it
+/// and says `Alt`. It is one code either way, so this is only which letters the
+/// screen uses -- and the row must use the same ones the report does, or the
+/// help would teach a key the pane beside it spells differently.
+/// The key a style actually gives this verb. Vim keeps bare `f` and `b` for
+/// paging the queue, so files is reached with `F`. Every place that prints a
+/// key has to print this one: a legend that still said `f` would teach a hand
+/// to page the list when it asked for the files.
+fn styled_key(verb: &Verb, style: Keys) -> &'static str {
+    match (verb.keys, style) {
+        ("f", Keys::Vim) => "F",
+        _ => verb.keys,
+    }
+}
+
+fn verb_keys(verb: &Verb, style: Keys) -> String {
+    let keys = styled_key(verb, style);
+    match (style, keys.starts_with("Alt+")) {
+        (Keys::Plain, _) | (_, false) => String::from(keys),
+        (_, true) => counted(keys).join("|"),
+    }
+}
+
+/// The names `named()` writes for the keys a rule spells the screen's way.
+///
+/// A rule is written for a hand, not for the counter: it says `Alt+⇧⇩` where
+/// the counter says `M-⇧` and `M-⇩`, `Alt+PgUp|PgDn` where one `Alt+` covers
+/// both halves, and `gg` where the log counts two presses of one key. The
+/// translation is three rules long and lives here, beside `named()`, because
+/// the two spellings are two halves of one key.
+fn counted(keys: &str) -> Vec<String> {
+    // One `Alt+` at the head of a rule covers both halves: the screen writes
+    // `Alt+PgUp|PgDn` for two keys that both want Alt.
+    let alt = keys.starts_with("Alt+");
+    let mut names = Vec::new();
+    for key in keys.split('|') {
+        let key = key.trim();
+        let (prefix, rest) = if let Some(rest) = key.strip_prefix("Alt+") {
+            ("M-", rest)
+        } else if alt {
+            ("M-", key)
+        } else if let Some(rest) = key.strip_prefix("C-M-") {
+            ("C-M-", rest)
+        } else if let Some(rest) = key.strip_prefix("M-") {
+            ("M-", rest)
+        } else if let Some(rest) = key.strip_prefix("C-") {
+            ("C-", rest)
+        } else {
+            ("", key)
+        };
+        for piece in pieces(rest) {
+            let name = format!("{prefix}{piece}");
+            // The screen writes Alt-Ctrl the way vim does; the counter writes
+            // the modifiers in the order it tests them.
+            names.push(match name.strip_prefix("M-C-") {
+                Some(rest) => format!("C-M-{rest}"),
+                None => name,
+            });
+        }
+    }
+    names
+}
+
+/// One written key as the presses it takes: a run of arrows is one glyph each,
+/// and a chord of two like letters is that letter, pressed twice.
+fn pieces(key: &str) -> Vec<String> {
+    let arrows = |c: char| matches!(c, '⇧' | '⇩' | '⇦' | '⇨');
+    if !key.is_empty() && key.chars().all(arrows) {
+        return key.chars().map(|c| c.to_string()).collect();
+    }
+    let mut chars = key.chars();
+    if let (Some(a), Some(b), None) = (chars.next(), chars.next(), chars.next())
+        && a == b
+        && a.is_ascii_alphabetic()
+    {
+        return vec![a.to_string()];
+    }
+    vec![String::from(key)]
+}
+
+const VERBS: &[Verb] = &[
+    Verb {
+        group: "start",
+        keys: "a",
+        row: Some("a add"),
+        tail: false,
+        en: "add a task at the cursor's row: on a topic it goes inside at the end, on a task it goes right after it, on the level itself at the end; the row waits wherever it lands, and ␠ starts it",
+        zh: "在光标所在行加一个任务：光标在话题上就进话题末尾，在任务上就紧跟在它后面，在层级本身上就加在末尾；新行落在哪里都等着，按 ␠ 才开始",
+    },
+    Verb {
+        group: "start",
+        keys: "A",
+        row: Some("A topic"),
+        tail: false,
+        en: "start a line of work: name a new topic, or make the row in your hand a topic",
+        zh: "开一条线：给新标题起名，或把手里的那一行变成话题",
+    },
+    // The way out of a move is the way back to where it started, so it sits
+    // with the keys that make a move and not with the settings: the row after
+    // a lift reads in the order a hand reaches for it.
+    Verb {
+        group: "start",
+        keys: "␛",
+        row: Some("␛ put back"),
+        tail: false,
+        en: "close whatever is open -- a prompt, a list, a screen, or the answer beside the work; with a row in your hand, it puts it back",
+        zh: "关掉当前打开的东西：输入行、清单、整屏，或者旁边那个回答；手上有任务时，它把任务丢掉",
+    },
+    Verb {
+        group: "look",
+        keys: "1|2|3",
+        row: Some("1|2|3 panes"),
+        tail: false,
+        en: "show the queue, the report, or both on the screen",
+        zh: "只看队列 / 只看报告 / 都看",
+    },
+    Verb {
+        group: "look",
+        keys: "v",
+        row: None,
+        tail: false,
+        en: "read the focused task's request in full: a queue row shortens a long title where the screen ends",
+        zh: "看当前任务的完整原始输入：队列里的标题放不下时会截断，这里能看到全文",
+    },
+    Verb {
+        group: "record",
+        keys: "f",
+        row: Some("f files"),
+        tail: false,
+        en: "read what the focused task touched: the writes it is on the hook for, oldest first, and the commands it ran",
+        zh: "看这条任务碰过什么：它写过的文件和跑过的命令，从旧到新",
+    },
+    Verb {
+        group: "look",
+        keys: "X",
+        row: None,
+        tail: false,
+        en: "put a git-ignored path into discovery: name the path and press Enter; the header keeps the exceptions in sight",
+        zh: "把一个被 git 忽略的路径纳入可搜索范围：输入路径回车，顶栏会一直显示这些例外",
+    },
+    Verb {
+        group: "work",
+        keys: "Tab",
+        row: None,
+        tail: false,
+        en: "take the keys to the queue while the draft waits, and bring them back to the words with one more Tab; Esc puts a draft down and a second Esc drops it",
+        zh: "把按键交给队列，草稿原样等着，再按一次 Tab 回到草稿；Esc 放下草稿，再按一次丢弃",
+    },
+    Verb {
+        group: "work",
+        keys: "⏎|u",
+        row: Some("⏎ in⋮ u out"),
+        tail: false,
+        en: "the level: ⏎ puts the words inside the row you are on, u puts them back beside it; the rule over the list names the level in force, so a step out is visible",
+        zh: "层级：⏎ 让内容进到光标这一行里面，u 退回到它旁边；列表上方的标题会写明内容落在哪一层，退出也看得见",
+    },
+    Verb {
+        group: "work",
+        keys: "i",
+        row: Some("i first"),
+        tail: false,
+        en: "put a task at the front of the cursor's row: on a topic it goes first inside it, on a task it goes ahead of everything waiting on that level; the topic opens for it and the new row waits for ␠",
+        zh: "把任务放到光标所在行的最前面：光标在话题上就进话题最前，在任务上就排在那层所有还在等的任务前面；话题会为它打开，新行等 ␠ 才跑",
+    },
+    Verb {
+        group: "work",
+        keys: "t",
+        row: Some("t take"),
+        tail: false,
+        en: "pick a row up so you can put it back somewhere else: the row keeps whatever it is doing, so a move never starts or stops work; r retypes it in your hand while ␛ gives it back",
+        zh: "把一行取到手上，好放回别的层级：取起时这一行和它里面的都停住，放下后仍然停着，按 ␠ 才重新开始；正在跑的行不允许取，拿在手上时按 r 改写它，按 ␛ 原样放回",
+    },
+    Verb {
+        group: "work",
+        keys: "r",
+        row: Some("r rewrite"),
+        tail: false,
+        en: "rewrite a live task where it is: a waiting or stopped one gets new words, a running one is re-planned around them, and it keeps its place and the work already done",
+        zh: "就地改写当前任务：还在等的换成新的说法，已经开跑的围绕新目标重新计划，位置和已经做完的部分都保留",
+    },
+    Verb {
+        group: "work",
+        keys: "s",
+        row: Some("s steer"),
+        tail: false,
+        en: "say something to the focused task: a note while it runs, without stopping it, or the answer when it is waiting on you",
+        zh: "给当前任务说一句：它在跑就补一句提示、不打断它，它等你答话时这就是回答",
+    },
+    Verb {
+        group: "work",
+        keys: "n",
+        row: None,
+        tail: false,
+        en: "split the focused task: add a smaller task inside it, for work that has its own steps",
+        zh: "拆分当前任务：在它里面加一个更小的任务，用来装可以单独做完的一步",
+    },
+    Verb {
+        group: "work",
+        keys: "o|O",
+        row: Some("o|O worktree"),
+        tail: false,
+        en: "the topic's own tree: o moves it in, holding its parts where they are and letting them go on in the new tree (a second o does nothing); O queues one row that lands it, checking every path against the base before anything moves so the move is one undo",
+        zh: "话题自己的树：o 把它移进去，里面的任务带着已有进度停下，再在新树里继续（再按一次 o 不会重开）；O 排一行把它落地，移动前每个路径都跟起点比对，整次移动只算一次撤销",
+    },
+    Verb {
+        group: "work",
+        keys: "␠",
+        row: Some("␠ pause"),
+        tail: false,
+        en: "one key for both ways: the row says which one this task takes -- `␠ pause` stops it where it is, `␠ run` lets a stopped one go on or starts one just written; on a topic it says one word for all its parts, and a part in flight is stopped on the part itself",
+        zh: "两个方向一个键，底行会按当前任务写明是哪个：`␠ pause` 就地停住，`␠ run` 让停下的接着跑，也让刚写好还没开始的那一行开始；在话题上它替里面所有任务说同一个词，正在跑的部件只能在它自身上停",
+    },
+    Verb {
+        group: "work",
+        keys: "R",
+        row: Some("R retry"),
+        tail: false,
+        en: "run a finished task again from the start: one that failed, was cancelled, or already answered",
+        zh: "把已经结束的任务从头再跑一遍：失败的、取消的、答完的都可以",
+    },
+    Verb {
+        group: "work",
+        keys: "!",
+        row: Some("! start here"),
+        tail: false,
+        en: "start this row and the ones after it on the list: the way to pick up a resumed list where you left off, leaving earlier rows held, and the way a batch of rows you have just written is let go",
+        zh: "从这一行开始往下跑：resume 回来后指定起点的键，前面的行仍然保持停住；刚写好的一批行也用它放行",
+    },
+    Verb {
+        group: "work",
+        keys: "c",
+        row: Some("c cancel"),
+        tail: false,
+        en: "the row names it for the row at hand: `c cancel` stops a live task and everything inside it, `c dissolve` takes a topic apart while none of its parts has run, `c drop` takes a finished row off the list",
+        zh: "底行按当前那一行换词：`c cancel` 停掉还在的任务（含子任务），`c dissolve` 把还没跑过任何一部分的话题拆开，`c drop` 把已结束的那一行从列表去掉",
+    },
+    // The moves are the answer's, not the row's: the report prints each one on
+    // its key directly under the words it belongs to, so the tail does not
+    // repeat them and a row with no answer yet offers nothing.
+    Verb {
+        group: "work",
+        keys: "Alt+1|2|3",
+        row: None,
+        tail: false,
+        en: "take a move the answer ended with: the sentence goes into the line you send from, where enter sends it, the editor's keys change it, and Esc drops it",
+        zh: "取答案结尾给出的下一步动作：这句话进入待发送的行，按 ⏎ 直接发送，按键编辑，按 Esc 放弃",
+    },
+    Verb {
+        group: "record",
+        keys: "z",
+        row: Some("z undo"),
+        tail: false,
+        en: "take this row's writes back, putting every file the row changed on disk back as it stood when the row began -- a row is one undo, because a command is not a thing anyone asked for",
+        zh: "撤回这一行写下的所有改动，把行开始时磁盘上的样子放回去：撤销的单位是行，不是某一条命令",
+    },
+    Verb {
+        group: "work",
+        keys: "Z",
+        row: Some("Z undo move"),
+        tail: false,
+        en: "put the row you just moved back where it came from: z takes back what a row wrote, Z takes back where a row went",
+        zh: "把刚挪走的那一行放回原处：z 撤回一行写下的内容，Z 撤回一行挪去的位置",
+    },
+    Verb {
+        group: "record",
+        keys: "y",
+        row: Some("y copy"),
+        tail: false,
+        en: "copy the focused task to the system clipboard: its words, what the environment noted about it, and the answer, without the bills the report adds or the block that offered the moves",
+        zh: "把当前任务复制到系统剪贴板：任务内容、环境提示和答案，不含报告里那些计量，也不含给出下一步动作的那一块",
+    },
+    Verb {
+        group: "ask",
+        keys: "/",
+        row: Some("/ btw"),
+        tail: false,
+        en: "ask a quick question beside the work: the answer is shown, never put in the queue, and ␛ clears it",
+        zh: "顺手问一句，不占用队列：回答只看一眼，按 ␛ 收起来",
+    },
+    Verb {
+        group: "ask",
+        keys: "T",
+        row: Some("T reason"),
+        tail: false,
+        en: "show or hide the model's reasoning under each answer",
+        zh: "显示或隐藏模型在每个回答下面的思考过程",
+    },
+    // The header prints each knob beside its reading, and the row does not
+    // repeat it: a key whose job is to change a number printed three columns
+    // away is taught once, where the number sits. Help still names it, so the
+    // screen that lists every key stays the one place that does.
+    Verb {
+        group: "set",
+        keys: "m|M",
+        row: None,
+        tail: false,
+        en: "walk the models this endpoint offered, or pick one from the list: the header prints the model beside this key",
+        zh: "在这些模型之间走，或从清单里挑一个：表头就在这组键旁边显示当前模型",
+    },
+    Verb {
+        group: "set",
+        keys: "e|E",
+        row: None,
+        tail: false,
+        en: "walk how hard the model thinks, or pick a level from the list; auto lets the task decide",
+        zh: "在思考档位之间走，或从清单里挑一个；auto 表示由任务自己决定",
+    },
+    Verb {
+        group: "set",
+        keys: "w|W",
+        row: None,
+        tail: false,
+        en: "walk the context window sizes, or pick one from the list; a smaller window folds its history sooner",
+        zh: "在上下文窗口大小之间走，或从清单里挑一个；窗口越小，历史越早被压缩",
+    },
+    Verb {
+        group: "set",
+        keys: "\\",
+        row: None,
+        tail: false,
+        en: "switch the keyboard between plain, vim and emacs: the header names the one in use",
+        zh: "在 plain、vim、emacs 三种按键风格之间切换：表头显示当前用的是哪种",
+    },
+    Verb {
+        group: "set",
+        keys: "B",
+        row: None,
+        tail: false,
+        en: "ask the selected row's house for its balance again, ignoring the refresh interval; a house with no balance endpoint stays silent",
+        zh: "让当前行的供应商重新报一次余额，不受刷新间隔限制；不支持余额的供应商保持沉默",
+    },
+    Verb {
+        group: "set",
+        keys: "S",
+        row: Some("S save"),
+        tail: false,
+        en: "save these settings to ~/.pearl/config, so the next run starts with them",
+        zh: "把这些设置存进 ~/.pearl/config，下次启动直接沿用",
+    },
+    Verb {
+        group: "set",
+        keys: ":",
+        row: Some(": set"),
+        tail: false,
+        en: "name a setting directly, for values the lists do not cover",
+        zh: "直接敲一条设置，用来设定清单里没有的值",
+    },
+    Verb {
+        group: "set",
+        keys: "q|C-c",
+        row: Some("q quit"),
+        tail: true,
+        en: "quit, leaving the queue as it is; it waits while a task is running -- cancel the rows first -- and C-c puts a draft down and closes a list before it quits; in a plain field C-c copies instead",
+        zh: "退出，队列保持原样；还有任务在跑时不会退出，要先把那些行取消掉；C-c 会先放下草稿、关掉列表，再退出；plain 输入框里 C-c 是复制",
+    },
+];
+
+/// The row's own order of groups: the keyboard of the row in front of the
+/// cursor, from the keys that make a row work, through the keys that say what
+/// it did, to the one key that reshapes the screen.
+///
+/// It is not the table's order, and the difference is how a row is fitted: it
+/// is cut from its end, so whatever rides last is what a narrow terminal yields
+/// first. A hundred columns used to keep `1|2|3 panes` -- which decides which
+/// windows exist, and is pressed once a session -- and drop `␠ run`, the key a
+/// row that has just landed asks for, while `f files`, `z undo` and `y copy`
+/// sat ahead of the keys that start and stop work.
+///
+/// Help keeps the table's own order, because there a group is a page: pages
+/// are found by scrolling to them, and a reference read in the order it is
+/// written is worth more than one read in the order a hand moves. The words
+/// are the table's in both places, which is the part that has to agree.
+const ROW_GROUPS: [&str; 6] = ["start", "work", "record", "ask", "set", "look"];
+
+/// The setting a list is choosing. One rule for all three: lowercase steps,
+/// uppercase chooses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    Model,
+    Effort,
+    Window,
+    /// The addresses a candidate row can point at, for the row at this index
+    /// or for a new one. A candidate is two fields, and the address is picked
+    /// from what is already in use before an id is typed against it -- an
+    /// endpoint is the half a human reuses.
+    Endpoint(Option<usize>),
+}
+
+/// Which language the key screen speaks. Two, because the screen is the one
+/// place a name cannot be guessed from context -- and because the person who
+/// asked for it works in both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Lang {
+    #[default]
+    En,
+    Zh,
+}
+
+impl Lang {
+    pub fn header(self, keys: Keys) -> &'static str {
+        match (self, keys) {
+            (Lang::En, Keys::Plain) => {
+                "keys  (Tab Eng|中, ⇧⇩|PgUp|PgDn scroll, any other key closes)"
+            }
+            (Lang::En, Keys::Vim) => {
+                "keys  (Tab Eng|中, j|k|PgUp|PgDn scroll, any other key closes)"
+            }
+            (Lang::En, Keys::Emacs) => {
+                "keys  (Tab Eng|中, C-n|C-p|C-v|PgUp|PgDn scroll, any other key closes)"
+            }
+            (Lang::Zh, Keys::Plain) => "按键  (Tab Eng|中, ⇧⇩|PgUp|PgDn 滚动, 其它键关闭)",
+            (Lang::Zh, Keys::Vim) => "按键  (Tab Eng|中, j|k|PgUp|PgDn 滚动, 其它键关闭)",
+            (Lang::Zh, Keys::Emacs) => "按键  (Tab Eng|中, C-n|C-p|C-v|PgUp|PgDn 滚动, 其它键关闭)",
+        }
+    }
+}
+
+/// One line of the key screen: the keys, and what they do in both languages.
+#[derive(Clone)]
+pub struct HelpRow {
+    pub keys: String,
+    pub en: String,
+    pub zh: String,
+}
+
+impl HelpRow {
+    pub fn text(&self, lang: Lang) -> &str {
+        match lang {
+            Lang::En => &self.en,
+            Lang::Zh => &self.zh,
+        }
+    }
+}
+
+/// A question the surface asks the provider layer. A closure in a struct that
+/// is copied and printed needs a name to print as.
+#[derive(Clone)]
+struct KeyProbe(std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>);
+
+impl std::fmt::Debug for KeyProbe {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("KeyProbe")
+    }
+}
+
+/// The shared clipboard the surface asks on a human's paste key. A trait
+/// object in a struct that is copied and printed needs a name to print as;
+/// the real one calls the platform, a story's returns fixed values (ADR 108,
+/// ADR 110).
+#[derive(Clone)]
+pub(crate) struct ClipboardHandle(pearl_clipboard::AnyClipboard);
+
+impl std::fmt::Debug for ClipboardHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ClipboardHandle")
+    }
+}
+
+/// A clipboard that answers only the picture question, from a closure. Used
+/// by `with_picture_probe` so a picture-only story keeps working and cannot
+/// accidentally exercise the words path.
+struct PictureOnlyClipboard(
+    std::sync::Arc<dyn Fn() -> Option<pearl_clipboard::ClipboardPicture> + Send + Sync + 'static>,
+);
+
+impl std::fmt::Debug for PictureOnlyClipboard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PictureOnlyClipboard")
+    }
+}
+
+impl pearl_clipboard::Clipboard for PictureOnlyClipboard {
+    fn read_picture(&self) -> Option<pearl_clipboard::ClipboardPicture> {
+        (self.0)()
+    }
+    fn read_text(&self) -> Option<String> {
+        None
+    }
+    fn write_text(&self, _words: &str) -> bool {
+        false
+    }
+}
+
+/// What the surface is doing: navigating, or typing into a prompt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mode {
+    Normal,
+    Input(Input),
+}
+
+/// A text prompt the human is typing into.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Input {
+    pub kind: InputKind,
+    pub draft: Buffer,
+    /// Pictures staged for this draft. The bytes wait in memory: a picture
+    /// put down with `Esc` must leave no file behind, and a picture sent to
+    /// the wrong row must not have been copied anywhere yet.
+    pub pictures: Vec<StagedImage>,
+    /// The words the draft's last kill or copy took out, waiting for a yank.
+    ///
+    /// It belongs to the draft rather than to the keystroke: a copy and the
+    /// paste that puts it back are two keypresses, and the string has to
+    /// outlive the first. The plain field is given it; vim and emacs keep
+    /// their own rings.
+    pub killed: String,
+    /// Whether the caret is in the draft. A draft that loses the caret keeps
+    /// its words and its rows: `Tab` takes the keys to the work and brings
+    /// them back without asking the human to write it twice.
+    pub focused: bool,
+}
+
+impl Input {
+    pub fn new(kind: InputKind, text: impl Into<String>) -> Self {
+        Self {
+            kind,
+            draft: Buffer::new(text),
+            pictures: Vec::new(),
+            killed: String::new(),
+            focused: true,
+        }
+    }
+}
+
+/// A picture waiting in the draft. The reference carries the label and the
+/// size; the bytes are held here until `Enter` makes the picture a row fact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedImage {
+    pub reference: pearl_image::ImageRef,
+    pub bytes: Vec<u8>,
+}
+
+/// What committing the prompt will do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InputKind {
+    /// Place a new task after the focus.
+    Append,
+    /// Place a new task at the front.
+    InsertNow,
+    /// Start a topic at the end of the roots: a topic for a line of work.
+    Topic,
+    /// Annotate a task with steering.
+    Steer(NodeId),
+    /// Answer the question a task is waiting on.
+    Answer(NodeId),
+    /// Nest a part under a task: the parts run first, then the whole.
+    Nest(NodeId),
+    /// Replace a task's objective.
+    Redirect(NodeId),
+    /// Edit the title of the request in the hand.
+    EditHand,
+    /// Ask a side question that enters neither the queue nor the log.
+    Aside,
+    /// Bill a knob that takes effect on the next request.
+    Config,
+    /// The address side of a candidate row, typed by hand because the list
+    /// that offers the others has no row for this one.
+    Endpoint(Option<usize>),
+    /// The id side of a candidate row, against an address already chosen.
+    /// An empty address is the launch endpoint, which the grammar calls `-`.
+    ModelOf {
+        row: Option<usize>,
+        endpoint: String,
+    },
+    /// A path the human wants back in discovery though git ignores it.
+    Scope,
+}
+
+impl InputKind {
+    /// The row this draft aims at, when there is one. Pictures need a row:
+    /// a new task does not exist until Enter places it, so a picture pasted
+    /// into `a` would have nowhere to belong when the words landed.
+    pub fn aim(&self) -> Option<NodeId> {
+        match self {
+            Self::Steer(id) | Self::Answer(id) | Self::Nest(id) | Self::Redirect(id) => Some(*id),
+            _ => None,
+        }
+    }
+}
+
+/// Which pane holds the screen. The human is either watching what the model
+/// is saying or reviewing what the queue holds, and the split is the resting
+/// state between the two -- not a cage that makes both cramped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Panes {
+    #[default]
+    Split,
+    Report,
+    Queue,
+}
+
+/// The name a key is counted under: the same spelling the row and help use,
+/// so a count can be read beside the key it belongs to.
+fn named(key: KeyEvent) -> String {
+    let mut name = String::new();
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        name.push_str("C-");
+    }
+    if key.modifiers.contains(KeyModifiers::ALT) {
+        name.push_str("M-");
+    }
+    match key.code {
+        KeyCode::Char(' ') => name.push('␠'),
+        KeyCode::Char(c) => name.push(c),
+        KeyCode::Enter => name.push('⏎'),
+        KeyCode::Tab => name.push_str("Tab"),
+        KeyCode::Esc => name.push('␛'),
+        KeyCode::Backspace => name.push('⌫'),
+        KeyCode::Up => name.push('⇧'),
+        KeyCode::Down => name.push('⇩'),
+        KeyCode::Left => name.push('⇦'),
+        KeyCode::Right => name.push('⇨'),
+        // The row and the help write `PgUp` because that is the word on the
+        // key; the counter writes the same word, so a report cannot call one
+        // key two names.
+        KeyCode::PageUp => name.push_str("PgUp"),
+        KeyCode::PageDown => name.push_str("PgDn"),
+        other => name.push_str(&format!("{other:?}")),
+    }
+    name
+}
+
+/// The interactive surface state.
+#[derive(Debug, Clone)]
+pub struct App {
+    pub queue: Queue,
+    /// Every key this run handed to an editor, a screen or the queue,
+    /// counted by the name the screen uses. The count is the only evidence of
+    /// whether a binding earns its place, and a key nobody pressed and a key
+    /// nobody knew about look the same without it.
+    pub usage: std::collections::BTreeMap<String, u64>,
+    pub mode: Mode,
+    /// A taken request awaiting placement -- the loose part, made visible.
+    /// The lifted node: a task or a topic, kept whole. The hand is an id, not
+    /// a request, because a topic taken off the list must keep its parts.
+    pub hand: Option<NodeId>,
+    /// The merge the last `a` proposed, and the two rows it would join. A
+    /// merge takes a name off the list and there is no undo for a name, so the
+    /// key that would do it says what it would do first, and the same key
+    /// again does it. Any other key lets the question go.
+    pub merge_asked: Option<(NodeId, NodeId)>,
+    /// A side question held outside the queue, until dismissed.
+    pub aside: Option<Aside>,
+    /// Why the last key did nothing. A refused key that says nothing leaves the
+    /// human guessing whether the tool is broken or they are.
+    pub notice: Option<String>,
+    /// The paths `Tab` has offered for the word under the caret. Alive only
+    /// while the same word is being pressed on: any other key closes it.
+    pub completion: Option<crate::completion::Completion>,
+    /// The address pearl itself sends to. A row may name it, and the list
+    /// shows it as the launch endpoint rather than twice.
+    pub launch: String,
+    /// The knobs, shared with the runner: an edit here is felt by the next
+    /// request rather than by the next process.
+    pub settings: Settings,
+    /// Whose endpoint the key belongs to, when the source could say. An
+    /// environment variable alone cannot; an authinfo machine name can.
+    pub provider: Option<String>,
+    /// What this process is holding, refreshed by the caller before a draw:
+    /// the surface does not ask the OS, it shows what it was told.
+    pub footprint: Option<String>,
+    /// The ground the work stands on: directory, branch, sandbox. Refreshed
+    /// by the caller; the surface shows what it was told.
+    pub place: Option<String>,
+    /// Where the work lands and what it is allowed to do there. The surface
+    /// reads the ground each frame; the caller says which ground it is.
+    pub workspace: std::path::PathBuf,
+    /// Whether the launch root stands in a git repository, so the worktree
+    /// keys belong on the row. Asked of git once and kept; moving the ground
+    /// clears it. Without the cache a draw would fork git for every key.
+    repo: std::cell::Cell<Option<bool>>,
+    pub policy: pearl_sandbox::Policy,
+    /// Where this launch's shell may reach. Read when the ground is refreshed,
+    /// so the header says what the human gave this launch.
+    pub net: pearl_sandbox::Network,
+    /// The discovery rule shared with the runner. The key `X` adds a path the
+    /// human wants found; the header says how many stand.
+    pub scope: Scope,
+    /// The human asked to take the last write back. The surface cannot restore
+    /// files itself -- the runner owns the workspace -- so it asks, and the
+    /// caller settles it through `settle_undo`.
+    /// A half-typed chord: emacs `C-x`, vim `g`. The next key completes it.
+    chord_x: bool,
+    pending_g: Option<bool>,
+    /// The two editors behind the surface. Each holds only the state a buffer
+    /// does not: emacs's one kill, vim's mode and register. They are both kept
+    /// even while the other style is in use, because the style can change
+    /// mid-draft and a half-typed paragraph outlives the keyboard.
+    pub plain: Plain,
+    pub emacs: pearl_emacs::Emacs,
+    pub vim: pearl_vim::Vim,
+    /// The columns the editors fold to. A draw reports the glass here and so
+    /// does a resize; a key reads the latest width back out. The cell is
+    /// shared because both the pane and the loop hold the surface by `&App`.
+    draft_width: std::cell::Cell<usize>,
+    /// Which row of the draft the emacs `C-l` cycle last put on the glass.
+    /// `None` is the ordinary follow mode: the editor names the key, this
+    /// surface owns the rows.
+    recenter: Option<draft::CaretPlacement>,
+    /// Text the surface has copied but not yet handed to the terminal: the
+    /// loop owns stdout, and the surface only says what it decided.
+    pub pending_copy: Option<String>,
+    /// Questions the human has already put down. A task that asks again on the
+    /// next frame would take the line back from someone who refused it once.
+    declined: Vec<pearl_core::NodeId>,
+    /// The whole legend on a screen of its own, for a window too narrow to
+    /// carry it and for a human who wants to read it once.
+    /// How many rows a page is in each window. A page is what the drawing
+    /// measured, so these are cells: the panes take `&App` to draw and hand
+    /// back the height they were given, which is the only figure that matches
+    /// the rows on the screen.
+    pub queue_page: std::cell::Cell<usize>,
+    pub report_page: std::cell::Cell<usize>,
+    pub help: bool,
+    /// The row the model list is highlighting, when it is open. The rows
+    /// themselves are read from the settings each time, so an edit made from
+    /// the list is in the list without a second copy to keep in step.
+    pub picker: Option<usize>,
+    /// Which setting the open list is choosing. The rows, the legend and what
+    /// Enter does all follow from it; the movement keys do not.
+    pub pick_kind: Pick,
+    /// How far the key screen is scrolled. It is taller than a terminal now
+    /// that every key carries its sentence, so it scrolls like the rest.
+    pub help_at: usize,
+    /// The language the key screen is written in. A reading choice, not a
+    /// keystroke: it survives scrolling and closes with the screen.
+    pub help_lang: Lang,
+    /// Whether the focused task's request is open on a screen of its own. A
+    /// queue row cuts a long title where the glass ends, and the rest of the
+    /// request has to be readable somewhere or it is lost.
+    pub read: bool,
+    /// How far the request screen is scrolled, in wrapped lines.
+    pub read_at: usize,
+    /// Words for the screen `read` shows instead of the focused request: what
+    /// one task touched, asked for with `f` and built by the caller, who holds
+    /// the ledger.
+    pub read_text: Option<String>,
+    /// The task whose file report was asked for, waiting on the caller.
+    pub files_requested: Option<NodeId>,
+    /// Whether a key can be found for an endpoint. Injected because finding
+    /// one is the provider's business, not the surface's.
+    key_probe: Option<KeyProbe>,
+    /// The shared clipboard a human's paste key reads and an internal yank
+    /// mirrors into. None until installed; the surface installs the platform
+    /// reader at launch and a story installs fixed values (ADR 110).
+    clipboard: Option<ClipboardHandle>,
+    /// The last yank value mirrored out, so an unchanged register on the next
+    /// key does not rewrite the clipboard. Reset when a clipboard is installed.
+    last_mirrored_yank: Option<String>,
+    /// `C-M-k` with three or more staged pictures asks which one to take
+    /// back. The next digit is the picture's label, not a word in the draft;
+    /// two or fewer keep the old last-in-first-out undo (ADR 113).
+    picture_picker: bool,
+    suggested: Vec<String>,
+    /// The row whose writes the human asked to take back. A row and not an
+    /// op: one row's ops write over each other (ADR 66).
+    pub undo_requested: Option<NodeId>,
+    /// The human asked to keep the knobs. One key saves all of them: a save
+    /// per knob is a chore nobody performs, and the defaults then drift from
+    /// what the screen says.
+    pub save_requested: bool,
+    /// Which pane has the screen.
+    pub panes: Panes,
+    /// How many lines the report is held back from its newest. Zero follows
+    /// the answer as it arrives; a positive offset is the human reading back.
+    pub report_back: usize,
+    /// Whether the human has moved the report since the cursor last landed on
+    /// a task. A settled task rests at its answer; the first scroll, or the
+    /// key for the far end, says the bottom is where they want to be, and the
+    /// rest is offered again only when another task takes the cursor.
+    pub report_moved: bool,
+    /// How many lines the report held when it was last drawn. The far end of
+    /// a scrollback is a place only the view can measure, so the view leaves
+    /// the measurement here and the next motion reads it.
+    pub report_len: std::cell::Cell<usize>,
+    /// Where the two panes were laid out on the last frame. A wheel event
+    /// carries a screen cell but no notion of which window it landed in; the
+    /// view leaves both rectangles here as it draws, so the event can be
+    /// routed to the window under the pointer. A frame is drawn before the
+    /// first event is read, so there is always a layout to route against.
+    pub queue_rect: std::cell::Cell<Rect>,
+    pub report_rect: std::cell::Cell<Rect>,
+    /// The document's length when the human last walked back, so the distance
+    /// they chose is carried across the rounds that landed since.
+    pub report_seen: std::cell::Cell<usize>,
+    /// The task the page was chosen in. A page belongs to a task, not to the
+    /// window: a distance carried across a change of task is a distance nobody
+    /// asked for in the report that arrives.
+    report_of: Option<NodeId>,
+    /// Whether the model's thinking is unfolded in the report. Folded by
+    /// default: the answer is what the human came for.
+    pub show_thinking: bool,
+    /// What the window holds, shared with the runner.
+    pub gauge: Gauge,
+    /// A slot the caller fills from a background fetch. The surface only
+    /// reads it while drawing: a billing round trip never holds a key.
+    pub balance_slot: Option<BalanceSlot>,
+    /// The one-shot ask for a fresh balance, honored on the next driver tick.
+    pub balance_signal: Option<pearl_balance::Signal>,
+    /// The house the current reading belongs to. A key cannot ask a house
+    /// that publishes no endpoint to answer.
+    pub balance_house: Option<String>,
+    /// The balance of the house the selected row uses, as last reported.
+    pub balance: Option<BalanceState>,
+    /// When that answer arrived, in milliseconds since the Unix epoch.
+    pub balance_at: Option<i64>,
+    /// A rate card pinned by the caller, used as-is. A test pins one; the
+    /// product does not -- it loads the whole snapshot with `with_cards` and
+    /// lets the selected row pick the card at draw time.
+    pub rate: Option<Card>,
+    /// Every card in the price snapshot, each tagged with the house it
+    /// prices. The selected row's house and model choose one at draw time, so
+    /// pressing `m` cannot leave a price from the previous model on the line.
+    pub cards: Vec<Card>,
+    /// Whether this terminal speaks the enhanced keyboard encoding. Decided
+    /// once, when the surface asks the terminal, and then read by the legend:
+    /// a key the terminal cannot send is a key the legend must not name.
+    /// The report the pane last laid out, and the readings it laid it out
+    /// from. An idle screen is redrawn ten times a second, and laying a whole
+    /// answer out again on each of those frames is a bill nobody asked for:
+    /// ninety-odd rows of code become thousands of small allocations, most of
+    /// them thrown away before the next frame.
+    pub(crate) report: std::cell::RefCell<Option<crate::view::Laid>>,
+    pub keys_capable: bool,
+    /// The task the cursor was on, and the state it was in, as of the last
+    /// frame. A task that settles has to be noticed once: noticed twice it
+    /// would drag the cursor off the answer the human is reading.
+    seen: Option<(NodeId, pearl_core::NodeState)>,
+    pub quit: bool,
+}
+
+/// The display name of the fetcher's state, re-exported so a story can say
+/// what the surface shows without importing the adapter that fetched it.
+pub use pearl_balance::{BalanceState, Slot as BalanceSlot};
+
+/// The name, as a single line of Unicode art. Plain letters when the window is
+/// too narrow to spend columns on a wordmark.
+pub fn wordmark() -> &'static str {
+    "\u{1d5e3}\u{1d5d8}\u{1d5d4}\u{1d5e5}\u{1d5df}"
+}
+
+fn price_usage(cost: &pearl_core::Cost) -> pearl_price::Usage {
+    pearl_price::Usage {
+        prompt_tokens: cost.up,
+        completion_tokens: cost.down,
+        cached_tokens: cost.cached,
+        image_parts: cost.images,
+        rounds: cost.rounds,
+        actual_usd_nano: cost.actual_usd_nano,
+    }
+}
+
+impl App {
+    pub fn new(queue: Queue) -> Self {
+        let report_of = queue.focus();
+        Self {
+            queue,
+            usage: std::collections::BTreeMap::new(),
+            mode: Mode::Normal,
+            hand: None,
+            merge_asked: None,
+            aside: None,
+            notice: None,
+            completion: None,
+            launch: String::new(),
+            settings: Settings::new("deepseek-chat"),
+            provider: None,
+            picker: None,
+            pick_kind: Pick::Model,
+            help_at: 0,
+            help_lang: Lang::En,
+            key_probe: None,
+            clipboard: None,
+            last_mirrored_yank: None,
+            picture_picker: false,
+            suggested: Vec::new(),
+            footprint: None,
+            place: None,
+            workspace: std::path::PathBuf::from("."),
+            repo: std::cell::Cell::new(None),
+            policy: pearl_sandbox::Policy::ReadOnly,
+            net: pearl_sandbox::Network::Loopback,
+            scope: Scope::default(),
+            chord_x: false,
+            pending_g: None,
+            plain: Plain::new(),
+            emacs: pearl_emacs::Emacs::new(),
+            vim: pearl_vim::Vim::typing(),
+            draft_width: std::cell::Cell::new(80),
+            recenter: None,
+            pending_copy: None,
+            declined: Vec::new(),
+            queue_page: std::cell::Cell::new(10),
+            report_page: std::cell::Cell::new(10),
+            help: false,
+            read: false,
+            read_at: 0,
+            read_text: None,
+            files_requested: None,
+            undo_requested: None,
+            save_requested: false,
+            panes: Panes::Split,
+            report_back: 0,
+            report_moved: false,
+            report_len: std::cell::Cell::new(0),
+            queue_rect: std::cell::Cell::new(Rect::default()),
+            report_rect: std::cell::Cell::new(Rect::default()),
+            report_seen: std::cell::Cell::new(0),
+            report_of,
+            show_thinking: false,
+            report: std::cell::RefCell::new(None),
+            gauge: Gauge::new(),
+            balance_slot: None,
+            balance_signal: None,
+            balance_house: None,
+            balance: None,
+            balance_at: None,
+            rate: None,
+            cards: Vec::new(),
+            keys_capable: false,
+            seen: None,
+            quit: false,
+        }
+    }
+
+    /// Share the runner's reading of the window.
+    pub fn with_gauge(mut self, gauge: Gauge) -> Self {
+        self.gauge = gauge;
+        self
+    }
+
+    /// Hand the surface the balance of one house. A house with no endpoint is
+    /// left silent even if a caller offers it a number.
+    pub fn with_balance(mut self, house: &str, state: BalanceState, at: i64) -> Self {
+        self.set_balance(house, state, at);
+        self
+    }
+
+    pub fn set_balance(&mut self, house: &str, state: BalanceState, at: i64) {
+        self.balance_house = Some(house.to_string());
+        if !pearl_balance::supports(house) {
+            self.balance = Some(BalanceState::Unsupported);
+            self.balance_at = None;
+            return;
+        }
+        self.balance_at = matches!(state, BalanceState::Ready(_) | BalanceState::Stale(_))
+            .then_some(at)
+            .or(self.balance_at);
+        self.balance = Some(state);
+    }
+
+    /// Attach the mailbox a background fetch writes into.
+    pub fn with_balance_slot(mut self, slot: BalanceSlot) -> Self {
+        self.balance_slot = Some(slot);
+        self
+    }
+
+    /// Attach the one-shot ask the `B` key sets and the fetcher hears.
+    pub fn with_balance_signal(mut self, signal: pearl_balance::Signal) -> Self {
+        self.balance_signal = Some(signal);
+        self
+    }
+
+    /// Pin one rate card, used as-is regardless of the selected row. The
+    /// product loads the snapshot with `with_cards` instead; a pinned card is
+    /// for a caller that already knows which card it wants.
+    pub fn with_rate(mut self, card: Card) -> Self {
+        self.rate = Some(card);
+        self
+    }
+
+    /// Load a price snapshot. The card is chosen at draw time from the
+    /// selected row's house and model, so switching rows cannot leave a price
+    /// from another house or model on the status line.
+    pub fn with_cards(mut self, cards: Vec<Card>) -> Self {
+        self.cards = cards;
+        self
+    }
+
+    /// The house the selected row bills. An empty-endpoint row speaks to the
+    /// launch base, so the house comes from the effective address -- the same
+    /// derivation the balance fetcher uses.
+    fn house_for_selection(&self) -> String {
+        let endpoint = self.settings.endpoint();
+        let endpoint = if endpoint.trim().is_empty() {
+            pearl_core::catalog::normalize_endpoint(&self.launch)
+        } else {
+            endpoint
+        };
+        self.house(&endpoint)
+    }
+
+    /// The card for one bill: the house that billed it and the model that was
+    /// actually asked for. Both must match exactly; no card from another
+    /// house, and no card for a different model of this house, is borrowed.
+    /// A pinned card is used as-is, for a caller that already knows its rate.
+    fn card_for(&self, house: &str, model: &str) -> Option<&Card> {
+        if let Some(pinned) = &self.rate {
+            return Some(pinned);
+        }
+        self.cards.iter().find(|card| {
+            card.house == house && (card.key == model || card.key.rsplit('/').next() == Some(model))
+        })
+    }
+
+    /// The balance as one status item, or nothing for a house that has no
+    /// balance to show. The age is the age of the last successful reading:
+    /// a failed refresh does not make the money younger.
+    pub fn balance_item_at(&self, now: i64) -> Option<String> {
+        if let Some(slot) = &self.balance_slot {
+            if let Ok(guard) = slot.lock() {
+                if let Some((_, state, at)) = guard.as_ref() {
+                    return (state != &BalanceState::Unsupported)
+                        .then(|| self.balance_line(state, *at, now));
+                }
+            }
+        }
+        let state = self.balance.as_ref()?;
+        if state == &BalanceState::Unsupported {
+            return None;
+        }
+        Some(self.balance_line(state, self.balance_at.unwrap_or(now), now))
+    }
+
+    fn balance_line(&self, state: &BalanceState, at: i64, now: i64) -> String {
+        let when = || -> String {
+            let left = pearl_balance::TTL_MS - now.saturating_sub(at);
+            if left > 0 {
+                format!("{}s", left / 1000)
+            } else {
+                String::from("due")
+            }
+        };
+        match state {
+            BalanceState::Unsupported => String::new(),
+            BalanceState::Pending => String::from("bal …"),
+            BalanceState::Failed => String::from("bal ?"),
+            BalanceState::Ready(balance) => format!(
+                "bal {} {}",
+                pearl_price::money(&balance.value, &balance.unit),
+                when()
+            ),
+            BalanceState::Stale(balance) => format!(
+                "bal ~{} {}",
+                pearl_price::money(&balance.value, &balance.unit),
+                when()
+            ),
+        }
+    }
+
+    /// Spend in three spans, spoken only as money. Token counts already sit
+    /// on the first row as the total; a window that can only repeat them is
+    /// left off the screen rather than spending a second row saying the same
+    /// thing. A window earns a line only when the endpoint reported money for
+    /// it or a rate card for the selected row can price it. `≈` marks an
+    /// estimate, a bare amount what the vendor invoiced.
+    ///
+    /// Windows holding the same reading are named together, `5m/1h/1d`,
+    /// instead of repeating one number three times. A short session does not
+    /// spread three copies of its only bill across the row; the names split
+    /// apart the moment an older bill leaves one window outside another.
+    pub fn spend_items_at(&self, now: i64) -> Vec<String> {
+        let house = self.house_for_selection();
+        let current_model = self.settings.chosen().model;
+        let names = ["5m", "1h", "1d"];
+        // Price each bill at the hour it landed, the house that billed it and
+        // the model it asked for, then add the amounts inside a window. The
+        // card is chosen per bill: switching model inside one house cannot
+        // reprice work the earlier model already answered. A bill whose house
+        // or model is unknown (a test charge, or an old log entry) falls back
+        // to this row's values so it still prices; a bill from another house
+        // is left for that row.
+        let mut groups: Vec<(String, u64, bool, Option<String>)> = Vec::new();
+        for (name, charges) in names.into_iter().zip(self.gauge.window_charges(now)) {
+            let selected: Vec<_> = charges
+                .iter()
+                .filter(|c| c.house.as_deref().is_none_or(|h| h == house))
+                .filter(|c| c.cost.rounds > 0)
+                .collect();
+            if selected.is_empty() {
+                continue;
+            }
+            let mut nano = 0u64;
+            let mut all_actual = true;
+            let mut priced = true;
+            let mut unit: Option<String> = None;
+            for c in &selected {
+                if let Some(actual) = c.cost.actual_usd_nano {
+                    nano = nano.saturating_add(actual);
+                    continue;
+                }
+                all_actual = false;
+                let billed_house = c.house.as_deref().unwrap_or(&house);
+                let asked_model = c.model.as_deref().unwrap_or(&current_model);
+                match self.card_for(billed_house, asked_model) {
+                    Some(card) => {
+                        nano = nano.saturating_add(
+                            pearl_price::estimate_nano(card, &price_usage(&c.cost), c.at)
+                                .unwrap_or(0),
+                        );
+                        if unit.is_none() {
+                            unit = Some(card.currency.clone());
+                        }
+                    }
+                    None => priced = false,
+                }
+            }
+            if !priced || nano == 0 {
+                continue;
+            }
+            if let Some((label, _, _, _)) = groups
+                .iter_mut()
+                .find(|(_, held, actual, _)| *held == nano && *actual == all_actual)
+            {
+                label.push('/');
+                label.push_str(name);
+            } else {
+                groups.push((name.to_string(), nano, all_actual, unit));
+            }
+        }
+        groups
+            .into_iter()
+            .map(|(label, nano, all_actual, unit)| {
+                let amount = format!("{}", nano as f64 / 1e9);
+                let said = if all_actual {
+                    pearl_price::money(&amount, "USD")
+                } else {
+                    let unit = unit.as_deref().unwrap_or("USD");
+                    format!("≈{}", pearl_price::money(&amount, unit))
+                };
+                format!("{label}{said}")
+            })
+            .collect()
+    }
+
+    /// Say where the work lands and under which sandbox, so the surface can
+    /// name the ground rather than leave the human to guess it.
+    pub fn with_place(
+        mut self,
+        root: impl Into<std::path::PathBuf>,
+        policy: pearl_sandbox::Policy,
+    ) -> Self {
+        self.workspace = root.into();
+        self.repo.set(None);
+        self.policy = policy;
+        self
+    }
+
+    /// Say where this launch's shell may reach, so the ground the header
+    /// prints names the network the human gave it.
+    pub fn with_net(mut self, net: pearl_sandbox::Network) -> Self {
+        self.net = net;
+        self
+    }
+
+    /// Share the runner's discovery scope, so a key here reaches its search.
+    pub fn with_scope(mut self, scope: Scope) -> Self {
+        self.workspace = scope.root().to_path_buf();
+        self.repo.set(None);
+        self.scope = scope;
+        self
+    }
+
+    /// Whether the launch root stands in a git repository. Asked of git once,
+    /// then kept until the ground moves: the row asks on every draw, and
+    /// forking git in a draw would cost more than the keys it decides.
+    fn in_repo(&self) -> bool {
+        if let Some(yes) = self.repo.get() {
+            return yes;
+        }
+        let yes = worktree::repository(&self.workspace).is_some();
+        self.repo.set(Some(yes));
+        yes
+    }
+
+    /// Move the focused topic into a worktree of its own. Its running parts
+    /// are held with the frame they already have, the binding is written on
+    /// the topic, and the parts go back into line -- so the next round runs
+    /// in the new tree instead of repeating the one in flight (ADR 95).
+    fn enter_worktree(&mut self) {
+        let Some(id) = self.target("worktree") else {
+            return;
+        };
+        let Some(node) = self.queue.get(id) else {
+            return;
+        };
+        if node.form != Form::Topic {
+            self.notice = Some(String::from(
+                "worktree: put the cursor on a topic; a task is not a work line",
+            ));
+            return;
+        }
+        if node.worktree.is_some() {
+            self.notice = Some(String::from(
+                "worktree: this topic is already in its own tree; O lands it",
+            ));
+            return;
+        }
+        let held: Vec<_> = node
+            .children
+            .iter()
+            .filter_map(|part| self.queue.get(*part))
+            .filter(|part| part.state == NodeState::Running)
+            .map(|part| {
+                (
+                    part.id,
+                    part.frame.clone().map(|f| f.progress).unwrap_or_default(),
+                )
+            })
+            .collect();
+        for (part, progress) in &held {
+            let _ = self.queue.hold(*part, progress.clone());
+        }
+        match worktree::create(&self.workspace, &id.to_string()) {
+            Ok(made) => {
+                if let Err(why) =
+                    self.queue
+                        .bind_worktree(id, made.path.to_string_lossy(), made.repo.clone())
+                {
+                    self.notice = Some(format!("worktree: {why}"));
+                    return;
+                }
+                for (part, _) in &held {
+                    let _ = self.queue.run(*part);
+                }
+                self.notice = Some(format!(
+                    "worktree: \"{}\" works in {}; O lands it",
+                    node.title,
+                    made.path.display()
+                ));
+            }
+            Err(why) => {
+                for (part, _) in &held {
+                    let _ = self.queue.run(*part);
+                }
+                self.notice = Some(format!("worktree: {why}"));
+            }
+        }
+    }
+
+    /// Queue the row that lands the focused topic's worktree. The runner
+    /// performs it as one machine-checked op; the key only puts the row where
+    /// the human can read it.
+    fn land_worktree(&mut self) {
+        let Some(id) = self.target("land") else {
+            return;
+        };
+        let Some(node) = self.queue.get(id) else {
+            return;
+        };
+        if node.form != Form::Topic {
+            self.notice = Some(String::from("land: put the cursor on a topic"));
+            return;
+        }
+        if node.worktree.is_none() {
+            self.notice = Some(String::from(
+                "land: this topic has no worktree; o gives it one",
+            ));
+            return;
+        }
+        let title = format!("land worktree: {} {id}", node.title);
+        match self.queue.continue_after(id, title) {
+            Ok(_) => {
+                self.notice = Some(format!(
+                    "land: one row queued to bring \"{}\" home; press ␠ on it to run it now",
+                    node.title
+                ));
+            }
+            Err(why) => self.notice = Some(format!("land: {why}")),
+        }
+    }
+
+    /// Share the runner's configuration, so the surface edits the same knobs.
+    /// Name the house the endpoint belongs to, for the status line.
+    /// Ask this before claiming a row has a key. Without one the surface says
+    /// nothing about keys rather than guessing.
+    /// Addresses the surface was told about but no row names yet -- the
+    /// machines a key already exists for. They are offers, not choices.
+    pub fn with_suggested_endpoints(mut self, addresses: Vec<String>) -> Self {
+        self.suggested = addresses;
+        self
+    }
+
+    pub fn with_key_probe(mut self, probe: impl Fn(&str) -> bool + Send + Sync + 'static) -> Self {
+        self.key_probe = Some(KeyProbe(std::sync::Arc::new(probe)));
+        self
+    }
+
+    /// Install a clipboard that answers only the picture question. Kept for
+    /// the picture stories written before the shared clipboard; new callers
+    /// should use `with_clipboard`.
+    pub fn with_picture_probe(
+        mut self,
+        probe: impl Fn() -> Option<crate::picture::ClipboardPicture> + Send + Sync + 'static,
+    ) -> Self {
+        self.clipboard = Some(ClipboardHandle(std::sync::Arc::new(PictureOnlyClipboard(
+            std::sync::Arc::new(probe),
+        ))));
+        self
+    }
+
+    /// Install the shared clipboard. The surface installs the platform
+    /// clipboard at launch; a story installs fixed values so no test forks a
+    /// platform command (ADR 110).
+    pub fn with_clipboard(mut self, clipboard: pearl_clipboard::AnyClipboard) -> Self {
+        self.clipboard = Some(ClipboardHandle(clipboard));
+        self
+    }
+
+    pub fn with_provider(mut self, name: impl Into<String>) -> Self {
+        self.provider = Some(name.into());
+        self
+    }
+
+    pub fn with_settings(mut self, settings: Settings) -> Self {
+        self.settings = settings;
+        self
+    }
+
+    /// The address pearl itself sends to, so the list can offer it once: as
+    /// the launch endpoint, not again under its URL.
+    pub fn with_launch(mut self, endpoint: impl Into<String>) -> Self {
+        self.launch = endpoint.into();
+        self
+    }
+
+    /// Report the outcome of one action: keep what worked, say what did not.
+    /// The queue's own reason is the message -- it names the state the task is
+    /// in and the state the move needed, which is what the human has to know.
+    /// Say a key cannot act on this task, before it asks for words it cannot
+    /// use: the queue's own wording, so the two refusals never disagree.
+    fn refused(&mut self, said: &str, verb: pearl_core::Verb, id: NodeId, found: NodeState) {
+        self.notice = Some(format!(
+            "{said}: {}",
+            self.reason(&verb.wrong_state(id, found))
+        ));
+    }
+
+    fn did<T>(&mut self, verb: &str, outcome: Result<T, QueueError>) -> Option<T> {
+        match outcome {
+            Ok(value) => {
+                self.notice = None;
+                // A verb that ends the row under the cursor -- `c cancel`, the
+                // last part of a topic, an answer that closes the whole line of
+                // work -- hands the cursor on in the same keystroke. The rule
+                // is the frame loop's `follow`, not a second one: a settle the
+                // human asked for is the same settle the runner makes, and
+                // leaving it to the next frame meant the page under the cursor
+                // described a task that had already been stopped.
+                self.follow();
+                Some(value)
+            }
+            Err(why) => {
+                self.notice = Some(format!("{verb}: {}", self.reason(&why)));
+                None
+            }
+        }
+    }
+
+    /// Move to the next arrangement of the two panes.
+    /// Give the screen to one window, or share it. There is no pane focus:
+    /// every key already names its window, so a layout is a layout and not a
+    /// mode the next keypress has to be interpreted against.
+    pub fn set_panes(&mut self, panes: Panes) {
+        self.panes = panes;
+    }
+
+    /// How far back the window can sit: the document's length less the pane it
+    /// is drawn in, or nothing while no drawing has measured either.
+    fn report_room(&self) -> Option<usize> {
+        let len = self.report_len.get();
+        (len > 0).then(|| len.saturating_sub(self.report_page.get()))
+    }
+
+    /// How far back the answer rests: the distance from the end of the
+    /// document to the row the settled task's answer begins on. The window
+    /// opens there, and a motion from there has to measure itself from the
+    /// same place rather than from the bottom.
+    fn report_rest(&self) -> usize {
+        match (self.report_room(), crate::view::report_answer(self)) {
+            (Some(room), Some(answer)) => room.saturating_sub(answer.min(room)),
+            _ => 0,
+        }
+    }
+
+    /// How far back the window sits now: the distance the human asked for,
+    /// carried across whatever the document has done since they asked.
+    ///
+    /// A distance from the end is the right place for a window that follows the
+    /// work: the newest line keeps being the newest line. It is the wrong place
+    /// for a human who walked back -- that window is pinned to the end of a
+    /// document still being written, so every round that lands drags the words
+    /// up the pane at the speed of the work, and reading back through a running
+    /// task is a race the reader cannot win. Past the newest line the page is
+    /// pinned to the rows it holds instead: what it showed, it keeps showing.
+    ///
+    /// The oldest screen is its own sentinel and stays the first screen however
+    /// long the document becomes, and at the newest there is nothing to hold:
+    /// following the work is the promise there.
+    pub fn report_held(&self) -> usize {
+        if self.report_back == 0 || self.report_back == usize::MAX {
+            return self.report_back;
+        }
+        let len = self.report_len.get();
+        let seen = self.report_seen.get();
+        let held = if len >= seen {
+            self.report_back.saturating_add(len - seen)
+        } else {
+            self.report_back.saturating_sub(seen - len)
+        };
+        match self.report_room() {
+            // Nothing has been drawn yet, so nothing knows how tall a page is
+            // and there is no far end to clamp against.
+            None => held,
+            Some(room) => held.min(room),
+        }
+    }
+
+    /// The page is the focused task's.
+    ///
+    /// Reading back is a place in one task's report, and only that task's
+    /// report has those rows. When the cursor lands somewhere else -- a key,
+    /// or a settle that hands the cursor on -- the pane below is a different
+    /// document, and a reader starts it where a reader starts: the newest line.
+    /// Called after every key and every settle, so no path that moves the
+    /// cursor has to remember to say so.
+    fn settle_page(&mut self) {
+        let now = self.queue.focus();
+        if now != self.report_of {
+            self.report_of = now;
+            self.report_back = 0;
+            self.report_moved = false;
+        }
+    }
+
+    /// Scroll the report: negative reads back, positive returns to the newest.
+    /// A window is one screen tall, so its furthest place is the top of the
+    /// first full screen -- not the end of the text less one line, which is a
+    /// window shorter than the pane. Clamped at both ends: at the newest line,
+    /// and at that first screen, so a page key at the top stays full.
+    pub fn scroll_report(&mut self, lines: isize) {
+        // Whether the window was resting at the answer, which is a place the
+        // held distance does not name: an empty `report_back` means either
+        // "the newest line" or "the answer, halfway down a settled task", and
+        // the two are a whole document apart. One step from the answer has to
+        // start there, or the first press lands at the end of the text.
+        let rested = !self.report_moved && self.report_back == 0;
+        // The human has asked for a place, so the resting place is no longer
+        // what they are looking at: the bottom stays reachable from here.
+        self.report_moved = true;
+        // A page moves from where the page actually is, not from where it was
+        // when the human last pressed a key: the rounds that landed since are
+        // exactly what the held distance already carries.
+        self.report_back = if rested {
+            self.report_rest()
+        } else {
+            self.report_held()
+        };
+        self.report_seen.set(self.report_len.get());
+        if self.report_back == usize::MAX {
+            // Standing at the far end, the distance back is whatever the last
+            // drawing measured; a page forward from there is a real page.
+            self.report_back = self.report_room().unwrap_or(0);
+        }
+        if lines < 0 {
+            self.report_back = self.report_back.saturating_add(lines.unsigned_abs());
+        } else {
+            self.report_back = self.report_back.saturating_sub(lines as usize);
+        }
+        if let Some(room) = self.report_room() {
+            self.report_back = self.report_back.min(room);
+        }
+    }
+
+    /// The oldest line of the report. The count is not known here -- wrapping
+    /// decides it -- so this asks for the far end and the view clamps it.
+    pub fn report_oldest(&mut self) {
+        self.report_moved = true;
+        self.report_back = usize::MAX;
+    }
+
+    /// The newest line: the far end, asked for by name rather than reached by
+    /// paging. A settled task rests at its answer, so the key that says "the
+    /// end" has to say it out loud.
+    pub fn report_end(&mut self) {
+        self.report_moved = true;
+        self.report_back = 0;
+    }
+
+    /// Open or fold the thinking of the focused task. A task that never
+    /// thought says so, rather than leaving the key looking broken.
+    pub fn toggle_thinking(&mut self) {
+        let has = self
+            .queue
+            .focus()
+            .and_then(|id| self.queue.get(id))
+            .and_then(|n| n.reasoning)
+            .is_some();
+        if !has {
+            self.notice = Some(String::from("no thinking recorded for this task"));
+            return;
+        }
+        self.show_thinking = !self.show_thinking;
+        self.report_back = 0;
+    }
+
+    /// Show where the knobs were kept, or why they were not.
+    pub fn settle_save(&mut self, outcome: Result<String, String>) {
+        self.save_requested = false;
+        self.notice = Some(match outcome {
+            Ok(path) => format!("saved defaults to {path}"),
+            Err(why) => format!("save: {why}"),
+        });
+    }
+
+    /// Show what the undo did, or why there was nothing to do.
+    pub fn settle_undo(&mut self, outcome: Result<String, String>) {
+        self.undo_requested = None;
+        self.notice = Some(match outcome {
+            Ok(said) if said.is_empty() => String::from("undo: nothing to take back"),
+            Ok(said) => said,
+            Err(why) => format!("undo: {why}"),
+        });
+    }
+
+    /// The focused id, or a notice saying there is nothing to act on.
+    fn target(&mut self, verb: &str) -> Option<NodeId> {
+        match self.focused() {
+            Some(id) => Some(id),
+            None => {
+                self.notice = Some(format!("{verb}: nothing is focused"));
+                None
+            }
+        }
+    }
+
+    /// The level the human's words land on, in the words a line can carry:
+    /// `at the root`, or the name of the row that holds them.
+    ///
+    /// Asked of the queue rather than kept here, because the queue is what
+    /// `place` reads: a label written from a second copy of the answer is a
+    /// label that can promise a level the row will not land on.
+    fn level_said(&self) -> String {
+        match self.queue.level().and_then(|id| self.queue.get(id)) {
+            Some(node) => format!("in \"{}\"", node.title),
+            None => String::from("at the root"),
+        }
+    }
+
+    /// The line a landing leaves behind: where the row went, and the one key
+    /// it is owed when it is stopped. A move starts and stops nothing, so the
+    /// sentence never promises a run the human did not ask for.
+    fn landed(&self, said: &str, level: Option<NodeId>, waits: bool) -> String {
+        let mut line = format!(
+            "{said} {}",
+            match level {
+                Some(id) => format!("in \"{}\"", self.title_of(id)),
+                None => String::from("at the root"),
+            }
+        );
+        if waits {
+            line.push_str("; ␠ runs it");
+        }
+        line
+    }
+
+    fn title_of(&self, id: NodeId) -> String {
+        self.queue
+            .get(id)
+            .map(|n| n.title.clone())
+            .unwrap_or_else(|| String::from("that row"))
+    }
+
+    /// Step the words out of the row the cursor stands on, and say where they
+    /// went: this is the one level the screen cannot show by itself.
+    fn step_out(&mut self) {
+        self.queue.step_out();
+        self.notice = Some(format!("level: {}", self.level_said()));
+    }
+
+    /// The focused node's id and form, when the focus is on a node in view.
+    fn focused_form(&self) -> Option<(NodeId, Form)> {
+        let focus = self.queue.focus()?;
+        self.queue
+            .view()
+            .iter()
+            .find(|n| n.id == focus)
+            .map(|n| (n.id, n.form))
+    }
+
+    /// The focused node's id, if the focus is on a node in the current view.
+    fn focused(&self) -> Option<NodeId> {
+        let focus = self.queue.focus()?;
+        self.queue
+            .view()
+            .iter()
+            .find(|n| n.id == focus)
+            .map(|n| n.id)
+    }
+
+    /// Move the focus by `delta` within the flat view, clamped to the ends.
+    fn move_focus(&mut self, delta: isize) {
+        let ids: Vec<NodeId> = self.queue.view().iter().map(|n| n.id).collect();
+        if ids.is_empty() {
+            return;
+        }
+        let current = self
+            .queue
+            .focus()
+            .and_then(|f| ids.iter().position(|i| *i == f))
+            .unwrap_or(0);
+        let next = (current as isize + delta).clamp(0, ids.len() as isize - 1) as usize;
+        let _ = self.queue.focus_on(ids[next]);
+    }
+
+    /// Where the attention goes when the task in front of you settles: the next
+    /// unsettled task below it, and no further. A run ends without a keystroke,
+    /// so the cursor has to move with the queue or the report beside it goes on
+    /// describing work that is over. Only a change under the cursor moves it:
+    /// a human who walked back to a finished task asked for that task, and a
+    /// walk is not a queue move. The last task keeps the cursor, because the
+    /// answer it just wrote is what there is to read.
+    pub fn follow(&mut self) {
+        self.carry_cursor();
+        self.settle_page();
+    }
+
+    /// Where the cursor goes when the task under it settles, and where it goes
+    /// when it is standing on no row at all.
+    ///
+    /// Two jobs, because a cursor with no row of the level under it is the same
+    /// failure as a cursor left on a row that is over: every key that names a
+    /// row answers "nothing is focused", and the screen has no lit line. Both
+    /// are settled here, once a frame, so no path that moves the cursor has to
+    /// remember to repair it.
+    fn carry_cursor(&mut self) {
+        let view = self.queue.view();
+        let settled = |state: NodeState| {
+            matches!(
+                state,
+                NodeState::Done | NodeState::Failed | NodeState::Cancelled
+            )
+        };
+        // The first row at or below `id` the cursor may stand on: work not
+        // yet over, and work that can move on its own if there is any.
+        //
+        // Held comes second, not never. A held row the human stopped is not a
+        // place to park -- the scheduler skips it, and the cursor wants the
+        // work that continues -- but every row begins held now, so a list
+        // where everything waits for the human still has a first row, and
+        // that is where the cursor belongs.
+        //
+        // A topic is never a place to park: it names a line of work and runs
+        // none of it, so standing on one reads an empty page, and it leaves
+        // the cursor behind when a part settles -- a topic's own state turns
+        // once, when its last part is done, so the parts finishing under a
+        // parked cursor move nothing. What the cursor wants is the first row
+        // inside it that does move. A held place hides everything inside it,
+        // because the scheduler does not go in either.
+        fn first_below(queue: &Queue, id: NodeId, waited: bool) -> Option<NodeId> {
+            let node = queue.get(id)?;
+            let over = matches!(
+                node.state,
+                NodeState::Done | NodeState::Failed | NodeState::Cancelled
+            );
+            if over || (node.held && !waited) {
+                return None;
+            }
+            if node.form == Form::Topic {
+                if node.held {
+                    return None;
+                }
+                return node
+                    .children
+                    .iter()
+                    .find_map(|c| first_below(queue, *c, waited));
+            }
+            Some(id)
+        }
+        fn first_movable(queue: &Queue, id: NodeId) -> Option<NodeId> {
+            first_below(queue, id, false).or_else(|| first_below(queue, id, true))
+        }
+        let alive = |n: &pearl_core::Node| first_movable(&self.queue, n.id);
+        match self
+            .queue
+            .focus()
+            .and_then(|f| view.iter().position(|n| n.id == f))
+        {
+            Some(at) => {
+                // Only a change under the cursor moves it: a human who walked
+                // back to a finished task asked for that task, and a walk is
+                // not a queue move.
+                let changed = matches!(self.seen, Some((id, was)) if id == view[at].id && was != view[at].state);
+                if changed && settled(view[at].state) {
+                    // Down first, because work runs in the order the list
+                    // shows it. Below the row that just went is the work that
+                    // continues. Nothing below means either the answer that
+                    // was just written -- which is what there is to read, so
+                    // the cursor stays on it -- or a row that stopped without
+                    // one, a cancel, which leaves nothing to read and work
+                    // still waiting a screen up.
+                    let below = view[at + 1..].iter().find_map(alive);
+                    let above = || view[..at].iter().rev().find_map(alive);
+                    let next = below.or_else(|| {
+                        if view[at].state == NodeState::Done {
+                            None
+                        } else {
+                            above()
+                        }
+                    });
+                    if let Some(next) = next {
+                        let _ = self.queue.focus_on(next);
+                    }
+                }
+            }
+            // The cursor is on no row of this level: it stepped out of a topic
+            // and back onto a level that does not draw the row it stood on, or
+            // a row was taken while the level changed under it. Nothing on the
+            // screen can be acted on until it stands somewhere, so it takes
+            // the nearest row that still has work, else the first row there
+            // is. A level with no rows leaves it as it is: there is nothing to
+            // stand on, and the next key that adds a row puts the cursor on it.
+            None => {
+                let first = view.first().map(|n| n.id);
+                if let Some(next) = view.iter().find_map(alive).or(first) {
+                    let _ = self.queue.focus_on(next);
+                }
+            }
+        }
+        self.seen = self
+            .queue
+            .focus()
+            .and_then(|id| self.queue.get(id).map(|n| (id, n.state)));
+    }
+
+    /// Close what is open, or leave when nothing is. The order is the order a
+    /// human would undo things in: the line being typed, the list over it, the
+    /// screen over that, and only then the program.
+    fn back_out(&mut self) {
+        if self.picker.is_some() {
+            self.picker = None;
+            return;
+        }
+        if matches!(self.mode, Mode::Input(_)) {
+            // A draft is put down, not thrown away: a paragraph is not
+            // something a stray `C-c` gets to delete. The notice says how to
+            // come back and how to drop it for good.
+            self.put_down();
+            return;
+        }
+        if self.help {
+            self.help = false;
+            self.help_at = 0;
+            return;
+        }
+        if self.read {
+            self.read = false;
+            self.read_at = 0;
+            self.read_text = None;
+            return;
+        }
+        // Nothing is open, so the chord asked to leave -- and leaving takes
+        // the runner with it, exactly as `q` does. The two doors are held by
+        // one refusal, so a human who reaches for either is told the same
+        // thing: the rows go first.
+        if self.quit_refused() {
+            return;
+        }
+        self.quit = true;
+    }
+}
+
+mod keys;
+mod picker;
+mod status;
+
+/// The first `room` cells of a line, with `…` when there is more.
+fn short(line: &str, room: usize) -> String {
+    if line.chars().count() <= room {
+        return line.to_string();
+    }
+    let mut out: String = line.chars().take(room.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+/// Meta is a modifier, not a key. A terminal that speaks the enhanced
+/// encoding sends Command as `SUPER` and Option as `ALT`, and the row calls
+/// both of them Meta: `M-` is the name, and either key answers it. A terminal
+/// that does not speak the encoding sends only Option, which is the same
+/// modifier under the only name it has -- so nothing here has to know which
+/// terminal it is running in.
+/// The key as the legacy encoding would have sent it.
+///
+/// A terminal may spell a shifted key two ways. The legacy encoding puts the
+/// capital or the symbol on the wire and leaves Shift out; the kitty one names
+/// the key itself and sets SHIFT instead. Every arm in this file spells the
+/// first way, because that is what the help offers and what a terminal without
+/// the encoding sends, so the second is read as the first before an arm can
+/// look at it. Without this, `Shift+/` opened an aside instead of the help and
+/// `Shift+G` started a `g` that was waiting for its second letter.
+fn spelled(key: KeyEvent) -> KeyEvent {
+    if !key.modifiers.contains(KeyModifiers::SHIFT) {
+        return key;
+    }
+    let KeyCode::Char(c) = key.code else {
+        return key;
+    };
+    let Some(symbol) = shifted(c) else {
+        return key;
+    };
+    KeyEvent {
+        code: KeyCode::Char(symbol),
+        modifiers: key.modifiers - KeyModifiers::SHIFT,
+        ..key
+    }
+}
+
+/// What Shift makes of a key. Not every keyboard puts these where this table
+/// does -- a layout that reaches `{` by another key sends the symbol itself and
+/// never asks -- so a key the table does not know is left as the terminal
+/// spelled it rather than guessed at.
+fn shifted(c: char) -> Option<char> {
+    if c.is_ascii_lowercase() {
+        return Some(c.to_ascii_uppercase());
+    }
+    Some(match c {
+        '1' => '!',
+        '2' => '@',
+        '3' => '#',
+        '4' => '$',
+        '5' => '%',
+        '6' => '^',
+        '7' => '&',
+        '8' => '*',
+        '9' => '(',
+        '0' => ')',
+        '-' => '_',
+        '=' => '+',
+        '[' => '{',
+        ']' => '}',
+        '\\' => '|',
+        ';' => ':',
+        '\'' => '"',
+        ',' => '<',
+        '.' => '>',
+        '/' => '?',
+        '`' => '~',
+        _ => return None,
+    })
+}
+
+/// The moves' keys: `M-1`, `M-2`, `M-3` -- the same three digits that choose a
+/// pane, wearing the modifier that says "about the answer" rather than "about
+/// the screen". A digit with a control on it is a chord somewhere else.
+fn move_key(key: KeyEvent) -> Option<usize> {
+    if !meta(key.modifiers) || key.modifiers.contains(KeyModifiers::CONTROL) {
+        return None;
+    }
+    match key.code {
+        KeyCode::Char('1') => Some(1),
+        KeyCode::Char('2') => Some(2),
+        KeyCode::Char('3') => Some(3),
+        _ => None,
+    }
+}
+
+/// Whether a line already open is one a move can be appended to.
+///
+/// A line is one of two things: words for the model, or the answer to a
+/// question the surface asked (`: e high` bills a knob, `s` to an endpoint row
+/// bills an address). A move is the first kind, so it goes in a line the model
+/// will read and not in one that is filling in a field -- a sentence about what
+/// to do next pasted into a model id is an answer to nothing.
+fn takes_a_move(kind: &InputKind) -> bool {
+    matches!(
+        kind,
+        InputKind::Append
+            | InputKind::InsertNow
+            | InputKind::Topic
+            | InputKind::Steer(_)
+            | InputKind::Answer(_)
+            | InputKind::Nest(_)
+            | InputKind::Redirect(_)
+            | InputKind::Aside
+    )
+}
+
+fn meta(modifiers: KeyModifiers) -> bool {
+    modifiers.contains(KeyModifiers::ALT) || modifiers.contains(KeyModifiers::SUPER)
+}
+
+/// How the grammar spells "the address the process launched against".
+fn dash(endpoint: &str) -> &str {
+    if endpoint.is_empty() { "-" } else { endpoint }
+}
+
+/// A convenience for building a key event in stories and the event loop.
+pub fn key(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+/// The form a steering request takes (re-exported for the surface's callers).
+pub fn steering(title: impl Into<String>, target: NodeId) -> Request {
+    Request {
+        title: title.into(),
+        form: Form::Steering,
+        target: Some(target),
+    }
+}
+
+/// The refusal in the words the human uses. An id is a handle for the program;
+/// what the person needs is the state the task is in and the state the move
+/// wanted, both as words they can match against the badge on the screen.
+impl App {
+    /// The words for a refusal, which sometimes depend on the row the human
+    /// is standing on: work in flight is refused at the row itself or at the
+    /// place that holds it, and one sentence cannot say both.
+    fn reason(&self, why: &QueueError) -> String {
+        match why {
+            QueueError::WrongState {
+                found, expected, ..
+            } => {
+                format!("this task is {}, needs {expected}", state_word(*found))
+            }
+            QueueError::Terminal(_) => String::from("this task already settled; it cannot change"),
+            QueueError::Unknown(_) => String::from("no such task"),
+            QueueError::SteeringNeedsTarget => String::from("steering needs a task to aim at"),
+            QueueError::Empty => String::from("a task needs a word"),
+            QueueError::NothingToPutBack => {
+                String::from("no row has been moved since the last one stayed")
+            }
+            QueueError::TooManyImages => String::from("a row carries at most four pictures"),
+            QueueError::ImageBytes => {
+                String::from("a row carries at most ten megabytes of pictures")
+            }
+        }
+    }
+}
+
+fn state_word(state: pearl_core::NodeState) -> &'static str {
+    use pearl_core::NodeState::*;
+    match state {
+        Queued => "queued",
+        Running => "running",
+        AwaitingInput => "waiting for an answer",
+        Paused => "paused",
+        Done => "done",
+        Failed => "failed",
+        Cancelled => "cancelled",
+    }
+}
+
+/// The terminal's key, as an editor reads it. One `From`-shaped function is
+/// the whole of the dependency between the surface's terminal library and the
+/// editors, which is why the editors do not depend on one.
+/// A key as the help screen writes it: `C-j`, `M-⏎`, `S-⏎`, `⏎`.
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn speak(key: &Key) -> String {
+    let mut said = String::new();
+    if key.ctrl {
+        said.push_str("C-");
+    }
+    if key.alt {
+        said.push_str("M-");
+    }
+    if key.shift && !matches!(key.code, Code::Char(_)) {
+        said.push_str("S-");
+    }
+    said.push_str(&match key.code {
+        Code::Char(character) => character.to_string(),
+        Code::Backspace => String::from("⌫"),
+        Code::Delete => String::from("Del"),
+        Code::Left => String::from("⇦"),
+        Code::Right => String::from("⇨"),
+        Code::Up => String::from("⇧"),
+        Code::Down => String::from("⇩"),
+        Code::Home => String::from("Home"),
+        Code::End => String::from("End"),
+        Code::Enter => String::from("⏎"),
+        Code::Tab => String::from("Tab"),
+        Code::Escape => String::from("␛"),
+        // A key `pearl-text` has not named yet: it draws as the same question
+        // mark `Code::Other` does, because a binding it cannot spell is a
+        // binding the help screen cannot promise either.
+        _ => String::from("?"),
+    });
+    said
+}
+
+fn as_key(key: KeyEvent, ctrl: bool, alt: bool) -> Key {
+    let code = match key.code {
+        KeyCode::Char(c) => Code::Char(c),
+        KeyCode::Backspace => Code::Backspace,
+        KeyCode::Delete => Code::Delete,
+        KeyCode::Left => Code::Left,
+        KeyCode::Right => Code::Right,
+        KeyCode::Up => Code::Up,
+        KeyCode::Down => Code::Down,
+        KeyCode::Home => Code::Home,
+        KeyCode::End => Code::End,
+        KeyCode::Enter => Code::Enter,
+        KeyCode::Tab => Code::Tab,
+        KeyCode::Esc => Code::Escape,
+        _ => Code::Other,
+    };
+    // Shift is kept for the keys whose identity it changes -- `⇧⏎` is a
+    // different keystroke from `⏎`, `⇧Tab` from `Tab`. For a character it is
+    // already in the character: a terminal sends `M->` as `>` wearing Shift,
+    // and asking the table to know that would make every shifted letter its
+    // own entry.
+    let shift =
+        !matches!(key.code, KeyCode::Char(_)) && key.modifiers.contains(KeyModifiers::SHIFT);
+    let mut key = Key::new(code);
+    if shift {
+        key = key.shift();
+    }
+    if ctrl {
+        key = key.ctrl();
+    }
+    if alt {
+        key = key.alt();
+    }
+    key
+}

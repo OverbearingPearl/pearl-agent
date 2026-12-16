@@ -10,7 +10,7 @@ use crate::style;
 use pearl_core::{Bill, Form, Keys, NodeState, Queue};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph};
 use unicode_width::UnicodeWidthChar;
@@ -73,14 +73,15 @@ fn badge_style(node: &pearl_core::Node) -> Style {
         return style::dim();
     }
     match node.state {
-        NodeState::Running => style::strong(),
-        NodeState::AwaitingInput => style::strong().add_modifier(Modifier::UNDERLINED),
+        NodeState::Running => style::running(),
+        NodeState::AwaitingInput => style::asking(),
         // A task that ended badly is weight and its `✗`, not reverse: a block
         // of the terminal's other colour inside a list read line by line is a
         // mark the human never reached for, and the glyph already tells this
         // state from `Done` in a monochrome terminal.
-        NodeState::Failed => style::strong(),
-        NodeState::Done | NodeState::Paused => style::dim(),
+        NodeState::Failed => style::failed(),
+        NodeState::Done => style::ok(),
+        NodeState::Paused => style::dim(),
         _ => Style::default(),
     }
 }
@@ -319,7 +320,7 @@ const RULE_STUB: &str = "── ";
 fn headed(title: String, hint: Option<String>) -> Block<'static> {
     let mut block = Block::default()
         .borders(Borders::BOTTOM)
-        .border_style(style::dim())
+        .border_style(style::border())
         .title_bottom(Line::from(title).style(style::dim()));
     if let Some(hint) = hint {
         block = block.title_bottom(Line::from(hint).right_aligned().style(style::dim()));
@@ -338,10 +339,10 @@ fn hint_that_fits(area: Rect, title: &str, hint: String) -> Option<String> {
 }
 
 /// A laid-out report and the readings it was laid out from. Kept between
-/// frames because the screen redraws ten times a second whether or not a word
+/// frames because a live round redraws while it runs whether or not a word
 /// changed, and laying out an answer costs about a hundred times the answer's
 /// own size in small allocations -- for a forty-kilobyte answer, three and a
-/// half thousand of them, ten times a second, on a screen nobody is typing on.
+/// half thousand of them, every frame, on a screen nobody is typing on.
 #[derive(Debug, Clone)]
 pub struct Laid {
     /// Everything the rows were made of, in one number: the node's words and
@@ -781,9 +782,20 @@ fn hole_has_a_row(
 /// placeholder behind: the hole and its title stay on the screen, but no
 /// cursor can stand in it, because the row is in the hand.
 pub fn list_rows(queue: &Queue, width: usize) -> Vec<(Option<pearl_core::NodeId>, String)> {
+    let view = queue.view();
+    list_rows_in(&view, queue, width)
+}
+
+/// The same rows from a view the caller already took out of the queue, so a
+/// frame that draws the list once does not copy every node out of the lock
+/// again for the offset, the count and the hole.
+fn list_rows_in(
+    view: &[pearl_core::Node],
+    queue: &Queue,
+    width: usize,
+) -> Vec<(Option<pearl_core::NodeId>, String)> {
     let focus = queue.focus();
-    let mut rows: Vec<(Option<pearl_core::NodeId>, String)> = queue
-        .view()
+    let mut rows: Vec<(Option<pearl_core::NodeId>, String)> = view
         .iter()
         .map(|node| (Some(node.id), row_text(queue, node, width, focus)))
         .collect();
@@ -805,8 +817,7 @@ pub fn list_rows(queue: &Queue, width: usize) -> Vec<(Option<pearl_core::NodeId>
     };
     // The level's own rows in drawing order, so the placeholder lands where
     // the row will go back rather than after its neighbours' children.
-    let view = queue.view();
-    if !hole_has_a_row(queue, parent, &view) {
+    if !hole_has_a_row(queue, parent, view) {
         return rows;
     }
     let at = view
@@ -827,7 +838,7 @@ pub fn list_rows(queue: &Queue, width: usize) -> Vec<(Option<pearl_core::NodeId>
             view.iter()
                 .rposition(|n| n.parent == parent)
                 .or_else(|| parent.and_then(|p| view.iter().position(|n| n.id == p)))
-                .map_or(rows.len(), |position| past_subtree(&view, position))
+                .map_or(rows.len(), |position| past_subtree(view, position))
         });
     // The hole is drawn where the row stood, so it steps in under its topic the
     // way the row does: an indent of its own is the only thing that says "this
@@ -1031,11 +1042,17 @@ fn row_text(
 /// held near the middle of the list it sits in.
 pub fn list_offset(queue: &Queue, height: usize) -> usize {
     let nodes = queue.view();
+    list_offset_in(&nodes, queue.focus(), height)
+}
+
+/// The same offset from a view the caller already holds.
+fn list_offset_in(
+    nodes: &[pearl_core::Node],
+    focus: Option<pearl_core::NodeId>,
+    height: usize,
+) -> usize {
     let rows = height;
-    let at = nodes
-        .iter()
-        .position(|n| Some(n.id) == queue.focus())
-        .unwrap_or(0);
+    let at = nodes.iter().position(|n| Some(n.id) == focus).unwrap_or(0);
     at.saturating_sub(rows / 2)
         .min(nodes.len().saturating_sub(rows))
 }
@@ -1049,8 +1066,9 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     // The page is the drawn height here too: a page key that moved by any
     // other number would not land a screen away from where the eye was.
     app.queue_page.set(rows.max(1));
-    let lines = list_rows(queue, inner.width as usize);
-    let start = list_offset(queue, rows);
+    let nodes = queue.view();
+    let lines = list_rows_in(&nodes, queue, inner.width as usize);
+    let start = list_offset_in(&nodes, focus, rows);
     let items: Vec<ListItem> = lines
         .iter()
         .skip(start)
@@ -1097,7 +1115,6 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     // The count is of rows the cursor can stand on: a placeholder left by a
     // lift is a hole, not a task, and counting it would make the list claim a
     // row the human cannot reach.
-    let nodes = queue.view();
     let before = lines
         .iter()
         .take(start)

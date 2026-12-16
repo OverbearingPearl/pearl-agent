@@ -115,3 +115,4 @@
 | 0116 | [Why Gemini starts with generateContent](0116-why-gemini-starts-with-generatecontent.md) | Accepted |
 | 0117 | [Why price and balance are separate crates](0117-why-price-and-balance-are-separate-crates.md) | Accepted |
 
+| 0118 | [The terminal lease is shared and the loop waits on events](0118-the-terminal-lease-is-shared-and-the-loop-waits-on-events.md) | Accepted |

@@ -247,9 +247,8 @@ impl Queue {
     ///
     /// `get` hands back a whole node, and a node that has run twenty rounds
     /// carries every bill's note, the answer and the thinking with it. A
-    /// window reading the focused row ten times a second would copy all of
-    /// that ten times a second to draw the same words, so a reader that only
-    /// looks asks this instead.
+    /// window reading the focused row once per frame would copy all of that
+    /// to draw the same words, so a reader that only looks asks this instead.
     pub fn with_task<R>(&self, id: NodeId, read: impl FnOnce(Option<&Node>) -> R) -> R {
         read(self.tree().nodes.get(&id))
     }
@@ -975,6 +974,19 @@ impl Queue {
     /// children. This is what the surface renders and the human edits.
     pub fn view(&self) -> Vec<Node> {
         self.tree().view()
+    }
+
+    /// Whether any row may change on its own: one the runner is working on,
+    /// one waiting for the human's answer, or a queued row the human has not
+    /// held. The screen asks this to decide whether a frame can still change
+    /// without a key, without copying the whole list out of the lock on every
+    /// tick.
+    pub fn moving(&self) -> bool {
+        self.tree().nodes.values().any(|node| match node.state {
+            crate::NodeState::Running | crate::NodeState::AwaitingInput => true,
+            crate::NodeState::Queued => !node.held,
+            _ => false,
+        })
     }
 
     /// The next dispatchable queued task at the top level, in order. A held

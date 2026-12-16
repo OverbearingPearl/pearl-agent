@@ -412,6 +412,7 @@ dependencies = [
  "crossterm_winapi",
  "derive_more",
  "document-features",
+ "futures-core",
  "mio",
  "parking_lot",
  "rustix",
@@ -1889,6 +1890,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pearl-terminal"
+version = "0.1.0"
+source = "git+https://github.com/OverbearingPearl/pearl-terminal.git?rev=cac6215a2dc232cbe2fffde589b1b01cd6d35c97#cac6215a2dc232cbe2fffde589b1b01cd6d35c97"
+dependencies = [
+ "crossterm",
+ "futures",
+ "libc",
+]
+
+[[package]]
 name = "pearl-text"
 version = "0.1.4"
 source = "git+https://github.com/OverbearingPearl/pearl-text.git#a51116a1efa3960d0610208929e02a5bc94d3efd"
@@ -1918,6 +1929,7 @@ dependencies = [
  "pearl-image",
  "pearl-price",
  "pearl-sandbox",
+ "pearl-terminal",
  "pearl-text",
  "pearl-tools",
  "pearl-vim",
