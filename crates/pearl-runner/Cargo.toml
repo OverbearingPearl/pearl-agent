@@ -17,7 +17,6 @@ pearl-image.workspace = true
 pearl-log.workspace = true
 pearl-provider.workspace = true
 pearl-tools.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 futures.workspace = true

@@ -30,9 +30,7 @@ pearl-clipboard.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 jiff.workspace = true
-reqwest.workspace = true
 tokio.workspace = true
-tracing.workspace = true
 
 [dev-dependencies]
 pearl-gwt.workspace = true

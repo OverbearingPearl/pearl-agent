@@ -20,4 +20,3 @@ thiserror.workspace = true
 [dev-dependencies]
 rstest.workspace = true
 tempfile.workspace = true
-tokio.workspace = true
