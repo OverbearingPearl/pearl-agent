@@ -1,7 +1,7 @@
 # pearl-context
 
-Context compression and prefix-cache policy: what an older tool output folds
-to, how much of the tail stays whole, and when a row is told its cache fell.
+Context bounds and prefix-cache policy: one-shot truncation of a large tool
+result, token estimation, and the per-row cache-fall watch.
 
 Part of the [PEARL](https://github.com/OverbearingPearl/pearl-agent) family.
 

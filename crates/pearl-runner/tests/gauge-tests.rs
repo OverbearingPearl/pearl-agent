@@ -2,13 +2,10 @@
 
 use pearl_core::{Gauge, Queue, Settings};
 use pearl_log::Store;
-use pearl_provider::{
-    Completion, CompletionRequest, Function, Provider, ProviderError, Role, ToolCall, Usage,
-};
+use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError, Usage};
 use pearl_runner::Runner;
 use rstest::rstest;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use tempfile::TempDir;
 
 /// A row that reads one file and writes the page that replaces the round: a
@@ -180,113 +177,4 @@ async fn given_a_task_that_ran_when_its_cost_is_read_then_the_bill_is_on_the_tas
     );
     assert_eq!(gauge.cost().up, cost.up, "the log and the task disagree");
     assert!(gauge.cost().ms > 0 || cost.ms == 0, "no time was measured");
-}
-
-/// A parent holding a thirty-thousand-token window, children holding five
-/// thousand each. The parent reads the gauge when it resumes, before its own
-/// next `learn` writes over the reading again.
-struct FanSpend {
-    calls: AtomicUsize,
-    gauge: Gauge,
-    seen: Arc<AtomicU32>,
-}
-
-impl Provider for FanSpend {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
-        let is_child = request
-            .messages
-            .iter()
-            .any(|m| m.role == Role::User && m.content.starts_with("look at"))
-            && !request.messages.iter().any(|m| m.role == Role::Tool);
-        if is_child {
-            return Ok(Completion {
-                content: String::from("CHILD-DONE"),
-                reasoning: None,
-                model: "mock".into(),
-                tool_calls: vec![],
-                usage: Usage {
-                    prompt_tokens: 5_000,
-                    completion_tokens: 3,
-                    cached_tokens: 4_000,
-                    ..Usage::default()
-                },
-            });
-        }
-        let n = self.calls.fetch_add(1, Ordering::SeqCst);
-        if n == 0 {
-            return Ok(Completion {
-                content: String::from(
-                    "pricing the row.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```",
-                ),
-                reasoning: None,
-                model: "mock".into(),
-                tool_calls: vec![ToolCall {
-                    id: "f1".into(),
-                    kind: "function".into(),
-                    function: Function {
-                        name: "subagent".into(),
-                        arguments: r#"{"titles":["look at a","look at b"]}"#.into(),
-                    },
-                }],
-                usage: Usage {
-                    prompt_tokens: 30_000,
-                    completion_tokens: 5,
-                    cached_tokens: 0,
-                    ..Usage::default()
-                },
-            });
-        }
-        self.seen
-            .store(self.gauge.prompt_tokens(), Ordering::SeqCst);
-        Ok(Completion {
-            content: String::from("done"),
-            reasoning: None,
-            model: "mock".into(),
-            tool_calls: vec![],
-            usage: Usage {
-                prompt_tokens: 30_000,
-                completion_tokens: 5,
-                cached_tokens: 0,
-                ..Usage::default()
-            },
-        })
-    }
-}
-
-#[rstest]
-#[tokio::test]
-async fn given_children_that_spend_when_the_parent_resumes_then_the_window_still_shows_the_parent()
-{
-    let dir = TempDir::new().unwrap();
-    let store = Store::open(dir.path().join("s.jsonl")).unwrap();
-    let gauge = Gauge::new();
-    let seen = Arc::new(AtomicU32::new(0));
-    let mut a = Runner::new(
-        Queue::new(),
-        FanSpend {
-            calls: AtomicUsize::new(0),
-            gauge: gauge.clone(),
-            seen: seen.clone(),
-        },
-        store,
-        "mock",
-    )
-    .with_settings(Settings::new("mock"))
-    .with_gauge(gauge.clone())
-    .with_tools(dir.path(), pearl_runner::Policy::WorkspaceWrite);
-    a.queue.append("split the work");
-    a.run().await.unwrap();
-
-    assert_eq!(
-        seen.load(Ordering::SeqCst),
-        30_000,
-        "a child's window took over the parent's reading on screen"
-    );
-    assert_eq!(
-        gauge.cache_rate(),
-        Some(11),
-        "the children's spend left the log: {} cached of {} prompt",
-        8_000,
-        70_000
-    );
 }

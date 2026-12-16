@@ -19,7 +19,7 @@ use pearl_core::{
 };
 use pearl_price::Card;
 use pearl_text::{Buffer, Code, Command, Encoding, Key, KeyMap, Outcome, Plain};
-use pearl_tools::{Scope, worktree};
+use pearl_tools::Scope;
 
 /// One key, one row, one sentence. The bottom row and the key screen are two
 /// views of this table, so a key named in one is named in the other and a key
@@ -465,14 +465,6 @@ const VERBS: &[Verb] = &[
         tail: false,
         en: "split the focused task: add a smaller task inside it, for work that has its own steps",
         zh: "拆分当前任务：在它里面加一个更小的任务，用来装可以单独做完的一步",
-    },
-    Verb {
-        group: "work",
-        keys: "o|O",
-        row: Some("o|O worktree"),
-        tail: false,
-        en: "the topic's own tree: o moves it in, holding its parts where they are and letting them go on in the new tree (a second o does nothing); O queues one row that lands it, checking every path against the base before anything moves so the move is one undo",
-        zh: "话题自己的树：o 把它移进去，里面的任务带着已有进度停下，再在新树里继续（再按一次 o 不会重开）；O 排一行把它落地，移动前每个路径都跟起点比对，整次移动只算一次撤销",
     },
     Verb {
         group: "work",
@@ -937,10 +929,6 @@ pub struct App {
     /// Where the work lands and what it is allowed to do there. The surface
     /// reads the ground each frame; the caller says which ground it is.
     pub workspace: std::path::PathBuf,
-    /// Whether the launch root stands in a git repository, so the worktree
-    /// keys belong on the row. Asked of git once and kept; moving the ground
-    /// clears it. Without the cache a draw would fork git for every key.
-    repo: std::cell::Cell<Option<bool>>,
     pub policy: pearl_sandbox::Policy,
     /// Where this launch's shell may reach. Read when the ground is refreshed,
     /// so the header says what the human gave this launch.
@@ -1149,7 +1137,6 @@ impl App {
             footprint: None,
             place: None,
             workspace: std::path::PathBuf::from("."),
-            repo: std::cell::Cell::new(None),
             policy: pearl_sandbox::Policy::ReadOnly,
             net: pearl_sandbox::Network::Loopback,
             scope: Scope::default(),
@@ -1413,7 +1400,6 @@ impl App {
         policy: pearl_sandbox::Policy,
     ) -> Self {
         self.workspace = root.into();
-        self.repo.set(None);
         self.policy = policy;
         self
     }
@@ -1428,138 +1414,8 @@ impl App {
     /// Share the runner's discovery scope, so a key here reaches its search.
     pub fn with_scope(mut self, scope: Scope) -> Self {
         self.workspace = scope.root().to_path_buf();
-        self.repo.set(None);
         self.scope = scope;
         self
-    }
-
-    /// Whether the launch root stands in a git repository. Asked of git once,
-    /// then kept until the ground moves: the row asks on every draw, and
-    /// forking git in a draw would cost more than the keys it decides.
-    fn in_repo(&self) -> bool {
-        if let Some(yes) = self.repo.get() {
-            return yes;
-        }
-        let yes = worktree::repository(&self.workspace).is_some();
-        self.repo.set(Some(yes));
-        yes
-    }
-
-    /// Move the focused topic into a worktree of its own. Its running parts
-    /// are held with the frame they already have, the binding is written on
-    /// the topic, and the parts go back into line -- so the next round runs
-    /// in the new tree instead of repeating the one in flight (ADR 95).
-    fn enter_worktree(&mut self) {
-        let Some(id) = self.target("worktree") else {
-            return;
-        };
-        let Some(node) = self.queue.get(id) else {
-            return;
-        };
-        if node.form != Form::Topic {
-            self.notice = Some(String::from(
-                "worktree: put the cursor on a topic; a task is not a work line",
-            ));
-            return;
-        }
-        if node.worktree.is_some() {
-            self.notice = Some(String::from(
-                "worktree: this topic is already in its own tree; O lands it",
-            ));
-            return;
-        }
-        let held: Vec<_> = node
-            .children
-            .iter()
-            .filter_map(|part| self.queue.get(*part))
-            .filter(|part| part.state == NodeState::Running)
-            .map(|part| {
-                (
-                    part.id,
-                    part.frame.clone().map(|f| f.progress).unwrap_or_default(),
-                )
-            })
-            .collect();
-        for (part, progress) in &held {
-            let _ = self.queue.hold(*part, progress.clone());
-        }
-        match worktree::create(&self.workspace, &id.to_string()) {
-            Ok(made) => {
-                if let Err(why) =
-                    self.queue
-                        .bind_worktree(id, made.path.to_string_lossy(), made.repo.clone())
-                {
-                    self.notice = Some(format!("worktree: {why}"));
-                    return;
-                }
-                for (part, _) in &held {
-                    let _ = self.queue.run(*part);
-                }
-                self.notice = Some(format!(
-                    "worktree: \"{}\" works in {}; O lands it",
-                    node.title,
-                    made.path.display()
-                ));
-            }
-            Err(why) => {
-                for (part, _) in &held {
-                    let _ = self.queue.run(*part);
-                }
-                self.notice = Some(format!("worktree: {why}"));
-            }
-        }
-    }
-
-    /// Queue the row that lands the focused topic's worktree. The runner
-    /// performs it as one machine-checked op; the key only puts the row where
-    /// the human can read it.
-    fn land_worktree(&mut self) {
-        let Some(id) = self.target("land") else {
-            return;
-        };
-        let Some(node) = self.queue.get(id) else {
-            return;
-        };
-        if node.form != Form::Topic {
-            self.notice = Some(String::from("land: put the cursor on a topic"));
-            return;
-        }
-        let Some(binding) = node.worktree else {
-            self.notice = Some(String::from(
-                "land: this topic has no worktree; o gives it one",
-            ));
-            return;
-        };
-        let unfinished = node
-            .children
-            .iter()
-            .filter_map(|part| self.queue.get(*part))
-            .filter(|part| !part.is_settled())
-            .map(|part| part.title.clone())
-            .collect::<Vec<_>>();
-        if !unfinished.is_empty() {
-            self.notice = Some(format!(
-                "land: \"{}\" still has unfinished work ({}); wait for it or cancel it first",
-                node.title,
-                unfinished.join(", ")
-            ));
-            return;
-        }
-        let path = std::path::PathBuf::from(&binding.path);
-        if let Err(why) = worktree::verify(&self.workspace, &path, &binding.repo) {
-            self.notice = Some(format!("land: {why}"));
-            return;
-        }
-        let title = format!("land worktree: {} {id}", node.title);
-        match self.queue.continue_after(id, title) {
-            Ok(_) => {
-                self.notice = Some(format!(
-                    "land: one row queued to bring \"{}\" home",
-                    node.title
-                ));
-            }
-            Err(why) => self.notice = Some(format!("land: {why}")),
-        }
     }
 
     /// Share the runner's configuration, so the surface edits the same knobs.

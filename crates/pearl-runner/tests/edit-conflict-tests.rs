@@ -1,7 +1,7 @@
 //! Stories for a write that would overwrite another line's work. Two topics
 //! share one trunk in a lightweight run, so the ledger is the only place that
 //! knows whose file is whose. A write that would cross that line is refused
-//! before it happens, and the human is told to give the topic its own tree.
+//! before it happens, and the human is told which path is another line's.
 
 use pearl_runner::{Policy, ToolRegistry};
 use pearl_tools::Ops;
@@ -11,7 +11,7 @@ use tempfile::TempDir;
 
 #[rstest]
 #[tokio::test]
-async fn given_another_line_wrote_a_file_when_this_line_writes_the_same_path_then_the_write_is_refused_with_a_worktree_hint()
+async fn given_another_line_wrote_a_file_when_this_line_writes_the_same_path_then_the_write_is_refused()
  {
     let dir = TempDir::new().unwrap();
     let ops = Ops::new();
@@ -48,7 +48,7 @@ async fn given_another_line_wrote_a_file_when_this_line_writes_the_same_path_the
     );
     let notice = out.notice.unwrap_or_default();
     assert!(
-        notice.contains("shared.txt") && notice.contains("worktree"),
+        notice.contains("shared.txt") && notice.contains("another line"),
         "the refusal did not point at another line's tree: {notice}"
     );
 }

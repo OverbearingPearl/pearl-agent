@@ -382,7 +382,7 @@ impl Bill {
 }
 
 /// A cost with no work attached still has to be a bill: a caller that knows
-/// only the bill (a fan-out child, a story) should not have to invent a note.
+/// only the bill (a story) should not have to invent a note.
 impl From<Cost> for Bill {
     fn from(cost: Cost) -> Self {
         Self {

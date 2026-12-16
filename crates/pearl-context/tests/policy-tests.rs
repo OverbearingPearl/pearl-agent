@@ -1,63 +1,26 @@
-//! Stories for the context policy: older outputs fold to a line, the seam
-//! stays put across rounds, and a cache fall is named once per row.
+//! Stories for context bounds: a large result is cut once, deterministically,
+//! and a cache fall is named once per row.
 
-use pearl_context::{Budget, CacheWatch, Fold, fold_results};
+use pearl_context::{CacheWatch, OUTPUT_LIMIT, truncate_output};
 use rstest::rstest;
 
-#[derive(Clone)]
-struct Output {
-    seq: u64,
-    body: String,
-}
-
-fn night(count: u64, bytes: usize) -> Vec<Output> {
-    (0..count)
-        .map(|seq| Output {
-            seq,
-            body: format!("[op {seq}] {}\n", "x".repeat(bytes)),
-        })
-        .collect()
-}
-
-fn fold(outputs: &mut [Output], at: u32) -> usize {
-    fold_results(
-        outputs,
-        |m| Some((Some(m.seq), m.body.as_str())),
-        |m| &mut m.body,
-        &Fold::new(12, 16, at),
-    )
-    .folded
+#[rstest]
+fn given_a_large_tool_result_when_it_is_bounded_then_head_and_tail_are_kept_and_the_bytes_are_stable()
+ {
+    let text = format!("HEAD\n{}\nTAIL", "x".repeat(OUTPUT_LIMIT * 2));
+    let once = truncate_output(&text);
+    let twice = truncate_output(&text);
+    assert!(once.starts_with("HEAD"));
+    assert!(once.ends_with("TAIL"));
+    assert!(once.contains("truncated"));
+    assert!(once.chars().count() < text.chars().count());
+    assert_eq!(once, twice, "one result must project to one stable prefix");
 }
 
 #[rstest]
-fn given_a_night_of_outputs_when_one_more_round_lands_then_the_older_lines_are_the_same_bytes() {
-    let mut before = night(40, 2_000);
-    fold(&mut before, 48_000);
-    let mut after = night(41, 2_000);
-    fold(&mut after, 48_000);
-    for (i, old) in before.iter().enumerate() {
-        assert_eq!(
-            old.body, after[i].body,
-            "output {i} changed under the cache"
-        );
-    }
-    assert!(before[0].body.starts_with("[folded:"));
-    assert!(before[16].body.contains(&"x".repeat(2_000)));
-}
-
-#[rstest]
-fn given_a_tail_heavier_than_its_budget_when_outputs_fold_then_the_newest_is_still_carried_whole() {
-    let mut outputs = night(40, 40_000);
-    let at = 48_000;
-    let folded = fold_results(
-        &mut outputs,
-        |m| Some((Some(m.seq), m.body.as_str())),
-        |m| &mut m.body,
-        &Fold::new(12, 16, at),
-    );
-    assert!(folded.whole < 12);
-    assert!(folded.carried <= Budget::of(at).tokens());
-    assert!(outputs[39].body.contains(&"x".repeat(40_000)));
+fn given_a_small_tool_result_when_it_is_bounded_then_it_is_unchanged() {
+    let text = String::from("short output");
+    assert_eq!(truncate_output(&text), text);
 }
 
 #[rstest]
@@ -75,13 +38,5 @@ fn given_a_row_that_never_held_cache_when_a_fresh_round_arrives_then_no_fall_is_
     let mut watch = CacheWatch::default();
     assert_eq!(watch.observe(true, 600, 0), None);
     assert_eq!(watch.observe(true, 5_000, 0), None);
-    assert!(!watch.told());
-}
-
-#[rstest]
-fn given_a_row_whose_cache_held_to_the_end_when_rounds_land_then_no_fall_is_named() {
-    let mut watch = CacheWatch::default();
-    assert_eq!(watch.observe(false, 600, 600), None);
-    assert_eq!(watch.observe(true, 5_000, 4_800), None);
     assert!(!watch.told());
 }

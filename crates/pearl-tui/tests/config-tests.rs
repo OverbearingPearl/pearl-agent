@@ -104,7 +104,7 @@ fn given_a_window_partly_full_when_the_screen_is_drawn_then_the_fill_the_ceiling
     let app = App::new(queue).with_gauge(gauge);
     let screen = pearl_tui::screen(&app, 110, 24);
     assert!(
-        screen.contains("24k/128k ⅜"),
+        screen.contains("24k/128k ⅞"),
         "the fill, its ceiling and where it folds were invisible:\n{screen}"
     );
     assert!(
@@ -132,7 +132,7 @@ fn given_a_log_that_folded_and_hit_cache_when_the_header_is_read_then_the_window
         .position(|i| i.contains("(w|W)"))
         .unwrap_or_else(|| panic!("no window key in {items:?}"));
     assert_eq!(
-        items[knob], "22k/128k ⅜ (w|W)",
+        items[knob], "22k/128k ⅞ (w|W)",
         "the window key is not on the window: {:?}",
         items[knob]
     );
@@ -317,7 +317,7 @@ fn given_a_row_with_no_room_for_both_when_the_header_is_drawn_then_the_window_ke
     let drawn = screen(&app, 86, 20);
     let row = drawn.lines().next().unwrap();
     assert!(
-        row.contains("0k/128k ⅜ (w|W)") && row.contains("plain(\\)"),
+        row.contains("0k/128k ⅞ (w|W)") && row.contains("plain(\\)"),
         "a keyed reading was dropped for the money:\n{row}"
     );
     assert!(
@@ -342,7 +342,7 @@ fn given_a_fold_point_inside_the_window_when_the_status_is_read_then_the_share_i
     let app = App::new(Queue::new()).with_settings(settings.clone());
     let line = app.settings_line();
     assert!(
-        line.contains("0k/128k ⅜"),
+        line.contains("0k/128k ⅞"),
         "the status names the fill but not the share it folds at: {line}"
     );
 
@@ -351,7 +351,7 @@ fn given_a_fold_point_inside_the_window_when_the_status_is_read_then_the_share_i
     settings.apply("window 64000").unwrap();
     let line = app.settings_line();
     assert!(
-        line.contains("0k/64k ⅜"),
+        line.contains("0k/64k ⅞"),
         "the ceiling moved without the share: {line}"
     );
 

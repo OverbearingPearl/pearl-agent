@@ -328,33 +328,6 @@ fn surface(
             Err(e) => app.notice = Some(format!("the last queue could not be read: {e}")),
         }
     }
-    // A worktree is a promise on disk, not just a field on a restored row.
-    // Check every binding against the repository before any row can run in a
-    // tree that was moved, removed or cut from another repo while we were
-    // away. A missing tree is said out loud; it is never downgraded to an
-    // ordinary topic, because that would make work in the lost tree look
-    // like work that never happened.
-    let broken = queue
-        .worktrees()
-        .into_iter()
-        .filter_map(|(_, binding)| {
-            let path = std::path::PathBuf::from(&binding.path);
-            match pearl_tools::worktree::verify(&root, &path, &binding.repo) {
-                Ok(()) => None,
-                Err(why) => Some(why),
-            }
-        })
-        .collect::<Vec<_>>();
-    if !broken.is_empty() {
-        let said = format!(
-            "a restored topic's tree cannot be trusted: {}",
-            broken.join("; ")
-        );
-        app.notice = Some(match app.notice.take() {
-            Some(earlier) => format!("{earlier} {said}"),
-            None => said,
-        });
-    }
     pearl_agent::watch_queue(queue.clone(), store.clone());
     // The aside reads the log; it never appends, so a clone of the store is a
     // second reader rather than a second writer.

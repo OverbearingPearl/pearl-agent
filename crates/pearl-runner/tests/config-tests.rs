@@ -131,18 +131,16 @@ async fn given_a_long_history_when_the_window_is_lowered_then_the_next_task_is_t
         "a smaller window folded the history without the row writing a page"
     );
     let last = seen.last().unwrap();
-    // The room is the row's to see: a window lowered under a history that is
-    // already longer than it puts the share at its highest, and the words that
-    // follow are the ask for the page.
-    let room = last
+    // A window lowered under a history already longer than it still ends the
+    // request with the status line asking for a page.
+    let status = last
         .messages
-        .iter()
-        .find(|m| m.content.starts_with("[the room:"))
+        .last()
         .map(|m| m.content.clone())
         .unwrap_or_default();
     assert!(
-        room.contains("Fold now: write the carry block"),
-        "the round was not told how little room was left: {room:?}"
+        status.contains("context is nearly full") && status.contains("```carry"),
+        "the round was not told how little room was left: {status:?}"
     );
 }
 
@@ -336,21 +334,5 @@ async fn given_a_refusal_about_something_else_when_it_arrives_then_the_task_fail
     assert!(
         said.contains("400"),
         "the status did not reach the human: {said}"
-    );
-}
-
-#[rstest]
-fn given_a_fan_out_limit_when_the_human_sets_it_then_the_next_request_uses_it() {
-    let settings = Settings::new("mock");
-    assert_eq!(settings.subagents(), 8, "the default is not a modest bound");
-    assert_eq!(
-        settings.apply("subagents 3").unwrap(),
-        "subagents 3",
-        "the knob did not say what it set"
-    );
-    assert_eq!(settings.subagents(), 3, "the knob did not reach the runner");
-    assert!(
-        settings.apply("subagents 0").is_err(),
-        "a fan-out with no children was accepted"
     );
 }

@@ -4,7 +4,7 @@ Date: 2026-12-16
 
 ## Status
 
-Accepted. Amends [95](0095-why-a-topic-can-work-in-its-own-tree.md).
+Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md).
 
 ## Context
 

@@ -82,7 +82,7 @@ impl Provider for Full {
 }
 
 #[tokio::test]
-async fn given_a_request_the_window_will_not_take_when_the_row_tries_again_then_the_lines_carry_it_and_no_round_is_left_out()
+async fn given_a_request_the_window_will_not_take_when_the_row_tries_again_then_the_retry_is_smaller()
  {
     let dir = TempDir::new().unwrap();
     let work = "x".repeat(9_000);
@@ -114,19 +114,14 @@ async fn given_a_request_the_window_will_not_take_when_the_row_tries_again_then_
         "the refusal was not read as a full window: {:?}",
         node.cost
     );
-    // The retry had less in hand, and the less was lines rather than rounds.
+    // The retry had less in hand; older rounds may be left out, and the log
+    // keeps them.
     assert!(
-        node.cost.folded >= 1,
-        "the retry did not fold the older outputs: {:?}",
+        node.cost.left_out >= 1,
+        "the retry was not made smaller by leaving old rounds out: {:?}",
         node.cost
     );
-    assert_eq!(
-        node.cost.left_out, 0,
-        "the retry threw whole rounds away where a line would have done: {:?}",
-        node.cost
-    );
-    // The request that followed the refusal carried a stub and still carried
-    // the newest output whole, so the row could read what it had just found.
+    // The request that followed the refusal fit under the endpoint's limit.
     let asked = asked.lock().unwrap();
     let refused = asked
         .iter()

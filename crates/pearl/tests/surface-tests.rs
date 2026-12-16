@@ -35,14 +35,8 @@ impl Provider for Talker {
     async fn complete(&self, _request: CompletionRequest) -> Result<Completion, ProviderError> {
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
         tokio::time::sleep(Duration::from_millis(120)).await;
-        if n == 0 {
-            return Ok(Completion::text(
-                "I will answer.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```",
-                "mock",
-            ));
-        }
         Ok(Completion {
-            content: format!("answer {}", n - 1),
+            content: format!("answer {n}"),
             reasoning: None,
             model: "mock".into(),
             tool_calls: vec![],

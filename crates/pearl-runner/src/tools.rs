@@ -2,7 +2,7 @@
 //!
 //! A registry binds a workspace (so file edits are revertible from the log),
 //! a sandbox policy (so bash is confined), and possibly the launch's write
-//! lane (so a line that is not writing the trunk works in its own scratch).
+//! lane (so a line that is not writing the trunk waits its turn).
 //! The loop calls `call` with a tool name and JSON arguments; the result is
 //! text the model reads on the next round.
 
@@ -266,10 +266,7 @@ impl ToolRegistry {
             return ToolOutput {
                 content: format!("conflict: {rel} is another line's file"),
                 is_error: true,
-                notice: Some(format!(
-                    "write refused: another line already wrote {rel}; put this topic in its \
-                     own tree with o (worktree) and land it when the work is done"
-                )),
+                notice: Some(format!("write refused: another line already wrote {rel}")),
             };
         }
         let before = std::fs::read(&path).ok();
@@ -401,29 +398,29 @@ impl ToolRegistry {
         let mut specs = vec![
             ToolSpec::new(
                 "read",
-                "Read text files relative to the workspace root, as numbered lines. Cheaper than a shell command, which pays for a workspace baseline. Pass `paths` to read several files in one answer -- each under its own `== name` heading, which is one round instead of one per file -- or `path` for one. `offset` is the line to start at (1 by default) and `limit` how many lines to show (2000 at most); a cut says how many lines are left and the offset to continue from, and files that did not fit the answer are named so the next round can ask for exactly them.",
+                "Read text files under the workspace root as numbered lines. Pass `paths` to read several in one call.",
                 json!({"type":"object","properties":{"path":{"type":"string"},"paths":{"type":"array","items":{"type":"string"}},"offset":{"type":"integer"},"limit":{"type":"integer"}}}),
             ),
             ToolSpec::new(
                 "look",
-                "Look again at a picture this row already carries. Pass `label` (the number beside the `📎` line in the report) or `name` (its file name). The pixels come back as an image in this tool's answer; text descriptions are not a substitute. A missing or changed file is named instead of silently skipped.",
+                "Look again at a picture this row carries; pass its `label` or `name`.",
                 json!({"type":"object","properties":{"label":{"type":"string"},"name":{"type":"string"}}}),
             ),
             ToolSpec::new(
                 "search",
-                "Find lines containing text across the workspace, as path:line:text. Cheaper than a shell command, which pays for a workspace baseline. `text` is literal (a leading ^ means the line starts with it), `path` narrows the search to one directory or file, named relative to the workspace root, `glob` narrows to file names and takes one pattern (`*.rs`), `ignore_case` folds case. Use this to find where something is, then read that range. A recursive `grep` in the shell answers the same question and also reads the build output and the virtualenvs the tree ignores, which in a Rust repository is tens of gigabytes.",
+                "Find literal text across the workspace as path:line:text; optional `path`, `glob`, `ignore_case`.",
                 json!({"type":"object","properties":{"text":{"type":"string"},"path":{"type":"string"},"glob":{"type":"string"},"ignore_case":{"type":"boolean"}},"required":["text"]}),
             ),
         ];
         if self.policy != Policy::ReadOnly {
             specs.push(ToolSpec::new(
                 "edit",
-                "Replace one or more unique anchors in a file named relative to the workspace root. Batch changes to one file in a single call: pass `edits`, an array of {anchor, replacement}, instead of one anchor and replacement -- they apply in order and all or nothing, and each anchor must exactly and uniquely match the file the edits before it have left. Revertible from the log.",
+                "Replace unique anchors in a file, atomically; pass `edits` to batch changes.",
                 json!({"type":"object","properties":{"path":{"type":"string"},"anchor":{"type":"string"},"replacement":{"type":"string"},"edits":{"type":"array","items":{"type":"object","properties":{"anchor":{"type":"string"},"replacement":{"type":"string"}},"required":["anchor","replacement"]}}},"required":["path"]}),
             ));
             specs.push(ToolSpec::new(
                 "write",
-                "Write a whole file, creating or overwriting, at a path relative to the workspace root. Revertible from the log.",
+                "Write a whole file at a path relative to the workspace root.",
                 json!({"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}),
             ));
         }
@@ -435,7 +432,7 @@ impl ToolRegistry {
         if self.policy != Policy::ReadOnly {
             specs.push(ToolSpec::new(
                 "revert",
-                "Take this row's writes back, restoring the workspace to how it was before the row began. There is no op to name: a row is one undo.",
+                "Take this row's writes back.",
                 json!({"type":"object","properties":{}}),
             ));
         }
@@ -681,39 +678,6 @@ impl ToolRegistry {
         self
     }
 
-    /// The same hands, standing in a different root with a different ledger.
-    ///
-    /// A worktree is another root for one topic, not another launch: the
-    /// shared net, limit, lane and own paths stay, while the workspace and
-    /// undo ledger belong to the tree the row is now in (ADR 95). The policy
-    /// becomes writable because that tree is the one this line is allowed to
-    /// change; a read-only launch keeps its refusal.
-    pub fn rebound(&self, root: impl AsRef<std::path::Path>, ops: Ops) -> Self {
-        let root = root.as_ref().to_path_buf();
-        let scope = self.scope().retarget(&root);
-        let mut workspace = Workspace::new(&root);
-        if let Some(snapshots) = ops.snapshots() {
-            workspace = workspace.with_snapshots(snapshots);
-        }
-        Self {
-            workspace,
-            policy: if self.policy == Policy::ReadOnly {
-                Policy::ReadOnly
-            } else {
-                Policy::WorkspaceWrite
-            },
-            net: self.net,
-            ops: ops.with_scope(scope),
-            task: self.task.clone(),
-            topic_tasks: self.topic_tasks.clone(),
-            own: self.own.clone(),
-            row: self.row.clone(),
-            limit: self.limit,
-            scratch: self.scratch.clone(),
-            lane: self.lane.clone(),
-        }
-    }
-
     /// The ledger this registry records into.
     pub fn ledger(&self) -> Ops {
         self.ops.clone()
@@ -957,9 +921,9 @@ impl ToolRegistry {
 /// a word, and a model that reaches for `cat` three times learns nothing from
 /// three empty captures.
 #[cfg(windows)]
-const BASH_ABOUT: &str = "Run a shell command in the workspace (cmd.exe on Windows), confined by the sandbox policy. Use the shell's own commands -- type, findstr, dir, copy, del -- and git; programs built against MSYS (cat, grep, sed, ls) cannot start inside the sandbox, so read files with the read tool and find text with the search tool. Returns its exit code and output; revertible by op id.";
+const BASH_ABOUT: &str = "Run a shell command in the workspace (cmd.exe on Windows), confined by the sandbox policy; use cmd and git.";
 #[cfg(not(windows))]
-const BASH_ABOUT: &str = "Run a shell command in the workspace (sh on Unix), confined by the sandbox policy. Returns its exit code and output; revertible by op id.";
+const BASH_ABOUT: &str = "Run a shell command in the workspace (sh on Unix), confined by the sandbox policy. Returns its exit code and output.";
 
 fn err(e: pearl_tools::ToolError) -> ToolOutput {
     ToolOutput::err(e.to_string())

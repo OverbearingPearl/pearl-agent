@@ -4,8 +4,7 @@ Date: 2026-12-03
 
 ## Status
 
-Accepted, amends [62](0062-why-a-move-is-offered-and-not-sent.md) for the row
-that stops because it cannot go on.
+Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md).
 
 ## Context
 

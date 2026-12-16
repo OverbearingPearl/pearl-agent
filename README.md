@@ -256,7 +256,7 @@ workspace.
 |----------|---------------|
 | [docs/architecture.md](docs/architecture.md) | Units, layers, mechanisms |
 | [docs/keys.md](docs/keys.md) | Surface keys, CLI flags, network, endpoints |
-| [docs/safety.md](docs/safety.md) | Confinement, undo, fan-out, their cost |
+| [docs/safety.md](docs/safety.md) | Confinement, undo, concurrency, their cost |
 | [docs/story.md](docs/story.md) | Why this shape, and what it is not |
 | [docs/testing.md](docs/testing.md) | Story requirements and test levels |
 | [docs/glossary.md](docs/glossary.md) | The words this design uses |

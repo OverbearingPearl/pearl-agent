@@ -505,10 +505,6 @@ impl App {
             KeyCode::Char('E') => self.open_picker(Pick::Effort),
             KeyCode::Char('w') => self.settings.cycle_window(),
             KeyCode::Char('W') => self.open_picker(Pick::Window),
-            // A lowercase key moves a topic out into its own tree; the
-            // uppercase one brings it home through one landing row.
-            KeyCode::Char('o') => self.enter_worktree(),
-            KeyCode::Char('O') => self.land_worktree(),
             KeyCode::Char('T') => self.toggle_thinking(),
             KeyCode::Char('\\') => self.settings.cycle_keys(),
             KeyCode::Char(':') => self.prompt(InputKind::Config),

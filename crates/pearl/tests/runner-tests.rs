@@ -21,12 +21,7 @@ struct Talker {
 
 impl Provider for Talker {
     async fn complete(&self, _request: CompletionRequest) -> Result<Completion, ProviderError> {
-        if self.round.fetch_add(1, Ordering::SeqCst) == 0 {
-            return Ok(Completion::text(
-                "I will answer.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```",
-                "mock",
-            ));
-        }
+        self.round.fetch_add(1, Ordering::SeqCst);
         Ok(Completion::text("answered by the runner", "mock"))
     }
 }

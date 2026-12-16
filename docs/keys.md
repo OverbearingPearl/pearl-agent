@@ -52,8 +52,6 @@ a flat list you edit by keyboard.
   `␛` still drops the whole draft including its words (ADR 108, 109). A
   clipboard holding no picture, or a machine without the clipboard tool, says
   so in the notice; the path paste still works.
-- `o` gives a topic its own git worktree; `O` queues one row that lands it
-  (ADR 95).
 - `B` asks the selected row's house for its balance again, ignoring the
   five-minute interval. A house with no balance endpoint stays silent; the
   known value is kept with a `~` if the ask fails.

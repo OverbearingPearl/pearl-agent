@@ -4,7 +4,7 @@ Date: 2026-11-28
 
 ## Status
 
-Accepted
+Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md).
 
 ## Context
 

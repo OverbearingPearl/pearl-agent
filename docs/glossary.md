@@ -70,9 +70,7 @@ The one line a node carries for whoever takes the row after it: what it
 established, and what the next row must not do over again. Written by a row
 that settles and read before a queued row is priced (`leave(id, handover)`,
 `handover_of`, `handovers`); it lives on the node rather than in an entry, so
-what a row hands on is one line and not a second conversation. It is why a
-row that reads `drunk` can open its named move as an ordinary row instead of
-restarting from nothing (ADR 67).
+what a row hands on is one line and not a second conversation.
 
 ### Steering
 
@@ -194,60 +192,14 @@ is still whole in the window. It travels on the wire only -- the log keeps the
 answer as the tool gave it, so a replay does not inherit the loop's voice
 (ADR 58).
 
-### Sober
-
-How a row reads from outside, in one word and the fact that earned it
-(`facts::sober`). `tipsy` after four rounds in a row that changed nothing in
-the tree, or -- from the fifth round on -- when under a quarter of the row's
-own bill is new, the rest being the same conversation sent again. `drunk`
-after eight such rounds: the tools are withheld for that round, so the round
-it answers in is the round it stops in, and the first move it named opens as
-the row after it, queued -- one move, not the list (ADR 67). The word is the
-loop's own -- kept in `facts.rs` and spoken to the model, never printed on the
-surface: the human sees the same fact as rounds that changed nothing, in the
-tree.
-
-An observation and never a control of its own: the word stops nothing and the
-effort sent to the endpoint does not change, because a row that reads `drunk`
-is still the one that knows what it was asked. What withholds the tools is the
-round the loop builds from the reading, not the reading itself: the row is
-asked for words and answers, so a `drunk` row is not a wall and not an ending.
-
-Withholding the tools is not free. A request without tools does not match the
-prefix cache a request with tools warmed, so the round it is withheld for is
-paid at the full rate: in the run ADR 67 was written from, the ninth round
-carried 3% of what the eighth carried and still cost 27.7k tokens whole. A row
-pays that once, not once a round, and it is the price of the last word rather
-than a reason not to say it.
-
-The thresholds are magic numbers kept in this one place so the next person can
-argue with them instead of hunting them across the loop.
-
 ### Carry
 
 What a request hands the model, and the page it writes back.
 
-The first is the `carried` figure on the room line: the meter's estimate of
-what this round's request weighs -- every entry the projection keeps, the page
-included -- and not the last round's bill. So `[the room: 16% of the point,
-24.3k of 150.0k]` and the threshold that tells the row to fold are one number
-read twice, and the bill read afterwards is a second number: what the endpoint
-charged for the request, not what the loop predicted it would.
-
-The second is the carry block: the words a row owes when the window is nearly
-full -- what this row has established, what it tried, what it learned and what
-is left, closed by a line that starts `still owed:` naming what any row on this
-line promised and has not done, or `still owed: none`. The mechanism asks for
-that line and refuses a page without it -- the page comes back with words saying
-what is missing -- so what a page owes the rows it replaces is a rule and not
-a hope that the row was thorough. The block is the content, and the fold is
-what the row does with it: the act of writing it, the `Role::Fold` entry that
-records it and the only word the tree has for it (ADR 68).
-
-An entry reaches the model only when it can be put on the wire as a message,
-which is why a page is carried and the snapshot saved beside it is not: the
-view is a projection of the log into messages, and a checkpoint of where the
-row had got to projects into nothing.
+The carry block is the page a row writes when the status line says the context
+is nearly full: what it has established, what it tried, what it learned and
+what is left. The block is taken out of the answer, stored as a `Role::Fold`
+entry covering the older rounds, and kept in the log.
 
 ### Fold
 
@@ -260,7 +212,7 @@ when the room line says the window is nearly full, and no model call is spent
 on it: the round that answers is the round that folds. The report says
 `results: folded 12 older tool outputs to a line each` for the older results a
 request stops carrying whole, and the status line counts `folded 1x` beside
-`48k/128k ⅜` -- that line's own fold, printed only while its row has the
+`112k/128k ⅞` -- that line's own fold, printed only while its row has the
 cursor.
 
 ### Coverage
@@ -302,24 +254,6 @@ what came of it.
 a pause the human asked for, but a row waiting for the hand that wrote it.
 A place wears none: a topic has no state of its own, only the `✚` that says
 what it is and the `done/total` its parts make true.
-
-### Subagent
-
-A derived log spawned under a queue node (`parent-{child}.jsonl`), running
-its own loop inside its own copy of the workspace (`.pearl-children/<child>/`)
-and settling as a queue event. The parent finishes only when every child settles;
-the human keeps one focus. A child that spends its rounds stops in `Paused` with
-its copy kept, exactly as a task's row does, and `␣` gives it the next stretch in
-that same log and copy (ADR 61).
-
-### Workspace copy
-
-The tree a child works in, made when it is spawned. Its files are the child's
-own while it runs, so two children cannot collide; when it settles, the files it
-changed land in the trunk as one op, and a file the trunk changed meanwhile
-refuses the landing rather than being overwritten (ADR 15, ADR 48, ADR 49). The
-snapshot the landing is a diff against is written beside the child's log, so the
-copy can be landed after the launch that made it is gone (ADR 61).
 
 ### ADE
 
@@ -391,9 +325,6 @@ in silence (ADR 35).
 words, its notices and its answer, without the bills the report adds. A
 terminal that refuses gets the text in a file whose path the notice names.
 
-Unrelated to a workspace copy: one hands text to another program, the
-other gives a child a tree of its own.
-
 ### Op id
 
 The number an op reports, naming its entry in the ledger. Nothing on the
@@ -403,27 +334,14 @@ other's.
 
 ### Lane
 
-A line of work that runs in a copy of its own: a child under a subagent, or a
-branch. A lane's files reach the [trunk](#trunk) only by landing, and only
-when the landing is one revertible op, so a lane's work never arrives as a
-pile of edits nobody can undo together (ADR 48).
+The serial unit a runner claims: one topic's work line, or the shared default
+line. Rows on one lane run one at a time; lanes run alongside each other.
 
 ### Work line
 
 A serial conversation the runner hands out one row at a time. A topic is a
 work line of its own; all bare rows under the root share the default line.
-A launch runs several work lines at once, and `space` on a second still-queued
-line is how the human asks for it. A [lane](#lane) is a different thing: that
-is a fan-out child's copy, not one of these lines (ADR 89).
-
-### Worktree
-
-A second root belonging to one topic. `o` gives a topic a worktree under the
-repository's `.git`; `O` queues one row that lands it. The topic keeps its
-form and its serial line, wears `✚⌁` on the screen, and writes into its own
-ops ledger until the landing checks its paths against the base and crosses
-into the trunk as one undo (ADR 95). Git makes and removes the directory; it
-does not perform the landing.
+A launch runs several work lines at once; the rows on one line stay serial.
 
 ### Write lane
 
@@ -438,14 +356,6 @@ scratch, where its writes cannot reach another line (ADR 90).
 The tree the human's own directory is, and the only place a [lane](#lane)'s
 work can arrive: what a landing puts back, and what a conflict there refuses.
 
-### Landing
-
-The one op by which a [lane](#lane)'s work reaches the [trunk](#trunk): a merge
-recorded with its base commit and the commits it brought, so one undo puts the
-trunk back as a whole. Not an approval -- a gate the human cannot perform is a
-reading they will not do -- and a landing that cannot be undone as one op is
-refused (ADR 48).
-
 ### Thinking
 
 What the model worked out before answering, when the endpoint sends it. Kept in
@@ -455,12 +365,6 @@ the log and on the node, folded on screen, never replayed as input.
 
 Putting a part under a task (`n`). The parts run first, depth-first, and the
 whole reads what they found; a held part holds its subtree.
-
-### Fan-out
-
-A running node asking for children: the `subagent` tool takes titles, each child
-runs in its own log and workspace copy, and their answers return to the
-parent as one tool result.
 
 ### Page
 
@@ -491,23 +395,9 @@ it is the human's to pass rather than a wall.
 
 ### Plan
 
-What a row says it will spend before it spends it: `rounds`, `tokens` and
-`minutes`, the three numbers a request's fenced `plan` block names. `tokens`
-is the whole row's bill, not one request: every round re-sends the
-conversation, so N rounds cost roughly N times one round's weight. It is
-checked and not obeyed -- the report prints the promise and every round's bill,
-and the ledger prints both halves as `~3r/44.0k -> 6r/104.8k` for the rows on
-this tree, so the next row prices against how far off the last ones ran.
-`minutes` is the row's own clock -- the wait for the model plus the tools it
-calls -- not the length of the whole human task. The ledger prints its miss
-beside rounds and tokens, and the anchor names the clock of the last settled
-rows (ADR 93). Beside that, the first request carries a price anchor naming the
-rounds and tokens those rows actually paid, which the row can depart from by
-saying why.
-An answer without a plan is billed and asked once again before its tools run,
-with the same anchor in the retry (ADR 92); a second unpriced answer is left
-unpriced and the report says so. A plan that runs out means the next message is
-the change or the reason there is none.
+An optional estimate a row may write: `rounds`, `tokens` and `minutes`. The
+harness no longer asks for it, retries an answer without it, or anchors it
+against earlier rows. The report still displays one if a provider writes it.
 
 ### Cost
 

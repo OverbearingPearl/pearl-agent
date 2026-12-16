@@ -4,9 +4,7 @@ Date: 2026-12-01
 
 ## Status
 
-Accepted, amended by [67](0067-why-a-row-that-reads-drunk-opens-the-row-after-it.md)
-for the row that stops because it cannot go on: the moves it would offer are
-opened as the row after it.
+Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md).
 
 ## Context
 

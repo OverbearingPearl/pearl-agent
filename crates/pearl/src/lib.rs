@@ -518,43 +518,7 @@ pub fn restore_queue(store: &Store, queue: &Queue) -> Result<Option<usize>, pear
             queue.rehydrate(id, report);
         }
     }
-    // A child's work is in its own log, beside this one. Its report is read
-    // there rather than copied here: a child's conversation is its own.
-    for node in queue.view() {
-        if node.parent.is_none() || node.result.is_some() {
-            continue;
-        }
-        let beside = child_log(&store.dir(), node.id);
-        if let Ok(entries) = Store::read_restore_at(&beside) {
-            for (_, report) in reports_in(last_run(&entries)) {
-                queue.rehydrate(node.id, report);
-            }
-        }
-    }
     Ok(held)
-}
-
-/// Where a child's log is: in a directory of its own under the parent's, and
-/// in the parent's own directory for logs written before that directory
-/// existed. Both are read, so a session that predates the move keeps its
-/// children's reports.
-fn child_log(dir: &std::path::Path, child: pearl_core::NodeId) -> std::path::PathBuf {
-    let shelf = dir.join(pearl_runner::spawn::CHILD_LOGS);
-    let there = shelf.join(format!("parent-{child}.jsonl"));
-    if there.exists() {
-        return there;
-    }
-    dir.join(format!("parent-{child}.jsonl"))
-}
-
-/// The stretch of a log the last launch began.
-fn last_run(entries: &[pearl_log::Entry]) -> &[pearl_log::Entry] {
-    let began = entries
-        .iter()
-        .rposition(|entry| entry.role == pearl_log::Role::Launch)
-        .map(|at| at + 1)
-        .unwrap_or(0);
-    &entries[began..]
 }
 
 /// What each task's work came to, read from the entries written for it.

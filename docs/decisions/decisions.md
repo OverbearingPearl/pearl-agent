@@ -15,7 +15,7 @@
 | 0012 | [Why non-core parts use existing crates](0012-why-non-core-parts-use-existing-crates.md) | Accepted |
 | 0013 | [Why shell revert is a workspace baseline](0013-why-shell-revert-is-a-workspace-baseline.md) | Accepted. Amended by [31](0031-why-pearl-s-own-state-is-not-part-of-a-baseline.md), |
 | 0014 | [Why an aside is not a queue node](0014-why-an-aside-is-not-a-queue-node.md) | Accepted |
-| 0015 | [Why a fan-out copies the workspace](0015-why-a-fan-out-copies-the-workspace.md) | Accepted |
+| 0015 | [Why a fan-out copies the workspace](0015-why-a-fan-out-copies-the-workspace.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0016 | [Why a fold writes its summary to the log](0016-why-a-fold-writes-its-summary-to-the-log.md) | Accepted, amended by [68](0068-why-the-row-writes-the-page-that-replaces-it.md) |
 | 0017 | [Why the queue is a handle and the runner does not exit](0017-why-the-queue-is-a-handle-and-the-runner-does-not-exit.md) | Accepted |
 | 0018 | [Why the sandbox bounds writes and not reads](0018-why-the-sandbox-bounds-writes-and-not-reads.md) | Accepted, amended by |
@@ -35,8 +35,8 @@
 | 0033 | [Why a snapshot carries the list and not the work](0033-why-a-snapshot-carries-the-list-and-not-the-work.md) | Accepted |
 | 0034 | [Why search matches text and not a pattern](0034-why-search-matches-text-and-not-a-pattern.md) | Accepted |
 | 0035 | [Why an unchanged file is recognised by its timestamp](0035-why-an-unchanged-file-is-recognised-by-its-timestamp.md) | Accepted |
-| 0036 | [Why an older tool output is a line and not a summary](0036-why-an-older-tool-output-is-a-line-and-not-a-summary.md) | Accepted, amended by |
-| 0037 | [Why the fold point is three eighths of the window](0037-why-the-fold-point-is-three-eighths-of-the-window.md) | Accepted |
+| 0036 | [Why an older tool output is a line and not a summary](0036-why-an-older-tool-output-is-a-line-and-not-a-summary.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
+| 0037 | [Why the fold point is three eighths of the window](0037-why-the-fold-point-is-three-eighths-of-the-window.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0038 | [Why the runner is not an agent](0038-why-the-runner-is-not-an-agent.md) | Accepted |
 | 0039 | [Why the record is a log and not a session](0039-why-the-record-is-a-log-and-not-a-session.md) | Accepted |
 | 0040 | [Why nothing is called a turn](0040-why-nothing-is-called-a-turn.md) | Accepted |
@@ -47,7 +47,7 @@
 | 0046 | [Why a torn tail is put right at open](0046-why-a-torn-tail-is-put-right-at-open.md) | Accepted |
 | 0047 | [Why a Windows grant names a program and not a tree](0047-why-a-windows-grant-names-a-program-and-not-a-tree.md) | Accepted |
 | 0048 | [Why accepting work is an undo, not a review](0048-why-accepting-work-is-an-undo-not-a-review.md) | Accepted. Amended by [89](0089-why-a-topic-is-a-work-line.md): a lane's |
-| 0049 | [Why a landing is computed against the copy the child was given](0049-why-a-landing-is-computed-against-the-copy-the-child-was-given.md) | Accepted |
+| 0049 | [Why a landing is computed against the copy the child was given](0049-why-a-landing-is-computed-against-the-copy-the-child-was-given.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0050 | [Why the suite is a command the human names](0050-why-the-suite-is-a-command-the-human-names.md) | Accepted |
 | 0052 | [Why the usage report asks the terminal nothing](0052-why-the-usage-report-asks-the-terminal-nothing.md) | Accepted |
 | 0053 | [Why a story is written with a macro](0053-why-a-story-is-written-with-a-macro.md) | Accepted. Supersedes [6](superseded/0006-why-tests-are-rstest-stories.md). |
@@ -58,12 +58,12 @@
 | 0058 | [Why the loop may add a round mark to a tool answer](0058-why-the-loop-may-add-a-round-mark-to-a-tool-answer.md) | Accepted |
 | 0059 | [Default scope honors gitignore](0059-default-scope-honors-gitignore.md) | Accepted |
 | 0060 | [Why a request stops at the row in hand](0060-why-a-request-stops-at-the-row-in-hand.md) | Accepted |
-| 0061 | [Why a paused child keeps its copy and its before-image](0061-why-a-paused-child-keeps-its-copy-and-its-before-image.md) | Accepted |
-| 0062 | [Why the answer ends by naming three moves, and why taking one is not sending it](0062-why-a-move-is-offered-and-not-sent.md) | Accepted, amended by [67](0067-why-a-row-that-reads-drunk-opens-the-row-after-it.md) |
+| 0061 | [Why a paused child keeps its copy and its before-image](0061-why-a-paused-child-keeps-its-copy-and-its-before-image.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
+| 0062 | [Why the answer ends by naming three moves, and why taking one is not sending it](0062-why-a-move-is-offered-and-not-sent.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0063 | [Why the cursor holds column 0 and a topic wears a cross](0063-why-the-cursor-holds-column-0-and-a-topic-wears-a-cross.md) | Accepted |
 | 0064 | [Why a repository outside the tree is inside the write root](0064-why-a-repository-outside-the-tree-is-inside-the-write-root.md) | Accepted |
 | 0066 | [Why the row is the unit of undo](0066-why-the-row-is-the-unit-of-undo.md) | Accepted. Amends [8](0008-why-edits-are-anchored-and-revertible.md), |
-| 0067 | [Why a row that reads drunk opens the row after it](0067-why-a-row-that-reads-drunk-opens-the-row-after-it.md) | Accepted, amends [62](0062-why-a-move-is-offered-and-not-sent.md) for the row |
+| 0067 | [Why a row that reads drunk opens the row after it](0067-why-a-row-that-reads-drunk-opens-the-row-after-it.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0068 | [Why the row writes the page that replaces it](0068-why-the-row-writes-the-page-that-replaces-it.md) | Accepted, amends [7](0007-why-folding-is-a-projection.md) and |
 | 0069 | [Why a topic's row wears no style of its own](0069-why-a-topic-s-row-wears-no-style-of-its-own.md) | Accepted, amended by [78](0078-why-a-topic-has-no-state-of-its-own.md): a |
 | 0070 | [Why the level is said as well as read](0070-why-the-level-is-said-as-well-as-read.md) | Accepted |
@@ -78,20 +78,20 @@
 | 0079 | [Why a folded line can be asked for again](0079-why-a-folded-line-can-be-asked-for-again.md) | Accepted, amends [36](0036-why-an-older-tool-output-is-a-line-and-not-a-summary.md) |
 | 0080 | [Why a lift changes a place and not a state](0080-why-a-lift-changes-a-place-and-not-a-state.md) | Accepted |
 | 0081 | [Why a row typed into a line waits like every other row](0081-why-a-row-typed-into-a-line-waits-like-every-other-row.md) | Accepted |
-| 0082 | [Why the work in hand is bounded by weight](0082-why-the-work-in-hand-is-bounded-by-weight.md) | Accepted, amends [36](0036-why-an-older-tool-output-is-a-line-and-not-a-summary.md) |
-| 0083 | [Why a call written in words is not an answer](0083-why-a-call-written-in-words-is-not-an-answer.md) | Accepted |
+| 0082 | [Why the work in hand is bounded by weight](0082-why-the-work-in-hand-is-bounded-by-weight.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
+| 0083 | [Why a call written in words is not an answer](0083-why-a-call-written-in-words-is-not-an-answer.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0084 | [Why a fold is counted on the row](0084-why-a-fold-is-counted-on-the-row.md) | Accepted. |
-| 0085 | [Why a full window folds before it drops a round](0085-why-a-full-window-folds-before-it-drops-a-round.md) | Accepted |
+| 0085 | [Why a full window folds before it drops a round](0085-why-a-full-window-folds-before-it-drops-a-round.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0086 | [Why an unanswered call is dropped from a request](0086-why-an-unanswered-call-is-dropped-from-a-request.md) | Accepted |
 | 0087 | [Why a launch may reach the network](0087-why-a-launch-may-reach-the-network.md) | Accepted. Amends [55](0055-why-a-run-may-bind-a-loopback-port.md). |
 | 0088 | [Why a shell undo restores only the paths the command changed](0088-why-a-shell-undo-restores-only-the-paths-the-command-changed.md) | Accepted. Amends [13](0013-why-shell-revert-is-a-workspace-baseline.md), |
 | 0089 | [Why a topic is a work line](0089-why-a-topic-is-a-work-line.md) | Accepted |
 | 0090 | [Why a line may write only its own scratch](0090-why-a-line-may-write-only-its-own-scratch.md) | Accepted |
-| 0091 | [Why the next row gets a price anchor](0091-why-the-next-row-gets-a-price-anchor.md) | Accepted |
-| 0092 | [Why an unpriced answer is asked again](0092-why-an-unpriced-answer-is-asked-again.md) | Accepted |
-| 0093 | [Why the next row also hears the clock](0093-why-the-next-row-also-hears-the-clock.md) | Accepted |
+| 0091 | [Why the next row gets a price anchor](0091-why-the-next-row-gets-a-price-anchor.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
+| 0092 | [Why an unpriced answer is asked again](0092-why-an-unpriced-answer-is-asked-again.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
+| 0093 | [Why the next row also hears the clock](0093-why-the-next-row-also-hears-the-clock.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0094 | [Why the report counts the round in hand](0094-why-the-report-counts-the-round-in-hand.md) | Accepted |
-| 0095 | [Why a topic can work in its own tree](0095-why-a-topic-can-work-in-its-own-tree.md) | Accepted |
+| 0095 | [Why a topic can work in its own tree](0095-why-a-topic-can-work-in-its-own-tree.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0096 | [Why the product is named pearl-agent](0096-why-the-product-is-named-pearl-agent.md) | Accepted |
 | 0097 | [Why editor search has one lite pattern dialect](0097-why-editor-search-has-one-lite-pattern-dialect.md) | Accepted |
 | 0098 | [Why money on the status line names an interval](0098-why-money-on-the-status-line-names-an-interval.md) | Accepted. Amended 2026-12-13: windows are spoken as money alone and stay |
@@ -116,4 +116,5 @@
 | 0117 | [Why price and balance are separate crates](0117-why-price-and-balance-are-separate-crates.md) | Accepted |
 | 0118 | [The terminal lease is shared and the loop waits on events](0118-the-terminal-lease-is-shared-and-the-loop-waits-on-events.md) | Accepted. Extends [27](0027-why-the-editors-are-crates-of-their-own.md) in |
 | 0119 | [Why context policy and runtime coordination are crates of their own](0119-why-context-policy-and-runtime-coordination-are-crates-of-their-own.md) | Accepted |
-| 0120 | [Why a worktree landing remembers what crossed](0120-why-a-worktree-landing-remembers-what-crossed.md) | Accepted. Amends [95](0095-why-a-topic-can-work-in-its-own-tree.md). |
+| 0120 | [Why a worktree landing remembers what crossed](0120-why-a-worktree-landing-remembers-what-crossed.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
+| 0121 | [Why the prompt is short and the workspace is single](0121-why-the-prompt-is-short-and-the-workspace-single.md) | Accepted. Supersedes [15](0015-why-a-fan-out-copies-the-workspace.md), |

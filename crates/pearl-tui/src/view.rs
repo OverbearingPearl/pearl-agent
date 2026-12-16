@@ -989,14 +989,7 @@ fn row_text(
     // queue, not a page.
     let mut first = node.title.lines().next().unwrap_or_default().to_string();
     if node.form == pearl_core::Form::Topic {
-        // A topic in its own tree keeps the cross ADR 63 settled on and
-        // lights it: the form has not changed, only the ground under it.
-        let mark = if node.worktree.is_some() {
-            "✚⌁ "
-        } else {
-            "✚ "
-        };
-        first.insert_str(0, mark);
+        first.insert_str(0, "✚ ");
     }
     let shortened = node.title.lines().count() > 1;
     let title = if shortened {

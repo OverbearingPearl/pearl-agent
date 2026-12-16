@@ -9,29 +9,24 @@
 //! the subject the loop serves.
 
 use crate::facts;
-use crate::spawn::{Spawned, SubagentPool, child_copy, child_log, read_base};
 use crate::tools::ToolRegistry;
-use pearl_context::{
-    CacheWatch, Fold, KEEP_RESULTS, Meter, RESULT_STEP, estimate_text, fold_results,
-};
-use pearl_core::{Event, Form, Gauge, NodeId, NodeState, Queue, Scheduler, Settings};
+use pearl_context::{CacheWatch, Meter, estimate_text, truncate_output};
+use pearl_core::{Event, Gauge, NodeId, NodeState, Queue, Scheduler, Settings};
 use pearl_log::{Entry, Role as EntryRole, Store, StoreError};
 use pearl_provider::ImagePart;
 use pearl_provider::{
     ChatMessage, Completion, CompletionRequest, Provider, ProviderError, RefusalKind, Role,
     ToolCall,
 };
-use pearl_runtime::{LaneWait, Worker, WorkerError, WriteLane};
+use pearl_runtime::{Worker, WorkerError, WriteLane};
 use pearl_sandbox::{Network, Policy};
-use pearl_tools::{Baseline, FileSnapshot, Scope};
+use pearl_tools::Scope;
 use serde_json::Value;
 use std::path::Path;
 use tokio::sync::watch;
 
 /// A bound on tool rounds, so a model that never stops calling tools cannot
 /// spin forever. The loop finishes the node in error when it trips.
-/// The tool the loop performs itself: fan-out needs the queue and the pool.
-const FANOUT: &str = "subagent";
 /// The tool that lets a task stop and ask the human a question. The loop runs
 /// it itself: the answer is the human's next message, not a workspace call.
 const ASK: &str = "ask";
@@ -39,73 +34,10 @@ const ASK: &str = "ask";
 /// row; unlike `ask`, it asks for evidence and never reaches for a screen of
 /// its own. The human attaches a picture and answers on the same row.
 const REQUEST_IMAGE: &str = "request_image";
-/// The visible row that lands a topic's worktree. It is a row like any other:
-/// the human can hold it, move it, read why it refused (ADR 95).
-const WORKTREE_LANDING: &str = "land worktree:";
-/// The row a refused worktree landing opens for one conflicted path.
-const WORKTREE_RESOLVE: &str = "resolve the worktree landing:";
-/// The first line of that row's steering names the topic, so the runner does
-/// not have to guess which tree a title belongs to.
-const WORKTREE_TARGET: &str = "worktree-topic:";
-
-/// The topic named by a worktree row's steering, when one is there.
-fn topic_from_hint(node: &pearl_core::Node) -> Option<NodeId> {
-    node.steering.iter().find_map(|hint| {
-        hint.text.lines().find_map(|line| {
-            line.strip_prefix(WORKTREE_TARGET)?
-                .trim()
-                .parse::<NodeId>()
-                .ok()
-        })
-    })
-}
-
 fn wants_ask(c: &pearl_provider::Completion) -> bool {
     c.tool_calls
         .iter()
         .any(|t| t.function.name == ASK || t.function.name == REQUEST_IMAGE)
-}
-
-fn wants_fanout(c: &pearl_provider::Completion) -> bool {
-    c.tool_calls.iter().any(|t| t.function.name == FANOUT)
-}
-
-/// What became of a child's landing. A refusal carries both versions of every
-/// path the trunk moved on, so the report and the resolve rows can say what
-/// the child wrote without asking anyone to open a diff (ADR 49).
-enum Landing {
-    /// The child changed nothing, or had no copy to land.
-    None,
-    /// The trunk took the files; the note names what landed.
-    Landed(String),
-    /// The trunk moved on first, or the suite went red. Clean paths crossed
-    /// as one op; the copy keeps the rest, and the paths travel with the
-    /// refusal so the report and the resolve rows can name them.
-    Refused(Refusal),
-}
-
-struct Refusal {
-    why: String,
-    /// Every path the trunk had moved on, with both versions. A red suite
-    /// refuses the whole landing and names no path.
-    conflicts: Vec<(std::path::PathBuf, String, String)>,
-}
-
-/// A file as a report can carry it: text stays readable, binary says what it
-/// is, and neither can make a notice a paragraph. A child can write a
-/// two-megabyte generated file; the report shows its beginning, not all of it.
-fn shown(bytes: &[u8]) -> String {
-    const LIMIT: usize = 600;
-    let text = match std::str::from_utf8(bytes) {
-        Ok(s) => s.to_string(),
-        Err(_) => format!("<{} bytes of binary>", bytes.len()),
-    };
-    let cut = text.chars().take(LIMIT).collect::<String>();
-    if text.chars().count() > LIMIT {
-        format!("{cut} ...")
-    } else {
-        cut
-    }
 }
 
 /// The clock the report reads by: local time, to the minute. A queue has no
@@ -126,94 +58,10 @@ fn stamped_now() -> i64 {
         .unwrap_or(0)
 }
 
-/// The files one tool call touches, as far as the loop can see them: a read
-/// or an edit names its path, and a shell command is scanned for tokens that
-/// look like paths in this tree. The scan over-matches nothing that matters
-/// -- a token without a known ending is not a file the loop speaks of.
-fn touched(name: &str, args: &str) -> Vec<String> {
-    const ENDS: &[&str] = &[
-        ".rs", ".md", ".toml", ".sh", ".lock", ".txt", ".json", ".yml", ".yaml", ".py", ".ts",
-        ".js", ".sql", ".html", ".css",
-    ];
-    let mut paths = Vec::new();
-    if let Ok(v) = serde_json::from_str::<Value>(args) {
-        if let Some(p) = v.get("path").and_then(Value::as_str) {
-            paths.push(String::from(p));
-        }
-    }
-    if name == "bash" {
-        let mut token = String::new();
-        for c in args.chars().chain(std::iter::once(' ')) {
-            if c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-') {
-                token.push(c);
-            } else {
-                if token.contains('.')
-                    && ENDS.iter().any(|e| token.ends_with(e))
-                    && !paths.contains(&token)
-                {
-                    paths.push(token.clone());
-                }
-                token.clear();
-            }
-        }
-    }
-    paths
-}
-
-/// How many rounds in a row may answer in call markup before the row is
-/// failed. One leak is a round to correct; a model that will not stop is not
-/// leaking, it is not answering, and the human is paying for the same dump.
-const MUTE_LIMIT: usize = 3;
-
 /// How long one shell command may run. This is the one bound left, and it is
 /// not about the run: a command that never ends holds a round open forever, and
 /// the answer to that is a clock on the command, not a wall on the work.
 const COMMAND_LIMIT: u64 = 600;
-
-/// The share of a row's bill that was new: what each round added over what the
-/// conversation already carried. A round that adds nothing but its own question
-/// is the row reading itself.
-fn new_share(bills: &[pearl_core::Bill]) -> f64 {
-    let paid: u32 = bills.iter().map(|b| b.cost.up).sum();
-    if paid == 0 {
-        return 1.0;
-    }
-    let new: u32 = bills
-        .iter()
-        .map(|b| b.added.unwrap_or(b.cost.up))
-        .sum::<u32>()
-        .min(paid);
-    new as f64 / paid as f64
-}
-
-/// The workspace's work files, by fingerprint, sorted by path. Two readings
-/// around one round say whether that round wrote anything; the list is whole
-/// so two readings of an unchanged tree compare equal and a re-read costs
-/// nothing. This is a round's own before/after, taken with the tools in hand,
-/// not a comparison across a whole row -- another line could write into that
-/// wider window, which is why the row's report reads the ledger instead.
-fn fingerprints(
-    tools: &ToolRegistry,
-) -> Option<Vec<(std::path::PathBuf, pearl_tools::FileSnapshot)>> {
-    let mut said = pearl_tools::Baseline::snapshots_of(tools.root(), tools.own()).ok()?;
-    said.sort_by(|a, b| a.0.cmp(&b.0));
-    Some(said)
-}
-
-/// Whether a tool call only looked: a read or a search by name, or a shell
-/// command whose words only read the workspace. A run of such rounds is a
-/// survey, and every round of it re-sends the whole conversation to read
-/// with -- the one kind of round a child's narrower window does cheaper.
-fn a_look(name: &str, args: &str) -> bool {
-    match name {
-        "read" | "search" => true,
-        "bash" => serde_json::from_str::<Value>(args)
-            .ok()
-            .and_then(|v| v.get("command").and_then(Value::as_str).map(only_reads))
-            .unwrap_or(false),
-        _ => false,
-    }
-}
 
 /// Whether a shell command only reads. The reading words are a whitelist,
 /// and the writing ones are named outright: a command that redirects or
@@ -309,71 +157,6 @@ fn names_a_write(command: &str) -> bool {
     false
 }
 
-/// The line a row is given when it reads a range of a workspace file with
-/// `sed -n 'A,Bp'` instead of `read`. The read tool takes `offset` and `limit`,
-/// so the range is one call; the shell command pays a workspace baseline and
-/// names no file to the loop's cache. A stream through sed is not this: read
-/// cannot reach a pipe, so the loop says nothing about what it cannot offer.
-fn sed_range_nudge(command: &str) -> Option<String> {
-    let mut parts = command.trim().splitn(2, char::is_whitespace);
-    if parts.next() != Some("sed") {
-        return None;
-    }
-    let rest = parts.next()?;
-    if !rest.starts_with("-n") {
-        return None;
-    }
-    let after_flag = rest[2..].trim_start();
-    // The expression must be a single `A,Bp` range. A pipe here means the
-    // input is a stream, not a file the read tool can open.
-    if after_flag.contains('|') {
-        return None;
-    }
-    let (expr, path) = match after_flag.strip_prefix('\'') {
-        Some(quoted) => {
-            let (inside, tail) = quoted.split_once('\'')?;
-            (inside.trim(), tail.trim())
-        }
-        None => {
-            let (inside, tail) = after_flag.split_once(char::is_whitespace)?;
-            (inside.trim(), tail.trim())
-        }
-    };
-    if path.is_empty() || path.starts_with('|') || path.contains('|') {
-        return None;
-    }
-    let range = expr.strip_suffix('p')?.split_once(',')?;
-    let start: usize = range.0.parse().ok()?;
-    let end: usize = range.1.parse().ok()?;
-    if start == 0 || end < start {
-        return None;
-    }
-    Some(format!(
-        "read this with the read tool: offset {start}, limit {} -- it names the file and skips \
-         the baseline every shell command pays",
-        end - start + 1
-    ))
-}
-
-/// How a child's run ended.
-enum Ending {
-    Answered(String),
-}
-
-/// What a child's row says when the human took it away mid-flight. The parent
-/// reports it in the same words, and a rebuild of the report reads it back.
-const TAKEN_AWAY: &str = "stopped: the human took this task away";
-
-/// Whether nothing more should be spent on a row. A queued row is not started
-/// yet and a running one is in hand; anything else has been settled by the
-/// human's press or by the loop itself, and a round spent on it buys nothing.
-fn stopped(queue: &Queue, id: NodeId) -> bool {
-    !matches!(
-        queue.get(id).map(|node| node.state),
-        Some(NodeState::Running)
-    )
-}
-
 /// An error from the provider, the log, or the queue.
 #[derive(Debug, thiserror::Error)]
 pub enum RunnerError {
@@ -403,17 +186,6 @@ pub struct Runner<P: Provider> {
     settings: Settings,
     gauge: Gauge,
     tools: Option<ToolRegistry>,
-    /// The launch root and ledger, kept so a topic can go into its worktree
-    /// and come back without losing either. A line switches roots, it does
-    /// not spawn a second launch (ADR 95).
-    launch_root: Option<std::path::PathBuf>,
-    launch_tools: Option<ToolRegistry>,
-    launch_ops: Option<pearl_tools::Ops>,
-    /// One ledger per topic tree. `z` inside that tree takes back only that
-    /// tree's writes; the landing is one op in the launch ledger.
-    worktree_ops: std::collections::HashMap<NodeId, pearl_tools::Ops>,
-    /// The topic whose tree the hands are currently standing in.
-    root_for: Option<NodeId>,
     /// The launch's one write lane, shared by every line's tools.
     lane: Option<WriteLane>,
     /// The lines already held by runners in this launch. Without one, a
@@ -459,10 +231,6 @@ pub struct Runner<P: Provider> {
     /// refusal is the only trustworthy reading of the endpoint's real window,
     /// so it is kept and the fold point is drawn under it.
     ceiling: Option<u32>,
-    /// How many older tool outputs the last request carried as a line. The
-    /// line moves in steps, and the human is told once each time it moves --
-    /// not once per round, which would bury the report in the same sentence.
-    stubbed: std::cell::Cell<usize>,
     /// How many whole windows each row has been told it paid. The notice is
     /// a fact about the row's spend, said once per window rather than once
     /// per round, so a long row carries the fact without burying its report.
@@ -478,17 +246,6 @@ pub struct Runner<P: Provider> {
     /// the question with it -- the human's turn outlives the fold, the
     /// question is what makes it an answer.
     asking: Option<String>,
-    /// Whether the last page this row wrote was refused for not saying what is
-    /// still owed. Said once, in the facts of the round that follows, so a
-    /// refused page costs the row one sentence and not a silent loss: a page
-    /// covers every answer before it, and an answer is where the promises are.
-    page_refused: bool,
-    /// Whether the last page this row wrote covered nothing. A page leaves the
-    /// newest rounds readable (ADR 75), so a row young enough that every entry
-    /// is still work in hand has nothing for a page to stand in for. The round
-    /// is told, because a page that is refused in silence is a model that
-    /// writes the same page again.
-    page_nothing: bool,
     /// Pictures already put into this row's conversation. They stay on the
     /// row as marks the human can see; only the first human turn after one is
     /// attached carries the pixels, or the next ten rounds pay to see the
@@ -505,11 +262,6 @@ impl<P: Provider + Sync> Runner<P> {
             settings: Settings::new(model),
             gauge: Gauge::new(),
             tools: None,
-            launch_root: None,
-            launch_tools: None,
-            launch_ops: None,
-            worktree_ops: std::collections::HashMap::new(),
-            root_for: None,
             lane: None,
             claims: None,
             net: Network::Loopback,
@@ -520,12 +272,9 @@ impl<P: Provider + Sync> Runner<P> {
             read: None,
             read_view: 0,
             ceiling: None,
-            stubbed: std::cell::Cell::new(0),
             spend_told: std::collections::HashMap::new(),
             cache: std::collections::HashMap::new(),
             asking: None,
-            page_refused: false,
-            page_nothing: false,
             images_logged: std::collections::HashMap::new(),
             meter: Meter::new(),
         }
@@ -611,44 +360,8 @@ impl<P: Provider + Sync> Runner<P> {
         let log = self.store.path().to_path_buf();
         tools.own().add(&log);
         tools.own().add(log.with_extension("lock"));
-        let root = root.as_ref().to_path_buf();
-        let ops = tools.ledger();
-        // Keep a template standing in the launch root. A topic that moves to
-        // a worktree changes which root and which ledger the hands use, not
-        // which launch they belong to.
-        let template = tools.rebound(&root, ops.clone());
-        self.launch_root = Some(root);
-        self.launch_ops = Some(ops);
-        self.launch_tools = Some(template);
         self.tools = Some(tools);
         self
-    }
-
-    /// Stand the hands in the root this topic works in. A topic's tree has
-    /// its own ledger, so a row there cannot change the trunk's undo history
-    /// before its landing (ADR 95).
-    fn stand_in_topic_root(&mut self, topic: NodeId, path: &std::path::Path) {
-        let Some(template) = &self.launch_tools else {
-            return;
-        };
-        let ops = self
-            .worktree_ops
-            .entry(topic)
-            .or_insert_with(pearl_tools::Ops::new)
-            .clone();
-        self.tools = Some(template.rebound(path, ops));
-        self.root_for = Some(topic);
-    }
-
-    /// Put the hands back in the launch root and its ledger.
-    fn stand_in_launch_root(&mut self) {
-        let (Some(template), Some(root), Some(ops)) =
-            (&self.launch_tools, &self.launch_root, &self.launch_ops)
-        else {
-            return;
-        };
-        self.tools = Some(template.rebound(root, ops.clone()));
-        self.root_for = None;
     }
 
     /// Keep the thinking beside the answer: in the log for the record, on the
@@ -693,24 +406,18 @@ impl<P: Provider + Sync> Runner<P> {
             .collect()
     }
 
-    /// The tools this loop offers: the workspace's, plus fan-out, which the
-    /// loop performs itself because it needs the queue and the pool.
+    /// The tools this loop offers: the workspace's, plus the host tools.
     pub fn all_specs(&self) -> Vec<pearl_provider::ToolSpec> {
         let mut specs = self.tools.as_ref().map(|t| t.specs()).unwrap_or_default();
         specs.push(pearl_provider::ToolSpec::new(
             ASK,
-            "Stop and ask the human one question when the answer decides what to do next and guessing would waste the work. The task waits, visibly, until they answer; the answer arrives as the next message.",
+            "Ask the human one question and wait for the answer.",
             serde_json::json!({"type":"object","properties":{"question":{"type":"string"}},"required":["question"]}),
         ));
         specs.push(pearl_provider::ToolSpec::new(
             REQUEST_IMAGE,
-            "Stop and ask the human to attach a picture when pixels are needed and no picture is on this row. Say why in `reason`; the row waits until they attach one with s and a pasted picture path, or answer with words. This never takes a screenshot: asking for evidence is not capturing it.",
+            "Ask the human to attach a picture when pixels are needed; the row waits for a picture or words.",
             serde_json::json!({"type":"object","properties":{"reason":{"type":"string"}},"required":["reason"]}),
-        ));
-        specs.push(pearl_provider::ToolSpec::new(
-            FANOUT,
-            "Send work to child tasks that run at the same time, each in its own copy of the workspace and its own log. Use it for a wide search or a lot of reading even when there is only one part: what the child reads stays out of this conversation, and only its conclusion comes back. What a child changes lands in your tree as one undo when it settles; a file you changed meanwhile is refused rather than overwritten. Returns what each child found.",
-            serde_json::json!({"type":"object","properties":{"titles":{"type":"array","items":{"type":"string"}}},"required":["titles"]}),
         ));
         specs
     }
@@ -718,70 +425,6 @@ impl<P: Provider + Sync> Runner<P> {
     /// The names on offer, for a surface or a story that asks what is possible.
     pub fn tool_names(&self) -> Vec<String> {
         self.all_specs().iter().map(|s| s.name.clone()).collect()
-    }
-
-    /// Fan this node out and wait for the children, then report what each one
-    /// found. A refusal is a tool result, not a dead task: the parent reads it
-    /// and decides what to do next.
-    async fn fanout(&mut self, parent: NodeId, arguments: &str) -> String {
-        let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
-        let titles: Vec<String> = args
-            .get("titles")
-            .and_then(|t| t.as_array())
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_str().map(String::from))
-                    .collect()
-            })
-            .unwrap_or_default();
-        if titles.is_empty() {
-            return String::from("subagent: no titles given");
-        }
-        let cap = self.settings.subagents();
-        if titles.len() > cap {
-            return format!(
-                "subagent: {} children asked for, but the limit is {cap}; split the work into smaller fan-outs or ask the human to raise `subagents {}`",
-                titles.len(),
-                titles.len()
-            );
-        }
-        let spawned = match self.spawn(parent, &titles) {
-            Ok(s) => s,
-            Err(e) => return format!("subagent: {e}"),
-        };
-        if let Err(e) = self.run_children(&spawned, parent).await {
-            return format!("subagent: {e}");
-        }
-        spawned
-            .iter()
-            .map(|s| {
-                let node = self.queue.get(s.child);
-                let title = node.as_ref().map(|n| n.title.clone()).unwrap_or_default();
-                // A child taken away alone -- the human drilled into the
-                // fan-out and stopped one of them -- has no result and no
-                // error, because a cancelled row refuses both. The parent
-                // still hears that it stopped, rather than that it said
-                // nothing, which is not the same claim.
-                let said = node
-                    .as_ref()
-                    .and_then(|n| {
-                        n.result.clone().or_else(|| n.error.clone()).or_else(|| {
-                            // A child that stopped for want of rounds is
-                            // neither answered nor failed. The parent hears
-                            // which, because the two are different work for
-                            // it to do next.
-                            (n.state == NodeState::Paused).then(|| {
-                                String::from(
-                                    "paused without an answer -- the human can go on from its row",
-                                )
-                            })
-                        })
-                    })
-                    .unwrap_or_else(|| String::from("(cancelled before it answered)"));
-                format!("- {title}: {said}")
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
     }
 
     /// Share the window's reading with the surface, so the fill and the folds
@@ -793,14 +436,7 @@ impl<P: Provider + Sync> Runner<P> {
 
     /// Share the ledger of takeable writes with the surface.
     pub fn with_ops(mut self, ops: pearl_tools::Ops) -> Self {
-        self.tools = self.tools.take().map(|t| t.with_ops(ops.clone()));
-        // The launch template has to share this ledger too, or a worktree
-        // landing would be recorded in one ledger and the keyboard's `z`
-        // would look in another.
-        if let (Some(root), Some(template)) = (&self.launch_root, &self.launch_tools) {
-            self.launch_tools = Some(template.rebound(root, ops.clone()));
-        }
-        self.launch_ops = Some(ops);
+        self.tools = self.tools.take().map(|t| t.with_ops(ops));
         self
     }
 
@@ -881,98 +517,7 @@ impl<P: Provider + Sync> Runner<P> {
     /// The conversation as it would go on the wire: the view this request
     /// carries, replayed, and the queue's digest under it.
     fn messages(&self) -> Result<Vec<ChatMessage>, StoreError> {
-        let mut messages = replay(&self.view_for_request()?);
-        // A heading with nothing under it is not context: a lone task's digest
-        // is empty, and the sentence that introduced it talked about rows and
-        // their owners to a conversation that has one row and no owner. The
-        // digest exists to say what changed elsewhere; with nothing elsewhere
-        // there is nothing to say, and the message it came in is a user turn
-        // that reads like an instruction.
-        let digest = self.queue.digest(self.task);
-        if !digest.trim().is_empty() {
-            messages.push(ChatMessage::new(
-                Role::User,
-                format!(
-                    "The queue, as it stands. What is done is done -- do not redo it, and do not \
-                     take work that another row still owns.\n\n{digest}"
-                ),
-            ));
-        }
-        Ok(messages)
-    }
-
-    /// Folds the older tool outputs of the request now being built, and tells
-    /// the row once about the stretch that began.
-    ///
-    /// Four fifths of a long request was the same tool output re-read every
-    /// round, and the fortieth reading of the first `grep` is worth nothing the
-    /// first reading was not. The log keeps them whole, so the model loses
-    /// nothing it cannot ask for again.
-    ///
-    /// It is a method rather than a block because the retry after a refusal
-    /// needs the same thing: with the window full, the cheapest reading is a
-    /// line in place of the older outputs, and a line costs less than a round
-    /// -- dropping one costs the tool call and the answer, and the work has to
-    /// be run again.
-    fn fold_round(
-        &mut self,
-        id: NodeId,
-        messages: &mut Vec<ChatMessage>,
-        rounds: usize,
-    ) -> Result<(), RunnerError> {
-        // The tail and the line are one decision, so they are one value: the
-        // fold point decides what may be carried whole, and the step decides
-        // where the line leaves it. The meter weighs the tail in the
-        // provider's own scale, because a budget in tokens is only a budget if
-        // the count is in tokens.
-        let fold = Fold::new(KEEP_RESULTS, RESULT_STEP, self.fold_at()).metered(self.meter);
-        let folded = fold_results(
-            messages,
-            |m| m.tool_call_id.as_ref().map(|_| (None, m.content.as_str())),
-            |m| &mut m.content,
-            &fold,
-        );
-        if folded.folded <= self.stubbed.get() {
-            return Ok(());
-        }
-        // A stretch is born into a conversation that may already hold folds --
-        // a row the human resumed, a queue the window restored. Those are the
-        // run's shape, and the notice that announced them is still on the row;
-        // saying the count again at "round 1" is the one line a long report did
-        // not need. What this row's own rounds do to the conversation is the
-        // news.
-        self.stubbed.set(folded.folded);
-        // Counted on the row, not only announced, so the ledger can say later
-        // what the announcer said once.
-        self.queue.folded(id);
-        if rounds > 1 {
-            // The fold prepares the round now starting, which the row has not
-            // billed yet: its number is the charged rounds plus one. A fresh
-            // row counts the same way from one.
-            let said = self
-                .queue
-                .get(id)
-                .map(|n| n.cost.rounds as usize + 1)
-                .unwrap_or(rounds);
-            let _ = self.noticed(
-                id,
-                said,
-                format!(
-                    "results: folded {} older tool {} to a line each, kept the \
-                     newest {} whole ({} of {} tokens); the log keeps them whole",
-                    folded.folded,
-                    if folded.folded == 1 {
-                        "output"
-                    } else {
-                        "outputs"
-                    },
-                    folded.whole,
-                    folded.carried,
-                    fold.tail().tokens()
-                ),
-            );
-        }
-        Ok(())
+        Ok(replay(&self.view_for_request()?))
     }
 
     /// Where a page stops and the rounds it leaves readable begin.
@@ -989,21 +534,20 @@ impl<P: Provider + Sync> Runner<P> {
     /// call is behind the page, and a tail that opens with an answer whose
     /// question is gone reads as an interruption.
     fn page_boundary(&self, view: &[pearl_log::Entry]) -> Option<(u64, usize)> {
-        let tools: Vec<usize> = view
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| e.call.is_some())
-            .map(|(at, _)| at)
-            .collect();
-        // Nothing on the wire is older than the oldest of the newest twelve
-        // outputs; with fewer than twelve, that is the first of them. With
-        // none at all there is nothing the page can leave readable, so the
-        // tail is the whole view and the page would replace nothing.
-        let mut at = match tools.len().checked_sub(KEEP_RESULTS) {
-            Some(from) => tools[from],
-            None => *tools.first()?,
-        };
+        let cap = self.fold_at() / 4;
+        let weigh = |from: usize| -> u32 { view[from..].iter().map(|e| e.weighed_tokens()).sum() };
+        let mut at = view.len();
         while at > 0 {
+            let next = at - 1;
+            if view.len() - next > 8 || weigh(next) > cap {
+                break;
+            }
+            at = next;
+        }
+        if at == 0 {
+            return None;
+        }
+        while at > 0 && at < view.len() {
             let prev = &view[at - 1];
             let torn = (view[at].call.is_some() && prev.calls.is_some())
                 || (view[at].role == EntryRole::Assistant && prev.role == EntryRole::User);
@@ -1012,21 +556,6 @@ impl<P: Provider + Sync> Runner<P> {
             }
             at -= 1;
         }
-        if at == 0 {
-            return None;
-        }
-        let cap = self.fold_at() / 4;
-        let weigh = |from: usize| -> u32 { view[from..].iter().map(|e| e.weighed_tokens()).sum() };
-        while view.len() - at > 4 && weigh(at) > cap {
-            at += 1;
-        }
-        if weigh(at) > cap {
-            // Four entries of ordinary size are too much for this window, so
-            // the page covers to the end and says so.
-            at = view.len();
-        }
-        // A tail that opens with a tool result whose call the page holds is a
-        // request the endpoint refuses.
         while at < view.len() && view[at].call.is_some() {
             at += 1;
         }
@@ -1049,20 +578,6 @@ impl<P: Provider + Sync> Runner<P> {
         let Some(page) = facts::carry(said) else {
             return Ok(false);
         };
-        // A page stands in for every answer before it, so it has to say what
-        // is still owed: without that line the promises of the rows it covers
-        // leave the conversation with it. The page is not taken, and the round
-        // after is told why -- refusing costs one sentence, where taking it
-        // costs work nobody can recover.
-        if !facts::carries_the_owed(&page) {
-            self.page_refused = true;
-            let _ = self.noticed(
-                id,
-                round,
-                "history: a page that does not say what is still owed was not taken",
-            );
-            return Ok(false);
-        }
         let last = self.store.watermark();
         if last == 0 {
             return Ok(false);
@@ -1076,12 +591,6 @@ impl<P: Provider + Sync> Runner<P> {
         // the same words verbatim.
         let view = self.view_for_request()?;
         let Some((boundary, kept)) = self.page_boundary(&view) else {
-            self.page_nothing = true;
-            let _ = self.noticed(
-                id,
-                round,
-                "history: a page that would have replaced nothing was not taken",
-            );
             return Ok(false);
         };
         // A page that weighs more than the rounds it stands in for buys no
@@ -1351,14 +860,6 @@ impl<P: Provider + Sync> Runner<P> {
             settings: self.settings.clone(),
             gauge: self.gauge.clone(),
             tools: self.tools.as_ref().map(|tools| tools.fork_line(scratch)),
-            launch_root: self.launch_root.clone(),
-            launch_tools: match (&self.launch_tools, &self.launch_root, &self.launch_ops) {
-                (Some(tools), Some(root), Some(ops)) => Some(tools.rebound(root, ops.clone())),
-                _ => None,
-            },
-            launch_ops: self.launch_ops.clone(),
-            worktree_ops: self.worktree_ops.clone(),
-            root_for: None,
             lane: self.lane.clone(),
             claims: self.claims.clone(),
             net: self.net,
@@ -1370,12 +871,9 @@ impl<P: Provider + Sync> Runner<P> {
             read: None,
             read_view: 0,
             ceiling: None,
-            stubbed: std::cell::Cell::new(0),
             spend_told: std::collections::HashMap::new(),
             cache: std::collections::HashMap::new(),
             asking: None,
-            page_refused: false,
-            page_nothing: false,
             images_logged: std::collections::HashMap::new(),
         }
     }
@@ -1457,20 +955,6 @@ impl<P: Provider + Sync> Runner<P> {
         let Some(id) = chosen.or_else(|| self.queue.next_queued()) else {
             return Ok(None);
         };
-        // A child back in line is not a task of the human's: it goes on in
-        // its own log and its own copy, with the rounds it already did, and
-        // not in this conversation. Dispatch would give it this store and
-        // these hands, which is a different task wearing its title. A part of
-        // a topic has a parent too, and it is an ordinary task.
-        if self
-            .queue
-            .get(id)
-            .and_then(|n| n.parent)
-            .and_then(|parent| self.queue.get(parent))
-            .is_some_and(|parent| parent.form != Form::Topic)
-        {
-            return self.resume_child(id).await;
-        }
         let ran = self.step_task(id).await;
         // Every exit lands here, so a round is written whatever ended the
         // task: an answer, a refusal, a cancel, or the round limit.
@@ -1512,7 +996,6 @@ impl<P: Provider + Sync> Runner<P> {
         // written before the rounds fold, because a row with nothing to fold
         // still leaves a line.
         if let Some(row) = self.queue.get(id) {
-            self.advance_resolve_base(&row);
             let stopped = match row.state {
                 NodeState::Failed => row.error.clone(),
                 NodeState::Cancelled => Some(String::from("the human stopped it")),
@@ -1522,50 +1005,6 @@ impl<P: Provider + Sync> Runner<P> {
                 .leave(id, facts::handover(&row, stopped.as_deref()))?;
         }
         Ok(())
-    }
-
-    /// A finished resolve row is the decision for its conflicted path: move
-    /// the path's base to the trunk's current bytes so the next landing
-    /// carries the resolved worktree content instead of refusing it again.
-    fn advance_resolve_base(&self, row: &pearl_core::Node) {
-        if row.state != NodeState::Done || !row.title.starts_with(WORKTREE_RESOLVE) {
-            return;
-        }
-        let topic = topic_from_hint(row).or_else(|| {
-            self.topic
-                .as_deref()
-                .and_then(|topic| topic.parse::<NodeId>().ok())
-        });
-        let Some(topic) = topic else {
-            return;
-        };
-        let Some(binding) = self.queue.worktree_of(topic) else {
-            return;
-        };
-        let Some(root) = self.launch_root.as_ref() else {
-            return;
-        };
-        let rel = std::path::Path::new(row.title[WORKTREE_RESOLVE.len()..].trim());
-        if rel.as_os_str().is_empty()
-            || rel.is_absolute()
-            || rel.components().any(|part| {
-                matches!(
-                    part,
-                    std::path::Component::ParentDir
-                        | std::path::Component::RootDir
-                        | std::path::Component::Prefix(_)
-                )
-            })
-        {
-            return;
-        }
-        let snapshot = std::fs::read(root.join(rel))
-            .ok()
-            .map(|bytes| pearl_tools::FileSnapshot::of(&bytes));
-        let _ = pearl_tools::worktree::advance_base(
-            std::path::Path::new(&binding.path),
-            &[(rel.to_path_buf(), snapshot)],
-        );
     }
 
     /// Write the rounds this task has been billed for and the log has not
@@ -1597,60 +1036,7 @@ impl<P: Provider + Sync> Runner<P> {
         // Which row is in hand is what the view is read against, so it is said
         // before anything is measured: the room below is this row's request,
         // and a reading taken under the row before it priced the wrong line.
-        let resolve_topic = self.resolve_topic(id);
-        let topic = self.queue.topic_of(id).or(resolve_topic);
-        // A landing is a row, so the human can read it and undo it. It does
-        // not ask the model: the machine checked every path against the base
-        // before a byte moved, and a model's account of that is worth less
-        // than the ledger entry (ADR 95).
-        if let Some(target) = self.landing_target(id) {
-            self.queue.start(id)?;
-            if let Some(lane) = self.lane.clone() {
-                match lane
-                    .acquire(
-                        &self.queue,
-                        id,
-                        String::from("land worktree"),
-                        std::time::Duration::from_secs(60),
-                    )
-                    .await
-                {
-                    Ok(guard) => {
-                        let outcome = self.land_worktree(target, id);
-                        drop(guard);
-                        self.settle_landing(id, outcome)?;
-                    }
-                    Err(LaneWait::Cancelled) => {}
-                    Err(LaneWait::TimedOut(at)) => {
-                        self.queue
-                            .fail(id, format!("not landed: waited {at:?} for the write lane"))?;
-                    }
-                }
-            } else {
-                let outcome = self.land_worktree(target, id);
-                self.settle_landing(id, outcome)?;
-            }
-            return Ok(Some(id));
-        }
-        // The row's topic decides which tree its hands stand in. This is
-        // done here, before the request is built, so the ground the model
-        // reads and the files the tools touch are the same tree. Switching
-        // back to the launch root is the other half: a bare row after a
-        // worktree row must not write into that topic's tree.
-        let bound = topic.and_then(|t| {
-            self.queue
-                .get(t)
-                .and_then(|n| n.worktree.clone())
-                .map(|w| (t, std::path::PathBuf::from(w.path)))
-        });
-        let standing = self.tools.as_ref().map(|t| t.root().to_path_buf());
-        match bound {
-            Some((t, path)) if standing.as_ref() != Some(&path) => {
-                self.stand_in_topic_root(t, &path);
-            }
-            None if self.root_for.is_some() => self.stand_in_launch_root(),
-            _ => {}
-        }
+        let topic = self.queue.topic_of(id);
         self.task = Some(id);
         self.topic = topic.map(|h| h.to_string());
         self.store.in_topic(self.topic.clone());
@@ -1667,7 +1053,6 @@ impl<P: Provider + Sync> Runner<P> {
                     .fold(0u32, |n, e| n.saturating_add(e.weighed_tokens()))
             })
             .unwrap_or(0);
-        self.stubbed.set(0);
         let title = self
             .queue
             .get(id)
@@ -1712,46 +1097,10 @@ impl<P: Provider + Sync> Runner<P> {
         // How many rounds in a row have asked for exactly one read. A run of
         // them is a task reading instead of working, and the loop says so in
         // the round's own answer rather than letting it stay silent.
-        let mut single_calls = 0usize;
-        // Whether this stretch has changed anything yet. Said in every round's
-        // own answer while it has not: the model that answers a request with
-        // words is the one who can tell what the words are worth, and the
-        // number it reads costs nothing but the fingerprint it already takes.
-        let mut stirred = false;
-        // The round on which the tree last moved, this stretch. A row that
-        // reads without changing anything is what the loop calls tipsy, and
-        // the count is the one fact behind that word.
-        let mut moved_at = 0usize;
-        // The calls the last round asked for. A round of one call after
-        // another is a conversation held one question at a time.
-        let mut last_calls = 0usize;
-        // A read the model already made: the arguments, how many tool answers
-        // the conversation held when it was answered, the round, and the text.
-        // The count is what makes the answer findable again after a fold: the
-        // messages are rebuilt and renumbered, the number of tool answers is
-        // not.
-        let mut reads: std::collections::HashMap<String, (usize, usize, String)> =
-            std::collections::HashMap::new();
-        // The files this stretch has already looked at, and the round it
-        // looked at them: a look that touches a known path is a re-read, and
-        // the model that re-reads pays a full window to meet text it already
-        // had. The flag says the re-read was named once; naming it again on
-        // every round is noise, not signal. A fold empties the map -- after
-        // one, the old text is gone and a re-read is a first read.
-        let mut seen: std::collections::HashMap<String, (usize, bool)> =
-            std::collections::HashMap::new();
         // One correction per task. An endpoint that refuses the retry too is
         // refusing something else, and looping would spend the human's money
         // finding that out.
         let mut taught = false;
-        // One retry for the missing price. A first answer without a plan has
-        // not promised anything, and tools must not run on that answer. A
-        // second answer without one is a fault to read in the report, not a
-        // loop to pay for.
-        let mut price_retried = false;
-        let mut price_retry_pending = false;
-        // The rounds in a row that answered in call markup, this stretch.
-        let mut mute = 0usize;
         // One recovery per task. An endpoint that refuses the folded request
         // too is refusing something a shorter history will not fix.
         let mut overflowed = false;
@@ -1807,48 +1156,6 @@ impl<P: Provider + Sync> Runner<P> {
                 self.store.append(EntryRole::User, said.clone())?;
                 messages.push(ChatMessage::new(Role::User, said));
             }
-            // Everything true of the row, in one message, rebuilt every
-            // round: the room left against the point, how the row reads,
-            // whether the tree has moved, and what this tree's last rows
-            // promised and spent. One place writes these words, so a fact
-            // cannot arrive in a tool result on one branch and not at all on
-            // another -- and a fact rebuilt from the row cannot be folded
-            // away, because it is never stored in the stream.
-            let price_owed = price_retry_pending;
-            price_retry_pending = false;
-            let told = facts::Row {
-                round: rounds,
-                carried: self.read_view,
-                point: self.fold_at(),
-                changed: stirred,
-                since: rounds.saturating_sub(1).saturating_sub(moved_at),
-                calls: last_calls,
-                fresh: new_share(&self.queue.bills_since(id, 0)),
-                ledger: &self.queue.priced(5),
-                settled: &self.queue.settled(5),
-                price_owed,
-                refused: self.page_refused,
-                covered_nothing: self.page_nothing,
-            };
-            // A row that reads drunk is asked for words, and the door is shut
-            // for that round: an instruction under a list of tools is advice,
-            // and the log this came from is a row that read the same file
-            // fifteen rounds running while every tool stayed on the table.
-            let drunk = matches!(facts::sober(&told).0, facts::Sober::Drunk);
-            let facts = facts::row(&told);
-            self.page_refused = false;
-            self.page_nothing = false;
-            if !facts.is_empty() {
-                // Before the last thing the human said, never after it: a
-                // greeting is the request, and a request with a gauge under it
-                // reads as the gauge being what was asked. On later rounds the
-                // last turn is a tool result, and the facts lead it.
-                let at = match messages.last().map(|m| m.role) {
-                    Some(Role::User) => messages.len() - 1,
-                    _ => messages.len(),
-                };
-                messages.insert(at, ChatMessage::new(Role::User, facts));
-            }
             // The clock starts before the fold and before any retry, because
             // it is the human's wait that the line reports, not the length of
             // the call that finally answered.
@@ -1857,12 +1164,6 @@ impl<P: Provider + Sync> Runner<P> {
             // so the number on the screen while the human waits and the time
             // in `round N` when the answer lands are one reading.
             self.queue.round_began(id, began);
-            // The older outputs are a line each. Four fifths of a long
-            // request was the same tool output re-read every round, and the
-            // fortieth reading of the first `grep` is worth nothing the first
-            // reading was not. The log keeps them whole, so the model loses
-            // nothing it cannot ask for again.
-            self.fold_round(id, &mut messages, rounds)?;
             // The wait for the model is the longest silence the human sits
             // through, so the task says what it is waiting for. A note is
             // presentation: a cancelled node refuses it and the work goes on.
@@ -1871,14 +1172,28 @@ impl<P: Provider + Sync> Runner<P> {
             // bill and the gauge charge are written from this name, not from
             // whatever the selected row holds when the answer lands.
             let asked_model = self.settings.model();
+            self.read_view = messages
+                .iter()
+                .map(|m| estimate_text(&m.content))
+                .sum::<u32>();
+            let mut request_messages = messages.clone();
+            request_messages.push(ChatMessage::new(
+                Role::User,
+                facts::status(
+                    rounds,
+                    self.read_view,
+                    self.settings.window(),
+                    self.fold_at(),
+                ),
+            ));
             let request = CompletionRequest {
                 model: asked_model.clone(),
                 effort: self.settings.effort(),
                 dialect: self.settings.dialect(),
                 window: self.settings.window(),
-                messages: messages.clone(),
+                messages: request_messages,
                 stream: false,
-                tools: if drunk { Vec::new() } else { specs.clone() },
+                tools: specs.clone(),
             };
             // A provider that refuses ends this task, not the run: the
             // surface still has a queue and the human still has other work.
@@ -1955,7 +1270,6 @@ impl<P: Provider + Sync> Runner<P> {
                     // newest rounds and one line saying what is missing -- and
                     // the log keeps every word of them.
                     messages = self.messages()?;
-                    self.fold_round(id, &mut messages, rounds)?;
                     let mut dropped = 0usize;
                     let weigh = |messages: &[ChatMessage]| -> u32 {
                         messages.iter().map(|m| estimate_text(&m.content)).sum()
@@ -1971,7 +1285,6 @@ impl<P: Provider + Sync> Runner<P> {
                     if dropped > 0 {
                         messages.insert(1, ChatMessage::new(Role::User, facts::left_out(dropped)));
                     }
-                    messages.push(ChatMessage::new(Role::User, facts::page_needed()));
                     continue;
                 }
                 Err(e) => {
@@ -1980,62 +1293,7 @@ impl<P: Provider + Sync> Runner<P> {
                 }
             };
             let root = self.tools.as_ref().map(|tools| tools.root().to_path_buf());
-            // The row's first answer is its price, and the price is not the
-            // answer: a round that said `answer` while doing nothing but
-            // counting the work spent the human's money on the one line they
-            // read first, under the name of the round that finishes it. A
-            // round that priced the work and started reading in the same
-            // message did the read, so its line says the read and the promise
-            // waits for the line above the rounds.
-            let unpriced = self.queue.plan(id).is_none();
-            let written = if unpriced {
-                pearl_core::Plan::parse(&completion.content)
-            } else {
-                None
-            };
-            // A price written after the tool ran is a report, not an estimate.
-            // The first answer without a plan is kept in the log and billed,
-            // then the row asks once for the price before anything runs. The
-            // second answer is allowed through even without one: a fault that
-            // survives a correction belongs in the report, not in a loop.
-            if unpriced && written.is_none() && !price_retried {
-                price_retried = true;
-                price_retry_pending = true;
-                if !completion.content.trim().is_empty() {
-                    self.store
-                        .append(EntryRole::Assistant, completion.content.clone())?;
-                }
-                self.learn(
-                    id,
-                    &messages,
-                    completion.usage,
-                    began.elapsed().as_millis() as u64,
-                    String::from("no plan"),
-                    rounds,
-                    &asked_model,
-                    request_images(&messages),
-                );
-                let _ = self.queue.note(id, "no plan: asking for the price again");
-                let correction = facts::plan_needed();
-                self.store.append(EntryRole::User, correction.clone())?;
-                // Keep the messages already shaped for this request. Rebuilding
-                // from the log would drop the room line in front of the task
-                // and move the history the cached prompt depends on (ADR 60).
-                messages.push(ChatMessage::new(
-                    Role::Assistant,
-                    completion.content.clone(),
-                ));
-                messages.push(ChatMessage::new(Role::User, correction));
-                continue;
-            }
-            let priced = written;
-            let mut note = work(&completion, root.as_deref());
-            if priced.is_some() && !completion.wants_tools() {
-                // The promise's numbers are drawn once, above the rounds, in
-                // full. This note names the round as the price without saying
-                // them again; the plan is recorded on the row below.
-                note = String::from("plan");
-            }
+            let note = work(&completion, root.as_deref());
             self.learn(
                 id,
                 &messages,
@@ -2046,16 +1304,6 @@ impl<P: Provider + Sync> Runner<P> {
                 &asked_model,
                 request_images(&messages),
             );
-            // The promise is recorded as soon as it is read, whatever the
-            // round went on to do with it. Recorded only on the way to the
-            // answer, a price written beside a tool call was dropped -- the
-            // round took the tool branch and never reached the block below --
-            // and the row spent its whole life with plan `None` while the
-            // model believed it had priced the work.
-            if let Some(plan) = priced {
-                self.queue.plan_the_row(id, plan)?;
-            }
-
             if self.halted(id) {
                 self.store.append(
                     EntryRole::User,
@@ -2063,29 +1311,8 @@ impl<P: Provider + Sync> Runner<P> {
                 )?;
                 return Ok(Some(id));
             }
-            // A call written in words is a call that never ran. A provider
-            // that leaks its own tool syntax into `content` gives a round
-            // whose words are markup, and the wire carries no call for it:
-            // nothing was written, and the dump is not the answer to what the
-            // row was asked. Settling it would put Done over words nobody can
-            // read, so the words go to the log, the row is told that the call
-            // did not run, and the round after it is the one that answers --
-            // bounded, because a model that says it three times is a fault to
-            // read about, not a loop to pay for.
-            let ran_tools = completion.wants_tools()
-                && (self.tools.is_some() || wants_fanout(&completion) || wants_ask(&completion));
-            if !ran_tools && facts::words_carry_a_call(&completion.content) {
-                self.store
-                    .append(EntryRole::Assistant, completion.content.clone())?;
-                mute += 1;
-                if mute >= MUTE_LIMIT {
-                    self.queue.fail(id, facts::never_words(mute))?;
-                    return Ok(Some(id));
-                }
-                self.store.append(EntryRole::User, facts::call_in_words())?;
-                messages = self.messages()?;
-                continue;
-            }
+            let ran_tools =
+                completion.wants_tools() && (self.tools.is_some() || wants_ask(&completion));
             if ran_tools {
                 messages.push(ChatMessage::assistant_calls(completion.tool_calls.clone()));
                 self.store.append_asked(
@@ -2135,8 +1362,7 @@ impl<P: Provider + Sync> Runner<P> {
                     self.store.append_answered(call.id.clone(), said.clone())?;
                     messages.push(ChatMessage::tool_result(call.id.clone(), said));
                 }
-                // Ordinary tools run through the registry; fan-out is the
-                // loop's own move, because it needs the queue and the pool.
+                // Ordinary tools run through the shared registry.
                 {
                     if let Some(tools) = &mut self.tools {
                         let tools_began = std::time::Instant::now();
@@ -2164,7 +1390,7 @@ impl<P: Provider + Sync> Runner<P> {
                             .tool_calls
                             .iter()
                             .enumerate()
-                            .filter(|(_, call)| call.function.name != FANOUT)
+                            .filter(|(_, call)| !call.function.name.is_empty())
                             .filter(|(_, call)| call.function.name != ASK)
                             .filter(|(_, call)| call.function.name != REQUEST_IMAGE)
                             .filter(|(_, call)| call.function.name != "look")
@@ -2182,30 +1408,6 @@ impl<P: Provider + Sync> Runner<P> {
                                 .queue
                                 .note(id, act(&call.function.name, args, Some(&root)));
                         }
-                        // Three calls in one message are the round the ground
-                        // asks for; one call is a round that re-sends the whole
-                        // conversation to do one thing. The count is what the
-                        // loop says out loud once it has seen three in a row,
-                        // whatever the tool: a read is where it shows first,
-                        // but a shell command asked for alone is the same
-                        // round-trip in slower clothes.
-                        let single_call = asked.len() == 1;
-                        single_calls = if single_call { single_calls + 1 } else { 0 };
-                        // The words are not the evidence. A round that writes
-                        // a scratch script in /tmp names a write and changed
-                        // nothing of the row's, and a survey made of those is
-                        // still a survey: on the log this was read from, a
-                        // row wrote fifteen such scripts and never touched a
-                        // file of its own. So the count is measured -- the
-                        // workspace's fingerprints before the calls and after
-                        // -- and `a_look` only decides what to call the round
-                        // when a row has no hands to change anything with.
-                        let looked = !asked.is_empty()
-                            && asked.iter().all(|(at, _)| {
-                                let call = &completion.tool_calls[*at];
-                                a_look(&call.function.name, &call.function.arguments)
-                            });
-                        let before = fingerprints(tools);
                         let readings = asked.len() > 1
                             && asked.iter().all(|(at, _)| {
                                 matches!(
@@ -2235,12 +1437,6 @@ impl<P: Provider + Sync> Runner<P> {
                                 outputs.push(tools.call(&call.function.name, args.clone()).await);
                             }
                         }
-                        let worked = match (before, fingerprints(tools)) {
-                            (Some(before), Some(after)) => before != after,
-                            // A row without hands has no workspace to measure,
-                            // so the command's words are all there is to read.
-                            _ => !looked,
-                        };
                         // `look` is a host tool: pixels are not a string, so
                         // its answer is built here rather than by the shell
                         // registry. The log keeps the reference beside the
@@ -2257,7 +1453,6 @@ impl<P: Provider + Sync> Runner<P> {
                                 Ok(found) => found,
                                 Err(why) => (why, Vec::new(), Vec::new()),
                             };
-                            let said = format!("{said}\n[round {rounds}]");
                             // The tool answer already carried these pixels.
                             // Mark them sent so the next human turn does not
                             // send the same picture a second time.
@@ -2276,122 +1471,21 @@ impl<P: Provider + Sync> Runner<P> {
                                 ChatMessage::tool_result(call.id.clone(), said).with_images(parts),
                             );
                         }
-                        for ((at, _), mut output) in asked.iter().zip(outputs) {
+                        for ((at, _), output) in asked.iter().zip(outputs) {
                             let call = &completion.tool_calls[*at];
                             if let Some(notice) = output.notice.clone() {
                                 let _ = self.noticed(id, rounds, notice);
                             }
-                            // A file read twice, unchanged, is the same text
-                            // paid for twice. Said as a line when the first
-                            // copy is still in the window: once it has been
-                            // folded away, the model would be told to look at
-                            // text it can no longer see.
-                            if call.function.name == "read" {
-                                let held =
-                                    messages.iter().filter(|m| m.tool_call_id.is_some()).count();
-                                match reads.get(&call.function.arguments) {
-                                    Some((at, round, body))
-                                        if *body == output.content
-                                            && held.saturating_sub(*at) <= KEEP_RESULTS =>
-                                    {
-                                        output.content = format!(
-                                            "[unchanged since round {round}: the file has not \
-                                             changed, and the text you read then is above]"
-                                        );
-                                    }
-                                    _ => {
-                                        reads.insert(
-                                            call.function.arguments.clone(),
-                                            (held, rounds, output.content.clone()),
-                                        );
-                                    }
-                                }
-                            }
-                            // The log keeps the answer as the tool gave it:
-                            // the round number is the loop talking, not the
-                            // tool, and a replay must not inherit it.
                             self.store
                                 .append_answered(call.id.clone(), output.content.clone())?;
-                            let mut said = output.content;
-                            // A look at a file this stretch already read is
-                            // named once: the window was paid to carry the
-                            // text once, and paying again to meet the same
-                            // words is a re-read the loop can see and the
-                            // model cannot. A call that is not a look may
-                            // have written -- a file the row itself changed
-                            // is a file whose old text is gone, and a look
-                            // at it again is fresh.
-                            let is_look = a_look(&call.function.name, &call.function.arguments);
-                            for path in touched(&call.function.name, &call.function.arguments) {
-                                match seen.get(&path).copied() {
-                                    Some((at, false)) if is_look => {
-                                        seen.insert(path.clone(), (at, true));
-                                        said.push_str(&format!(
-                                            "\n[the loop: {path} was already read in round {at}]"
-                                        ));
-                                    }
-                                    Some(known) if is_look => {
-                                        seen.insert(path, known);
-                                    }
-                                    _ if is_look => {
-                                        seen.insert(path, (rounds, false));
-                                    }
-                                    _ => {
-                                        seen.remove(&path);
-                                    }
-                                }
-                            }
-                            if single_calls >= 3 {
-                                said.push_str(&format!(
-                                    "\n[the loop: {single_calls} rounds in a row have each \
-                                     asked for one call; the calls you already know you \
-                                     need belong in one message]"
-                                ));
-                            }
-                            if call.function.name == "bash" {
-                                if let Ok(args) =
-                                    serde_json::from_str::<Value>(&call.function.arguments)
-                                {
-                                    if let Some(command) =
-                                        args.get("command").and_then(Value::as_str)
-                                    {
-                                        if let Some(nudge) = sed_range_nudge(command) {
-                                            said.push_str(&format!("\n[the loop: {nudge}]"));
-                                        }
-                                    }
-                                }
-                            }
-                            said.push_str(&format!("\n[round {rounds}]"));
+                            let said = truncate_output(&output.content);
                             messages.push(ChatMessage::tool_result(call.id.clone(), said));
                         }
                         // The round's line is one round-trip: the model's wait
                         // and the tools it asked for.
                         self.queue
                             .add_time(id, tools_began.elapsed().as_millis() as u64);
-                        stirred |= worked;
-                        last_calls = asked.len();
-                        if worked {
-                            moved_at = rounds;
-                        }
                     }
-                }
-                for call in &completion.tool_calls {
-                    if call.function.name != FANOUT {
-                        continue;
-                    }
-                    let fanout_began = std::time::Instant::now();
-                    let _ = self.queue.note(id, "fanning out");
-                    let text = self.fanout(id, &call.function.arguments).await;
-                    // The round is what the human waited for. Children pay
-                    // their own rows, but this row's bill was the one holding
-                    // the conversation while they ran.
-                    self.queue
-                        .add_time(id, fanout_began.elapsed().as_millis() as u64);
-                    self.store.append_answered(call.id.clone(), text.clone())?;
-                    messages.push(ChatMessage::tool_result(
-                        call.id.clone(),
-                        format!("{text}\n[round {rounds}]"),
-                    ));
                 }
                 // A page written on this round stands in for the rounds before
                 // it, this one included: the round is the page's own source,
@@ -2400,35 +1494,12 @@ impl<P: Provider + Sync> Runner<P> {
                 if self.take_page(id, rounds, &completion.content)? {
                     messages = self.messages()?;
                 }
-                // A round that priced the work and started it in the same
-                // message is a round the price block below never sees, so the
-                // words the price owes the model are said here, after the last
-                // result: a tool message has to follow the call it answers.
-                if let Some(plan) = priced {
-                    messages.push(ChatMessage::new(Role::User, facts::plan_taken(Some(plan))));
-                }
                 continue;
             }
 
             self.keep_thinking(id, &completion)?;
             self.store
                 .append(EntryRole::Assistant, completion.content.clone())?;
-            // A row's first message says what the work will cost. The number
-            // is recorded and never gates anything: it is what the row
-            // promised, and the promise is read back to it every round against
-            // what it has spent. A question asked before a spend hands the
-            // decision to the human; the row does the work it was given.
-            if let Some(plan) = priced {
-                // The price is not the work. The round after it is, so the
-                // loop goes on with the words the row owes itself: a row that
-                // answers with a price has answered nothing yet.
-                messages.push(ChatMessage::new(
-                    Role::Assistant,
-                    completion.content.clone(),
-                ));
-                messages.push(ChatMessage::new(Role::User, facts::plan_taken(Some(plan))));
-                continue;
-            }
             // What this row wrote, so the report can say whether its work
             // happened. The ledger names the task behind every write; a
             // whole-tree comparison taken across the row would also name paths
@@ -2464,24 +1535,7 @@ impl<P: Provider + Sync> Runner<P> {
                 messages = self.messages()?;
                 continue;
             }
-            // A row that read drunk was asked for words and has answered in
-            // them, so the work is not finished -- it is out of this row's
-            // hands. The moves it would have offered are not offered here: a
-            // key the human has to press to continue the row is the work
-            // handed back over their head, and what the row can name it can
-            // start. The first move becomes the row after it, which is queued
-            // and goes on at once; the words that would have offered the
-            // moves are not the answer, so the answer is what is left of it.
-            let answered = if drunk {
-                let (words, moves) = pearl_core::next::split(&said);
-                if let Some(the_move) = moves.first() {
-                    self.queue.continue_after(id, the_move.clone())?;
-                }
-                words.to_string()
-            } else {
-                said
-            };
-            self.queue.complete(id, answered)?;
+            self.queue.complete(id, said)?;
             return Ok(Some(id));
         }
     }
@@ -2673,911 +1727,6 @@ impl<P: Provider + Sync> Runner<P> {
     {
         pearl_runtime::serve(self, stop).await
     }
-
-    /// Fan a running node out into child tasks, each with its own derived
-    /// log. The children are the parallel execution; the human keeps one
-    /// focus on the parent. The parent finishes only when every child settles.
-    pub fn spawn(
-        &mut self,
-        parent: NodeId,
-        titles: &[impl AsRef<str>],
-    ) -> Result<Vec<Spawned>, RunnerError> {
-        let pool = SubagentPool::new(self.store.dir()).with_own(
-            self.tools
-                .as_ref()
-                .map(|t| t.own().clone())
-                .unwrap_or_default(),
-        );
-        let workspace = self.tools.as_ref().map(|t| t.root().to_path_buf());
-        Ok(pool.spawn(&mut self.queue, parent, titles, workspace.as_deref())?)
-    }
-
-    /// Run the children of a fan-out at the same time, each in its own
-    /// workspace copy, and settle each one as its result arrives. The queue
-    /// marks every child running before the fan-in, so the surface shows them
-    /// all in flight while they are, and the human's focus never leaves the
-    /// parent.
-    pub async fn run_children(
-        &mut self,
-        spawned: &[Spawned],
-        row: NodeId,
-    ) -> Result<usize, RunnerError> {
-        // A child has the hands its parent has, because its work lands: the
-        // copy keeps two children from colliding, and `land` puts what one of
-        // them changed into the trunk as one op (M125).
-        let mut titles = Vec::with_capacity(spawned.len());
-        for s in spawned {
-            titles.push(
-                self.queue
-                    .get(s.child)
-                    .map(|n| n.title.clone())
-                    .unwrap_or_default(),
-            );
-            self.queue.start(s.child)?;
-        }
-
-        let provider = &self.provider;
-        let settings = &self.settings;
-        let queue = &self.queue;
-        let gauge = &self.gauge;
-        let hands = self.tools.as_ref();
-        let runs = spawned.iter().zip(titles).map(|(s, title)| async move {
-            let settled = match Store::open(&s.log) {
-                Ok(store) => {
-                    let tools = child_tools(hands, queue, &s.workspace, &s.log, s.child);
-                    run_child(
-                        provider,
-                        settings,
-                        title,
-                        store,
-                        tools,
-                        queue.clone(),
-                        s.child,
-                        gauge.clone(),
-                    )
-                    .await
-                }
-                Err(e) => Err(e.to_string()),
-            };
-            (s.child, settled)
-        });
-        let outcomes = futures::future::join_all(runs).await;
-
-        let mut settled = 0;
-        for (child, result) in outcomes {
-            let Some(spawn) = spawned.iter().find(|s| s.child == child) else {
-                continue;
-            };
-            self.settle_child(spawn, result, row)?;
-            settled += 1;
-        }
-        Ok(settled)
-    }
-
-    /// Put a child's ending on its row: what it answered and what that lands
-    /// in the trunk, that it stopped for want of rounds and may go on, or why
-    /// it failed with its copy kept as the only record of the attempt.
-    fn settle_child(
-        &mut self,
-        spawn: &Spawned,
-        ended: Result<Ending, String>,
-        row: NodeId,
-    ) -> Result<(), RunnerError> {
-        let child = spawn.child;
-        // Where the row stands decides what its last stretch leaves behind.
-        //
-        // A row the human stopped with the space bar is going on: the next
-        // stretch begins against the copy it was given and the before-snapshot
-        // beside its log, so a paused child keeps both (ADR 61). Its rounds
-        // stop where they stand, and nothing about the stretch is landed or
-        // thrown away.
-        //
-        // The human's cancel walks the tree, so a child can be settled by the
-        // press before its last round is read back here. There is no row left
-        // to report to, and work nobody asked for any more does not land in
-        // the trunk -- nor does the work of a row that failed, because a copy
-        // left behind in the scratch root is never read again. What it wrote
-        // is still in its own log, which is where the row is read.
-        match self.queue.get(child).map(|node| node.state) {
-            Some(NodeState::Paused) => return Ok(()),
-            Some(NodeState::Running) => {}
-            _ => {
-                Self::unmake(&spawn.workspace);
-                return Ok(());
-            }
-        }
-        // A landing happens at the end of the child's last round. Naming that
-        // round is what places the line in the child's report, where the
-        // rounds above it already say what the landing concluded.
-        let round = self.queue.get(child).map_or(0, |n| n.bills.len());
-        match ended {
-            Ok(Ending::Answered(text)) => {
-                let landing = self.land(spawn, row).unwrap_or_else(|why| {
-                    Landing::Refused(Refusal {
-                        why,
-                        conflicts: Vec::new(),
-                    })
-                });
-                let landed = match landing {
-                    Landing::Landed(said) => {
-                        let _ = self.noticed(child, round, said);
-                        true
-                    }
-                    Landing::None => true,
-                    Landing::Refused(refusal) => {
-                        // A conflict leaves the child's version of that path
-                        // in its copy. Throwing the copy away made the report
-                        // say work had been done that nobody could find. Keep
-                        // it and name every path still there, with both
-                        // versions, so the next round need not open a diff.
-                        let mut said = format!("not landed: {}", refusal.why);
-                        for (path, child_text, trunk_text) in &refusal.conflicts {
-                            said.push_str(&format!(
-                                " | child's {}: {} | trunk's {}: {}",
-                                path.display(),
-                                child_text,
-                                path.display(),
-                                trunk_text
-                            ));
-                        }
-                        if !spawn.workspace.as_os_str().is_empty() {
-                            said.push_str(&format!(
-                                " | its work is in {}",
-                                spawn.workspace.display()
-                            ));
-                        }
-                        let _ = self.noticed(child, round, pearl_core::one_line(&said));
-                        if !refusal.conflicts.is_empty() {
-                            self.open_resolve_row(row, &refusal);
-                        }
-                        false
-                    }
-                };
-                self.queue.complete(child, text)?;
-                // Only a landing that reached the trunk leaves a second
-                // workspace that belongs to nobody. A refused one keeps its
-                // copy as the only record of what the child wrote.
-                if landed {
-                    Self::unmake(&spawn.workspace);
-                }
-            }
-            Err(why) => {
-                // A child that failed has not landed, so what it wrote is
-                // still only in its copy -- and that copy is the only record
-                // of the attempt. It is named and kept, and the human throws
-                // it away when they are done with it.
-                let kept = (!spawn.workspace.as_os_str().is_empty())
-                    .then(|| spawn.workspace.display().to_string());
-                let said = match kept {
-                    Some(dir) => format!("{why} (its work is in {dir})"),
-                    None => why,
-                };
-                self.queue.fail(child, said)?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Which topic a resolve row is for, from its steering marker.
-    fn resolve_topic(&self, id: NodeId) -> Option<NodeId> {
-        let node = self.queue.get(id)?;
-        node.title
-            .starts_with(WORKTREE_RESOLVE)
-            .then(|| topic_from_hint(&node))
-            .flatten()
-    }
-
-    /// Settle a landing row without letting a mechanical failure kill the
-    /// runner: the row fails in words, the binding and tree stay, and the next
-    /// row runs.
-    fn settle_landing(
-        &mut self,
-        id: NodeId,
-        outcome: Result<String, RunnerError>,
-    ) -> Result<(), RunnerError> {
-        match outcome {
-            Ok(said) => {
-                self.queue.complete(id, said)?;
-            }
-            Err(why) => {
-                self.queue.fail(id, format!("landing failed: {why}"))?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Which topic a landing row is for. The id travels in the row's own
-    /// steering, so a restored row knows its tree without a second index.
-    fn landing_target(&self, id: NodeId) -> Option<NodeId> {
-        let node = self.queue.get(id)?;
-        if !node.title.starts_with(WORKTREE_LANDING) {
-            return None;
-        }
-        topic_from_hint(&node).or_else(|| {
-            node.title
-                .strip_prefix(WORKTREE_LANDING)
-                .and_then(|rest| rest.split_whitespace().last())
-                .and_then(|id| id.parse::<NodeId>().ok())
-        })
-    }
-
-    /// Put one topic's worktree into the trunk as one undoable landing.
-    /// The worktree keeps its own ledger; only this op crosses into the
-    /// launch's ledger (ADR 95).
-    fn land_worktree(&mut self, topic: NodeId, row: NodeId) -> Result<String, RunnerError> {
-        let Some(binding) = self.queue.get(topic).and_then(|node| node.worktree.clone()) else {
-            return Ok(String::from("this topic no longer has a worktree to land"));
-        };
-        let path = std::path::PathBuf::from(&binding.path);
-        let node = self.queue.get(topic);
-        let title = node
-            .as_ref()
-            .map(|node| node.title.clone())
-            .unwrap_or_else(|| String::from("the worktree"));
-        if let Some(node) = &node {
-            let unfinished: Vec<String> = node
-                .children
-                .iter()
-                .filter_map(|child| self.queue.get(*child))
-                .filter(|child| !child.is_settled())
-                .map(|child| child.title.clone())
-                .collect();
-            if !unfinished.is_empty() {
-                return Ok(pearl_core::one_line(&format!(
-                    "not landed: \"{title}\" still has unfinished work ({}); wait for it or cancel it before landing",
-                    unfinished.join(", ")
-                )));
-            }
-        }
-        if !path.is_dir() {
-            return Err(RunnerError::Workspace(format!(
-                "this topic's worktree is gone: {}",
-                path.display()
-            )));
-        }
-        if !pearl_tools::worktree::base_path(&path).is_file() {
-            return Err(RunnerError::Workspace(format!(
-                "the worktree at {} has no pearl base",
-                path.display()
-            )));
-        }
-        let base = pearl_tools::worktree::read_base(&path).map_err(|why| {
-            RunnerError::Workspace(format!("{why}; its work is still in {}", path.display()))
-        })?;
-        // The landing writes into the trunk, even though the row may sit
-        // under the topic whose tree is being landed.
-        self.stand_in_launch_root();
-        let landing = self
-            .land_from(&path, &base, &title, row, true)
-            .map_err(RunnerError::Workspace)?;
-        let said = match landing {
-            Landing::Landed(said) => said,
-            Landing::None => format!("nothing to land from {title}"),
-            Landing::Refused(refusal) => {
-                let mut said = format!("not landed: {}", refusal.why);
-                for (conflict, worktree_text, trunk_text) in &refusal.conflicts {
-                    said.push_str(&format!(
-                        " | worktree's {}: {} | trunk's {}: {}",
-                        conflict.display(),
-                        worktree_text,
-                        conflict.display(),
-                        trunk_text
-                    ));
-                }
-                said.push_str(&format!(" | its work is still in {}", path.display()));
-                self.open_worktree_resolve_row(topic, &refusal);
-                return Ok(pearl_core::one_line(&said));
-            }
-        };
-        self.queue.unbind_worktree(topic)?;
-        let root = self
-            .launch_root
-            .clone()
-            .ok_or_else(|| RunnerError::Workspace(String::from("the launch root is unknown")))?;
-        if let Err(why) = pearl_tools::worktree::remove(&root, &path) {
-            return Ok(format!(
-                "{said}; the worktree at {} is still there: {why}",
-                path.display()
-            ));
-        }
-        Ok(said)
-    }
-
-    /// Open the row that resolves a refused landing, beside the row that
-    /// fanned out. The model in the next round can read the two versions and
-    /// decide; a human can hold, move or cancel the row with the keys they
-    /// already know. One open resolve row per parent, so a task that keeps
-    /// fanning out into the same conflict does not bury the queue (M158).
-    fn open_resolve_row(&mut self, parent: NodeId, refusal: &Refusal) {
-        self.open_resolve_row_with(
-            parent,
-            refusal,
-            "resolve the landing:",
-            1,
-            "the child wrote",
-            None,
-        );
-    }
-
-    /// The same idea for a worktree, with a bound: a topic can touch dozens
-    /// of paths, and one `O` must not pour a hundred rows onto the queue.
-    /// The rest of the conflicts stay in the worktree and are named in the
-    /// landing row's report (ADR 95).
-    fn open_worktree_resolve_row(&mut self, topic: NodeId, refusal: &Refusal) {
-        self.open_resolve_row_with(
-            topic,
-            refusal,
-            WORKTREE_RESOLVE,
-            3,
-            "the worktree wrote",
-            Some(topic),
-        );
-    }
-
-    fn open_resolve_row_with(
-        &mut self,
-        parent: NodeId,
-        refusal: &Refusal,
-        prefix: &str,
-        limit: usize,
-        source: &str,
-        linked: Option<NodeId>,
-    ) {
-        let mut open = self
-            .queue
-            .view()
-            .iter()
-            .filter(|n| {
-                n.title.starts_with(prefix)
-                    && !matches!(
-                        n.state,
-                        NodeState::Done | NodeState::Failed | NodeState::Cancelled
-                    )
-            })
-            .count();
-        for (path, child_text, trunk_text) in &refusal.conflicts {
-            if open >= limit {
-                break;
-            }
-            let title = format!("{prefix} {}", path.display());
-            let Ok((id, _)) = self.queue.continue_after(parent, title) else {
-                break;
-            };
-            open += 1;
-            let mut words = String::new();
-            if let Some(topic) = linked {
-                words.push_str(&format!("{WORKTREE_TARGET} {topic}\n"));
-            }
-            words.push_str(&format!(
-                "[the landing was refused] {}\n{source} in {}:\n{}\nThe trunk now holds in {}:\n{}\nDecide what should become of this path. Edit {} in this worktree to the content that should land; the next O carries it to the trunk.",
-                refusal.why,
-                path.display(),
-                child_text,
-                path.display(),
-                trunk_text,
-                path.display()
-            ));
-            let _ = self.queue.steer(id, words);
-        }
-    }
-
-    /// Go on with a child the human gave another stretch.
-    ///
-    /// A child that spent its rounds stopped with its work in hand: a log of
-    /// every round and a copy holding what it wrote. Both are still there, and
-    /// the key that goes on with a row goes on with this one -- the same log,
-    /// the same copy, and the same before-snapshot, so the second stretch reads
-    /// the first as work in progress and what it writes lands as its own.
-    async fn resume_child(&mut self, id: NodeId) -> Result<Option<NodeId>, RunnerError> {
-        let title = self
-            .queue
-            .get(id)
-            .map(|n| n.title.clone())
-            .unwrap_or_default();
-        let log = child_log(&self.store.dir(), id);
-        let base = read_base(&log).unwrap_or_default();
-        let workspace = self
-            .tools
-            .as_ref()
-            .map(|tools| child_copy(tools.root(), id))
-            .filter(|copy| copy.is_dir())
-            .unwrap_or_default();
-        self.queue.start(id)?;
-        let store = Store::open(&log)?;
-        let tools = child_tools(self.tools.as_ref(), &self.queue, &workspace, &log, id);
-        let ended = run_child(
-            &self.provider,
-            &self.settings,
-            title,
-            store,
-            tools,
-            self.queue.clone(),
-            id,
-            self.gauge.clone(),
-        )
-        .await;
-        self.settle_child(
-            &Spawned {
-                child: id,
-                log,
-                workspace,
-                base,
-            },
-            ended,
-            id,
-        )?;
-        Ok(Some(id))
-    }
-
-    /// Throw a child's copy away, and the shelf it stood on if it is the last.
-    ///
-    /// Only ever called on a path this run made, and only once nothing reads
-    /// it: a copy is the whole workspace, and a fan-out of ten leaves ten of
-    /// them beside the parent if nobody puts them back.
-    fn unmake(workspace: &std::path::Path) {
-        if workspace.as_os_str().is_empty() || !workspace.exists() {
-            return;
-        }
-        let _ = std::fs::remove_dir_all(workspace);
-        if let Some(shelf) = workspace.parent() {
-            // Fails while another child is still in it, which is the answer
-            // wanted: the shelf goes when the last copy does.
-            let _ = std::fs::remove_dir(shelf);
-        }
-    }
-
-    /// Put a child's files into the trunk as one op. What differs from the
-    /// copy the child was handed is what it changed. Clean paths cross even
-    /// when another path has moved in the trunk; only that path stays behind
-    /// (ADR 48, ADR 95).
-    fn land(&self, spawned: &Spawned, row: NodeId) -> Result<Landing, String> {
-        let title = self
-            .queue
-            .get(spawned.child)
-            .map(|n| n.title.clone())
-            .unwrap_or_default();
-        self.land_from(&spawned.workspace, &spawned.base, &title, row, false)
-    }
-
-    /// The same landing for any second tree: a worktree leaves its files in
-    /// the trunk through this door, exactly as a fan-out child does (ADR 95).
-    fn land_from(
-        &self,
-        workspace: &std::path::Path,
-        base: &[(std::path::PathBuf, FileSnapshot)],
-        title: &str,
-        row: NodeId,
-        refresh_base: bool,
-    ) -> Result<Landing, String> {
-        let Some(tools) = &self.tools else {
-            return Ok(Landing::None);
-        };
-        if workspace.as_os_str().is_empty() {
-            return Ok(Landing::None);
-        }
-        let scope = tools.scope().retarget(workspace);
-        let now = Baseline::snapshots_of_scoped(workspace, tools.own(), &scope)
-            .map_err(|e| e.to_string())?;
-        let mut changed: Vec<(std::path::PathBuf, Option<Vec<u8>>)> = Vec::new();
-        for (rel, snapshot) in &now {
-            let untouched = base.iter().any(|(had, old)| had == rel && old == snapshot);
-            if !untouched {
-                let bytes = std::fs::read(workspace.join(rel)).map_err(|e| e.to_string())?;
-                changed.push((rel.clone(), Some(bytes)));
-            }
-        }
-        for (rel, _) in base {
-            if !now.iter().any(|(has, _)| has == rel) {
-                changed.push((rel.clone(), None));
-            }
-        }
-        if changed.is_empty() {
-            return Ok(Landing::None);
-        }
-        let root = tools.root();
-        let mut files = Vec::with_capacity(changed.len());
-        let mut conflicts = Vec::new();
-        let mut converged: Vec<(std::path::PathBuf, Option<FileSnapshot>)> = Vec::new();
-        let mut clean_updates: Vec<(std::path::PathBuf, Option<FileSnapshot>)> = Vec::new();
-        for (rel, after) in &changed {
-            let path = root.join(rel);
-            let before = std::fs::read(&path).ok();
-            // Both sides have let this path go. There is no version to choose
-            // between and no write to make: refusing here opened a resolve row
-            // for a path nobody held, which is what Finder metadata did when a
-            // child's copy dropped it and the trunk had none either.
-            if after.is_none() && before.is_none() {
-                converged.push((rel.clone(), None));
-                continue;
-            }
-            // Both sides already hold these bytes. Writing them again would
-            // change nothing, and refusing asked the human to choose between
-            // two identical versions of the path.
-            if after
-                .as_ref()
-                .zip(before.as_ref())
-                .is_some_and(|(child, trunk)| child == trunk)
-            {
-                converged.push((rel.clone(), after.as_deref().map(FileSnapshot::of)));
-                continue;
-            }
-            let expected: Option<&FileSnapshot> = base
-                .iter()
-                .find(|(had, _)| had == rel)
-                .map(|(_, snapshot)| snapshot);
-            let same = match (expected, &before) {
-                (Some(old), Some(bytes)) => old.matches(bytes),
-                (None, None) => true,
-                _ => false,
-            };
-            if !same {
-                let child_text = after
-                    .as_ref()
-                    .map(|bytes| shown(bytes))
-                    .unwrap_or_else(|| String::from("<the child deleted this path>"));
-                let trunk_text = before
-                    .as_ref()
-                    .map(|bytes| shown(bytes))
-                    .unwrap_or_else(|| String::from("<the trunk has no such path>"));
-                conflicts.push((rel.clone(), child_text, trunk_text));
-                continue;
-            }
-            clean_updates.push((rel.clone(), after.as_deref().map(FileSnapshot::of)));
-            files.push((path, before, after.clone()));
-        }
-        let landed = files.len();
-        for (path, _, after) in &files {
-            match after {
-                Some(bytes) => {
-                    if let Some(parent) = path.parent() {
-                        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-                    }
-                    std::fs::write(path, bytes).map_err(|e| e.to_string())?;
-                }
-                None => {
-                    std::fs::remove_file(path).map_err(|e| e.to_string())?;
-                }
-            }
-        }
-        if let Some(suite) = self.settings.tests() {
-            if let Err(why) = run_suite(root, &suite) {
-                for (path, before, _) in &files {
-                    match before {
-                        Some(bytes) => {
-                            let _ = std::fs::write(path, bytes);
-                        }
-                        None => {
-                            let _ = std::fs::remove_file(path);
-                        }
-                    }
-                }
-                return Ok(Landing::Refused(Refusal { why, conflicts }));
-            }
-        }
-        // Clean paths cross as one undo even when another path has to stay.
-        // Leaving them in the worktree because one file moved in the trunk
-        // stranded work the human could no longer find on the trunk.
-        if !files.is_empty() {
-            let ops = tools.ledger();
-            let op = ops.next_op();
-            // The row that asked for the child is the row whose undo takes the
-            // landing back: the files are in the trunk because of its round,
-            // not because of the child's own copy, which is thrown away.
-            ops.record_landing(op, row.to_string(), format!("land {title}"), files);
-        }
-        if refresh_base {
-            let mut updates = converged;
-            updates.extend(clean_updates);
-            pearl_tools::worktree::advance_base(workspace, &updates)?;
-        }
-        if landed == 0 && conflicts.is_empty() {
-            return Ok(Landing::None);
-        }
-        if !conflicts.is_empty() {
-            let names = conflicts
-                .iter()
-                .map(|(path, _, _)| path.display().to_string())
-                .collect::<Vec<_>>()
-                .join(", ");
-            return Ok(Landing::Refused(Refusal {
-                why: format!(
-                    "{names} changed in the trunk after {title} started, so those paths stayed in the worktree"
-                ),
-                conflicts,
-            }));
-        }
-        Ok(Landing::Landed(format!(
-            "landed {landed} file(s) from {title}"
-        )))
-    }
-}
-
-/// Run one child to completion in its own log and workspace copy, and
-/// return its final text. A child that fails returns its reason, which settles
-/// the node as failed rather than touching its siblings' trees.
-async fn run_child<P: Provider>(
-    provider: &P,
-    settings: &Settings,
-    title: String,
-    mut store: Store,
-    mut tools: Option<ToolRegistry>,
-    queue: Queue,
-    id: NodeId,
-    gauge: pearl_core::Gauge,
-) -> Result<Ending, String> {
-    // A child's entries belong to the child, so its own log says whose they
-    // are: that is how the report is read back for that row.
-    store.in_task(Some(id.to_string()));
-    // A child going on is not a child being born. Its log already holds the
-    // words it was given and every round it spent, and the round that stopped
-    // it is the work this stretch starts from: appending the ground and the
-    // title again would ask a fresh question and throw that away -- and the
-    // copy would still hold the writes nobody could name.
-    let already = store
-        .read_view(None, &Default::default())
-        .map_err(|e| e.to_string())?;
-    if already.is_empty() {
-        // A child is a task, and was born without the words a task is born
-        // with: neither the rule about putting the reads in one message nor the
-        // one about answering and stopping ever reached it, so the tasks that
-        // re-read the most were the ones nobody had told.
-        if let Some(hands) = &tools {
-            store
-                .append(
-                    EntryRole::System,
-                    crate::ground::child_words(hands.root(), hands.policy(), hands.net()),
-                )
-                .map_err(|e| e.to_string())?;
-        }
-        store
-            .append(EntryRole::User, title)
-            .map_err(|e| e.to_string())?;
-    } else {
-        store
-            .append(
-                EntryRole::User,
-                String::from(
-                    "[going on: the human gave this task another stretch; the rounds above \
-                     are work in progress, not an answer]",
-                ),
-            )
-            .map_err(|e| e.to_string())?;
-    }
-    let messages = store
-        .read_view(None, &Default::default())
-        .map_err(|e| e.to_string())?;
-    let mut messages = replay(&messages);
-    let specs = tools.as_ref().map(|t| t.specs()).unwrap_or_default();
-    let mut rounds = 0;
-    // What the child's last request was billed for, so its rows say what a
-    // round added rather than the whole conversation it re-read.
-    let mut read: Option<u32> = None;
-    // The line the child's older outputs were folded at, so it is told once
-    // per seam and not once per round.
-    let mut stubbed = 0;
-    loop {
-        // A child whose row has been taken away is a child nobody is going to
-        // read. The parent's cancel walks the tree, so the row is already
-        // settled by the time the next round comes round -- and without this
-        // it kept asking the model, and paying for it, until its rounds ran
-        // out, which made a cancelled fan-out the most expensive kind there
-        // was. The rounds it did are in its own log, which is where the row is
-        // read from, so the log also says why they stop.
-        if stopped(&queue, id) {
-            let _ = store.append(
-                EntryRole::User,
-                "[the human took this task away: the rounds above are work in progress, not an answer]",
-            );
-            return Err(TAKEN_AWAY.into());
-        }
-        rounds += 1;
-        // A child's conversation is its work, and its older outputs are worth
-        // as little to it as they are to the parent: the same line as the
-        // newest few are the work in hand. Without this a child that reads
-        // forty files re-sent all forty on every round, and the fan-out that
-        // exists to spend less spent more.
-        let fold = Fold::new(KEEP_RESULTS, RESULT_STEP, settings.fold_at());
-        let folded = fold_results(
-            &mut messages,
-            |m| m.tool_call_id.as_ref().map(|_| (None, m.content.as_str())),
-            |m| &mut m.content,
-            &fold,
-        );
-        if folded.folded > stubbed {
-            // A child going on is born into a conversation that already holds
-            // folds, and the notice that announced them is still on the row;
-            // the stretch's first round sets the baseline and says nothing.
-            stubbed = folded.folded;
-            queue.folded(id);
-            if rounds > 1 {
-                let said = queue
-                    .get(id)
-                    .map(|n| n.cost.rounds as usize + 1)
-                    .unwrap_or(rounds);
-                let _ = queue.notice_at(
-                    id,
-                    &clock(),
-                    said,
-                    format!(
-                        "results: folded {} older tool {} to a line each, kept the \
-                         newest {} whole ({} of {} tokens); the log keeps them whole",
-                        folded.folded,
-                        if folded.folded == 1 {
-                            "output"
-                        } else {
-                            "outputs"
-                        },
-                        folded.whole,
-                        folded.carried,
-                        fold.tail().tokens()
-                    ),
-                );
-            }
-        }
-        let _ = queue.note(id, "asking the model");
-        let asked_model = settings.model();
-        let request = CompletionRequest {
-            model: asked_model.clone(),
-            effort: settings.effort(),
-            dialect: settings.dialect(),
-            window: settings.window(),
-            messages: messages.clone(),
-            stream: false,
-            tools: specs.clone(),
-        };
-        let began = std::time::Instant::now();
-        queue.round_began(id, began);
-        let completion = provider
-            .complete(request)
-            .await
-            .map_err(|e| e.to_string())?;
-        let mut cost = pearl_core::Cost::round(
-            completion.usage.prompt_tokens,
-            completion.usage.completion_tokens,
-            began.elapsed().as_millis() as u64,
-        );
-        // What the endpoint served from its cache is half of what the round
-        // cost. A child's row is read in the same window as its parent's, and
-        // a bill that forgets the saving makes the fan-out the expensive part
-        // of the night when it was the cheap one.
-        cost.cached = completion.usage.cached_tokens;
-        cost.actual_usd_nano = completion.usage.cost_nano_usd;
-        let added = read.map(|was| completion.usage.prompt_tokens.saturating_sub(was));
-        read = Some(completion.usage.prompt_tokens);
-        let root = tools.as_ref().map(|tools| tools.root().to_path_buf());
-        // A child is told to price its work in its first message, just as a
-        // row in the trunk is. Reading that price here is the difference
-        // between a report that shows what the child promised and one that
-        // settles the estimate as the answer and never does the work.
-        let priced = match queue.plan(id) {
-            Some(_) => None,
-            None => pearl_core::Plan::parse(&completion.content),
-        };
-        let mut note = work(&completion, root.as_deref());
-        if priced.is_some() && !completion.wants_tools() {
-            // The estimate's numbers have a line of their own above the
-            // rounds, in full. This note only names the round as the price:
-            // repeating the numbers here printed the same promise twice,
-            // once in each shape. The plan itself is still recorded below.
-            note = String::from("plan");
-        }
-        let at = stamped_now();
-        let house = provider.house();
-        let bill = match added {
-            Some(added) => pearl_core::Bill::reading(cost, added, note).at(at),
-            None => pearl_core::Bill::doing(cost, note).at(at),
-        };
-        let bill = bill.model(asked_model.clone());
-        let bill = if house.is_empty() {
-            bill
-        } else {
-            bill.house(house.clone())
-        };
-        queue.charge(id, bill.clone());
-        // The promise is recorded as soon as it is read, whether the round
-        // went on to call tools or not. A price left until the answer is
-        // settled is a report written after the spend, not an estimate.
-        if let Some(plan) = priced {
-            queue.plan_the_row(id, plan).map_err(|e| e.to_string())?;
-        }
-        // The round's bill, written where the round happened. A child asks
-        // for no tools of its own here, so the wait is the whole round.
-        if let Ok(text) = serde_json::to_string(&bill) {
-            store
-                .append(EntryRole::Bill, text)
-                .map_err(|e| e.to_string())?;
-        }
-        if house.is_empty() {
-            gauge.charge_at(cost, at);
-        } else {
-            gauge.charge_for_model(cost, at, house, asked_model);
-        }
-        // The child's token count joins the log's total, not the window on
-        // screen: the human is still watching the parent's row.
-        gauge.spent_in_child(
-            completion.usage.prompt_tokens,
-            completion.usage.cached_tokens,
-        );
-        if completion.wants_tools() {
-            if let Some(hands) = &mut tools {
-                messages.push(ChatMessage::assistant_calls(completion.tool_calls.clone()));
-                store
-                    .append(
-                        EntryRole::Assistant,
-                        format!("[calling {} tool(s)]", completion.tool_calls.len()),
-                    )
-                    .map_err(|e| e.to_string())?;
-                for call in &completion.tool_calls {
-                    let args: Value =
-                        serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
-                    let _ = queue.note(id, act(&call.function.name, &args, Some(hands.root())));
-                    let output = hands.call(&call.function.name, args).await;
-                    if let Some(notice) = output.notice.clone() {
-                        let _ = queue.notice(id, rounds, notice);
-                    }
-                    store
-                        .append_answered(call.id.clone(), output.content.clone())
-                        .map_err(|e| e.to_string())?;
-                    messages.push(ChatMessage::tool_result(
-                        call.id.clone(),
-                        format!("{}\n[round {rounds}]", output.content),
-                    ));
-                }
-                // A price written beside tool calls has no place to be said
-                // after the results unless the loop says it here. The child
-                // gets the same correction as a row in the trunk.
-                if let Some(plan) = priced {
-                    messages.push(ChatMessage::new(Role::User, facts::plan_taken(Some(plan))));
-                }
-                continue;
-            }
-        }
-        store
-            .append(EntryRole::Assistant, completion.content.clone())
-            .map_err(|e| e.to_string())?;
-        if let Some(plan) = priced {
-            // The price is not the work. The child owes the round after it;
-            // settling here put the estimate on the page as the answer.
-            messages.push(ChatMessage::new(
-                Role::Assistant,
-                completion.content.clone(),
-            ));
-            messages.push(ChatMessage::new(Role::User, facts::plan_taken(Some(plan))));
-            continue;
-        }
-        return Ok(Ending::Answered(completion.content));
-    }
-}
-
-/// The hands a child works with: its own copy, its own log kept out of its own
-/// reads, and whatever the parent counts as pearl's own state. A child's
-/// command is the human's to take away too: cancelling the fan-out settles
-/// this child's row, and a command it was in the middle of has to stop with
-/// it, not run on for the bound.
-fn child_tools(
-    parent: Option<&ToolRegistry>,
-    queue: &Queue,
-    workspace: &Path,
-    log: &Path,
-    child: NodeId,
-) -> Option<ToolRegistry> {
-    if workspace.as_os_str().is_empty() {
-        return None;
-    }
-    let policy = parent.map(|t| t.policy()).unwrap_or(Policy::ReadOnly);
-    let net = parent.map(|t| t.net()).unwrap_or_default();
-    let mut tools = ToolRegistry::new(workspace, policy)
-        .with_net(net)
-        .with_limit(Some(std::time::Duration::from_secs(COMMAND_LIMIT)));
-    tools.for_row(queue.clone(), child);
-    tools.own().add(log);
-    tools.own().add(log.with_extension("lock"));
-    if let Some(parent) = parent {
-        for path in parent.own().paths() {
-            tools.own().add(path);
-        }
-    }
-    Some(tools)
 }
 
 /// Map log entries onto the wire conversation.
@@ -3686,11 +1835,6 @@ fn act(tool: &str, args: &Value, root: Option<&Path>) -> String {
             };
             return format!("{tool} {named}");
         }
-    }
-    // A fan-out names its width: one round that sends four children out is
-    // four tasks and four bills, and `subagent` alone reads like one.
-    if let Some(titles) = args.get("titles").and_then(Value::as_array) {
-        return format!("{tool} +{}", titles.len());
     }
     tool.to_string()
 }
@@ -3915,6 +2059,11 @@ pub fn replay(entries: &[Entry]) -> Vec<ChatMessage> {
     // stopped between the call and its answer, and a row whose rounds were
     // folded to a line, both leave one behind -- and the row that comes next
     // paid for it with a 400 it could do nothing about.
+    let newest_system = entries
+        .iter()
+        .rev()
+        .find(|e| e.role == EntryRole::System)
+        .map(|e| e.seq);
     let answered: std::collections::HashSet<&str> =
         entries.iter().filter_map(|e| e.call.as_deref()).collect();
     // The other half: a result whose call is not in the view is a message with
@@ -3936,10 +2085,13 @@ pub fn replay(entries: &[Entry]) -> Vec<ChatMessage> {
         // The queue is the surface's state, not a message: it is replayed into
         // the human's list, never into the model's conversation.
         .filter(|e| e.role != EntryRole::Queue)
+        // A log that has been launched more than once carries the ground it
+        // was born with; only the latest system statement is on the wire.
+        .filter(|e| e.role != EntryRole::System || newest_system == Some(e.seq))
         .filter_map(|e| match (e.role, e.call.as_deref()) {
             (EntryRole::Tool, Some(call)) => asked.contains(call).then(|| {
                 let (parts, missing) = wire_images(e);
-                ChatMessage::tool_result(call, with_missing(e.content.clone(), missing))
+                ChatMessage::tool_result(call, with_missing(truncate_output(&e.content), missing))
                     .with_images(parts)
             }),
             // A tool message that names no call, or a call that names nothing
@@ -3992,33 +2144,6 @@ fn provider_role(role: EntryRole) -> Role {
         // list and has no place on the wire.
         EntryRole::Queue | EntryRole::Bill | EntryRole::Usage => Role::System,
     }
-}
-
-/// Run the suite the human named, in the trunk, and say what it said when it
-/// refuses. The suite is the only check a landing gets without a reader
-/// (ADR 48), so its own last words are what the child's report carries.
-fn run_suite(root: &std::path::Path, command: &str) -> Result<(), String> {
-    let out = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(command)
-        .current_dir(root)
-        .output()
-        .map_err(|e| format!("the suite `{command}` could not start: {e}"))?;
-    if out.status.success() {
-        return Ok(());
-    }
-    let words: Vec<String> = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .chain(String::from_utf8_lossy(&out.stderr).lines())
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| line.trim().to_string())
-        .collect();
-    let said = if words.is_empty() {
-        format!("exit {:?}", out.status.code())
-    } else {
-        words[words.len().saturating_sub(3)..].join(" | ")
-    };
-    Err(format!("the suite `{command}` refused it: {said}"))
 }
 
 #[cfg(test)]

@@ -29,7 +29,7 @@ use thiserror::Error;
 
 use crate::event::Event;
 use crate::id::NodeId;
-use crate::node::{Form, Frame, Node, NodeState, Position, Request, Steering, Worktree};
+use crate::node::{Form, Frame, Node, NodeState, Position, Request, Steering};
 use crate::verb::Verb;
 
 /// An illegal transition or a reference to a node that is not there.
@@ -422,7 +422,7 @@ impl Queue {
         self.tree().append(title)
     }
 
-    /// Nest a child task under a parent (a subagent's work is a subtree).
+    /// Nest a child task under a parent (its work is a subtree).
     pub fn add_child(
         &self,
         parent: NodeId,
@@ -718,54 +718,6 @@ impl Queue {
     /// A new topic at the end of the roots: a topic for a line of work.
     pub fn topic(&self, title: impl Into<String>) -> Result<(NodeId, Vec<Event>)> {
         self.tree().place(Request::topic(title), Position::Root)
-    }
-
-    /// Give a topic a second root. Only a topic can hold one: the binding is
-    /// a fact about a line of work, not a flag on a single row (ADR 95).
-    pub fn bind_worktree(
-        &self,
-        id: NodeId,
-        path: impl Into<String>,
-        repo: impl Into<String>,
-    ) -> Result<Vec<Event>> {
-        let path = path.into();
-        let mut tree = self.tree();
-        let node = tree.nodes.get_mut(&id).ok_or(QueueError::Unknown(id))?;
-        if node.form != Form::Topic {
-            return Err(QueueError::Unknown(id));
-        }
-        node.worktree = Some(Worktree {
-            path: path.clone(),
-            repo: repo.into(),
-        });
-        Ok(vec![Event::WorktreeBound { id, path }])
-    }
-
-    /// Clear a topic's second root, after a landing or when its tree is gone.
-    pub fn unbind_worktree(&self, id: NodeId) -> Result<Vec<Event>> {
-        let mut tree = self.tree();
-        let node = tree.nodes.get_mut(&id).ok_or(QueueError::Unknown(id))?;
-        if node.worktree.take().is_none() {
-            return Ok(Vec::new());
-        }
-        Ok(vec![Event::WorktreeCleared { id }])
-    }
-
-    /// The second root this topic works in, if it has one. A row under a
-    /// topic inherits it; a bare row under the launch root never does.
-    pub fn worktree_of(&self, id: NodeId) -> Option<Worktree> {
-        let topic = self.topic_of(id).unwrap_or(id);
-        self.get(topic).and_then(|n| n.worktree.clone())
-    }
-
-    /// Every binding in the list, for the launch that has to check them all
-    /// before it lets a restored row run in a tree nobody can find.
-    pub fn worktrees(&self) -> Vec<(NodeId, Worktree)> {
-        let tree = self.tree();
-        tree.nodes
-            .iter()
-            .filter_map(|(id, node)| node.worktree.clone().map(|w| (*id, w)))
-            .collect()
     }
 
     /// Rewrite a live task in place: replace its objective and preserve the

@@ -83,28 +83,6 @@ fn setup(dir: &TempDir, plan: Plan) -> Runner<Plan> {
 
 #[rstest]
 #[tokio::test]
-async fn given_a_row_that_read_a_file_with_sed_when_the_answer_is_read_then_read_is_offered() {
-    let dir = TempDir::new().unwrap();
-    let plan = Plan::new(vec![vec![(
-        "bash",
-        r#"{"command":"sed -n '10,20p' a.txt"}"#,
-    )]]);
-    let asked = plan.asked.clone();
-    let mut a = setup(&dir, plan);
-    let (id, _) = a.queue.append("read part of a.txt");
-    a.run().await.unwrap();
-    assert_eq!(a.queue.get(id).unwrap().state, NodeState::Done);
-
-    let asked = asked.lock().unwrap();
-    let got = answers(&asked[1]).pop().expect("a tool answer");
-    assert!(
-        got.contains("[the loop: read this with the read tool: offset 10, limit 11"),
-        "a sed range went unremarked: {got}"
-    );
-}
-
-#[rstest]
-#[tokio::test]
 async fn given_a_row_that_piped_a_stream_through_sed_when_the_answer_is_read_then_no_read_is_offered()
  {
     // The loop only speaks about a file it can name. `git diff | sed` reads a

@@ -96,17 +96,6 @@ impl Request {
 /// The tree a topic works in, when it has been moved out of the launch root.
 ///
 /// This is not a form: the row is still a topic and its parts still run in
-/// order (ADR 95). Only the ground under those parts changes. Both paths are
-/// kept as text so the binding rides in a queue snapshot and a restart can
-/// check that the tree and the repository it came from are still there.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Worktree {
-    /// The worktree's directory, as an absolute path.
-    pub path: String,
-    /// The repository the worktree was cut from, also absolute.
-    pub repo: String,
-}
-
 /// The observable state of a task. The running state is composite in the
 /// scheduler (executing, draining steering at a boundary, waiting on children)
 /// but a reader of the queue sees one `Running`; the sub-phase is not a state
@@ -165,9 +154,6 @@ pub struct Node {
     /// What this node is: a task with work of its own, or a topic that holds
     /// work and runs none of it.
     pub form: Form,
-    /// A topic's second root, when the human has moved it into a worktree.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub worktree: Option<Worktree>,
     pub title: String,
     pub state: NodeState,
     pub children: Vec<NodeId>,
@@ -274,7 +260,6 @@ impl Node {
             serial: 0,
             parent,
             form,
-            worktree: None,
             title: title.into(),
             state: NodeState::Queued,
             children: Vec::new(),

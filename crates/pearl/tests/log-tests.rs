@@ -256,7 +256,7 @@ fn given_a_new_conversation_when_the_ground_is_written_then_the_model_is_told_wh
     let shown = store.read().unwrap();
     let said = shown
         .iter()
-        .find(|e| e.content.starts_with("You work inside"))
+        .find(|e| e.content.contains("You work inside"))
         .map(|e| e.content.clone())
         .expect("the conversation does not say where the work stands");
     assert!(
@@ -266,95 +266,6 @@ fn given_a_new_conversation_when_the_ground_is_written_then_the_model_is_told_wh
     assert!(
         said.contains("refuses"),
         "the model is not told the rest is refused: {said}"
-    );
-}
-
-#[rstest]
-fn given_a_new_conversation_when_the_ground_is_written_then_the_model_is_told_it_can_delegate() {
-    let dir = TempDir::new().unwrap();
-    let path = dir.path().join("ground.jsonl");
-    let store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
-    let root = dir.path().join("work");
-    std::fs::create_dir_all(&root).unwrap();
-
-    pearl_agent::ground(&store, &root, pearl_agent::RUNNER_POLICY, Network::Loopback).unwrap();
-
-    let said = store
-        .read()
-        .unwrap()
-        .iter()
-        .find(|e| e.content.starts_with("You work inside"))
-        .map(|e| e.content.clone())
-        .expect("the conversation does not say where the work stands");
-    assert!(
-        said.contains("subagent"),
-        "the model is not told how to keep a wide search out of this conversation: {said}"
-    );
-}
-
-#[rstest]
-fn given_a_new_conversation_when_the_ground_is_written_then_the_shell_is_named_the_wrong_tool_for_reading_and_writing()
- {
-    let dir = TempDir::new().unwrap();
-    let path = dir.path().join("ground.jsonl");
-    let store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
-    let root = dir.path().join("work");
-    std::fs::create_dir_all(&root).unwrap();
-
-    pearl_agent::ground(&store, &root, pearl_agent::RUNNER_POLICY, Network::Loopback).unwrap();
-
-    let said = store
-        .read()
-        .unwrap()
-        .iter()
-        .find(|e| e.content.starts_with("You work inside"))
-        .map(|e| e.content.clone())
-        .expect("the conversation does not say where the work stands");
-    assert!(
-        said.contains("a cd prefix is never needed"),
-        "the model is not told the shell already runs in the root: {said}"
-    );
-    assert!(
-        said.contains("belong to read and search"),
-        "the model is not told reading and finding belong to the tools that \
-         skip the workspace baseline: {said}"
-    );
-    assert!(
-        said.contains("not a shell redirect"),
-        "the model is not told writing belongs to the write tool: {said}"
-    );
-}
-
-// One round is one request, and a request carries the whole conversation
-// again. A log of 655 rounds measured while this was being written had 225
-// rounds that carried exactly one tool call, and most of those calls were
-// reads of a file the previous round had already told the model it needed.
-// Merging the runs of inspection-only rounds that could have been one round
-// was 47% of the prompt: 18.4M tokens on a run that cost 39.3M. The model
-// cannot be blamed for asking one at a time -- nothing in the conversation
-// says what a round costs -- so the ground says it.
-#[rstest]
-fn given_a_message_that_needs_two_files_when_the_ground_is_written_then_the_model_is_told_to_ask_for_both_at_once()
- {
-    let dir = TempDir::new().unwrap();
-    let path = dir.path().join("ground.jsonl");
-    let store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
-    let root = dir.path().join("work");
-    std::fs::create_dir_all(&root).unwrap();
-
-    pearl_agent::ground(&store, &root, pearl_agent::RUNNER_POLICY, Network::Loopback).unwrap();
-
-    let said = store
-        .read()
-        .unwrap()
-        .iter()
-        .find(|e| e.content.starts_with("You work inside"))
-        .map(|e| e.content.clone())
-        .expect("the conversation does not say where the work stands");
-    assert!(
-        said.contains("in one message") && said.contains("one round"),
-        "the model is not told that the reads it already knows it needs \
-         belong in one round: {said}"
     );
 }
 
@@ -409,16 +320,16 @@ fn given_a_message_that_asks_for_no_work_when_the_ground_is_written_then_it_says
         .read()
         .unwrap()
         .iter()
-        .find(|e| e.content.starts_with("You work inside"))
+        .find(|e| e.content.contains("You work inside"))
         .map(|e| e.content.clone())
         .expect("the conversation does not say what the work is");
     assert!(
-        said.contains("with no tool"),
+        said.contains("calls no tool"),
         "the model is not told a greeting needs no tool: {said}"
     );
     assert!(
-        said.contains("the whole task"),
-        "the model is not told the message is the whole task: {said}"
+        said.contains("complete it"),
+        "the model is not told the message is its whole task: {said}"
     );
 }
 
@@ -457,32 +368,24 @@ fn given_a_log_whose_ground_was_written_by_an_older_build_when_it_is_opened_then
     let shown = store.read().unwrap();
     let grounds: Vec<&pearl_log::Entry> = shown
         .iter()
-        .filter(|e| e.content.starts_with("You work inside"))
+        .filter(|e| e.content.contains("You work inside"))
         .collect();
     assert_eq!(grounds.len(), 2, "the log lost or multiplied its ground");
     let current = grounds[1].content.clone();
     assert!(
-        current.contains("with no tool"),
+        current.contains("calls no tool"),
         "the newest ground is not the current one: {current}"
     );
 }
 
 /// A provider that thought before answering, and was billed for it.
-struct Spender {
-    round: std::sync::atomic::AtomicUsize,
-}
+struct Spender;
 
 impl pearl_provider::Provider for Spender {
     async fn complete(
         &self,
         _request: pearl_provider::CompletionRequest,
     ) -> Result<pearl_provider::Completion, pearl_provider::ProviderError> {
-        if self.round.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
-            return Ok(pearl_provider::Completion::text(
-                "I will write the parser.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```",
-                "mock",
-            ));
-        }
         let mut done = pearl_provider::Completion::text("the parser is written", "mock");
         done.reasoning = Some("I will read the grammar first".to_string());
         done.usage = pearl_provider::Usage {
@@ -508,15 +411,8 @@ async fn given_a_task_that_answered_and_spent_when_the_window_is_reopened_then_t
     let path = dir.path().join("night.jsonl");
     {
         let store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
-        let mut runner = pearl_runner::Runner::new(
-            Queue::new(),
-            Spender {
-                round: std::sync::atomic::AtomicUsize::new(0),
-            },
-            store,
-            "mock",
-        )
-        .with_settings(Settings::new("mock"));
+        let mut runner = pearl_runner::Runner::new(Queue::new(), Spender, store, "mock")
+            .with_settings(Settings::new("mock"));
         runner.queue.append("write the parser");
         runner.run().await.unwrap();
         // What the watcher does when the window closes: the list as it stood.
@@ -542,13 +438,9 @@ async fn given_a_task_that_answered_and_spent_when_the_window_is_reopened_then_t
         Some("I will read the grammar first"),
         "the thinking beside the answer did not come back"
     );
-    assert_eq!(
-        row.bills.len(),
-        2,
-        "the price and the answer were not both billed"
-    );
-    assert_eq!(row.bills[1].cost.up, 864);
-    assert_eq!(row.bills[1].cost.down, 199);
+    assert_eq!(row.bills.len(), 1, "the answer was not billed");
+    assert_eq!(row.bills[0].cost.up, 864);
+    assert_eq!(row.bills[0].cost.down, 199);
     assert_eq!(row.cost.up, 864, "the row's total did not come back");
 }
 
@@ -634,87 +526,6 @@ async fn given_a_task_asking_the_model_over_and_over_when_the_list_is_watched_th
     assert_eq!(row.title, "read the whole tree");
     assert_eq!(row.state, pearl_core::NodeState::Done);
     assert_eq!(row.cost.up, 120 * 900, "the row's total did not come back");
-}
-
-// A child works in its own conversation, and that is where its answer was
-// written. Coming back to the directory has to bring the child's report too:
-// a parent whose parts say nothing is a list of names, not a night's work.
-#[rstest]
-#[tokio::test]
-async fn given_children_that_answered_in_their_own_logs_when_the_window_is_reopened_then_their_reports_come_back()
- {
-    use pearl_core::{Queue, Settings};
-
-    let dir = TempDir::new().unwrap();
-    let path = dir.path().join("night.jsonl");
-    {
-        let store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
-        let mut runner = pearl_runner::Runner::new(
-            Queue::new(),
-            Spender {
-                round: std::sync::atomic::AtomicUsize::new(0),
-            },
-            store,
-            "mock",
-        )
-        .with_settings(Settings::new("mock"));
-        let (parent, _) = runner.queue.append("the big task");
-        runner.queue.start(parent).unwrap();
-        let spawned = runner.spawn(parent, &["part A", "part B"]).unwrap();
-        runner.run_children(&spawned, parent).await.unwrap();
-        runner
-            .log()
-            .clone()
-            .append_queue(runner.queue.snapshot())
-            .unwrap();
-    }
-
-    let store = pearl_agent::log(&path, true, Network::Loopback).unwrap();
-    let back = Queue::new();
-    pearl_agent::restore_queue(&store, &back).unwrap();
-    let view = back.view();
-    for title in ["part A", "part B"] {
-        let row = view
-            .iter()
-            .find(|task| task.title == title)
-            .expect("the child did not come back");
-        assert_eq!(
-            row.result.as_deref(),
-            Some("the parser is written"),
-            "{title} came back with nothing to read"
-        );
-    }
-}
-
-// An answer ends with the moves the model would make next, and the surface
-// offers them on `M-1`..`M-3` -- but only a human has keys. A child's answer is
-// read by the tree that placed it, so a child that wrote three sentences of
-// moves would be writing chrome into a parent's context, paid for on every
-// later round. The ground is where that difference is written: `words` asks for
-// the block, `child_words` does not.
-#[rstest]
-fn given_a_task_and_a_child_when_the_ground_is_written_then_only_the_human_is_asked_for_moves() {
-    let dir = TempDir::new().unwrap();
-    let told =
-        pearl_runner::ground::words(dir.path(), pearl_agent::RUNNER_POLICY, Network::Loopback);
-    let child = pearl_runner::ground::child_words(
-        dir.path(),
-        pearl_agent::RUNNER_POLICY,
-        Network::Loopback,
-    );
-
-    assert!(
-        told.contains("```next"),
-        "the model is not told how an answer ends with moves: {told}"
-    );
-    assert!(
-        told.contains("the line they send from"),
-        "the model is not told what the surface does with the moves: {told}"
-    );
-    assert!(
-        !child.contains("```next"),
-        "a child was asked for moves nobody can press: {child}"
-    );
 }
 
 // A launch that was handed the network has to leave the fact where the record

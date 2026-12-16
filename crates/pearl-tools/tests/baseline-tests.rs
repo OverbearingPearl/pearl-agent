@@ -153,15 +153,6 @@ fn given_no_change_when_restore_then_nothing_is_touched() {
 }
 
 #[rstest]
-fn given_a_destination_inside_the_source_when_a_copy_is_asked_for_then_it_is_refused() {
-    let dir = TempDir::new().unwrap();
-    std::fs::write(dir.path().join("a.txt"), "a").unwrap();
-    let err = pearl_tools::copy_workspace(dir.path(), dir.path().join("children").join("one"))
-        .expect_err("a copy inside its own source was accepted");
-    assert!(err.to_string().contains("inside"), "{err}");
-}
-
-#[rstest]
 fn given_pearls_own_log_when_capture_and_restore_then_the_log_keeps_what_was_written_since() {
     let dir = TempDir::new().unwrap();
     let log = dir.path().join("pearl-log.jsonl");
@@ -210,23 +201,6 @@ fn given_another_ops_output_file_when_capture_then_it_is_not_captured() {
     assert_eq!(baseline.len(), 1);
     baseline.restore().unwrap();
     assert!(dir.path().join(".pearl-out-7").exists());
-}
-
-#[rstest]
-fn given_pearls_own_log_when_a_child_copies_the_workspace_then_the_copy_has_no_conversation() {
-    let dir = TempDir::new().unwrap();
-    fs::write(dir.path().join("pearl-log.jsonl"), "the parent's entries").unwrap();
-    fs::write(dir.path().join("parent-child.jsonl"), "a sibling's entries").unwrap();
-    fs::write(dir.path().join("work.txt"), "the human's work").unwrap();
-    let own = pearl_tools::Own::new();
-    own.add(dir.path().join("pearl-log.jsonl"));
-    own.add(dir.path().join("parent-child.jsonl"));
-    let dest = TempDir::new().unwrap();
-    let copied = pearl_tools::copy_workspace_except(dir.path(), dest.path(), &own).unwrap();
-    assert_eq!(copied, 1);
-    assert!(dest.path().join("work.txt").exists());
-    assert!(!dest.path().join("pearl-log.jsonl").exists());
-    assert!(!dest.path().join("parent-child.jsonl").exists());
 }
 
 #[rstest]

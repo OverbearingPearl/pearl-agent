@@ -101,79 +101,21 @@ async fn given_a_task_of_many_rounds_when_each_request_is_compared_with_the_firs
 
     let asked = runner.provider().asked.lock().unwrap();
     assert!(asked.len() > 30, "the task stopped early: {}", asked.len());
-    let first: Vec<String> = asked[0].messages.iter().map(bytes).collect();
-    for (round, request) in asked.iter().enumerate().skip(1) {
-        let now: Vec<String> = request.messages.iter().map(bytes).collect();
+    for (round, pair) in asked.windows(2).enumerate() {
+        let before: Vec<String> = pair[0].messages.iter().map(bytes).collect();
+        let after: Vec<String> = pair[1].messages.iter().map(bytes).collect();
+        let stable = &before[..before.len().saturating_sub(1)];
         assert!(
-            now.len() >= first.len(),
-            "round {round} sent fewer messages than the first"
+            after.len() >= stable.len(),
+            "round {round} sent fewer messages than the inherited prefix"
         );
-        for (i, was) in first.iter().enumerate() {
+        for (i, was) in stable.iter().enumerate() {
             assert_eq!(
-                &now[i], was,
+                &after[i], was,
                 "round {round} moved message {i} of the history it inherited"
             );
         }
     }
-}
-
-// The queue digest is the one part of the prompt that is rebuilt rather than
-// read from the log. Putting it anywhere but the end would move the whole
-// history behind it every time a row changed state, which is every round.
-#[rstest]
-#[tokio::test]
-async fn given_a_task_whose_queue_changes_as_it_runs_when_a_request_is_read_then_the_digest_is_not_a_prefix_of_the_work()
- {
-    let dir = TempDir::new().unwrap();
-    std::fs::write(dir.path().join("work.txt"), "x".repeat(400)).unwrap();
-    let store = Store::open(dir.path().join("log.jsonl")).unwrap();
-    let mut runner = Runner::new(Queue::new(), Printer::new(6), store, "mock")
-        .with_settings(Settings::new("mock"))
-        .with_tools(dir.path(), Policy::WorkspaceWrite);
-    // A settled row above the one in flight, so the digest has something to
-    // say: a lone task's digest is empty, and an empty one is not sent.
-    let (earlier, _) = runner.queue.append("earlier: the other row's work");
-    runner.queue.start(earlier).unwrap();
-    runner
-        .queue
-        .complete(earlier, "the other row is done")
-        .unwrap();
-    runner.queue.append("read work.txt until you are sure");
-
-    runner.run().await.unwrap();
-
-    let asked = runner.provider().asked.lock().unwrap();
-    let mut deepest = 0;
-    for request in asked.iter() {
-        let carried: Vec<usize> = request
-            .messages
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| m.content.contains("The queue, as it stands"))
-            .map(|(i, _)| i)
-            .collect();
-        assert!(
-            carried.len() <= 1,
-            "one request carried the digest {} times",
-            carried.len()
-        );
-        // The history it inherited comes first, so the digest is never the
-        // message a request opens with.
-        assert!(
-            carried.first() != Some(&0),
-            "the digest is the first message of a request"
-        );
-        // Everything after the digest is this task's own work, appended round
-        // by round: the deepest request is the one the digest was rebuilt in
-        // most often.
-        for at in carried {
-            deepest = deepest.max(request.messages.len() - at - 1);
-        }
-    }
-    assert!(
-        deepest > 6,
-        "the digest sits at the end of the work rather than before it"
-    );
 }
 
 /// The rows as text, the way the pane would read them.

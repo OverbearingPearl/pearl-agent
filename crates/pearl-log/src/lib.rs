@@ -14,5 +14,5 @@ pub mod store;
 
 pub use entry::{Coverage, Entry, Role};
 pub use fold::{Covered, view, view_in, view_in_owned, view_in_owned_scoped};
-pub use pearl_context::{Budget, Fold, Folded, Meter, estimate_text, fold_results};
+pub use pearl_context::{Meter, estimate_text};
 pub use store::{Store, StoreError};

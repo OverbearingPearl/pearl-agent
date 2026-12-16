@@ -13,11 +13,8 @@ pub mod scope;
 pub mod search;
 pub mod snapshots;
 pub mod tool;
-pub mod worktree;
 
-pub use baseline::{
-    Baseline, Own, Seen, copy_workspace, copy_workspace_except, copy_workspace_hashed,
-};
+pub use baseline::{Baseline, Own, Seen};
 pub use fs::{Window, Workspace};
 pub use ops::Ops;
 pub use scope::Scope;

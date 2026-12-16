@@ -4,13 +4,7 @@ Date: 2026-11-28
 
 ## Status
 
-Accepted, amended by
-[79](0079-why-a-folded-line-can-be-asked-for-again.md): the line now carries the
-entry number of the output it stands in for, so the bytes it drops can be asked
-for again; and by
-[82](0082-why-the-work-in-hand-is-bounded-by-weight.md): the newest twelve are a
-ceiling on fan-out, not a size, and the tail they are carried in is now bounded
-by weight.
+Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md).
 
 ## Context
 

@@ -1,14 +1,14 @@
-//! pearl-context --- context compression and prefix-cache policy.
+//! pearl-context --- context bounds and prefix-cache policy.
 //!
-//! The policy is separate from the log schema and the runner loop: folding an
-//! older output to a line, bounding the work in hand by weight, and watching
-//! the endpoint's cache share are pure decisions over values. Keeping them
-//! here lets the log and the runner share one rule without either owning it.
+//! The policy is separate from the log schema and the runner loop: how much
+//! of one tool result the model sees, how its size is estimated, and when a
+//! row is told its endpoint cache fell. Keeping the bound deterministic and
+//! one-shot is what lets the request prefix stay byte-identical across rounds.
 
 pub mod cache;
-pub mod fold;
+pub mod limit;
 pub mod tokens;
 
 pub use cache::CacheWatch;
-pub use fold::{Budget, Fold, Folded, KEEP_RESULTS, RESULT_STEP, fold_results};
+pub use limit::{OUTPUT_LIMIT, truncate_middle, truncate_output};
 pub use tokens::{Meter, estimate_text};

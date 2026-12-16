@@ -58,7 +58,7 @@ macro_rules! rows_text {
 
 #[rstest]
 #[tokio::test]
-async fn given_another_line_wrote_a_file_when_the_report_is_read_then_it_says_the_write_was_refused_and_names_a_worktree()
+async fn given_another_line_wrote_a_file_when_the_report_is_read_then_it_says_the_write_was_refused()
  {
     let dir = TempDir::new().unwrap();
     let ops = Ops::new();
@@ -95,7 +95,7 @@ async fn given_another_line_wrote_a_file_when_the_report_is_read_then_it_says_th
     let app = pearl_tui::App::new(queue);
     let report = rows_text!(pearl_tui::report_lines(&app, 100));
     assert!(
-        report.contains("shared.txt") && report.contains("worktree"),
+        report.contains("shared.txt") && report.contains("another line"),
         "the report did not say why the write was refused:\n{report}"
     );
 }

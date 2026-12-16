@@ -53,14 +53,19 @@ async fn given_a_greeting_placed_on_the_surface_when_the_model_is_asked_then_the
     let first = asked.first().expect("the model was never asked");
     let ground = &first.messages[0];
     assert!(
-        ground.content.contains("with no tool"),
+        ground.content.contains("calls no tool"),
         "the model is not told a greeting needs no tool: {}",
         ground.content
     );
+    assert!(
+        first.messages.iter().any(|m| m.content == "hello"),
+        "the greeting is not in the request"
+    );
     let last = first.messages.last().expect("an empty request");
-    assert_eq!(
-        last.content, "hello",
-        "the greeting is not the last thing the model reads"
+    assert!(
+        last.content.starts_with("[harness] turn 1"),
+        "the status line is not the tail: {}",
+        last.content
     );
     for message in &first.messages {
         assert!(

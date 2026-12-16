@@ -142,46 +142,6 @@ async fn given_a_bound_and_a_cancel_at_once_when_the_command_is_stopped_then_the
     );
 }
 
-/// A child's command is the human's to take away too. Cancelling a fan-out
-/// settles the tree, and a child in the middle of a command must stop with
-/// it: a child left running its shell is a copy still being written to after
-/// the run has said what happened.
-#[rstest]
-#[tokio::test]
-async fn given_a_fan_out_whose_child_is_mid_command_when_the_human_presses_then_the_child_stops() {
-    let dir = TempDir::new().unwrap();
-    let queue = Queue::new();
-    let parent = Arc::new(OnceLock::new());
-    let store = pearl_log::Store::open(dir.path().join("log.jsonl")).unwrap();
-    let mut runner = pearl_runner::Runner::new(
-        queue.clone(),
-        Slowy {
-            presses: Some((queue.clone(), parent.clone())),
-        },
-        store,
-        "mock",
-    )
-    .with_settings(bounded())
-    .with_tools(dir.path(), Policy::Full);
-    let (id, _) = queue.append("the big thing");
-    queue.start(id).unwrap();
-    parent.set(id).unwrap();
-    let spawned = runner.spawn(id, &["the slow part"]).unwrap();
-
-    let began = Instant::now();
-    let _ = runner.run_children(&spawned, id).await;
-
-    assert!(
-        began.elapsed() < Duration::from_secs(5),
-        "the child's command ran on after the fan-out was taken away"
-    );
-    assert_eq!(
-        queue.get(spawned[0].child).map(|n| n.state),
-        Some(pearl_core::NodeState::Cancelled),
-        "the child the human took away was reopened"
-    );
-}
-
 /// The arming the runner does, from the other end: a row the human pressed on
 /// while a command runs is a row no further round is spent on, and the command
 /// it was in the middle of is stopped rather than run to its end. This is the

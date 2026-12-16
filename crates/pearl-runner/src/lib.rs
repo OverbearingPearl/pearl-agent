@@ -7,7 +7,6 @@
 pub mod facts;
 pub mod ground;
 pub mod runner;
-pub mod spawn;
 pub mod tools;
 
 pub use pearl_runtime::{LaneWait, WriteGuard, WriteLane};
@@ -16,5 +15,4 @@ pub use pearl_runtime::{LaneWait, WriteGuard, WriteLane};
 pub type LineClaims = pearl_runtime::LineClaims<pearl_core::NodeId>;
 pub use pearl_sandbox::{Network, Policy};
 pub use runner::{Runner, RunnerError, replay};
-pub use spawn::{Spawned, SubagentPool};
 pub use tools::ToolRegistry;

@@ -4,10 +4,7 @@ Date: 2026-12-05
 
 ## Status
 
-Accepted, amends [36](0036-why-an-older-tool-output-is-a-line-and-not-a-summary.md)
-and [75](0075-why-a-page-leaves-the-last-few-rounds-readable.md). In the code:
-`pearl_log::Fold` and `Budget` carry the rule, and `fold_results` answers with a
-`Folded` rather than a count.
+Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md).
 
 ## Context
 

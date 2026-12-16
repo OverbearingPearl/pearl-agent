@@ -1,7 +1,7 @@
 //! The row is a keyboard: a key is printed on it only where pressing it would
 //! be taken. These stories are the contract for the keys whose permission is
 //! decided by more than the focused row's state -- the new-topic key, the
-//! worktree pair and the way out. A row that offers a key the surface would
+//! and the way out. A row that offers a key the surface would
 //! refuse is a row that lies, and one that hides a key the surface would take
 //! is a row that makes the hand guess.
 

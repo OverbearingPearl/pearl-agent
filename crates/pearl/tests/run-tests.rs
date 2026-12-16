@@ -26,10 +26,7 @@ fn answer_twice(content: &'static str) -> (String, std::thread::JoinHandle<bool>
     let answer = std::thread::spawn(move || {
         listener.set_nonblocking(true).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
-        for reply in [
-            "I will answer in words.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```",
-            content,
-        ] {
+        for reply in [content] {
             let mut socket = loop {
                 match listener.accept() {
                     Ok((socket, _)) => break socket,

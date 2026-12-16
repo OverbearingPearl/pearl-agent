@@ -22,7 +22,7 @@ claim nobody has built.
 | `pearl-image` | core | Multimodal evidence: a row-held reference and a wire-ready picture part. |
 | `pearl-log` | log | Append-only JSONL log; fold as a projection. |
 | `pearl-sandbox` | adapters | Per-OS confinement for the shell: policy, spawning, Seatbelt/Landlock/AppContainer, and the refusal vocabulary. |
-| `pearl-tools` | adapters | Read, anchored revertible edit, write; the workspace baseline, the copy a fan-out gives each child, and the discovery scope that says what all of them may find. |
+| `pearl-tools` | adapters | Read, anchored revertible edit, write; the workspace baseline and the discovery scope. |
 | `pearl-runner` | product | The loop: dispatch, call, drain steering, persist. |
 | `pearl-tui` | product | The single-focus flat view: badges for awareness, a cursor for attention, the focused task's report below it, naming the act while it runs. |
 | `pearl` | product | The command line: shape a queue, run it, watch it flow. |
@@ -134,7 +134,7 @@ flowchart TD
 
 ### The queue is a tree in data, a flat list in view
 
-The data is a tree: a task has subtasks, a subtask may fan out to subagents. The
+The data is a tree: a task can hold nested tasks. The
 view is always a single-focus flat list at the current level — narrow to a
 subtree, drill in and out. Parallelism is shown as status badges you scan;
 attention is the one cursor. The human edits a flat list and navigates, never the
@@ -339,13 +339,13 @@ end up outside what is on screen.
 
 The first line leads with the name and carries what the log is and where it
 stands: ` 𝗣𝗘𝗔𝗥𝗟⋮ deepseek/deepseek-chat (m|M)⋮ auto (e|E)⋮
-0k/128k ⅜ (w|W)⋮ plain(\)⋮ write:~/proj⋮ git:main*8⋮ mem 14M`. The
+0k/128k ⅞ (w|W)⋮ plain(\)⋮ write:~/proj⋮ git:main*8⋮ mem 14M`. The
 last line carries the keys, actions before motions. Both rows speak one
 punctuation: `⋮ ` (U+22EE, East Asian Neutral, with a trailing space) stands
 between fields on either row; `|` inside a key hint or a motion names alternate keys, never a
 field; `/` is a path or a group of window names; a space joins parts of one
-reading (`0k/128k ⅜`, `bal ¥4.6 297s`). A reading is named by its value, not a
-category word -- effort is `auto`, the window is `0k/128k ⅜`, and the keys
+reading (`0k/128k ⅞`, `bal ¥4.6 297s`). A reading is named by its value, not a
+category word -- effort is `auto`, the window is `0k/128k ⅞`, and the keys
 beside them say which is which. A key hint keeps its parentheses but no field
 does, so a reader never has to guess whether a pair of marks is decoration or
 structure. Both rows start one
@@ -681,242 +681,14 @@ level of topic is weight plus italic; a fence
 becomes a left edge with its language named; `>` becomes an edge too; a line of
 nothing but rule characters is a rule.
 
-### An answer ends by naming the next three moves
+### The surface reads an optional next block
 
-A model that has just read the file, the failing test or the diff knows what the
-next act is better than the person watching the screen fill up, so the ground
-asks every answer to end with a fenced block of three moves -- one of each kind,
-not three of the same -- and the surface offers each one on a key:
-
-```
-M-1  finish it: apply the fix to the loop and run the test that failed
-M-2  split it: the cursor colour is its own ask, and this row is the width
-M-3  hand it over: the glyph has to be chosen by someone who can see the screen
-```
-
-The three kinds are the three things a row can become: the move that finishes
-what it promised, the move that splits it because the ask turned out to be more
-than one, and the move that stops and hands the rest to someone else. That is a
-choice of kind, which is what the human is actually making; a ranking would be
-the model's opinion of itself, and a row that says which of its own moves is
-best is asking to be believed rather than read. The ground says so in as many
-words, and no move is marked recommended.
-
-`pearl_core::next::split` is the one reading of that block, and it reads the
-*text*, not the glass: the report draws the words without the block and the
-moves under them; `M-1`..`M-3` take the sentence into the line the human sends
-from; `y` copies the answer without it, and so does an aside's line, which has
-no keys to offer anyone. An answer with no block, a block with
-prose after it, a block shown inside another fence -- all are answers, and the
-split costs nothing. Only `words()` asks for the block, not `child_words()`: a
-child's answer is read by the tree that placed it, and three sentences of moves
-in a parent's context would be chrome paid for on every later round.
-
-**Taking a move is not sending it.** A digit under `Alt` -- `M-1` in the two
-editors, `Alt-1` on the plain keyboard, one key in all three, because the bare
-digit is already the layout -- puts the sentence in the draft, appending it on a
-line of its own when the human has already written something: two sentences
-joined by a space become one request, and they would be sending both. From there
-it is a request like any other -- `⏎` sends it, the editor's keys edit it, `Esc`
-puts the line down and a second `Esc` drops it. A line open for a knob or an
-address is answering the surface rather than the model, so nothing goes into it
-and the notice says why; an answer that offered no moves, or fewer than the key
-pressed, says how many there were rather than pressing in silence. The moves are
-drawn in the dimmer weight the bills use, and a wrapped one hangs under itself
-rather than under the key, because a second line starting at the margin reads as
-a second move (ADR 62).
-
-**A call written in words is a call that never ran.** A provider can spill its
-own call syntax into the text instead of the `tool_calls` field the wire
-carries -- the fullwidth-pipe dump of one template, the `<|tool▁calls|>` or
-`antml:invoke` of another -- and nothing in the loop would run it, because the
-loop runs calls from the field and never from the prose. The round is still not
-an answer: the call did not run, the tree did not move, and a settled row would
-wear `✓` over a dump nobody can read. So the words are logged, the row is told
-in one line that a call written in words does not run and that the tool or a
-sentence is what it has, and the round after it is the one that answers. Three
-such rounds in a row fail the row with the reason in words, because a model
-that writes it again and again is not leaking, it is not answering (ADR 83).
-
-**A row that cannot go on does not offer its moves.** A row that reads drunk
-is asked for words with the tools off the table, so the round it answers in is
-the round it stops in, and what it has left is work it knows how to start.
-Offering that as a key is the run handing the decision back to the human and
-stopping where the row was already stuck -- on the log this was read from, the
-same loop bought 2.8M input tokens over 135 rounds and changed no file. So the
-block is read out of the answer, and the first move it named becomes the row
-after it, at the same level, queued, and the run goes on with it: `✚ find the
-cursor glyph` reads under `✓ find the cursor glyph`, and that row can read
-drunk in its turn and open the row after itself (ADR 67). Every other answer
-still offers its moves, because a row that answered does not need a press to
-know it answered.
-
-**What travels between lines of work is the rows, not the talk.** A request
-reads the rows at or above the one in hand, on its own line: the topic it sits
-under, or the shared line. `Queue::context_tasks` names them and the log view
-drops the rest, so a row written below the cursor is a plan the human has not
-asked about, and a settled row on the shared line is not talk a topic inherits
-(ADR 60). The hole a finished line leaves is closed by the list itself: every
-request carries `Queue::digest`, which stops at the row in hand, depth first --
-the line of work it stands in, row by row, and the other lines above it named
-and counted with their last conclusion; each finished task's title and the
-first line of what it concluded, each failed one's error, each waiting task's
-title, topics grouped and a topic longer than eight parts counted rather than
-printed. A title below the cursor is never printed: it is a request nobody put
-to this task.
-
-**A digest with nothing in it is not sent.** For a lone task the digest is
-empty, and the sentence introducing it -- rows, what they own, what not to redo
--- was a user turn that read like an errand to a model holding a tool list:
-`hello`, placed alone, went looking through the directory it was typed in. The
-digest is sent only when it has a row to name, so a message with no siblings
-reaches the model as what it is. `crates/pearl/tests/greeting-tests.rs` reads
-the first request: the ground, then the greeting, and no digest.
-
-**The digest goes after the history, never before it.** A house that caches
-automatically matches a request from its first byte and stops at the first
-difference, billing what matched at a tenth. The digest is the one part of the
-prompt rebuilt rather than read from the log, so placing it before the inherited
-history would move every byte behind it whenever a row changed state -- which is
-every round. After the history, a change to it costs the digest and the new
-round's own work. `crates/pearl/tests/cache-tests.rs` compares consecutive
-requests as bytes, because a story about message counts cannot fail when a field
-moves.
-
-**A wait is a number, not a spinner.** Every row ends with how long its whole
-stretch took. A row at work ends with the same reading in the same place,
-counting up; when the task ends the number stops where it stands. The report
-also draws the round now in hand, in the column where its bill will stand,
-with `so far` where the tokens will go: one number answers the row, the other
-answers the round, and neither is a frame pretending to be a reading (ADR 94).
-A second clock in a second place is a thing the human has to learn twice, so
-the two readings answer different questions and stop at different times -- the
-round's clock stops when the row leaves Running, and the row's when it ends.
-Time spent waiting for a human is not work and does not count.
-
-**No colour is ever named.** The palette belongs to the human's terminal, and
-a named foreground is a guess about it: `Color::White` landed as grey on a theme
-whose brightest white is cream, and a red badge means "link" on a theme that
-uses red for links. The surface therefore draws through the styles in
-`crates/pearl-tui/src/style.rs` -- `dim()` for furniture, `strong()` for
-emphasis, `cursor()` for the row the hand is on, `marked()` for the badge of a
-task that failed -- each of which the terminal
-derives from its own two colours, so all of them are legible in a black-and-white terminal and in one we
-have never seen (ADR 24). The cursor's row is weight, and it opens with a glyph
-no badge wears -- `⟶` at column 0, since `▶` is what a running task's badge
-says. A topic's row is drawn as a task's row is drawn, with the cross in front of
-it and no badge at all: a topic is a row of the list and not a heading over it,
-so making it heavy made it the weight of the cursor's row and left the glyph to
-say which of the two rows the hand was on. A place has no state of its own -- the
-cross stands where a badge would and the count `done/total` follows the title --
-because the badge would name work the row cannot act on (ADR 78). A slant came next and went
-again -- the terminal may not draw one, and the cross already said it (ADR 69).
-The cursor's mark does not step in with the row: an indent in front of it moved
-it one column right for every topic over the row, and the eye looking for the
-hand had to hunt a column that changed as it moved. Neither a strap of the
-terminal's other colour through a row of work read
-line by line nor a rule under it: those marked a row for a fact its first cell
-already states. Meaning that would have been a colour is a glyph --
-`· ▶ ✓ ✗ ‖ ⊘` for the states, `⟶` for the hand, `✚` for a topic -- or
-the notice line's words. `◇` is not a state: it is a queued row the human
-has taken in hand. It is still queued, and the runner skips it until the human
-lets it go; without a badge of its own, the press that held it would leave
-the row drawn exactly like the row beside it that the runner is about to
-lift, so the row would say nothing about having been stopped -- and a
-human who read the press as unanswered would press again, or walk away
-believing the row held while the runner was already lifting it.
-The rule is held by a story that walks every cell of a busy surface and fails
-if any `fg` or `bg` is not `Reset`.
-
-Nesting is read as nesting. A quote is a column of the page rather than a way
-of writing a dash, so its whole block -- list, fence and all -- is read one edge
-narrower and every row it made is set behind the edge; read a line at a time, a
-quoted fence would open and close inside a single row and the code would arrive
-without ever having been code. An indented list item stays indented, because an
-inner list drawn where its parent is drawn is one list.
-
-A table keeps its shape or keeps its honesty. When the columns fit, the names
-are drawn bold over a rule, the body under them, each column sitting where its
-dashes asked (`:---` left, `:--:` centred, `---:` right), and the pipes are
-dropped: a border and a cell divider cost a column each and the pane is the
-scarce thing. When the columns do not fit, the table is not squeezed into a grid
-that would put a number under a topic it does not belong to -- it is handed on
-as the text it is, pipes and all.
-
-Two limits are part of the decision rather than left for later. **Code does not
-wrap** -- a command broken across two rows is not the command that ran, so the
-right edge cuts and the cut says it cut -- and **nothing is rendered as a
-picture**: a terminal has no vector engine, so a mermaid block is drawn as the
-code it is, with `mermaid` named above it. A mark without its partner is printed
-as the character it is; guessing at what the model meant is how a report starts
-saying things the answer did not.
-
-**Words that have not been read yet are a reading too.** A row that carries a
-correction the runner has not drained says `1 to read` -- before the clock, so
-the time keeps the end of the row -- and the count goes when the boundary
-drains it. A correction taken but not yet read looks exactly like no correction
-at all on a row that says nothing, and the human's next move is to say it
-again, or to believe the direction has changed when it has not. The count is
-also the only proof the words arrived at all, since the model's own answer is
-the last and slowest evidence.
-
-A task's row is the one place where the order is not left to right. The bill and
-the child count are readings and get their columns first; the title is what has
-a rest, so it yields and says that it did. The readings stand in a column at the
-right, one margin in from the edge, on every row: a bill that floats after the
-words is read as part of the sentence, and one that touches the edge is read as
-the edge. The same column carries the rounds' bills in the report, so a list of
-rounds can be scanned down its numbers instead of along its words. The promise
-stands above the first round -- `promised ~2 rounds, ~20.0k tokens, ~1 min`, or
-`promised nothing` on a row whose first answer carried no price -- because a
-spend is read against a number, and a number the page does not carry while the
-row is still running is one the human has to reconstruct from the bills. It
-waits for the first bill: a row whose first answer has not come back has both
-spent and promised nothing, and a line that guessed at one of the two would be
-wrong about the other. A dropped bill cannot be asked for
-again; a cut title can, with `v`, which opens the focused task's request on a
-screen of its own, wrapped, with the motion the other windows have. That screen
-is the rest of the sentence the row shortened -- a cut is a shortening, not a
-loss. So the cut row ends with `(v shows it all)` where a few columns of title
-survive it: a mark alone admits the loss without offering the remedy, and a key
-nobody is told about is a key nobody presses.
-
-The draft at the bottom wraps instead of cutting: its label (`append`,
-`steer`, the model stage) stays on its first row, and what does not fit goes
-on the next one, because a sentence is not a row and the end of it is where
-the typing is. It is drawn in the ordinary foreground: the legend is
-furniture, and the words a person is composing are not.
-
-A draft also tells the terminal where the cursor is -- at the caret, which is
-where the human is typing rather than always at the end -- and leaves the
-row's last column empty. When nothing is being typed the cursor
-is hidden *and parked* at the left of the bottom row, because hiding a cursor
-does not move it: the terminal keeps anchoring the input method wherever the
-last frame's writing left it, which after a prompt is the corner of the bottom
-row, where a composition's second character wraps the row and scrolls the alt
-screen. A parked cursor is a position the surface chose instead of one it
-inherited. Both are for the input method, which
-draws its unconfirmed spelling at the cursor and hands the surface nothing
-until the spelling is confirmed: a hidden cursor gives a terminal nowhere to
-anchor but the corner, and a character written past the last column wraps the
-row and scrolls the surface up -- the report of "typing pinyin pushes the
-content off the top" with no keystroke to blame in the event log.
-
-The caret also wears the shape of the editor that owns it: vim's Normal is a
-block, its Insert a bar and its Replace an underline, while plain and emacs
-keep the bar a text field draws. The shape is a mode of the terminal and not a
-cell, so a test backend cannot see it and the mapping stays a pure function a
-story can name. On the way out the surface hands the terminal its own default
-back, so the next program inherits no shape it never asked for.
-
-Two things survive every width: `? keys` and `q quit`. A window that hides how to
-leave is a window the human has to kill. `?` opens the whole legend on its own
-screen, so a narrow window may hide a key but is never the only place it was
-written. That screen speaks for itself: a header that says any other key
-closes, a `?` row in the table saying the same, and a footer with the slice it
-is showing -- the main legend's tail pushed onto the end of the table was a
-third voice on a line the table needed. Height yields in the same order: the ground row goes first, then the
-status row; the answer keeps its rows to the last.
+A model that has just read the file, the failing test or the diff may end an
+answer with a fenced block of up to three moves; the surface offers them on
+`M-1`..`M-3`. The harness does not ask for the block and no correction follows
+an answer without one. `pearl_core::next::split` reads the block as text and the
+report draws the words without it; taking a move puts its sentence in the draft
+rather than sending it. An answer with no block is an ordinary answer.
 
 ### A level is a place, and the topic names it
 
@@ -1045,10 +817,8 @@ tool of its own.
 
 The same shared trunk puts two lines' files under one path. A file tool checks
 the ledger before writing and refuses a path another line has written; the
-report names the path and tells the human to put the topic in its own tree with
-`o` and land it when the work is done. Rows of the same topic share the ledger,
-so one row's write is not a conflict for a sibling row. A worktree has a ledger
-of its own, where this refusal has nothing to see.
+report names the path. Rows of the same topic share the ledger, so one row's
+write is not a conflict for a sibling row.
 
 Each op records the task it served, so `f` answers "what did this row touch?"
 from the same ledger the undo reads: the paths it is on the hook for, oldest
@@ -1238,55 +1008,26 @@ nothing on purpose. On the log this was read from, a row ran 135 rounds and
 2.8M tokens with the file it was asked about untouched, and the screen said
 `Done`.
 
-### A row's facts are rebuilt, not folded
+### The prompt is short, and the prefix is stable
 
-The loop tells the model two kinds of thing, and the split is the rule that
-keeps the two from being patched into each other. **What is true of the row** is
-rebuilt every round from the node -- the room left in the window, how the row
-reads, that the tree has not moved, and what the tree's last priced rows
-promised and spent -- so it cannot be folded away:
-it never enters the stream, it is drawn into the request. **What happened in
-the work** is a message, is logged, and may be projected.
+The harness sends one short runtime statement: what the loop is, where the
+work stands, what the policy allows, and how an answer ends. It does not
+prescribe a plan, a set of moves, a reading strategy or a workflow. The model
+manages its own context.
 
-`crates/pearl-runner/src/facts.rs` is the only place those sentences are
-written. Before it, each sentence was written where it was needed: the price
-in its own user turn, the room in another, the untouched tree stapled to the
-last tool result of the round, the question inside the human's turn. Every one was right alone; the set meant a fact could arrive in a
-tool result on one branch and not at all on another, and a policy question
-("what does the model know about this row?") had five answers.
+Each request ends with a single ephemeral status line,
+`[harness] turn 3 | context 8.2k / 128k tokens`, and near the fold point that
+line says a `carry` page may be written. The status line is not stored, so the
+next request shares every stored message before it and pays only for the new
+tail.
 
-The ledger is the calibration: `[the last 5 rows on this tree, promised ->
-spent: ~2r/20.0k -> 3r/18.4k, …]`, about forty tokens, built from the rows
-already finished (`Queue::priced`). A model cannot be taught to price its work
-by grading itself -- an in-row self-audit round, once tried, replaced a real
-answer with "noted" -- but it can read what its predecessors promised and what
-they were billed, and that is a number it has no way to argue with.
-
-The ledger says how far each priced row missed; the row about to price itself
-also gets the price the last settled rows actually paid, priced or not (ADR
-91). `[price anchor: the last 2 rows ran 6 rounds, 6.0k tokens a round and
-36.0k tokens the whole row; their prices named 2 rounds and ran 3.0x that.
-Price the whole row: each round re-sends the conversation.]` goes into the
-round that writes the price: the first request, and the one retry if that
-answer had no plan (ADR 92). It names medians, so one row that ran away with
-52 rounds does not set the price for everybody after it. `Queue::settled`
-supplies the anchor's sample: a row that answered in words still cost what it
-cost. The model may depart from the anchor by saying why; the code never
-applies the correction itself.
-
-The ledger says `rounds 3.0x, tokens 1.8x, minutes 0.2x`; the anchor adds
-`4m on the clock` and the factor by which the written minutes missed, when a
-settled row actually ran a minute (ADR 93). Minutes are the row's own clock --
-the wait for the model plus the tools it calls -- not the length of the whole
-human task, and the ground's example is set to the scale a row in the log
-really costs. A row measured only in milliseconds says nothing about minutes.
-
-A first answer without a price is billed and logged as `no plan`, then the row
-asks once for the three lines before any tool from that answer runs. The
-retry gets the same anchor, because it is still the round that writes the
-price. A second answer without one goes through: a missing line is a fault to
-read in the report, not a reason to stop the work or to keep paying for
-retries. Proven by `crates/pearl/tests/plan-retry-tests.rs`.
+Tool results are bounded once, at the edge of the wire, by
+`pearl_context::truncate_output`: the middle of a result over 24,000 characters
+is removed and the head and tail remain. The same result therefore projects to
+the same bytes on every replay, the log still keeps the whole text, and no
+round rewrites an older output to move a fold line. A request that carries the
+whole conversation is exactly the previous prefix plus appended messages and
+the status line; that is what the provider's prefix cache matches.
 
 ### A finished row is a line
 
@@ -1571,7 +1312,7 @@ report: motion is asked first, and it is the layer that names its own chords.
 ### The status bar is the control panel
 
 Every reading that has a key names it beside itself:
-`deepseek-reasoner (m|M)⋮ low (e|E)⋮ 48k/128k ⅜ (w|W)⋮ folded 1x`, and the
+`deepseek-reasoner (m|M)⋮ low (e|E)⋮ 48k/128k ⅞ (w|W)⋮ folded 1x`, and the
 money closes the
 row in `↑601.2k+540.0k ↓17.7k 2m30s`, spelled exactly as a task's row spells
 it: the prompt split into what was new and what the cache handed back, then
@@ -1583,12 +1324,12 @@ from the left, and everything after it used to fall off the end with it -- but
 it does yield to the names: a row with no room for both keeps the window and the way
 out of a mode, gives up the bill's time before the bill, and the bill before
 either name. The window is stated as what it is: `48k/128k` is how full the page
-is against the ceiling `w` and `W` change, and the share `⅜` is the share of that ceiling
+is against the ceiling `w` and `W` change, and the share `⅞` is the share of that ceiling
 the history folds at, which is the trigger's own value spelled as the fraction
 it is. Told as `48k→96k` the row read as two ceilings and left the key that
 moves one of them pointing at a number it does not move; a person reading `128k`
 beside `w/W` knows which number the key is for. The share is a fraction rather
-than a percentage because the trigger is typed as a decimal -- `⅜` is `0.375`
+than a percentage because the trigger is typed as a decimal -- `⅞` is `0.875`
 and `38%` is not, and a reading that rounds the knob names a value nobody set --
 and because a glyph costs two columns where a percentage costs six on a row with
 none to spare.
@@ -1753,10 +1494,10 @@ is scaled to the window in force so a small window can still reclaim room. A
 status line above the keys names the model, the effort, and the window with
 the share of it the history folds at.
 
-The default fraction is 0.375, so a 128k window folds at 48k. The fold point is
-a price and not a safety margin: every round of the climb to it is billed again
-from the start of the conversation, so the night costs the mean of the sawtooth
-rather than its peak (ADR 37).
+The default fraction is 0.875, so a 128k window asks for a page at 112k. The
+point is late because a stable prefix is cheap to carry through a provider
+cache, while rewriting the conversation head is paid in full; the window still
+keeps a reserve for the answer and the next round.
 
 A row is not stopped by a count, a bill, or an estimate. The loop had four of
 those -- `rounds`, `budget`, `plan`, `ceiling` -- and each one was a number a
@@ -1767,21 +1508,8 @@ at, and the fold point is the product of the two.
 
 `plan <n>`, `rounds <n>`, `budget <n>`, `fold <model>` and `timeout <n>` are
 gone, and the file that named them is read by a launch that ignores what it
-does not know. A price is still written -- the first message of a row is one
-sentence and a fenced plan of rounds, tokens and minutes -- because the row's
-own promise is what its later rounds and its line are read against, and the
-ledger pays for nothing: it is the row's word, not a gate. The message that
-carries it is a billed round like any other, and a round that does nothing but
-price says so on its line: `plan` in the note column, rather than `answer`,
-which is the word for the round that finishes the work. The numbers are not
-repeated there: the line above the rounds carries the whole promise, and
-saying it again below in a shorter shape made the same estimate read twice.
-A price written beside a tool call is recorded as well, and that round keeps
-the name of what it did, because the promise is not its only act and the line
-above the rounds carries it either way. The price alone is a whole request
-that reads the tree and writes nothing, so the line where the wrong word cost
-the most was the line of the round that spent the most. What stops a row is
-the human, and what ends it is an answer.
+does not know. The harness no longer asks a row to price itself or retries an answer without a plan. The first message is the work and its answer is the answer.
+
 
 A command still has a bound, because a shell command can run for a day:
 `COMMAND_LIMIT` is ten minutes, hard-coded, and it kills the command rather
@@ -1902,128 +1630,25 @@ whose words may write takes the write lane inside the tool call; a line that
 cannot have it yet shows `waiting for the write lane: <row> is writing` on its
 row, with a bound on the wait, and continues the same round when the writer
 lets go. A pause between rounds is not used for this: a pause makes the runner
-dispatch again and pay twice for the work already in the round. Fan-out is a
-separate mechanism and never takes this lane -- its children write copies and
-land by fingerprint against the trunk.
-
-### Subagents are derived runs
-
-The model fans a running node out by calling `subagent` with a list of titles;
-the loop performs it, because it needs the queue and the pool. Each child gets a
-derived log (`parent-{child}.jsonl`) and its own copy of the workspace at
-`../.pearl-children/<child>/` — beside the workspace, never inside it, since a
-copy within its own source copies itself and the parent's baseline would then
-snapshot the children's work as the human's. `run_children` runs them at the same
-time (ADR 15), and what each one found returns as the tool result, so the parent
-reads its children's answers in the same round. A
-child settles as a queue event, and the parent finishes only when every child has
-settled or paused for want of rounds — the nesting invariant, with the pause read
-as "out of the parent's hands" rather than "still working" (ADR 61). The human keeps one focus while the children
-run. A child opens with the ground for its own copy -- where it works, what the
-policy allows there, and the rule that the reads it already knows it needs
-belong in one message -- said without the `subagent` tool it does not have
-(`crates/pearl-runner/src/ground.rs`). It was born without any of it before,
-which made the task that re-read the most the one nobody had told. A child works
-with the hands its parent has: its copy keeps two children
-from colliding, and what it changed lands in the trunk as one op when it
-settles — every path in one entry of the ledger, so one undo takes the landing
-back whole. A file the trunk moved on from since the child started refuses the
-landing and names it; nothing is overwritten. When the person's suite is named
-in the config it runs on the trunk after the files are applied and before the
-landing is recorded, and a red suite puts every file back and carries its own
-last lines into the child's report. The copy is the child's own view and one
-child's revert cannot reach another's tree. What a child found still
-returns as text; what it changed does not need to be retyped.
-
-A child is a row, so a child that spends its rounds stops in `Paused` like any
-other, with its copy and its log kept and `␣` buying another stretch
-(`crates/pearl-runner/src/runner.rs`). The before-snapshot the copy was taken from
-is written beside the child's log as `parent-<child>.base.json`, because the
-landing is a diff against the tree the child was given (ADR 49) and a resumed
-child may be resumed by a later launch (ADR 61). A resumed child appends one
-line saying this is a later stretch rather than its ground sentence and title
-again, so the rounds stay one conversation with a seam.
-
+dispatch again and pay twice for the work already in the round. 
 ### Folding is a projection
 
-The log is the full append-only record. `view(entries)` hides what a later
-page covers, and the source is untouched: the queue lives outside the model
-context, so no projection can drop it (ADR 7). The page is the row's own
-words, written in the answer that does its work -- what it established, what
-it tried and what it learned, and what is still owed -- and taken out of the
-answer before the human reads it (ADR 68). The loop asks for it in the room
-line when the window is nearly full, stores it as a `Role::Fold` entry with the
-`covers` range it stands in for (ADR 16), and spends no request of its own: the
-rounds the page replaces are read back only from the log, and the estimator
-learns from each completion's billed `prompt_tokens`.
+The log is the full append-only record. `view(entries)` hides what a later page
+covers, and the source is untouched: the queue lives outside the model context,
+so no projection can drop it (ADR 7). When the context reaches the fold point --
+seven eighths of the window by default -- the status line asks the row for a
+short `carry` page. The row writes it in an answer, the loop stores it as a
+`Role::Fold` entry with the `covers` range it stands in for (ADR 16), and keeps
+the newest work readable. No second model call is made. A page heavier than the
+rows it would replace is refused; a page that replaces nothing is not taken.
 
-A page has to carry a line that starts `still owed:` -- what the rows on this
-line promised and has not been done, or `still owed: none`. A page covers the
-answers up to the boundary above, and an answer is where a row's promises are
-written; a page that says only what it did takes those promises with it. The loop refuses the
-page instead of taking it and says why in the next round's facts, so the cost
-of a page that forgets is one sentence rather than work nobody can recover.
-
-A second projection is cheaper and runs every round: `fold_results` shortens
-the older tool outputs on the wire to `[folded: N bytes, L lines]` plus the line
-they opened with, keeping the newest twelve whole -- twelve being a ceiling on
-how many outputs a request carries, not a size. What those twelve may weigh is
-the other half of the same rule: the tail is bounded by `fold_at / 4`, at least
-1000 tokens, so a night of forty-kilobyte outputs cannot carry twelve of them
-and push the request past the point the fold was aiming at (ADR 82). The newest
-output is carried whatever it weighs: a round shown a stub of what it just ran
-has nothing to answer from. Past that budget the work in hand stops growing and
-the line folds everything older than it at once, the seam of sixteen yielding to
-the weight rather than the weight to the seam. It asks no model and writes
-no summary, because nothing is lost — the log holds every output, and the model
-can run the command again. The line also names the entry it stands in for
-(`[seq 412]`), and `read {"seq": 412}` returns that entry's text as a tool
-result, so an output with a side effect — one that cannot be re-run — is a delay
-rather than a loss (ADR 79). The line moves in whole groups of sixteen outputs
-rather than every round, so the bytes before it are identical on two
-consecutive requests and a prefix cache still recognises them (ADR 36). The
-window is measured against what the request carries, not against the log. The
-row is told when the line moves during its own rounds; the folds a stretch is
-born into -- a row resumed, a queue restored -- are the run's shape, the notice
-that announced them is still on the row, and saying the count again at "round
-1" was the one line a long report did not need.
-
-**A fold is counted where the human reads it.** A fold happens between
-rounds, so no bill owns it: the round after it is simply cheaper, and a column
-of bills cannot say why. The row's cost carries the count instead -- how often
-its own history folded, how often the endpoint refused it for length, and how
-many rounds that refusal made the request leave out -- and the report prints
-them once under the round bills, as `ledger  89% cached⋮ folded once⋮ the
-window was full once, 10 rounds left out`. Only what happened is printed: a row
-that never folded and never overflowed has no ledger line, because a zero is a
-claim about a thing that did not happen. The cache share is the row's total
-rather than a round's: a round's rate jumps with whatever it happened to add,
-and the figure worth acting on is what the row has saved so far. This is the
-reading the knobs are tuned against -- `keep = 12`, `step = 16`, the quarter,
-and the 0.375 are all reasoned rather than measured, and a night that says
-`folded twice, 91% cached` is the first evidence about any of them.
-
-**A window that is full is answered with a line before a round.** A refusal
-that names the context window is the one reading of the endpoint that is not a
-guess: the runner files the ceiling, halves the point it aims at, and builds
-the request again at the smaller size. The first thing it does at that size is
-fold -- the older outputs become a line each at the learned point, which keeps
-the command and what it found. Only what still does not fit is dropped from the
-front of the request, one round at a time, and the row counts what it lost.
-The order is the point: a dropped round costs the tool call and the answer and
-the work has to be run again, while a line costs the reading and the model can
-ask for it back with `read {"seq": N}` (ADR 85). A refusal that is not about
-length is a fault and ends the row, because asking again would spend the same
-money for the same words.
-
-A tool answer also carries a line the loop adds about the round itself:
-`[round N]`; one nudge from the third round in a row
-that each asked for a single call, whatever the tool, because the calls one
-already knows about belong in one message; and, for a file read again unchanged,
-`[unchanged since round N]` instead of the same text a second time -- only while
-the first copy is still whole in the window, since a pointer to text that has
-been folded away is a lie. None of it is written to the log: it is the loop's
-voice for that round, not the tool's, so a replay does not inherit it (ADR 58).
+`pearl_context` bounds one tool result when it first enters the view; older
+results are never rewritten afterwards. That is the cache rule: bytes before
+the new tail stay where the provider last saw them. A window the endpoint
+refuses is retried under the learned ceiling by leaving whole old rounds out of
+the request, one at a time; the log keeps them, and the row is told once how
+many were left out. A fold is counted on the row and in the gauge, so the
+report says `folded once` when a page actually replaced history.
 
 ### Edits are anchored and revertible
 
@@ -2059,37 +1684,16 @@ through a per-op file and reaches the model, so the compiler is the feedback
 channel (ADR 13). A long output is cut at the last whole character its byte
 budget affords, never inside one.
 
-### Work lands, and the landing is one op
+### Work lands as it happens
 
 Every write lands as it happens and a row's writes are taken back together, so
-no step waits for a confirmation. A second writer is not opened by isolation
-alone: a [lane](glossary.md#lane)'s work may land only when the landing is one
-revertible op -- each changed path is recorded with its before-snapshot, so one
-undo puts the [trunk](glossary.md#trunk) back (ADR 49) -- and a conflict or a red
-test stops the landing and names the files instead of asking the human to judge
-a diff. Tests are the only automatic gate; the report is what the human reads
-(ADR 48). `Runner::step` drains one queued row at a time; a fan-out's children
-run at the same time inside that row, each in its own copy (ADR 15).
-
-A worktree is a second root for one topic, not a third form: the topic's parts
-stay serial and the row keeps its `✚` with a light beside it (ADR 95). `o`
-creates the tree under the repository's `.git/pearl-worktrees`, mirrors the
-launch working tree rather than a bare `HEAD`, holds each running part at its
-saved frame, binds the topic and lets the parts go on. The runner stands that
-line's tools in the worktree with their own ops ledger, so `z` there reaches
-only that tree. `O` queues a landing row; the runner refuses a topic with
-unfinished parts, waits for the trunk's write lane, verifies each changed path
-against the base kept beside the tree, and writes the clean paths into the
-trunk as one op in the main ledger. Paths that already match the trunk, and
-paths that crossed while another conflicted, advance the base so the next
-landing does not call them conflicts again. A path the trunk moved on after
-the base stays in the worktree and gets a bounded resolve row, whose runner
-stands in the worktree; when that row settles its path's base moves to the
-trunk so the next landing can carry the resolution. The report names every
-path that stayed. Git removes the tree only when no path was refused. Git
-builds and removes the directory; it never performs the merge. A binding whose
-tree is gone is reported at launch rather than quietly dropped, because work
-in that tree would otherwise read as work that never happened.
+no step waits for a confirmation. `Runner::step` drains one queued row at a
+time; a topic is a work line whose parts stay serial, and two topics can run
+alongside each other. Every write is recorded as one revertible op with its
+before-snapshot, so one undo puts the trunk back. A line that is not writing
+works in its own scratch; a call that needs the shared trunk takes the write
+lane inside its round and reports the wait. The harness has one workspace root:
+there are no copied child workspaces and no per-topic worktrees.
 
 ### An aside is not work
 

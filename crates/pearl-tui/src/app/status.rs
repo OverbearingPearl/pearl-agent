@@ -186,20 +186,6 @@ impl App {
                     None
                 }
             }
-            // A worktree is a topic's second ground. The row prints the one
-            // key that would be taken now: `o` cuts a tree when there is none,
-            // `O` lands one when there is. They used to be printed together,
-            // which meant one of them always promised a refusal. The help
-            // still teaches them as one pair; only the keyboard splits them.
-            "o|O" => {
-                if !is_topic || !self.in_repo() {
-                    None
-                } else if found.as_ref().is_some_and(|n| n.worktree.is_some()) {
-                    Some("O land")
-                } else {
-                    Some("o worktree")
-                }
-            }
             "R" => self.queue.can(id, Act::Retry).then_some(row),
             "!" => self.queue.can(id, Act::Start).then_some(row),
             // A row is only offered the key that takes a move back when there
