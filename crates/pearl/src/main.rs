@@ -16,8 +16,8 @@ use pearl_core::{Position, Queue, Request};
 use pearl_protocols::{Client, Protocol};
 use pearl_provider::Houses;
 use pearl_runner::{Policy, Runner};
+use pearl_sandbox::Network;
 use pearl_tools::Scope;
-use pearl_tools::sandbox::Network;
 use pearl_tui::App;
 
 #[tokio::main]

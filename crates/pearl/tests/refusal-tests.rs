@@ -81,7 +81,7 @@ async fn given_a_write_named_by_the_absolute_path_of_a_file_inside_when_the_repo
         store,
         "mock",
     )
-    .with_tools(dir.path(), pearl_tools::sandbox::Policy::WorkspaceWrite);
+    .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     let (id, _) = queue.append("write the file");
 
     runner.run().await.unwrap();
@@ -118,7 +118,7 @@ async fn given_a_write_that_climbs_out_of_the_workspace_when_the_report_is_read_
         store,
         "mock",
     )
-    .with_tools(dir.path(), pearl_tools::sandbox::Policy::WorkspaceWrite);
+    .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     queue.append("write above the workspace");
 
     runner.run().await.unwrap();

@@ -5,7 +5,7 @@ use pearl_core::{NodeState, Queue};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
 use pearl_runner::Runner;
-use pearl_tools::Policy;
+use pearl_sandbox::Policy;
 use rstest::rstest;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;

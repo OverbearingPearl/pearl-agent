@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use pearl_agent::Plan;
-use pearl_tools::sandbox::Network;
+use pearl_sandbox::Network;
 use rstest::rstest;
 
 fn plan(args: &[&str]) -> Result<Plan, clap::Error> {

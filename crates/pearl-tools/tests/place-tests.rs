@@ -3,8 +3,8 @@
 //! Which directory, under which sandbox, on which branch: three facts whose
 //! absence is only noticed after the files have already changed.
 
+use pearl_sandbox::{Network, Policy};
 use pearl_tools::place::{Place, policy_name};
-use pearl_tools::sandbox::{Network, Policy};
 use rstest::rstest;
 use std::path::Path;
 use std::process::Command;

@@ -154,7 +154,7 @@ fn confined(
             .map_err(to_io)?;
         // A repository that lives outside the tree -- a submodule or a linked
         // worktree -- is where a commit writes.
-        for dir in crate::sandbox::repository_dirs(std::path::Path::new(root)) {
+        for dir in crate::repository_dirs(std::path::Path::new(root)) {
             if let Ok(fd) = PathFd::new(&dir) {
                 ruleset = ruleset
                     .add_rule(PathBeneath::new(fd, rights_for(&dir, abi)))
@@ -162,7 +162,7 @@ fn confined(
             }
         }
         // Scratch space: a script, a log, a compiler's intermediate.
-        for dir in crate::sandbox::scratch_dirs() {
+        for dir in crate::scratch_dirs() {
             if let Ok(fd) = PathFd::new(&dir) {
                 ruleset = ruleset
                     .add_rule(PathBeneath::new(fd, rights_for(&dir, abi)))

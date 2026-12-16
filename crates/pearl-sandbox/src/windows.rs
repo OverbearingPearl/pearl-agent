@@ -272,10 +272,10 @@ pub fn spawn_confined(
             let _ = granted_path(sid, root, true, true);
             // A repository outside the tree -- a submodule or a linked
             // worktree -- is where a commit writes.
-            for dir in crate::sandbox::repository_dirs(std::path::Path::new(root)) {
+            for dir in crate::repository_dirs(std::path::Path::new(root)) {
                 let _ = granted_path(sid, &dir.to_string_lossy(), true, true);
             }
-            for dir in crate::sandbox::scratch_dirs() {
+            for dir in crate::scratch_dirs() {
                 let _ = granted_path(sid, &dir.to_string_lossy(), true, true);
             }
         }

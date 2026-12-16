@@ -12,7 +12,7 @@ use pearl_core::{Queue, Settings};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError};
 use pearl_runner::{Policy, Runner};
-use pearl_tools::sandbox::Network;
+use pearl_sandbox::Network;
 use rstest::rstest;
 use tempfile::TempDir;
 

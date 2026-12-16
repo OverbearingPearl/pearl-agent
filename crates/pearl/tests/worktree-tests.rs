@@ -3,7 +3,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pearl_core::Queue;
-use pearl_tools::Policy;
+use pearl_sandbox::Policy;
 use pearl_tui::{App, screen};
 use rstest::rstest;
 use tempfile::TempDir;

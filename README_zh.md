@@ -75,6 +75,7 @@ story crate 各自独立成库，这样宿主可以只取用自己需要的部�
 | `pearl-log` | 只追加日志，折叠即投影 | 本工作区 |
 | `pearl-runner` | 把队列干空的循环 | 本工作区 |
 | `pearl-tools` | 读、编辑、写、受限 shell | 本工作区 |
+| `pearl-sandbox` | shell 的 OS 沙箱隔离 | 本工作区 |
 | `pearl-tui` | 单焦点界面 | 本工作区 |
 | [`pearl-price`](https://github.com/OverbearingPearl/pearl-money) | 模型定价、折扣与花费估算 | money 工作区 |
 | [`pearl-balance`](https://github.com/OverbearingPearl/pearl-money) | 账户余额与积分查询 | money 工作区 |
@@ -120,6 +121,8 @@ flowchart TB
     end
 
     subgraph adapters_layer["adapters"]
+        direction LR
+        sandbox("pearl-sandbox")
         tools("pearl-tools")
     end
 
@@ -156,7 +159,7 @@ flowchart TB
     style log_layer fill:transparent,stroke-width:1.2px
     style core_layer fill:transparent,stroke-width:1.2px
 
-    class agent,core,image,log,runner,tools,tui crate;
+    class agent,core,image,log,runner,sandbox,tools,tui crate;
     class anthropic_messages,balance,chat,clipboard,emacs,gemini_generate_content,gwt,gwt_macros,keys_playground,money,openai_chat_completions,openai_responses,price,protocols,provider,text,vim external;
 
     agent --> adapters_layer
@@ -197,6 +200,7 @@ flowchart TB
     runner --> core_layer
     runner --> log_layer
     runner --> provider
+    tools --> sandbox
     tui --> adapters_layer
     tui --> balance
     tui --> clipboard

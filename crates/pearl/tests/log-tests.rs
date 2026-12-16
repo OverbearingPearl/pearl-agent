@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use pearl_tools::sandbox::Network;
+use pearl_sandbox::Network;
 use rstest::{fixture, rstest};
 use tempfile::TempDir;
 

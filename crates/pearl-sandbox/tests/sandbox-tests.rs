@@ -10,7 +10,7 @@
 //! (the command line and the shell), and a test that fights its own quoting
 //! proves nothing about confinement.
 
-use pearl_tools::sandbox::{self, Network, Policy, Sink, spawn};
+use pearl_sandbox::{self as sandbox, Network, Policy, Sink, spawn};
 use rstest::rstest;
 use tempfile::TempDir;
 
@@ -181,13 +181,13 @@ fn capture_shell(
     } else {
         ("sh", vec!["-c".to_string(), command.to_string()])
     };
-    let mut child = pearl_tools::sandbox::spawn(
+    let mut child = pearl_sandbox::spawn(
         program,
         &args,
         policy,
         Network::Loopback,
         root,
-        pearl_tools::sandbox::Sink::File(capture),
+        pearl_sandbox::Sink::File(capture),
     )
     .unwrap();
     child.wait_code().unwrap()
@@ -269,7 +269,7 @@ fn given_a_read_only_policy_when_a_temp_write_is_tried_then_it_is_still_refused(
 
 #[rstest]
 fn given_the_scratch_roots_when_they_are_listed_then_the_temp_dir_is_among_them() {
-    let roots = pearl_tools::sandbox::scratch_dirs();
+    let roots = pearl_sandbox::scratch_dirs();
     let tmp = std::env::temp_dir();
     let canonical = std::fs::canonicalize(&tmp).unwrap_or(tmp);
     assert!(

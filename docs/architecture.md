@@ -19,7 +19,8 @@ claim nobody has built.
 | `pearl-core` | core | The task queue: tree data, node state machine, scheduler. The moat. |
 | `pearl-image` | core | Multimodal evidence: a row-held reference and a wire-ready picture part. |
 | `pearl-log` | log | Append-only JSONL log; fold as a projection. |
-| `pearl-tools` | adapters | Read, anchored revertible edit, write; the per-OS sandbox; the workspace baseline, the copy a fan-out gives each child, and the discovery scope that says what all of them may find. |
+| `pearl-sandbox` | adapters | Per-OS confinement for the shell: policy, spawning, Seatbelt/Landlock/AppContainer, and the refusal vocabulary. |
+| `pearl-tools` | adapters | Read, anchored revertible edit, write; the workspace baseline, the copy a fan-out gives each child, and the discovery scope that says what all of them may find. |
 | `pearl-runner` | product | The loop: dispatch, call, drain steering, persist. |
 | `pearl-tui` | product | The single-focus flat view: badges for awareness, a cursor for attention, the focused task's report below it, naming the act while it runs. |
 | `pearl` | product | The command line: shape a queue, run it, watch it flow. |
@@ -94,7 +95,7 @@ A `use` may point only downward; `config/ci.toml` declares the order and the
 flowchart TD
     gwt["their own repositories:<br/>pearl-gwt, pearl-gwt-macros"] --> core[core: pearl-core, pearl-image]
     core --> log[log: pearl-log]
-    log --> adapters[adapters: pearl-tools]
+    log --> adapters[adapters: pearl-sandbox, pearl-tools]
     adapters --> product[product: pearl-runner, pearl-tui, pearl]
     editors["their own repositories:<br/>pearl-text, pearl-emacs, pearl-vim"] --> product
 

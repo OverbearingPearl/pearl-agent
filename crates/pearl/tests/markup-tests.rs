@@ -67,7 +67,7 @@ async fn given_a_model_that_answers_in_call_markup_when_the_row_stops_then_the_r
         store,
         "mock",
     )
-    .with_tools(dir.path(), pearl_tools::sandbox::Policy::WorkspaceWrite);
+    .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     queue.append("write the file");
 
     runner.run().await.unwrap();

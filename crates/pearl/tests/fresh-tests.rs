@@ -9,7 +9,7 @@
 use pearl_core::{NodeState, Position, Queue, Request};
 use pearl_gwt::gwt;
 use pearl_log::Store;
-use pearl_tools::sandbox::Network;
+use pearl_sandbox::Network;
 
 gwt! {
     given "a log that holds one row"

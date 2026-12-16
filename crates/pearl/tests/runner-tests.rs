@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use pearl_core::{NodeId, NodeState, Queue};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
-use pearl_tools::sandbox::Network;
+use pearl_sandbox::Network;
 use rstest::rstest;
 use tempfile::TempDir;
 
@@ -156,7 +156,7 @@ async fn given_a_runner_over_a_named_tree_when_its_row_runs_a_command_then_the_t
         "mock",
     )
     .with_settings(pearl_core::Settings::new("mock"))
-    .with_tools(dir.path().to_path_buf(), pearl_tools::sandbox::Policy::Full)
+    .with_tools(dir.path().to_path_buf(), pearl_sandbox::Policy::Full)
     .with_ops(pearl_tools::Ops::new())
     .with_gauge(pearl_core::Gauge::new());
     let (halt, stop) = tokio::sync::watch::channel(false);

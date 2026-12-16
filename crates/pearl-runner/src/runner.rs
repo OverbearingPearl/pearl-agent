@@ -19,7 +19,7 @@ use pearl_provider::{
     ChatMessage, Completion, CompletionRequest, Provider, ProviderError, RefusalKind, Role,
     ToolCall,
 };
-use pearl_tools::sandbox::{Network, Policy};
+use pearl_sandbox::{Network, Policy};
 use pearl_tools::{Baseline, FileSnapshot, Scope};
 use serde_json::Value;
 use std::path::Path;

@@ -20,6 +20,7 @@ pearl-price = { git = "https://github.com/OverbearingPearl/pearl-money.git", rev
 pearl-balance = { git = "https://github.com/OverbearingPearl/pearl-money.git", rev = "962b665e172b462fdd65ef385736192c6f24b0fc", version = "0.6.0" }
 pearl-clipboard = { git = "https://github.com/OverbearingPearl/pearl-clipboard.git", rev = "7b765d85c0c77b900317002ba2b17e06ac6fd551", version = "0.7.0" }
 pearl-tools = { path = "crates/pearl-tools", version = "0.7.1" }
+pearl-sandbox = { path = "crates/pearl-sandbox", version = "0.7.1" }
 pearl-runner = { path = "crates/pearl-runner", version = "0.7.1" }
 pearl-text = { git = "https://github.com/OverbearingPearl/pearl-text.git", version = "0.1.4" }
 pearl-emacs = { git = "https://github.com/OverbearingPearl/pearl-emacs.git", rev = "90f4b571af632339483c6ee15c219de6fbbe3a40", version = "0.2.5" }

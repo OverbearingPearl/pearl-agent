@@ -17,8 +17,8 @@ use pearl_core::Queue;
 use pearl_log::Store;
 use pearl_provider::Provider;
 use pearl_runner::{Policy, Runner, RunnerError};
+use pearl_sandbox::Network;
 use pearl_tools::Scope;
-use pearl_tools::sandbox::Network;
 
 /// The log a launch opens when the human names none: every run in this
 /// directory, beside the tree it was first launched in.

@@ -5,7 +5,8 @@ use pearl_core::{NodeState, Queue};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError};
 use pearl_runner::Runner;
-use pearl_tools::{Ops, Policy, worktree};
+use pearl_sandbox::Policy;
+use pearl_tools::{Ops, worktree};
 use rstest::rstest;
 use tempfile::TempDir;
 

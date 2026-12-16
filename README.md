@@ -73,6 +73,7 @@ can take only what it needs.
 | `pearl-log` | append-only log, fold as projection | this workspace |
 | `pearl-runner` | the loop that drains the queue | this workspace |
 | `pearl-tools` | read, edit, write, confined shell | this workspace |
+| `pearl-sandbox` | OS confinement for the shell | this workspace |
 | `pearl-tui` | the single-focus surface | this workspace |
 | [`pearl-price`](https://github.com/OverbearingPearl/pearl-money) | model prices, discounts, bill estimates | money workspace |
 | [`pearl-balance`](https://github.com/OverbearingPearl/pearl-money) | account balances and credits | money workspace |
@@ -121,6 +122,8 @@ flowchart TB
     end
 
     subgraph adapters_layer["adapters"]
+        direction LR
+        sandbox("pearl-sandbox")
         tools("pearl-tools")
     end
 
@@ -157,7 +160,7 @@ flowchart TB
     style log_layer fill:transparent,stroke-width:1.2px
     style core_layer fill:transparent,stroke-width:1.2px
 
-    class agent,core,image,log,runner,tools,tui crate;
+    class agent,core,image,log,runner,sandbox,tools,tui crate;
     class anthropic_messages,balance,chat,clipboard,emacs,gemini_generate_content,gwt,gwt_macros,keys_playground,money,openai_chat_completions,openai_responses,price,protocols,provider,text,vim external;
 
     agent --> adapters_layer
@@ -198,6 +201,7 @@ flowchart TB
     runner --> core_layer
     runner --> log_layer
     runner --> provider
+    tools --> sandbox
     tui --> adapters_layer
     tui --> balance
     tui --> clipboard

@@ -9,7 +9,6 @@ pub mod footprint;
 pub mod fs;
 pub mod ops;
 pub mod place;
-pub mod sandbox;
 pub mod scope;
 pub mod search;
 pub mod snapshots;
@@ -21,7 +20,6 @@ pub use baseline::{
 };
 pub use fs::{Window, Workspace};
 pub use ops::Ops;
-pub use sandbox::Policy;
 pub use scope::Scope;
 pub use snapshots::{FileSnapshot, SnapshotStore};
 pub use tool::{Tool, ToolError, ToolOutput};

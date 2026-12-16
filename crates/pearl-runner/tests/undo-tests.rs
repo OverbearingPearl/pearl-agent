@@ -8,7 +8,7 @@ use pearl_core::{Queue, Settings};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
 use pearl_runner::Runner;
-use pearl_tools::sandbox::Policy;
+use pearl_sandbox::Policy;
 use rstest::rstest;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;

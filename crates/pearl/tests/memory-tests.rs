@@ -6,7 +6,7 @@
 //! and the oldest op is still revertible to the exact bytes it started from.
 
 use pearl_runner::{Policy, ToolRegistry};
-use pearl_tools::sandbox::Network;
+use pearl_sandbox::Network;
 use rstest::rstest;
 use serde_json::json;
 use std::alloc::{GlobalAlloc, Layout, System};

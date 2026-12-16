@@ -12,7 +12,7 @@ use pearl_provider::{
     Completion, CompletionRequest, Function, Provider, ProviderError, Role, ToolCall, Usage,
 };
 use pearl_runner::Runner;
-use pearl_tools::sandbox::{Network, Policy};
+use pearl_sandbox::{Network, Policy};
 use rstest::rstest;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -109,7 +109,7 @@ async fn given_a_tool_that_takes_time_when_it_runs_then_the_task_names_the_act()
     };
     let store = Store::open(dir.path().join("s.jsonl")).unwrap();
     let mut a = Runner::new(queue.clone(), provider, store, "mock")
-        .with_tools(dir.path(), pearl_tools::sandbox::Policy::WorkspaceWrite);
+        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     a.queue.append("wait a moment");
 
     // The tool waits for this file; the eye gets the whole wait to look.
@@ -147,7 +147,7 @@ async fn given_a_task_waiting_on_the_model_when_it_waits_then_it_says_so() {
     };
     let store = Store::open(dir.path().join("s.jsonl")).unwrap();
     let mut a = Runner::new(queue.clone(), provider, store, "mock")
-        .with_tools(dir.path(), pearl_tools::sandbox::Policy::WorkspaceWrite);
+        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     a.queue.append("think about it");
 
     let (seen, eye) = watch(&queue);
@@ -182,7 +182,7 @@ async fn given_a_command_that_starts_with_the_workspace_when_the_row_names_it_th
     };
     let store = Store::open(dir.path().join("s.jsonl")).unwrap();
     let mut a = Runner::new(queue.clone(), provider, store, "mock")
-        .with_tools(dir.path(), pearl_tools::sandbox::Policy::WorkspaceWrite);
+        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     let (id, _) = queue.append("append one line");
 
     a.run().await.unwrap();
@@ -217,7 +217,7 @@ async fn given_a_long_command_when_the_row_names_it_then_the_whole_of_it_survive
     };
     let store = Store::open(dir.path().join("s.jsonl")).unwrap();
     let mut a = Runner::new(queue.clone(), provider, store, "mock")
-        .with_tools(dir.path(), pearl_tools::sandbox::Policy::WorkspaceWrite);
+        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     let (id, _) = queue.append("run the long one");
 
     a.run().await.unwrap();
@@ -251,7 +251,7 @@ async fn given_a_command_written_over_several_lines_when_the_row_names_it_then_i
     };
     let store = Store::open(dir.path().join("s.jsonl")).unwrap();
     let mut a = Runner::new(queue.clone(), provider, store, "mock")
-        .with_tools(dir.path(), pearl_tools::sandbox::Policy::WorkspaceWrite);
+        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     let (id, _) = queue.append("write the notes");
 
     a.run().await.unwrap();

@@ -8,7 +8,7 @@ use pearl_provider::{
     Completion, CompletionRequest, Function, Provider, ProviderError, Role, ToolCall, Usage,
 };
 use pearl_runner::{Runner, ToolRegistry};
-use pearl_tools::sandbox::Policy;
+use pearl_sandbox::Policy;
 use rstest::rstest;
 use std::sync::Mutex;
 use tempfile::TempDir;
@@ -230,7 +230,7 @@ async fn given_a_read_only_launch_when_a_child_tries_to_write_then_the_copy_stay
     std::fs::write(dir.path().join("seed.txt"), "seed").unwrap();
     let store = Store::open(dir.path().join("parent.jsonl")).unwrap();
     let mut a = Runner::new(Queue::new(), Writer, store, "mock")
-        .with_tools(dir.path(), pearl_tools::sandbox::Policy::ReadOnly);
+        .with_tools(dir.path(), pearl_sandbox::Policy::ReadOnly);
     let (parent, _) = a.queue.append("the big task");
     a.queue.start(parent).unwrap();
     let spawned = a.spawn(parent, &["part A"]).unwrap();
@@ -251,7 +251,7 @@ async fn given_a_read_only_launch_when_a_child_tries_to_write_then_the_copy_stay
 #[rstest]
 fn given_a_read_only_workspace_when_its_tools_are_listed_then_no_writer_is_offered() {
     let dir = TempDir::new().unwrap();
-    let tools = ToolRegistry::new(dir.path(), pearl_tools::sandbox::Policy::ReadOnly);
+    let tools = ToolRegistry::new(dir.path(), pearl_sandbox::Policy::ReadOnly);
     let names: Vec<String> = tools.specs().iter().map(|s| s.name.clone()).collect();
     assert!(
         !names

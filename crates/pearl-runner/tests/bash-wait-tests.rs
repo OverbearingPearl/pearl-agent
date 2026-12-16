@@ -8,7 +8,7 @@
 
 use pearl_core::{Queue, Settings};
 use pearl_runner::ToolRegistry;
-use pearl_tools::sandbox::Policy;
+use pearl_sandbox::Policy;
 use rstest::rstest;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};

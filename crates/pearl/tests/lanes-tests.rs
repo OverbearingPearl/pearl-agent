@@ -5,7 +5,7 @@ use pearl_core::{Queue, Settings};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError};
 use pearl_runner::{Runner, WriteLane};
-use pearl_tools::sandbox::Policy;
+use pearl_sandbox::Policy;
 use rstest::rstest;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

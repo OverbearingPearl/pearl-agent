@@ -12,7 +12,7 @@ pub mod spawn;
 pub mod tools;
 
 pub use lane::{LaneWait, LineClaims, WriteGuard, WriteLane};
-pub use pearl_tools::sandbox::{Network, Policy};
+pub use pearl_sandbox::{Network, Policy};
 pub use runner::{Runner, RunnerError, replay};
 pub use spawn::{Spawned, SubagentPool};
 pub use tools::ToolRegistry;

@@ -941,10 +941,10 @@ pub struct App {
     /// keys belong on the row. Asked of git once and kept; moving the ground
     /// clears it. Without the cache a draw would fork git for every key.
     repo: std::cell::Cell<Option<bool>>,
-    pub policy: pearl_tools::sandbox::Policy,
+    pub policy: pearl_sandbox::Policy,
     /// Where this launch's shell may reach. Read when the ground is refreshed,
     /// so the header says what the human gave this launch.
-    pub net: pearl_tools::sandbox::Network,
+    pub net: pearl_sandbox::Network,
     /// The discovery rule shared with the runner. The key `X` adds a path the
     /// human wants found; the header says how many stand.
     pub scope: Scope,
@@ -1150,8 +1150,8 @@ impl App {
             place: None,
             workspace: std::path::PathBuf::from("."),
             repo: std::cell::Cell::new(None),
-            policy: pearl_tools::sandbox::Policy::ReadOnly,
-            net: pearl_tools::sandbox::Network::Loopback,
+            policy: pearl_sandbox::Policy::ReadOnly,
+            net: pearl_sandbox::Network::Loopback,
             scope: Scope::default(),
             chord_x: false,
             pending_g: None,
@@ -1410,7 +1410,7 @@ impl App {
     pub fn with_place(
         mut self,
         root: impl Into<std::path::PathBuf>,
-        policy: pearl_tools::sandbox::Policy,
+        policy: pearl_sandbox::Policy,
     ) -> Self {
         self.workspace = root.into();
         self.repo.set(None);
@@ -1420,7 +1420,7 @@ impl App {
 
     /// Say where this launch's shell may reach, so the ground the header
     /// prints names the network the human gave it.
-    pub fn with_net(mut self, net: pearl_tools::sandbox::Network) -> Self {
+    pub fn with_net(mut self, net: pearl_sandbox::Network) -> Self {
         self.net = net;
         self
     }

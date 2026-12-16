@@ -564,8 +564,8 @@ fn given_a_launch_that_may_reach_the_network_when_the_header_is_read_then_it_say
     app.place = Some(
         pearl_tools::place::Place::read(
             std::path::Path::new("."),
-            pearl_tools::sandbox::Policy::WorkspaceWrite,
-            pearl_tools::sandbox::Network::Any,
+            pearl_sandbox::Policy::WorkspaceWrite,
+            pearl_sandbox::Network::Any,
             false,
         )
         .describe(),
@@ -589,8 +589,8 @@ fn given_a_launch_that_may_not_when_the_header_is_read_then_it_says_nothing_abou
     app.place = Some(
         pearl_tools::place::Place::read(
             std::path::Path::new("."),
-            pearl_tools::sandbox::Policy::WorkspaceWrite,
-            pearl_tools::sandbox::Network::Loopback,
+            pearl_sandbox::Policy::WorkspaceWrite,
+            pearl_sandbox::Network::Loopback,
             false,
         )
         .describe(),

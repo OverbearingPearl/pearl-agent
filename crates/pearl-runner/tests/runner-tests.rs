@@ -224,7 +224,7 @@ async fn given_a_tool_request_when_run_then_the_tool_runs_and_the_loop_finishes(
         args: r#"{"path":"a.txt","content":"hello"}"#,
     };
     let mut a = Runner::new(Queue::new(), provider, store, "mock")
-        .with_tools(dir.path(), pearl_tools::sandbox::Policy::WorkspaceWrite);
+        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     let (id, _) = a.queue.append("make a file");
     a.run().await.unwrap();
     assert_eq!(a.queue.get(id).unwrap().state, NodeState::Done);
@@ -267,7 +267,7 @@ async fn given_a_turn_with_two_calls_when_it_is_costed_then_the_note_says_what_e
         calls: AtomicUsize::new(0),
     };
     let mut a = Runner::new(Queue::new(), provider, store, "mock")
-        .with_tools(dir.path(), pearl_tools::sandbox::Policy::WorkspaceWrite);
+        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     let (id, _) = a.queue.append("read it and say so");
     a.run().await.unwrap();
     let note = a.queue.get(id).unwrap().bills[0].note.clone();
@@ -295,7 +295,7 @@ async fn given_a_command_longer_than_a_glance_when_it_is_billed_then_the_line_ke
         args: r#"{"command":"echo alpha bravo charlie delta echo foxtrot golf hotel india juliet"}"#,
     };
     let mut a = Runner::new(Queue::new(), provider, store, "mock")
-        .with_tools(dir.path(), pearl_tools::sandbox::Policy::WorkspaceWrite);
+        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     let (id, _) = a.queue.append("say the words");
     a.run().await.unwrap();
     // The bill is fitted to the pane by the surface, which knows its width;
@@ -328,7 +328,7 @@ async fn given_a_command_the_shell_cannot_read_when_it_runs_then_its_complaint_i
         args: unreadable(),
     };
     let mut a = Runner::new(Queue::new(), provider, store, "mock")
-        .with_tools(dir.path(), pearl_tools::sandbox::Policy::WorkspaceWrite);
+        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     a.queue.append("break a command");
     a.run().await.unwrap();
     // The shell's own complaint about a command it cannot read is a report the
@@ -361,7 +361,7 @@ async fn given_a_file_edit_when_reverted_then_the_original_returns() {
         args: r#"{"path":"a.txt","anchor":"original","replacement":"changed"}"#,
     };
     let mut a = Runner::new(Queue::new(), provider, store, "mock")
-        .with_tools(dir.path(), pearl_tools::sandbox::Policy::WorkspaceWrite);
+        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     a.queue.append("edit the file");
     a.run().await.unwrap();
     assert_eq!(
@@ -384,7 +384,7 @@ async fn given_two_changes_to_one_file_when_edited_in_one_call_then_both_land_in
         args: r#"{"path":"a.txt","edits":[{"anchor":"fee","replacement":"FEA"},{"anchor":"fum","replacement":"FUM"}]}"#,
     };
     let mut a = Runner::new(Queue::new(), provider, store, "mock")
-        .with_tools(dir.path(), pearl_tools::sandbox::Policy::WorkspaceWrite);
+        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     a.queue.append("edit the file twice at once");
     a.run().await.unwrap();
     assert_eq!(
@@ -462,7 +462,7 @@ async fn given_a_correction_while_a_round_runs_when_the_next_round_asks_then_the
         seen: Mutex::new(Vec::new()),
     };
     let mut a = Runner::new(queue, provider, store, "mock")
-        .with_tools(dir.path(), pearl_tools::sandbox::Policy::WorkspaceWrite);
+        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     a.run().await.unwrap();
 
     assert_eq!(a.queue.get(id).unwrap().state, NodeState::Done);
@@ -645,7 +645,7 @@ async fn given_a_row_that_read_a_long_file_when_the_next_row_asks_then_its_round
         store,
         "mock",
     )
-    .with_tools(dir.path(), pearl_tools::sandbox::Policy::WorkspaceWrite);
+    .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     a.run().await.unwrap();
 
     let seen = a.provider().seen.lock().unwrap().clone();
@@ -796,7 +796,7 @@ async fn given_a_row_the_human_cancelled_when_the_next_row_asks_then_it_is_a_lin
         store,
         "mock",
     )
-    .with_tools(dir.path(), pearl_tools::sandbox::Policy::ReadOnly);
+    .with_tools(dir.path(), pearl_sandbox::Policy::ReadOnly);
     a.run().await.unwrap();
     assert_eq!(a.queue.get(id).unwrap().state, NodeState::Cancelled);
 
@@ -897,7 +897,7 @@ async fn given_a_row_cancelled_after_its_read_when_the_next_row_asks_then_the_ca
         store,
         "mock",
     )
-    .with_tools(dir.path(), pearl_tools::sandbox::Policy::ReadOnly);
+    .with_tools(dir.path(), pearl_sandbox::Policy::ReadOnly);
     a.run().await.unwrap();
     assert_eq!(a.queue.get(id).unwrap().state, NodeState::Cancelled);
 
@@ -1007,7 +1007,7 @@ async fn given_an_endpoint_that_refuses_for_length_when_the_row_goes_on_then_it_
         refused: AtomicUsize::new(0),
     };
     let mut a = Runner::new(queue, provider, store, "mock")
-        .with_tools(dir.path(), pearl_tools::sandbox::Policy::ReadOnly);
+        .with_tools(dir.path(), pearl_sandbox::Policy::ReadOnly);
     // Twenty rounds of one read each is the survey the loop holds at a
     // dozen; this story is about the length refusal and the fold under it,
     // so the wall is down.
@@ -1085,7 +1085,7 @@ async fn given_two_reads_in_one_round_when_it_is_billed_then_the_note_says_they_
         calls: AtomicUsize::new(0),
     };
     let mut a = Runner::new(Queue::new(), provider, store, "mock")
-        .with_tools(dir.path(), pearl_tools::sandbox::Policy::WorkspaceWrite);
+        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     let (id, _) = a.queue.append("read both");
     a.run().await.unwrap();
     let note = a.queue.get(id).unwrap().bills[0].note.clone();

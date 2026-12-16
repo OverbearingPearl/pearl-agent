@@ -11,7 +11,7 @@
 //! workspace baseline, and files were written by redirect when the write
 //! tool records a before-snapshot of just that file.
 
-use pearl_tools::sandbox::{Network, Policy};
+use pearl_sandbox::{Network, Policy};
 use std::path::Path;
 
 /// The words a task is born with.

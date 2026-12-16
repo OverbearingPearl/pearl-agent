@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::sandbox::{Network, Policy};
+use pearl_sandbox::{Network, Policy};
 
 /// Where the work is, what it is allowed to do, and what it is standing on.
 #[derive(Debug, Clone, PartialEq, Eq)]

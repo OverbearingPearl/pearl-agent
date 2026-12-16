@@ -14,7 +14,7 @@ use pearl_provider::{
     Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall, Usage,
 };
 use pearl_runner::{Policy, Runner};
-use pearl_tools::sandbox::Network;
+use pearl_sandbox::Network;
 use rstest::rstest;
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};

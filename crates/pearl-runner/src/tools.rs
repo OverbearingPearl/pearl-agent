@@ -9,7 +9,8 @@
 use crate::lane::{LaneWait, WriteGuard, WriteLane};
 use pearl_core::{NodeId, NodeState, Queue};
 use pearl_provider::ToolSpec;
-use pearl_tools::sandbox::{self, ConfinedChild, Network, Policy};
+use pearl_sandbox as sandbox;
+use pearl_sandbox::{ConfinedChild, Network, Policy};
 use pearl_tools::{
     EditTool, Ops, Own, ReadTool, Scope, SearchTool, Tool, ToolOutput, Workspace, WriteTool,
 };

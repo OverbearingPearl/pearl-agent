@@ -1699,6 +1699,7 @@ dependencies = [
  "pearl-protocols",
  "pearl-provider",
  "pearl-runner",
+ "pearl-sandbox",
  "pearl-tools",
  "pearl-tui",
  "rstest",
@@ -1868,12 +1869,23 @@ dependencies = [
  "pearl-image",
  "pearl-log",
  "pearl-provider",
+ "pearl-sandbox",
  "pearl-tools",
  "rstest",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "pearl-sandbox"
+version = "0.7.1"
+dependencies = [
+ "landlock",
+ "rstest",
+ "tempfile",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -1885,13 +1897,12 @@ source = "git+https://github.com/OverbearingPearl/pearl-text.git#a51116a1efa3960
 name = "pearl-tools"
 version = "0.7.1"
 dependencies = [
- "landlock",
+ "pearl-sandbox",
  "rstest",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
- "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -1905,6 +1916,7 @@ dependencies = [
  "pearl-emacs",
  "pearl-image",
  "pearl-price",
+ "pearl-sandbox",
  "pearl-text",
  "pearl-tools",
  "pearl-vim",

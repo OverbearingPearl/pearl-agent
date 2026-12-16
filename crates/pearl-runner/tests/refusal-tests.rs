@@ -63,7 +63,7 @@ async fn given_a_write_named_by_the_absolute_path_of_a_file_inside_when_the_task
         store,
         "mock",
     )
-    .with_tools(dir.path(), pearl_tools::sandbox::Policy::WorkspaceWrite);
+    .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     let (id, _) = queue.append("write the file");
 
     runner.run().await.unwrap();
@@ -101,7 +101,7 @@ async fn given_a_write_that_climbs_out_of_the_workspace_when_it_is_refused_then_
         store,
         "mock",
     )
-    .with_tools(dir.path(), pearl_tools::sandbox::Policy::WorkspaceWrite);
+    .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     let (id, _) = queue.append("write above the workspace");
 
     runner.run().await.unwrap();
@@ -138,7 +138,7 @@ async fn given_a_write_named_by_the_absolute_path_of_a_file_outside_when_it_is_r
         store,
         "mock",
     )
-    .with_tools(dir.path(), pearl_tools::sandbox::Policy::WorkspaceWrite);
+    .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     let (id, _) = queue.append("write above the workspace");
 
     runner.run().await.unwrap();
@@ -165,7 +165,7 @@ fn given_the_doors_offered_to_a_model_when_the_writing_one_is_read_then_the_name
     // the model guesses: a wrong read costs a round, a wrong write costs the
     // file.
     let dir = TempDir::new().unwrap();
-    let tools = ToolRegistry::new(dir.path(), pearl_tools::sandbox::Policy::WorkspaceWrite);
+    let tools = ToolRegistry::new(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     let specs = tools.specs();
     let write = specs
         .iter()
@@ -187,7 +187,7 @@ fn given_the_doors_offered_to_a_model_when_the_writing_one_is_read_then_the_name
 async fn given_a_confined_command_when_it_starts_a_program_the_machine_will_not_hand_over_then_the_notice_names_it()
  {
     let dir = TempDir::new().unwrap();
-    let mut tools = ToolRegistry::new(dir.path(), pearl_tools::sandbox::Policy::WorkspaceWrite);
+    let mut tools = ToolRegistry::new(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
 
     let out = tools
         .call(
