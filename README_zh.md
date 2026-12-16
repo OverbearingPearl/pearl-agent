@@ -105,6 +105,7 @@ story crate 各自独立成库，这样宿主可以只取用自己需要的部�
 而不逐条指向各成员；只用到其中一部分时，仍然点名到具体 crate。
 虚线箭头是 dev 依赖：跑故事时存在，发布的可执行文件里没有。
 
+<!-- pearl-deps:start -->
 ```mermaid
 %%{init: {"flowchart": {"curve": "linear", "htmlLabels": false, "nodeSpacing": 40, "rankSpacing": 60, "padding": 12}}}%%
 flowchart TB
@@ -118,8 +119,7 @@ flowchart TB
         tui("pearl-tui")
     end
 
-    subgraph adapter_layer["adapters"]
-        direction LR
+    subgraph adapters_layer["adapters"]
         tools("pearl-tools")
     end
 
@@ -133,88 +133,86 @@ flowchart TB
         image("pearl-image")
     end
 
-    provider("pearl-provider")
-    openai("pearl-openai-chat-completions")
-    responses("pearl-openai-responses")
-    anthropic("pearl-anthropic-messages")
-    gemini("pearl-gemini-generate-content")
-    protocols("pearl-protocols")
+    anthropic_messages("pearl-anthropic-messages")
+    balance("pearl-balance")
     chat("pearl-chat")
-    keys("pearl-keys-playground")
+    clipboard("pearl-clipboard")
+    emacs("pearl-emacs")
+    gemini_generate_content("pearl-gemini-generate-content")
+    gwt("pearl-gwt")
+    gwt_macros("pearl-gwt-macros")
+    keys_playground("pearl-keys-playground")
+    money("pearl-money")
+    openai_chat_completions("pearl-openai-chat-completions")
+    openai_responses("pearl-openai-responses")
+    price("pearl-price")
+    protocols("pearl-protocols")
+    provider("pearl-provider")
     text("pearl-text")
     vim("pearl-vim")
-    emacs("pearl-emacs")
-    gwt("pearl-gwt")
-    price("pearl-price")
-    balance("pearl-balance")
-    money("pearl-money")
-    clipboard("pearl-clipboard")
 
     style product_layer fill:transparent,stroke-width:1.2px
-    style adapter_layer fill:transparent,stroke-width:1.2px
+    style adapters_layer fill:transparent,stroke-width:1.2px
     style log_layer fill:transparent,stroke-width:1.2px
     style core_layer fill:transparent,stroke-width:1.2px
 
-    class agent,runner,tui,tools,log,core,image crate;
-    class provider,openai,responses,anthropic,gemini,protocols,chat,keys,text,vim,emacs,gwt,price,balance,money,clipboard external;
+    class agent,core,image,log,runner,tools,tui crate;
+    class anthropic_messages,balance,chat,clipboard,emacs,gemini_generate_content,gwt,gwt_macros,keys_playground,money,openai_chat_completions,openai_responses,price,protocols,provider,text,vim external;
 
-    agent --> runner
-    agent --> tui
-    agent --> adapter_layer
-    agent --> log
-    agent --> core
-    agent --> provider
-    agent --> protocols
-    agent --> price
+    agent --> adapters_layer
     agent --> balance
     agent --> clipboard
-
-    runner --> provider
-    runner --> tools
-    runner --> log
-    runner --> core_layer
-
-    tui --> adapter_layer
-    tui --> core_layer
-    tui --> text
-    tui --> vim
-    tui --> emacs
-    tui --> price
-    tui --> balance
-    tui --> clipboard
-
-    chat --> provider
-    chat --> protocols
+    agent --> core
+    agent --> log_layer
+    agent --> price
+    agent --> protocols
+    agent --> provider
+    agent --> runner
+    agent --> tui
+    anthropic_messages --> provider
     chat --> price
-
-    keys --> clipboard
-    keys --> text
-    keys --> vim
-    keys --> emacs
-
-    money --> price
-    money --> balance
-    log --> image
+    chat --> protocols
+    chat --> provider
     core --> image
     core --> provider
-    openai --> provider
-    responses --> provider
-    anthropic --> provider
-    gemini --> provider
-    protocols --> provider
-    protocols --> openai
-    protocols --> responses
-    protocols --> anthropic
-    protocols --> gemini
-    vim --> text
     emacs --> text
-
+    gemini_generate_content --> provider
+    gwt --> gwt_macros
+    keys_playground --> clipboard
+    keys_playground --> emacs
+    keys_playground --> text
+    keys_playground --> vim
+    log --> image
+    money --> balance
+    money --> price
+    money --> provider
+    openai_chat_completions --> provider
+    openai_responses --> provider
+    protocols --> anthropic_messages
+    protocols --> gemini_generate_content
+    protocols --> openai_chat_completions
+    protocols --> openai_responses
+    protocols --> provider
+    runner --> adapters_layer
+    runner --> core_layer
+    runner --> log_layer
+    runner --> provider
+    tui --> adapters_layer
+    tui --> balance
+    tui --> clipboard
+    tui --> core_layer
+    tui --> emacs
+    tui --> price
+    tui --> text
+    tui --> vim
+    vim --> text
     agent -. stories .-> gwt
-    runner -. stories .-> gwt
     core -. stories .-> gwt
-    keys -. stories .-> gwt
+    keys_playground -. stories .-> gwt
+    runner -. stories .-> gwt
     linkStyle default stroke-width:1.2px;
 ```
+<!-- pearl-deps:end -->
 
 工作区内部的依赖遵守分层顺序：`pearl-image` 位于 core 层最底部，
 `pearl-provider` 作为协议契约定在 core 之下。`pearl-price` 与 `pearl-balance`
