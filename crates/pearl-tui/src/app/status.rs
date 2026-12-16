@@ -728,14 +728,10 @@ impl App {
         false
     }
 
-    /// Mirror a yank the editor just made out to the shared clipboard, so an
-    /// internal `yy`/`C-w` and an external copy land in one pool. Only a value
-    /// that changed is written: most keys leave the register alone, and a
-    /// rewrite would overwrite whatever the human copied outside PEARL.
-    pub(super) fn mirror_yank_to_clipboard(&mut self, style: Keys) {
-        let Some(handle) = self.clipboard.clone() else {
-            return;
-        };
+    /// The words the style's register currently holds, or `None` when it is
+    /// empty or no draft is open. The editor owns the register; this only
+    /// reads it to compare one key's state with the next.
+    pub(super) fn register_words(&self, style: Keys) -> Option<String> {
         let current = match style {
             Keys::Plain => match &self.mode {
                 Mode::Input(input) => Some(input.killed.clone()),
@@ -752,9 +748,32 @@ impl App {
                 .and_then(pearl_vim::Register::text)
                 .map(str::to_string),
         };
-        let Some(words) = current.filter(|w| !w.is_empty()) else {
+        current.filter(|w| !w.is_empty())
+    }
+
+    /// Mirror a yank the editor just made out to the shared clipboard, so an
+    /// internal `yy`/`C-w` and an external copy land in one pool. Only a yank
+    /// this key actually produced is written: most keys leave the register
+    /// alone, and rewriting it would overwrite whatever the human copied
+    /// outside PEARL. A repeated yank of the same words still writes, because
+    /// `before` alone cannot tell a second `yy` from a motion over an old
+    /// register -- `vim_yank` carries that signal in.
+    pub(super) fn mirror_yank_to_clipboard(
+        &mut self,
+        style: Keys,
+        before: Option<&str>,
+        vim_yank: bool,
+    ) {
+        let Some(handle) = self.clipboard.clone() else {
             return;
         };
+        let Some(words) = self.register_words(style) else {
+            return;
+        };
+        let changed = before != Some(words.as_str());
+        if !changed && !vim_yank {
+            return;
+        }
         // Remembering the value alone is not enough: someone outside PEARL
         // may have replaced it since. Check the clipboard still holds these
         // words before treating a repeated yank as already mirrored.

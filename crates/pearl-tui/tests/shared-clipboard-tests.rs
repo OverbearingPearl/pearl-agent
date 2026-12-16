@@ -603,3 +603,145 @@ fn given_a_named_vim_register_when_p_arrives_with_a_picture_then_the_register_wi
     );
     assert_eq!(input.draft.text().matches("one two").count(), 2);
 }
+
+#[test]
+fn given_an_external_copy_after_a_vim_yank_when_a_motion_arrives_then_paste_gets_the_external_words()
+ {
+    let mut app = app_vim(Keys::Vim);
+    let (id, _) = app.queue.append("task");
+    draft(&mut app, id);
+    app.vim = pearl_vim::Vim::starting_in(pearl_vim::Mode::Normal);
+    {
+        let Mode::Input(input) = &mut app.mode else {
+            panic!("draft")
+        };
+        input.draft = pearl_text::Buffer::new("one two");
+        input.draft.set_caret(0);
+    }
+    let board = std::sync::Arc::new(FakeClipboard::words("stale"));
+    let mut app = app.with_clipboard(board.clone());
+
+    app.handle_key(key(KeyCode::Char('y')));
+    app.handle_key(key(KeyCode::Char('y')));
+    assert_eq!(board.read_text().as_deref(), Some("one two\n"));
+
+    // Someone copies outside PEARL, then the human only moves the caret.
+    board.overwrite("outside words");
+    app.handle_key(key(KeyCode::Char('j')));
+
+    assert_eq!(
+        board.read_text().as_deref(),
+        Some("outside words"),
+        "an ordinary motion must not restore the old internal yank over an external copy"
+    );
+    {
+        let Mode::Input(input) = &mut app.mode else {
+            panic!("draft")
+        };
+        input.draft = pearl_text::Buffer::new("");
+        input.draft.set_caret(0);
+    }
+    app.handle_key(key(KeyCode::Char('p')));
+    let Mode::Input(input) = &app.mode else {
+        panic!("draft")
+    };
+    assert_eq!(
+        input.draft.text(),
+        "outside words",
+        "paste must use the newest external copy"
+    );
+}
+
+#[test]
+fn given_an_external_copy_after_a_vim_yank_when_typing_then_the_external_words_survive() {
+    let mut app = app_vim(Keys::Vim);
+    let (id, _) = app.queue.append("task");
+    draft(&mut app, id);
+    app.vim = pearl_vim::Vim::starting_in(pearl_vim::Mode::Normal);
+    {
+        let Mode::Input(input) = &mut app.mode else {
+            panic!("draft")
+        };
+        input.draft = pearl_text::Buffer::new("one two");
+        input.draft.set_caret(0);
+    }
+    let board = std::sync::Arc::new(FakeClipboard::words("stale"));
+    let mut app = app.with_clipboard(board.clone());
+
+    app.handle_key(key(KeyCode::Char('y')));
+    app.handle_key(key(KeyCode::Char('y')));
+    board.overwrite("outside words");
+
+    app.handle_key(key(KeyCode::Char('i')));
+    app.handle_key(key(KeyCode::Char('x')));
+
+    assert_eq!(
+        board.read_text().as_deref(),
+        Some("outside words"),
+        "typing in the draft must not overwrite an external copy with the old register"
+    );
+}
+
+#[test]
+fn given_an_external_copy_after_an_emacs_kill_when_typing_then_the_external_words_survive() {
+    let mut app = app_vim(Keys::Emacs);
+    let (id, _) = app.queue.append("task");
+    draft(&mut app, id);
+    {
+        let Mode::Input(input) = &mut app.mode else {
+            panic!("draft")
+        };
+        input.draft = pearl_text::Buffer::new("one two");
+        input.draft.set_caret(4);
+    }
+    let board = std::sync::Arc::new(FakeClipboard::words("stale"));
+    let mut app = app.with_clipboard(board.clone());
+
+    app.handle_key(ctrl(KeyCode::Char('k')));
+    assert_eq!(board.read_text().as_deref(), Some("two"));
+    board.overwrite("outside words");
+
+    app.handle_key(key(KeyCode::Char('a')));
+
+    assert_eq!(
+        board.read_text().as_deref(),
+        Some("outside words"),
+        "an emacs self-insert must not restore the old kill over an external copy"
+    );
+}
+
+#[test]
+fn given_an_external_copy_after_a_plain_copy_when_typing_then_the_external_words_survive() {
+    let mut app = app_vim(Keys::Plain);
+    let (id, _) = app.queue.append("task");
+    draft(&mut app, id);
+    {
+        let Mode::Input(input) = &mut app.mode else {
+            panic!("draft")
+        };
+        input.draft = pearl_text::Buffer::new("one two");
+        input.draft.set_caret(0);
+    }
+    let board = std::sync::Arc::new(FakeClipboard::words("stale"));
+    let mut app = app.with_clipboard(board.clone());
+
+    app.handle_key(ctrl(KeyCode::Char('a')));
+    app.handle_key(ctrl(KeyCode::Char('c')));
+    assert_eq!(board.read_text().as_deref(), Some("one two"));
+    {
+        let Mode::Input(input) = &mut app.mode else {
+            panic!("draft")
+        };
+        input.draft = pearl_text::Buffer::new("");
+        input.draft.set_caret(0);
+    }
+    board.overwrite("outside words");
+
+    app.handle_key(key(KeyCode::Char('x')));
+
+    assert_eq!(
+        board.read_text().as_deref(),
+        Some("outside words"),
+        "typing in the plain field must not restore the old copy over an external copy"
+    );
+}

@@ -915,6 +915,20 @@ impl App {
         self.emacs.set_width(width);
         self.vim.set_width(width);
         let style = self.settings.keys();
+        // What the editor's register held before this key, and whether the
+        // key completes a Vim yank. A key that does neither must leave the
+        // system clipboard alone: comparing the register with the clipboard
+        // afterwards cannot tell an old register apart from a fresh copy made
+        // outside PEARL, and rewriting it would clobber that copy (ADR 110).
+        let before = self.register_words(style);
+        let vim_yank = style == Keys::Vim
+            && (self.vim.pending() == Some('y')
+                || (matches!(
+                    self.vim.mode(),
+                    pearl_vim::Mode::Visual
+                        | pearl_vim::Mode::VisualLine
+                        | pearl_vim::Mode::VisualBlock
+                ) && matches!(key.code, Code::Char('y' | 'Y'))));
         let map = self.draft_map();
         let Mode::Input(input) = &mut self.mode else {
             return;
@@ -947,7 +961,7 @@ impl App {
         }
         // A yank this key made becomes the shared clipboard's words, so the
         // next paste from any style -- or outside PEARL -- gets the same text.
-        self.mirror_yank_to_clipboard(style);
+        self.mirror_yank_to_clipboard(style, before.as_deref(), vim_yank);
     }
 
     /// `Tab`: the word under the caret, offered as the paths that start with
