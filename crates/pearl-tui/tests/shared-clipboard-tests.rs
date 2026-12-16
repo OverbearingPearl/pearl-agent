@@ -2,8 +2,8 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pearl_clipboard::Clipboard;
+use pearl_clipboard::ClipboardMime;
 use pearl_core::{Keys, Queue, Settings};
-use pearl_image::ImageMime;
 use pearl_tui::{App, ClipboardPicture, Input, InputKind, Mode};
 use std::sync::Mutex;
 
@@ -232,7 +232,7 @@ fn given_vim_normal_when_p_is_pressed_with_a_picture_on_the_clipboard_then_it_is
     app.vim = pearl_vim::Vim::starting_in(pearl_vim::Mode::Normal);
     let board = std::sync::Arc::new(FakeClipboard::picture(ClipboardPicture {
         bytes: b"outside pixels".to_vec(),
-        mime: ImageMime::Png,
+        mime: ClipboardMime::Png,
     }));
     let mut app = app.with_clipboard(board);
 

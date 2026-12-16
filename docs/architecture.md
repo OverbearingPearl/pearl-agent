@@ -19,7 +19,6 @@ claim nobody has built.
 | `pearl-core` | core | The task queue: tree data, node state machine, scheduler. The moat. |
 | `pearl-image` | core | Multimodal evidence: a row-held reference and a wire-ready picture part. |
 | `pearl-log` | log | Append-only JSONL log; fold as a projection. |
-| `pearl-clipboard` | adapters | System clipboard for words and pixels through an injected host probe. |
 | `pearl-tools` | adapters | Read, anchored revertible edit, write; the per-OS sandbox; the workspace baseline, the copy a fan-out gives each child, and the discovery scope that says what all of them may find. |
 | `pearl-runner` | product | The loop: dispatch, call, drain steering, persist. |
 | `pearl-tui` | product | The single-focus flat view: badges for awareness, a cursor for attention, the focused task's report below it, naming the act while it runs. |
@@ -36,7 +35,9 @@ executables select a protocol through the facade (ADR 115).
 The money workspace is another repository of its own: `pearl-price` prices
 model tokens and discounts, `pearl-balance` reports a house/account balance,
 and `pearl-money` is the CLI over both. Prices are model facts and balances
-are house/account facts; neither belongs to the queue. `pearl-gwt` (which
+are house/account facts; neither belongs to the queue. The clipboard workspace
+is also its own repository: `pearl-clipboard` owns the system clipboard and
+terminal OSC 52 mechanics and depends on no agent crate. `pearl-gwt` (which
 holds `pearl-gwt-macros` beside it), `pearl-text`, `pearl-vim`,
 `pearl-emacs`, `pearl-chat` and `pearl-keys-playground` are also repositories
 of their own, each editor and story repository carrying the suite in its own
@@ -66,7 +67,7 @@ while a picture is staged. The clipboard belongs to the surface and the
 human's key, never to the runner (ADR 108-109).
 
 One shared system clipboard serves both directions and every keyboard (ADR
-110). `pearl-clipboard`, in the adapters layer, reads words and pixels and
+110). `pearl-clipboard`, in its own workspace, reads words and pixels and
 writes words through an injected implementation; the surface installs the
 platform one at launch and a story installs fixed values. Each style's own
 paste key reaches it: plain's bracketed paste already carries outside words,
@@ -93,7 +94,7 @@ A `use` may point only downward; `config/ci.toml` declares the order and the
 flowchart TD
     gwt["their own repositories:<br/>pearl-gwt, pearl-gwt-macros"] --> core[core: pearl-core, pearl-image]
     core --> log[log: pearl-log]
-    log --> adapters[adapters: pearl-clipboard, pearl-tools]
+    log --> adapters[adapters: pearl-tools]
     adapters --> product[product: pearl-runner, pearl-tui, pearl]
     editors["their own repositories:<br/>pearl-text, pearl-emacs, pearl-vim"] --> product
 
@@ -104,10 +105,12 @@ flowchart TD
     price["pearl-price<br/>external library"]
     balance["pearl-balance<br/>external library"]
     money["pearl-money<br/>external CLI"]
+    clipboard["pearl-clipboard<br/>external adapter"]
     core --> provider
     product --> protocols
     product --> price
     product --> balance
+    product --> clipboard
     chat --> protocols
     chat --> price
     money --> price

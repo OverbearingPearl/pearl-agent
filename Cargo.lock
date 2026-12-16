@@ -1684,7 +1684,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-agent"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1733,15 +1733,12 @@ dependencies = [
 
 [[package]]
 name = "pearl-clipboard"
-version = "0.6.0"
-dependencies = [
- "pearl-image",
- "rstest",
-]
+version = "0.7.0"
+source = "git+https://github.com/OverbearingPearl/pearl-clipboard.git?rev=7b765d85c0c77b900317002ba2b17e06ac6fd551#7b765d85c0c77b900317002ba2b17e06ac6fd551"
 
 [[package]]
 name = "pearl-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "pearl-gwt",
  "pearl-image",
@@ -1794,7 +1791,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-image"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "image",
  "rstest",
@@ -1803,7 +1800,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-log"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "pearl-image",
  "rstest",
@@ -1874,7 +1871,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-runner"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "futures",
  "jiff",
@@ -1899,7 +1896,7 @@ source = "git+https://github.com/OverbearingPearl/pearl-text.git#a51116a1efa3960
 
 [[package]]
 name = "pearl-tools"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "landlock",
  "rstest",
@@ -1912,7 +1909,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-tui"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "crossterm",
  "pearl-balance",

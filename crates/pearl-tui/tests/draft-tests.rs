@@ -327,7 +327,10 @@ fn given_a_finished_task_when_y_is_pressed_then_its_document_is_handed_over() {
 
 #[test]
 fn given_the_text_copied_when_it_is_wrapped_then_it_asks_the_terminal_in_base64() {
-    assert_eq!(pearl_tui::clipboard::osc52("hi"), "\u{1b}]52;c;aGk=\u{7}");
+    assert_eq!(
+        pearl_tui::terminal_copy::osc52("hi"),
+        "\u{1b}]52;c;aGk=\u{7}"
+    );
 }
 
 #[test]

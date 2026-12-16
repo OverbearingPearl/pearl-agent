@@ -60,10 +60,10 @@ The guarantees, their cost and the boundaries are in
 
 ## The family
 
-The product is built from this workspace; the provider crates, the money
-workspace, the `pearl-chat` and `pearl-keys-playground` CLIs, the editor crates
-and the story crate live in repositories of their own so a host can take only
-what it needs.
+The product is built from this workspace; the provider crates, the money and
+clipboard workspaces, the `pearl-chat` and `pearl-keys-playground` CLIs, the
+editor crates and the story crate live in repositories of their own so a host
+can take only what it needs.
 
 | Crate | Role | Repository |
 |-------|------|------------|
@@ -71,13 +71,13 @@ what it needs.
 | `pearl-core` | the task queue | this workspace |
 | `pearl-image` | image evidence and wire-ready picture parts | this workspace |
 | `pearl-log` | append-only log, fold as projection | this workspace |
-| `pearl-clipboard` | system clipboard for words and pixels | this workspace |
 | `pearl-runner` | the loop that drains the queue | this workspace |
 | `pearl-tools` | read, edit, write, confined shell | this workspace |
 | `pearl-tui` | the single-focus surface | this workspace |
 | [`pearl-price`](https://github.com/OverbearingPearl/pearl-money) | model prices, discounts, bill estimates | money workspace |
 | [`pearl-balance`](https://github.com/OverbearingPearl/pearl-money) | account balances and credits | money workspace |
 | [`pearl-money`](https://github.com/OverbearingPearl/pearl-money) | price and balance CLI | money workspace |
+| [`pearl-clipboard`](https://github.com/OverbearingPearl/pearl-clipboard) | system clipboard for words and pixels | clipboard workspace |
 | [`pearl-provider`](https://github.com/OverbearingPearl/pearl-provider) | protocol-neutral provider contract | provider workspace |
 | [`pearl-openai-chat-completions`](https://github.com/OverbearingPearl/pearl-provider) | OpenAI-compatible chat completions wire | provider workspace |
 | [`pearl-openai-responses`](https://github.com/OverbearingPearl/pearl-provider) | OpenAI Responses API wire | provider workspace |
@@ -121,7 +121,6 @@ flowchart TB
 
     subgraph adapter_layer["adapters"]
         direction LR
-        clipboard("pearl-clipboard")
         tools("pearl-tools")
     end
 
@@ -150,14 +149,15 @@ flowchart TB
     price("pearl-price")
     balance("pearl-balance")
     money("pearl-money")
+    clipboard("pearl-clipboard")
 
     style product_layer fill:transparent,stroke-width:1.2px
     style adapter_layer fill:transparent,stroke-width:1.2px
     style log_layer fill:transparent,stroke-width:1.2px
     style core_layer fill:transparent,stroke-width:1.2px
 
-    class agent,runner,tui,clipboard,tools,log,core,image crate;
-    class provider,openai,responses,anthropic,gemini,protocols,chat,keys,text,vim,emacs,gwt,price,balance,money external;
+    class agent,runner,tui,tools,log,core,image crate;
+    class provider,openai,responses,anthropic,gemini,protocols,chat,keys,text,vim,emacs,gwt,price,balance,money,clipboard external;
 
     agent --> runner
     agent --> tui
@@ -168,6 +168,7 @@ flowchart TB
     agent --> protocols
     agent --> price
     agent --> balance
+    agent --> clipboard
 
     runner --> provider
     runner --> tools
@@ -181,6 +182,7 @@ flowchart TB
     tui --> emacs
     tui --> price
     tui --> balance
+    tui --> clipboard
 
     chat --> provider
     chat --> protocols
@@ -191,7 +193,6 @@ flowchart TB
     keys --> vim
     keys --> emacs
 
-    clipboard --> image
     money --> price
     money --> balance
     log --> image
@@ -224,9 +225,11 @@ neither belongs to the queue. `config/ci.toml` declares the workspace layers,
 and `make lint` refuses a dependency that crosses against them. The diagram
 omits third-party crates; they are leaves and carry no PEARL rule. Business
 crates depend only on `pearl-provider`; executables select a wire through
-`pearl-protocols`. `pearl-chat` is a separate binary over the provider crates
-and `pearl-price`; `pearl-keys-playground` is a separate demo over the editor
-and clipboard crates, and neither is part of this workspace.
+`pearl-protocols`. `pearl-clipboard` is a separate adapter over the
+OS clipboard and terminal copy mechanics; `pearl-chat` is a separate binary
+over the provider crates and `pearl-price`; `pearl-keys-playground` is a
+separate demo over the editor and clipboard crates, and none is part of this
+workspace.
 
 ## Details
 

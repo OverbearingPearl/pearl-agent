@@ -8,7 +8,6 @@
 
 mod app;
 mod aside;
-pub mod clipboard;
 pub mod completion;
 pub mod draft;
 mod fit;
@@ -16,6 +15,7 @@ pub mod frame;
 mod marks;
 pub mod picture;
 mod style;
+pub mod terminal_copy;
 mod view;
 
 pub use app::{
@@ -1169,7 +1169,7 @@ fn event_loop(
         // and say what happened: a copy that did nothing and said nothing is
         // worse than no copy at all.
         if let Some(text) = app.pending_copy.take() {
-            let delivery = clipboard::deliver(&text);
+            let delivery = terminal_copy::deliver(&text);
             app.notice = Some(delivery.words(text.chars().count()));
         }
         // Keep the knobs through the caller, who owns the config file.
