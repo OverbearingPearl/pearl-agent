@@ -7,6 +7,7 @@
 
 use crate::{Baseline, FileSnapshot, Own, Scope};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -151,12 +152,67 @@ pub fn create(root: &Path, topic: &str) -> Result<Made, String> {
         &git_dir,
         &["worktree", "add", "--quiet", "--detach", &worktree, "HEAD"],
     )?;
+    // Git checks out HEAD, but the launch works on the working tree. Mirror
+    // the tracked, modified and untracked work files so the topic starts from
+    // what the human sees, and so a pre-existing trunk edit is in the base
+    // rather than looking like a conflict on the first landing.
+    mirror(&root, &path)?;
     let own = Own::new();
     let scope = Scope::new(&path);
     let snapshots =
         Baseline::snapshots_of_scoped(&path, &own, &scope).map_err(|e: io::Error| e.to_string())?;
     write_base(&path, &snapshots)?;
     Ok(made)
+}
+
+/// Make a fresh worktree match the launch working tree's work files.
+fn mirror(source: &Path, dest: &Path) -> Result<(), String> {
+    let own = Own::new();
+    let source_scope = Scope::new(source);
+    let dest_scope = Scope::new(dest);
+    let from =
+        Baseline::snapshots_of_scoped(source, &own, &source_scope).map_err(|e| e.to_string())?;
+    let present =
+        Baseline::snapshots_of_scoped(dest, &own, &dest_scope).map_err(|e| e.to_string())?;
+    for (rel, _) in &present {
+        if !from.iter().any(|(path, _)| path == rel) {
+            let path = dest.join(rel);
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    for (rel, _) in &from {
+        let src = source.join(rel);
+        let dst = dest.join(rel);
+        if dst.is_dir() {
+            std::fs::remove_dir_all(&dst).map_err(|e| e.to_string())?;
+        }
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let bytes = std::fs::read(&src).map_err(|e| e.to_string())?;
+        std::fs::write(&dst, bytes).map_err(|e| e.to_string())?;
+    }
+    prune_empty(dest, dest);
+    Ok(())
+}
+
+/// Drop empty directories left by files removed from a mirrored tree.
+fn prune_empty(root: &Path, dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            let name = entry.file_name();
+            if crate::scope::skip_name(&name.to_string_lossy()) {
+                continue;
+            }
+            prune_empty(root, &path);
+            let _ = std::fs::remove_dir(&path);
+        }
+    }
+    let _ = root;
 }
 
 /// Write the base beside the worktree, so a restart reads the same promise.
@@ -194,6 +250,31 @@ pub fn read_base(worktree: &Path) -> Result<Vec<(PathBuf, FileSnapshot)>, String
             ))
         })
         .collect()
+}
+
+/// Advance the base for paths that have reached the trunk, so a partially
+/// landed or converged path does not look like a conflict on the next landing.
+pub fn advance_base(
+    worktree: &Path,
+    updates: &[(PathBuf, Option<FileSnapshot>)],
+) -> Result<(), String> {
+    if updates.is_empty() {
+        return Ok(());
+    }
+    let mut entries: HashMap<PathBuf, FileSnapshot> = read_base(worktree)?.into_iter().collect();
+    for (path, snapshot) in updates {
+        match snapshot {
+            Some(snapshot) => {
+                entries.insert(path.clone(), *snapshot);
+            }
+            None => {
+                entries.remove(path);
+            }
+        }
+    }
+    let mut sorted: Vec<(PathBuf, FileSnapshot)> = entries.into_iter().collect();
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    write_base(worktree, &sorted)
 }
 
 /// Check that a persisted binding still points at the tree it was cut from.

@@ -21,7 +21,7 @@ use pearl_provider::{
     ChatMessage, Completion, CompletionRequest, Provider, ProviderError, RefusalKind, Role,
     ToolCall,
 };
-use pearl_runtime::{Worker, WorkerError, WriteLane};
+use pearl_runtime::{LaneWait, Worker, WorkerError, WriteLane};
 use pearl_sandbox::{Network, Policy};
 use pearl_tools::{Baseline, FileSnapshot, Scope};
 use serde_json::Value;
@@ -42,9 +42,23 @@ const REQUEST_IMAGE: &str = "request_image";
 /// The visible row that lands a topic's worktree. It is a row like any other:
 /// the human can hold it, move it, read why it refused (ADR 95).
 const WORKTREE_LANDING: &str = "land worktree:";
+/// The row a refused worktree landing opens for one conflicted path.
+const WORKTREE_RESOLVE: &str = "resolve the worktree landing:";
 /// The first line of that row's steering names the topic, so the runner does
 /// not have to guess which tree a title belongs to.
 const WORKTREE_TARGET: &str = "worktree-topic:";
+
+/// The topic named by a worktree row's steering, when one is there.
+fn topic_from_hint(node: &pearl_core::Node) -> Option<NodeId> {
+    node.steering.iter().find_map(|hint| {
+        hint.text.lines().find_map(|line| {
+            line.strip_prefix(WORKTREE_TARGET)?
+                .trim()
+                .parse::<NodeId>()
+                .ok()
+        })
+    })
+}
 
 fn wants_ask(c: &pearl_provider::Completion) -> bool {
     c.tool_calls
@@ -1498,6 +1512,7 @@ impl<P: Provider + Sync> Runner<P> {
         // written before the rounds fold, because a row with nothing to fold
         // still leaves a line.
         if let Some(row) = self.queue.get(id) {
+            self.advance_resolve_base(&row);
             let stopped = match row.state {
                 NodeState::Failed => row.error.clone(),
                 NodeState::Cancelled => Some(String::from("the human stopped it")),
@@ -1507,6 +1522,50 @@ impl<P: Provider + Sync> Runner<P> {
                 .leave(id, facts::handover(&row, stopped.as_deref()))?;
         }
         Ok(())
+    }
+
+    /// A finished resolve row is the decision for its conflicted path: move
+    /// the path's base to the trunk's current bytes so the next landing
+    /// carries the resolved worktree content instead of refusing it again.
+    fn advance_resolve_base(&self, row: &pearl_core::Node) {
+        if row.state != NodeState::Done || !row.title.starts_with(WORKTREE_RESOLVE) {
+            return;
+        }
+        let topic = topic_from_hint(row).or_else(|| {
+            self.topic
+                .as_deref()
+                .and_then(|topic| topic.parse::<NodeId>().ok())
+        });
+        let Some(topic) = topic else {
+            return;
+        };
+        let Some(binding) = self.queue.worktree_of(topic) else {
+            return;
+        };
+        let Some(root) = self.launch_root.as_ref() else {
+            return;
+        };
+        let rel = std::path::Path::new(row.title[WORKTREE_RESOLVE.len()..].trim());
+        if rel.as_os_str().is_empty()
+            || rel.is_absolute()
+            || rel.components().any(|part| {
+                matches!(
+                    part,
+                    std::path::Component::ParentDir
+                        | std::path::Component::RootDir
+                        | std::path::Component::Prefix(_)
+                )
+            })
+        {
+            return;
+        }
+        let snapshot = std::fs::read(root.join(rel))
+            .ok()
+            .map(|bytes| pearl_tools::FileSnapshot::of(&bytes));
+        let _ = pearl_tools::worktree::advance_base(
+            std::path::Path::new(&binding.path),
+            &[(rel.to_path_buf(), snapshot)],
+        );
     }
 
     /// Write the rounds this task has been billed for and the log has not
@@ -1538,15 +1597,39 @@ impl<P: Provider + Sync> Runner<P> {
         // Which row is in hand is what the view is read against, so it is said
         // before anything is measured: the room below is this row's request,
         // and a reading taken under the row before it priced the wrong line.
-        let topic = self.queue.topic_of(id);
+        let resolve_topic = self.resolve_topic(id);
+        let topic = self.queue.topic_of(id).or(resolve_topic);
         // A landing is a row, so the human can read it and undo it. It does
         // not ask the model: the machine checked every path against the base
         // before a byte moved, and a model's account of that is worth less
         // than the ledger entry (ADR 95).
         if let Some(target) = self.landing_target(id) {
             self.queue.start(id)?;
-            let said = self.land_worktree(target, id)?;
-            self.queue.complete(id, said)?;
+            if let Some(lane) = self.lane.clone() {
+                match lane
+                    .acquire(
+                        &self.queue,
+                        id,
+                        String::from("land worktree"),
+                        std::time::Duration::from_secs(60),
+                    )
+                    .await
+                {
+                    Ok(guard) => {
+                        let outcome = self.land_worktree(target, id);
+                        drop(guard);
+                        self.settle_landing(id, outcome)?;
+                    }
+                    Err(LaneWait::Cancelled) => {}
+                    Err(LaneWait::TimedOut(at)) => {
+                        self.queue
+                            .fail(id, format!("not landed: waited {at:?} for the write lane"))?;
+                    }
+                }
+            } else {
+                let outcome = self.land_worktree(target, id);
+                self.settle_landing(id, outcome)?;
+            }
             return Ok(Some(id));
         }
         // The row's topic decides which tree its hands stand in. This is
@@ -2775,6 +2858,34 @@ impl<P: Provider + Sync> Runner<P> {
         Ok(())
     }
 
+    /// Which topic a resolve row is for, from its steering marker.
+    fn resolve_topic(&self, id: NodeId) -> Option<NodeId> {
+        let node = self.queue.get(id)?;
+        node.title
+            .starts_with(WORKTREE_RESOLVE)
+            .then(|| topic_from_hint(&node))
+            .flatten()
+    }
+
+    /// Settle a landing row without letting a mechanical failure kill the
+    /// runner: the row fails in words, the binding and tree stay, and the next
+    /// row runs.
+    fn settle_landing(
+        &mut self,
+        id: NodeId,
+        outcome: Result<String, RunnerError>,
+    ) -> Result<(), RunnerError> {
+        match outcome {
+            Ok(said) => {
+                self.queue.complete(id, said)?;
+            }
+            Err(why) => {
+                self.queue.fail(id, format!("landing failed: {why}"))?;
+            }
+        }
+        Ok(())
+    }
+
     /// Which topic a landing row is for. The id travels in the row's own
     /// steering, so a restored row knows its tree without a second index.
     fn landing_target(&self, id: NodeId) -> Option<NodeId> {
@@ -2782,13 +2893,7 @@ impl<P: Provider + Sync> Runner<P> {
         if !node.title.starts_with(WORKTREE_LANDING) {
             return None;
         }
-        let named = node.steering.iter().find_map(|hint| {
-            hint.text
-                .lines()
-                .find_map(|line| line.strip_prefix(WORKTREE_TARGET))
-                .and_then(|said| said.trim().parse::<NodeId>().ok())
-        });
-        named.or_else(|| {
+        topic_from_hint(&node).or_else(|| {
             node.title
                 .strip_prefix(WORKTREE_LANDING)
                 .and_then(|rest| rest.split_whitespace().last())
@@ -2804,11 +2909,38 @@ impl<P: Provider + Sync> Runner<P> {
             return Ok(String::from("this topic no longer has a worktree to land"));
         };
         let path = std::path::PathBuf::from(&binding.path);
-        let title = self
-            .queue
-            .get(topic)
+        let node = self.queue.get(topic);
+        let title = node
+            .as_ref()
             .map(|node| node.title.clone())
             .unwrap_or_else(|| String::from("the worktree"));
+        if let Some(node) = &node {
+            let unfinished: Vec<String> = node
+                .children
+                .iter()
+                .filter_map(|child| self.queue.get(*child))
+                .filter(|child| !child.is_settled())
+                .map(|child| child.title.clone())
+                .collect();
+            if !unfinished.is_empty() {
+                return Ok(pearl_core::one_line(&format!(
+                    "not landed: \"{title}\" still has unfinished work ({}); wait for it or cancel it before landing",
+                    unfinished.join(", ")
+                )));
+            }
+        }
+        if !path.is_dir() {
+            return Err(RunnerError::Workspace(format!(
+                "this topic's worktree is gone: {}",
+                path.display()
+            )));
+        }
+        if !pearl_tools::worktree::base_path(&path).is_file() {
+            return Err(RunnerError::Workspace(format!(
+                "the worktree at {} has no pearl base",
+                path.display()
+            )));
+        }
         let base = pearl_tools::worktree::read_base(&path).map_err(|why| {
             RunnerError::Workspace(format!("{why}; its work is still in {}", path.display()))
         })?;
@@ -2816,7 +2948,7 @@ impl<P: Provider + Sync> Runner<P> {
         // under the topic whose tree is being landed.
         self.stand_in_launch_root();
         let landing = self
-            .land_from(&path, &base, &title, row)
+            .land_from(&path, &base, &title, row, true)
             .map_err(RunnerError::Workspace)?;
         let said = match landing {
             Landing::Landed(said) => said,
@@ -2863,6 +2995,7 @@ impl<P: Provider + Sync> Runner<P> {
             "resolve the landing:",
             1,
             "the child wrote",
+            None,
         );
     }
 
@@ -2874,9 +3007,10 @@ impl<P: Provider + Sync> Runner<P> {
         self.open_resolve_row_with(
             topic,
             refusal,
-            "resolve the worktree landing:",
+            WORKTREE_RESOLVE,
             3,
             "the worktree wrote",
+            Some(topic),
         );
     }
 
@@ -2887,6 +3021,7 @@ impl<P: Provider + Sync> Runner<P> {
         prefix: &str,
         limit: usize,
         source: &str,
+        linked: Option<NodeId>,
     ) {
         let mut open = self
             .queue
@@ -2909,14 +3044,19 @@ impl<P: Provider + Sync> Runner<P> {
                 break;
             };
             open += 1;
-            let words = format!(
-                "[the landing was refused] {}\n{source} in {}:\n{}\nThe trunk now holds in {}:\n{}\nDecide what should become of this path.",
+            let mut words = String::new();
+            if let Some(topic) = linked {
+                words.push_str(&format!("{WORKTREE_TARGET} {topic}\n"));
+            }
+            words.push_str(&format!(
+                "[the landing was refused] {}\n{source} in {}:\n{}\nThe trunk now holds in {}:\n{}\nDecide what should become of this path. Edit {} in this worktree to the content that should land; the next O carries it to the trunk.",
                 refusal.why,
                 path.display(),
                 child_text,
                 path.display(),
-                trunk_text
-            );
+                trunk_text,
+                path.display()
+            ));
             let _ = self.queue.steer(id, words);
         }
     }
@@ -2996,7 +3136,7 @@ impl<P: Provider + Sync> Runner<P> {
             .get(spawned.child)
             .map(|n| n.title.clone())
             .unwrap_or_default();
-        self.land_from(&spawned.workspace, &spawned.base, &title, row)
+        self.land_from(&spawned.workspace, &spawned.base, &title, row, false)
     }
 
     /// The same landing for any second tree: a worktree leaves its files in
@@ -3007,6 +3147,7 @@ impl<P: Provider + Sync> Runner<P> {
         base: &[(std::path::PathBuf, FileSnapshot)],
         title: &str,
         row: NodeId,
+        refresh_base: bool,
     ) -> Result<Landing, String> {
         let Some(tools) = &self.tools else {
             return Ok(Landing::None);
@@ -3014,7 +3155,8 @@ impl<P: Provider + Sync> Runner<P> {
         if workspace.as_os_str().is_empty() {
             return Ok(Landing::None);
         }
-        let now = Baseline::snapshots_of_scoped(workspace, tools.own(), &tools.scope())
+        let scope = tools.scope().retarget(workspace);
+        let now = Baseline::snapshots_of_scoped(workspace, tools.own(), &scope)
             .map_err(|e| e.to_string())?;
         let mut changed: Vec<(std::path::PathBuf, Option<Vec<u8>>)> = Vec::new();
         for (rel, snapshot) in &now {
@@ -3035,6 +3177,8 @@ impl<P: Provider + Sync> Runner<P> {
         let root = tools.root();
         let mut files = Vec::with_capacity(changed.len());
         let mut conflicts = Vec::new();
+        let mut converged: Vec<(std::path::PathBuf, Option<FileSnapshot>)> = Vec::new();
+        let mut clean_updates: Vec<(std::path::PathBuf, Option<FileSnapshot>)> = Vec::new();
         for (rel, after) in &changed {
             let path = root.join(rel);
             let before = std::fs::read(&path).ok();
@@ -3043,6 +3187,7 @@ impl<P: Provider + Sync> Runner<P> {
             // for a path nobody held, which is what Finder metadata did when a
             // child's copy dropped it and the trunk had none either.
             if after.is_none() && before.is_none() {
+                converged.push((rel.clone(), None));
                 continue;
             }
             // Both sides already hold these bytes. Writing them again would
@@ -3053,6 +3198,7 @@ impl<P: Provider + Sync> Runner<P> {
                 .zip(before.as_ref())
                 .is_some_and(|(child, trunk)| child == trunk)
             {
+                converged.push((rel.clone(), after.as_deref().map(FileSnapshot::of)));
                 continue;
             }
             let expected: Option<&FileSnapshot> = base
@@ -3076,6 +3222,7 @@ impl<P: Provider + Sync> Runner<P> {
                 conflicts.push((rel.clone(), child_text, trunk_text));
                 continue;
             }
+            clean_updates.push((rel.clone(), after.as_deref().map(FileSnapshot::of)));
             files.push((path, before, after.clone()));
         }
         let landed = files.len();
@@ -3117,6 +3264,14 @@ impl<P: Provider + Sync> Runner<P> {
             // landing back: the files are in the trunk because of its round,
             // not because of the child's own copy, which is thrown away.
             ops.record_landing(op, row.to_string(), format!("land {title}"), files);
+        }
+        if refresh_base {
+            let mut updates = converged;
+            updates.extend(clean_updates);
+            pearl_tools::worktree::advance_base(workspace, &updates)?;
+        }
+        if landed == 0 && conflicts.is_empty() {
+            return Ok(Landing::None);
         }
         if !conflicts.is_empty() {
             let names = conflicts

@@ -2073,18 +2073,23 @@ run at the same time inside that row, each in its own copy (ADR 15).
 
 A worktree is a second root for one topic, not a third form: the topic's parts
 stay serial and the row keeps its `✚` with a light beside it (ADR 95). `o`
-creates the tree under the repository's `.git/pearl-worktrees`, holds each
-running part at its saved frame, binds the topic and lets the parts go on.
-The runner stands that line's tools in the worktree with their own ops ledger,
-so `z` there reaches only that tree. `O` queues a landing row; the runner
-checks each changed path against the base kept beside the tree and writes the
-clean paths into the trunk as one op in the main ledger. A path the trunk
-moved on after the base stays in the worktree and gets a bounded resolve row
-instead of asking the model to blend a diff; the report names every path that
-stayed. Git removes the tree only when no path was refused. Git builds and
-removes the directory; it never performs the merge. A binding whose tree is
-gone is reported at launch rather than quietly dropped, because work in that
-tree would otherwise read as work that never happened.
+creates the tree under the repository's `.git/pearl-worktrees`, mirrors the
+launch working tree rather than a bare `HEAD`, holds each running part at its
+saved frame, binds the topic and lets the parts go on. The runner stands that
+line's tools in the worktree with their own ops ledger, so `z` there reaches
+only that tree. `O` queues a landing row; the runner refuses a topic with
+unfinished parts, waits for the trunk's write lane, verifies each changed path
+against the base kept beside the tree, and writes the clean paths into the
+trunk as one op in the main ledger. Paths that already match the trunk, and
+paths that crossed while another conflicted, advance the base so the next
+landing does not call them conflicts again. A path the trunk moved on after
+the base stays in the worktree and gets a bounded resolve row, whose runner
+stands in the worktree; when that row settles its path's base moves to the
+trunk so the next landing can carry the resolution. The report names every
+path that stayed. Git removes the tree only when no path was refused. Git
+builds and removes the directory; it never performs the merge. A binding whose
+tree is gone is reported at launch rather than quietly dropped, because work
+in that tree would otherwise read as work that never happened.
 
 ### An aside is not work
 

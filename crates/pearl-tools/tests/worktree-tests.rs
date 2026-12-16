@@ -1,7 +1,7 @@
 //! Stories for the worktree a topic stands in: it lives with the repository,
 //! keeps the base the landing is checked against, and says so when it is gone.
 
-use pearl_tools::worktree;
+use pearl_tools::{FileSnapshot, worktree};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -336,4 +336,58 @@ fn given_a_hook_git_dir_and_a_submodule_launch_when_a_topic_gets_a_tree_then_it_
     assert!(made.path.join("sub.txt").exists());
     worktree::verify(&sub, &made.path, &made.repo).unwrap();
     worktree::remove(&sub, &made.path).unwrap();
+}
+
+#[test]
+fn given_a_dirty_trunk_when_a_topic_gets_a_tree_then_the_tree_starts_from_the_working_files() {
+    let dir = repo();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::write(root.join("a.txt"), "dirty in the trunk").unwrap();
+    std::fs::write(root.join("new.txt"), "untracked in the trunk").unwrap();
+
+    let made = worktree::create(&root, "topic-dirty").unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(made.path.join("a.txt")).unwrap(),
+        "dirty in the trunk",
+        "the worktree started from HEAD and lost the trunk's edit"
+    );
+    assert_eq!(
+        std::fs::read_to_string(made.path.join("new.txt")).unwrap(),
+        "untracked in the trunk",
+        "the worktree lost a file the trunk had not committed"
+    );
+    let base = worktree::read_base(&made.path).unwrap();
+    let (_, snapshot) = base
+        .iter()
+        .find(|(path, _)| path == Path::new("a.txt"))
+        .unwrap();
+    assert!(
+        snapshot.matches(b"dirty in the trunk"),
+        "the base recorded HEAD rather than the working file"
+    );
+}
+
+#[test]
+fn given_a_landed_path_when_the_base_is_advanced_then_the_next_read_sees_the_new_promise() {
+    let dir = repo();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let made = worktree::create(&root, "topic-advance").unwrap();
+    std::fs::write(made.path.join("a.txt"), "landed once").unwrap();
+
+    worktree::advance_base(
+        &made.path,
+        &[(
+            PathBuf::from("a.txt"),
+            Some(FileSnapshot::of(b"landed once")),
+        )],
+    )
+    .unwrap();
+
+    let base = worktree::read_base(&made.path).unwrap();
+    let (_, snapshot) = base
+        .iter()
+        .find(|(path, _)| path == Path::new("a.txt"))
+        .unwrap();
+    assert!(snapshot.matches(b"landed once"), "the base did not advance");
 }

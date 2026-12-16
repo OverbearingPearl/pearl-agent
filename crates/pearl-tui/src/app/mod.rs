@@ -1524,17 +1524,37 @@ impl App {
             self.notice = Some(String::from("land: put the cursor on a topic"));
             return;
         }
-        if node.worktree.is_none() {
+        let Some(binding) = node.worktree else {
             self.notice = Some(String::from(
                 "land: this topic has no worktree; o gives it one",
             ));
+            return;
+        };
+        let unfinished = node
+            .children
+            .iter()
+            .filter_map(|part| self.queue.get(*part))
+            .filter(|part| !part.is_settled())
+            .map(|part| part.title.clone())
+            .collect::<Vec<_>>();
+        if !unfinished.is_empty() {
+            self.notice = Some(format!(
+                "land: \"{}\" still has unfinished work ({}); wait for it or cancel it first",
+                node.title,
+                unfinished.join(", ")
+            ));
+            return;
+        }
+        let path = std::path::PathBuf::from(&binding.path);
+        if let Err(why) = worktree::verify(&self.workspace, &path, &binding.repo) {
+            self.notice = Some(format!("land: {why}"));
             return;
         }
         let title = format!("land worktree: {} {id}", node.title);
         match self.queue.continue_after(id, title) {
             Ok(_) => {
                 self.notice = Some(format!(
-                    "land: one row queued to bring \"{}\" home; press ␠ on it to run it now",
+                    "land: one row queued to bring \"{}\" home",
                     node.title
                 ));
             }

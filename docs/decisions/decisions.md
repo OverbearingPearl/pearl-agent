@@ -116,3 +116,4 @@
 | 0117 | [Why price and balance are separate crates](0117-why-price-and-balance-are-separate-crates.md) | Accepted |
 | 0118 | [The terminal lease is shared and the loop waits on events](0118-the-terminal-lease-is-shared-and-the-loop-waits-on-events.md) | Accepted. Extends [27](0027-why-the-editors-are-crates-of-their-own.md) in |
 | 0119 | [Why context policy and runtime coordination are crates of their own](0119-why-context-policy-and-runtime-coordination-are-crates-of-their-own.md) | Accepted |
+| 0120 | [Why a worktree landing remembers what crossed](0120-why-a-worktree-landing-remembers-what-crossed.md) | Accepted. Amends [95](0095-why-a-topic-can-work-in-its-own-tree.md). |
