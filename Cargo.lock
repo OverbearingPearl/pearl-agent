@@ -1684,7 +1684,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-agent"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -1735,7 +1735,7 @@ source = "git+https://github.com/OverbearingPearl/pearl-clipboard.git?rev=7b765d
 
 [[package]]
 name = "pearl-core"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "pearl-gwt",
  "pearl-image",
@@ -1786,7 +1786,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-image"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "image",
  "serde",
@@ -1794,7 +1794,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-log"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "pearl-image",
  "rstest",
@@ -1860,7 +1860,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-runner"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "futures",
  "jiff",
@@ -1880,7 +1880,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-sandbox"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "landlock",
  "rstest",
@@ -1895,7 +1895,7 @@ source = "git+https://github.com/OverbearingPearl/pearl-text.git#a51116a1efa3960
 
 [[package]]
 name = "pearl-tools"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "pearl-sandbox",
  "rstest",
@@ -1903,11 +1903,12 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
 name = "pearl-tui"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "crossterm",
  "pearl-balance",

@@ -17,7 +17,12 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
-
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 rstest.workspace = true
