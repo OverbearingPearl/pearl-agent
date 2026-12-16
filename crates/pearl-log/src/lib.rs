@@ -11,11 +11,8 @@
 pub mod entry;
 pub mod fold;
 pub mod store;
-pub mod tokens;
 
 pub use entry::{Coverage, Entry, Role};
-pub use fold::{
-    Budget, Covered, Fold, Folded, fold_results, view, view_in, view_in_owned, view_in_owned_scoped,
-};
+pub use fold::{Covered, view, view_in, view_in_owned, view_in_owned_scoped};
+pub use pearl_context::{Budget, Fold, Folded, Meter, estimate_text, fold_results};
 pub use store::{Store, StoreError};
-pub use tokens::{Meter, estimate_text};

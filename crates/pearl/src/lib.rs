@@ -619,16 +619,13 @@ pub fn spoken(queue: &Queue, id: pearl_core::NodeId) -> Option<String> {
 /// changes -- not only when a task runs, or a list built at the keyboard and
 /// closed without a run would be lost.
 pub fn watch_queue(queue: Queue, mut store: Store) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut last = String::new();
-        loop {
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-            // What counts as a change is the list, not the work in flight.
-            let now = queue.standing();
-            if now != last {
-                let _ = store.append_queue(queue.snapshot());
-                last = now;
-            }
-        }
-    })
+    let live = queue.clone();
+    pearl_runtime::watch(
+        std::time::Duration::from_millis(250),
+        String::new(),
+        move || live.standing(),
+        move |_| {
+            let _ = store.append_queue(queue.snapshot());
+        },
+    )
 }

@@ -69,6 +69,8 @@ can take only what it needs.
 |-------|------|------------|
 | `pearl-agent` | product: queue, surface, runner | [repo](https://github.com/OverbearingPearl/pearl-agent) |
 | `pearl-core` | the task queue | this workspace |
+| `pearl-context` | context compression and prefix-cache policy | this workspace |
+| `pearl-runtime` | shared handles, lane coordination, worker lifecycle | this workspace |
 | `pearl-image` | image evidence and wire-ready picture parts | this workspace |
 | `pearl-log` | append-only log, fold as projection | this workspace |
 | `pearl-runner` | the loop that drains the queue | this workspace |
@@ -137,6 +139,12 @@ flowchart TB
         image("pearl-image")
     end
 
+    subgraph runtime_layer["runtime"]
+        direction LR
+        context("pearl-context")
+        runtime("pearl-runtime")
+    end
+
     anthropic_messages("pearl-anthropic-messages")
     balance("pearl-balance")
     chat("pearl-chat")
@@ -152,6 +160,7 @@ flowchart TB
     price("pearl-price")
     protocols("pearl-protocols")
     provider("pearl-provider")
+    terminal("pearl-terminal")
     text("pearl-text")
     vim("pearl-vim")
 
@@ -159,9 +168,10 @@ flowchart TB
     style adapters_layer fill:transparent,stroke-width:1.2px
     style log_layer fill:transparent,stroke-width:1.2px
     style core_layer fill:transparent,stroke-width:1.2px
+    style runtime_layer fill:transparent,stroke-width:1.2px
 
-    class agent,core,image,log,runner,sandbox,tools,tui crate;
-    class anthropic_messages,balance,chat,clipboard,emacs,gemini_generate_content,gwt,gwt_macros,keys_playground,money,openai_chat_completions,openai_responses,price,protocols,provider,text,vim external;
+    class agent,context,core,image,log,runner,runtime,sandbox,tools,tui crate;
+    class anthropic_messages,balance,chat,clipboard,emacs,gemini_generate_content,gwt,gwt_macros,keys_playground,money,openai_chat_completions,openai_responses,price,protocols,provider,terminal,text,vim external;
 
     agent --> adapters_layer
     agent --> balance
@@ -172,6 +182,7 @@ flowchart TB
     agent --> protocols
     agent --> provider
     agent --> runner
+    agent --> runtime
     agent --> tui
     anthropic_messages --> provider
     chat --> price
@@ -179,13 +190,16 @@ flowchart TB
     chat --> provider
     core --> image
     core --> provider
+    core --> runtime
     emacs --> text
     gemini_generate_content --> provider
     gwt --> gwt_macros
     keys_playground --> clipboard
     keys_playground --> emacs
+    keys_playground --> terminal
     keys_playground --> text
     keys_playground --> vim
+    log --> context
     log --> image
     money --> balance
     money --> price
@@ -201,6 +215,7 @@ flowchart TB
     runner --> core_layer
     runner --> log_layer
     runner --> provider
+    runner --> runtime_layer
     tools --> sandbox
     tui --> adapters_layer
     tui --> balance
@@ -208,6 +223,7 @@ flowchart TB
     tui --> core_layer
     tui --> emacs
     tui --> price
+    tui --> terminal
     tui --> text
     tui --> vim
     vim --> text
@@ -219,9 +235,10 @@ flowchart TB
 ```
 <!-- pearl-deps:end -->
 
-Dependencies inside the workspace follow the layer order: `pearl-image` sits
-at the bottom of the core layer, and `pearl-provider` sits beneath the core as
-the protocol contract. `pearl-price` and `pearl-balance` live in the money
+Dependencies inside the workspace follow the layer order: `pearl-context`
+and `pearl-runtime` sit below the core layer, `pearl-image` sits at the bottom
+of the core layer, and `pearl-provider` sits beneath the core as the protocol
+contract. `pearl-price` and `pearl-balance` live in the money
 workspace: prices are model facts, balances are house/account facts, and
 neither belongs to the queue. `config/ci.toml` declares the workspace layers,
 and `make lint` refuses a dependency that crosses against them. The diagram

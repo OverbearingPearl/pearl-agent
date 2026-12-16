@@ -71,6 +71,8 @@ story crate 各自独立成库，这样宿主可以只取用自己需要的部�
 |-------|------|------|
 | `pearl-agent` | 产品：队列、界面、runner | [仓库](https://github.com/OverbearingPearl/pearl-agent) |
 | `pearl-core` | 任务队列 | 本工作区 |
+| `pearl-context` | 上下文压缩与前缀缓存策略 | 本工作区 |
+| `pearl-runtime` | 共享句柄、工作线协调与 worker 生命周期 | 本工作区 |
 | `pearl-image` | 图片证据与请求用的图片部件 | 本工作区 |
 | `pearl-log` | 只追加日志，折叠即投影 | 本工作区 |
 | `pearl-runner` | 把队列干空的循环 | 本工作区 |
@@ -97,6 +99,8 @@ story crate 各自独立成库，这样宿主可以只取用自己需要的部�
 两个编辑器 crate 都建立在 `pearl-text` 之上，协议 crate 建立在 provider 契约之上，
 可执行程序通过 `pearl-protocols` 选择协议。业务 crate 只依赖契约。
 家族里没有任何东西反过来依赖产品。
+`pearl-context` 与 `pearl-runtime` 位于核心层之下，`pearl-image` 位于
+核心层底部，`pearl-provider` 是核心层之下的协议契约。
 
 ### 谁依赖谁
 
@@ -136,6 +140,12 @@ flowchart TB
         image("pearl-image")
     end
 
+    subgraph runtime_layer["runtime"]
+        direction LR
+        context("pearl-context")
+        runtime("pearl-runtime")
+    end
+
     anthropic_messages("pearl-anthropic-messages")
     balance("pearl-balance")
     chat("pearl-chat")
@@ -151,6 +161,7 @@ flowchart TB
     price("pearl-price")
     protocols("pearl-protocols")
     provider("pearl-provider")
+    terminal("pearl-terminal")
     text("pearl-text")
     vim("pearl-vim")
 
@@ -158,9 +169,10 @@ flowchart TB
     style adapters_layer fill:transparent,stroke-width:1.2px
     style log_layer fill:transparent,stroke-width:1.2px
     style core_layer fill:transparent,stroke-width:1.2px
+    style runtime_layer fill:transparent,stroke-width:1.2px
 
-    class agent,core,image,log,runner,sandbox,tools,tui crate;
-    class anthropic_messages,balance,chat,clipboard,emacs,gemini_generate_content,gwt,gwt_macros,keys_playground,money,openai_chat_completions,openai_responses,price,protocols,provider,text,vim external;
+    class agent,context,core,image,log,runner,runtime,sandbox,tools,tui crate;
+    class anthropic_messages,balance,chat,clipboard,emacs,gemini_generate_content,gwt,gwt_macros,keys_playground,money,openai_chat_completions,openai_responses,price,protocols,provider,terminal,text,vim external;
 
     agent --> adapters_layer
     agent --> balance
@@ -171,6 +183,7 @@ flowchart TB
     agent --> protocols
     agent --> provider
     agent --> runner
+    agent --> runtime
     agent --> tui
     anthropic_messages --> provider
     chat --> price
@@ -178,13 +191,16 @@ flowchart TB
     chat --> provider
     core --> image
     core --> provider
+    core --> runtime
     emacs --> text
     gemini_generate_content --> provider
     gwt --> gwt_macros
     keys_playground --> clipboard
     keys_playground --> emacs
+    keys_playground --> terminal
     keys_playground --> text
     keys_playground --> vim
+    log --> context
     log --> image
     money --> balance
     money --> price
@@ -200,6 +216,7 @@ flowchart TB
     runner --> core_layer
     runner --> log_layer
     runner --> provider
+    runner --> runtime_layer
     tools --> sandbox
     tui --> adapters_layer
     tui --> balance
@@ -207,6 +224,7 @@ flowchart TB
     tui --> core_layer
     tui --> emacs
     tui --> price
+    tui --> terminal
     tui --> text
     tui --> vim
     vim --> text

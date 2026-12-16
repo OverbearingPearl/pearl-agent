@@ -9,16 +9,19 @@
 //! the subject the loop serves.
 
 use crate::facts;
-use crate::lane::{LineClaims, WriteLane};
 use crate::spawn::{Spawned, SubagentPool, child_copy, child_log, read_base};
 use crate::tools::ToolRegistry;
+use pearl_context::{
+    CacheWatch, Fold, KEEP_RESULTS, Meter, RESULT_STEP, estimate_text, fold_results,
+};
 use pearl_core::{Event, Form, Gauge, NodeId, NodeState, Queue, Scheduler, Settings};
-use pearl_log::{Entry, Meter, Role as EntryRole, Store, StoreError};
+use pearl_log::{Entry, Role as EntryRole, Store, StoreError};
 use pearl_provider::ImagePart;
 use pearl_provider::{
     ChatMessage, Completion, CompletionRequest, Provider, ProviderError, RefusalKind, Role,
     ToolCall,
 };
+use pearl_runtime::{Worker, WorkerError, WriteLane};
 use pearl_sandbox::{Network, Policy};
 use pearl_tools::{Baseline, FileSnapshot, Scope};
 use serde_json::Value;
@@ -357,10 +360,6 @@ fn stopped(queue: &Queue, id: NodeId) -> bool {
     )
 }
 
-/// How long `serve` sleeps before looking at the queue again. Short enough
-/// that a task placed by the surface starts before a human notices the wait.
-const IDLE_POLL: std::time::Duration = std::time::Duration::from_millis(20);
-
 /// An error from the provider, the log, or the queue.
 #[derive(Debug, thiserror::Error)]
 pub enum RunnerError {
@@ -405,7 +404,7 @@ pub struct Runner<P: Provider> {
     lane: Option<WriteLane>,
     /// The lines already held by runners in this launch. Without one, a
     /// runner keeps the original one-row-at-a-time behaviour.
-    claims: Option<LineClaims>,
+    claims: Option<crate::LineClaims>,
     /// Where this launch's shell may reach. Read when the hands are given,
     /// so a `with_net` after `with_tools` still reaches them.
     net: Network,
@@ -454,13 +453,9 @@ pub struct Runner<P: Provider> {
     /// a fact about the row's spend, said once per window rather than once
     /// per round, so a long row carries the fact without burying its report.
     spend_told: std::collections::HashMap<NodeId, u32>,
-    /// The share of each row's last request the endpoint served from cache,
-    /// in percent. A row whose cache held and then collapses has had its
-    /// prefix rewritten or let go, and the bill shows it before any eye does.
-    cache_seen: std::collections::HashMap<NodeId, u8>,
-    /// The rows that have been told their cache collapsed. Once per row: the
-    /// fact is the same fact every round after it, and the report is read.
-    cache_told: std::collections::HashMap<NodeId, ()>,
+    /// Each row's cache watch: the last cached share and whether the fall
+    /// was already named. The rule itself lives in `pearl_context`.
+    cache: std::collections::HashMap<NodeId, CacheWatch>,
     /// The question the row in flight is waiting on, while it waits. The human
     /// answers with a number or a name, and a fold can take the round that
     /// offered the list the number counts: on the log this was read from, a row
@@ -486,16 +481,6 @@ pub struct Runner<P: Provider> {
     /// same screenshot again.
     images_logged: std::collections::HashMap<NodeId, std::collections::HashSet<(String, u128)>>,
 }
-
-/// How many of the newest tool outputs a request carries whole. They are the
-/// work in hand: the file just read, the test just run.
-const KEEP_RESULTS: usize = 12;
-
-/// How many outputs the fold line takes at a time. It moves once every this
-/// many rounds rather than every round, because the bytes before it are what
-/// a prefix cache is paid for and rewriting them each round makes the whole
-/// tail a miss.
-const RESULT_STEP: usize = 16;
 
 impl<P: Provider + Sync> Runner<P> {
     pub fn new(queue: Queue, provider: P, store: Store, model: impl Into<String>) -> Self {
@@ -523,8 +508,7 @@ impl<P: Provider + Sync> Runner<P> {
             ceiling: None,
             stubbed: std::cell::Cell::new(0),
             spend_told: std::collections::HashMap::new(),
-            cache_seen: std::collections::HashMap::new(),
-            cache_told: std::collections::HashMap::new(),
+            cache: std::collections::HashMap::new(),
             asking: None,
             page_refused: false,
             page_nothing: false,
@@ -927,9 +911,8 @@ impl<P: Provider + Sync> Runner<P> {
         // where the line leaves it. The meter weighs the tail in the
         // provider's own scale, because a budget in tokens is only a budget if
         // the count is in tokens.
-        let fold =
-            pearl_log::Fold::new(KEEP_RESULTS, RESULT_STEP, self.fold_at()).metered(self.meter);
-        let folded = pearl_log::fold_results(
+        let fold = Fold::new(KEEP_RESULTS, RESULT_STEP, self.fold_at()).metered(self.meter);
+        let folded = fold_results(
             messages,
             |m| m.tool_call_id.as_ref().map(|_| (None, m.content.as_str())),
             |m| &mut m.content,
@@ -1095,9 +1078,9 @@ impl<P: Provider + Sync> Runner<P> {
         let replaced: u32 = view
             .iter()
             .filter(|e| e.seq <= boundary)
-            .map(|e| pearl_log::estimate_text(&e.content))
+            .map(|e| estimate_text(&e.content))
             .sum();
-        let paid = pearl_log::estimate_text(&page);
+        let paid = estimate_text(&page);
         if paid >= replaced {
             let _ = self.noticed(
                 id,
@@ -1321,27 +1304,10 @@ impl<P: Provider + Sync> Runner<P> {
     /// and never on a round that had no cache to lose: a task's first
     /// request and the first after a fold are billed whole by design.
     fn tell_the_cache(&mut self, id: NodeId, grew: bool, up: u32, cached: u32) {
-        // A cliff, not a wobble: a row riding its cache loses a few points
-        // to the tail's growth, and a row that never had cache sits at nought
-        // without owing anyone an explanation.
-        const HELD_AT: u8 = 70;
-        const FELL_TO: u8 = 50;
-        let pct = if up == 0 {
-            100
-        } else {
-            (u64::from(cached) * 100 / u64::from(up)) as u8
-        };
-        let was = self.cache_seen.insert(id, pct);
-        if !grew || up == 0 {
-            return;
-        }
-        let Some(prev) = was else {
+        let fell = self.cache.entry(id).or_default().observe(grew, up, cached);
+        let Some(pct) = fell else {
             return;
         };
-        if prev <= HELD_AT || pct >= FELL_TO || self.cache_told.contains_key(&id) {
-            return;
-        }
-        self.cache_told.insert(id, ());
         let rounds = self.queue.get(id).map(|n| n.cost.rounds).unwrap_or(0);
         let _ = self.noticed(
             id,
@@ -1392,8 +1358,7 @@ impl<P: Provider + Sync> Runner<P> {
             ceiling: None,
             stubbed: std::cell::Cell::new(0),
             spend_told: std::collections::HashMap::new(),
-            cache_seen: std::collections::HashMap::new(),
-            cache_told: std::collections::HashMap::new(),
+            cache: std::collections::HashMap::new(),
             asking: None,
             page_refused: false,
             page_nothing: false,
@@ -1403,7 +1368,7 @@ impl<P: Provider + Sync> Runner<P> {
 
     /// Set the line claims a fleet of runners shares. A runner with claims
     /// takes one free line at a time instead of the first queued row.
-    pub fn with_claims(mut self, claims: LineClaims) -> Self {
+    pub fn with_claims(mut self, claims: crate::LineClaims) -> Self {
         self.claims = Some(claims);
         self
     }
@@ -1414,25 +1379,11 @@ impl<P: Provider + Sync> Runner<P> {
     where
         P: Clone + Send + 'static,
     {
-        let claims = LineClaims::default();
-        let mut hands = Vec::new();
-        for number in 0..lanes.max(1) {
-            let mut runner = self.fork(number).with_claims(claims.clone());
-            hands.push(tokio::spawn(async move {
-                let mut ran = 0;
-                while runner.step_claimed().await?.is_some() {
-                    ran += 1;
-                }
-                Ok::<usize, RunnerError>(ran)
-            }));
-        }
-        let mut ran = 0;
-        for hand in hands {
-            ran += hand
-                .await
-                .map_err(|e| RunnerError::Workspace(format!("a line stopped: {e}")))??;
-        }
-        Ok(ran)
+        let claims = crate::LineClaims::default();
+        let workers = (0..lanes.max(1))
+            .map(|number| self.fork(number).with_claims(claims.clone()))
+            .collect();
+        pearl_runtime::run_lanes(workers).await.map_err(line_error)
     }
 
     /// Serve the queue with several lines, waiting for new work between runs
@@ -1445,39 +1396,13 @@ impl<P: Provider + Sync> Runner<P> {
     where
         P: Clone + Send + 'static,
     {
-        let claims = LineClaims::default();
-        let mut hands = Vec::new();
-        for number in 0..lanes.max(1) {
-            let mut runner = self.fork(number).with_claims(claims.clone());
-            let mut stop = stop.clone();
-            hands.push(tokio::spawn(async move {
-                let mut ran = 0;
-                while !*stop.borrow() {
-                    if !runner
-                        .claims
-                        .as_ref()
-                        .is_some_and(|claims| claims.has_free(&runner.queue))
-                    {
-                        tokio::select! {
-                            _ = stop.changed() => break,
-                            _ = tokio::time::sleep(IDLE_POLL) => {}
-                        }
-                        continue;
-                    }
-                    if runner.step_claimed().await?.is_some() {
-                        ran += 1;
-                    }
-                }
-                Ok::<usize, RunnerError>(ran)
-            }));
-        }
-        let mut ran = 0;
-        for hand in hands {
-            ran += hand
-                .await
-                .map_err(|e| RunnerError::Workspace(format!("a line stopped: {e}")))??;
-        }
-        Ok(ran)
+        let claims = crate::LineClaims::default();
+        let workers = (0..lanes.max(1))
+            .map(|number| self.fork(number).with_claims(claims.clone()))
+            .collect();
+        pearl_runtime::serve_lanes(workers, stop)
+            .await
+            .map_err(line_error)
     }
 
     /// Run one task to completion: dispatch, ask the model, execute any tool
@@ -1950,10 +1875,7 @@ impl<P: Provider + Sync> Runner<P> {
                     self.fold_round(id, &mut messages, rounds)?;
                     let mut dropped = 0usize;
                     let weigh = |messages: &[ChatMessage]| -> u32 {
-                        messages
-                            .iter()
-                            .map(|m| pearl_log::estimate_text(&m.content))
-                            .sum()
+                        messages.iter().map(|m| estimate_text(&m.content)).sum()
                     };
                     while messages.len() > 3 && weigh(&messages) > self.fold_at() {
                         messages.remove(1);
@@ -2662,21 +2584,11 @@ impl<P: Provider + Sync> Runner<P> {
     /// for more instead of returning. This is the surface's engine -- the
     /// process keeps one queue in front of the human and behind it a runner
     /// that never exits because the queue happened to be empty.
-    pub async fn serve(&mut self, mut stop: watch::Receiver<bool>) -> Result<usize, RunnerError> {
-        let mut count = 0;
-        while !*stop.borrow() {
-            if self.queue.next_queued().is_none() {
-                tokio::select! {
-                    _ = stop.changed() => break,
-                    _ = tokio::time::sleep(IDLE_POLL) => {}
-                }
-                continue;
-            }
-            if self.step().await?.is_some() {
-                count += 1;
-            }
-        }
-        Ok(count)
+    pub async fn serve(&mut self, stop: watch::Receiver<bool>) -> Result<usize, RunnerError>
+    where
+        P: Send + Sync + 'static,
+    {
+        pearl_runtime::serve(self, stop).await
     }
 
     /// Fan a running node out into child tasks, each with its own derived
@@ -3309,8 +3221,8 @@ async fn run_child<P: Provider>(
         // newest few are the work in hand. Without this a child that reads
         // forty files re-sent all forty on every round, and the fan-out that
         // exists to spend less spent more.
-        let fold = pearl_log::Fold::new(KEEP_RESULTS, RESULT_STEP, settings.fold_at());
-        let folded = pearl_log::fold_results(
+        let fold = Fold::new(KEEP_RESULTS, RESULT_STEP, settings.fold_at());
+        let folded = fold_results(
             &mut messages,
             |m| m.tool_call_id.as_ref().map(|_| (None, m.content.as_str())),
             |m| &mut m.content,
@@ -4008,5 +3920,34 @@ mod image_replay_tests {
                 .content
                 .contains("shot.png is no longer on disk")
         );
+    }
+}
+
+/// Map a fleet failure into the runner's error vocabulary.
+fn line_error(error: WorkerError<RunnerError>) -> RunnerError {
+    match error {
+        WorkerError::Worker(error) => error,
+        WorkerError::Stopped(why) => RunnerError::Workspace(why),
+    }
+}
+
+impl<P: Provider + Send + Sync + 'static> Worker for Runner<P> {
+    type Error = RunnerError;
+
+    fn ready(&self) -> bool {
+        match &self.claims {
+            Some(claims) => claims.has_free(&self.queue),
+            None => self.queue.next_queued().is_some(),
+        }
+    }
+
+    fn advance(&mut self) -> impl std::future::Future<Output = Result<bool, RunnerError>> + Send {
+        async move {
+            if self.claims.is_some() {
+                Ok(self.step_claimed().await?.is_some())
+            } else {
+                Ok(Runner::step(self).await?.is_some())
+            }
+        }
     }
 }

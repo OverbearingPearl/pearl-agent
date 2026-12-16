@@ -6,12 +6,14 @@
 
 pub mod facts;
 pub mod ground;
-pub mod lane;
 pub mod runner;
 pub mod spawn;
 pub mod tools;
 
-pub use lane::{LaneWait, LineClaims, WriteGuard, WriteLane};
+pub use pearl_runtime::{LaneWait, WriteGuard, WriteLane};
+
+/// The line claims a fleet of one launch shares.
+pub type LineClaims = pearl_runtime::LineClaims<pearl_core::NodeId>;
 pub use pearl_sandbox::{Network, Policy};
 pub use runner::{Runner, RunnerError, replay};
 pub use spawn::{Spawned, SubagentPool};

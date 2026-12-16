@@ -12,6 +12,7 @@ keywords = ["database", "logging", "json"]
 categories = ["development-tools"]
 
 [dependencies]
+pearl-context.workspace = true
 pearl-image.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -114,5 +114,5 @@
 | 0115 | [Why business crates see only the provider contract](0115-why-business-crates-see-only-the-provider-contract.md) | Accepted |
 | 0116 | [Why Gemini starts with generateContent](0116-why-gemini-starts-with-generatecontent.md) | Accepted |
 | 0117 | [Why price and balance are separate crates](0117-why-price-and-balance-are-separate-crates.md) | Accepted |
-
-| 0118 | [The terminal lease is shared and the loop waits on events](0118-the-terminal-lease-is-shared-and-the-loop-waits-on-events.md) | Accepted |
+| 0118 | [The terminal lease is shared and the loop waits on events](0118-the-terminal-lease-is-shared-and-the-loop-waits-on-events.md) | Accepted. Extends [27](0027-why-the-editors-are-crates-of-their-own.md) in |
+| 0119 | [Why context policy and runtime coordination are crates of their own](0119-why-context-policy-and-runtime-coordination-are-crates-of-their-own.md) | Accepted |

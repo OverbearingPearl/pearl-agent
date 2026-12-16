@@ -12,6 +12,8 @@ keywords = ["asynchronous", "agent", "automation"]
 categories = ["development-tools"]
 
 [dependencies]
+pearl-context.workspace = true
+pearl-runtime.workspace = true
 pearl-core.workspace = true
 pearl-image.workspace = true
 pearl-log.workspace = true

@@ -18,7 +18,9 @@
 //! for more than the read or write they do.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::MutexGuard;
+
+use pearl_runtime::{LaneQueue, LineQueue, Shared};
 
 use serde::de::Deserializer;
 use serde::ser::Serializer;
@@ -63,10 +65,10 @@ type Result<T> = std::result::Result<T, QueueError>;
 /// one, which is what lets the surface and the runner share one queue.
 #[derive(Debug, Clone, Default)]
 pub struct Queue {
-    tree: Arc<Mutex<Tree>>,
+    tree: Shared<Tree>,
 }
 
-/// The state a queue holds, behind its lock.
+/// The state a queue holds, behind its shared handle.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct Tree {
     nodes: HashMap<NodeId, Node>,
@@ -147,7 +149,7 @@ impl Queue {
     /// called, so the state is still consistent: recover it rather than
     /// handing every later caller an error they cannot act on.
     fn tree(&self) -> MutexGuard<'_, Tree> {
-        self.tree.lock().unwrap_or_else(PoisonError::into_inner)
+        self.tree.lock()
     }
 
     /// What this tree's priced rows promised and what they spent, the last
@@ -1056,6 +1058,34 @@ impl Queue {
     }
 }
 
+/// The runtime's view of the queue for line claims.
+impl LineQueue for Queue {
+    type Id = NodeId;
+
+    fn next_queued_except(&self, busy: &[Option<NodeId>]) -> Option<NodeId> {
+        Queue::next_queued_except(self, busy)
+    }
+
+    fn line_of(&self, id: NodeId) -> Option<NodeId> {
+        Queue::line_of(self, id)
+    }
+}
+
+/// The runtime's view of the queue for the write lane.
+impl LaneQueue for Queue {
+    type Id = NodeId;
+
+    fn note_waiting(&self, id: NodeId, by: &str) {
+        let _ = self.note(id, format!("waiting for the write lane: {by} is writing"));
+    }
+
+    fn is_running(&self, id: NodeId) -> bool {
+        self.with_task(id, |node| {
+            matches!(node.map(|n| n.state), Some(NodeState::Running))
+        })
+    }
+}
+
 /// The queue as data: a snapshot through the lock, taken at serialization.
 impl Serialize for Queue {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
@@ -1068,7 +1098,7 @@ impl<'de> Deserialize<'de> for Queue {
         let mut tree = Tree::deserialize(deserializer)?;
         tree.heal();
         Ok(Self {
-            tree: Arc::new(Mutex::new(tree)),
+            tree: Shared::new(tree),
         })
     }
 }

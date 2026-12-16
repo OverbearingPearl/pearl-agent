@@ -1,0 +1,17 @@
+[package]
+name = "pearl-context"
+description = "Context compression and prefix-cache policy, independent of the log and the loop."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["context", "compression", "cache"]
+categories = ["development-tools"]
+
+[dependencies]
+
+[dev-dependencies]
+rstest.workspace = true

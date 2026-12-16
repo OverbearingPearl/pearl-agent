@@ -1,4 +1,4 @@
-//! lane --- one writer of the trunk, shared by every runner in a launch.
+//! lane --- one writer of the trunk and one worker per work line.
 //!
 //! A work line may read while another writes; it may not write at the same
 //! time. The decision is made where the write is about to happen, inside the
@@ -7,28 +7,84 @@
 //! again. The lane is a handle like the queue and the ledger, so a runner can
 //! fork without losing the one promise that has to be shared.
 
-use pearl_core::{NodeId, NodeState, Queue};
 use std::collections::HashSet;
 use std::fmt;
+use std::hash::Hash;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// What the claims need from a queue: which row is next on a free line, and
+/// which line a row belongs to. Implemented by the queue so the runtime owns
+/// the locking without depending on the queue's vocabulary.
+pub trait LineQueue {
+    /// The task identity.
+    type Id: Copy + Eq + Hash;
+
+    /// The next runnable row whose line is not in `busy`.
+    fn next_queued_except(&self, busy: &[Option<Self::Id>]) -> Option<Self::Id>;
+
+    /// The line this row runs on.
+    fn line_of(&self, id: Self::Id) -> Option<Self::Id>;
+}
+
+/// What the write lane needs from a queue: where the waiting row says why it
+/// waits, and whether the human has taken the row away.
+pub trait LaneQueue {
+    /// The task identity.
+    type Id: Copy + Eq;
+
+    /// Tell the row it is waiting for the lane, naming who holds it.
+    fn note_waiting(&self, id: Self::Id, by: &str);
+
+    /// Whether the row is still running.
+    fn is_running(&self, id: Self::Id) -> bool;
+}
 
 /// The lines a launch has in flight. A runner claims one row at a time, and
 /// holds its line until that row settles; another runner can then take a row
 /// from a different line without either of them hearing about the other's
 /// conversation.
-#[derive(Debug, Clone, Default)]
-pub struct LineClaims {
-    busy: Arc<Mutex<HashSet<Option<NodeId>>>>,
+pub struct LineClaims<I> {
+    busy: Arc<Mutex<HashSet<Option<I>>>>,
 }
 
-impl LineClaims {
+impl<I> Clone for LineClaims<I> {
+    fn clone(&self) -> Self {
+        Self {
+            busy: Arc::clone(&self.busy),
+        }
+    }
+}
+
+impl<I> Default for LineClaims<I> {
+    fn default() -> Self {
+        Self {
+            busy: Arc::new(Mutex::new(HashSet::new())),
+        }
+    }
+}
+
+impl<I: fmt::Debug> fmt::Debug for LineClaims<I> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let busy = self.busy.lock().unwrap_or_else(|e| e.into_inner());
+        f.debug_struct("LineClaims").field("busy", &*busy).finish()
+    }
+}
+
+impl<I> LineClaims<I> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashSet<Option<I>>> {
+        self.busy.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl<I: Copy + Eq + Hash> LineClaims<I> {
     /// Take the first runnable row whose line nobody holds. Selection and the
     /// claim are one act under one lock, so two runners cannot be handed the
     /// same line.
-    pub fn take(&self, queue: &Queue) -> Option<NodeId> {
-        let mut busy = self.busy.lock().unwrap_or_else(|e| e.into_inner());
-        let id = queue.next_queued_except(&busy.iter().copied().collect::<Vec<_>>())?;
+    pub fn take<Q: LineQueue<Id = I>>(&self, queue: &Q) -> Option<I> {
+        let mut busy = self.lock();
+        let held: Vec<Option<I>> = busy.iter().copied().collect();
+        let id = queue.next_queued_except(&held)?;
         busy.insert(queue.line_of(id));
         Some(id)
     }
@@ -36,19 +92,15 @@ impl LineClaims {
     /// Whether some line has work nobody holds. A serving runner uses this to
     /// sleep instead of spinning when the queue is empty or every line is in
     /// flight; it does not claim anything.
-    pub fn has_free(&self, queue: &Queue) -> bool {
-        let busy = self.busy.lock().unwrap_or_else(|e| e.into_inner());
-        queue
-            .next_queued_except(&busy.iter().copied().collect::<Vec<_>>())
-            .is_some()
+    pub fn has_free<Q: LineQueue<Id = I>>(&self, queue: &Q) -> bool {
+        let busy = self.lock();
+        let held: Vec<Option<I>> = busy.iter().copied().collect();
+        queue.next_queued_except(&held).is_some()
     }
 
     /// Hand the line back when the row settles or fails.
-    pub fn put(&self, line: Option<NodeId>) {
-        self.busy
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&line);
+    pub fn put(&self, line: Option<I>) {
+        self.lock().remove(&line);
     }
 }
 
@@ -102,10 +154,10 @@ impl WriteLane {
     /// leaving as soon as the human takes the row away or the bound runs out.
     /// The row stays `Running` throughout: the round is in its tool call, and
     /// nothing is re-sent when the lane arrives.
-    pub async fn acquire(
+    pub async fn acquire<Q: LaneQueue>(
         &self,
-        queue: &Queue,
-        id: NodeId,
+        queue: &Q,
+        id: Q::Id,
         who: impl Into<String>,
         bound: Duration,
     ) -> Result<WriteGuard, LaneWait> {
@@ -121,11 +173,11 @@ impl WriteLane {
                 }
                 if !said {
                     let by = held.as_deref().unwrap_or("another line");
-                    let _ = queue.note(id, format!("waiting for the write lane: {by} is writing"));
+                    queue.note_waiting(id, by);
                     said = true;
                 }
             }
-            if !wanted(queue, id) {
+            if !queue.is_running(id) {
                 return Err(LaneWait::Cancelled);
             }
             if began.elapsed() >= bound {
@@ -144,12 +196,4 @@ impl Drop for WriteGuard {
     fn drop(&mut self) {
         self.lane.release();
     }
-}
-
-/// A row that is no longer running has been taken away by the human. A wait
-/// that kept going would hold the lane for work nobody asked for any more.
-fn wanted(queue: &Queue, id: NodeId) -> bool {
-    queue.with_task(id, |node| {
-        matches!(node.map(|n| n.state), Some(NodeState::Running))
-    })
 }

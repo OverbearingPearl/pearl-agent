@@ -6,7 +6,9 @@
 //! work runs rather than in a log afterwards.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::MutexGuard;
+
+use pearl_runtime::Shared;
 
 use crate::NodeId;
 
@@ -44,7 +46,7 @@ pub struct Charge {
 /// The live cost of the conversation, shared by the runner and the surface.
 #[derive(Debug, Clone, Default)]
 pub struct Gauge {
-    reading: Arc<Mutex<Reading>>,
+    reading: Shared<Reading>,
 }
 
 impl Gauge {
@@ -53,7 +55,7 @@ impl Gauge {
     }
 
     fn reading(&self) -> MutexGuard<'_, Reading> {
-        self.reading.lock().unwrap_or_else(PoisonError::into_inner)
+        self.reading.lock()
     }
 
     /// What the last request was billed for, in the provider's own tokens.

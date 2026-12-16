@@ -14,8 +14,9 @@ msrv = "1.89"
 # Crate layers, bottom-up. A crate may depend on its own layer or one before
 # it; every business crate must appear here or `layer-order` reports it.
 [layers]
-order = ["core", "log", "adapters", "product"]
+order = ["runtime", "core", "log", "adapters", "product"]
 [layers.members]
+runtime = ["pearl-context", "pearl-runtime"]
 core = ["pearl-core", "pearl-image"]
 log = ["pearl-log"]
 adapters = ["pearl-sandbox", "pearl-tools"]

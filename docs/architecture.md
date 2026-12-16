@@ -16,6 +16,8 @@ claim nobody has built.
 
 | Crate | Layer | Responsibility |
 |-------|-------|----------------|
+| `pearl-context` | runtime | Context policy: tool-output folding, tail budget, token meter and cache-fall watch. |
+| `pearl-runtime` | runtime | Shared handles, line claims, the write lane, worker lifecycle and periodic watchers. |
 | `pearl-core` | core | The task queue: tree data, node state machine, scheduler. The moat. |
 | `pearl-image` | core | Multimodal evidence: a row-held reference and a wire-ready picture part. |
 | `pearl-log` | log | Append-only JSONL log; fold as a projection. |
@@ -24,6 +26,12 @@ claim nobody has built.
 | `pearl-runner` | product | The loop: dispatch, call, drain steering, persist. |
 | `pearl-tui` | product | The single-focus flat view: badges for awareness, a cursor for attention, the focused task's report below it, naming the act while it runs. |
 | `pearl` | product | The command line: shape a queue, run it, watch it flow. |
+
+The policy that folds older tool outputs and watches a row's cache share lives
+in `pearl-context`, independent of the log schema and the loop. The shared
+handles, line claims, write lane and worker loops live in `pearl-runtime`;
+`pearl-core` stays a synchronous state machine and reaches the runtime through
+two small traits (ADR 119).
 
 The provider workspace is a repository of its own: `pearl-provider` holds the
 contract; `pearl-openai-chat-completions`, `pearl-openai-responses`,
@@ -94,6 +102,7 @@ A `use` may point only downward; `config/ci.toml` declares the order and the
 ```mermaid
 flowchart TD
     gwt["their own repositories:<br/>pearl-gwt, pearl-gwt-macros"] --> core[core: pearl-core, pearl-image]
+    runtime[runtime: pearl-context, pearl-runtime] --> core
     core --> log[log: pearl-log]
     log --> adapters[adapters: pearl-sandbox, pearl-tools]
     adapters --> product[product: pearl-runner, pearl-tui, pearl]

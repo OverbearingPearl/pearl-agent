@@ -6,9 +6,9 @@
 //! The loop calls `call` with a tool name and JSON arguments; the result is
 //! text the model reads on the next round.
 
-use crate::lane::{LaneWait, WriteGuard, WriteLane};
 use pearl_core::{NodeId, NodeState, Queue};
 use pearl_provider::ToolSpec;
+use pearl_runtime::{LaneWait, WriteGuard, WriteLane};
 use pearl_sandbox as sandbox;
 use pearl_sandbox::{ConfinedChild, Network, Policy};
 use pearl_tools::{

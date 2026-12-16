@@ -7,7 +7,9 @@
 //! next process.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::MutexGuard;
+
+use pearl_runtime::Shared;
 
 use crate::catalog::{Candidate, complete_endpoint, protocol_complaint};
 
@@ -83,7 +85,7 @@ fn unset(word: &str) -> &str {
 /// The live configuration, shared by the surface and the runner.
 #[derive(Debug, Clone)]
 pub struct Settings {
-    knobs: Arc<Mutex<Knobs>>,
+    knobs: Shared<Knobs>,
 }
 
 impl Settings {
@@ -93,7 +95,7 @@ impl Settings {
     /// mean of the sawtooth is what the night costs (ADR 37).
     pub fn new(model: impl Into<String>) -> Self {
         Self {
-            knobs: Arc::new(Mutex::new(Knobs {
+            knobs: Shared::new(Knobs {
                 candidates: vec![Candidate::new("", model.into())],
                 chosen: 0,
                 effort: None,
@@ -105,12 +107,12 @@ impl Settings {
                 refused: BTreeMap::new(),
                 tests: None,
                 subagents: 8,
-            })),
+            }),
         }
     }
 
     fn knobs(&self) -> MutexGuard<'_, Knobs> {
-        self.knobs.lock().unwrap_or_else(PoisonError::into_inner)
+        self.knobs.lock()
     }
 
     pub fn model(&self) -> String {

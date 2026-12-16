@@ -180,7 +180,7 @@ impl Entry {
     /// Text, calls and pictures in one number, in the meter's own scale.
     pub fn weighed_tokens(&self) -> u32 {
         let words = self.weighed().fold(0u32, |n, text| {
-            n.saturating_add(crate::tokens::estimate_text(text))
+            n.saturating_add(pearl_context::estimate_text(text))
         });
         words.saturating_add(self.image_tokens())
     }
