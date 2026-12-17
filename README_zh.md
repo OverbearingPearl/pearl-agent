@@ -90,6 +90,7 @@ story crate 各自独立成库，这样宿主可以只取用自己需要的部�
 | [`pearl-gemini-generate-content`](https://github.com/OverbearingPearl/pearl-provider) | 原生 Gemini generateContent 协议 | provider 工作区 |
 | [`pearl-protocols`](https://github.com/OverbearingPearl/pearl-provider) | 协议选择 facade | provider 工作区 |
 | [`pearl-chat`](https://github.com/OverbearingPearl/pearl-chat) | 非交互式模型 CLI | chat CLI |
+| [`pearl-jira`](https://github.com/OverbearingPearl/pearl-jira) | 场景宿主：用 PEARL 做 Jira 分诊 | Jira 宿主 |
 | [`pearl-text`](https://github.com/OverbearingPearl/pearl-text) | 字符、光标、编辑词汇 | 文本基础 |
 | [`pearl-vim`](https://github.com/OverbearingPearl/pearl-vim) | vim 按键的状态机 | 编辑器 |
 | [`pearl-emacs`](https://github.com/OverbearingPearl/pearl-emacs) | emacs 按键的状态机 | 编辑器 |
@@ -154,6 +155,7 @@ flowchart TB
     gemini_generate_content("pearl-gemini-generate-content")
     gwt("pearl-gwt")
     gwt_macros("pearl-gwt-macros")
+    jira("pearl-jira")
     keys_playground("pearl-keys-playground")
     money("pearl-money")
     openai_chat_completions("pearl-openai-chat-completions")
@@ -172,7 +174,7 @@ flowchart TB
     style runtime_layer fill:transparent,stroke-width:1.2px
 
     class agent,context,core,image,log,runner,runtime,sandbox,tools,tui crate;
-    class anthropic_messages,balance,chat,clipboard,emacs,gemini_generate_content,gwt,gwt_macros,keys_playground,money,openai_chat_completions,openai_responses,price,protocols,provider,terminal,text,vim external;
+    class anthropic_messages,balance,chat,clipboard,emacs,gemini_generate_content,gwt,gwt_macros,jira,keys_playground,money,openai_chat_completions,openai_responses,price,protocols,provider,terminal,text,vim external;
 
     agent --> adapters_layer
     agent --> balance
@@ -195,6 +197,11 @@ flowchart TB
     emacs --> text
     gemini_generate_content --> provider
     gwt --> gwt_macros
+    jira --> core
+    jira --> log
+    jira --> protocols
+    jira --> provider
+    jira --> runner
     keys_playground --> clipboard
     keys_playground --> emacs
     keys_playground --> terminal

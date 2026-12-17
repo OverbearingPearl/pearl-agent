@@ -62,8 +62,8 @@ The guarantees, their cost and the boundaries are in
 
 The product is built from this workspace; the provider crates, the money and
 clipboard workspaces, the `pearl-chat` and `pearl-keys-playground` CLIs, the
-editor crates and the story crate live in repositories of their own so a host
-can take only what it needs.
+`pearl-jira` scenario host, the editor crates and the story crate live in
+repositories of their own so a host can take only what it needs.
 
 | Crate | Role | Repository |
 |-------|------|------------|
@@ -88,6 +88,7 @@ can take only what it needs.
 | [`pearl-gemini-generate-content`](https://github.com/OverbearingPearl/pearl-provider) | native Gemini generateContent wire | provider workspace |
 | [`pearl-protocols`](https://github.com/OverbearingPearl/pearl-provider) | protocol selection facade | provider workspace |
 | [`pearl-chat`](https://github.com/OverbearingPearl/pearl-chat) | non-interactive model CLI | chat CLI |
+| [`pearl-jira`](https://github.com/OverbearingPearl/pearl-jira) | scenario host: Jira triage with PEARL as the judgment engine | Jira host |
 | [`pearl-text`](https://github.com/OverbearingPearl/pearl-text) | characters, caret, edit vocabulary | text ground |
 | [`pearl-vim`](https://github.com/OverbearingPearl/pearl-vim) | vim keys as a state machine | editor |
 | [`pearl-emacs`](https://github.com/OverbearingPearl/pearl-emacs) | emacs keys as a state machine | editor |
@@ -153,6 +154,7 @@ flowchart TB
     gemini_generate_content("pearl-gemini-generate-content")
     gwt("pearl-gwt")
     gwt_macros("pearl-gwt-macros")
+    jira("pearl-jira")
     keys_playground("pearl-keys-playground")
     money("pearl-money")
     openai_chat_completions("pearl-openai-chat-completions")
@@ -171,7 +173,7 @@ flowchart TB
     style runtime_layer fill:transparent,stroke-width:1.2px
 
     class agent,context,core,image,log,runner,runtime,sandbox,tools,tui crate;
-    class anthropic_messages,balance,chat,clipboard,emacs,gemini_generate_content,gwt,gwt_macros,keys_playground,money,openai_chat_completions,openai_responses,price,protocols,provider,terminal,text,vim external;
+    class anthropic_messages,balance,chat,clipboard,emacs,gemini_generate_content,gwt,gwt_macros,jira,keys_playground,money,openai_chat_completions,openai_responses,price,protocols,provider,terminal,text,vim external;
 
     agent --> adapters_layer
     agent --> balance
@@ -194,6 +196,11 @@ flowchart TB
     emacs --> text
     gemini_generate_content --> provider
     gwt --> gwt_macros
+    jira --> core
+    jira --> log
+    jira --> protocols
+    jira --> provider
+    jira --> runner
     keys_playground --> clipboard
     keys_playground --> emacs
     keys_playground --> terminal
