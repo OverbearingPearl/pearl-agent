@@ -483,13 +483,14 @@ impl<P: Provider + Sync> Runner<P> {
         // the queue digest as the only user turn with something to say --
         // which is how a task once answered the list instead of the human.
         // Put the request back where the summary ends and the kept rounds
-        // begin, so the view always starts with what was asked.
+        // begin, after any system statement the view opens with, so the view
+        // still starts with the harness contract and then what was asked.
         let mut asked = false;
         if let Some((task, seq, said)) = &self.request {
             if self.task == Some(*task) && !view.iter().any(|e| e.seq == *seq) {
                 let after = view
                     .iter()
-                    .take_while(|e| e.role == EntryRole::Fold)
+                    .take_while(|e| matches!(e.role, EntryRole::System | EntryRole::Fold))
                     .count();
                 view.insert(after, Entry::new(*seq, EntryRole::User, said.clone()));
                 asked = true;
@@ -501,7 +502,7 @@ impl<P: Provider + Sync> Runner<P> {
         // number alone is not.
         let mut at = view
             .iter()
-            .take_while(|e| e.role == EntryRole::Fold)
+            .take_while(|e| matches!(e.role, EntryRole::System | EntryRole::Fold))
             .count()
             + usize::from(asked);
         for entry in said {
@@ -600,7 +601,7 @@ impl<P: Provider + Sync> Runner<P> {
         // other page, one sentence.
         let replaced: u32 = view
             .iter()
-            .filter(|e| e.seq <= boundary)
+            .filter(|e| e.seq <= boundary && e.role != EntryRole::System)
             .map(|e| estimate_text(&e.content))
             .sum();
         let paid = estimate_text(&page);

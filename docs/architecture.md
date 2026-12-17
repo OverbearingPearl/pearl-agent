@@ -1012,9 +1012,12 @@ nothing on purpose. On the log this was read from, a row ran 135 rounds and
 
 The harness sends one short runtime statement: what the loop is, where the
 work stands, what the policy allows, where the project keeps its own
-conventions (`AGENTS.md`, named but not loaded), and how an answer ends. It
-does not prescribe a plan, a set of moves, a reading strategy or a workflow.
-The model manages its own context.
+conventions (`AGENTS.md`) and reusable task procedures
+(`.agents/skills/*/SKILL.md`), anywhere under the root, both named but not
+loaded, and how an answer ends. It does not prescribe a
+plan, a set of moves, a reading strategy or a workflow. The model manages its
+own context. A fold stands in for rounds, never for the system statement: the
+runtime rules stay on the wire.
 
 Each request ends with a single ephemeral status line,
 `[harness] turn 3 | context 8.2k / 128k tokens`, and near the fold point that

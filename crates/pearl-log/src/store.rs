@@ -721,6 +721,9 @@ impl Store {
         };
         let mut out = Vec::new();
         // The human's turns a fold covers, kept aside rather than dropped.
+        // A System statement is the harness contract, not a round, so it
+        // stays in the view where it was written even when a fold covers its
+        // sequence.
         let mut said = Vec::new();
         while let Some((n, _, line)) = lines.next()? {
             let malformed = |e| Lines::malformed(n, e);
@@ -734,11 +737,11 @@ impl Store {
                 allowed,
             );
             let covered = gone.holds(skimp.seq);
-            if !keeps || (covered && skimp.role != Role::User) {
+            if !keeps || (covered && !matches!(skimp.role, Role::User | Role::System)) {
                 continue;
             }
             let entry: Entry = serde_json::from_slice(line).map_err(malformed)?;
-            if covered {
+            if covered && skimp.role == Role::User {
                 said.push(entry);
             } else {
                 out.push(entry);
