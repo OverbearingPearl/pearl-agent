@@ -1022,7 +1022,7 @@ next request shares every stored message before it and pays only for the new
 tail.
 
 Tool results are bounded once, at the edge of the wire, by
-`pearl_context::truncate_output`: the middle of a result over 24,000 characters
+`pearl_context::truncate_output`: the middle of a result over 12,000 characters
 is removed and the head and tail remain. The same result therefore projects to
 the same bytes on every replay, the log still keeps the whole text, and no
 round rewrites an older output to move a fold line. A request that carries the
@@ -1817,8 +1817,8 @@ cat or sed`.
 **Looking is a tool, not a shell command.** `read` takes `paths` and answers
 each file under its own `== name` heading, so the ten files a change touches are
 one round instead of ten; `offset` and `limit` window each of them, and an
-answer holds 60,000 characters, naming the files that did not fit. It returns
-numbered lines under a budget of 2000 lines and 64 KiB per file, cutting any
+answer holds 12,000 characters, naming the files that did not fit. It returns
+numbered lines under a budget of 1000 lines and 16 KiB per file, cutting any
 one line at 2000 characters; the cut says how many lines are left and the offset
 to continue from. It streams the file, so only the window is held. This is not
 only a convenience: a shell op captures a whole-workspace baseline before it

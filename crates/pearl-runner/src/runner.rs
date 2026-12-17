@@ -517,7 +517,7 @@ impl<P: Provider + Sync> Runner<P> {
     /// The conversation as it would go on the wire: the view this request
     /// carries, replayed, and the queue's digest under it.
     fn messages(&self) -> Result<Vec<ChatMessage>, StoreError> {
-        Ok(replay(&self.view_for_request()?))
+        Ok(replay_owned(self.view_for_request()?))
     }
 
     /// Where a page stops and the rounds it leaves readable begin.
@@ -1043,25 +1043,15 @@ impl<P: Provider + Sync> Runner<P> {
         // An entry belongs to the task it was spoken for, so the view can read
         // it in whichever topic that task sits under when the list is read.
         self.store.in_task(Some(id.to_string()));
-        // The room is what a request carries, and the first request of a row
-        // carries the line's history, not nothing: a row asked for on top of
-        // thirty rounds inherits most of the window.
-        self.read_view = self
-            .view_for_request()
-            .map(|view| {
-                view.iter()
-                    .fold(0u32, |n, e| n.saturating_add(e.weighed_tokens()))
+        let (title, steering): (String, Vec<String>) = self
+            .queue
+            .get(id)
+            .map(|n| {
+                (
+                    n.title.clone(),
+                    n.steering.iter().map(|s| s.text.clone()).collect(),
+                )
             })
-            .unwrap_or(0);
-        let title = self
-            .queue
-            .get(id)
-            .map(|n| n.title.clone())
-            .unwrap_or_default();
-        let steering: Vec<String> = self
-            .queue
-            .get(id)
-            .map(|n| n.steering.iter().map(|s| s.text.clone()).collect())
             .unwrap_or_default();
 
         // A topic scopes the conversation, not the files: say what other lines
@@ -1939,40 +1929,45 @@ fn collapsed(
     handovers: &std::collections::HashMap<String, String>,
 ) -> Vec<Entry> {
     let mut out: Vec<Entry> = Vec::with_capacity(view.len());
-    let mut at = 0;
-    while at < view.len() {
-        let task = match view[at].task.as_deref() {
-            Some(task) => task.to_string(),
-            None => {
-                out.push(view[at].clone());
-                at += 1;
-                continue;
-            }
-        };
-        let end = view[at..]
-            .iter()
-            .position(|e| e.task.as_deref() != Some(task.as_str()))
-            .map(|n| at + n)
-            .unwrap_or(view.len());
-        let run = &view[at..end];
-        at = end;
-        let Some(handover) = handovers.get(&task) else {
-            out.extend(run.iter().cloned());
+    let mut iter = view.into_iter().peekable();
+    while let Some(first) = iter.next() {
+        let Some(task) = first.task.clone() else {
+            out.push(first);
             continue;
         };
-        let request = run.iter().find(|e| e.role == EntryRole::User);
-        let answer = run.iter().rev().find(|e| e.role == EntryRole::Assistant);
+        let mut run = vec![first];
+        while iter
+            .peek()
+            .is_some_and(|next| next.task.as_deref() == Some(task.as_str()))
+        {
+            if let Some(next) = iter.next() {
+                run.push(next);
+            }
+        }
+        let Some(handover) = handovers.get(&task) else {
+            out.extend(run);
+            continue;
+        };
+        let request = run.iter().position(|e| e.role == EntryRole::User);
+        let answer = run.iter().rposition(|e| e.role == EntryRole::Assistant);
+        if run.len() <= 2 {
+            out.extend(run);
+            continue;
+        }
         match (request, answer) {
-            // A row with one message has nothing to collapse.
-            _ if run.len() <= 2 => out.extend(run.iter().cloned()),
             (Some(request), Some(answer)) => {
-                out.push(request.clone());
-                out.push(Entry::new(answer.seq, EntryRole::Fold, handover.clone()));
-                out.push(answer.clone());
+                let answer_seq = run[answer].seq;
+                let mut cells: Vec<Option<Entry>> = run.into_iter().map(Some).collect();
+                let request = cells[request].take().expect("request present");
+                let answer = cells[answer].take().expect("answer present");
+                out.push(request);
+                out.push(Entry::new(answer_seq, EntryRole::Fold, handover.clone()));
+                out.push(answer);
             }
             _ => {
-                out.push(run[0].clone());
-                out.push(Entry::new(run[0].seq, EntryRole::Fold, handover.clone()));
+                let seq = run[0].seq;
+                out.push(run.into_iter().next().expect("run is not empty"));
+                out.push(Entry::new(seq, EntryRole::Fold, handover.clone()));
             }
         }
     }
@@ -2053,6 +2048,12 @@ fn with_missing(content: String, missing: Vec<String>) -> String {
 }
 
 pub fn replay(entries: &[Entry]) -> Vec<ChatMessage> {
+    replay_owned(entries.to_vec())
+}
+
+/// The same replay, taking ownership of entries so their text moves into the
+/// wire messages instead of being copied once more.
+pub fn replay_owned(entries: Vec<Entry>) -> Vec<ChatMessage> {
     // A call is a question to the tools, and a question the conversation never
     // got an answer to is not one the endpoint will take: it refuses a request
     // whose `tool_calls` have no `tool_call_id` after them. A row the human
@@ -2064,8 +2065,8 @@ pub fn replay(entries: &[Entry]) -> Vec<ChatMessage> {
         .rev()
         .find(|e| e.role == EntryRole::System)
         .map(|e| e.seq);
-    let answered: std::collections::HashSet<&str> =
-        entries.iter().filter_map(|e| e.call.as_deref()).collect();
+    let answered: std::collections::HashSet<String> =
+        entries.iter().filter_map(|e| e.call.clone()).collect();
     // The other half: a result whose call is not in the view is a message with
     // nobody to answer either. A view that begins mid-round -- a fold's
     // boundary, a page's -- can start on a tool entry, and the endpoint refuses
@@ -2078,7 +2079,7 @@ pub fn replay(entries: &[Entry]) -> Vec<ChatMessage> {
         .map(|call| call.id)
         .collect();
     entries
-        .iter()
+        .into_iter()
         // Thinking is the human's record, not a message the model had: an
         // endpoint that returns it rejects it as input on the next request.
         .filter(|e| e.role != EntryRole::Reasoning)
@@ -2088,9 +2089,9 @@ pub fn replay(entries: &[Entry]) -> Vec<ChatMessage> {
         // A log that has been launched more than once carries the ground it
         // was born with; only the latest system statement is on the wire.
         .filter(|e| e.role != EntryRole::System || newest_system == Some(e.seq))
-        .filter_map(|e| match (e.role, e.call.as_deref()) {
-            (EntryRole::Tool, Some(call)) => asked.contains(call).then(|| {
-                let (parts, missing) = wire_images(e);
+        .filter_map(|e| match (e.role, e.call.clone()) {
+            (EntryRole::Tool, Some(call)) => asked.contains(&call).then(|| {
+                let (parts, missing) = wire_images(&e);
                 ChatMessage::tool_result(call, with_missing(truncate_output(&e.content), missing))
                     .with_images(parts)
             }),
@@ -2111,13 +2112,13 @@ pub fn replay(entries: &[Entry]) -> Vec<ChatMessage> {
                         // Every call went unanswered: what is left is what the
                         // row said, and a row that said nothing leaves nothing.
                         return (!e.content.trim().is_empty())
-                            .then(|| ChatMessage::new(provider_role(e.role), e.content.clone()));
+                            .then(|| ChatMessage::new(provider_role(e.role), e.content));
                     }
                     Some(ChatMessage::assistant_calls(calls))
                 }
                 _ => {
-                    let (parts, missing) = wire_images(e);
-                    let text = with_missing(e.content.clone(), missing);
+                    let (parts, missing) = wire_images(&e);
+                    let text = with_missing(e.content, missing);
                     (!text.trim().is_empty() || !parts.is_empty())
                         .then(|| ChatMessage::new(provider_role(e.role), text).with_images(parts))
                 }

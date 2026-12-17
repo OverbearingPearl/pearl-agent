@@ -506,10 +506,23 @@ fn event_loop(
         std::thread::Builder::new()
             .name(String::from("pearl-place"))
             .spawn(move || {
+                // A `git status` is a subprocess, and running it every refresh
+                // is a cost the screen pays while the human is only reading:
+                // the branch is read from HEAD directly, and the dirty count is
+                // asked for every fifth refresh. An unchanged line is not
+                // written, so an idle surface is not woken to draw it again.
+                let mut last = String::new();
+                let mut tick = 0u32;
                 while !stop.load(std::sync::atomic::Ordering::SeqCst) {
-                    let place = pearl_tools::place::Place::read(&workspace, policy, net, true);
-                    *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(place.describe());
-                    waker.wake();
+                    let place =
+                        pearl_tools::place::Place::read(&workspace, policy, net, tick % 5 == 0);
+                    let described = place.describe();
+                    if described != last {
+                        last = described.clone();
+                        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(described);
+                        waker.wake();
+                    }
+                    tick = tick.wrapping_add(1);
                     // Sleep in short steps so the thread leaves when the loop
                     // exits instead of holding the process two seconds longer.
                     for _ in 0..40 {

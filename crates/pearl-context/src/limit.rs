@@ -11,7 +11,7 @@
 /// lines name what ran and its last lines name what failed. The bound is
 /// applied from the first request that includes the result, so no later round
 /// rewrites it.
-pub const OUTPUT_LIMIT: usize = 24_000;
+pub const OUTPUT_LIMIT: usize = 12_000;
 
 /// Bound one tool result to `OUTPUT_LIMIT` characters, keeping head and tail.
 pub fn truncate_output(content: &str) -> String {

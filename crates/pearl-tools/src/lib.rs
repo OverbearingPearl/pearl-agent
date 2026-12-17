@@ -63,7 +63,7 @@ pub struct ReadTool<'a> {
 }
 
 /// Lines one read shows before it stops, whatever the byte budget says.
-const READ_LINES: usize = 2000;
+const READ_LINES: usize = 1000;
 /// Characters one line shows before it is cut. A minified bundle is one line
 /// of a hundred thousand characters, and a window of lines is no budget at all
 /// against it.
@@ -72,7 +72,7 @@ const LINE_CHARS: usize = 2000;
 /// window is the reason for a number at all: ten files of a hundred thousand
 /// characters are a conversation that cannot fit, and the cut names the ones
 /// that did not fit so the next round asks for them.
-const READ_CHARS: usize = 60_000;
+const READ_CHARS: usize = 12_000;
 
 impl Tool for ReadTool<'_> {
     fn name(&self) -> &str {

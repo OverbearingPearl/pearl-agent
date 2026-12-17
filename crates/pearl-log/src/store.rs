@@ -221,7 +221,62 @@ impl Lease {
     }
 }
 
+/// One buffered pass over a log's non-blank lines, reusing one buffer and
+/// remembering the line number and byte offset. Every reader here walks the
+/// same way; keeping it in one place means malformed lines are reported the
+/// same way by all of them.
+struct Lines {
+    reader: BufReader<File>,
+    buf: Vec<u8>,
+    n: usize,
+    at: u64,
+}
+
+impl Lines {
+    fn open(path: &Path) -> Result<Self> {
+        Ok(Self {
+            reader: BufReader::new(File::open(path)?),
+            buf: Vec::new(),
+            n: 0,
+            at: 0,
+        })
+    }
+
+    /// The next non-blank line, with its 1-based line number.
+    fn next(&mut self) -> Result<Option<(usize, u64, &[u8])>> {
+        loop {
+            self.buf.clear();
+            let read = self.reader.read_until(b'\n', &mut self.buf)?;
+            if read == 0 {
+                return Ok(None);
+            }
+            self.n += 1;
+            self.at += read as u64;
+            if self.buf.iter().all(u8::is_ascii_whitespace) {
+                continue;
+            }
+            return Ok(Some((self.n, self.at, &self.buf)));
+        }
+    }
+
+    fn malformed(n: usize, e: serde_json::Error) -> StoreError {
+        StoreError::Malformed {
+            line: n,
+            message: e.to_string(),
+        }
+    }
+}
+
 type Result<T> = std::result::Result<T, StoreError>;
+
+/// The open writer and the next sequence number, shared by every clone. One
+/// lock covers both so a record's number and its place in the file cannot
+/// disagree, and the file is opened once rather than on every append.
+#[derive(Debug)]
+struct Journal {
+    next_seq: u64,
+    file: File,
+}
 
 /// An append-only JSONL log at a path.
 #[derive(Debug, Clone)]
@@ -230,7 +285,7 @@ pub struct Store {
     /// Shared by every clone: the runner and the queue's watcher both append,
     /// and two counters started from the same total would write the same
     /// sequence twice.
-    next_seq: Arc<Mutex<u64>>,
+    journal: Arc<Mutex<Journal>>,
     /// The topic the next entry belongs to. Set by the runner before it asks a
     /// task for words, so no append call has to carry it: every entry written
     /// while this is set is stamped with it.
@@ -261,12 +316,12 @@ impl Store {
         } else {
             0
         };
-        OpenOptions::new().create(true).append(true).open(&path)?;
+        let file = OpenOptions::new().create(true).append(true).open(&path)?;
         let lock = path.with_extension("lock");
         let lease = Lease::take(lock, &path)?;
         Ok(Self {
             path,
-            next_seq: Arc::new(Mutex::new(next_seq)),
+            journal: Arc::new(Mutex::new(Journal { next_seq, file })),
             topic: None,
             task: None,
             _lease: lease,
@@ -331,35 +386,22 @@ impl Store {
 
     /// Append one entry, returning the sequence number it was written at.
     pub fn append(&mut self, role: crate::entry::Role, content: impl Into<String>) -> Result<u64> {
-        let seq = self.take_seq();
-        self.write(Entry::new(seq, role, content))
+        self.write(Entry::new(0, role, content))
     }
 
     /// Append the queue as it stands, for a resume to restore (ADR 29).
     pub fn append_queue(&mut self, snapshot: impl Into<String>) -> Result<u64> {
-        let seq = self.take_seq();
-        self.write(Entry::new(seq, crate::entry::Role::Queue, snapshot))
+        self.write(Entry::new(0, crate::entry::Role::Queue, snapshot))
     }
 
     /// The newest sequence number written, so a page can name the range it
     /// stands in for. Zero when nothing has been written yet.
     pub fn watermark(&self) -> u64 {
-        let next = self
-            .next_seq
+        let journal = self
+            .journal
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        next.saturating_sub(1)
-    }
-
-    /// The next sequence number, taken under the shared lock.
-    fn take_seq(&mut self) -> u64 {
-        let mut next = self
-            .next_seq
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let seq = *next;
-        *next += 1;
-        seq
+        journal.next_seq.saturating_sub(1)
     }
 
     /// The newest queue snapshot of the conversation the last launch began.
@@ -388,8 +430,7 @@ impl Store {
         content: impl Into<String>,
         images: Vec<pearl_image::ImageRef>,
     ) -> Result<u64> {
-        let seq = self.take_seq();
-        self.write(Entry::new(seq, role, content).with_images(images))
+        self.write(Entry::new(0, role, content).with_images(images))
     }
 
     /// Append an assistant message that asked for tools, with the calls it
@@ -399,8 +440,7 @@ impl Store {
         calls: impl Into<String>,
         content: impl Into<String>,
     ) -> Result<u64> {
-        let seq = self.take_seq();
-        self.write(Entry::asked(seq, calls, content))
+        self.write(Entry::asked(0, calls, content))
     }
 
     /// Append a tool message, saying which call it answers.
@@ -409,8 +449,7 @@ impl Store {
         call: impl Into<String>,
         content: impl Into<String>,
     ) -> Result<u64> {
-        let seq = self.take_seq();
-        self.write(Entry::answered(seq, call, content))
+        self.write(Entry::answered(0, call, content))
     }
 
     /// A tool answer that carried a picture. The log keeps the reference, so
@@ -421,8 +460,7 @@ impl Store {
         content: impl Into<String>,
         images: Vec<pearl_image::ImageRef>,
     ) -> Result<u64> {
-        let seq = self.take_seq();
-        self.write(Entry::answered(seq, call, content).with_images(images))
+        self.write(Entry::answered(0, call, content).with_images(images))
     }
 
     /// Append the summary of a folded range, recording the range it covers so
@@ -432,8 +470,7 @@ impl Store {
         content: impl Into<String>,
         covers: crate::entry::Coverage,
     ) -> Result<u64> {
-        let seq = self.take_seq();
-        self.write(Entry::fold(seq, content, covers))
+        self.write(Entry::fold(0, content, covers))
     }
 
     /// Append the mark that a conversation begins here.
@@ -446,8 +483,7 @@ impl Store {
     /// empty string for a launch with nothing to say, which is what every
     /// log written before this parameter existed holds.
     pub fn append_launch(&mut self, note: impl Into<String>) -> Result<u64> {
-        let seq = self.take_seq();
-        self.write(Entry::new(seq, crate::entry::Role::Launch, note.into()))
+        self.write(Entry::new(0, crate::entry::Role::Launch, note.into()))
     }
 
     /// Write one record and advance the sequence.
@@ -472,19 +508,45 @@ impl Store {
             entry.topic = self.topic.clone();
             entry.task = self.task.clone();
         }
-        let seq = entry.seq;
         // One append is one write. The queue watcher and a run append to this
         // file from two threads, and a newline written on its own let the next
         // record land inside this one: the line then opens as `malformed log
         // line ... trailing characters`, and one bad line stops the surface.
+        let mut journal = self
+            .journal
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let seq = journal.next_seq;
+        entry.seq = seq;
         let mut line = serde_json::to_vec(&entry).map_err(|e| StoreError::Malformed {
             line: seq as usize,
             message: e.to_string(),
         })?;
         line.push(b'\n');
-        let mut file = OpenOptions::new().append(true).open(&self.path)?;
-        file.write_all(&line)?;
+        journal.file.write_all(&line)?;
+        journal.next_seq = seq + 1;
         Ok(seq)
+    }
+
+    /// The contents of every record with one role, in order. Streams the log
+    /// and materializes only the matching lines, so a launch that wants the
+    /// bills does not turn every tool result and list snapshot into an Entry.
+    pub fn contents_of(&self, role: Role) -> Result<Vec<String>> {
+        if !self.path.exists() {
+            return Ok(vec![]);
+        }
+        let mut lines = Lines::open(&self.path)?;
+        let mut out = Vec::new();
+        while let Some((n, _, line)) = lines.next()? {
+            let malformed = |e| Lines::malformed(n, e);
+            let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
+            if skimp.role != role {
+                continue;
+            }
+            let entry: Entry = serde_json::from_slice(line).map_err(malformed)?;
+            out.push(entry.content);
+        }
+        Ok(out)
     }
 
     /// Read every record back in order.
@@ -651,26 +713,18 @@ impl Store {
         if start > 0 {
             file.seek(std::io::SeekFrom::Start(start))?;
         }
-        let mut reader = BufReader::new(file);
-        let mut line = Vec::new();
+        let mut lines = Lines {
+            reader: BufReader::new(file),
+            buf: Vec::new(),
+            n: 0,
+            at: 0,
+        };
         let mut out = Vec::new();
         // The human's turns a fold covers, kept aside rather than dropped.
         let mut said = Vec::new();
-        let mut n = 0;
-        loop {
-            line.clear();
-            if reader.read_until(b'\n', &mut line)? == 0 {
-                break;
-            }
-            n += 1;
-            if line.iter().all(u8::is_ascii_whitespace) {
-                continue;
-            }
-            let malformed = |e: serde_json::Error| StoreError::Malformed {
-                line: n,
-                message: e.to_string(),
-            };
-            let skimp: Skim = serde_json::from_slice(&line).map_err(malformed)?;
+        while let Some((n, _, line)) = lines.next()? {
+            let malformed = |e| Lines::malformed(n, e);
+            let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
             let keeps = crate::fold::keeps(
                 skimp.role,
                 skimp.task.as_deref(),
@@ -683,7 +737,7 @@ impl Store {
             if !keeps || (covered && skimp.role != Role::User) {
                 continue;
             }
-            let entry: Entry = serde_json::from_slice(&line).map_err(malformed)?;
+            let entry: Entry = serde_json::from_slice(line).map_err(malformed)?;
             if covered {
                 said.push(entry);
             } else {
@@ -710,31 +764,14 @@ impl Store {
         owners: &std::collections::HashMap<String, String>,
         allowed: Option<&std::collections::HashSet<String>>,
     ) -> Result<(u64, Vec<(u64, Coverage)>)> {
-        let mut reader = BufReader::new(File::open(path)?);
-        let mut line = Vec::new();
-        let mut at = 0u64;
+        let mut lines = Lines::open(path)?;
         let mut start = 0u64;
         let mut folds = Vec::new();
-        let mut n = 0;
-        loop {
-            line.clear();
-            let read = reader.read_until(b'\n', &mut line)?;
-            if read == 0 {
-                break;
-            }
-            let end = at + read as u64;
-            at = end;
-            n += 1;
-            if line.iter().all(u8::is_ascii_whitespace) {
-                continue;
-            }
-            let malformed = |e: serde_json::Error| StoreError::Malformed {
-                line: n,
-                message: e.to_string(),
-            };
-            let skimp: Skim = serde_json::from_slice(&line).map_err(malformed)?;
+        while let Some((n, at, line)) = lines.next()? {
+            let malformed = |e| Lines::malformed(n, e);
+            let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
             if skimp.role == Role::Launch {
-                start = end;
+                start = at;
             }
             // A summary is filtered exactly as the view filters it: the fold
             // in one topic may not swallow another topic's entries.
@@ -776,33 +813,20 @@ impl Store {
         if !path.exists() {
             return Ok(vec![]);
         }
-        let mut reader = BufReader::new(File::open(path)?);
-        let mut line = Vec::new();
+        let mut lines = Lines::open(path)?;
         let mut out: Vec<Entry> = Vec::new();
         let mut list: Option<Entry> = None;
-        let mut n = 0;
-        loop {
-            line.clear();
-            if reader.read_until(b'\n', &mut line)? == 0 {
-                break;
-            }
-            n += 1;
-            if line.iter().all(u8::is_ascii_whitespace) {
-                continue;
-            }
-            let malformed = |e: serde_json::Error| StoreError::Malformed {
-                line: n,
-                message: e.to_string(),
-            };
-            let skimp: Skim = serde_json::from_slice(&line).map_err(malformed)?;
+        while let Some((n, _, line)) = lines.next()? {
+            let malformed = |e| Lines::malformed(n, e);
+            let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
             match skimp.role {
                 // A snapshot is the list, and the newest one is the list as
                 // it stood. The older ones are the same list earlier.
-                Role::Queue => list = Some(serde_json::from_slice(&line).map_err(malformed)?),
+                Role::Queue => list = Some(serde_json::from_slice(line).map_err(malformed)?),
                 // A tool result is work the model already read. A restore
                 // shows the human what came of it, not the reading.
                 Role::Tool => {}
-                _ => out.push(serde_json::from_slice(&line).map_err(malformed)?),
+                _ => out.push(serde_json::from_slice(line).map_err(malformed)?),
             }
             // The run begins again here: what came before is another run's.
             if skimp.role == Role::Launch {
@@ -827,24 +851,11 @@ impl Store {
         if !self.path.exists() {
             return Ok(false);
         }
-        let mut reader = BufReader::new(File::open(&self.path)?);
-        let mut line = Vec::new();
+        let mut lines = Lines::open(&self.path)?;
         let mut said = false;
-        let mut n = 0;
-        loop {
-            line.clear();
-            if reader.read_until(b'\n', &mut line)? == 0 {
-                break;
-            }
-            n += 1;
-            if line.iter().all(u8::is_ascii_whitespace) {
-                continue;
-            }
-            let malformed = |e: serde_json::Error| StoreError::Malformed {
-                line: n,
-                message: e.to_string(),
-            };
-            let skimp: Skim = serde_json::from_slice(&line).map_err(malformed)?;
+        while let Some((n, _, line)) = lines.next()? {
+            let malformed = |e| Lines::malformed(n, e);
+            let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
             if skimp.role == Role::Launch {
                 said = false;
                 continue;
@@ -852,7 +863,7 @@ impl Store {
             if skimp.role != role {
                 continue;
             }
-            let entry: Entry = serde_json::from_slice(&line).map_err(malformed)?;
+            let entry: Entry = serde_json::from_slice(line).map_err(malformed)?;
             if entry.content.starts_with(prefix) {
                 said = true;
             }
@@ -914,27 +925,20 @@ impl Store {
         if !path.exists() {
             return Ok(vec![]);
         }
-        let file = File::open(path)?;
+        let mut lines = Lines::open(path)?;
         let mut out = Vec::new();
-        for (i, line) in BufReader::new(file).lines().enumerate() {
-            let line = line?;
-            if line.trim().is_empty() {
-                continue;
-            }
-            let malformed = |e: serde_json::Error| StoreError::Malformed {
-                line: i + 1,
-                message: e.to_string(),
-            };
+        while let Some((n, _, line)) = lines.next()? {
+            let malformed = |e| Lines::malformed(n, e);
             if !skip.is_empty() {
                 // Who spoke, without reading what they said. Serde scans the
                 // rest of the line and allocates nothing for it, which is the
                 // whole point: a skipped snapshot must not become a String.
-                let head: Spoken = serde_json::from_str(&line).map_err(malformed)?;
+                let head: Spoken = serde_json::from_slice(line).map_err(malformed)?;
                 if skip.contains(&head.role) {
                     continue;
                 }
             }
-            out.push(serde_json::from_str(&line).map_err(malformed)?);
+            out.push(serde_json::from_slice(line).map_err(malformed)?);
         }
         Ok(out)
     }

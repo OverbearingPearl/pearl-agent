@@ -280,11 +280,10 @@ fn surface(
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0);
         let bills: Vec<pearl_core::Bill> = store
-            .read()
+            .contents_of(pearl_log::Role::Bill)
             .unwrap_or_default()
             .into_iter()
-            .filter(|entry| entry.role == pearl_log::Role::Bill)
-            .filter_map(|entry| serde_json::from_str(&entry.content).ok())
+            .filter_map(|content| serde_json::from_str(&content).ok())
             .collect();
         gauge.seed_bills(&bills, now);
     }

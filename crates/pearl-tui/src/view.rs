@@ -268,15 +268,15 @@ fn live_line(number: usize, ms: u64, width: usize) -> String {
 /// jumps a different number of rows than the window shows is a page key that
 /// lies about what a page is.
 pub fn pane_rows(app: &App, height: u16) -> (u16, u16) {
-    let view = app.queue.view();
+    let count = app.queue.view_ids().len();
     // A hole is a row the list draws, so the list is sized with it: a pane that
     // counted only the queue's own rows would clip the hole it draws whenever
     // the list filled the pane exactly -- and the hole is the way back.
     let hole = app
         .queue
         .lifted()
-        .is_some_and(|(_, parent, _)| hole_has_a_row(&app.queue, parent, &view));
-    let content_needed = u16::try_from(view.len())
+        .is_some_and(|(_, parent, _)| hole_has_a_row(&app.queue, parent));
+    let content_needed = u16::try_from(count)
         .unwrap_or(u16::MAX)
         .saturating_add(u16::from(hole));
     let half = (height / 2).max(2);
@@ -867,12 +867,8 @@ pub fn list_lines(queue: &Queue, width: usize) -> Vec<String> {
 /// of one keeps its hole where the hand found it. A root row lifted while the
 /// human looks inside a topic has no row of its level on the screen, and a hole
 /// at the bottom of someone else's topic would say it came from there.
-fn hole_has_a_row(
-    queue: &Queue,
-    parent: Option<pearl_core::NodeId>,
-    view: &[pearl_core::Node],
-) -> bool {
-    parent == queue.scope() || parent.is_some_and(|p| view.iter().any(|n| n.id == p))
+fn hole_has_a_row(queue: &Queue, parent: Option<pearl_core::NodeId>) -> bool {
+    parent == queue.scope() || parent.is_some_and(|p| queue.shows(p))
 }
 
 /// The rows the list draws, and the node each is for. A lifted row leaves a
@@ -899,12 +895,17 @@ fn list_rows_in(
         .iter()
         .map(|node| (Some(node.id), row_view(queue, node, width, focus)))
         .collect();
-    let Some((id, parent, index)) = queue.lifted() else {
-        return rows;
-    };
-    let Some(node) = queue.get(id) else {
-        return rows;
-    };
+    if let Some((at, row)) = hole_row(view, queue, width) {
+        rows.insert(at.min(rows.len()), (None, row));
+    }
+    rows
+}
+
+/// The placeholder a row in hand leaves, where it lands among the level's
+/// rows, or nothing when the hand is empty or its level is not on screen.
+fn hole_row(view: &[pearl_core::Node], queue: &Queue, width: usize) -> Option<(usize, RowView)> {
+    let (id, parent, index) = queue.lifted()?;
+    let node = queue.get(id)?;
     let title = node.title.lines().next().unwrap_or_default().to_string();
     // A hole is a row standing where its row stood, so it wears what the row
     // wears in the first cell: the cross for a place, the state's mark for a
@@ -917,8 +918,8 @@ fn list_rows_in(
     };
     // The level's own rows in drawing order, so the placeholder lands where
     // the row will go back rather than after its neighbours' children.
-    if !hole_has_a_row(queue, parent, view) {
-        return rows;
+    if !hole_has_a_row(queue, parent) {
+        return None;
     }
     let at = view
         .iter()
@@ -938,7 +939,7 @@ fn list_rows_in(
             view.iter()
                 .rposition(|n| n.parent == parent)
                 .or_else(|| parent.and_then(|p| view.iter().position(|n| n.id == p)))
-                .map_or(rows.len(), |position| past_subtree(view, position))
+                .map_or(view.len(), |position| past_subtree(view, position))
         });
     // The hole is drawn where the row stood, so it steps in under its topic the
     // way the row does: an indent of its own is the only thing that says "this
@@ -951,19 +952,15 @@ fn list_rows_in(
         "  {indent}{mark} {} (in hand)",
         crate::fit::head(&title, width.saturating_sub(16 + indent.len()))
     );
-    rows.insert(
-        at.min(rows.len()),
-        (
-            None,
-            RowView {
-                text: line,
-                badge_at: None,
-                hint: None,
-                tail_at: None,
-            },
-        ),
-    );
-    rows
+    Some((
+        at.min(view.len()),
+        RowView {
+            text: line,
+            badge_at: None,
+            hint: None,
+            tail_at: None,
+        },
+    ))
 }
 
 /// The row just past the last row of `at`'s subtree, in the list's order.
@@ -1249,58 +1246,62 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     // other number would not land a screen away from where the eye was.
     app.queue_page.set(rows.max(1));
     let nodes = queue.view();
-    let lines = list_rows_in(&nodes, queue, content.width as usize);
+    let width = content.width as usize;
+    let hole = hole_row(&nodes, queue, width);
+    let total = nodes.len() + usize::from(hole.is_some());
     let start = list_offset_in(&nodes, focus, rows);
-    let items: Vec<ListItem> = lines
-        .iter()
-        .skip(start)
-        .take(rows)
-        .map(|(id, row)| {
-            let node = id.and_then(|id| queue.get(id));
-            let base = match &node {
-                // Exactly one row is the cursor, and it is the only row drawn
-                // heavy. A topic is a row like every other row of the list and
-                // wears no weight at all: drawn heavy it was the weight of the
-                // cursor's row, and a slant made it the one row of the list
-                // that carried a mark the hand could not account for. What says
-                // a row is a topic is the `✚` it opens with. No row is
-                // underlined or reversed to say where the hand is.
-                Some(n) if Some(n.id) == focus => crate::style::cursor(),
-                _ => Style::default(),
-            };
-            if id.is_none() {
-                // The placeholder is a hole, not a row: no badge, no weight.
-                return ListItem::new(Line::raw(row.text.clone())).style(crate::style::dim());
-            }
-            // The badge keeps its colour, the hint and the right-hand
-            // readings recede: the title stays the row's voice and the
-            // numbers stand in a quiet column down the pane. The row's text
-            // is untouched, so a copy of it still reads like the screen.
-            let badge = node.as_ref().map(badge_style);
-            let phase = if node.as_ref().is_some_and(|n| n.state == NodeState::Running) {
-                app.pulse.get()
-            } else {
-                0
-            };
-            let spans = row_spans(row, badge, phase);
-            ListItem::new(Line::from(spans)).style(base)
-        })
-        .collect();
+    let end = start.saturating_add(rows).min(total);
+    let focus = queue.focus();
+    let pulse = app.pulse.get();
+    let mut items: Vec<ListItem> = Vec::with_capacity(end.saturating_sub(start));
+    for at in start..end {
+        if let Some((hole_at, row)) = &hole
+            && *hole_at == at
+        {
+            // The placeholder is a hole, not a row: no badge, no weight.
+            items.push(ListItem::new(Line::raw(row.text.clone())).style(crate::style::dim()));
+            continue;
+        }
+        let n = at - usize::from(hole.as_ref().is_some_and(|(hole_at, _)| *hole_at < at));
+        let Some(node) = nodes.get(n) else {
+            continue;
+        };
+        let row = row_view(queue, node, width, focus);
+        let base = if Some(node.id) == focus {
+            // Exactly one row is the cursor, and it is the only row drawn
+            // heavy. A topic is a row like every other row of the list and
+            // wears no weight at all: drawn heavy it was the weight of the
+            // cursor's row, and a slant made it the one row of the list
+            // that carried a mark the hand could not account for. What says
+            // a row is a topic is the `✚` it opens with. No row is
+            // underlined or reversed to say where the hand is.
+            crate::style::cursor()
+        } else {
+            Style::default()
+        };
+        // The badge keeps its colour, the hint and the right-hand readings
+        // recede: the title stays the row's voice and the numbers stand in a
+        // quiet column down the pane. The row's text is untouched, so a copy
+        // of it still reads like the screen.
+        let badge = badge_style(node);
+        let phase = if node.state == NodeState::Running {
+            pulse
+        } else {
+            0
+        };
+        let spans = row_spans(&row, Some(badge), phase);
+        items.push(ListItem::new(Line::from(spans)).style(base));
+    }
     // Where the window sits in the whole, so a long queue is not a mystery.
     // The count is of rows the cursor can stand on: a placeholder left by a
     // lift is a hole, not a task, and counting it would make the list claim a
     // row the human cannot reach.
-    let before = lines
-        .iter()
-        .take(start)
-        .filter(|(id, _)| id.is_some())
-        .count();
-    let in_window = lines
-        .iter()
-        .skip(start)
-        .take(rows)
-        .filter(|(id, _)| id.is_some())
-        .count();
+    let holes_before = usize::from(hole.as_ref().is_some_and(|(hole_at, _)| *hole_at < start));
+    let before = start.saturating_sub(holes_before);
+    let in_window = (end - start).saturating_sub(usize::from(
+        hole.as_ref()
+            .is_some_and(|(hole_at, _)| (start..end).contains(hole_at)),
+    ));
     let shown = if nodes.is_empty() {
         format!("{RULE_STUB}queue ")
     } else {

@@ -41,7 +41,7 @@ pub struct Window {
 /// What one read may put in the conversation. A tool result is appended to the
 /// log and replayed into every request after it, so a budget here is paid once
 /// and saved on every round that follows.
-const READ_BYTES: usize = 64 * 1024;
+const READ_BYTES: usize = 16 * 1024;
 
 impl Workspace {
     pub fn new(root: impl AsRef<Path>) -> Self {

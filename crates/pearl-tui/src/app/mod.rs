@@ -1759,27 +1759,19 @@ impl App {
 
     /// The focused node's id and form, when the focus is on a node in view.
     fn focused_form(&self) -> Option<(NodeId, Form)> {
-        let focus = self.queue.focus()?;
-        self.queue
-            .view()
-            .iter()
-            .find(|n| n.id == focus)
-            .map(|n| (n.id, n.form))
+        let focus = self.focused()?;
+        self.queue.get(focus).map(|n| (n.id, n.form))
     }
 
     /// The focused node's id, if the focus is on a node in the current view.
     fn focused(&self) -> Option<NodeId> {
         let focus = self.queue.focus()?;
-        self.queue
-            .view()
-            .iter()
-            .find(|n| n.id == focus)
-            .map(|n| n.id)
+        self.queue.shows(focus).then_some(focus)
     }
 
     /// Move the focus by `delta` within the flat view, clamped to the ends.
     fn move_focus(&mut self, delta: isize) {
-        let ids: Vec<NodeId> = self.queue.view().iter().map(|n| n.id).collect();
+        let ids: Vec<NodeId> = self.queue.view_ids();
         if ids.is_empty() {
             return;
         }
@@ -1813,7 +1805,6 @@ impl App {
     /// are settled here, once a frame, so no path that moves the cursor has to
     /// remember to repair it.
     fn carry_cursor(&mut self) {
-        let view = self.queue.view();
         let settled = |state: NodeState| {
             matches!(
                 state,
@@ -1859,52 +1850,72 @@ impl App {
         fn first_movable(queue: &Queue, id: NodeId) -> Option<NodeId> {
             first_below(queue, id, false).or_else(|| first_below(queue, id, true))
         }
-        let alive = |n: &pearl_core::Node| first_movable(&self.queue, n.id);
-        match self
-            .queue
-            .focus()
-            .and_then(|f| view.iter().position(|n| n.id == f))
+        let focus = self.queue.focus();
+        let current = focus.and_then(|id| self.queue.get(id).map(|n| (id, n.state)));
+        // The common frame: the cursor stands on a row that has not moved.
+        // Reading it through the lock keeps a live redraw from copying the
+        // whole list out of the queue just to learn that nothing happened.
+        if let Some((id, state)) = current
+            && self.queue.shows(id)
         {
-            Some(at) => {
-                // Only a change under the cursor moves it: a human who walked
-                // back to a finished task asked for that task, and a walk is
-                // not a queue move.
-                let changed = matches!(self.seen, Some((id, was)) if id == view[at].id && was != view[at].state);
-                if changed && settled(view[at].state) {
-                    // Down first, because work runs in the order the list
-                    // shows it. Below the row that just went is the work that
-                    // continues. Nothing below means either the answer that
-                    // was just written -- which is what there is to read, so
-                    // the cursor stays on it -- or a row that stopped without
-                    // one, a cancel, which leaves nothing to read and work
-                    // still waiting a screen up.
-                    let below = view[at + 1..].iter().find_map(alive);
-                    let above = || view[..at].iter().rev().find_map(alive);
-                    let next = below.or_else(|| {
-                        if view[at].state == NodeState::Done {
-                            None
-                        } else {
-                            above()
-                        }
-                    });
-                    if let Some(next) = next {
-                        let _ = self.queue.focus_on(next);
-                    }
-                }
+            let changed = matches!(self.seen, Some((seen, was)) if seen == id && was != state);
+            if !changed || !settled(state) {
+                self.seen = Some((id, state));
+                return;
             }
-            // The cursor is on no row of this level: it stepped out of a topic
-            // and back onto a level that does not draw the row it stood on, or
-            // a row was taken while the level changed under it. Nothing on the
-            // screen can be acted on until it stands somewhere, so it takes
-            // the nearest row that still has work, else the first row there
-            // is. A level with no rows leaves it as it is: there is nothing to
-            // stand on, and the next key that adds a row puts the cursor on it.
-            None => {
-                let first = view.first().map(|n| n.id);
-                if let Some(next) = view.iter().find_map(alive).or(first) {
+            // Only a change under the cursor moves it: a human who walked
+            // back to a finished task asked for that task, and a walk is
+            // not a queue move.
+            let ids = self.queue.view_ids();
+            let at = ids.iter().position(|row| *row == id);
+            if let Some(at) = at {
+                // Down first, because work runs in the order the list
+                // shows it. Below the row that just went is the work that
+                // continues. Nothing below means either the answer that
+                // was just written -- which is what there is to read, so
+                // the cursor stays on it -- or a row that stopped without
+                // one, a cancel, which leaves nothing to read and work
+                // still waiting a screen up.
+                let below = ids[at + 1..]
+                    .iter()
+                    .find_map(|row| first_movable(&self.queue, *row));
+                let above = || {
+                    ids[..at]
+                        .iter()
+                        .rev()
+                        .find_map(|row| first_movable(&self.queue, *row))
+                };
+                let next = below.or_else(|| {
+                    if state == NodeState::Done {
+                        None
+                    } else {
+                        above()
+                    }
+                });
+                if let Some(next) = next {
                     let _ = self.queue.focus_on(next);
                 }
             }
+            self.seen = self
+                .queue
+                .focus()
+                .and_then(|id| self.queue.get(id).map(|n| (id, n.state)));
+            return;
+        }
+        // The cursor is on no row of this level: it stepped out of a topic
+        // and back onto a level that does not draw the row it stood on, or
+        // a row was taken while the level changed under it. Nothing on the
+        // screen can be acted on until it stands somewhere, so it takes
+        // the nearest row that still has work, else the first row there
+        // is. A level with no rows leaves it as it is: there is nothing to
+        // stand on, and the next key that adds a row puts the cursor on it.
+        let ids = self.queue.view_ids();
+        if let Some(next) = ids
+            .iter()
+            .find_map(|row| first_movable(&self.queue, *row))
+            .or_else(|| ids.first().copied())
+        {
+            let _ = self.queue.focus_on(next);
         }
         self.seen = self
             .queue

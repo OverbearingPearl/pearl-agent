@@ -1077,14 +1077,7 @@ impl App {
         if self.hand.is_some() {
             return;
         }
-        let waiting = self
-            .queue
-            .view()
-            .iter()
-            .find(|n| {
-                n.state == pearl_core::NodeState::AwaitingInput && !self.declined.contains(&n.id)
-            })
-            .map(|n| (n.id, n.question.clone().unwrap_or_default()));
+        let waiting = self.queue.awaiting_question(&self.declined);
         let Some((id, question)) = waiting else {
             return;
         };

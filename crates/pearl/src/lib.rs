@@ -587,7 +587,7 @@ pub fn watch_queue(queue: Queue, mut store: Store) -> tokio::task::JoinHandle<()
     pearl_runtime::watch(
         std::time::Duration::from_millis(250),
         String::new(),
-        move || live.standing(),
+        move || live.standing_snapshot(),
         move |_| {
             let _ = store.append_queue(queue.snapshot());
         },

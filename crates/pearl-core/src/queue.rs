@@ -490,6 +490,12 @@ impl Queue {
     /// hundred times. The watcher compares this and writes the whole list
     /// when it differs, so what lands in the log is still fresh (ADR 29).
     pub fn standing(&self) -> String {
+        self.standing_snapshot()
+    }
+
+    /// The same snapshot in one pass: the watcher compares it and writes the
+    /// string it already built, instead of cloning and serializing twice.
+    pub fn standing_snapshot(&self) -> String {
         let mut tree = (*self.tree()).clone();
         for node in tree.nodes.values_mut() {
             node.activity = None;
@@ -928,6 +934,24 @@ impl Queue {
     /// children. This is what the surface renders and the human edits.
     pub fn view(&self) -> Vec<Node> {
         self.tree().view()
+    }
+
+    /// The ids of the flat list, without cloning the nodes: a motion or a
+    /// focus check needs the order and membership, not every field.
+    pub fn view_ids(&self) -> Vec<NodeId> {
+        self.tree().view_ids()
+    }
+
+    /// Whether a node is on the level the surface is showing.
+    pub fn shows(&self, id: NodeId) -> bool {
+        self.tree().shows(id)
+    }
+
+    /// The first row on the level in view that is waiting for the human's
+    /// answer and has not been declined. One scan under the lock, without
+    /// copying the list out of it for the screen to look at.
+    pub fn awaiting_question(&self, declined: &[NodeId]) -> Option<(NodeId, String)> {
+        self.tree().awaiting_question(declined)
     }
 
     /// Every node in the tree, in placement order. The dashboard reports on
@@ -2465,7 +2489,7 @@ impl Tree {
             .collect()
     }
 
-    fn view(&self) -> Vec<Node> {
+    fn visible_ids(&self) -> Vec<NodeId> {
         let ids: &[NodeId] = match self.scope {
             None => &self.roots,
             Some(id) => self.node(id).map(|n| n.children.as_slice()).unwrap_or(&[]),
@@ -2483,10 +2507,48 @@ impl Tree {
             let Some(node) = self.nodes.get(&id) else {
                 continue;
             };
-            out.push(node.clone());
+            out.push(id);
             rows.splice(at..at, node.children.iter().copied());
         }
         out
+    }
+
+    fn view_ids(&self) -> Vec<NodeId> {
+        self.visible_ids()
+    }
+
+    fn awaiting_question(&self, declined: &[NodeId]) -> Option<(NodeId, String)> {
+        self.visible_ids().into_iter().find_map(|id| {
+            let node = self.nodes.get(&id)?;
+            (node.state == NodeState::AwaitingInput && !declined.contains(&id))
+                .then(|| (id, node.question.clone().unwrap_or_default()))
+        })
+    }
+
+    fn shows(&self, id: NodeId) -> bool {
+        let Some(node) = self.nodes.get(&id) else {
+            return false;
+        };
+        match self.scope {
+            None => true,
+            Some(scope) => {
+                let mut at = node.parent;
+                while let Some(parent) = at {
+                    if parent == scope {
+                        return true;
+                    }
+                    at = self.nodes.get(&parent).and_then(|n| n.parent);
+                }
+                false
+            }
+        }
+    }
+
+    fn view(&self) -> Vec<Node> {
+        self.visible_ids()
+            .into_iter()
+            .filter_map(|id| self.nodes.get(&id).cloned())
+            .collect()
     }
 
     /// The next dispatchable task, depth-first: a node's unsettled children
