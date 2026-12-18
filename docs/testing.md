@@ -11,7 +11,7 @@ that touches the machine says what it touches before it touches it:
 keeps a hand-written name.
 
 The stories are the requirement document and the prose is its summary:
-`README.md`, `README_zh.md`, `docs/architecture.md` and `docs/roadmap.md` may
+`README.md`, `README.zh-CN.md`, `docs/architecture.md` and `docs/roadmap.md` may
 only claim what a story names. A story is written to be read as a requirement
 by someone who will never open the file:
 

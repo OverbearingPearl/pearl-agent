@@ -1,6 +1,6 @@
-# PEARL
+<p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
 
-[English](README.md) | [中文](README_zh.md)
+# PEARL
 
 **P**ause, **e**dit, **a**sk, **r**esume — **l**ive.
 

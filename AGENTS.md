@@ -31,8 +31,9 @@
 
 ## READMEs
 
-- `README.md` and `README_zh.md` stay in sync, same commit, section for section.
-- Each opens with `[English](README.md) | [中文](README_zh.md)`.
+- `README.md` and `README.zh-CN.md` stay in sync, same commit, section for section.
+- Each opens with a centred language switch, the current language in bold and the
+  other linked: `<b>English</b> · <a href="README.zh-CN.md">简体中文</a>`.
 - `docs/` and this file are English only.
 
 ## Versions
