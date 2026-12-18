@@ -362,6 +362,39 @@ impl Queue {
         self.tree().place_held(request, position)
     }
 
+    /// The row placed with this external key, if any.
+    pub fn find_by_key(&self, key: &str) -> Option<NodeId> {
+        let tree = self.tree();
+        tree.nodes
+            .values()
+            .filter(|node| node.key.as_deref() == Some(key))
+            .min_by_key(|node| node.serial)
+            .map(|node| node.id)
+    }
+
+    /// Place a request once per external key. The bool says whether a row was
+    /// created; a second placement of the same key returns the existing row
+    /// with no events and does nothing.
+    pub fn place_once(
+        &self,
+        request: Request,
+        position: Position,
+    ) -> Result<(NodeId, bool, Vec<Event>)> {
+        let mut tree = self.tree();
+        if let Some(key) = request.key.as_deref() {
+            if let Some(node) = tree
+                .nodes
+                .values()
+                .filter(|node| node.key.as_deref() == Some(key))
+                .min_by_key(|node| node.serial)
+            {
+                return Ok((node.id, false, Vec::new()));
+            }
+        }
+        let (id, events) = tree.place(request, position)?;
+        Ok((id, true, events))
+    }
+
     /// Lift a node off the queue, keeping the node whole.
     ///
     /// The hand holds the node, not a request: a topic taken out of the list
@@ -1181,6 +1214,7 @@ impl Tree {
         if request.title.trim().is_empty() {
             return Err(QueueError::Empty);
         }
+        let key = request.key.clone();
         match request.form {
             Form::Steering => {
                 let target = request.target.ok_or(QueueError::SteeringNeedsTarget)?;
@@ -1228,6 +1262,7 @@ impl Tree {
                     Position::Into(parent) => {
                         let mut node = Node::with_form(id, Some(parent), title.clone(), form);
                         node.parent = Some(parent);
+                        node.key = key;
                         node.serial = self.stamped();
                         self.nodes.insert(id, node);
                         self.node_mut(parent)?.children.push(id);
@@ -1243,6 +1278,7 @@ impl Tree {
                         let focus = self.focus;
                         let mut node = Node::with_form(id, level, title.clone(), form);
                         node.parent = level;
+                        node.key = key;
                         node.serial = self.stamped();
                         self.nodes.insert(id, node);
                         let side = self.side(level)?;

@@ -20,7 +20,7 @@ runtime = ["pearl-context", "pearl-runtime"]
 core = ["pearl-core", "pearl-image"]
 log = ["pearl-log"]
 adapters = ["pearl-sandbox", "pearl-tools"]
-product = ["pearl-runner", "pearl-tui", "pearl-agent"]
+product = ["pearl-runner", "pearl-tui", "pearl-host", "pearl-agent"]
 
 # A stray debug macro is a thing to remove before committing, not a style.
 [[banned]]

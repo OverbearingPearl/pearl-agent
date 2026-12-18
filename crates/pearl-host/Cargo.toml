@@ -1,0 +1,25 @@
+[package]
+name = "pearl-host"
+description = "The embedding face of PEARL for scenario hosts: open a log, place a task, run it, and read a structured outcome."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["agent", "embedding", "host", "harness", "pearl"]
+categories = ["command-line-utilities"]
+
+[dependencies]
+pearl-core.workspace = true
+pearl-log.workspace = true
+pearl-provider.workspace = true
+pearl-runner.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

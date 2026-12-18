@@ -118,3 +118,5 @@
 | 0119 | [Why context policy and runtime coordination are crates of their own](0119-why-context-policy-and-runtime-coordination-are-crates-of-their-own.md) | Accepted |
 | 0120 | [Why a worktree landing remembers what crossed](0120-why-a-worktree-landing-remembers-what-crossed.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0121 | [Why the prompt is short and the workspace is single](0121-why-the-prompt-is-short-and-the-workspace-single.md) | Accepted. Supersedes [15](0015-why-a-fan-out-copies-the-workspace.md), |
+| 0122 | [Why the embedding face is a crate in this workspace](0122-why-the-embedding-face-is-a-crate-in-this-workspace.md) | Accepted |
+

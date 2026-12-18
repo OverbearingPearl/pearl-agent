@@ -24,6 +24,7 @@ claim nobody has built.
 | `pearl-sandbox` | adapters | Per-OS confinement for the shell: policy, spawning, Seatbelt/Landlock/AppContainer, and the refusal vocabulary. |
 | `pearl-tools` | adapters | Read, anchored revertible edit, write; the workspace baseline and the discovery scope. |
 | `pearl-runner` | product | The loop: dispatch, call, drain steering, persist. |
+| `pearl-host` | product | The embedding face: open a log, ground it, place one keyed task, run it, return a structured outcome. |
 | `pearl-tui` | product | The single-focus flat view: badges for awareness, a cursor for attention, the focused task's report below it, naming the act while it runs. |
 | `pearl` | product | The command line: shape a queue, run it, watch it flow. |
 

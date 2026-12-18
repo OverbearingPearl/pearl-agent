@@ -63,6 +63,11 @@ pub struct Request {
     pub form: Form,
     /// The task a steering form attaches to; `None` for an independent task.
     pub target: Option<NodeId>,
+    /// An external identity for idempotent placement (an event id, a job key).
+    /// Two requests with the same key are one row; `None` places a new row
+    /// every time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 impl Request {
@@ -71,7 +76,15 @@ impl Request {
             title: title.into(),
             form: Form::Task,
             target: None,
+            key: None,
         }
+    }
+
+    /// Attach an external key, so placing this request again finds the row
+    /// the first placement made instead of making a second one.
+    pub fn with_key(mut self, key: impl Into<String>) -> Self {
+        self.key = Some(key.into());
+        self
     }
 
     pub fn steering(title: impl Into<String>, target: NodeId) -> Self {
@@ -79,6 +92,7 @@ impl Request {
             title: title.into(),
             form: Form::Steering,
             target: Some(target),
+            key: None,
         }
     }
 
@@ -89,6 +103,7 @@ impl Request {
             title: title.into(),
             form: Form::Topic,
             target: None,
+            key: None,
         }
     }
 }
@@ -155,6 +170,10 @@ pub struct Node {
     /// work and runs none of it.
     pub form: Form,
     pub title: String,
+    /// The external key the request carried, kept so a restored queue still
+    /// knows which row an idempotent placement refers to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
     pub state: NodeState,
     pub children: Vec<NodeId>,
     pub steering: Vec<Steering>,
@@ -261,6 +280,7 @@ impl Node {
             parent,
             form,
             title: title.into(),
+            key: None,
             state: NodeState::Queued,
             children: Vec::new(),
             steering: Vec::new(),

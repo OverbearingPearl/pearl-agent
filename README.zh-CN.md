@@ -93,6 +93,7 @@ story crate 各自独立成库，这样宿主可以只取用自己需要的部�
 | `pearl-image` | 图片证据与请求用的图片部件 | 本工作区 |
 | `pearl-log` | 只追加日志，折叠即投影 | 本工作区 |
 | `pearl-runner` | 把队列干空的循环 | 本工作区 |
+| `pearl-host` | 场景宿主的嵌入门面：一次运行与结构化结果 | 本工作区 |
 | `pearl-tools` | 读、编辑、写、受限 shell | 本工作区 |
 | `pearl-sandbox` | shell 的 OS 沙箱隔离 | 本工作区 |
 | `pearl-tui` | 单焦点界面 | 本工作区 |
@@ -138,6 +139,7 @@ flowchart TB
     subgraph product_layer["product"]
         direction LR
         agent("pearl-agent")
+        host("pearl-host")
         runner("pearl-runner")
         tui("pearl-tui")
     end
@@ -190,13 +192,14 @@ flowchart TB
     style core_layer fill:transparent,stroke-width:1.2px
     style runtime_layer fill:transparent,stroke-width:1.2px
 
-    class agent,context,core,image,log,runner,runtime,sandbox,tools,tui crate;
+    class agent,context,core,host,image,log,runner,runtime,sandbox,tools,tui crate;
     class anthropic_messages,balance,chat,clipboard,emacs,gemini_generate_content,gwt,gwt_macros,jira,keys_playground,money,openai_chat_completions,openai_responses,price,protocols,provider,terminal,text,vim external;
 
     agent --> adapters_layer
     agent --> balance
     agent --> clipboard
     agent --> core
+    agent --> host
     agent --> log_layer
     agent --> price
     agent --> protocols
@@ -214,6 +217,10 @@ flowchart TB
     emacs --> text
     gemini_generate_content --> provider
     gwt --> gwt_macros
+    host --> core
+    host --> log_layer
+    host --> provider
+    host --> runner
     jira --> core
     jira --> log
     jira --> protocols

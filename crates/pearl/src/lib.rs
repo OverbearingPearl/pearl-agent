@@ -479,103 +479,21 @@ pub fn ground(
     policy: Policy,
     network: Network,
 ) -> Result<bool, pearl_log::StoreError> {
-    let words = ground_words(root, policy, network);
-    // Asked of the records that could answer, not of the run: a log a night
-    // long held 72 MiB to find out whether one line was in it.
-    if store.said(pearl_log::Role::System, &words)? {
-        return Ok(false);
-    }
-    store.clone().append(pearl_log::Role::System, words)?;
-    Ok(true)
-}
-
-fn ground_words(root: &std::path::Path, policy: Policy, network: Network) -> String {
-    pearl_runner::ground::words(root, policy, network)
+    pearl_host::ground(store, root, policy, network)
 }
 
 pub fn restore_queue(store: &Store, queue: &Queue) -> Result<Option<usize>, pearl_log::StoreError> {
-    use pearl_log::Role;
-
-    // One read for both halves: the list as it stood, and the work each row
-    // did. The snapshot carries the list; the answers, the thinking and the
-    // bills are the entries written when they happened (ADR 29). The read
-    // takes the run, not the night: a tool result is work the model has
-    // already read, and the list never shows it.
-    let entries = store.read_restore()?;
-    let began = entries
-        .iter()
-        .rposition(|entry| entry.role == Role::Launch)
-        .map(|at| at + 1)
-        .unwrap_or(0);
-    let run = &entries[began..];
-    let Some(snapshot) = run.iter().rev().find(|entry| entry.role == Role::Queue) else {
-        return Ok(None);
-    };
-    let held = queue.restore(&snapshot.content);
-
-    for (task, report) in reports_in(run) {
-        if let Ok(id) = task.parse() {
-            queue.rehydrate(id, report);
-        }
-    }
-    Ok(held)
-}
-
-/// What each task's work came to, read from the entries written for it.
-fn reports_in(
-    entries: &[pearl_log::Entry],
-) -> std::collections::HashMap<String, pearl_core::Report> {
-    use pearl_log::Role;
-
-    let mut reports: std::collections::HashMap<String, pearl_core::Report> =
-        std::collections::HashMap::new();
-    for entry in entries {
-        let Some(task) = entry.task.as_ref() else {
-            continue;
-        };
-        let report = reports.entry(task.clone()).or_default();
-        match entry.role {
-            // The settling answer is the assistant message that asked for
-            // nothing; a message that asked for tools is work on the way.
-            Role::Assistant if entry.calls.is_none() => {
-                report.result = Some(entry.content.clone());
-            }
-            Role::Reasoning => report.reasoning = Some(entry.content.clone()),
-            Role::Bill => {
-                if let Ok(bill) = serde_json::from_str::<pearl_core::Bill>(&entry.content) {
-                    report.bills.push(bill);
-                }
-            }
-            _ => {}
-        }
-    }
-    reports
+    pearl_host::restore_queue(store, queue)
 }
 
 /// Write the list down, so a run with no surface still leaves one.
-///
-/// The surface keeps the snapshot in step with what it is editing; the one
-/// shot command has nothing to keep it in step with, so it writes the list
-/// once, when its row has settled. Without this the work was in the log and
-/// not on the list, and the next launch said `no tasks yet` over a finished
-/// row.
-pub fn keep(queue: &Queue, mut store: Store) {
-    let _ = store.append_queue(queue.snapshot());
+pub fn keep(queue: &Queue, store: Store) {
+    pearl_host::keep(queue, store);
 }
 
 /// What a one-shot run prints when its row settles: the row's own words.
-///
-/// The newest entry in a finished row's log is its bill -- what the answer
-/// cost -- so printing the newest entry answered a question with a price. A
-/// failed row prints why it failed: that is the only thing the human has to
-/// act on, and a run that ends in silence, or in a JSON line, leaves them
-/// with a question they paid for and no answer to read.
 pub fn spoken(queue: &Queue, id: pearl_core::NodeId) -> Option<String> {
-    let node = queue.get(id)?;
-    if node.state == pearl_core::NodeState::Failed {
-        return node.error.clone().or(node.result.clone());
-    }
-    node.result.clone()
+    pearl_host::spoken(queue, id)
 }
 
 /// Keep the log's newest queue snapshot in step with the list the human is

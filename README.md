@@ -89,6 +89,7 @@ repositories of their own so a host can take only what it needs.
 | `pearl-image` | image evidence and wire-ready picture parts | this workspace |
 | `pearl-log` | append-only log, fold as projection | this workspace |
 | `pearl-runner` | the loop that drains the queue | this workspace |
+| `pearl-host` | embedding face for scenario hosts: one run, structured outcome | this workspace |
 | `pearl-tools` | read, edit, write, confined shell | this workspace |
 | `pearl-sandbox` | OS confinement for the shell | this workspace |
 | `pearl-tui` | the single-focus surface | this workspace |
@@ -135,6 +136,7 @@ flowchart TB
     subgraph product_layer["product"]
         direction LR
         agent("pearl-agent")
+        host("pearl-host")
         runner("pearl-runner")
         tui("pearl-tui")
     end
@@ -187,13 +189,14 @@ flowchart TB
     style core_layer fill:transparent,stroke-width:1.2px
     style runtime_layer fill:transparent,stroke-width:1.2px
 
-    class agent,context,core,image,log,runner,runtime,sandbox,tools,tui crate;
+    class agent,context,core,host,image,log,runner,runtime,sandbox,tools,tui crate;
     class anthropic_messages,balance,chat,clipboard,emacs,gemini_generate_content,gwt,gwt_macros,jira,keys_playground,money,openai_chat_completions,openai_responses,price,protocols,provider,terminal,text,vim external;
 
     agent --> adapters_layer
     agent --> balance
     agent --> clipboard
     agent --> core
+    agent --> host
     agent --> log_layer
     agent --> price
     agent --> protocols
@@ -211,6 +214,10 @@ flowchart TB
     emacs --> text
     gemini_generate_content --> provider
     gwt --> gwt_macros
+    host --> core
+    host --> log_layer
+    host --> provider
+    host --> runner
     jira --> core
     jira --> log
     jira --> protocols

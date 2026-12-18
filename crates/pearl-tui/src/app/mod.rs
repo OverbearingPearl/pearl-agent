@@ -2102,6 +2102,7 @@ pub fn steering(title: impl Into<String>, target: NodeId) -> Request {
         title: title.into(),
         form: Form::Steering,
         target: Some(target),
+        key: None,
     }
 }
 
