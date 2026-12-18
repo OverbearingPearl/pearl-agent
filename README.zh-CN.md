@@ -221,11 +221,9 @@ flowchart TB
     host --> log_layer
     host --> provider
     host --> runner
-    jira --> core
-    jira --> log
+    jira --> host
     jira --> protocols
     jira --> provider
-    jira --> runner
     keys_playground --> clipboard
     keys_playground --> emacs
     keys_playground --> terminal
