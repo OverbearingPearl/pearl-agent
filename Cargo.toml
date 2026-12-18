@@ -27,8 +27,8 @@ pearl-runner = { path = "crates/pearl-runner", version = "0.11.0" }
 pearl-host = { path = "crates/pearl-host", version = "0.11.0" }
 pearl-text = { git = "https://github.com/OverbearingPearl/pearl-text.git", version = "0.1.4" }
 pearl-terminal = { git = "https://github.com/OverbearingPearl/pearl-terminal.git", rev = "5fa8866a12a688032d4006b50aaed5af53461fdc", version = "0.1.0" }
-pearl-emacs = { git = "https://github.com/OverbearingPearl/pearl-emacs.git", rev = "6e743d8d335dcf3d9a3cdee3c814b223d057a5e6", version = "0.2.6" }
-pearl-vim = { git = "https://github.com/OverbearingPearl/pearl-vim.git", rev = "9795e1133452e4cba5ccfb1074296db6ff5fba73", version = "0.2.3" }
+pearl-emacs = { git = "https://github.com/OverbearingPearl/pearl-emacs.git", rev = "1f7bd9cc6e2fab9550284ad305c0aeadc52adfc8", version = "0.2.6" }
+pearl-vim = { git = "https://github.com/OverbearingPearl/pearl-vim.git", rev = "9c4b7a8f679bdbf5a10a4f46c0f62861c14571f7", version = "0.2.3" }
 pearl-gwt = { git = "https://github.com/OverbearingPearl/pearl-gwt.git", version = "0.1.0" }
 pearl-tui = { path = "crates/pearl-tui", version = "0.11.0" }
 anyhow = "1"
