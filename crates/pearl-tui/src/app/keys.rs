@@ -898,11 +898,20 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let key = as_key(key, ctrl, alt);
-        // `Tab` is the surface's own, and it answers before any editor. A word
-        // that names paths is completed; a word that does not is the draft
-        // saying nothing, and then `Tab` keeps its older meaning -- the keys go
-        // to the work without touching the words.
-        if key.code == Code::Tab {
+        // `Tab` is the surface's own in every style except vim's Normal and
+        // Visual modes, where it is vim's `C-i` jump forward. A word that
+        // names paths is completed; a word that does not is the draft saying
+        // nothing, and then `Tab` keeps its older meaning -- the keys go to
+        // the work without touching the words.
+        let vim_jump = self.settings.keys() == Keys::Vim
+            && matches!(
+                self.vim.mode(),
+                pearl_vim::Mode::Normal
+                    | pearl_vim::Mode::Visual
+                    | pearl_vim::Mode::VisualLine
+                    | pearl_vim::Mode::VisualBlock
+            );
+        if key.code == Code::Tab && !vim_jump {
             if !self.complete_path() {
                 self.blur_draft();
             }
@@ -1273,12 +1282,49 @@ impl App {
             Keys::Vim => self.vim.query(),
         };
         if let Some(query) = query {
-            return Some(match query.replacement() {
+            let mut said = match query.replacement() {
                 Some(replacement) => {
                     format!("{}{}/{}", query.prompt(), query.text(), replacement)
                 }
                 None => format!("{}{}", query.prompt(), query.text()),
-            });
+            };
+            let error = match self.settings.keys() {
+                Keys::Vim => self.vim.query_error(),
+                Keys::Emacs => self.emacs.query_error(),
+                Keys::Plain => None,
+            };
+            if let Some(error) = error {
+                said.push_str(&format!("  ({error})"));
+            }
+            return Some(said);
+        }
+        // A half-typed Ex line and a pending chord belong to the editor, but
+        // the hand has to see them: the prompt is the only row that says what
+        // the next key will complete.
+        if self.settings.keys() == Keys::Vim {
+            if let Some(ex) = self.vim.ex_input() {
+                return Some(ex);
+            }
+        }
+        match self.settings.keys() {
+            Keys::Vim => {
+                if let Some(pending) = self.vim.pending() {
+                    return Some(format!("{pending}…"));
+                }
+            }
+            Keys::Emacs => {
+                if let Some(pending) = self.emacs.pending() {
+                    let said = match pending {
+                        'x' => "C-x…",
+                        'r' => "C-x r…",
+                        'g' => "M-g…",
+                        'z' => "M-z…",
+                        _ => "…",
+                    };
+                    return Some(String::from(said));
+                }
+            }
+            Keys::Plain => {}
         }
         // A held task is a move half made: the ways to finish or undo it sit
         // on the line, because the row is behind the draft while it is open.
@@ -1363,13 +1409,39 @@ impl App {
         let (label, _) = self.prompt_parts();
         let label = format!(" {label}");
         let hint = self.draft_hint();
-        Some(draft::place_with(
+        let (shape, found) = match self.settings.keys() {
+            Keys::Vim => (
+                self.vim.selection_shape(&input.draft),
+                self.vim.query_matches(&input.draft),
+            ),
+            Keys::Emacs => (
+                input
+                    .draft
+                    .selection()
+                    .map_or(pearl_vim::SelectionShape::None, |(from, to)| {
+                        pearl_vim::SelectionShape::Characters { from, to }
+                    }),
+                self.emacs.query_matches(&input.draft),
+            ),
+            Keys::Plain => (
+                input
+                    .draft
+                    .selection()
+                    .map_or(pearl_vim::SelectionShape::None, |(from, to)| {
+                        pearl_vim::SelectionShape::Characters { from, to }
+                    }),
+                Vec::new(),
+            ),
+        };
+        Some(draft::place_editor(
             &input.draft,
             &label,
             hint.as_deref(),
             width,
             rows,
             self.recenter.unwrap_or(draft::CaretPlacement::Follow),
+            shape,
+            &found,
         ))
     }
 }

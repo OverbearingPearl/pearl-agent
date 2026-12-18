@@ -193,6 +193,7 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
                         line,
                         i,
                         &placed.marked,
+                        &placed.found,
                         focused,
                         if i == 0 { label_chars } else { 0 },
                         if i == last_row { hint.as_deref() } else { None },
@@ -365,6 +366,7 @@ fn draft_spans(
     line: &str,
     row: usize,
     marked: &[(usize, usize, usize)],
+    found: &[(usize, usize, usize)],
     focused: bool,
     label_chars: usize,
     hint: Option<&str>,
@@ -384,9 +386,16 @@ fn draft_spans(
         .filter(|(marked_row, _, _)| *marked_row == row)
         .map(|(_, from, to)| ((*from).min(total), (*to).min(total)))
         .collect();
+    let finds: Vec<(usize, usize)> = found
+        .iter()
+        .filter(|(found_row, _, _)| *found_row == row)
+        .map(|(_, from, to)| ((*from).min(total), (*to).min(total)))
+        .collect();
     let style_at = |at: usize| -> ratatui::style::Style {
         if marks.iter().any(|(from, to)| at >= *from && at < *to) {
             style::chosen()
+        } else if finds.iter().any(|(from, to)| at >= *from && at < *to) {
+            style::typed()
         } else if at >= body_end && at >= label_chars {
             style::dim()
         } else if at < label_chars {

@@ -871,3 +871,125 @@ fn given_vim_substitution_when_both_halves_are_typed_then_the_hint_shows_both() 
         "the substitution never wrote to the draft"
     );
 }
+
+#[test]
+fn given_vim_block_mark_when_the_draft_is_placed_then_only_its_columns_are_marked() {
+    let mut app = App::new(Queue::new());
+    app.settings.apply("keys vim").unwrap();
+    app.handle_key(key(KeyCode::Char('a')));
+    app.paste("one\ntwo");
+    app.handle_key(key(KeyCode::Esc));
+    app.handle_key(key(KeyCode::Char('g')));
+    app.handle_key(key(KeyCode::Char('g')));
+    app.handle_key(with(KeyCode::Char('v'), KeyModifiers::CONTROL));
+    app.handle_key(key(KeyCode::Char('j')));
+    app.handle_key(key(KeyCode::Char('l')));
+    let placed = app.draft_placed(60, 4).expect("no draft is placed");
+    assert_eq!(placed.marked.len(), 2, "the block marks two rows");
+    for (row, from, to) in &placed.marked {
+        assert!(*row < 2, "a row outside the block was marked");
+        assert_eq!(to - from, 2, "the mark should cover the block's columns");
+    }
+}
+
+#[test]
+fn given_a_vim_pending_operator_when_the_hint_is_read_then_it_names_the_prefix() {
+    let mut app = App::new(Queue::new());
+    app.settings.apply("keys vim").unwrap();
+    app.handle_key(key(KeyCode::Char('a')));
+    typing(&mut app, "one");
+    app.handle_key(key(KeyCode::Esc));
+    app.handle_key(key(KeyCode::Char('d')));
+    assert_eq!(app.draft_hint().as_deref(), Some("d…"));
+    app.handle_key(key(KeyCode::Esc));
+    app.handle_key(key(KeyCode::Char(':')));
+    assert_eq!(app.draft_hint().as_deref(), Some(":"));
+    app.handle_key(key(KeyCode::Char('2')));
+    assert_eq!(app.draft_hint().as_deref(), Some(":2"));
+    app.handle_key(key(KeyCode::Backspace));
+    assert_eq!(app.draft_hint().as_deref(), Some(":"));
+}
+
+#[test]
+fn given_a_vim_search_when_the_draft_is_placed_then_every_match_is_found_and_a_bad_pattern_is_said()
+{
+    let mut app = App::new(Queue::new());
+    app.settings.apply("keys vim").unwrap();
+    app.handle_key(key(KeyCode::Char('a')));
+    typing(&mut app, "one two one");
+    app.handle_key(key(KeyCode::Esc));
+    for c in "/one".chars() {
+        app.handle_key(key(KeyCode::Char(c)));
+    }
+    let placed = app.draft_placed(60, 4).expect("no draft is placed");
+    assert_eq!(
+        placed.found.len(),
+        2,
+        "both matches should be marked for the search"
+    );
+    app.handle_key(key(KeyCode::Esc));
+    for c in "/\\v(".chars() {
+        app.handle_key(key(KeyCode::Char(c)));
+    }
+    let hint = app.draft_hint().unwrap_or_default();
+    assert!(
+        hint.contains("open group") || hint.contains("unclosed"),
+        "the bad pattern was not named: {hint}"
+    );
+}
+
+#[test]
+fn given_vim_normal_mode_when_tab_is_pressed_then_it_walks_the_jump_list_instead_of_completing() {
+    let mut app = App::new(Queue::new());
+    app.settings.apply("keys vim").unwrap();
+    app.handle_key(key(KeyCode::Char('a')));
+    app.paste("one\ntwo\nthree");
+    app.handle_key(key(KeyCode::Esc));
+    app.handle_key(key(KeyCode::Char('g')));
+    app.handle_key(key(KeyCode::Char('g')));
+    app.handle_key(key(KeyCode::Char('G')));
+    app.handle_key(key(KeyCode::Char('g')));
+    app.handle_key(key(KeyCode::Char('g')));
+    app.handle_key(with(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    let jumped = match &app.mode {
+        pearl_tui::Mode::Input(input) => input.draft.caret(),
+        other => panic!("no draft is open: {other:?}"),
+    };
+    assert!(jumped > 0, "C-o did not walk back to the later jump");
+    app.handle_key(key(KeyCode::Tab));
+    let back = match &app.mode {
+        pearl_tui::Mode::Input(input) => input.draft.caret(),
+        other => panic!("no draft is open: {other:?}"),
+    };
+    assert_eq!(
+        back, 0,
+        "Tab should be vim's C-i jump forward in Normal mode"
+    );
+    assert_eq!(text(&app), "one\ntwo\nthree");
+}
+
+#[test]
+fn given_a_vim_visual_mark_when_escape_arrives_then_the_draft_stays_focused_and_normal() {
+    let mut app = App::new(Queue::new());
+    app.settings.apply("keys vim").unwrap();
+    app.handle_key(key(KeyCode::Char('a')));
+    typing(&mut app, "one");
+    app.handle_key(key(KeyCode::Esc));
+    app.handle_key(key(KeyCode::Char('v')));
+    app.handle_key(key(KeyCode::Esc));
+    assert_eq!(app.vim.mode(), pearl_vim::Mode::Normal);
+    assert!(
+        matches!(&app.mode, pearl_tui::Mode::Input(input) if input.focused),
+        "escape left the draft instead of only leaving visual mode"
+    );
+}
+
+#[test]
+fn given_emacs_when_a_chord_is_half_typed_then_the_hint_shows_it() {
+    let mut app = emacs_app();
+    app.handle_key(key(KeyCode::Char('a')));
+    app.handle_key(with(KeyCode::Char('x'), KeyModifiers::CONTROL));
+    assert_eq!(app.draft_hint().as_deref(), Some("C-x…"));
+    app.handle_key(with(KeyCode::Char('g'), KeyModifiers::CONTROL));
+    assert_eq!(text(&app), "");
+}

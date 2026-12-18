@@ -11,6 +11,7 @@
 
 use crate::fit;
 use pearl_text::Buffer;
+use pearl_vim::SelectionShape;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// A draft placed on the glass: the lines to draw, the label already on the
@@ -26,6 +27,9 @@ pub struct Placed {
     /// needs to draw it: a row is a line of spans, and a selection cut by the
     /// glass is a selection the human can still read.
     pub marked: Vec<(usize, usize, usize)>,
+    /// Every match of a live search, in the same per-row coordinates as
+    /// `marked`: `(row, from, to)` counted in characters of that row's string.
+    pub found: Vec<(usize, usize, usize)>,
 }
 
 /// Where the caret's drawn row sits among the rows the window shows.
@@ -66,6 +70,26 @@ pub fn place_with(
     width: usize,
     max_rows: usize,
     placement: CaretPlacement,
+) -> Placed {
+    let shape = match buffer.selection() {
+        Some((from, to)) => SelectionShape::Characters { from, to },
+        None => SelectionShape::None,
+    };
+    place_editor(buffer, label, hint, width, max_rows, placement, shape, &[])
+}
+
+/// The layout for an editor's own selection shape and search matches. A block
+/// selection is rows and columns, not one character span; a live search adds
+/// every match under the current one.
+pub fn place_editor(
+    buffer: &Buffer,
+    label: &str,
+    hint: Option<&str>,
+    width: usize,
+    max_rows: usize,
+    placement: CaretPlacement,
+    shape: SelectionShape,
+    found: &[(usize, usize)],
 ) -> Placed {
     let label_width = UnicodeWidthStr::width(label);
     let width = width.max(1);
@@ -118,6 +142,7 @@ pub fn place_with(
     let caret = (row, (column + shift).min(width - 1));
     let mut lines = Vec::with_capacity(shown.len());
     let mut marked = Vec::new();
+    let mut found_rows = Vec::new();
     for (i, (body, start)) in shown.iter().copied().enumerate() {
         let prefix = if i == 0 { label } else { " " };
         let mut line = prefix.to_owned();
@@ -126,12 +151,41 @@ pub fn place_with(
         } else {
             line.push_str(body);
         }
-        if let Some((from, to)) = buffer.selection() {
-            let pad = prefix.chars().count();
-            let from = pad + from.saturating_sub(start);
-            let to = (pad + to.saturating_sub(start)).min(line.chars().count());
-            if from < to {
-                marked.push((i, from, to));
+        let pad = prefix.chars().count();
+        let line_chars = line.chars().count();
+        let body_chars = body.chars().count();
+        let logical_line = text.chars().take(start).filter(|c| *c == '\n').count();
+        match shape {
+            SelectionShape::Characters { from, to } | SelectionShape::Lines { from, to } => {
+                let from = pad + from.saturating_sub(start);
+                let to = (pad + to.saturating_sub(start)).min(line_chars);
+                if from < to {
+                    marked.push((i, from, to));
+                }
+            }
+            SelectionShape::Block {
+                first_line,
+                last_line,
+                first_column,
+                last_column,
+            } if (first_line..=last_line).contains(&logical_line) => {
+                let from = pad + first_column;
+                let to = (pad + last_column + 1).min(pad + body_chars);
+                if from < to {
+                    marked.push((i, from, to));
+                }
+            }
+            _ => {}
+        }
+        for &(from, to) in found {
+            let row_from = from.max(start);
+            let row_to = to.min(start + body_chars);
+            if row_from < row_to {
+                let from = pad + row_from - start;
+                let to = pad + row_to - start;
+                if from < to {
+                    found_rows.push((i, from, to));
+                }
             }
         }
         lines.push(line);
@@ -151,5 +205,6 @@ pub fn place_with(
         lines,
         caret,
         marked,
+        found: found_rows,
     }
 }
