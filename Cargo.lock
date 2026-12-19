@@ -1762,7 +1762,7 @@ dependencies = [
 [[package]]
 name = "pearl-emacs"
 version = "0.2.6"
-source = "git+https://github.com/OverbearingPearl/pearl-emacs.git?rev=756de8873f3a492aabdcf8e5a71a2cdb35b45d68#756de8873f3a492aabdcf8e5a71a2cdb35b45d68"
+source = "git+https://github.com/OverbearingPearl/pearl-emacs.git?rev=db5ebc58e03fdf6fa69a8fdf65ddcfe874a77866#db5ebc58e03fdf6fa69a8fdf65ddcfe874a77866"
 dependencies = [
  "pearl-text",
  "unicode-width",
@@ -1938,7 +1938,7 @@ dependencies = [
 [[package]]
 name = "pearl-text"
 version = "0.1.4"
-source = "git+https://github.com/OverbearingPearl/pearl-text.git#e5343a98878bbbacbe1a5fe6416c54bbe15819eb"
+source = "git+https://github.com/OverbearingPearl/pearl-text.git#b11fa6ac77e1fa801cf34c383d68b08e0f0aff90"
 
 [[package]]
 name = "pearl-tools"
@@ -1980,7 +1980,7 @@ dependencies = [
 [[package]]
 name = "pearl-vim"
 version = "0.2.3"
-source = "git+https://github.com/OverbearingPearl/pearl-vim.git?rev=64e4ed4a2890ba17703acb2cf047e77d16297187#64e4ed4a2890ba17703acb2cf047e77d16297187"
+source = "git+https://github.com/OverbearingPearl/pearl-vim.git?rev=9cb12f21c4b9e2af6c460aebc2ead30837355368#9cb12f21c4b9e2af6c460aebc2ead30837355368"
 dependencies = [
  "pearl-text",
  "unicode-width",
