@@ -785,7 +785,7 @@ fn given_emacs_keys_when_a_query_is_typed_then_the_hint_shows_the_query() {
     typing(&mut app, "one");
     assert_eq!(
         app.draft_hint().as_deref(),
-        Some("I-search: one"),
+        Some("I-search: one [1/2]"),
         "the query is where the hand is looking"
     );
     assert_eq!(
@@ -827,7 +827,7 @@ fn given_vim_keys_when_a_query_is_typed_then_the_hint_shows_the_query() {
     typing(&mut app, "two");
     assert_eq!(
         app.draft_hint().as_deref(),
-        Some("/two"),
+        Some("/two [1/1]"),
         "vim's query prompt is its own"
     );
     assert_eq!(text(&app), "one two", "the query never wrote to the draft");
@@ -842,7 +842,7 @@ fn given_emacs_query_replace_when_both_halves_are_typed_then_the_hint_shows_both
     typing(&mut app, "one/two");
     assert_eq!(
         app.draft_hint().as_deref(),
-        Some("Query replace: one/two"),
+        Some("Query replace: one/two [1/1]"),
         "the host draws both halves of a query the editor owns"
     );
     assert_eq!(
@@ -862,7 +862,7 @@ fn given_vim_substitution_when_both_halves_are_typed_then_the_hint_shows_both() 
     typing(&mut app, ":s/one/two");
     assert_eq!(
         app.draft_hint().as_deref(),
-        Some(":s/one/two"),
+        Some(":s/one/two [1/1]"),
         "vim draws its own command line"
     );
     assert_eq!(
@@ -992,4 +992,81 @@ fn given_emacs_when_a_chord_is_half_typed_then_the_hint_shows_it() {
     assert_eq!(app.draft_hint().as_deref(), Some("C-x…"));
     app.handle_key(with(KeyCode::Char('g'), KeyModifiers::CONTROL));
     assert_eq!(text(&app), "");
+}
+
+#[test]
+fn given_vim_visual_mode_when_the_hint_is_read_then_it_names_the_mode() {
+    let mut app = App::new(Queue::new());
+    app.settings.apply("keys vim").unwrap();
+    app.handle_key(key(KeyCode::Char('a')));
+    typing(&mut app, "one");
+    app.handle_key(key(KeyCode::Esc));
+    app.handle_key(key(KeyCode::Char('v')));
+    assert_eq!(app.draft_hint().as_deref(), Some("-- VISUAL --"));
+}
+
+#[test]
+fn given_vim_recording_when_the_hint_is_read_then_it_names_the_register() {
+    let mut app = App::new(Queue::new());
+    app.settings.apply("keys vim").unwrap();
+    app.handle_key(key(KeyCode::Char('a')));
+    typing(&mut app, "one");
+    app.handle_key(key(KeyCode::Esc));
+    app.handle_key(key(KeyCode::Char('q')));
+    app.handle_key(key(KeyCode::Char('a')));
+    assert_eq!(app.draft_hint().as_deref(), Some("recording @a"));
+}
+
+#[test]
+fn given_an_emacs_mark_when_the_hint_is_read_then_it_says_mark_set() {
+    let mut app = emacs_app();
+    app.handle_key(key(KeyCode::Char('a')));
+    typing(&mut app, "one");
+    app.handle_key(with(KeyCode::Char(' '), KeyModifiers::CONTROL));
+    assert_eq!(app.draft_hint().as_deref(), Some("Mark set"));
+}
+
+#[test]
+fn given_an_emacs_rectangle_prompt_when_it_is_typed_then_the_hint_shows_it() {
+    let mut app = emacs_app();
+    app.handle_key(key(KeyCode::Char('a')));
+    app.paste("one\ntwo");
+    app.handle_key(with(KeyCode::Char(' '), KeyModifiers::CONTROL));
+    app.handle_key(with(KeyCode::Char('p'), KeyModifiers::CONTROL));
+    app.handle_key(with(KeyCode::Char('x'), KeyModifiers::CONTROL));
+    app.handle_key(key(KeyCode::Char('r')));
+    app.handle_key(key(KeyCode::Char('t')));
+    assert_eq!(app.draft_hint().as_deref(), Some("String rectangle: "));
+    app.handle_key(key(KeyCode::Char('x')));
+    assert_eq!(app.draft_hint().as_deref(), Some("String rectangle: x"));
+}
+
+#[test]
+fn given_vim_s_flags_when_the_query_is_drawn_then_the_flags_are_shown() {
+    let mut app = App::new(Queue::new());
+    app.settings.apply("keys vim").unwrap();
+    app.handle_key(key(KeyCode::Char('a')));
+    typing(&mut app, "one");
+    app.handle_key(key(KeyCode::Esc));
+    for c in ":s/one/two/ci".chars() {
+        app.handle_key(key(KeyCode::Char(c)));
+    }
+    let hint = app.draft_hint().unwrap_or_default();
+    assert!(hint.contains("/ci"), "the flags are not drawn: {hint}");
+    assert!(
+        hint.contains("[1/1]"),
+        "the match count is not drawn: {hint}"
+    );
+}
+
+#[test]
+fn given_the_help_screen_when_it_is_read_then_it_carries_the_live_editor_keys() {
+    let mut app = App::new(Queue::new());
+    app.settings.apply("keys vim").unwrap();
+    let groups = app.help_groups();
+    let editor = groups
+        .iter()
+        .find(|(en, _, _)| *en == "editor")
+        .expect("the help has no editor card");
+    assert!(editor.2.iter().any(|row| row.keys == "i|a|I|A"));
 }

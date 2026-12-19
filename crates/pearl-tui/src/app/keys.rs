@@ -1288,6 +1288,28 @@ impl App {
                 }
                 None => format!("{}{}", query.prompt(), query.text()),
             };
+            if !query.flags().is_empty() {
+                said.push('/');
+                said.push_str(query.flags());
+            }
+            let matches = match self.settings.keys() {
+                Keys::Vim => self.vim.query_matches(&input.draft),
+                Keys::Emacs => self.emacs.query_matches(&input.draft),
+                Keys::Plain => Vec::new(),
+            };
+            if !matches.is_empty() {
+                let at = input
+                    .draft
+                    .selection()
+                    .map(|(from, _)| from)
+                    .unwrap_or(input.draft.caret());
+                let index = matches
+                    .iter()
+                    .position(|(from, _)| *from == at)
+                    .map(|found| found + 1)
+                    .unwrap_or(1);
+                said.push_str(&format!(" [{index}/{}]", matches.len()));
+            }
             let error = match self.settings.keys() {
                 Keys::Vim => self.vim.query_error(),
                 Keys::Emacs => self.emacs.query_error(),
@@ -1298,21 +1320,48 @@ impl App {
             }
             return Some(said);
         }
-        // A half-typed Ex line and a pending chord belong to the editor, but
-        // the hand has to see them: the prompt is the only row that says what
-        // the next key will complete.
+        // A half-typed Ex line, rectangle string and pending chord belong to
+        // the editor, but the hand has to see them: the prompt is the only row
+        // that says what the next key will complete.
         if self.settings.keys() == Keys::Vim {
             if let Some(ex) = self.vim.ex_input() {
                 return Some(ex);
             }
         }
+        if self.settings.keys() == Keys::Emacs {
+            if let Some(rect) = self.emacs.rect_input() {
+                return Some(rect);
+            }
+        }
         match self.settings.keys() {
             Keys::Vim => {
+                if let Some(register) = self.vim.recording() {
+                    return Some(format!("recording @{register}"));
+                }
                 if let Some(pending) = self.vim.pending() {
                     return Some(format!("{pending}…"));
                 }
+                let mode = match self.vim.mode() {
+                    pearl_vim::Mode::Visual => "-- VISUAL --",
+                    pearl_vim::Mode::VisualLine => "-- VISUAL LINE --",
+                    pearl_vim::Mode::VisualBlock => "-- VISUAL BLOCK --",
+                    _ => "i insert",
+                };
+                if self.vim_normal()
+                    || matches!(
+                        self.vim.mode(),
+                        pearl_vim::Mode::Visual
+                            | pearl_vim::Mode::VisualLine
+                            | pearl_vim::Mode::VisualBlock
+                    )
+                {
+                    return Some(String::from(mode));
+                }
             }
             Keys::Emacs => {
+                if let Some(keys) = self.emacs.recording() {
+                    return Some(format!("recording macro ({keys} keys)"));
+                }
                 if let Some(pending) = self.emacs.pending() {
                     let said = match pending {
                         'x' => "C-x…",
@@ -1322,6 +1371,9 @@ impl App {
                         _ => "…",
                     };
                     return Some(String::from(said));
+                }
+                if input.draft.has_mark() {
+                    return Some(String::from("Mark set"));
                 }
             }
             Keys::Plain => {}
