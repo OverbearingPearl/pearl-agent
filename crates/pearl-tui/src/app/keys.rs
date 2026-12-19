@@ -1341,6 +1341,9 @@ impl App {
                 if let Some(pending) = self.vim.pending() {
                     return Some(format!("{pending}…"));
                 }
+                if let Some(completion) = self.vim.completion_says() {
+                    return Some(completion);
+                }
                 let mode = match self.vim.mode() {
                     pearl_vim::Mode::Visual => "-- VISUAL --",
                     pearl_vim::Mode::VisualLine => "-- VISUAL LINE --",

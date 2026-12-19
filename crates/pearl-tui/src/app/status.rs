@@ -322,19 +322,34 @@ impl App {
         // Three words the screen uses everywhere and explains nowhere. On the
         // card they are one line each: what it is, and whether it runs. The
         // keys stay in the groups below, where the table owns them.
-        let editor_help = match self.settings.keys() {
-            Keys::Plain => pearl_text::plain_help(),
-            Keys::Vim => pearl_vim::help(),
-            Keys::Emacs => pearl_emacs::help(),
+        let editor_rows: Vec<HelpRow> = match self.settings.keys() {
+            Keys::Plain => pearl_text::plain_help()
+                .into_iter()
+                .map(|(keys, meaning)| HelpRow {
+                    keys: String::from(keys),
+                    en: String::from(meaning),
+                    zh: format!("{meaning}（编辑器原表）"),
+                })
+                .collect(),
+            Keys::Vim => pearl_vim::help()
+                .into_iter()
+                .zip(pearl_vim::help_zh())
+                .map(|((keys, meaning), (_, zh))| HelpRow {
+                    keys: String::from(keys),
+                    en: String::from(meaning),
+                    zh: String::from(zh),
+                })
+                .collect(),
+            Keys::Emacs => pearl_emacs::help()
+                .into_iter()
+                .zip(pearl_emacs::help_zh())
+                .map(|((keys, meaning), (_, zh))| HelpRow {
+                    keys: String::from(keys),
+                    en: String::from(meaning),
+                    zh: String::from(zh),
+                })
+                .collect(),
         };
-        let editor_rows: Vec<HelpRow> = editor_help
-            .into_iter()
-            .map(|(keys, meaning)| HelpRow {
-                keys: String::from(keys),
-                en: String::from(meaning),
-                zh: format!("{meaning}（编辑器原表）"),
-            })
-            .collect();
         if !editor_rows.is_empty() {
             groups.push(("editor", "编辑器键位", editor_rows));
         }
