@@ -657,6 +657,13 @@ impl ToolRegistry {
         self.ops.paths_of(task, self.workspace.root())
     }
 
+    /// How many commits this task's commands left, when any could be
+    /// counted. The row's badge says so, because a `✓` hides both the work
+    /// that moved the tree and the work that moved history.
+    pub fn commits_of(&self, task: &str) -> Option<u32> {
+        self.ops.commits_of(task)
+    }
+
     /// The ledger point to read forward from, and what other work wrote past
     /// it on the last check. One line per write, once, so a long row hears
     /// about a change in the round after it lands.

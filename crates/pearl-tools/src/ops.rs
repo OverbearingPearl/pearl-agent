@@ -25,6 +25,13 @@ enum Entry {
         files: Vec<Landed>,
         root: PathBuf,
         head: Option<String>,
+        /// How many commits `HEAD` took on while this command ran, measured
+        /// once when the op is recorded: the two snapshots already hold both
+        /// ends of the range, and a later question about a row would have to
+        /// ask git again for a range no snapshot covers any more. `None` when
+        /// the tree cannot say -- no repository, or a `HEAD` the snapshot did
+        /// not read.
+        commits: Option<u32>,
     },
     File {
         task: String,
@@ -137,11 +144,25 @@ impl Undone {
 /// on the ordinary path. `head` is whatever the snapshot read -- `ref: …` or a
 /// bare sha -- and git reads both, so neither side is resolved here.
 fn commits_since(root: &Path, head: Option<&str>) -> Option<u32> {
-    let from = head?.strip_prefix("ref:").map(str::trim).unwrap_or(head?);
+    commits_between(root, head?, "HEAD")
+}
+
+/// How many commits lie in `from..to`, when git can count them.
+///
+/// `from` is whatever the snapshot read -- a sha, since `head_of` resolves the
+/// ref -- and `to` is either `HEAD` or the sha the command left, so neither
+/// side is resolved here. A range whose two ends are the same sha is no range
+/// at all: the answer is zero and git is never started, which is the ordinary
+/// path for a command that committed nothing.
+fn commits_between(root: &Path, from: &str, to: &str) -> Option<u32> {
+    let from = from.strip_prefix("ref:").map(str::trim).unwrap_or(from);
+    if from == to {
+        return Some(0);
+    }
     let out = crate::git_command()
         .arg("-C")
         .arg(root)
-        .args(["rev-list", "--count", &format!("{from}..HEAD")])
+        .args(["rev-list", "--count", &format!("{from}..{to}")])
         .output()
         .ok()?;
     out.status
@@ -221,6 +242,12 @@ impl Ops {
         // names them absolutely, because an undo reads them from the process's
         // working directory, not the workspace the command ran in.
         let root = before.root();
+        // A command that committed nothing leaves `HEAD` where it was, and a
+        // row of them costs no process: the snapshot already read both ends.
+        let commits = match (before.head(), after.head()) {
+            (Some(from), Some(to)) => commits_between(root, from, to),
+            _ => None,
+        };
         let files = changed
             .into_iter()
             .map(|(path, was, is)| Landed {
@@ -237,6 +264,7 @@ impl Ops {
                 files,
                 root: before.root().to_path_buf(),
                 head: before.head().map(str::to_string),
+                commits,
             },
         );
         Ok(())
@@ -572,6 +600,24 @@ impl Ops {
             }
         }
         paths
+    }
+
+    /// How many commits this task's commands left in the repository, when
+    /// any of them could be measured. `None` for a row with no command at
+    /// all, or one whose `HEAD` the snapshots could not read: a row that only
+    /// wrote files through a tool commits nothing, and saying `Some(0)` there
+    /// would claim a measurement nobody made.
+    pub fn commits_of(&self, task: &str) -> Option<u32> {
+        let ledger = self.ledger();
+        let mut saw_shell = false;
+        let mut total = 0;
+        for entry in ledger.entries.values().filter(|e| e.task() == task) {
+            if let Entry::Shell { commits, .. } = entry {
+                saw_shell = true;
+                total += commits.unwrap_or(0);
+            }
+        }
+        saw_shell.then_some(total)
     }
 
     /// Take every write this row made back, in the order they landed.

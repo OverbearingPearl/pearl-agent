@@ -40,6 +40,8 @@ pub struct RunOutcome {
     pub ms: u64,
     pub changed: Option<u32>,
     pub changed_paths: Vec<String>,
+    /// How many commits the row's commands left, when they were countable.
+    pub commits: Option<u32>,
 }
 
 impl RunOutcome {
@@ -56,6 +58,7 @@ impl RunOutcome {
             ms: node.cost.ms,
             changed: node.changed,
             changed_paths: node.changed_paths.clone(),
+            commits: node.commits,
         })
     }
 

@@ -41,7 +41,8 @@ pub use draft::Placed;
 pub use fit::width_of as columns;
 pub use picture::{ClipboardPicture, MAX_CLIPBOARD_BYTES};
 pub use view::{
-    HELD, badge, badge_of, list_lines, list_offset, pane_rows, render, report_lines, report_offset,
+    CHANGED, COMMITTED, HELD, badge, badge_of, list_lines, list_offset, pane_rows, render,
+    report_lines, report_offset,
 };
 
 use crate::frame::Surface;

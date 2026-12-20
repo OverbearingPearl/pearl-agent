@@ -1910,6 +1910,11 @@ impl<P: Provider + Sync> Runner<P> {
                 .map(|tools| tools.paths_of(&id.to_string()))
                 .unwrap_or_default();
             self.queue.changed_to(id, changed)?;
+            let commits = self
+                .tools
+                .as_ref()
+                .and_then(|t| t.commits_of(&id.to_string()));
+            self.queue.commits_to(id, commits)?;
             // The page is taken out of the answer even on the round that
             // answers: a row that fills its window while answering writes the
             // page in that same message, and what the human reads is the

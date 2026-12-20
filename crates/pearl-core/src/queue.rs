@@ -868,6 +868,12 @@ impl Queue {
         self.tree().changed_to(id, paths)
     }
 
+    /// Record how many commits the row's commands left, beside the paths it
+    /// moved: a badge that can say "this row committed" needs both facts.
+    pub fn commits_to(&self, id: NodeId, commits: Option<u32>) -> Result<()> {
+        self.tree().commits_to(id, commits)
+    }
+
     /// The line a settled row leaves for the row after it.
     pub fn handover_of(&self, id: NodeId) -> Option<String> {
         self.tree().handover_of(id)
@@ -2023,6 +2029,11 @@ impl Tree {
         let node = self.node_mut(id)?;
         node.changed = Some(paths.len() as u32);
         node.changed_paths = paths;
+        Ok(())
+    }
+
+    fn commits_to(&mut self, id: NodeId, commits: Option<u32>) -> Result<()> {
+        self.node_mut(id)?.commits = commits;
         Ok(())
     }
 

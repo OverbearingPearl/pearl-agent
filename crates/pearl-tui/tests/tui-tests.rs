@@ -5,8 +5,50 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pearl_core::{NodeState, Queue};
-use pearl_tui::{App, HELD, badge, badge_of, render_to_string, screen};
+use pearl_tui::{App, CHANGED, COMMITTED, HELD, badge, badge_of, render_to_string, screen};
 use rstest::rstest;
+
+/// A done row that read a file and one that rewrote the repository used to
+/// wear the same `✓`. The settled row's badge now says which it was: the tree
+/// moved, or history moved too.
+#[rstest]
+fn given_a_settled_row_when_it_changed_the_tree_then_its_badge_says_so() {
+    let queue = Queue::new();
+    let (id, _) = queue.append("write the parser");
+    queue.start(id).unwrap();
+    queue
+        .changed_to(id, vec!["src/parser.rs".to_string()])
+        .unwrap();
+    queue.complete(id, "done").unwrap();
+    let node = queue.get(id).unwrap();
+    assert_eq!(node.state, NodeState::Done);
+    assert_eq!(badge_of(&node), CHANGED);
+    assert_ne!(CHANGED, badge(NodeState::Done));
+
+    let quiet = Queue::new();
+    let (id, _) = quiet.append("read the parser");
+    quiet.start(id).unwrap();
+    quiet.complete(id, "done").unwrap();
+    let node = quiet.get(id).unwrap();
+    assert_eq!(badge_of(&node), badge(NodeState::Done));
+}
+
+/// A commit outranks a changed path: a row that committed necessarily moved
+/// the tree, and the heavier fact is the one worth the one glyph.
+#[rstest]
+fn given_a_settled_row_when_it_committed_then_the_commit_glyph_wins() {
+    let queue = Queue::new();
+    let (id, _) = queue.append("land the parser");
+    queue.start(id).unwrap();
+    queue
+        .changed_to(id, vec!["src/parser.rs".to_string()])
+        .unwrap();
+    queue.commits_to(id, Some(2)).unwrap();
+    queue.complete(id, "done").unwrap();
+    let node = queue.get(id).unwrap();
+    assert_eq!(badge_of(&node), COMMITTED);
+    assert_ne!(COMMITTED, CHANGED);
+}
 
 #[rstest]
 fn given_states_when_badged_then_each_has_a_distinct_glyph() {
@@ -90,6 +132,12 @@ fn given_the_held_glyph_when_compared_then_no_state_wears_it() {
         NodeState::Cancelled,
     ] {
         assert_ne!(HELD, badge(state), "{state:?} already wears {HELD}");
+        assert_ne!(CHANGED, badge(state), "{state:?} already wears {CHANGED}");
+        assert_ne!(
+            COMMITTED,
+            badge(state),
+            "{state:?} already wears {COMMITTED}"
+        );
     }
 }
 

@@ -41,6 +41,20 @@ pub fn badge(state: NodeState) -> &'static str {
 /// is no state's own badge: `‖` is a paused row, one that had already begun.
 pub const HELD: &str = "◇";
 
+/// The badge of a settled row that moved the tree, and one whose commands
+/// also left a commit behind.
+///
+/// `✓` said only "this row is done", which is the same glyph for a row that
+/// read a file and one that rewrote the repository. A settled row carries two
+/// more facts -- how many paths it changed, how many commits it left -- and a
+/// single character has to hold them in order of what matters: a commit is the
+/// heavier fact, since a commit implies changed files, and the tree moving
+/// without one is still worth telling apart. Neither glyph is a state's own
+/// badge, and both are plain ASCII-width symbols so a monochrome terminal can
+/// tell them apart from `✓`.
+pub const CHANGED: &str = "✎";
+pub const COMMITTED: &str = "⏏";
+
 /// The badge for the facts a row states: its state, and whether the human has
 /// held it. A queued row that no one will pick up must not wear the badge of
 /// one that will, so the second fact is read here rather than written on the
@@ -56,6 +70,8 @@ pub fn badge_of(node: &pearl_core::Node) -> &'static str {
     }
     match (node.state, node.held) {
         (NodeState::Queued, true) => HELD,
+        (NodeState::Done | NodeState::Failed, _) if node.commits.unwrap_or(0) > 0 => COMMITTED,
+        (NodeState::Done | NodeState::Failed, _) if node.changed.unwrap_or(0) > 0 => CHANGED,
         _ => badge(node.state),
     }
 }
@@ -497,6 +513,10 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
         if let Some(n) = node {
             digest = fold(digest, n.title.as_bytes());
             digest = fold(digest, badge_of(n).as_bytes());
+            // The badge reads the two facts below, so a change to either has
+            // to reach the digest even when the glyph itself stays put.
+            digest = fold(digest, &n.changed.unwrap_or(0).to_le_bytes());
+            digest = fold(digest, &n.commits.unwrap_or(0).to_le_bytes());
             // The live round is drawn in the report. Its clock is folded by
             // the second: the pane asks for the same rows ten times a second,
             // and a tick finer than the reading would lay out an unchanged

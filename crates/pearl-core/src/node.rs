@@ -251,6 +251,13 @@ pub struct Node {
     /// reads true.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed_paths: Vec<String>,
+    /// How many commits this row's commands left in the repository, when any
+    /// of them could be counted. A committed row is a fact a settled row's
+    /// `✓` hides: the tree moved and the history did too, and the one who
+    /// reads the row tomorrow needs to know which. None means the row had no
+    /// command to measure, which is not the same as zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commits: Option<u32>,
     /// What this row leaves for the row after it. The answer is what the human
     /// reads; this is what the next row needs and a transcript cannot give it
     /// cheaply -- what was promised, what was billed, what the tree moved. A
@@ -306,6 +313,7 @@ impl Node {
             notices: Vec::new(),
             changed: None,
             changed_paths: Vec::new(),
+            commits: None,
             handover: None,
             held: false,
         }
