@@ -9,6 +9,7 @@
 use crossterm::cursor::SetCursorStyle;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pearl_core::{Keys, Queue, Settings};
+use pearl_gwt::gwt;
 use pearl_tui::{App, caret, columns, cursor_style, screen};
 
 fn key(code: KeyCode) -> KeyEvent {
@@ -200,5 +201,156 @@ fn given_a_text_field_when_the_caret_shape_is_read_then_it_is_a_bar() {
     for style in [Keys::Plain, Keys::Emacs] {
         let app = keys_app(style);
         assert_eq!(app.caret_shape(), pearl_vim::CursorShape::Bar, "{style:?}");
+    }
+}
+
+/// A backend that counts the cursor moves that reach it.
+///
+/// `Quiet` decides what the terminal is told; this is the terminal's own count
+/// of what arrived. A story that asserts only where the cursor ended up cannot
+/// tell a frame that wrote nothing from a frame that walked the cursor over
+/// every cell it changed and then put it back -- the ending is the same either
+/// way, and it is the walking that the input method draws its unconfirmed
+/// spelling along.
+struct Watched<B> {
+    inner: B,
+    moves: std::cell::Cell<usize>,
+}
+
+impl<B> Watched<B> {
+    fn new(inner: B) -> Self {
+        Self {
+            inner,
+            moves: std::cell::Cell::new(0),
+        }
+    }
+
+    /// How many cursor commands have reached the terminal so far.
+    fn moves(&self) -> usize {
+        self.moves.get()
+    }
+
+    fn terminal(&self) -> &B {
+        &self.inner
+    }
+}
+
+impl<B: ratatui::backend::Backend> ratatui::backend::Backend for Watched<B> {
+    type Error = B::Error;
+
+    fn draw<'a, I>(&mut self, content: I) -> Result<(), Self::Error>
+    where
+        I: Iterator<Item = (u16, u16, &'a ratatui::buffer::Cell)>,
+    {
+        self.inner.draw(content)
+    }
+
+    fn hide_cursor(&mut self) -> Result<(), Self::Error> {
+        self.inner.hide_cursor()
+    }
+
+    fn show_cursor(&mut self) -> Result<(), Self::Error> {
+        self.inner.show_cursor()
+    }
+
+    fn get_cursor_position(&mut self) -> Result<ratatui::layout::Position, Self::Error> {
+        self.inner.get_cursor_position()
+    }
+
+    fn set_cursor_position<P: Into<ratatui::layout::Position>>(
+        &mut self,
+        position: P,
+    ) -> Result<(), Self::Error> {
+        self.moves.set(self.moves.get() + 1);
+        self.inner.set_cursor_position(position)
+    }
+
+    fn clear(&mut self) -> Result<(), Self::Error> {
+        self.inner.clear()
+    }
+
+    fn clear_region(&mut self, clear_type: ratatui::backend::ClearType) -> Result<(), Self::Error> {
+        self.inner.clear_region(clear_type)
+    }
+
+    fn size(&self) -> Result<ratatui::layout::Size, Self::Error> {
+        self.inner.size()
+    }
+
+    fn window_size(&mut self) -> Result<ratatui::backend::WindowSize, Self::Error> {
+        self.inner.window_size()
+    }
+
+    fn flush(&mut self) -> Result<(), Self::Error> {
+        self.inner.flush()
+    }
+}
+
+/// The frame a running surface draws with the prompt open, through the wrapper
+/// the event loop draws through, and the terminal's own count of the cursor
+/// commands that reached it.
+fn busy_prompt_frame(
+    app: &App,
+    terminal: &mut ratatui::Terminal<pearl_tui::Quiet<Watched<ratatui::backend::TestBackend>>>,
+) {
+    terminal
+        .draw(|frame| pearl_tui::draw_for_test(app, frame))
+        .expect("test draw");
+}
+
+gwt! {
+    given "a running task, the prompt open, and words being typed into it"
+    when "a busy frame redraws"
+    then "no cursor move reaches the terminal" {
+        use pearl_tui::Quiet;
+        let queue = Queue::new();
+        let (id, _) = queue.append("read the parser");
+        queue.start(id).expect("the task starts");
+        let mut app = App::new(queue);
+        assert!(
+            app.busy(),
+            "nothing is running, so the surface redraws on no tick at all"
+        );
+        app.handle_key(key(KeyCode::Char('a')));
+        // The person is typing: the words are in the draft and the caret is
+        // where the input method draws its unconfirmed spelling. The
+        // composition itself is the terminal's, not the surface's; what the
+        // surface owes it is a caret that holds still.
+        app.paste("ip");
+        assert!(app.is_prompting(), "the prompt is not open");
+
+        let mut terminal = ratatui::Terminal::new(Quiet::new(Watched::new(
+            ratatui::backend::TestBackend::new(50, 12),
+        )))
+        .expect("test backend");
+
+        // The first frame writes the screen and puts the caret on the prompt:
+        // that is the one frame whose moves are expected.
+        app.pulse.set(0);
+        busy_prompt_frame(&app, &mut terminal);
+        let settled = terminal.backend().inner().moves();
+        let at = terminal.backend().inner().terminal().cursor_position();
+        assert_eq!(
+            at.y, 11,
+            "the caret is not on the prompt's row, so the spelling anchors elsewhere"
+        );
+        // Visibility is not asserted here: `Quiet` assumes a terminal that is
+        // already showing its cursor and forwards no show of its own, so the
+        // test backend's own flag stays at the `false` it was built with. What
+        // the surface owes the input method is the caret's place, and that is
+        // the row above.
+
+        // Every tick after it: the flow of light on the queue's title changes
+        // the screen, and the caret must still not be walked anywhere.
+        for phase in 1..6u64 {
+            app.pulse.set(phase);
+            busy_prompt_frame(&app, &mut terminal);
+            let now = terminal.backend().inner().moves();
+            assert_eq!(
+                now, settled,
+                "frame {phase} wrote {} cursor command(s), so the spelling moved under the hands",
+                now - settled
+            );
+        }
     }
 }

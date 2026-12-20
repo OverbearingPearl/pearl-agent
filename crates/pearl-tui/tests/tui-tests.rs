@@ -54,7 +54,7 @@ fn given_a_settled_row_when_it_committed_then_the_commit_glyph_wins() {
 fn given_states_when_badged_then_each_has_a_distinct_glyph() {
     assert_ne!(badge(NodeState::Running), badge(NodeState::Done));
     assert_eq!(badge(NodeState::AwaitingInput), "?");
-    assert_eq!(badge(NodeState::Paused), "‖");
+    assert_eq!(badge(NodeState::Paused), "¦");
 }
 
 #[rstest]

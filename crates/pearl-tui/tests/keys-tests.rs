@@ -1602,7 +1602,7 @@ fn given_a_row_written_by_a_human_when_the_screen_is_drawn_then_it_says_the_row_
 
     let drawn = screen(&app, 100, 24);
     assert!(
-        drawn.contains("◇"),
+        drawn.contains("⋄"),
         "the row does not say it is the human's to start:\n{drawn}"
     );
     // The legend is fitted from its end, so a hundred columns keeps the keys

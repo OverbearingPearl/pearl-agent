@@ -692,7 +692,7 @@ fn telemetry_header(app: &App, width: usize) -> Line<'static> {
         ));
         spans.push(Span::raw(" "));
     }
-    let right = if zh { "● 实时" } else { "● live" };
+    let right = if zh { "◉ 实时" } else { "◉ live" };
     let used: usize = spans.iter().map(|span| fit::width_of(&span.content)).sum();
     let rw = fit::width_of(right);
     if width >= used + rw + 1 {

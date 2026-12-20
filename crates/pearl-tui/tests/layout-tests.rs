@@ -540,7 +540,7 @@ fn given_a_narrow_queue_when_a_row_is_read_then_the_bill_stays_and_the_title_adm
     queue.charge(id, pearl_core::Cost::round(1234, 340, 2400));
     let app = App::new(queue);
     let screen = screen(&app, 36, 12);
-    let row = screen.lines().find(|l| l.contains('●')).unwrap_or_default();
+    let row = screen.lines().find(|l| l.contains('◉')).unwrap_or_default();
     // The bill is the reading; the title is the thing with a rest of it, and a
     // rest the human can ask for again is worth less than what the task cost.
     assert!(
@@ -1537,8 +1537,8 @@ fn given_a_topic_with_a_part_when_the_queue_is_read_then_the_part_steps_in_under
     // as a sibling of the topic it belongs to.
     assert!(
         below.starts_with("  ")
-            && below.contains("○ ↳ write the lexer")
-            && !below.starts_with("❯  ○"),
+            && below.contains("◌ ↳ write the lexer")
+            && !below.starts_with("❯  ◌"),
         "the part is not marked as belonging to its topic: {below}"
     );
     assert!(
@@ -2387,7 +2387,7 @@ fn given_a_root_list_with_a_topic_when_it_is_drawn_then_the_cursor_row_is_heavy_
     let topic_at = screen.lines().nth(topic_row).unwrap_or_default();
     let topic_x = topic_at.chars().position(|c| c == '◈').unwrap_or(0) as u16;
     let task_at = screen.lines().nth(task_row).unwrap_or_default();
-    let task_x = task_at.chars().position(|c| c == '○').unwrap_or(0) as u16;
+    let task_x = task_at.chars().position(|c| c == '◌').unwrap_or(0) as u16;
     let (topic_fg, topic_style) = pearl_tui::cell_style(&app, 80, 10, (topic_x, topic_row as u16));
     let (task_fg, task_style) = pearl_tui::cell_style(&app, 80, 10, (task_x, task_row as u16));
     assert_eq!(
@@ -2434,7 +2434,7 @@ fn given_the_cursor_on_a_topic_when_the_list_is_drawn_then_the_row_is_the_cursor
 }
 
 /// The gutter belongs to the hand, the badge column to the state: a cursor
-/// drawn with `●` said "running" on whatever row it stood on, and a running
+/// drawn with `◉` said "running" on whatever row it stood on, and a running
 /// task under the cursor wore the same mark twice, in two columns that mean
 /// different things.
 #[rstest]
@@ -2450,7 +2450,7 @@ fn given_a_running_task_and_the_cursor_on_another_when_the_list_is_drawn_then_th
 
     let busy = screen
         .lines()
-        .find(|line| line.contains('●') && line.contains("build the parser"))
+        .find(|line| line.contains('◉') && line.contains("build the parser"))
         .unwrap_or_else(|| panic!("the running task lost its badge:\n{screen}"));
     assert!(
         !busy.contains('❯'),
@@ -2461,7 +2461,7 @@ fn given_a_running_task_and_the_cursor_on_another_when_the_list_is_drawn_then_th
         .find(|line| line.contains('❯') && line.contains("write the grammar"))
         .unwrap_or_else(|| panic!("the hand is not on the row it was put on:\n{screen}"));
     assert!(
-        !cursor.contains('●'),
+        !cursor.contains('◉'),
         "the cursor is the running badge's glyph: {cursor:?}"
     );
 }
@@ -2576,7 +2576,7 @@ fn given_a_correction_not_yet_read_when_the_list_is_drawn_then_the_row_counts_it
     );
 }
 
-/// A task that ended badly is told apart by its `×` and its weight, not by
+/// A task that ended badly is told apart by its `✗` and its weight, not by
 /// swapping the terminal's two colours across the row. The reversed cell was a
 /// strap of the terminal's other colour inside a list the human reads line by
 /// line, on a row they never walked to; the glyph already separates this state
@@ -2594,7 +2594,7 @@ fn given_a_failed_task_when_the_list_is_drawn_then_no_cell_of_its_row_swaps_the_
     let screen = screen(&app, 80, 10);
     let row = screen
         .lines()
-        .position(|line| line.contains('\u{00d7}'))
+        .position(|line| line.contains('\u{2717}'))
         .unwrap_or_else(|| panic!("the state is not on any row:\n{screen}")) as u16;
     let reversed: Vec<u16> = (0..80)
         .filter(|x| {
