@@ -94,25 +94,45 @@ async fn given_a_row_waiting_for_the_write_lane_when_the_human_stops_it_then_the
 
 #[rstest]
 #[tokio::test]
-async fn given_a_writer_that_never_lets_go_when_the_wait_runs_past_its_bound_then_the_row_is_told_it_waited_for_the_lane()
+async fn given_a_writer_that_holds_the_lane_past_the_words_bound_when_this_row_keeps_waiting_then_it_is_still_waiting_and_the_lane_is_still_said()
  {
+    // The wait used to end at the bound and hand the round back to the model as
+    // a failed call, and the only call the model could make was the same one
+    // again -- three rounds bought to be told the same sentence. Now the wait
+    // goes on inside the call, and the bound only says again who holds it.
     let q = Queue::new();
     let a = running(&q, "writer");
     let b = running(&q, "waiter");
     let lane = WriteLane::new();
-    let _held = lane
+    let held = lane
         .acquire(&q, a, "writer", Duration::from_secs(5))
         .await
         .unwrap();
-    let ended = lane
-        .acquire(&q, b, "waiter", Duration::from_millis(40))
-        .await;
+    let waiting = lane.clone();
+    let q2 = q.clone();
+    let asked = tokio::spawn(async move {
+        waiting
+            .acquire(&q2, b, "waiter", Duration::from_millis(40))
+            .await
+            .map(|_| ())
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(
-        ended.is_err(),
-        "a stuck writer was allowed to hold every row"
+        !asked.is_finished(),
+        "a bound ended a wait the model would only ask again"
     );
     assert_eq!(
-        ended.unwrap_err().to_string(),
-        "waited 40ms for the write lane"
+        q.get(b).unwrap().activity.as_deref(),
+        Some("waiting for the write lane: writer is writing"),
+        "the row stopped saying who holds the lane"
+    );
+    drop(held);
+    let ended = tokio::time::timeout(Duration::from_secs(1), asked)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        ended.is_ok(),
+        "the lane arrived and the waiting row was never told"
     );
 }

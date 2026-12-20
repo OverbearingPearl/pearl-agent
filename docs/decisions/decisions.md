@@ -126,4 +126,5 @@
 | 0127 | [A task reads the live surface and a new build replays it](0127-a-task-reads-the-live-surface-and-a-new-build-replays-it.md) | Accepted |
 | 0128 | [Why a commit hook's own caches are inside the write root and a sandbox is never nested](0128-why-a-commit-hook-s-own-caches-are-inside-the-write-root-and-a-sandbox-is-never-nested.md) | Accepted |
 | 0129 | [Why the round limit opens the row the answer named, and why PEARL's own rows are drawn dim](0129-why-the-round-limit-opens-the-row-the-answer-named-and-why-pearl-s-own-rows-are-drawn-dim.md) | Accepted |
+| 0130 | [Why a wait on the write lane is ended by the human and not by a clock](0130-why-a-wait-on-the-write-lane-is-ended-by-the-human-and-not-by-a-clock.md) | Accepted |
 

@@ -18,9 +18,10 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-/// How long a line will wait for another line to finish writing before it
-/// gives the round back to the model. A writer in a long command or a human
-/// question must not hold every other line hostage.
+/// How often a waiting row says again in its report who holds the write lane.
+/// It is not a bound on the wait: a bound here handed the round back to the
+/// model as a failed call, and the model's only next move was the same call
+/// again, so three rounds were bought to be told the same sentence.
 const WRITE_WAIT: Duration = Duration::from_secs(60);
 
 /// Why a wait on a command ended. A command the wait killed is not the same
@@ -212,6 +213,8 @@ impl ToolRegistry {
         match lane.acquire(&queue, id, self.who(), WRITE_WAIT).await {
             Ok(guard) => Ok((Some(guard), Policy::WorkspaceWrite)),
             Err(LaneWait::Cancelled) => Err(String::from("stopped: this row is no longer running")),
+            // No clock ends this wait (ADR 130): the lane is held until the
+            // writer lets go or the human takes this row away.
             Err(LaneWait::TimedOut(at)) => Err(format!(
                 "stopped: waited {at:?} for the write lane; another line is still writing the trunk"
             )),

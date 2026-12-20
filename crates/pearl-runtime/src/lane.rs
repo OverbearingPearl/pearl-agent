@@ -104,14 +104,17 @@ impl<I: Copy + Eq + Hash> LineClaims<I> {
     }
 }
 
-/// Why a wait on the lane ended without it. Both are facts the row can read:
-/// one says a key ended the wait, the other says how long it waited before
-/// giving up.
+/// Why a wait on the lane ended without it. One fact the row can read: a key
+/// ended the wait.
+///
+/// `TimedOut` is kept for the callers that name it and is no longer produced
+/// by `acquire`: a bound that ended a wait was a round the model paid for to
+/// ask the same thing again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaneWait {
     /// The row is no longer running: the human stopped or held it.
     Cancelled,
-    /// The writer kept the lane past the bound this row could wait.
+    /// Never produced by `acquire`; a wait goes on while the row runs.
     TimedOut(Duration),
 }
 
@@ -151,37 +154,45 @@ impl WriteLane {
     }
 
     /// Wait for the lane, saying in the row's report that the wait is on, and
-    /// leaving as soon as the human takes the row away or the bound runs out.
-    /// The row stays `Running` throughout: the round is in its tool call, and
-    /// nothing is re-sent when the lane arrives.
+    /// leaving only when the human takes the row away. The row stays `Running`
+    /// throughout: the round is in its tool call, and nothing is re-sent when
+    /// the lane arrives.
+    ///
+    /// `said_every` is how often the row says again who holds the lane, not how
+    /// long the row is willing to wait. A wait that gave up at a bound handed
+    /// the round back to the model as a failed call, and the only call the
+    /// model could make was the same one again: three rounds in a row were
+    /// bought to be told the same sentence, sixty thousand tokens for not one
+    /// byte written. A writer stuck on a human question is a wait the human
+    /// ends by taking the row away, not one the clock ends.
     pub async fn acquire<Q: LaneQueue>(
         &self,
         queue: &Q,
         id: Q::Id,
         who: impl Into<String>,
-        bound: Duration,
+        said_every: Duration,
     ) -> Result<WriteGuard, LaneWait> {
         let who = who.into();
-        let began = Instant::now();
-        let mut said = false;
+        let mut said_at: Option<Instant> = None;
         loop {
             {
                 let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
                 if held.is_none() {
-                    *held = Some(who);
+                    *held = Some(who.clone());
                     return Ok(WriteGuard { lane: self.clone() });
                 }
-                if !said {
+                let due = match said_at {
+                    Some(at) => at.elapsed() >= said_every,
+                    None => true,
+                };
+                if due {
                     let by = held.as_deref().unwrap_or("another line");
                     queue.note_waiting(id, by);
-                    said = true;
+                    said_at = Some(Instant::now());
                 }
             }
             if !queue.is_running(id) {
                 return Err(LaneWait::Cancelled);
-            }
-            if began.elapsed() >= bound {
-                return Err(LaneWait::TimedOut(bound));
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
