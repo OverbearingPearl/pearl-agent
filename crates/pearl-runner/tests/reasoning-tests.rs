@@ -19,7 +19,11 @@ struct Thinker {
 }
 
 impl Provider for Thinker {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         self.seen.lock().unwrap().push(
             request
                 .messages

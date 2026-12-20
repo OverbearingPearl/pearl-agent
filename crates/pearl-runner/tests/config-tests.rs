@@ -26,7 +26,11 @@ impl Recorder {
 }
 
 impl Provider for Recorder {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         // A fold asks for a summary; anything else is a round of work.
         let folding = request
             .messages
@@ -151,7 +155,11 @@ struct Refuses {
 }
 
 impl Provider for Refuses {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         // A correction the runner writes to price a row is its own turn, not
         // a request the endpoint refused. Answer it without counting it, so
         // the story still sees only the refusal and its retry.

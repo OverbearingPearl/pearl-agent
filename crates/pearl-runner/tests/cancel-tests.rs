@@ -21,7 +21,11 @@ struct Stopper {
 }
 
 impl Provider for Stopper {
-    async fn complete(&self, _request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         let mut calls = self.calls.lock().unwrap();
         *calls += 1;
         if *calls == 1 {

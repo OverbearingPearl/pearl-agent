@@ -31,10 +31,6 @@ impl Streaming {
 }
 
 impl Provider for Streaming {
-    async fn complete(&self, _request: CompletionRequest) -> Result<Completion, ProviderError> {
-        Err(ProviderError::Transport(String::from("complete called")))
-    }
-
     async fn stream(
         &self,
         _request: CompletionRequest,

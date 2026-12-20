@@ -17,7 +17,11 @@ struct CapturingProvider {
 }
 
 impl Provider for CapturingProvider {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         let last = request.messages.last().map(|m| m.content.clone());
         *self.last.lock().unwrap() = last;
         Ok(Completion {

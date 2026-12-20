@@ -33,7 +33,11 @@ struct Grower {
 }
 
 impl Provider for Grower {
-    async fn complete(&self, _request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         let round = self.asked.fetch_add(1, Ordering::SeqCst);
         // Prompt, completion, and how much of the prompt the cache served:
         // the first round has nothing cached yet, and every round after it was
@@ -176,7 +180,11 @@ async fn given_a_first_round_when_the_report_is_read_then_it_does_not_say_the_sa
 struct Served;
 
 impl Provider for Served {
-    async fn complete(&self, _request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         let mut done = Completion::text("the answer is written", "mock");
         done.usage = Usage {
             prompt_tokens: 10_000,
@@ -318,7 +326,11 @@ struct ManyReads {
 }
 
 impl Provider for ManyReads {
-    async fn complete(&self, _request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
             let mut call = Completion::text(
                 String::from(

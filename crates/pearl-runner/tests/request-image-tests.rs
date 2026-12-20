@@ -22,7 +22,11 @@ struct Asker {
 }
 
 impl Provider for Asker {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         self.seen.lock().unwrap().push(request);
         let mut calls = self.calls.lock().unwrap();
         *calls += 1;

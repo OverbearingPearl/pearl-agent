@@ -9,7 +9,7 @@
 | 0005 | [Why the Windows sandbox is AppContainer and a Job Object](0005-why-the-windows-sandbox-is-appcontainer-and-a-job-object.md) | Accepted |
 | 0007 | [Why folding is a projection](0007-why-folding-is-a-projection.md) | Accepted, amended by [16](0016-why-a-fold-writes-its-summary-to-the-log.md) |
 | 0008 | [Why edits are anchored and revertible](0008-why-edits-are-anchored-and-revertible.md) | Accepted. Amended by [66](0066-why-the-row-is-the-unit-of-undo.md) |
-| 0009 | [Why one provider interface](0009-why-one-provider-interface.md) | Accepted |
+| 0009 | [Why one provider interface](0009-why-one-provider-interface.md) | Superseded by [126](0126-why-stream-is-the-provider-s-one-method.md). |
 | 0010 | [Why steering drains at the boundary](0010-why-steering-drains-at-the-boundary.md) | Accepted |
 | 0011 | [Why the view is single-focus and flat](0011-why-the-view-is-single-focus-and-flat.md) | Accepted |
 | 0012 | [Why non-core parts use existing crates](0012-why-non-core-parts-use-existing-crates.md) | Accepted |
@@ -121,5 +121,6 @@
 | 0122 | [Why the embedding face is a crate in this workspace](0122-why-the-embedding-face-is-a-crate-in-this-workspace.md) | Accepted |
 | 0123 | [Why the working budget, safe folds and retries are runtime guarantees](0123-why-the-working-budget-safe-folds-and-retries-are-runtime-guarantees.md) | Accepted. Amends [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). Amended by [124](0124-why-a-row-states-a-price-without-a-gate.md). |
 | 0124 | [Why a row states a price without a gate](0124-why-a-row-states-a-price-without-a-gate.md) | Accepted. Amends [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
-| 0125 | [Why answers stream and the wait is read as ttft and tpot](0125-why-answers-stream-and-the-wait-is-read-as-ttft-and-tpot.md) | Accepted. Supersedes [116](0116-why-gemini-starts-with-generatecontent.md). |
+| 0125 | [Why answers stream and the wait is read as ttft and tpot](0125-why-answers-stream-and-the-wait-is-read-as-ttft-and-tpot.md) | Accepted. Supersedes [116](0116-why-gemini-starts-with-generatecontent.md). Amended by [126](0126-why-stream-is-the-provider-s-one-method.md). |
+| 0126 | [Why stream is the provider's one method](0126-why-stream-is-the-provider-s-one-method.md) | Accepted. Amends [125](0125-why-answers-stream-and-the-wait-is-read-as-ttft-and-tpot.md); supersedes [9](0009-why-one-provider-interface.md). |
 

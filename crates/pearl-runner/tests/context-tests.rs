@@ -18,7 +18,11 @@ struct Reader {
 }
 
 impl Provider for Reader {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         self.asked.lock().unwrap().push(request);
         let round = self.rounds.fetch_add(1, Ordering::SeqCst);
         if round < self.fail_times {

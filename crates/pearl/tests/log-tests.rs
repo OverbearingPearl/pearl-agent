@@ -382,9 +382,10 @@ fn given_a_log_whose_ground_was_written_by_an_older_build_when_it_is_opened_then
 struct Spender;
 
 impl pearl_provider::Provider for Spender {
-    async fn complete(
+    async fn stream(
         &self,
         _request: pearl_provider::CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
     ) -> Result<pearl_provider::Completion, pearl_provider::ProviderError> {
         let mut done = pearl_provider::Completion::text("the parser is written", "mock");
         done.reasoning = Some("I will read the grammar first".to_string());

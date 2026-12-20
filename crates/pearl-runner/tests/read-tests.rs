@@ -145,7 +145,11 @@ async fn given_a_read_of_a_range_when_the_task_runs_then_the_row_names_the_range
         args: String,
     }
     impl Provider for Reader {
-        async fn complete(&self, _r: CompletionRequest) -> Result<Completion, ProviderError> {
+        async fn stream(
+            &self,
+            _r: CompletionRequest,
+            _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+        ) -> Result<Completion, ProviderError> {
             if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
                 return Ok(Completion {
                     content: String::from(

@@ -16,7 +16,11 @@ struct Folding {
 }
 
 impl Provider for Folding {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         self.asked.lock().unwrap().push(request);
         let mut calls = self.calls.lock().unwrap();
         let round = *calls;

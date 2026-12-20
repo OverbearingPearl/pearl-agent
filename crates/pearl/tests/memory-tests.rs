@@ -168,9 +168,10 @@ fn fat(snapshot: &str, answer: &str) -> String {
 struct Answerer;
 
 impl pearl_provider::Provider for Answerer {
-    async fn complete(
+    async fn stream(
         &self,
         _request: pearl_provider::CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
     ) -> Result<pearl_provider::Completion, pearl_provider::ProviderError> {
         Ok(pearl_provider::Completion::text(
             "here is what I found",
@@ -284,9 +285,10 @@ struct Note {
 }
 
 impl pearl_provider::Provider for Note {
-    async fn complete(
+    async fn stream(
         &self,
         request: pearl_provider::CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
     ) -> Result<pearl_provider::Completion, pearl_provider::ProviderError> {
         let words: Vec<String> = request.messages.iter().map(|m| m.content.clone()).collect();
         *self.seen.lock().unwrap() = words;
@@ -507,9 +509,10 @@ struct Rower {
 }
 
 impl pearl_provider::Provider for Rower {
-    async fn complete(
+    async fn stream(
         &self,
         _request: pearl_provider::CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
     ) -> Result<pearl_provider::Completion, pearl_provider::ProviderError> {
         // One round of shell work, then the answer: a row that costs a command
         // as well as a reply, which is the shape a real task has.

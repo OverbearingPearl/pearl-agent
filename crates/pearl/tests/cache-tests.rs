@@ -47,7 +47,11 @@ impl Printer {
 }
 
 impl Provider for Printer {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         self.asked.lock().unwrap().push(request);
         let mut done = if self.done.fetch_add(1, Ordering::SeqCst) < self.rounds {
             Completion {
@@ -142,7 +146,11 @@ struct Trend {
 }
 
 impl Provider for Trend {
-    async fn complete(&self, _request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         let next = {
             let mut plan = self.plan.lock().unwrap();
             if plan.is_empty() {

@@ -30,7 +30,11 @@ impl Plan {
 }
 
 impl Provider for Plan {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         self.asked.lock().unwrap().push(request);
         let n = self.round.fetch_add(1, Ordering::SeqCst);
         let Some(calls) = self.plan.get(n) else {

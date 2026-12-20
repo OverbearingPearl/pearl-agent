@@ -34,7 +34,11 @@ impl Full {
 }
 
 impl Provider for Full {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         // Read the file in the shell this platform runs. `head` is an MSYS
         // program on Windows and the sandbox cannot start it, so the story
         // would ask for five small errors and never reach the window.

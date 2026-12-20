@@ -199,7 +199,11 @@ async fn given_a_search_that_found_something_when_the_row_names_it_then_it_says_
 
     struct Finder(AtomicUsize);
     impl Provider for Finder {
-        async fn complete(&self, _r: CompletionRequest) -> Result<Completion, ProviderError> {
+        async fn stream(
+            &self,
+            _r: CompletionRequest,
+            _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+        ) -> Result<Completion, ProviderError> {
             if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
                 return Ok(Completion {
                     content: String::from(

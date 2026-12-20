@@ -18,7 +18,11 @@ struct Asker {
 }
 
 impl Provider for Asker {
-    async fn complete(&self, _request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         let mut calls = self.calls.lock().unwrap();
         *calls += 1;
         if *calls == 1 {
@@ -149,7 +153,11 @@ struct Remembering {
 }
 
 impl Provider for Remembering {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         let mut calls = self.calls.lock().unwrap();
         *calls += 1;
         if *calls == 1 {
@@ -277,7 +285,11 @@ const GLYPHS: &str =
     "which glyph reads as a cursor?\\n\\n1 \u{203a}  2 \u{276f}  3 \u{21a0}  4 \u{21a6}";
 
 impl Provider for Listed {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         // The fold is asked for a page, and a page is not a round.
         let folding = request
             .messages

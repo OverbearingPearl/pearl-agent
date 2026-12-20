@@ -30,7 +30,11 @@ impl Trend {
 }
 
 impl Provider for Trend {
-    async fn complete(&self, _request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         let next = {
             let mut plan = self.plan.lock().unwrap();
             if plan.is_empty() {

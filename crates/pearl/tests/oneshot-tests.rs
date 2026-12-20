@@ -17,7 +17,11 @@ use tempfile::TempDir;
 struct Sayer;
 
 impl Provider for Sayer {
-    async fn complete(&self, _request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         Ok(Completion {
             content: String::from("ninety lines of the same sentence"),
             reasoning: None,
@@ -37,7 +41,11 @@ impl Provider for Sayer {
 struct Refuser;
 
 impl Provider for Refuser {
-    async fn complete(&self, _request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         Err(ProviderError::Refused {
             status: 401,
             message: String::from("authentication failed: no key for this model"),

@@ -24,7 +24,11 @@ struct MidRowWriter {
 }
 
 impl Provider for MidRowWriter {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         self.asked.lock().unwrap().push(request);
         let n = self.round.fetch_add(1, Ordering::SeqCst);
         if n == 0 {

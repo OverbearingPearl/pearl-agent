@@ -10,7 +10,11 @@ use tempfile::TempDir;
 struct Sayer;
 
 impl Provider for Sayer {
-    async fn complete(&self, _request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         Ok(Completion::text("triage done", "mock"))
     }
 }

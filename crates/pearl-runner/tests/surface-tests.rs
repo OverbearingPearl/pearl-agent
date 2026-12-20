@@ -49,7 +49,11 @@ impl Talker {
 }
 
 impl Provider for Talker {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         // The runner asks once on its own to price a row that answered without
         // one. That retry is not a request this surface placed, so it neither
         // counts as a call nor moves the answer number: the retry says again

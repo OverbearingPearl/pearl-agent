@@ -20,7 +20,11 @@ struct Talker {
 }
 
 impl Provider for Talker {
-    async fn complete(&self, _request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         self.round.fetch_add(1, Ordering::SeqCst);
         Ok(Completion::text("answered by the runner", "mock"))
     }
@@ -104,7 +108,11 @@ struct Drafter {
 }
 
 impl Provider for Drafter {
-    async fn complete(&self, _request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         if self.round.fetch_add(1, Ordering::SeqCst) > 0 {
             return Ok(Completion::text("wrote it", "mock"));
         }

@@ -11,7 +11,11 @@ use tempfile::TempDir;
 struct FixedProvider(&'static str);
 
 impl Provider for FixedProvider {
-    async fn complete(&self, _request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         Ok(Completion {
             content: self.0.to_string(),
             reasoning: None,
@@ -91,7 +95,11 @@ struct TwoReadsThenFinal {
 }
 
 impl Provider for TwoReadsThenFinal {
-    async fn complete(&self, _request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
         let tool_calls = if n == 0 {
             vec![
@@ -138,7 +146,11 @@ struct ToolThenFinal {
 }
 
 impl Provider for ToolThenFinal {
-    async fn complete(&self, _request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
         if n == 0 {
             Ok(Completion {
@@ -175,7 +187,11 @@ struct TwoThenFinal {
 }
 
 impl Provider for TwoThenFinal {
-    async fn complete(&self, _request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
         let tool_calls = if n == 0 {
             vec![
@@ -413,7 +429,11 @@ struct CorrectedWhileAsking {
 }
 
 impl Provider for CorrectedWhileAsking {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
         if n == 0 {
             // The human, mid-round. Steering a running task is legal, and it
@@ -495,7 +515,11 @@ struct AsksFirst {
 }
 
 impl Provider for AsksFirst {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
         if n == 0 {
             Ok(Completion {
@@ -588,7 +612,11 @@ struct ReadsThenAnswers {
 }
 
 impl Provider for ReadsThenAnswers {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
         *self.seen.lock().unwrap() = request.messages.iter().map(|m| m.content.clone()).collect();
         Ok(match n {
@@ -732,7 +760,11 @@ struct CancelledWhileReading {
 }
 
 impl Provider for CancelledWhileReading {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
         *self.seen.lock().unwrap() = request.messages.iter().map(|m| m.content.clone()).collect();
         *self.wire.lock().unwrap() = request.messages.clone();
@@ -839,7 +871,11 @@ struct CancelledAfterTheRead {
 }
 
 impl Provider for CancelledAfterTheRead {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
         *self.wire.lock().unwrap() = request.messages.clone();
         Ok(match n {
@@ -930,7 +966,11 @@ struct WillNotTakeMore {
 }
 
 impl Provider for WillNotTakeMore {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
         // A summarizer opens with the rules; a working request has no system
         // message at all. Only the second kind is refused for length here,
@@ -1044,7 +1084,11 @@ async fn given_an_endpoint_that_refuses_for_length_when_the_row_goes_on_then_it_
 struct Gone;
 
 impl Provider for Gone {
-    async fn complete(&self, _request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         Err(ProviderError::Transport(String::from("connection refused")))
     }
 }

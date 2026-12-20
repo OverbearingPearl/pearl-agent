@@ -24,7 +24,11 @@ impl Costly {
 }
 
 impl Provider for Costly {
-    async fn complete(&self, _request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         let n = self.round.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let page = if n == 0 {
             "```carry\nPAGE: the file was read.\nstill owed: none.\n```\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```"
@@ -106,7 +110,11 @@ async fn given_a_history_over_the_window_when_it_folds_then_the_gauge_counts_the
 struct Cached;
 
 impl Provider for Cached {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         // The runner asks once on its own to price a row that answered without
         // one. That retry is a turn of the runner's, not a round the human's
         // cache was charged for twice: it says the same `ok` with no spend, so

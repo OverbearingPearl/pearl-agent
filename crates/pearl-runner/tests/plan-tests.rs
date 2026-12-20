@@ -15,7 +15,11 @@ struct Planned {
 }
 
 impl Provider for Planned {
-    async fn complete(&self, request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         self.asked.lock().unwrap().push(request);
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
         if n == 0 {
@@ -76,7 +80,11 @@ struct Unplanned {
 }
 
 impl Provider for Unplanned {
-    async fn complete(&self, _request: CompletionRequest) -> Result<Completion, ProviderError> {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(Completion::text("plain answer", "mock"))
     }

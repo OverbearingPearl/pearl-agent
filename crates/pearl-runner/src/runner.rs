@@ -1493,7 +1493,6 @@ impl<P: Provider + Sync> Runner<P> {
                 dialect: self.settings.dialect(),
                 window: self.settings.window(),
                 messages: request_messages,
-                stream: false,
                 // The tool schema stays byte-identical even on the forced
                 // answer round: clearing it changed the prompt prefix and made
                 // the last round a full-price cache miss.
@@ -2073,7 +2072,6 @@ impl<P: Provider + Sync> Runner<P> {
             dialect: self.settings.dialect(),
             window: self.settings.window(),
             messages,
-            stream: false,
             tools: vec![],
         };
         let began = std::time::Instant::now();

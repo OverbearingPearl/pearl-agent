@@ -193,9 +193,10 @@ struct Slowy {
 }
 
 impl pearl_provider::Provider for Slowy {
-    async fn complete(
+    async fn stream(
         &self,
         _request: pearl_provider::CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
     ) -> Result<pearl_provider::Completion, pearl_provider::ProviderError> {
         if let Some((queue, parent)) = &self.presses {
             if let Some(parent) = parent.get() {

@@ -4,7 +4,7 @@ Date: 2026-11-24
 
 ## Status
 
-Accepted
+Superseded by [126](0126-why-stream-is-the-provider-s-one-method.md).
 
 ## Context
 
