@@ -626,19 +626,6 @@ fn fold_cost(hash: u64, cost: &pearl_core::Cost) -> u64 {
     fold_u64(h, cost.actual_usd_nano.unwrap_or(0))
 }
 
-/// Whether the row has stopped for good. A row that is queued, running or
-/// waiting on the human is still going to say something; everything else has
-/// said all it will, so an unpriced row can admit it promised nothing rather
-/// than claiming an estimate still on its way.
-fn row_ended(state: pearl_core::NodeState) -> bool {
-    !matches!(
-        state,
-        pearl_core::NodeState::Queued
-            | pearl_core::NodeState::Running
-            | pearl_core::NodeState::AwaitingInput
-    )
-}
-
 /// The report as the pane draws it: the whole document, in order, whether or
 /// not it fits. The pane shows the window its offset names, and a story can
 /// read what is beyond the glass without a terminal to scroll.
@@ -715,18 +702,10 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
                 digest = fold(digest, image.label.as_bytes());
                 digest = fold(digest, image.name.as_bytes());
             }
-            // The promise is drawn above the rounds, so a plan that lands
-            // without a bill moving is a row that keeps saying it promised
-            // nothing. A row still running without a price says it is still
-            // estimating, so the three states have to fold differently or the
-            // line keeps claiming an estimate the row has not made, or drops
-            // "nothing" the moment the row ends.
-            let plan_tag: u8 = match n.plan {
-                Some(_) => 2,
-                None if row_ended(n.state) && !n.bills.is_empty() => 0,
-                None => 1,
-            };
-            digest = fold(digest, &[plan_tag]);
+            // The promise line is drawn above the rounds and only from a plan:
+            // an unpriced row draws none at all, so the plan landing is the
+            // one move that changes what stands above the bills.
+            digest = fold(digest, &[u8::from(n.plan.is_some())]);
             if let Some(plan) = n.plan {
                 digest = fold(digest, &plan.rounds.to_le_bytes());
                 digest = fold(digest, &plan.tokens.to_le_bytes());
@@ -843,28 +822,15 @@ fn lay_out(
     // tells you what it cost; the bills tell you which round was expensive.
     if let Some(n) = node {
         // What the row said the work would cost, above what each round has
-        // paid for it: a promise read after the spend is not a promise, and a
-        // row that began without a price says so rather than leaving the
-        // human to work out why no number is on the page. A row whose first
-        // answer has not come back yet has billed nothing and promised
-        // nothing, so the line waits for the first bill instead of claiming
-        // an estimate the row has not made.
-        let promise = match n.plan {
-            Some(plan) => Some(plan.to_string()),
-            // A row that spent something and never said what it would spend
-            // can only own up to it once it has stopped: a row still going is
-            // estimating, and one that has not billed yet has nothing to
-            // account for and keeps the quiet page a plain reply deserves.
-            None if row_ended(n.state) && !n.bills.is_empty() => Some(String::from("nothing")),
-            None if !n.bills.is_empty() || n.state == pearl_core::NodeState::Running => {
-                Some(String::from("estimating…"))
-            }
-            None => None,
-        };
-        if let Some(promise) = promise {
+        // paid for it: a promise read after the spend is not a promise. Only a
+        // plan makes a promise line. An unpriced row draws none -- "estimating"
+        // and "nothing" were one absence said two ways, and the top of the
+        // report changed its words while the bills under it stood still, which
+        // reads as an estimate that moved.
+        if let Some(plan) = n.plan {
             lines.push(Line::from(vec![
                 Span::styled("promised", style::key()),
-                Span::styled(format!(" {promise}"), dim),
+                Span::styled(format!(" {plan}"), dim),
             ]));
         }
         for (i, bill) in n.bills.iter().enumerate() {

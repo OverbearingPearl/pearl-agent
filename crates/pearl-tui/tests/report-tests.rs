@@ -1117,12 +1117,12 @@ fn given_a_row_that_priced_its_work_when_the_report_is_read_then_the_promise_sit
     );
 }
 
-// The other half: a row whose first answer carried no price is a row the
-// human can recognise as unpriced, not one that hid its promise. Half a price
-// is no price, and "promised nothing" is the fact.
+// The other half: a row whose first answer carried no price draws no promise
+// line at all. Half a price is no price, and "estimating…" then "nothing"
+// were the same absence said two ways -- the top of the report changed its
+// words while the spend under it stood still.
 #[rstest]
-fn given_a_row_that_began_without_a_price_when_the_report_is_read_then_it_says_it_promised_nothing()
-{
+fn given_a_row_that_began_without_a_price_when_the_report_is_read_then_no_promise_is_drawn() {
     let queue = Queue::new();
     let (id, _) = queue.append("say hello");
     queue.start(id).unwrap();
@@ -1130,14 +1130,111 @@ fn given_a_row_that_began_without_a_price_when_the_report_is_read_then_it_says_i
 
     let screen = render_to_string(&queue, 80, 24);
     assert!(
-        screen.contains("promised estimating…"),
-        "a row still going that priced nothing did not say it was estimating:\n{screen}"
+        !screen.contains("promised"),
+        "a row still going that priced nothing drew a promise:\n{screen}"
     );
 
     queue.fail(id, "provider: connection refused").unwrap();
     let screen = render_to_string(&queue, 80, 24);
     assert!(
-        screen.contains("promised nothing"),
-        "a row that ended with nothing priced said nothing about it:\n{screen}"
+        !screen.contains("promised"),
+        "a row that ended without a price drew a promise:\n{screen}"
+    );
+}
+
+// A round's note says what was asked, not whether it worked: `bash cargo test`
+// that came apart on round 3 of a row that ended `✓` was a failure nobody could
+// read back. The exit is the one fact the report was missing.
+#[rstest]
+fn given_a_round_whose_command_came_apart_when_the_report_is_read_then_the_exit_is_on_its_line() {
+    use ratatui::style::Modifier;
+    let queue = Queue::new();
+    let (id, _) = queue.append("write the parser");
+    queue.start(id).unwrap();
+    queue.charge(id, round(1));
+    queue.mark_round(id, pearl_core::RoundOutcome::Exit(101));
+
+    let lines = pearl_tui::report_lines(&App::new(queue.clone()), 80);
+    let line = lines
+        .iter()
+        .find(|line| line.to_string().trim_start().starts_with("round 1"))
+        .expect("the round that failed has no line");
+    let said = line.to_string();
+    assert!(
+        said.contains("✗ 101"),
+        "a round that exited 101 did not say so: {said}"
+    );
+    let mark = line
+        .spans
+        .iter()
+        .find(|span| span.content.contains("✗ 101"))
+        .expect("the exit was drawn, but not as a span of its own");
+    // Weight, not a coloured ground: a round's line is one of many the eye
+    // passes over, and a background block there is noise (ADR 0024).
+    assert_eq!(
+        mark.style.bg, None,
+        "a failed round was given a ground of its own: {:?}",
+        mark.style.bg
+    );
+    assert!(
+        mark.style.add_modifier.contains(Modifier::BOLD),
+        "the exit carries no weight of its own: {:?}",
+        mark.style.add_modifier
+    );
+}
+
+// The other half: a round that did what it was asked says nothing about it.
+// A mark on every round is a mark on no round, and the page was quiet before.
+#[rstest]
+fn given_a_round_that_worked_when_the_report_is_read_then_its_line_says_nothing_of_failure() {
+    let queue = Queue::new();
+    let (id, _) = queue.append("write the parser");
+    queue.start(id).unwrap();
+    queue.charge(id, round(1));
+
+    let screen = render_to_string(&queue, 80, 24);
+    assert!(
+        !screen.contains('✗'),
+        "a round that worked carried a cross:\n{screen}"
+    );
+    let said: Vec<String> = pearl_tui::report_lines(&App::new(queue), 80)
+        .iter()
+        .map(|line| line.to_string())
+        .filter(|row| row.trim_start().starts_with("round 1"))
+        .collect();
+    assert_eq!(said.len(), 1, "the round's line was not drawn: {said:?}");
+    assert!(
+        said[0].contains("bash cargo test"),
+        "the note the round was charged for was not on its line: {said:?}"
+    );
+}
+
+// A read that found nothing and an edit the sandbox refused are the same kind
+// of news as a non-zero exit: the round did not do what was asked, in its own
+// words. The words go on the line, not a code we would have had to invent.
+#[rstest]
+fn given_a_round_refused_in_its_own_words_when_the_report_is_read_then_the_words_are_on_its_line() {
+    let queue = Queue::new();
+    let (id, _) = queue.append("write the parser");
+    queue.start(id).unwrap();
+    queue.charge(id, round(1));
+    queue.mark_round(
+        id,
+        pearl_core::RoundOutcome::Refused("read-only: no dir".into()),
+    );
+
+    let said: Vec<String> = pearl_tui::report_lines(&App::new(queue), 80)
+        .iter()
+        .map(|line| line.to_string())
+        .filter(|row| row.trim_start().starts_with("round 1"))
+        .collect();
+    assert_eq!(said.len(), 1, "the round's line was not drawn: {said:?}");
+    assert!(
+        said[0].contains("read-only: no dir"),
+        "a refused round did not say why: {said:?}"
+    );
+    assert!(
+        said[0].contains('✗') && said[0].contains("bash cargo test"),
+        "the refusal did not ride on the round's own note: {said:?}"
     );
 }
