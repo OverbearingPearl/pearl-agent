@@ -1685,7 +1685,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-agent"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -1738,14 +1738,14 @@ source = "git+https://github.com/OverbearingPearl/pearl-clipboard.git?rev=7b765d
 
 [[package]]
 name = "pearl-context"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "rstest",
 ]
 
 [[package]]
 name = "pearl-core"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "pearl-gwt",
  "pearl-image",
@@ -1761,8 +1761,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-emacs"
-version = "0.2.6"
-source = "git+https://github.com/OverbearingPearl/pearl-emacs.git?rev=ffa1cd242fbdb555fc210f1d50ca48d1a7e689b8#ffa1cd242fbdb555fc210f1d50ca48d1a7e689b8"
+version = "0.2.7"
+source = "git+https://github.com/OverbearingPearl/pearl-emacs.git?rev=503a22bc4e7afbc828deef93f621cd81243feb05#503a22bc4e7afbc828deef93f621cd81243feb05"
 dependencies = [
  "pearl-text",
  "unicode-width",
@@ -1797,7 +1797,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-host"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "pearl-core",
  "pearl-log",
@@ -1812,7 +1812,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-image"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "image",
  "serde",
@@ -1820,7 +1820,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-log"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "pearl-context",
  "pearl-image",
@@ -1887,7 +1887,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-runner"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "futures",
  "jiff",
@@ -1909,7 +1909,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-runtime"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "rstest",
  "tokio",
@@ -1917,7 +1917,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-sandbox"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "landlock",
  "rstest",
@@ -1937,12 +1937,12 @@ dependencies = [
 
 [[package]]
 name = "pearl-text"
-version = "0.1.4"
-source = "git+https://github.com/OverbearingPearl/pearl-text.git#4d6e2fb4e3bea80cddddad9b5260b79bc02e69e4"
+version = "0.1.5"
+source = "git+https://github.com/OverbearingPearl/pearl-text.git#ba53ade13f135a27cd541048cc3a87e3389ef516"
 
 [[package]]
 name = "pearl-tools"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "pearl-sandbox",
  "rstest",
@@ -1955,7 +1955,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-tui"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "crossterm",
  "pearl-balance",
@@ -1979,8 +1979,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-vim"
-version = "0.2.3"
-source = "git+https://github.com/OverbearingPearl/pearl-vim.git?rev=f938253e92a1bb087850f40daa3a65f76979481f#f938253e92a1bb087850f40daa3a65f76979481f"
+version = "0.2.4"
+source = "git+https://github.com/OverbearingPearl/pearl-vim.git?rev=6e108028212ba16ff3dcf4d7e35f149d27b14e5f#6e108028212ba16ff3dcf4d7e35f149d27b14e5f"
 dependencies = [
  "pearl-text",
  "unicode-width",
