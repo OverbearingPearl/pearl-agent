@@ -182,7 +182,7 @@ fn given_a_launch_with_spend_when_the_dashboard_is_read_then_each_curve_names_it
 }
 
 fn measured_app() -> App {
-    let mut app = billed_app();
+    let app = billed_app();
     let at = now();
     app.gauge.charge_at(
         Cost {
@@ -367,4 +367,95 @@ fn given_memory_and_a_fold_when_the_header_is_tight_then_both_stay_beside_the_ke
         !first.contains('↑'),
         "the bill squeezed the footprint or the fold out:\n{first}"
     );
+}
+
+#[rstest]
+fn given_a_trigger_that_is_a_short_fraction_when_the_dashboard_names_it_then_both_cards_say_the_same_fraction()
+ {
+    let mut app = billed_app();
+    app.settings.apply("trigger 0.375").unwrap();
+    app.handle_key(key(KeyCode::Char('d')));
+    let drawn = screen(&app, 140, 45);
+    let line = drawn
+        .lines()
+        .find(|line| line.contains("fold "))
+        .unwrap_or_default();
+    assert!(
+        line.contains("fold ⅜"),
+        "the model card did not spell the trigger as the setting's fraction: {line:?}\n{drawn}"
+    );
+    assert!(
+        !line.contains("fold 37%"),
+        "the model card rounded the trigger to a percentage nobody set: {line:?}\n{drawn}"
+    );
+}
+
+#[rstest]
+fn given_a_bill_older_than_a_day_when_the_dashboard_is_read_then_the_session_and_by_model_share_one_ledger()
+ {
+    let at = now();
+    let mut app = billed_app();
+    app.gauge.charge_at(
+        Cost {
+            up: 2_000,
+            down: 100,
+            rounds: 1,
+            ms: 500,
+            ..Cost::default()
+        },
+        at - 25 * 3_600_000,
+    );
+    app.handle_key(key(KeyCode::Char('d')));
+    let drawn = screen(&app, 140, 45);
+    let by_model = drawn
+        .lines()
+        .find(|line| line.contains("by model"))
+        .unwrap_or_default();
+    assert!(
+        by_model.contains("4 rounds"),
+        "the by-model ledger dropped an old session bill: {by_model:?}\n{drawn}"
+    );
+    let windows = drawn
+        .lines()
+        .find(|line| line.contains("windows "))
+        .unwrap_or_default();
+    assert!(
+        windows.contains("24h"),
+        "the windows row is missing: {windows:?}\n{drawn}"
+    );
+}
+
+#[rstest]
+fn given_many_charges_when_the_flow_curves_are_drawn_then_no_peak_is_cut() {
+    let at = now();
+    let gauge = Gauge::new();
+    for i in 0..60 {
+        gauge.charge_at(
+            Cost {
+                up: 50_000,
+                down: 1_000,
+                rounds: 1,
+                ms: 1_000,
+                ..Cost::default()
+            },
+            at - i * 5_000,
+        );
+    }
+    let mut app = App::new(Queue::new())
+        .with_gauge(gauge)
+        .with_rate(card())
+        .with_launch("https://api.deepseek.com");
+    app.handle_key(key(KeyCode::Char('d')));
+    let mut saw_peak = false;
+    for width in [120, 140, 160, 180] {
+        let drawn = screen(&app, width, 45);
+        for line in drawn.lines().filter(|line| line.contains("peak ")) {
+            saw_peak = true;
+            assert!(
+                !line.contains('…'),
+                "a flow peak was cut at width {width}: {line:?}\n{drawn}"
+            );
+        }
+    }
+    assert!(saw_peak, "no flow peak was printed at any width");
 }

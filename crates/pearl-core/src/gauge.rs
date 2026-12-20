@@ -105,14 +105,14 @@ impl Gauge {
     /// house name. Kept for callers that have no house to give; such a bill
     /// can be counted in tokens but has no price of its own.
     pub fn charge_at(&self, cost: crate::Cost, at: i64) {
-        self.push(cost, at, None, None, at);
+        self.push(cost, at, None, None);
     }
 
     /// Add one round's cost for the house that billed it. Kept for callers
     /// that know the payer but not the model; such a bill falls back to the
     /// selected row's model at draw time.
     pub fn charge_for(&self, cost: crate::Cost, at: i64, house: impl Into<String>) {
-        self.push(cost, at, Some(house.into()), None, at);
+        self.push(cost, at, Some(house.into()), None);
     }
 
     /// Add one round's cost with the house and model that answered it. The
@@ -127,36 +127,23 @@ impl Gauge {
         house: impl Into<String>,
         model: impl Into<String>,
     ) {
-        self.push(cost, at, Some(house.into()), Some(model.into()), at);
+        self.push(cost, at, Some(house.into()), Some(model.into()));
     }
 
-    /// Bills written before this launch, read back from the log. They are
-    /// seeded with the current time so an old bill cannot prune a newer one.
-    pub fn seed_bills(&self, bills: &[crate::Bill], now: i64) {
+    /// Bills written before this launch, read back from the log. Every
+    /// stamped bill is kept, however old: the windows filter by time when
+    /// they are read, while the session readings (tokens, rounds, means and
+    /// the by-model price) describe the whole log rather than the last day.
+    pub fn seed_bills(&self, bills: &[crate::Bill], _now: i64) {
         for bill in bills {
             if let Some(at) = bill.at {
-                self.push(bill.cost, at, bill.house.clone(), bill.model.clone(), now);
+                self.push(bill.cost, at, bill.house.clone(), bill.model.clone());
             }
         }
     }
 
-    fn push(
-        &self,
-        cost: crate::Cost,
-        at: i64,
-        house: Option<String>,
-        model: Option<String>,
-        now: i64,
-    ) {
+    fn push(&self, cost: crate::Cost, at: i64, house: Option<String>, model: Option<String>) {
         let mut r = self.reading();
-        // A bill may be charged with the time the endpoint answered, which is
-        // earlier than the bill charged after it. Prune against the newest
-        // bill seen, not against this one, or an older arrival erases a newer
-        // one from the window.
-        let latest = r.bills.iter().map(|c| c.at).max().unwrap_or(i64::MIN);
-        let reference = now.max(latest);
-        r.bills
-            .retain(|c| c.at <= reference && reference - c.at < DAY_MS);
         r.bills.push(Charge {
             at,
             house,
@@ -168,7 +155,8 @@ impl Gauge {
 
     /// The last five minutes, hour and day, each a cost of its own. A window
     /// half-open at the near end: a bill from the future is not a bill spent
-    /// yet.
+    /// yet. Older bills stay in the ledger for the session readings and are
+    /// simply outside every window.
     pub fn windows(&self, now: i64) -> [crate::Cost; 3] {
         let r = self.reading();
         let mut out = [crate::Cost::default(); 3];
@@ -256,6 +244,12 @@ impl Gauge {
         )
     }
 
+    /// The fold trigger as the fraction the setting spells (`⅜`), so two
+    /// cards showing the same knob cannot disagree about how to say it.
+    pub fn fold_share(&self, window: u32, fold: u32) -> String {
+        share(fold, window)
+    }
+
     /// What follows the window: how often history has folded.
     ///
     /// The cache is not here. It used to be, as `cache 86%`, and it was the
@@ -290,7 +284,6 @@ impl Gauge {
 /// hour answers "what has this session cost"; a day answers "what have I spent
 /// here". No window is a promise about a bill that has not arrived.
 const WINDOWS: [i64; 3] = [300_000, 3_600_000, 86_400_000];
-const DAY_MS: i64 = WINDOWS[2];
 
 fn now_millis() -> i64 {
     std::time::SystemTime::now()

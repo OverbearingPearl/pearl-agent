@@ -792,21 +792,43 @@ impl App {
             };
             format!("peak {said}")
         };
-        // The peak column is measured at the widest the curves could be, then
-        // the curves take what is left; a window too narrow for both keeps
+        // The peak column reserves what the curves at their final width
+        // actually print. Merging buckets can raise a peak, so the reserve is
+        // widened until it fits rather than measured once at the widest width
+        // and then cut on the narrower one; a window too narrow for both keeps
         // the curve and drops the scale rather than cutting the trend.
-        let widest = series_at(inner.saturating_sub(label_w + gap).max(1));
-        let stat_w = widest
-            .iter()
-            .map(|(label, values)| width(&peak_text(label, values)))
-            .max()
-            .unwrap_or(0);
-        let show_scale = inner >= label_w + min_spark + gap + stat_w;
-        let spark_cols = if show_scale {
+        let measure = |cols: usize| -> usize {
+            series_at(cols)
+                .iter()
+                .map(|(label, values)| width(&peak_text(label, values)))
+                .max()
+                .unwrap_or(0)
+        };
+        let fallback_cols = inner.saturating_sub(label_w).max(1);
+        let mut stat_w = measure(inner.saturating_sub(label_w + gap).max(1));
+        let mut show_scale = inner >= label_w + min_spark + gap + stat_w;
+        let mut spark_cols = if show_scale {
             inner - label_w - gap - stat_w
         } else {
-            inner.saturating_sub(label_w).max(1)
+            fallback_cols
         };
+        while show_scale && spark_cols >= min_spark {
+            let need = measure(spark_cols);
+            if need <= stat_w {
+                break;
+            }
+            stat_w = need;
+            if inner < label_w + min_spark + gap + stat_w {
+                show_scale = false;
+                spark_cols = fallback_cols;
+                break;
+            }
+            spark_cols = inner - label_w - gap - stat_w;
+        }
+        if show_scale && spark_cols < min_spark {
+            show_scale = false;
+            spark_cols = fallback_cols;
+        }
         for (label, values) in series_at(spark_cols) {
             let mut spans: Vec<Span<'static>> =
                 vec![Span::styled(pad_right(label, label_w), style::dim())];
@@ -935,16 +957,12 @@ impl App {
         ));
         let window = self.settings.window();
         let fold = self.settings.fold_at();
-        let fold_pct = if window == 0 {
-            0
-        } else {
-            u64::from(fold) * 100 / u64::from(window)
-        };
         card.push(kv(
             "window",
             format!(
-                "{}  ·  fold {fold_pct}%",
-                self.gauge.fill_and_fold(window, fold)
+                "{}  ·  fold {}",
+                self.gauge.fill_and_fold(window, fold),
+                self.gauge.fold_share(window, fold)
             ),
             label_w,
         ));
