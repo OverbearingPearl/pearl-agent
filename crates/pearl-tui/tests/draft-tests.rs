@@ -549,9 +549,12 @@ fn given_vim_keys_when_a_range_is_marked_then_the_screen_names_the_marked_letter
         marked.contains(ratatui::style::Modifier::REVERSED),
         "the marked letter is drawn like the words around it: {marked:?}"
     );
-    let (_, after) = cell_style(&app, 60, 14, (at, row));
+    // The caret stands on the cell after the mark and is drawn in reverse
+    // itself -- that is the caret, not the mark. What must not be reversed is
+    // the cell after it.
+    let (_, next) = cell_style(&app, 60, 14, (at + 1, row));
     assert!(
-        !after.contains(ratatui::style::Modifier::REVERSED),
+        !next.contains(ratatui::style::Modifier::REVERSED),
         "the mark ran past the character it was moved to"
     );
 }
@@ -559,12 +562,16 @@ fn given_vim_keys_when_a_range_is_marked_then_the_screen_names_the_marked_letter
 /// The rows a mark is drawn on, as the surface's frame has them: the row the
 /// caret is on and the rows above it, each one a line of the draft.
 fn drawn_marked_rows(app: &App, width: u16, height: u16, rows: &[u16]) -> Vec<bool> {
+    // The surface draws its own caret, and it is reversed too, so the caret's
+    // own cell cannot be what a story about a mark reads as one.
+    let caret = caret(app, width, height);
     rows.iter()
         .map(|row| {
             (0..width).any(|x| {
-                cell_style(app, width, height, (x, *row))
-                    .1
-                    .contains(ratatui::style::Modifier::REVERSED)
+                caret != Some((x, *row))
+                    && cell_style(app, width, height, (x, *row))
+                        .1
+                        .contains(ratatui::style::Modifier::REVERSED)
             })
         })
         .collect()

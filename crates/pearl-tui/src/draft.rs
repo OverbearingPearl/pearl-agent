@@ -14,6 +14,41 @@ use pearl_text::Buffer;
 use pearl_vim::SelectionShape;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+/// How many cells one character of a draft takes on the glass. A tab is not
+/// a column of its own: a terminal that sees one moves to its next tab stop,
+/// which is neither the column this surface counted it at nor a width any
+/// other cell is measured against, so the draft draws it as one space and
+/// counts it as one cell. Every other character is its own drawn width.
+pub fn cell_width(c: char) -> usize {
+    if c == '\t' {
+        1
+    } else {
+        UnicodeWidthChar::width(c).unwrap_or(0)
+    }
+}
+
+/// The column a character index lands on, counted in cells from the row's
+/// own left edge, with the label and the hanging margin already in it.
+pub fn cell_of(line: &str, chars: usize) -> usize {
+    line.chars().take(chars).map(cell_width).sum()
+}
+
+/// The character index of the cell at `column`, or `None` when the column is
+/// past the last character. A wide character's second cell belongs to the
+/// character itself, so a caret in the middle of one is drawn at its start:
+/// there is no cell to stand on inside a glyph.
+pub fn char_at(line: &str, column: usize) -> Option<usize> {
+    let mut at = 0usize;
+    for (i, c) in line.chars().enumerate() {
+        let cell = cell_width(c);
+        if column >= at && column < at + cell {
+            return Some(i);
+        }
+        at += cell;
+    }
+    None
+}
+
 /// A draft placed on the glass: the lines to draw, the label already on the
 /// first of them, where the caret landed among them, and which characters a
 /// mark has chosen.
@@ -112,7 +147,7 @@ pub fn place_editor(
         if i == buffer.caret() {
             position = Some((rows.len(), used));
         }
-        let cell = UnicodeWidthChar::width(c).unwrap_or(0);
+        let cell = cell_width(c);
         if c == '\n' || used + cell > room {
             rows.push((&text[byte..at], offset));
             let skip = usize::from(c == '\n');
@@ -188,7 +223,9 @@ pub fn place_editor(
                 }
             }
         }
-        lines.push(line);
+        // A tab is drawn as the one space it was counted as, so the cells the
+        // caret is placed in and the cells the terminal draws are the same.
+        lines.push(line.replace('\t', " "));
     }
 
     if let Some(hint) = hint {

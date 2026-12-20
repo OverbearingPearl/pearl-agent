@@ -179,6 +179,16 @@ pub fn marked() -> Style {
     Style::default().add_modifier(Modifier::REVERSED)
 }
 
+/// The caret the surface draws itself, in the terminal's own two colours
+/// swapped: one cell of the human's background, stood where the next letter
+/// will land. It is the surface's and not the terminal's, so nothing redraws
+/// it on every frame: a screen with work moving on it redraws thirty times a
+/// second, and a terminal cursor told its place on each of those frames
+/// restarts its blink each time and flickers under the human's hands.
+pub fn caret() -> Style {
+    Style::default().add_modifier(Modifier::REVERSED)
+}
+
 /// Furniture that holds a box together: the panes' rules, quieter than the
 /// words they surround, and a cool grey when hue is available.
 pub fn border() -> Style {

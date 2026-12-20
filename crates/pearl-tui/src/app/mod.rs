@@ -988,6 +988,12 @@ pub struct App {
     /// The animation phase, advanced by the event loop on each frame while
     /// work is moving. A test draws at zero, so every story stays still.
     pub pulse: std::cell::Cell<u64>,
+    /// Where the last frame stood the caret, in cells from the glass's own
+    /// corner, or `None` when the frame drew no caret at all. The caret is a
+    /// cell this surface paints rather than a cursor it moves -- see
+    /// `style::caret()` -- so the loop can park the terminal's own cursor
+    /// everywhere without losing the figure a story reads back.
+    pub caret: std::cell::Cell<Option<(u16, u16)>>,
     /// The rows the dashboard was last given. The view leaves its height here
     /// so the next scroll can clamp against what is actually on the glass.
     pub telemetry_page: std::cell::Cell<usize>,
@@ -1180,6 +1186,7 @@ impl App {
             telemetry: false,
             telemetry_at: 0,
             pulse: std::cell::Cell::new(0),
+            caret: std::cell::Cell::new(None),
             telemetry_page: std::cell::Cell::new(20),
             telemetry_total: std::cell::Cell::new(0),
             telemetry_horizon: telemetry::Horizon::default(),

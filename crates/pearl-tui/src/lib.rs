@@ -184,20 +184,14 @@ pub fn cell_colours(
     out
 }
 
-/// The text of a drawn frame, one string per row. A wide character is one
-/// symbol and one empty cell, which is exactly what the terminal shows.
-/// Where the terminal will draw the cursor, or `None` when the surface hides
-/// it. The input method anchors its unconfirmed spelling here, which is why a
-/// prompt places it and every other screen leaves it hidden.
+/// Where the surface stood the caret on the last frame it drew, or `None` when
+/// it drew none. The caret is a cell this surface paints rather than the
+/// terminal's own cursor, so it is read off the frame's own drawing; the
+/// terminal's cursor stays parked and hidden on every frame.
 pub fn caret(app: &App, width: u16, height: u16) -> Option<(u16, u16)> {
     let mut terminal = test_terminal(width, height);
     terminal.draw(|frame| draw(app, frame)).expect("test draw");
-    if terminal.backend().cursor_visible() {
-        let at = terminal.backend().cursor_position();
-        Some((at.x, at.y))
-    } else {
-        None
-    }
+    app.caret.get()
 }
 
 /// The terminal's own cursor shape for a caret. Vim names the shape in each
@@ -495,6 +489,9 @@ fn event_loop(
     let mut runtime = Runtime::new();
     let mut sent: Option<(String, Reply)> = None;
     let mut last_footprint = std::time::Instant::now() - Duration::from_secs(10);
+    // The caret shape last handed to the terminal, so a frame that did not
+    // change it writes nothing.
+    let mut last_shape: Option<SetCursorStyle> = None;
     // The ground is read on its own thread: git is a subprocess and a frame
     // must never wait on it. The latest answer is left in this slot and wakes
     // the loop; the next frame takes it.
@@ -579,13 +576,19 @@ fn event_loop(
             // screen scrolls up under the human's eyes with no keystroke in
             // the event log to blame. Parked at the left of the bottom row
             // there is a whole line's room for it.
-            if !app.is_prompting() {
-                park_cursor(terminal);
-            } else {
-                // The cursor was placed on the caret by the frame. Ask the
-                // terminal for the shape the live editor named so a hand in
-                // Normal sees a block and one writing sees a bar.
-                execute!(terminal.backend_mut(), cursor_style(app.caret_shape()))?;
+            // The caret is a cell the frame painted, so the terminal's own
+            // cursor is hidden and parked on every frame -- prompted or not.
+            // Placing it on the caret each frame is what made it flicker: a
+            // screen with work moving redraws thirty times a second, and a
+            // cursor told its place restarts its blink every time.
+            park_cursor(terminal);
+            // A shape is a mode of the terminal rather than of a frame, and
+            // re-sending it on every frame restarts the terminal's own cursor
+            // timer on the ones that draw one. Only a change is written.
+            let shape = cursor_style(app.caret_shape());
+            if app.is_prompting() && last_shape != Some(shape) {
+                execute!(terminal.backend_mut(), shape)?;
+                last_shape = Some(shape);
             }
         }
         // Hand a copied document to the terminal, which owns the clipboard,
