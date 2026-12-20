@@ -2005,6 +2005,23 @@ impl<P: Provider + Sync> Runner<P> {
                 messages = self.messages()?;
                 continue;
             }
+            // A row that stops at the hard round limit is the shape ADR 67 was
+            // written for: the round it stops in has no tools, so the work its
+            // answer names in the `next` block is work it knows how to start
+            // and cannot. Offering those moves on keys hands the rest of the
+            // line back to the human at the exact place the row got stuck.
+            // The first move opens as the row after this one, queued, and goes
+            // on at once; the block comes out of the answer, so this row
+            // offers no key for work that is already a row the human can read,
+            // steer, or stop.
+            if base_rounds.saturating_add(rounds) >= ROUND_HARD {
+                let (words, moves) = pearl_core::next::split(&said);
+                if let Some(the_move) = moves.first().cloned() {
+                    let words = words.to_string();
+                    self.queue.continue_after(id, the_move)?;
+                    said = words;
+                }
+            }
             self.queue.complete(id, said)?;
             return Ok(Some(id));
         }
