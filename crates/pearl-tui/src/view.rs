@@ -426,16 +426,22 @@ fn rule_hint(hint: &str) -> Line<'static> {
 /// The queue's frame: a rounded box around the working list. The report
 /// stays unboxed so a pointer can select across its lines; the queue is the
 /// one pane that is a discrete list and earns a card of its own.
-/// The queue's title is furniture: the only light the surface moves is the
-/// wordmark, so the pane's name is the same heading whether work is running
-/// or not. Its stub is one dash rather than the report's two, so the rounded
-/// corner reads as the frame it is.
-fn queue_block(title: String, hint: Option<String>) -> Block<'static> {
+/// The queue's title is the one light the surface moves: `phase` is the event
+/// loop's pulse while work is running and zero when it rests, so the sweep
+/// says "something is going" in the pane that says it, and the wordmark, the
+/// header and the rows all stay still. Its stub is one dash rather than the
+/// report's two, so the rounded corner reads as the frame it is.
+fn queue_block(title: String, hint: Option<String>, phase: u64) -> Block<'static> {
     let title = match title.strip_prefix(RULE_STUB) {
-        Some(rest) => Line::from(vec![
-            Span::styled("─ ", style::border()),
-            Span::styled(rest.to_string(), style::strong()),
-        ]),
+        Some(rest) => {
+            let mut spans = vec![Span::styled("─ ", style::border())];
+            if phase > 0 {
+                spans.extend(style::shimmer_spans(rest, style::dim(), phase));
+            } else {
+                spans.push(Span::styled(rest.to_string(), style::strong()));
+            }
+            Line::from(spans)
+        }
         None => rule_title(&title),
     };
     let mut block = Block::default()
@@ -1274,7 +1280,7 @@ fn list_offset_in(
 fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     let queue = &app.queue;
     let focus = queue.focus();
-    let measuring = queue_block(String::new(), None);
+    let measuring = queue_block(String::new(), None, 0);
     let inner = measuring.inner(area);
     let rows = inner.height as usize;
     // One cell of air inside each vertical border, the way the telemetry
@@ -1375,7 +1381,8 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         }
     };
     let (motions, _) = app.motion_hints();
-    let block = queue_block(shown.clone(), hint_that_fits(area, &shown, motions));
+    let phase = if app.busy() { app.pulse.get() } else { 0 };
+    let block = queue_block(shown.clone(), hint_that_fits(area, &shown, motions), phase);
     frame.render_widget(block, area);
     frame.render_widget(List::new(items), content);
 }

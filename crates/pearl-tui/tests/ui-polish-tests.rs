@@ -25,14 +25,29 @@ fn given_a_running_task_when_the_pulse_advances_then_the_words_stay_and_the_ligh
     let flowing = screen(&app, 90, 22);
     assert_eq!(still, flowing, "the shimmer changed the words on screen");
 
-    let weights = |phase: u64| -> Vec<ratatui::style::Modifier> {
+    // The queue's own title is the one light the surface moves, and the
+    // wordmark at the top of the glass stays put: the sweep is where the
+    // rows are, not a second pulse competing with them.
+    let title_row = still
+        .lines()
+        .position(|line| line.contains("queue 1-1 of 1"))
+        .expect("the queue's title is not on the screen") as u16;
+    let title_col = 2u16;
+    let weights = |phase: u64, row: u16, width: u16| -> Vec<ratatui::style::Modifier> {
         app.pulse.set(phase);
-        (1..7).map(|x| cell_style(&app, 90, 22, (x, 0)).1).collect()
+        (title_col..title_col + width)
+            .map(|x| cell_style(&app, 90, 22, (x, row)).1)
+            .collect()
     };
     assert_ne!(
-        weights(2),
-        weights(8),
-        "the wordmark's light did not move with the pulse"
+        weights(2, title_row, 10),
+        weights(8, title_row, 10),
+        "the queue title's light did not move with the pulse"
+    );
+    assert_eq!(
+        weights(2, 0, 6),
+        weights(8, 0, 6),
+        "the wordmark kept a light of its own"
     );
 }
 

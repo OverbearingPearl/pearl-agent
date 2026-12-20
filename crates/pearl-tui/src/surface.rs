@@ -132,10 +132,7 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     // terminal's pending wrap, and the next thing written, often the input
     // method's composition, takes the wrap and scrolls the screen.
     let head = header_row(&header, money.as_deref(), inner);
-    frame.render_widget(
-        Paragraph::new(styled_header(app, &head)),
-        surface.row(chunks[0]),
-    );
+    frame.render_widget(Paragraph::new(styled_header(&head)), surface.row(chunks[0]));
     let body = 1;
     render(app, frame, chunks[body]);
     let mut row = body + 1;
@@ -446,18 +443,15 @@ pub fn cell_style(
 /// the money stand out; separators, paths and key hints stay quiet. The text
 /// is untouched -- a story that reads the row sees the same words it did --
 /// only the weight and the hue move.
-fn styled_header(app: &App, text: &str) -> Line<'static> {
+fn styled_header(text: &str) -> Line<'static> {
     let sep = pearl_core::FIELD_SEP;
-    let phase = if app.busy() { app.pulse.get() } else { 0 };
     let mut spans: Vec<Span<'static>> = Vec::new();
     for (i, item) in text.split(sep).enumerate() {
         if i > 0 {
             spans.push(Span::styled(sep.to_string(), style::dim()));
         }
-        if i == 0 && phase > 0 {
-            spans.extend(style::shimmer_spans(item, style::dim(), phase));
-            continue;
-        }
+        // The wordmark is furniture too: the sweep belongs to the queue's own
+        // title, which is the row that names what is running.
         let base = if i == 0 {
             style::cursor()
         } else if i == 1
