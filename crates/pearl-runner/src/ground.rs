@@ -1,8 +1,10 @@
 //! ground --- the runtime statement a task starts with.
 //!
-//! It describes the loop and the workspace, not a strategy. The model decides
-//! how to work and how to manage its own context; the bytes stay stable for
-//! the life of the log so the system prefix can be cached.
+//! It describes the loop, the workspace and the shape of the answer -- the
+//! plan block [124] asked for and the move block a surface key can press --
+//! and says nothing about how to read or how to work. The model decides; the
+//! bytes stay stable for the life of the log so the system prefix can be
+//! cached.
 
 use pearl_sandbox::{Network, Policy};
 use std::path::Path;
@@ -52,11 +54,13 @@ pub fn words(root: &Path, policy: Policy, network: Network) -> String {
         "Near the start of the work, include one short ```plan block for the whole row -- ",
         "three lines: rounds: N, tokens: N, minutes: N -- as an estimate to compare with ",
         "what it spends. It is not a gate and never pauses the work.\n\n",
-        "End every human answer with a ```next block: up to three concrete next moves, one ",
-        "per line, with nothing after the closing fence. Each line is a plain statement of ",
-        "what the next action is -- never a question, a permission request, or an offer ",
-        "(\"shall I ...\", \"we could ...\"): write \"commit these two files\", not \"shall I ",
-        "commit these two files?\".\n\n",
+        "When the work on this row is unfinished, end your answer with a ```next block: up ",
+        "to three concrete next moves, one per line, with nothing after the closing fence. ",
+        "Fewer than three is normal, and a row that has finished what the message asked ",
+        "names none: end with no block at all. Never name a move to fill the block. Each ",
+        "line is a plain statement of what the next action is -- never a question, a ",
+        "permission request, or an offer (\"shall I ...\", \"we could ...\"): write \"commit ",
+        "these two files\", not \"shall I commit these two files?\".\n\n",
         "End the task with a reply that calls no tool; that reply is the answer the human reads."
     );
     body.replace("{root}", &root.display().to_string())
