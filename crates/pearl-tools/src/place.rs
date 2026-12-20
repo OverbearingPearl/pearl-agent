@@ -63,11 +63,12 @@ impl Place {
     pub fn items(&self) -> Vec<String> {
         let here = shorten(&self.path);
         let mut out = match self.policy {
-            // The scratch roots are writable too, and a boundary that names
-            // only the workspace would be a smaller promise than the real one.
-            Policy::WorkspaceWrite => {
-                vec![format!("write:{here}"), String::from("scratch:tmp")]
-            }
+            // The scratch roots are writable too, but they are writable on
+            // every such launch: a field that never changes says nothing the
+            // reader can act on, and costs the row the columns git and the
+            // money need. The boundary that matters is the tree, and the
+            // ground the model is born with names the scratch grant.
+            Policy::WorkspaceWrite => vec![format!("write:{here}")],
             Policy::ScratchOnly => vec![here.clone(), String::from("scratch-only")],
             Policy::ReadOnly => vec![here.clone(), String::from("read-only")],
             Policy::Full => vec![here.clone(), String::from("full-access")],

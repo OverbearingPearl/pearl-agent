@@ -1780,7 +1780,11 @@ scratch file cannot use the shell for more than one-liners: a script, a log, a
 compiler's intermediate all need somewhere that is not the human's tree. The
 per-login TMPDIR leaf is granted, not all of `/var/folders`, which would hand
 over every other application's scratch with it. `ReadOnly` refuses scratch too.
-The header names the whole boundary: `write:~/proj+tmp`.
+The header names the tree the writes land in, `write:~/proj`, and not the
+scratch grant: the scratch roots are writable on every such launch, so a
+`scratch:tmp` field would be a constant on the row, spending columns the branch
+and the bill need to say a fact nobody compares. The grant is still named where
+it changes a decision -- in the ground the model is born with.
 
 **The repositories the tree is part of are part of the boundary.** A plain
 checkout keeps `.git` inside the tree and needed nothing said. A submodule and a

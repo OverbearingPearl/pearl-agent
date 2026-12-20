@@ -171,18 +171,22 @@ fn given_a_path_under_home_when_it_is_written_then_home_is_a_tilde() {
     assert!(place.describe().starts_with('~'), "{}", place.describe());
 }
 
+// The scratch roots are writable on every workspace-write launch, so naming
+// them is a constant on the row: it says nothing a reader can compare and it
+// costs the columns the git branch and the bill need. The boundary the line
+// names is the tree; the scratch grant is the sandbox's, not the header's.
 #[rstest]
-fn given_workspace_write_when_the_boundary_is_named_then_scratch_is_named_too() {
+fn given_workspace_write_when_the_boundary_is_named_then_the_scratch_grant_is_not_a_field() {
     let dir = TempDir::new().unwrap();
     let place = Place::read(dir.path(), Policy::WorkspaceWrite, Network::Loopback, false);
     let said = place.describe();
     assert!(
-        said.contains("scratch:tmp"),
-        "the boundary hid the scratch grant: {said}"
+        said.starts_with("write:"),
+        "the write boundary is not named: {said}"
     );
     assert!(
-        !said.contains("write:") || !said.contains("+tmp"),
-        "the write path and scratch suffix look like one directory: {said}"
+        !said.contains("scratch") && !said.contains("+tmp"),
+        "a constant scratch field took a column on the row: {said}"
     );
 }
 
