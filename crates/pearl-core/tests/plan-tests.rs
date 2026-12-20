@@ -52,6 +52,29 @@ fn given_a_plan_whose_three_counts_share_one_line_when_it_is_read_then_the_price
     assert_eq!(Plan::parse(said), Some(Plan::new(3, 25_000, 3)));
 }
 
+/// An estimate is a guess, and a row that knows it writes the guess-mark:
+/// `~26k`. This is the text a row actually wrote on this repository's own log,
+/// and the mark was enough to lose the whole price: the row ran unpriced and
+/// its line stayed `promised nothing`.
+#[test]
+fn given_a_plan_whose_counts_carry_the_guess_mark_when_it_is_read_then_the_price_is_the_one_that_was_said()
+ {
+    let said = "```plan\n\
+                rounds: 12, tokens: ~26k, minutes: ~10 (spent 12r / ~700k up, hit the turn cap)\n\
+                ```\n";
+
+    assert_eq!(Plan::parse(said), Some(Plan::new(12, 26_000, 10)));
+}
+
+/// The word a person says "roughly" with, beside the mark they draw for it.
+#[test]
+fn given_a_plan_that_hedges_its_numbers_with_words_when_it_is_read_then_the_price_is_the_one_that_was_said()
+ {
+    let said = "```plan\nrounds: about 3\ntokens: approx 40k\nminutes: ~ 9\n```\n";
+
+    assert_eq!(Plan::parse(said), Some(Plan::new(3, 40_000, 9)));
+}
+
 #[test]
 fn given_a_plan_inside_an_answer_when_the_answer_is_stripped_then_the_promise_is_gone_and_the_words_remain()
  {

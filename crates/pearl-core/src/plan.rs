@@ -158,15 +158,36 @@ fn said(
 }
 
 /// A count as a person writes it: `12`, `60k`, `1,200`, `1_500`.
+///
+/// A price is an estimate, and a row that knows it is one says so: `~26k`
+/// is a price the human can read and was one a reader threw away. The mark
+/// before the number, and a word like `about` or `approx` before that, are
+/// how a person says "roughly", not part of the count.
 fn count(value: &str) -> Option<u32> {
-    let word = value.split_whitespace().next()?.replace(['_', ','], "");
+    let mut word: String = value
+        .split_whitespace()
+        .next()?
+        .trim_matches(rough_mark)
+        .replace(['_', ','], "");
+    for hedge in ["about", "approx", "roughly", "around", "circa"] {
+        if let Some(rest) = word.to_ascii_lowercase().strip_prefix(hedge) {
+            word = rest.trim_matches(rough_mark).to_string();
+            break;
+        }
+    }
+    let word = word.as_str();
     let (digits, scale) = match word.chars().last()? {
         'k' | 'K' => (&word[..word.len() - 1], 1_000u32),
         'm' | 'M' => (&word[..word.len() - 1], 1_000_000u32),
-        _ => (word.as_str(), 1u32),
+        _ => (word, 1u32),
     };
     let number: u32 = digits.parse().ok()?;
     number.checked_mul(scale)
+}
+
+/// The marks a person puts in front of a number they are guessing at.
+fn rough_mark(c: char) -> bool {
+    matches!(c, '~' | '≈' | '∼')
 }
 
 impl fmt::Display for Plan {
