@@ -292,6 +292,38 @@ pub struct Estimate {
     pub ms: u64,
 }
 
+/// What the round's tools did, when it was not what was asked.
+///
+/// A round's bill says what it was for and what it cost. Whether the command
+/// it ran worked is the one fact a reader wants next, and until this was kept
+/// the only place it survived was the model's own answer: the loop told the
+/// model `exit 101`, the bill did not, and `cargo test` that came apart on
+/// round 3 of a row that ended `✓` was a failure nobody could read back.
+///
+/// It rides on the round, not on the shell: a read that found nothing and an
+/// edit the sandbox refused are the same kind of news. Only a round that did
+/// not work carries one; a round that worked says nothing, and a log written
+/// before this was kept reads as a round with no outcome.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoundOutcome {
+    /// The command ended with this code.
+    Exit(i32),
+    /// The round's tool did not do what was asked, in its own words.
+    Refused(String),
+}
+
+impl RoundOutcome {
+    /// The mark a line carries beside the round's work: `✗ 101`, `✗ timed out`.
+    /// Short, because it stands inside the note's own column.
+    pub fn mark(&self) -> String {
+        match self {
+            Self::Exit(code) => format!("✗ {code}"),
+            Self::Refused(why) => format!("✗ {}", one_line(why)),
+        }
+    }
+}
+
 /// One request: the bill it took and, in a few words, what it was doing.
 ///
 /// A bill on its own is a number that no round owns -- `round 3  ↑12.4k` says a
@@ -341,6 +373,14 @@ pub struct Bill {
     /// has a record to learn from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimate: Option<Estimate>,
+    /// What this round's tools did, when it was not what was asked.
+    ///
+    /// A round is billed when the model answers and its tools run after that,
+    /// so this is written onto the bill the round already has: the money and
+    /// the outcome are one round's, and a reader asking which round of a row
+    /// went wrong reads both off the same line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<RoundOutcome>,
 }
 
 impl Bill {
@@ -354,6 +394,7 @@ impl Bill {
             house: None,
             model: None,
             estimate: None,
+            outcome: None,
         }
     }
 
@@ -389,7 +430,14 @@ impl Bill {
             house: None,
             model: None,
             estimate: None,
+            outcome: None,
         }
+    }
+
+    /// The same bill, marked with what the round's tools did.
+    pub fn outcome(mut self, outcome: RoundOutcome) -> Self {
+        self.outcome = Some(outcome);
+        self
     }
 
     /// The bill the way a line prints it.
@@ -439,6 +487,7 @@ impl From<Cost> for Bill {
             house: None,
             model: None,
             estimate: None,
+            outcome: None,
         }
     }
 }

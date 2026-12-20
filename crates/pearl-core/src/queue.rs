@@ -585,6 +585,21 @@ impl Queue {
         }
     }
 
+    /// Say what the round that was just charged did with its tools.
+    ///
+    /// A round is charged when the model answers and its tools run afterwards,
+    /// so the outcome reaches the bill the round already has rather than a new
+    /// one: the money and the failure are the same round's, and a reader
+    /// asking which round of a row went wrong reads both off one line. A row
+    /// with no bill yet is ignored, as a missing id is.
+    pub fn mark_round(&self, id: NodeId, outcome: crate::RoundOutcome) {
+        if let Some(node) = self.tree().nodes.get_mut(&id)
+            && let Some(bill) = node.bills.last_mut()
+        {
+            bill.outcome = Some(outcome);
+        }
+    }
+
     /// `id`'s own history folded once more.
     ///
     /// A fold happens between rounds, so it has no bill to ride on: the round
