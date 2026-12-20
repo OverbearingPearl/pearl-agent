@@ -1034,3 +1034,108 @@ fn given_the_address_list_when_the_cursor_is_moved_past_an_end_then_it_wraps_to_
         "up at the first row fell off the front"
     );
 }
+
+#[rstest]
+fn given_a_draft_put_down_when_the_rung_list_opens_then_the_cursor_still_moves() {
+    // A draft put down is parked, not typed: the list drawn over it must still
+    // own the keys. The mode it leaves behind is `Input`, only unfocused, and
+    // asking for `Normal` let every key fall through to the queue.
+    let mut app = app_with(2);
+    app.settings.apply("dialect openai").unwrap();
+    app.handle_key(key(KeyCode::Char('a')));
+    type_text(&mut app, "words");
+    app.blur_draft();
+    assert!(app.is_prompting(), "the draft did not stay put");
+    app.handle_key(key(KeyCode::Char('E')));
+    assert!(app.picker.is_some(), "E did not open the rungs");
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(
+        app.picker,
+        Some(1),
+        "the cursor did not move under the list"
+    );
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(app.settings.effort().map(|e| e.as_str()), Some("off"));
+    assert!(app.picker.is_none(), "the list stayed after the choice");
+}
+
+#[rstest]
+fn given_a_draft_put_down_when_the_rung_list_is_dismissed_then_it_closes() {
+    let mut app = app_with(2);
+    app.settings.apply("dialect openai").unwrap();
+    app.handle_key(key(KeyCode::Char('a')));
+    type_text(&mut app, "words");
+    app.blur_draft();
+    app.handle_key(key(KeyCode::Char('E')));
+    app.handle_key(key(KeyCode::Esc));
+    assert!(app.picker.is_none(), "Escape left the list on the screen");
+    assert_eq!(
+        app.settings.effort().map(|e| e.as_str()),
+        None,
+        "dismissing the list changed the setting"
+    );
+}
+
+#[rstest]
+fn given_a_house_with_no_thinking_setting_when_the_effort_key_is_pressed_then_the_notice_says_why()
+{
+    let mut app = app_with(2);
+    app.handle_key(key(KeyCode::Char('e')));
+    assert_eq!(
+        app.settings.effort(),
+        None,
+        "a house with no setting for thinking moved anyway"
+    );
+    let said = app.notice.clone().unwrap_or_default();
+    assert!(
+        said.contains("no thinking setting"),
+        "the key stayed put without a word: {said:?}"
+    );
+    assert!(
+        said.contains("effort"),
+        "the notice did not say which key it was about: {said:?}"
+    );
+}
+
+#[rstest]
+fn given_a_house_that_takes_a_word_for_thinking_when_the_effort_key_is_pressed_then_it_steps_without_a_remark()
+ {
+    let mut app = app_with(2);
+    app.settings.apply("dialect openai").unwrap();
+    app.handle_key(key(KeyCode::Char('e')));
+    assert_eq!(
+        app.settings.effort().map(|e| e.as_str()),
+        Some("off"),
+        "the stepping key did not move the rung"
+    );
+    assert!(
+        app.notice.is_none(),
+        "a key that worked still left a remark: {:?}",
+        app.notice
+    );
+}
+
+#[rstest]
+fn given_the_whole_window_ladder_when_the_window_key_is_pressed_at_each_size_then_it_always_moves_and_never_remarks()
+ {
+    // `w` is the other stepping key and answers the same way as `e`: it only
+    // speaks when it stayed put. Unlike the rung ladder, this one can never be
+    // empty -- eight distinct sizes, and a hand-set size rejoins at the front
+    // -- so walking every size is the check that the guard never fires on a
+    // real press and that no rung of the ladder is a size the key cannot leave.
+    let mut app = app_with(2);
+    for _ in 0..Settings::windows().len() {
+        let was = app.settings.window();
+        app.handle_key(key(KeyCode::Char('w')));
+        assert_ne!(
+            app.settings.window(),
+            was,
+            "w stood still at {was}: the guard would speak, and the ladder is not the shape it says"
+        );
+        assert!(
+            app.notice.is_none(),
+            "a press that moved the window still left a remark: {:?}",
+            app.notice
+        );
+    }
+}

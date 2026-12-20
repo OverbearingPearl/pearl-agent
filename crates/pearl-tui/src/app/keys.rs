@@ -50,7 +50,15 @@ impl App {
             self.back_out();
             return;
         }
-        if self.picker.is_some() && matches!(self.mode, Mode::Normal) {
+        // A list on the screen owns the keys, and a draft put down is not a
+        // draft being typed: `Tab` parks the typing line with its words kept,
+        // and the mode it leaves behind is still `Input`, only unfocused.
+        // Asking for `Mode::Normal` here let the list be drawn and every key
+        // after it fall through to the queue, so the cursor went somewhere the
+        // human could not see and `␛` closed nothing. The rule is the one the
+        // press count above already uses: a focused draft is typing, anything
+        // else is the surface.
+        if self.picker.is_some() && !matches!(&self.mode, Mode::Input(input) if input.focused) {
             self.handle_picker_key(key);
             return;
         }
@@ -521,7 +529,22 @@ impl App {
             KeyCode::Char('m') => self.settings.cycle_model(),
             KeyCode::Char('M') => self.open_picker(Pick::Model),
             KeyCode::Char('E') => self.open_picker(Pick::Effort),
-            KeyCode::Char('w') => self.settings.cycle_window(),
+            // The same gesture as `e`, on the other knob: a key that stays
+            // put says why, or the human presses it eight more times. The
+            // ladder has eight distinct sizes and a size set by hand joins
+            // at the front, so a ladder of one is the only way this key can
+            // stand still -- said here so a shorter ladder can never become
+            // a silent key rather than a wrongly silent one.
+            KeyCode::Char('w') => {
+                let was = self.settings.window();
+                self.settings.cycle_window();
+                if self.settings.window() == was {
+                    self.notice = Some(format!(
+                        "window: nothing to step to -- the ladder is one size ({}); `window <n>` takes any size from 1000 tokens",
+                        self.settings.window()
+                    ));
+                }
+            }
             KeyCode::Char('W') => self.open_picker(Pick::Window),
             KeyCode::Char('T') => self.toggle_thinking(),
             KeyCode::Char('\\') => self.settings.cycle_keys(),
@@ -749,7 +772,28 @@ impl App {
             }
             // One job: the effort key steps the effort whether or not a task
             // is in the hand. Enter opens the hand, where the footer says so.
-            KeyCode::Char('e') => self.settings.cycle_effort(),
+            KeyCode::Char('e') => {
+                // A key that stays put without a word is a key the human
+                // presses four more times. It can stay put for two reasons:
+                // the endpoint has no thinking setting at all (DeepSeek's
+                // dialect is `Silent`), or every rung this one takes was
+                // refused. Either way the notice says which, in the words
+                // the list marks its own rows with, so the stepping key
+                // and the list never tell different stories.
+                let was = self.settings.effort();
+                self.settings.cycle_effort();
+                if self.settings.effort() == was {
+                    let dialect = self.settings.dialect();
+                    let why = if dialect.rungs().is_empty() {
+                        dialect.describe()
+                    } else {
+                        String::from(
+                            "every rung this endpoint takes was refused; `refused clear` forgets them",
+                        )
+                    };
+                    self.notice = Some(format!("effort: nothing to step to -- {why}"));
+                }
+            }
             // One key for one state: a task that is running or waiting stops,
             // and a task that is stopped goes on. Two keys said the same thing
             // and made the human read the row to know which one applied.
