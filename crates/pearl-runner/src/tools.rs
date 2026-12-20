@@ -79,10 +79,7 @@ impl ToolRegistry {
         let ops = Ops::new();
         // One store for both halves of an undo: a shell op's before-snapshot
         // and a write's are the same bytes, so they wait in the same place.
-        let workspace = match ops.snapshots() {
-            Some(snapshots) => Workspace::new(root).with_snapshots(snapshots),
-            None => Workspace::new(root),
-        };
+        let workspace = Workspace::with_store(root, ops.snapshots());
         Self {
             workspace,
             policy,
@@ -122,14 +119,19 @@ impl ToolRegistry {
     /// A second registry for another line, sharing the workspace, the ledger
     /// and the write lane. Its task, row and activity are its own.
     pub fn fork(&self) -> Self {
-        let mut forked = Self::new(self.workspace.root(), self.policy)
-            .with_net(self.net)
-            .with_scope(self.scope())
-            .with_limit(self.limit);
-        forked.own = self.own.clone();
-        forked.topic_tasks = self.topic_tasks.clone();
-        forked.lane = self.lane.clone();
-        forked
+        Self {
+            workspace: self.workspace.clone(),
+            policy: self.policy.clone(),
+            net: self.net,
+            ops: self.ops.clone(),
+            task: String::new(),
+            topic_tasks: self.topic_tasks.clone(),
+            own: self.own.clone(),
+            row: None,
+            limit: self.limit,
+            scratch: None,
+            lane: self.lane.clone(),
+        }
     }
 
     /// A registry for a line that shares this launch but does not own the
@@ -232,9 +234,10 @@ impl ToolRegistry {
         let root = self.workspace.root().to_path_buf();
         let own = self.own_tasks();
         let mut paths: Vec<String> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for task in &own {
             for path in self.ops.paths_of(task, &root) {
-                if !paths.contains(&path) {
+                if seen.insert(path.clone()) {
                     paths.push(path);
                 }
             }
@@ -762,8 +765,7 @@ impl ToolRegistry {
         // half reads the store the other half writes.
         if let Some(snapshots) = ops.snapshots() {
             let root = self.workspace.root().to_path_buf();
-            self.workspace = std::mem::replace(&mut self.workspace, Workspace::new(&root))
-                .with_snapshots(snapshots);
+            self.workspace = Workspace::with_store(&root, Some(snapshots));
         }
         // The scope belongs to this run, not to whichever ledger handle was
         // handed over: the surface keeps editing it while the runner works.

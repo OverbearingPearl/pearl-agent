@@ -19,6 +19,7 @@ use std::fs;
 use std::hash::{DefaultHasher, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Once;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// One file's bytes, named by what they are. Small enough to keep one per
@@ -86,9 +87,16 @@ impl SnapshotStore {
     /// A store of its own. The directory is created on the first write, so a
     /// run that never captures anything leaves no trace.
     pub fn open() -> io::Result<Self> {
+        sweep_stale_once();
         let n = STORES.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("pearl-undo-{}-{n}", std::process::id()));
         Ok(Self { dir })
+    }
+
+    /// Whether these bytes are already held here, so a caller holding them in
+    /// another store can share this one without writing them again.
+    pub fn holds(&self, snapshot: FileSnapshot) -> bool {
+        self.dir.join(snapshot.name()).is_file()
     }
 
     /// Keep these bytes, returning what names them. Bytes already held are not
@@ -130,6 +138,61 @@ impl SnapshotStore {
         }
         Ok(bytes)
     }
+}
+
+/// Remove stores left behind by processes that are gone. A killed process
+/// does not run `Drop`, and its blobs can be gigabytes; the next process to
+/// open a store sweeps them without touching a live process's store.
+fn sweep_stale_once() {
+    static SWEEP: Once = Once::new();
+    SWEEP.call_once(|| {
+        let _ = std::thread::spawn(sweep_stale);
+    });
+}
+
+fn sweep_stale() {
+    let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    let me = std::process::id();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let Some(rest) = name.strip_prefix("pearl-undo-") else {
+            continue;
+        };
+        let Some((pid, _)) = rest.split_once('-') else {
+            continue;
+        };
+        let Ok(pid) = pid.parse::<u32>() else {
+            continue;
+        };
+        if pid == me || process_alive(pid) {
+            continue;
+        }
+        let _ = fs::remove_dir_all(entry.path());
+    }
+}
+
+#[cfg(unix)]
+fn process_alive(pid: u32) -> bool {
+    let Ok(pid) = i32::try_from(pid) else {
+        return false;
+    };
+    unsafe extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    // Signal 0 asks whether the process exists without delivering anything.
+    // EPERM still means it exists, owned by another user.
+    let asked = unsafe { kill(pid, 0) };
+    asked == 0 || io::Error::last_os_error().raw_os_error() == Some(1)
+}
+
+#[cfg(not(unix))]
+fn process_alive(_pid: u32) -> bool {
+    true
 }
 
 impl Drop for SnapshotStore {

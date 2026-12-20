@@ -23,6 +23,9 @@ const SKIP_DIRS: &[&str] = &[
     // A cargo target directory named inside the workspace: every build
     // rewrites thousands of files under it, and none of them is work.
     ".cargo-check-target",
+    // A verification target directory a previous run left in the workspace:
+    // cargo rewrites its build output far faster than the human's work.
+    ".pearl-verify-target",
 ];
 
 /// Files an operating system writes to hold folder view state. They are not
@@ -35,6 +38,12 @@ const OS_STATE: &[&str] = &[".DS_Store", "Thumbs.db", "ehthumbs.db", "desktop.in
 /// a copy of the lists.
 pub fn skip_name(name: &str) -> bool {
     SKIP_DIRS.contains(&name) || OS_STATE.contains(&name)
+}
+
+/// Whether a directory is machinery rather than work: a skipped name, or any
+/// directory cargo tagged as a build cache, whatever it was named.
+pub fn skip_dir(path: &Path, name: &str) -> bool {
+    skip_name(name) || path.join("CACHEDIR.TAG").is_file()
 }
 
 #[derive(Debug, Default)]

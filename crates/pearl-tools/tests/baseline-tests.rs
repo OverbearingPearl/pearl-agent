@@ -74,6 +74,18 @@ fn given_git_and_target_when_capture_then_they_are_skipped() {
 }
 
 #[rstest]
+fn given_a_cargo_target_dir_with_another_name_when_captured_then_its_cache_is_skipped() {
+    let dir = TempDir::new().unwrap();
+    let target = dir.path().join(".pearl-verify-target");
+    fs::create_dir_all(target.join("debug")).unwrap();
+    fs::write(target.join("CACHEDIR.TAG"), "cache directory").unwrap();
+    fs::write(target.join("debug/artifact.o"), "build output").unwrap();
+    fs::write(dir.path().join("work.txt"), "real work").unwrap();
+    let baseline = Baseline::capture(dir.path()).unwrap();
+    assert_eq!(baseline.len(), 1, "cargo cache was captured as work");
+}
+
+#[rstest]
 fn given_desktop_metadata_beside_work_when_the_tree_is_captured_then_only_the_work_is_counted() {
     let dir = TempDir::new().unwrap();
     fs::write(dir.path().join(".DS_Store"), "folder view state").unwrap();

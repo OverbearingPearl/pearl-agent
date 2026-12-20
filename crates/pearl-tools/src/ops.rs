@@ -9,7 +9,7 @@
 use crate::baseline::{Baseline, Own, Seen};
 use crate::scope::{Scope, skip_name};
 use crate::snapshots::{FileSnapshot, Kept, SnapshotStore};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -351,7 +351,7 @@ impl Ops {
         before: &Baseline,
         after: &Baseline,
     ) -> io::Result<()> {
-        let changed = before.diff(after)?;
+        let changes = before.changes(after)?;
         let snapshots = self.snapshots();
         // A snapshot names paths relative to its root; the rest of the ledger
         // names them absolutely, because an undo reads them from the process's
@@ -364,14 +364,31 @@ impl Ops {
         // alone.
         let moved = moved_heads(before, after);
         let commits = commits_of_heads(root, before.head(), &moved);
-        let files = changed
-            .into_iter()
-            .map(|(path, was, is)| Landed {
+        // A path at a time: the snapshot store already holds the bytes, so
+        // only a store that does not have them pays for reading them, and
+        // never more than one file's bytes are in memory at once.
+        let mut files = Vec::with_capacity(changes.len());
+        for (path, was, is) in changes {
+            let before = match was {
+                None => Kept::Nothing,
+                Some(snapshot)
+                    if snapshots
+                        .as_deref()
+                        .is_some_and(|store| store.holds(snapshot)) =>
+                {
+                    Kept::At(snapshot)
+                }
+                Some(snapshot) => {
+                    let bytes = before.snapshot(snapshot)?;
+                    Kept::save(snapshots.as_deref(), Some(bytes))
+                }
+            };
+            files.push(Landed {
                 path: root.join(path),
-                before: Kept::save(snapshots.as_deref(), was),
-                after: is.as_deref().map(FileSnapshot::of),
-            })
-            .collect();
+                before,
+                after: is,
+            });
+        }
         self.ledger().entries.insert(
             op,
             Entry::Shell {
@@ -631,19 +648,20 @@ impl Ops {
         let ledger = self.ledger();
         let high = ledger.next;
         let mut paths: Vec<&PathBuf> = Vec::new();
+        let mut seen: HashSet<&PathBuf> = HashSet::new();
         for (id, entry) in &ledger.entries {
             if *id < after || own.iter().any(|task| task == entry.task()) {
                 continue;
             }
             match entry {
                 Entry::File { path, .. } => {
-                    if !paths.contains(&path) {
+                    if seen.insert(path) {
                         paths.push(path);
                     }
                 }
                 Entry::Landing { files, .. } | Entry::Shell { files, .. } => {
                     for file in files {
-                        if !paths.contains(&&file.path) {
+                        if seen.insert(&file.path) {
                             paths.push(&file.path);
                         }
                     }
@@ -700,6 +718,7 @@ impl Ops {
         // canonicalised path, and only keep the whole spelling if a path has
         // been removed and cannot be resolved any other way.
         let mut paths: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
         let mut push = |path: &PathBuf| {
             let name = relative_name(root, path);
             if std::path::Path::new(&name)
@@ -708,7 +727,7 @@ impl Ops {
             {
                 return;
             }
-            if !paths.contains(&name) {
+            if seen.insert(name.clone()) {
                 paths.push(name);
             }
         };

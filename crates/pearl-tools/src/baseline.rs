@@ -296,10 +296,35 @@ impl Baseline {
     /// `None` on one side is a file the command created or deleted. This is a
     /// shell op's footprint: an undo restores these paths, not the whole tree,
     /// and a path written afterwards can refuse it like any named write.
+    ///
+    /// The bytes are read a path at a time, so a command that rewrote a large
+    /// tree never has its whole before and after held in memory at once.
     pub fn diff(
         &self,
         after: &Self,
     ) -> io::Result<Vec<(PathBuf, Option<Vec<u8>>, Option<Vec<u8>>)>> {
+        let mut changed = Vec::new();
+        for (path, was, is) in self.changes(after)? {
+            let before = match was {
+                Some(snapshot) => Some(self.snapshots.get(snapshot)?),
+                None => None,
+            };
+            let after = match is {
+                Some(snapshot) => Some(after.snapshots.get(snapshot)?),
+                None => None,
+            };
+            changed.push((path, before, after));
+        }
+        Ok(changed)
+    }
+
+    /// The paths whose fingerprints differ between two snapshots, with each
+    /// side's snapshot id. This is the cheap half of [`Self::diff`]: a caller
+    /// that only needs to record or compare the ids touches no file bytes.
+    pub fn changes(
+        &self,
+        after: &Self,
+    ) -> io::Result<Vec<(PathBuf, Option<FileSnapshot>, Option<FileSnapshot>)>> {
         if self.root != after.root {
             return Err(io::Error::other(
                 "the two snapshots are of different workspaces",
@@ -310,22 +335,20 @@ impl Baseline {
         paths.dedup();
         let mut changed = Vec::new();
         for path in paths {
-            let was = self.files.get(path);
-            let is = after.files.get(path);
+            let was = self.files.get(path).copied();
+            let is = after.files.get(path).copied();
             if was == is {
                 continue;
             }
-            let before = match was {
-                Some(snapshot) => Some(self.snapshots.get(*snapshot)?),
-                None => None,
-            };
-            let after = match is {
-                Some(snapshot) => Some(after.snapshots.get(*snapshot)?),
-                None => None,
-            };
-            changed.push((path.clone(), before, after));
+            changed.push((path.clone(), was, is));
         }
         Ok(changed)
+    }
+
+    /// The bytes one snapshot kept for a path. Only a writer of that
+    /// snapshot can ask; the snapshot is checked against the bytes on read.
+    pub(crate) fn snapshot(&self, snapshot: FileSnapshot) -> io::Result<Vec<u8>> {
+        self.snapshots.get(snapshot)
     }
 
     /// Restore the workspace to the captured state. Changed and deleted files
@@ -482,10 +505,10 @@ fn find_checkouts(root: &Path, dir: &Path, found: &mut Vec<(PathBuf, String)>) {
             continue;
         }
         let name = entry.file_name();
-        if scope::skip_name(&name.to_string_lossy()) {
+        let path = entry.path();
+        if scope::skip_dir(&path, &name.to_string_lossy()) {
             continue;
         }
-        let path = entry.path();
         if path.join(".git").exists() {
             if let Some(sha) = head_of(&path) {
                 let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
@@ -511,7 +534,7 @@ fn visit(
         let path = entry.path();
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if scope::skip_name(&name) {
+        if scope::skip_dir(&path, &name) {
             continue;
         }
         let meta = match fs::metadata(&path) {

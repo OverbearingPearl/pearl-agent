@@ -38,3 +38,19 @@ gwt! {
         assert_ne!(a.scratch(), b.scratch());
     }
 }
+
+#[tokio::test]
+async fn given_a_fork_of_one_registry_when_the_fork_writes_then_the_parent_ledger_sees_the_op() {
+    let dir = TempDir::new().unwrap();
+    let parent = ToolRegistry::new(dir.path(), Policy::Full);
+    let mut forked = parent.fork();
+    let out = forked
+        .call("write", json!({"path":"a.txt","content":"hello"}))
+        .await;
+    assert!(!out.is_error, "the fork could not write: {}", out.content);
+    assert_eq!(
+        parent.ledger().list().len(),
+        1,
+        "the fork kept its own ledger instead of sharing the launch's"
+    );
+}

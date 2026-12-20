@@ -14,7 +14,7 @@ use crate::snapshots::{Kept, SnapshotStore};
 use crate::tool::ToolError;
 
 /// A workspace rooted at a directory, keeping snapshots for revert.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Workspace {
     root: PathBuf,
     /// What was there before the first change to each file, or that it did not
@@ -45,13 +45,19 @@ const READ_BYTES: usize = 16 * 1024;
 
 impl Workspace {
     pub fn new(root: impl AsRef<Path>) -> Self {
+        // An undo of a write is the same promise as an undo of a command,
+        // so out of the box it waits on disk too. A store that cannot be
+        // opened falls back to holding the bytes, which still undoes.
+        Self::with_store(root, SnapshotStore::open().ok().map(Arc::new))
+    }
+
+    /// A workspace that waits in the store its caller already holds. No store
+    /// is opened, so a registry sharing a ledger shares its one store too.
+    pub fn with_store(root: impl AsRef<Path>, snapshot_store: Option<Arc<SnapshotStore>>) -> Self {
         Self {
             root: root.as_ref().to_path_buf(),
             snapshots: HashMap::new(),
-            // An undo of a write is the same promise as an undo of a command,
-            // so out of the box it waits on disk too. A store that cannot be
-            // opened falls back to holding the bytes, which still undoes.
-            snapshot_store: SnapshotStore::open().ok().map(Arc::new),
+            snapshot_store,
         }
     }
 
