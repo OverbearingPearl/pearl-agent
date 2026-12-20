@@ -1546,7 +1546,11 @@ fn start_here_said(started: &pearl_core::Started) -> String {
         said.push_str(&format!(
             "; {} earlier {} held",
             started.stayed,
-            if started.stayed == 1 { "row stays" } else { "rows stay" }
+            if started.stayed == 1 {
+                "row stays"
+            } else {
+                "rows stay"
+            }
         ));
     }
     if started.dropped_questions > 0 {

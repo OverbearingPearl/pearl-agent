@@ -113,7 +113,7 @@ fn given_two_tasks_when_another_is_inserted_now_then_the_cursor_is_on_it() {
 
 #[rstest]
 fn given_three_tasks_when_each_running_one_stops_without_an_answer_then_the_cursor_moves_on_and_stays_at_the_last()
-{
+ {
     // A run ends without a keystroke, so a row that stops without an answer --
     // a cancel, a failure with no words of its own -- leaves an empty page and
     // the cursor goes to the work that continues. Nothing below keeps it where

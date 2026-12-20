@@ -2093,8 +2093,8 @@ impl Tree {
         for row in rows {
             let before = self.node(row)?;
             // A row counts as started only when this press is what freed it.
-            let freed = before.held
-                || matches!(before.state, NodeState::Paused | NodeState::AwaitingInput);
+            let freed =
+                before.held || matches!(before.state, NodeState::Paused | NodeState::AwaitingInput);
             if before.state == NodeState::AwaitingInput {
                 // The question went with the earlier process: there is no loop
                 // on this side waiting for the answer. Counted so the surface
@@ -2106,10 +2106,7 @@ impl Tree {
             // its parts and runs nothing itself, which is why the count is
             // read off the nodes and never off the events.
             let after = self.node(row)?;
-            if freed
-                && after.form != Form::Topic
-                && after.state == NodeState::Queued
-                && !after.held
+            if freed && after.form != Form::Topic && after.state == NodeState::Queued && !after.held
             {
                 started.rows += 1;
             }
