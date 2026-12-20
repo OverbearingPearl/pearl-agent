@@ -776,6 +776,7 @@ impl<P: Provider + Sync> Runner<P> {
             }
             let role = match entry.role {
                 EntryRole::User => "user",
+                EntryRole::Note => "note",
                 EntryRole::Assistant => "assistant",
                 EntryRole::Tool => "tool",
                 _ => "entry",
@@ -1355,7 +1356,7 @@ impl<P: Provider + Sync> Runner<P> {
         if let (Some(topic), Some(tools)) = (topic, self.tools.as_ref()) {
             let own = self.queue.tasks_under(topic);
             if let Some(said) = tools.elsewhere(&own) {
-                self.store.append(EntryRole::User, said)?;
+                self.store.append(EntryRole::Note, said)?;
             }
         }
         self.queue.start(id)?;
@@ -1455,7 +1456,7 @@ impl<P: Provider + Sync> Runner<P> {
             };
             if let Some((at, Some(said))) = fresh {
                 elsewhere_at = at;
-                self.store.append(EntryRole::User, said.clone())?;
+                self.store.append(EntryRole::Note, said.clone())?;
                 messages.push(ChatMessage::new(Role::User, said));
             }
             // The clock starts before the fold and before any retry, because
@@ -2555,7 +2556,15 @@ fn outcome_of(tool: &str, output: &pearl_tools::ToolOutput) -> Option<pearl_core
 /// The number the shell printed as its own answer: `exit 101`, or `exit 127:
 /// the loader could not start it`.
 fn exit_code_of(content: &str) -> Option<i32> {
-    let rest = content.strip_prefix("exit ")?;
+    // A command that ran says `[op 3] exit 2` on its first line and then
+    // the words it printed. The op tag is the sandbox's, not the shell's,
+    // so the number is read off the head of the report, after that tag.
+    let head = content.lines().next().unwrap_or_default();
+    let head = match head.strip_prefix("[op ") {
+        Some(tail) => tail.split_once("] ").map_or(head, |(_, rest)| rest),
+        None => head,
+    };
+    let rest = head.strip_prefix("exit ")?;
     let digits: String = rest
         .chars()
         .take_while(|c| c.is_ascii_digit() || *c == '-')
@@ -2907,6 +2916,9 @@ fn provider_role(role: EntryRole) -> Role {
     match role {
         EntryRole::System => Role::System,
         EntryRole::User => Role::User,
+        // A harness note is not the human's turn, but the model still has to
+        // read it as one on the wire; fold coverage is what tells them apart.
+        EntryRole::Note => Role::User,
         EntryRole::Assistant => Role::Assistant,
         EntryRole::Reasoning => Role::Assistant,
         EntryRole::Tool => Role::Tool,
