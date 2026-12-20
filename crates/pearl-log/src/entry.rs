@@ -11,6 +11,11 @@ use serde::{Deserialize, Serialize};
 pub enum Role {
     System,
     User,
+    /// A note the harness wrote into the conversation, such as another line's
+    /// writes in the workspace. The model reads it on the wire like a user
+    /// turn, but it is not the human's word: a fold may take it, and it is
+    /// not spared the way `User` is.
+    Note,
     Assistant,
     /// What the model worked out before answering. Kept for the human and
     /// for the record; it is not a message, so it is never replayed as input.

@@ -280,3 +280,193 @@ fn given_a_fold_that_covers_the_round_a_human_answered_in_when_the_view_is_read_
         "the human's turns came back out of order or not at all"
     );
 }
+
+#[rstest]
+fn given_a_harness_note_a_fold_covers_when_the_view_is_read_then_it_does_not_come_back(
+    dir: TempDir,
+) {
+    let path = dir.path().join("log.jsonl");
+    let mut store = Store::open(&path).unwrap();
+    store.append(Role::User, "do the work").unwrap();
+    store
+        .append(
+            Role::Note,
+            "elsewhere in this workspace, other work changed a.txt",
+        )
+        .unwrap();
+    store.append(Role::Assistant, "first answer").unwrap();
+    store
+        .append_fold(
+            "folded: the other line changed a.txt",
+            Coverage { first: 1, last: 2 },
+        )
+        .unwrap();
+    store.append(Role::Assistant, "second answer").unwrap();
+
+    let owners = std::collections::HashMap::new();
+    let (view, said) = store.read_view_scoped_spared(None, &owners, None).unwrap();
+    let shown: Vec<&str> = view.iter().map(|e| e.content.as_str()).collect();
+    let spared: Vec<&str> = said.iter().map(|e| e.content.as_str()).collect();
+    assert!(
+        spared.is_empty(),
+        "a harness note came back as the human's words: {spared:?}"
+    );
+    assert!(
+        !shown.iter().any(|s| s.contains("elsewhere")),
+        "the folded note is still in the view: {shown:?}"
+    );
+    assert!(shown.iter().any(|s| s.starts_with("folded:")));
+}
+
+#[rstest]
+fn given_an_old_harness_note_stored_as_user_when_a_fold_covers_it_then_it_is_not_spared(
+    dir: TempDir,
+) {
+    let path = dir.path().join("log.jsonl");
+    let mut store = Store::open(&path).unwrap();
+    store.append(Role::User, "do the work").unwrap();
+    store
+        .append(
+            Role::User,
+            "elsewhere in this workspace, other work changed .cargo-check-target/debug/a",
+        )
+        .unwrap();
+    store.append(Role::Assistant, "first answer").unwrap();
+    store
+        .append_fold(
+            "folded: the other line changed a build file",
+            Coverage { first: 1, last: 2 },
+        )
+        .unwrap();
+    store.append(Role::Assistant, "second answer").unwrap();
+
+    let owners = std::collections::HashMap::new();
+    let (view, said) = store.read_view_scoped_spared(None, &owners, None).unwrap();
+    assert!(
+        said.is_empty(),
+        "a harness note written as User was spared as human words: {said:?}"
+    );
+    assert!(!view.iter().any(|e| e.content.contains("elsewhere")));
+}
+
+#[rstest]
+fn given_a_view_read_when_more_records_and_a_fold_are_appended_then_the_next_read_sees_them(
+    dir: TempDir,
+) {
+    let path = dir.path().join("log.jsonl");
+    let mut store = Store::open(&path).unwrap();
+    store.append(Role::User, "first task").unwrap();
+    store.append(Role::Assistant, "first answer").unwrap();
+    let owners = std::collections::HashMap::new();
+    let (view, _) = store.read_view_scoped_spared(None, &owners, None).unwrap();
+    assert_eq!(view.len(), 2);
+
+    // The cached index must advance with appends, including a fold that
+    // rewrites which earlier lines the view carries.
+    store.append(Role::User, "second task").unwrap();
+    let (view, _) = store.read_view_scoped_spared(None, &owners, None).unwrap();
+    assert!(
+        view.iter().any(|e| e.content == "second task"),
+        "an appended record was invisible after a cached read: {view:?}"
+    );
+
+    store
+        .append_fold("folded: the first task", Coverage { first: 0, last: 1 })
+        .unwrap();
+    let (view, said) = store.read_view_scoped_spared(None, &owners, None).unwrap();
+    assert!(view.iter().any(|e| e.content.starts_with("folded:")));
+    assert!(!view.iter().any(|e| e.content == "first task"));
+    assert!(
+        said.iter().any(|e| e.content == "first task"),
+        "a covered human turn was lost after a cached read"
+    );
+}
+
+#[rstest]
+fn given_a_large_log_when_it_grows_then_the_indexed_view_sees_the_new_records_and_folds(
+    dir: TempDir,
+) {
+    let path = dir.path().join("log.jsonl");
+    let mut store = Store::open(&path).unwrap();
+    // Cross the size at which a view read switches from streaming to the
+    // cached index, then grow the log and fold part of it.
+    let filler = "x".repeat(9 * 1024 * 1024);
+    store
+        .append(Role::User, format!("first task {filler}"))
+        .unwrap();
+    store.append(Role::Assistant, "first answer").unwrap();
+    let owners = std::collections::HashMap::new();
+    let (view, _) = store.read_view_scoped_spared(None, &owners, None).unwrap();
+    assert_eq!(view.len(), 2);
+
+    store
+        .append(
+            Role::Note,
+            "elsewhere in this workspace, other work changed a.txt",
+        )
+        .unwrap();
+    store.append(Role::Assistant, "second answer").unwrap();
+    let (view, _) = store.read_view_scoped_spared(None, &owners, None).unwrap();
+    assert!(
+        view.iter().any(|e| e.role == Role::Note),
+        "an appended note was invisible to the indexed read: {view:?}"
+    );
+
+    store
+        .append_fold("folded: everything", Coverage { first: 0, last: 3 })
+        .unwrap();
+    store.append(Role::Assistant, "last").unwrap();
+    let (view, said) = store.read_view_scoped_spared(None, &owners, None).unwrap();
+    assert!(
+        view.iter().any(|e| e.content.starts_with("folded:")),
+        "a fold appended after the index was built was not seen: {view:?}"
+    );
+    assert!(!view.iter().any(|e| e.role == Role::Note));
+    assert_eq!(
+        said.len(),
+        1,
+        "the human's turn was not spared exactly once: {said:?}"
+    );
+}
+
+#[rstest]
+fn given_a_large_log_when_it_is_restored_or_asked_who_said_then_the_indexed_reads_answer(
+    dir: TempDir,
+) {
+    let path = dir.path().join("log.jsonl");
+    let mut store = Store::open(&path).unwrap();
+    let filler = "x".repeat(9 * 1024 * 1024);
+    store.append(Role::System, "ground before").unwrap();
+    store.append(Role::User, format!("task {filler}")).unwrap();
+    store.append_queue("{\"nodes\":{\"old\":1}}").unwrap();
+    store.append(Role::Launch, "net:on").unwrap();
+    store.append(Role::System, "ground after").unwrap();
+    store.append(Role::User, "after launch").unwrap();
+    store.append(Role::Bill, "bill-1").unwrap();
+    store.append(Role::Assistant, "answer").unwrap();
+    store.append_queue("{\"nodes\":{\"new\":1}}").unwrap();
+
+    let restored = Store::read_restore_at(&path).unwrap();
+    let roles: Vec<Role> = restored.iter().map(|e| e.role).collect();
+    assert_eq!(
+        roles,
+        vec![
+            Role::System,
+            Role::User,
+            Role::Bill,
+            Role::Assistant,
+            Role::Queue
+        ],
+        "the restore carried the wrong records: {roles:?}"
+    );
+    assert_eq!(restored.last().unwrap().content, "{\"nodes\":{\"new\":1}}");
+    assert_eq!(
+        store.contents_of(Role::Bill).unwrap(),
+        vec!["bill-1".to_string()]
+    );
+    assert!(
+        !store.said(Role::System, "ground before").unwrap(),
+        "a system statement before the last launch was counted"
+    );
+    assert!(store.said(Role::System, "ground after").unwrap());
+}

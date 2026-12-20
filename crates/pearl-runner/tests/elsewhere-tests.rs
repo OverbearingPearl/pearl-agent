@@ -4,7 +4,7 @@
 //! the note it was given when the row began.
 
 use pearl_core::{NodeState, Queue, Settings};
-use pearl_log::Store;
+use pearl_log::{Role, Store};
 use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
 use pearl_runner::{Policy, Runner};
 use pearl_tools::Ops;
@@ -113,12 +113,16 @@ async fn given_a_line_wrote_mid_row_when_the_next_round_is_asked_then_the_reader
     // per round after: a writer that never stops must not make the reader pay
     // for the same sentence again and again. The wire carries it forward in
     // every later request -- that is the history, not a new injection.
-    let told = runner
-        .log()
-        .read()
-        .unwrap()
+    let log = runner.log().read().unwrap();
+    let notes: Vec<_> = log
         .iter()
         .filter(|entry| entry.content.contains("elsewhere in this workspace"))
-        .count();
-    assert_eq!(told, 1, "the write was reported more than once: {told}");
+        .collect();
+    assert_eq!(notes.len(), 1, "the write was reported more than once");
+    assert_eq!(
+        notes[0].role,
+        Role::Note,
+        "a harness note was stored as the human's turn: {:?}",
+        notes[0].role
+    );
 }

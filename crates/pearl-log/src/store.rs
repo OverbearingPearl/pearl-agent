@@ -4,10 +4,12 @@
 //! back in order; nothing is rewritten in place, so a kill and reopen finds the
 //! history exactly where it stopped.
 
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
 
 use thiserror::Error;
 
@@ -265,6 +267,173 @@ impl Lines {
             message: e.to_string(),
         }
     }
+}
+
+/// Logs at least this large are indexed once and advanced incrementally; a
+/// shorter log is read straight through, because its bytes are cheaper than
+/// keeping an index for it.
+const INDEX_MIN_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Where one record sits in the log and who spoke it.
+#[derive(Debug, Clone)]
+struct LineMeta {
+    line: usize,
+    seq: u64,
+    role: Role,
+    covers: Option<Coverage>,
+    topic: Option<String>,
+    task: Option<String>,
+    offset: u64,
+    end: u64,
+}
+
+/// What one pass over a log leaves behind: every record's place and who spoke
+/// it, plus the launch mark a view starts after. A view read on a
+/// multi-gigabyte log used to parse every line from the beginning on every
+/// call; now each appended byte is read once and a read seeks straight to the
+/// few lines the conversation holds.
+#[derive(Debug, Default)]
+struct LogIndex {
+    len: u64,
+    id: (u64, u64),
+    mtime: Option<SystemTime>,
+    /// Every byte before this was parsed as a whole line.
+    scanned: u64,
+    /// Lines read so far, blank ones included, for error reports.
+    line_no: usize,
+    /// Byte just past the most recent launch mark; the view starts after it.
+    start: u64,
+    lines: Vec<LineMeta>,
+}
+
+static LOG_INDEXES: OnceLock<Mutex<HashMap<PathBuf, LogIndex>>> = OnceLock::new();
+
+fn log_indexes() -> &'static Mutex<HashMap<PathBuf, LogIndex>> {
+    LOG_INDEXES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[cfg(unix)]
+fn file_identity(meta: &std::fs::Metadata) -> (u64, u64) {
+    use std::os::unix::fs::MetadataExt;
+    (meta.dev(), meta.ino())
+}
+
+#[cfg(not(unix))]
+fn file_identity(_: &std::fs::Metadata) -> (u64, u64) {
+    (0, 0)
+}
+
+fn refresh_index(path: &Path, index: &mut LogIndex) -> Result<()> {
+    match refresh_index_inner(path, index) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            // A refused read leaves nothing cached, so the next read reports
+            // the same line again instead of resuming halfway past it.
+            *index = LogIndex::default();
+            Err(error)
+        }
+    }
+}
+
+fn refresh_index_inner(path: &Path, index: &mut LogIndex) -> Result<()> {
+    let meta = std::fs::metadata(path)?;
+    let len = meta.len();
+    let id = file_identity(&meta);
+    let mtime = meta.modified().ok();
+    // A log is append-only. A shorter file, a different file, or a rewrite
+    // with no appended bytes is a new log and is parsed from the start.
+    if len < index.scanned
+        || id != index.id
+        || (len == index.len && mtime != index.mtime && index.len != 0)
+    {
+        *index = LogIndex {
+            id,
+            ..LogIndex::default()
+        };
+    }
+    if len > index.scanned {
+        let mut file = File::open(path)?;
+        file.seek(SeekFrom::Start(index.scanned))?;
+        let mut reader = BufReader::new(file);
+        let mut buf = Vec::new();
+        let mut pos = index.scanned;
+        loop {
+            buf.clear();
+            let read = reader.read_until(b'\n', &mut buf)?;
+            if read == 0 {
+                break;
+            }
+            // A writer mid-line leaves a record that is not whole yet; the
+            // next refresh picks it up once its newline has landed.
+            if !buf.ends_with(b"\n") {
+                break;
+            }
+            let end = pos + read as u64;
+            index.line_no += 1;
+            if !buf.iter().all(u8::is_ascii_whitespace) {
+                let skimp: Skim =
+                    serde_json::from_slice(&buf).map_err(|e| Lines::malformed(index.line_no, e))?;
+                let line = LineMeta {
+                    line: index.line_no,
+                    seq: skimp.seq,
+                    role: skimp.role,
+                    covers: skimp.covers,
+                    topic: skimp.topic.map(|t| t.into_owned()),
+                    task: skimp.task.map(|t| t.into_owned()),
+                    offset: pos,
+                    end,
+                };
+                if line.role == Role::Launch {
+                    index.start = line.end;
+                }
+                index.lines.push(line);
+            }
+            pos = end;
+        }
+        index.scanned = pos;
+    }
+    index.len = len;
+    index.id = id;
+    index.mtime = mtime;
+    Ok(())
+}
+
+/// A workspace-change note the harness wrote as a user turn before `Note`
+/// existed. It is not the human's word, so a fold takes it rather than
+/// sparing it, just as a fold takes a `Note` today.
+fn is_harness_elsewhere(content: &str) -> bool {
+    content.starts_with("elsewhere in this workspace, other work changed ")
+}
+
+/// Run `f` against the cached index for `path`, advancing it to the file end.
+fn with_index<T>(path: &Path, f: impl FnOnce(&LogIndex) -> Result<T>) -> Result<T> {
+    let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut registry = log_indexes().lock().unwrap_or_else(|e| e.into_inner());
+    let index = registry.entry(key).or_default();
+    refresh_index(path, index)?;
+    f(index)
+}
+
+/// Materialize the selected records by their byte ranges, in the order given.
+fn read_lines(path: &Path, metas: &[LineMeta]) -> Result<Vec<Entry>> {
+    if metas.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut file = File::open(path)?;
+    let mut out = Vec::with_capacity(metas.len());
+    for meta in metas {
+        let mut buf = vec![0u8; (meta.end - meta.offset) as usize];
+        file.seek(SeekFrom::Start(meta.offset))?;
+        file.read_exact(&mut buf)?;
+        let entry: Entry =
+            serde_json::from_slice(&buf).map_err(|e| Lines::malformed(meta.line, e))?;
+        out.push(entry);
+    }
+    Ok(out)
+}
+
+fn large_enough_to_index(path: &Path) -> Result<bool> {
+    Ok(std::fs::metadata(path)?.len() >= INDEX_MIN_BYTES)
 }
 
 type Result<T> = std::result::Result<T, StoreError>;
@@ -535,18 +704,32 @@ impl Store {
         if !self.path.exists() {
             return Ok(vec![]);
         }
-        let mut lines = Lines::open(&self.path)?;
-        let mut out = Vec::new();
-        while let Some((n, _, line)) = lines.next()? {
-            let malformed = |e| Lines::malformed(n, e);
-            let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
-            if skimp.role != role {
-                continue;
+        if !large_enough_to_index(&self.path)? {
+            let mut lines = Lines::open(&self.path)?;
+            let mut out = Vec::new();
+            while let Some((n, _, line)) = lines.next()? {
+                let malformed = |e| Lines::malformed(n, e);
+                let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
+                if skimp.role != role {
+                    continue;
+                }
+                let entry: Entry = serde_json::from_slice(line).map_err(malformed)?;
+                out.push(entry.content);
             }
-            let entry: Entry = serde_json::from_slice(line).map_err(malformed)?;
-            out.push(entry.content);
+            return Ok(out);
         }
-        Ok(out)
+        let metas = with_index(&self.path, |index| {
+            Ok(index
+                .lines
+                .iter()
+                .filter(|m| m.role == role)
+                .cloned()
+                .collect::<Vec<_>>())
+        })?;
+        Ok(read_lines(&self.path, &metas)?
+            .into_iter()
+            .map(|entry| entry.content)
+            .collect())
     }
 
     /// Read every record back in order.
@@ -701,29 +884,121 @@ impl Store {
     fn read_view_at_scoped_parts(
         path: &Path,
         topic: Option<&str>,
-        owners: &std::collections::HashMap<String, String>,
-        allowed: Option<&std::collections::HashSet<String>>,
+        owners: &HashMap<String, String>,
+        allowed: Option<&HashSet<String>>,
     ) -> Result<(Vec<Entry>, Vec<Entry>)> {
         if !path.exists() {
             return Ok((vec![], vec![]));
         }
+        // A small log is cheaper to stream than to index, and an index kept
+        // for every short-lived log would show up as growth the window does
+        // not owe its rows. The index earns its memory on the night-long log
+        // a view read used to parse from the beginning on every round.
+        let len = std::fs::metadata(path)?.len();
+        if len < INDEX_MIN_BYTES {
+            return Self::read_view_streaming(path, topic, owners, allowed);
+        }
+        Self::read_view_indexed(path, topic, owners, allowed)
+    }
+
+    fn read_view_indexed(
+        path: &Path,
+        topic: Option<&str>,
+        owners: &HashMap<String, String>,
+        allowed: Option<&HashSet<String>>,
+    ) -> Result<(Vec<Entry>, Vec<Entry>)> {
+        let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let picked: Vec<LineMeta>;
+        let gone: crate::fold::Covered;
+        {
+            let mut registry = log_indexes().lock().unwrap_or_else(|e| e.into_inner());
+            let index = registry.entry(key).or_default();
+            refresh_index(path, index)?;
+            let folds: Vec<(u64, Coverage)> = index
+                .lines
+                .iter()
+                .filter(|m| {
+                    m.covers.is_some()
+                        && crate::fold::keeps(
+                            m.role,
+                            m.task.as_deref(),
+                            m.topic.as_deref(),
+                            topic,
+                            owners,
+                            allowed,
+                        )
+                })
+                .map(|m| (m.seq, m.covers.expect("filtered on covers")))
+                .collect();
+            gone = crate::fold::Covered::of(&folds);
+            picked = index
+                .lines
+                .iter()
+                .filter(|m| m.offset >= index.start)
+                .filter(|m| {
+                    crate::fold::keeps(
+                        m.role,
+                        m.task.as_deref(),
+                        m.topic.as_deref(),
+                        topic,
+                        owners,
+                        allowed,
+                    )
+                })
+                .filter(|m| !gone.holds(m.seq) || matches!(m.role, Role::User | Role::System))
+                .cloned()
+                .collect();
+        }
+        let mut file = File::open(path)?;
+        let mut out = Vec::new();
+        let mut said = Vec::new();
+        for meta in picked {
+            let mut buf = vec![0u8; (meta.end - meta.offset) as usize];
+            file.seek(SeekFrom::Start(meta.offset))?;
+            file.read_exact(&mut buf)?;
+            let entry: Entry =
+                serde_json::from_slice(&buf).map_err(|e| Lines::malformed(meta.line, e))?;
+            // The human's turns a fold covers are kept aside rather than
+            // dropped. A System statement is the harness contract, not a
+            // round, so it stays in the view where it was written even when a
+            // fold covers its sequence.
+            if gone.holds(entry.seq) && meta.role == Role::User {
+                if is_harness_elsewhere(&entry.content) {
+                    continue;
+                }
+                said.push(entry);
+            } else {
+                out.push(entry);
+            }
+        }
+        // A summary stands where the range it covers stood, not where it was
+        // appended, so the log's order is not the view's order.
+        out.sort_by_key(Entry::accounts_from);
+        said.sort_by_key(Entry::accounts_from);
+        Ok((out, said))
+    }
+
+    /// The same view read for a log small enough that parsing it from the
+    /// start costs less than the memory an index would keep.
+    fn read_view_streaming(
+        path: &Path,
+        topic: Option<&str>,
+        owners: &HashMap<String, String>,
+        allowed: Option<&HashSet<String>>,
+    ) -> Result<(Vec<Entry>, Vec<Entry>)> {
         let (start, folds) = Self::skim(path, topic, owners, allowed)?;
         let gone = crate::fold::Covered::of(&folds);
         let mut file = File::open(path)?;
         if start > 0 {
-            file.seek(std::io::SeekFrom::Start(start))?;
+            file.seek(SeekFrom::Start(start))?;
         }
         let mut lines = Lines {
             reader: BufReader::new(file),
             buf: Vec::new(),
             n: 0,
-            at: 0,
+            at: start,
         };
         let mut out = Vec::new();
-        // The human's turns a fold covers, kept aside rather than dropped.
-        // A System statement is the harness contract, not a round, so it
-        // stays in the view where it was written even when a fold covers its
-        // sequence.
         let mut said = Vec::new();
         while let Some((n, _, line)) = lines.next()? {
             let malformed = |e| Lines::malformed(n, e);
@@ -742,13 +1017,14 @@ impl Store {
             }
             let entry: Entry = serde_json::from_slice(line).map_err(malformed)?;
             if covered && skimp.role == Role::User {
+                if is_harness_elsewhere(&entry.content) {
+                    continue;
+                }
                 said.push(entry);
             } else {
                 out.push(entry);
             }
         }
-        // A summary stands where the range it covers stood, not where it was
-        // appended, so the log's order is not the view's order.
         out.sort_by_key(Entry::accounts_from);
         said.sort_by_key(Entry::accounts_from);
         Ok((out, said))
@@ -756,16 +1032,11 @@ impl Store {
 
     /// Where the conversation this view is about begins, and the ranges its
     /// summaries stand in for.
-    ///
-    /// Nothing but the role of each line is materialized here, so a pass over
-    /// a 31 MiB night costs a file's worth of reads and no memory worth
-    /// reporting. A torn line is still refused: the view is not a place to
-    /// hide a log that cannot be read.
     fn skim(
         path: &Path,
         topic: Option<&str>,
-        owners: &std::collections::HashMap<String, String>,
-        allowed: Option<&std::collections::HashSet<String>>,
+        owners: &HashMap<String, String>,
+        allowed: Option<&HashSet<String>>,
     ) -> Result<(u64, Vec<(u64, Coverage)>)> {
         let mut lines = Lines::open(path)?;
         let mut start = 0u64;
@@ -776,8 +1047,6 @@ impl Store {
             if skimp.role == Role::Launch {
                 start = at;
             }
-            // A summary is filtered exactly as the view filters it: the fold
-            // in one topic may not swallow another topic's entries.
             let Some(covers) = skimp.covers else {
                 continue;
             };
@@ -816,29 +1085,52 @@ impl Store {
         if !path.exists() {
             return Ok(vec![]);
         }
-        let mut lines = Lines::open(path)?;
-        let mut out: Vec<Entry> = Vec::new();
-        let mut list: Option<Entry> = None;
-        while let Some((n, _, line)) = lines.next()? {
-            let malformed = |e| Lines::malformed(n, e);
-            let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
-            match skimp.role {
-                // A snapshot is the list, and the newest one is the list as
-                // it stood. The older ones are the same list earlier.
-                Role::Queue => list = Some(serde_json::from_slice(line).map_err(malformed)?),
-                // A tool result is work the model already read. A restore
-                // shows the human what came of it, not the reading.
-                Role::Tool => {}
-                _ => out.push(serde_json::from_slice(line).map_err(malformed)?),
+        if !large_enough_to_index(path)? {
+            let mut lines = Lines::open(path)?;
+            let mut out: Vec<Entry> = Vec::new();
+            let mut list: Option<Entry> = None;
+            while let Some((n, _, line)) = lines.next()? {
+                let malformed = |e| Lines::malformed(n, e);
+                let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
+                match skimp.role {
+                    // A snapshot is the list, and the newest one is the list as
+                    // it stood. The older ones are the same list earlier.
+                    Role::Queue => list = Some(serde_json::from_slice(line).map_err(malformed)?),
+                    // A tool result is work the model already read. A restore
+                    // shows the human what came of it, not the reading.
+                    Role::Tool => {}
+                    _ => out.push(serde_json::from_slice(line).map_err(malformed)?),
+                }
+                // The run begins again here: what came before is another run's.
+                if skimp.role == Role::Launch {
+                    out.clear();
+                    list = None;
+                }
             }
-            // The run begins again here: what came before is another run's.
-            if skimp.role == Role::Launch {
-                out.clear();
-                list = None;
+            if let Some(list) = list {
+                out.push(list);
             }
+            return Ok(out);
         }
-        if let Some(list) = list {
-            out.push(list);
+        let (metas, latest) = with_index(path, |index| {
+            let start = index.start;
+            let metas: Vec<LineMeta> = index
+                .lines
+                .iter()
+                .filter(|m| m.offset >= start && !matches!(m.role, Role::Tool | Role::Queue))
+                .cloned()
+                .collect();
+            let latest = index
+                .lines
+                .iter()
+                .rev()
+                .find(|m| m.offset >= start && m.role == Role::Queue)
+                .cloned();
+            Ok((metas, latest))
+        })?;
+        let mut out = read_lines(path, &metas)?;
+        if let Some(list) = latest {
+            out.extend(read_lines(path, &[list])?);
         }
         Ok(out)
     }
@@ -854,24 +1146,40 @@ impl Store {
         if !self.path.exists() {
             return Ok(false);
         }
-        let mut lines = Lines::open(&self.path)?;
-        let mut said = false;
-        while let Some((n, _, line)) = lines.next()? {
-            let malformed = |e| Lines::malformed(n, e);
-            let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
-            if skimp.role == Role::Launch {
-                said = false;
-                continue;
+        if !large_enough_to_index(&self.path)? {
+            let mut lines = Lines::open(&self.path)?;
+            let mut said = false;
+            while let Some((n, _, line)) = lines.next()? {
+                let malformed = |e| Lines::malformed(n, e);
+                let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
+                if skimp.role == Role::Launch {
+                    said = false;
+                    continue;
+                }
+                if skimp.role != role {
+                    continue;
+                }
+                let entry: Entry = serde_json::from_slice(line).map_err(malformed)?;
+                if entry.content.starts_with(prefix) {
+                    said = true;
+                }
             }
-            if skimp.role != role {
-                continue;
-            }
-            let entry: Entry = serde_json::from_slice(line).map_err(malformed)?;
+            return Ok(said);
+        }
+        let metas = with_index(&self.path, |index| {
+            Ok(index
+                .lines
+                .iter()
+                .filter(|m| m.offset >= index.start && m.role == role)
+                .cloned()
+                .collect::<Vec<_>>())
+        })?;
+        for entry in read_lines(&self.path, &metas)? {
             if entry.content.starts_with(prefix) {
-                said = true;
+                return Ok(true);
             }
         }
-        Ok(said)
+        Ok(false)
     }
 
     /// The newest record in the log, read from the end.
