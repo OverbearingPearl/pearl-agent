@@ -1726,31 +1726,62 @@ fn given_a_cursor_on_a_part_drawn_at_the_root_when_a_is_pressed_then_the_task_la
     );
 }
 
-/// `A` starts a topic, and a topic is a root: the row under the cursor is the
-/// level the new topic would land on, so a cursor on a part of a topic -- drawn
-/// under it at the root -- is a refusal, not a topic inside a topic.
+/// `A` starts a new line of work at the root, and the root's end is where it
+/// lands from anywhere: a cursor on a part of a topic -- drawn under that topic
+/// at the root -- is a place the human can press `A` from, and the new topic is
+/// a root of its own, not a topic inside the one they were reading.
 #[rstest]
-fn given_a_cursor_on_a_part_drawn_at_the_root_when_a_capital_a_is_pressed_then_it_says_a_topic_is_a_root()
+fn given_a_cursor_on_a_part_of_a_topic_when_a_capital_a_is_pressed_then_the_new_topic_lands_at_the_root_s_end()
  {
     let mut app = app_with(0);
-    app.queue.topic("parser").unwrap();
-    let topic = app.queue.view()[0].id;
-    app.queue.add_child(topic, "part").unwrap();
-    let part = app.queue.get(topic).unwrap().children[0];
+    let parser = app.queue.topic("parser").unwrap().0;
+    let part = app.queue.add_child(parser, "part").unwrap().0;
+    app.queue.topic("driver").unwrap();
+    // The cursor stands on a row that belongs to a topic while the scope is
+    // still the root, and another root follows that topic.
     app.queue.focus_on(part).unwrap();
 
     app.handle_key(key(KeyCode::Char('A')));
+    assert!(app.is_prompting(), "A did not open a line");
+    type_line(&mut app, "next");
 
-    let notice = app.notice.clone().unwrap_or_default();
-    assert!(
-        notice.contains("a topic is a root"),
-        "the refusal did not say why: {notice}"
+    let roots: Vec<String> = app
+        .queue
+        .view()
+        .iter()
+        .filter(|n| n.parent.is_none())
+        .map(|n| n.title.clone())
+        .collect();
+    assert_eq!(
+        roots,
+        vec![
+            String::from("parser"),
+            String::from("driver"),
+            String::from("next")
+        ],
+        "the new topic did not land at the root's end: {roots:?}"
     );
+    let next = app
+        .queue
+        .view()
+        .iter()
+        .find(|n| n.title == "next")
+        .map(|n| n.id)
+        .expect("the new topic is not a root");
     assert!(
-        notice.contains('t') && notice.contains('A'),
-        "the refusal did not say the way out: {notice}"
+        app.queue.get(next).unwrap().parent.is_none(),
+        "the new topic went inside the topic the cursor was reading"
     );
-    assert!(!app.is_prompting(), "A opened a line inside a topic");
+    assert_eq!(
+        app.queue.get(next).unwrap().form,
+        pearl_core::Form::Topic,
+        "A did not make a topic"
+    );
+    assert_eq!(
+        app.queue.get(parser).unwrap().children.len(),
+        1,
+        "the new topic became a part of the topic under the cursor"
+    );
 }
 
 /// The refusal names the two keys that do what the human meant: `t` lifts the

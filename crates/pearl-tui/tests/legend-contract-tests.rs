@@ -30,10 +30,10 @@ fn given_a_root_task_under_the_cursor_when_the_row_is_read_then_it_offers_a_topi
 }
 
 #[rstest]
-fn given_the_cursor_inside_a_topic_when_the_row_is_read_then_it_hides_a_topic() {
-    // `A` makes a root, and a row already under a topic is not a place for
-    // one: the key would answer "a topic is a root: t lifts this row out".
-    // The row must not print a key it would turn down.
+fn given_the_cursor_inside_a_topic_when_the_row_is_read_then_it_offers_a_topic() {
+    // `A` makes a root, and the root's end is where it lands from anywhere:
+    // reading inside a topic (even narrowed into one) is not a place the key
+    // refuses, so the row offers it there too.
     let queue = Queue::new();
     let (topic, _) = queue.topic("parser").unwrap();
     let (part, _) = queue.add_child(topic, "the lexer").unwrap();
@@ -42,8 +42,8 @@ fn given_the_cursor_inside_a_topic_when_the_row_is_read_then_it_hides_a_topic() 
     let app = App::new(queue);
 
     assert!(
-        !legend(&app).contains("A topic"),
-        "a topic part was offered a key that only makes roots: {}",
+        legend(&app).contains("A topic"),
+        "a topic part was not offered the key that starts a new root: {}",
         legend(&app)
     );
 }

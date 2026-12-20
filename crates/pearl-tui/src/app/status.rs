@@ -49,19 +49,6 @@ impl App {
         .find(|verb| self.queue.can(id, *verb))
     }
 
-    /// Whether `A` would make a new topic here: a topic is a root, so the key
-    /// is refused inside one. The same question is asked by `handle_key` when
-    /// it refuses, so the row cannot print a key the key would turn down.
-    /// (With a row in the hand `A` means something else -- see
-    /// `Queue::can_promote` -- and `row_label` answers that in its own branch.)
-    pub(super) fn can_make_topic(&self) -> bool {
-        self.queue.scope().is_none()
-            && self
-                .focused()
-                .and_then(|id| self.queue.get(id))
-                .is_none_or(|n| n.parent.is_none())
-    }
-
     /// What the row calls this key, given the task the cursor is on.
     ///
     /// The row is the keyboard of one task: a key that the queue would refuse
@@ -131,9 +118,9 @@ impl App {
             // and a row is a keyboard, not a preview of one.
             return match verb.keys {
                 "a" | "i" | "d" | "/" | "T" | "S" | ":" | "1|2|3" => Some(spell(row)),
-                // A topic is a root: the row keeps the key that makes roots
-                // only where one can be made. The key says the same thing.
-                "A" if self.can_make_topic() => Some(spell(row)),
+                // `A` makes a new root wherever the cursor stands, so with
+                // nothing focused it is still a key the human can press.
+                "A" => Some(spell(row)),
                 "Z" => self.queue.can_undo_move().then(|| spell(row)),
                 // `u` leaves a level and `⏎` needs a row to go into; the pair
                 // is one label, so it is shown only while the step out is a
@@ -148,9 +135,10 @@ impl App {
             // The hand's own key: with nothing in it, `␛` closes something and
             // is not one of the row's words.
             "␛" => None,
-            // `A` on a row (no hand) makes a new root topic. Inside one, the
-            // key answers "a topic is a root" and the row must not print it.
-            "A" => self.can_make_topic().then_some(row),
+            // `A` on a row (no hand) makes a new root topic, and it does so
+            // from inside a topic too: the landing place is the root's end,
+            // not the row under the cursor, so the key is always offered.
+            "A" => Some(row),
             "t" => self.queue.can(id, Act::Take).then_some(row),
             "s" => match found.map(|n| n.state) {
                 Some(NodeState::AwaitingInput) => Some("s answer"),

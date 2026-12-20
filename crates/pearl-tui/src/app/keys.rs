@@ -624,25 +624,15 @@ impl App {
                         }
                     }
                     None => {
-                        // A topic is a root by nature: a topic inside a
-                        // topic would make membership a tree of trees. The
-                        // question is whether the rows on screen are roots --
-                        // a cursor standing among a topic's parts, or a view
-                        // narrowed into one, is not -- and the new topic lands
-                        // at the end of the roots either way, because that is
-                        // where a line of work starts.
-                        // The refusal names the way out: a human who pressed
-                        // `A` on a part meant "this row should be a topic of
-                        // its own", and that is `t` then `A` -- the lift is
-                        // what takes it out of the topic, and it is the same
-                        // lift every other move uses. A sentence that only
-                        // says the rule leaves them to guess the key.
-                        if !self.can_make_topic() {
-                            self.notice = Some(String::from(
-                                "a topic is a root: t lifts this row out of the topic, then A makes it one",
-                            ));
-                            return;
-                        }
+                        // A topic is a root by nature, and the key never had a
+                        // reason to refuse: the new topic lands at the end of
+                        // the roots wherever the cursor stands, so a human
+                        // reading inside a topic (or narrowed into one) who
+                        // wants a line of work of their own gets one without
+                        // stepping out first. `A` starts a new root; `t` then
+                        // `A` is what turns the row under the cursor into a
+                        // topic, and the two are told apart by the hand, not
+                        // by the level on screen.
                         self.prompt(InputKind::Topic);
                     }
                 }

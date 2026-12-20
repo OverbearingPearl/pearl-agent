@@ -94,7 +94,7 @@ gwt! {
 gwt! {
     given "a topic with nothing in it"
     when "the human steps into it"
-    then "the row says the way out and drops the key that would refuse" {
+    then "the row says the way out and still offers a new root" {
         let queue = Queue::new();
         let (topic, _) = queue.topic("parser").unwrap();
         let mut app = App::new(queue);
@@ -111,9 +111,11 @@ gwt! {
             frame.contains("a add"),
             "the empty level could not take its first part:\n{frame}"
         );
+        // `A` makes a root and lands at the root's end, so a human reading
+        // inside a topic can still start a line of work of their own.
         assert!(
-            !frame.contains("A topic"),
-            "the row offered a topic inside a topic, which the queue refuses:\n{frame}"
+            frame.contains("A topic"),
+            "the row hid the key that starts a new root:\n{frame}"
         );
     }
 }
