@@ -64,6 +64,7 @@ pub fn status(
     budget: u32,
     point: u32,
     spent: pearl_core::Cost,
+    anchor: Option<&str>,
 ) -> String {
     let mut line = format!(
         "[harness] turn {round}/{hard} | context {} / {} budget | spent {} up ({}% cached) {} down, {:.1}s",
@@ -74,6 +75,13 @@ pub fn status(
         tokens(spent.down),
         spent.ms as f64 / 1000.0,
     );
+    if round == 1
+        && let Some(anchor) = anchor
+        && !anchor.is_empty()
+    {
+        line.push_str(" | ");
+        line.push_str(anchor);
+    }
     if round >= hard {
         line.push_str(" | hard turn limit reached: answer now without tools");
     } else if round >= soft {
@@ -96,6 +104,63 @@ pub fn left_out(rounds: usize) -> String {
     )
 }
 
+/// A short, calibrated anchor from the last settled rows. A model pricing a
+/// new row reads what comparable rows actually ran, not a guess fabricated
+/// from nothing. Priced rows also show how far their promise was from what
+/// they spent, so an estimate can be corrected without blocking the work.
+pub fn price_anchor(
+    rows: &[(
+        String,
+        Option<&'static str>,
+        Option<pearl_core::Plan>,
+        pearl_core::Cost,
+    )],
+) -> Option<String> {
+    let rows: Vec<_> = rows.iter().filter(|r| r.3.rounds > 0).collect();
+    if rows.is_empty() {
+        return None;
+    }
+    let rounds = median_u32(rows.iter().map(|r| r.3.rounds).collect());
+    let up = median_u32(rows.iter().map(|r| r.3.up).collect());
+    let minutes = median_u32(
+        rows.iter()
+            .map(|r| ((r.3.ms as f64) / 60_000.0).round() as u32)
+            .collect(),
+    );
+    let priced: Vec<_> = rows
+        .iter()
+        .filter_map(|r| r.2.map(|plan| (plan, r.3)))
+        .collect();
+    let calibration = if priced.is_empty() {
+        String::new()
+    } else {
+        let promised_rounds = median_u32(priced.iter().map(|(p, _)| p.rounds).collect());
+        let promised_tokens = median_u32(priced.iter().map(|(p, _)| p.tokens).collect());
+        let actual_rounds = median_u32(priced.iter().map(|(_, c)| c.rounds).collect());
+        let actual_tokens = median_u32(priced.iter().map(|(_, c)| c.up).collect());
+        format!(
+            "; priced rows promised ~{}r/~{} and ran ~{}r/~{}",
+            promised_rounds,
+            tokens(promised_tokens),
+            actual_rounds,
+            tokens(actual_tokens)
+        )
+    };
+    Some(format!(
+        "price anchor from {} settled rows: ~{} rounds, ~{} up, ~{} min{}",
+        rows.len(),
+        rounds,
+        tokens(up),
+        minutes,
+        calibration
+    ))
+}
+
+fn median_u32(mut values: Vec<u32>) -> u32 {
+    values.sort_unstable();
+    values[values.len() / 2]
+}
+
 /// What a settled row leaves for the row after it.
 pub fn handover(node: &Node, stopped: Option<&str>) -> String {
     let moved = match node.changed {
@@ -108,8 +173,12 @@ pub fn handover(node: &Node, stopped: Option<&str>) -> String {
         Some(said) if !said.is_empty() => format!(", stopped: {said}"),
         _ => String::new(),
     };
+    let promised = match node.plan {
+        Some(plan) => format!(", promised {plan}"),
+        None => String::new(),
+    };
     format!(
-        "handed on: {} -- {moved}, spent {}r/{} up{where_it_stopped}",
+        "handed on: {} -- {moved}{promised}, spent {}r/{} up{where_it_stopped}",
         node.title,
         node.cost.rounds,
         tokens(node.cost.up),

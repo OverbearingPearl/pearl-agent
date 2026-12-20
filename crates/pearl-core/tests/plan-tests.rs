@@ -51,3 +51,11 @@ fn given_a_plan_whose_three_counts_share_one_line_when_it_is_read_then_the_price
 
     assert_eq!(Plan::parse(said), Some(Plan::new(3, 25_000, 3)));
 }
+
+#[test]
+fn given_a_plan_inside_an_answer_when_the_answer_is_stripped_then_the_promise_is_gone_and_the_words_remain()
+ {
+    let said =
+        "Price first.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 2\n```\n\nThe real answer.";
+    assert_eq!(Plan::strip(said), "Price first.\n\nThe real answer.");
+}

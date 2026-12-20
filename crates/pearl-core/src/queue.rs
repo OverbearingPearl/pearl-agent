@@ -152,48 +152,6 @@ impl Queue {
         self.tree.lock()
     }
 
-    /// What this tree's priced rows promised and what they spent, the last
-    /// `last` of them, oldest first, each with the name it carried and how it
-    /// ended -- `None` for a row that finished, the word for one that did not.
-    ///
-    /// The rows the model can learn from are the ones already priced: a
-    /// promise and its bill are the only place a calibration lives, and a
-    /// loop that reads its predecessors' misses prices the next row better
-    /// than one told to grade itself.
-    ///
-    /// A row that was stopped or failed is one of them, and it is the one
-    /// most worth reading: work that spent six times its price and was taken
-    /// away before it said what it found is what a wrong estimate looks like
-    /// from the far side, and a ledger that kept only the rows that finished
-    /// would hide exactly the misses it exists to show.
-    pub fn priced(
-        &self,
-        last: usize,
-    ) -> Vec<(String, Option<&'static str>, crate::Plan, crate::Cost)> {
-        let tree = self.tree();
-        let mut rows: Vec<(u64, String, Option<&'static str>, crate::Plan, crate::Cost)> = tree
-            .nodes
-            .values()
-            .filter(|n| n.cost.rounds > 0)
-            .filter_map(|n| {
-                let ending = match n.state {
-                    NodeState::Done => None,
-                    NodeState::Cancelled => Some("stopped"),
-                    NodeState::Failed => Some("failed"),
-                    _ => return None,
-                };
-                n.plan
-                    .map(|plan| (n.serial, n.title.clone(), ending, plan, n.cost))
-            })
-            .collect();
-        rows.sort_by_key(|(serial, ..)| *serial);
-        let from = rows.len().saturating_sub(last);
-        rows[from..]
-            .iter()
-            .map(|(_, title, ending, plan, cost)| (title.clone(), *ending, *plan, *cost))
-            .collect()
-    }
-
     /// The last `last` settled rows that spent a round, priced or not.
     ///
     /// A row that never wrote a price still has a bill, and the next row has
@@ -786,8 +744,8 @@ impl Queue {
 
     /// Record what the row said its work would cost. The estimate is the row's
     /// own words about itself, so it is stored where a snapshot keeps it and a
-    /// fold cannot reach it -- the price is read every round, and a summary
-    /// that lost it would let the loop spend with nothing to converge on.
+    /// fold cannot reach it: the report reads it above the bills long after the
+    /// first round has left the window.
     pub fn plan_the_row(&self, id: NodeId, plan: crate::Plan) -> Result<()> {
         let mut tree = self.tree();
         let node = tree.node_mut(id)?;

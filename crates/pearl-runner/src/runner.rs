@@ -1261,6 +1261,11 @@ impl<P: Provider + Sync> Runner<P> {
             .get(id)
             .map(|n| n.cost.rounds as usize)
             .unwrap_or(0);
+        let anchor = if base_rounds == 0 {
+            facts::price_anchor(&self.queue.settled(5))
+        } else {
+            None
+        };
 
         let mut rounds = 0;
         // How many rounds in a row have asked for exactly one read. A run of
@@ -1423,6 +1428,7 @@ impl<P: Provider + Sync> Runner<P> {
                     self.settings.budget(),
                     self.working_at(),
                     self.queue.get(id).map(|n| n.cost).unwrap_or_default(),
+                    anchor.as_deref(),
                 ),
             ));
             let request = CompletionRequest {
@@ -1439,7 +1445,7 @@ impl<P: Provider + Sync> Runner<P> {
             };
             // A provider that refuses ends this task, not the run: the
             // surface still has a queue and the human still has other work.
-            let completion = match self.ask_with_retry(&request).await {
+            let mut completion = match self.ask_with_retry(&request).await {
                 Ok(completion) => completion,
                 // A refusal about the thinking field is the endpoint telling
                 // us its dialect. Believing it once is cheaper than making
@@ -1527,6 +1533,18 @@ impl<P: Provider + Sync> Runner<P> {
                     return Ok(Some(id));
                 }
             };
+            let mut plan_only = false;
+            if let Some(plan) = pearl_core::Plan::parse(&completion.content) {
+                if self.queue.plan(id).is_none() {
+                    self.queue.plan_the_row(id, plan)?;
+                }
+                let stripped = pearl_core::Plan::strip(&completion.content);
+                if stripped.trim().is_empty() && !completion.wants_tools() {
+                    plan_only = true;
+                } else {
+                    completion.content = stripped;
+                }
+            }
             let root = self.tools.as_ref().map(|tools| tools.root().to_path_buf());
             let note = work(&completion, root.as_deref());
             self.learn(
@@ -1550,6 +1568,16 @@ impl<P: Provider + Sync> Runner<P> {
                     "[the human cancelled this task while the model was answering: the answer above was not kept]",
                 )?;
                 return Ok(Some(id));
+            }
+            if plan_only {
+                self.keep_thinking(id, &completion)?;
+                self.store
+                    .append(EntryRole::Assistant, completion.content.clone())?;
+                messages.push(ChatMessage::new(
+                    Role::Assistant,
+                    completion.content.clone(),
+                ));
+                continue;
             }
             let ran_tools = base_rounds.saturating_add(rounds) < ROUND_HARD
                 && completion.wants_tools()

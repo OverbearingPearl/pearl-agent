@@ -6,12 +6,10 @@
 //! and the first moment the human can say whether they want to pay for it is
 //! before anything is spent rather than after a wall has stopped a run.
 //!
-//! So the first message of a row is the estimate, and two decisions are read
-//! out of it: whether the work starts at once or waits for one key, and how
-//! far the rounds have got against what was promised. The second is what lets
-//! a loop converge on its own instead of being stopped and asked -- a number
-//! it can read every round beats a wall the human has to press their way
-//! through.
+//! The estimate is a promise for the human to compare with what the row
+//! actually spends. It is not a gate and never pauses the work: a row that
+//! writes it beside its first tool call starts at once, and a row that omits
+//! it is simply unpriced.
 
 use std::fmt;
 
@@ -103,6 +101,44 @@ impl Plan {
             }
         }
         Some(Self::new(rounds?, tokens?, minutes?))
+    }
+
+    /// Remove every ```plan block from an answer, leaving the words around it.
+    /// The block is the row's price, not its answer; it belongs on the row and
+    /// in the report above the rounds, not in the prose the human reads.
+    pub fn strip(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut inside = false;
+        for line in text.split_inclusive('\n') {
+            let said = line.trim();
+            if inside {
+                if said.starts_with("```") {
+                    inside = false;
+                }
+                continue;
+            }
+            if said == "```plan" || said.starts_with("```plan ") {
+                inside = true;
+                continue;
+            }
+            out.push_str(line);
+        }
+        // Dropping the block from between two paragraphs can leave three
+        // newlines behind; keep the prose's paragraph spacing clean.
+        let mut clean = String::with_capacity(out.len());
+        let mut newlines = 0usize;
+        for ch in out.trim().chars() {
+            if ch == '\n' {
+                newlines += 1;
+                if newlines > 2 {
+                    continue;
+                }
+            } else {
+                newlines = 0;
+            }
+            clean.push(ch);
+        }
+        clean
     }
 }
 
