@@ -458,16 +458,21 @@ pub fn draw_for_test(app: &App, frame: &mut ratatui::Frame) {
     draw(app, frame);
 }
 
-/// A backend that keeps the terminal's cursor out of the drawing.
+/// A backend that writes no cursor command the terminal is already in.
 ///
-/// ratatui moves the terminal's cursor over every run of cells its diff writes,
-/// so a screen with work moving on it -- thirty frames a second -- sends the
-/// cursor darting about the glass and back onto the caret on each frame, which
-/// the human sees as a caret flickering under their hands. This wraps the real
-/// backend: the cursor is hidden for the length of a draw and the frame's own
-/// placement is the one that shows it, at the cell the caret stands on, in the
-/// shape the editor asked for, so the input method still anchors its spelling
-/// there. A command the terminal is already in is not written again.
+/// A screen with work moving on it redraws thirty times a second, and ratatui
+/// writes the cursor for every frame: it moves it over each run of cells its
+/// diff writes and back onto the caret, and hides it outright on a frame with
+/// no caret. A terminal restarts its blink timer whenever the cursor is hidden
+/// or shown again, so a hide/show pair per frame -- or a shape written again
+/// per frame -- is a caret blinking at thirty hertz rather than at its own
+/// rate, which is what the human sees under their hands.
+///
+/// So this wrapper says nothing the terminal is already doing: a visibility it
+/// already has and a position it is already at are not written again. The
+/// cursor stays visible on the caret while cells are written around it, so the
+/// input method still anchors its unconfirmed spelling there and the vim shape
+/// the frame asked for stays on.
 pub struct Quiet<B> {
     inner: B,
     /// Whether the terminal was last told to show its cursor.
@@ -480,7 +485,7 @@ impl<B> Quiet<B> {
     pub fn new(inner: B) -> Self {
         Self {
             inner,
-            // Assumed shown, so the first draw hides it rather than hoping.
+            // Assumed shown, so a frame that wants it hidden says so once.
             visible: true,
             at: None,
         }
@@ -505,24 +510,18 @@ impl<B: ratatui::backend::Backend> ratatui::backend::Backend for Quiet<B> {
         I: Iterator<Item = (u16, u16, &'a ratatui::buffer::Cell)>,
     {
         // A frame with nothing to write leaves the terminal alone altogether.
-        // A busy screen redraws thirty times a second, and a frame whose cells
-        // are the last frame's has nothing to say: hiding and showing the
-        // cursor for it would restart the caret's blink under the human's
-        // hands, which is the whole reason this wrapper exists.
         let mut content = content.peekable();
         if content.peek().is_none() {
             return Ok(());
         }
-        // Hidden for the length of the writing: the cursor is put down the
-        // glass wherever the diff happens to be, and a cursor that travels is
-        // a cursor the human sees flicker. The frame's own show below is the
-        // one place it comes back.
-        if self.visible {
-            self.inner.hide_cursor()?;
-            self.visible = false;
-        }
-        self.inner.draw(&mut content)?;
-        // The cursor now stands wherever the last cell was written.
+        // The cursor is not hidden and shown around a draw: a terminal restarts
+        // its blink timer on every visibility change, and a hide/show pair per
+        // frame at thirty frames a second is the flicker this wrapper is here
+        // to stop. The cells are written with the cursor left as it was.
+        self.inner.draw(content)?;
+        // The draw moved the cursor over the cells it wrote, so where it now
+        // stands is not known here: the frame's own placement below is the
+        // one that puts it back on the caret, and it must not be skipped.
         self.at = None;
         Ok(())
     }
@@ -531,6 +530,8 @@ impl<B: ratatui::backend::Backend> ratatui::backend::Backend for Quiet<B> {
         if self.visible {
             self.inner.hide_cursor()?;
             self.visible = false;
+            // A hidden cursor is still somewhere; nothing is known about where.
+            self.at = None;
         }
         Ok(())
     }
