@@ -426,17 +426,16 @@ fn rule_hint(hint: &str) -> Line<'static> {
 /// The queue's frame: a rounded box around the working list. The report
 /// stays unboxed so a pointer can select across its lines; the queue is the
 /// one pane that is a discrete list and earns a card of its own.
-fn queue_block(title: String, hint: Option<String>, phase: u64) -> Block<'static> {
+/// The queue's title is furniture: the only light the surface moves is the
+/// wordmark, so the pane's name is the same heading whether work is running
+/// or not. Its stub is one dash rather than the report's two, so the rounded
+/// corner reads as the frame it is.
+fn queue_block(title: String, hint: Option<String>) -> Block<'static> {
     let title = match title.strip_prefix(RULE_STUB) {
-        Some(rest) => {
-            let mut spans = vec![Span::styled("─ ", style::border())];
-            if phase > 0 {
-                spans.extend(style::shimmer_spans(rest, style::dim(), phase));
-            } else {
-                spans.push(Span::styled(rest.to_string(), style::strong()));
-            }
-            Line::from(spans)
-        }
+        Some(rest) => Line::from(vec![
+            Span::styled("─ ", style::border()),
+            Span::styled(rest.to_string(), style::strong()),
+        ]),
         None => rule_title(&title),
     };
     let mut block = Block::default()
@@ -1217,7 +1216,7 @@ fn row_view(
 /// The spans of one row: raw text by default, the badge in its state's
 /// style, the hint and the readings dim. The text is sliced by character so
 /// the painted row joins back into exactly the string `row_text` built.
-fn row_spans(row: &RowView, badge: Option<Style>, phase: u64) -> Vec<Span<'static>> {
+fn row_spans(row: &RowView, badge: Option<Style>) -> Vec<Span<'static>> {
     let chars: Vec<char> = row.text.chars().collect();
     let mut marks: Vec<(usize, usize, Option<Style>)> = Vec::new();
     if let Some(at) = row.badge_at {
@@ -1231,11 +1230,7 @@ fn row_spans(row: &RowView, badge: Option<Style>, phase: u64) -> Vec<Span<'stati
     }
     let mut spans: Vec<Span<'static>> = Vec::new();
     let plain = |spans: &mut Vec<Span<'static>>, words: String| {
-        if phase > 0 {
-            spans.extend(style::shimmer_spans(&words, Style::default(), phase));
-        } else {
-            spans.push(Span::raw(words));
-        }
+        spans.push(Span::raw(words));
     };
     let mut cursor = 0usize;
     for (from, to, style) in marks {
@@ -1279,7 +1274,7 @@ fn list_offset_in(
 fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     let queue = &app.queue;
     let focus = queue.focus();
-    let measuring = queue_block(String::new(), None, 0);
+    let measuring = queue_block(String::new(), None);
     let inner = measuring.inner(area);
     let rows = inner.height as usize;
     // One cell of air inside each vertical border, the way the telemetry
@@ -1300,7 +1295,6 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     let start = list_offset_in(&nodes, focus, rows);
     let end = start.saturating_add(rows).min(total);
     let focus = queue.focus();
-    let pulse = app.pulse.get();
     let mut items: Vec<ListItem> = Vec::with_capacity(end.saturating_sub(start));
     for at in start..end {
         if let Some((hole_at, row)) = &hole
@@ -1332,12 +1326,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         // quiet column down the pane. The row's text is untouched, so a copy
         // of it still reads like the screen.
         let badge = badge_style(node);
-        let phase = if node.state == NodeState::Running {
-            pulse
-        } else {
-            0
-        };
-        let spans = row_spans(&row, Some(badge), phase);
+        let spans = row_spans(&row, Some(badge));
         items.push(ListItem::new(Line::from(spans)).style(base));
     }
     // Where the window sits in the whole, so a long queue is not a mystery.
@@ -1386,8 +1375,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         }
     };
     let (motions, _) = app.motion_hints();
-    let phase = if app.busy() { app.pulse.get() } else { 0 };
-    let block = queue_block(shown.clone(), hint_that_fits(area, &shown, motions), phase);
+    let block = queue_block(shown.clone(), hint_that_fits(area, &shown, motions));
     frame.render_widget(block, area);
     frame.render_widget(List::new(items), content);
 }
