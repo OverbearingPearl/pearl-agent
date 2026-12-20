@@ -37,10 +37,12 @@ two small traits (ADR 119).
 The provider workspace is a repository of its own: `pearl-provider` holds the
 contract; `pearl-openai-chat-completions`, `pearl-openai-responses`,
 `pearl-anthropic-messages`, and `pearl-gemini-generate-content` hold the wires;
-and `pearl-protocols` is the selection facade. Gemini speaks native
-`generateContent` first, not `streamGenerateContent`, while the contract
-returns one completion (ADR 116). Business crates depend only on the contract;
-executables select a protocol through the facade (ADR 115).
+and `pearl-protocols` is the selection facade. Every wire implements both
+`complete` and `stream`: the Gemini wire speaks `generateContent` for one
+completion and `streamGenerateContent` for deltas, and the returned
+completion is the same shape either way (ADR 125, superseding ADR 116).
+Business crates depend only on the contract; executables select a protocol
+through the facade (ADR 115).
 
 The money workspace is another repository of its own: `pearl-price` prices
 model tokens and discounts, `pearl-balance` reports a house/account balance,

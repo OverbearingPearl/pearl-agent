@@ -210,6 +210,11 @@ pub struct Node {
     /// like no work at all. Not a record: a resumed row starts a new round.
     #[serde(skip)]
     pub round_started: Option<std::time::Instant>,
+    /// When the first content delta of the round in hand arrived. A row whose
+    /// round has not produced a token yet has none; the report's in-flight
+    /// line keeps to `so far` until this is set.
+    #[serde(skip)]
+    pub round_first: Option<std::time::Instant>,
     /// What the task is doing right now, in the runner's words. The human reads
     /// it while the work runs; the report takes its place when the task ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -293,6 +298,7 @@ impl Node {
             worked: std::time::Duration::ZERO,
             started: None,
             round_started: None,
+            round_first: None,
             activity: None,
             reasoning: None,
             cost: crate::Cost::default(),
@@ -318,6 +324,13 @@ impl Node {
     /// that; a restored or settled row has none.
     pub fn round_ms(&self) -> Option<u64> {
         self.round_started.map(|at| at.elapsed().as_millis() as u64)
+    }
+
+    /// How long the round in hand waited for its first content delta.
+    pub fn round_ttft_ms(&self) -> Option<u64> {
+        let started = self.round_started?;
+        let first = self.round_first?;
+        Some(first.saturating_duration_since(started).as_millis() as u64)
     }
 
     pub fn is_settled(&self) -> bool {

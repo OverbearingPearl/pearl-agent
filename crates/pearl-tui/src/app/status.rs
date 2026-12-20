@@ -1036,6 +1036,21 @@ impl App {
         (!items.is_empty()).then(|| items.join(pearl_core::FIELD_SEP))
     }
 
+    /// The session's average first-token wait and per-output-token time,
+    /// from the charges that measured them. Absent until a streamed round
+    /// exists: a fresh session says nothing it has not seen.
+    pub fn timing_items(&self) -> Vec<String> {
+        let summary = super::telemetry::timing_summary(&self.gauge.charges());
+        let mut items = Vec::new();
+        if let Some(ttft) = summary.ttft_ms {
+            items.push(format!("ttft {}", super::telemetry::duration_label(ttft)));
+        }
+        if let Some(tpot) = summary.tpot_ms {
+            items.push(format!("tpot {tpot:.0}ms"));
+        }
+        items
+    }
+
     /// What this launch has cost so far, in the same spelling a task's row
     /// uses. `None` until something has been billed.
     pub fn money(&self) -> Option<String> {

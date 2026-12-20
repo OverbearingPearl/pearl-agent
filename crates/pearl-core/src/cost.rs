@@ -26,6 +26,16 @@ pub struct Cost {
     pub images: u32,
     /// Wall time spent waiting for the endpoint, in milliseconds.
     pub ms: u64,
+    /// Time from the request leaving to the first content delta arriving,
+    /// summed over the rounds that streamed. `None` means no round here was
+    /// measured: a log written before streaming, or a wire that answered whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttft_ms: Option<u64>,
+    /// Time from the first content delta to the last, summed over the rounds
+    /// that streamed. Paired with `ttft_ms`; the decode rate is
+    /// `down / gen_ms`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gen_ms: Option<u64>,
     /// How many requests this covers.
     pub rounds: u32,
     /// How many of the prompt tokens the endpoint served from its cache.
@@ -77,6 +87,17 @@ fn zero(n: &u32) -> bool {
     *n == 0
 }
 
+/// Sum of two readings that may each be absent: either present is a reading,
+/// and neither is still none.
+fn add_optional(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.saturating_add(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
 impl Cost {
     /// A single request's cost.
     pub fn round(up: u32, down: u32, ms: u64) -> Self {
@@ -105,6 +126,8 @@ impl Cost {
         self.reasoning = self.reasoning.saturating_add(other.reasoning);
         self.images = self.images.saturating_add(other.images);
         self.ms = self.ms.saturating_add(other.ms);
+        self.ttft_ms = add_optional(self.ttft_ms, other.ttft_ms);
+        self.gen_ms = add_optional(self.gen_ms, other.gen_ms);
         self.rounds = self.rounds.saturating_add(other.rounds);
         self.cached = self.cached.saturating_add(other.cached);
         self.folded = self.folded.saturating_add(other.folded);

@@ -237,6 +237,29 @@ fn given_a_round_in_flight_when_the_report_is_read_then_its_clock_is_on_the_scre
     );
 }
 
+/// A round that has produced its first token says so beside the wait: the
+/// first-token time is fixed the moment the token lands, while the total
+/// keeps counting until the bill replaces the line.
+#[rstest]
+fn given_a_round_that_has_seen_its_first_token_when_the_report_is_read_then_the_line_names_the_first_token()
+ {
+    let queue = Queue::new();
+    let (id, _) = queue.append("fix the parser");
+    queue.start(id).unwrap();
+    queue.set_round_worked(id, std::time::Duration::from_secs(72));
+    queue.set_round_first(id, std::time::Duration::from_millis(800));
+
+    let screen = render_to_string(&queue, 80, 24);
+    let line = screen
+        .lines()
+        .find(|row| row.trim_start().starts_with("round 1"))
+        .expect("the round in flight has no line");
+    assert!(
+        line.contains("1m12s so far") && line.trim_end().ends_with("first 0.8s"),
+        "the report did not name the first token beside the wait: {line}"
+    );
+}
+
 /// When the round lands the clock stops and the bill takes its place. Two
 /// readings of one round would leave a human to choose between them.
 #[rstest]

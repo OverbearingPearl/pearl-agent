@@ -650,20 +650,30 @@ impl App {
         } else {
             data.total.ms as f64 / f64::from(data.total.rounds)
         };
-        let speed = if data.total.ms == 0 {
-            0.0
-        } else {
-            (f64::from(data.total.up) + f64::from(data.total.down)) * 1000.0 / data.total.ms as f64
-        };
         let cache = self
             .gauge
             .cache_rate()
             .map(|rate| format!("{rate}%"))
             .unwrap_or_else(|| String::from("—"));
+        // The two streaming readings the wait divides into: how long the
+        // first token took, and how long each output token took after it.
+        // `speed` used to mix prompt tokens and waiting into one rate and
+        // read as if it were generation speed; it is gone, and TPOT is the
+        // honest reading of the same ground.
+        let timing = timing_summary(&data.charges);
+        let ttft = timing
+            .ttft_ms
+            .map(duration_label)
+            .unwrap_or_else(|| String::from("—"));
+        let tpot = timing
+            .tpot_ms
+            .map(|ms| format!("{ms:.0}ms"))
+            .unwrap_or_else(|| String::from("—"));
         let metrics = [
             ("rounds", data.total.rounds.to_string()),
             ("avg round", format!("{avg:.0}ms")),
-            ("speed", format!("{speed:.0} tok/s")),
+            ("ttft", ttft),
+            ("tpot", tpot),
             ("cache", cache),
             ("folds", data.total.folded.to_string()),
             ("window full", data.total.window_full.to_string()),
@@ -695,7 +705,7 @@ impl App {
                 card.push(kv_strong(label, value, 11));
             }
         }
-        // Three series share one time axis. Each is scaled to its own peak,
+        // Five series share one time axis. Each is scaled to its own peak,
         // so the peak is printed beside it: without the number the curve
         // says "up" but not how much, and curves from different readings
         // look the same. Empty buckets are dim dots so the span stays
@@ -741,13 +751,43 @@ impl App {
                     }
                 },
             );
-            vec![("tokens", tokens), ("latency", latency), ("cache %", cache)]
+            let ttft = buckets_ratio(
+                &data.charges,
+                data.now,
+                data.span.span_ms(),
+                cols,
+                |charge| {
+                    charge
+                        .cost
+                        .ttft_ms
+                        .map(|ms| (ms as f64, f64::from(charge.cost.rounds.max(1))))
+                },
+            );
+            let tpot = buckets_ratio(
+                &data.charges,
+                data.now,
+                data.span.span_ms(),
+                cols,
+                |charge| match (charge.cost.gen_ms, charge.cost.down) {
+                    (Some(decode), down) if down > 0 => Some((decode as f64, f64::from(down))),
+                    _ => None,
+                },
+            );
+            vec![
+                ("tokens", tokens),
+                ("latency", latency),
+                ("ttft", ttft),
+                ("tpot", tpot),
+                ("cache %", cache),
+            ]
         };
         let peak_text = |label: &str, values: &[f64]| -> String {
             let peak = values.iter().copied().fold(0.0f64, f64::max);
             let said = match label {
                 "tokens" => pearl_core::tokens(peak.round().min(f64::from(u32::MAX)) as u32),
                 "latency" => duration_label(peak),
+                "ttft" | "tpot" if peak <= 0.0 => String::from("—"),
+                "ttft" | "tpot" => duration_label(peak),
                 _ => format!("{peak:.0}%"),
             };
             format!("peak {said}")
@@ -1232,12 +1272,78 @@ fn bucket_index(now: i64, at: i64, span: i64, cols: usize) -> Option<usize> {
 }
 
 /// A duration as a chart label: milliseconds under a second, seconds after.
-fn duration_label(ms: f64) -> String {
+pub(crate) fn duration_label(ms: f64) -> String {
     if ms >= 1000.0 {
         format!("{:.1}s", ms / 1000.0)
     } else {
         format!("{ms:.0}ms")
     }
+}
+
+/// How the measured charges spent their streaming time. A charge written
+/// before streaming, or answered whole, carries no timing and is left out of
+/// the averages rather than counted as a zero that never happened.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct TimingSummary {
+    /// Mean wait for the first content delta, in milliseconds.
+    pub ttft_ms: Option<f64>,
+    /// Mean time per output token during generation, in milliseconds.
+    pub tpot_ms: Option<f64>,
+}
+
+pub(crate) fn timing_summary(charges: &[Charge]) -> TimingSummary {
+    let mut ttft_sum = 0u64;
+    let mut ttft_rounds = 0u64;
+    let mut gen_sum = 0u64;
+    let mut gen_tokens = 0u64;
+    for charge in charges {
+        let cost = &charge.cost;
+        if let Some(ttft) = cost.ttft_ms {
+            ttft_sum = ttft_sum.saturating_add(ttft);
+            ttft_rounds = ttft_rounds.saturating_add(u64::from(cost.rounds.max(1)));
+        }
+        if let Some(decode) = cost.gen_ms {
+            if cost.down > 0 {
+                gen_sum = gen_sum.saturating_add(decode);
+                gen_tokens = gen_tokens.saturating_add(u64::from(cost.down));
+            }
+        }
+    }
+    TimingSummary {
+        ttft_ms: (ttft_rounds > 0).then(|| ttft_sum as f64 / ttft_rounds as f64),
+        tpot_ms: (gen_tokens > 0).then(|| gen_sum as f64 / gen_tokens as f64),
+    }
+}
+
+/// Buckets that hold a ratio of two summed weights (a per-round average, a
+/// per-token time), leaving a bucket with no measured charge at zero.
+fn buckets_ratio(
+    charges: &[Charge],
+    now: i64,
+    span: i64,
+    cols: usize,
+    value: impl Fn(&Charge) -> Option<(f64, f64)>,
+) -> Vec<f64> {
+    let cols = cols.max(1);
+    let mut sum = vec![0.0f64; cols];
+    let mut weight = vec![0.0f64; cols];
+    for charge in charges {
+        let Some(index) = bucket_index(now, charge.at, span, cols) else {
+            continue;
+        };
+        let Some((v, w)) = value(charge) else {
+            continue;
+        };
+        if w <= 0.0 {
+            continue;
+        }
+        sum[index] += v;
+        weight[index] += w;
+    }
+    sum.into_iter()
+        .zip(weight)
+        .map(|(sum, weight)| if weight > 0.0 { sum / weight } else { 0.0 })
+        .collect()
 }
 
 /// Eight rising blocks, from one eighth to a whole cell.

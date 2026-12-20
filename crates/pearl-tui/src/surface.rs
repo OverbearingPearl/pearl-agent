@@ -124,6 +124,9 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     header.extend(scope);
     header.extend(s.iter().skip(4).cloned());
     header.extend(meter_items);
+    // The streaming readings are the first things a narrow header drops: a
+    // session can be read without them, and money and the meter cannot.
+    header.extend(app.timing_items());
     // The surface keeps the left column of air before the furniture and the
     // last column of every row empty: a character written into it arms the
     // terminal's pending wrap, and the next thing written, often the input

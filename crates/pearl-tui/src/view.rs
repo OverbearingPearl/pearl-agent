@@ -258,18 +258,23 @@ fn bill_line(number: usize, paid: &Bill, width: usize) -> String {
 /// The round in hand, before there is a bill to print. It ends in the same
 /// column a bill ends in, but says `so far` rather than showing tokens nobody
 /// has billed yet: the number is the human's wait, not a charge.
-fn live_line(number: usize, ms: u64, width: usize) -> String {
+fn live_line(number: usize, ms: u64, first: Option<u64>, width: usize) -> String {
     // Whole seconds, not tenths: a report that changed ten times a second
     // would lay itself out ten times a second for a digit nobody can read at
     // that rate. The queue's row keeps the finer reading; this one counts the
-    // wait at the pace a person reads it.
+    // wait at the pace a person reads it. The first token is the exception:
+    // it usually lands inside the first second, where tenths are the reading.
     let seconds = ms / 1_000;
     let time = if seconds < 60 {
         format!("{seconds}s")
     } else {
         format!("{}m{:02}s", seconds / 60, seconds % 60)
     };
-    round_line(number, "in flight", &format!("{time} so far"), width)
+    let reading = match first {
+        Some(ttft) => format!("{time} so far · first {:.1}s", ttft as f64 / 1000.0),
+        None => format!("{time} so far"),
+    };
+    round_line(number, "in flight", &reading, width)
 }
 
 /// Render the queue's current view into a frame: the list above, the report of
@@ -632,7 +637,10 @@ fn lay_out(
         if n.state == pearl_core::NodeState::Running
             && let Some(ms) = n.round_ms()
         {
-            lines.push(chrome_round(live_line(n.bills.len() + 1, ms, width), dim));
+            lines.push(chrome_round(
+                live_line(n.bills.len() + 1, ms, n.round_ttft_ms(), width),
+                dim,
+            ));
         }
         if !n.bills.is_empty() || n.round_ms().is_some() {
             lines.push(Line::default());

@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.12.1"
+version = "0.13.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
@@ -11,26 +11,26 @@ repository = "https://github.com/OverbearingPearl/pearl-agent"
 authors = ["OverbearingPearl"]
 
 [workspace.dependencies]
-pearl-core = { path = "crates/pearl-core", version = "0.12.1" }
-pearl-context = { path = "crates/pearl-context", version = "0.12.1" }
-pearl-runtime = { path = "crates/pearl-runtime", version = "0.12.1" }
-pearl-log = { path = "crates/pearl-log", version = "0.12.1" }
-pearl-image = { path = "crates/pearl-image", version = "0.12.1" }
-pearl-provider = { git = "https://github.com/OverbearingPearl/pearl-provider.git", rev = "a962c0aa888b8dab5f371e64e06d136d2c854c14", version = "0.5.1" }
-pearl-protocols = { git = "https://github.com/OverbearingPearl/pearl-provider.git", rev = "a962c0aa888b8dab5f371e64e06d136d2c854c14", version = "0.5.1" }
+pearl-core = { path = "crates/pearl-core", version = "0.13.0" }
+pearl-context = { path = "crates/pearl-context", version = "0.13.0" }
+pearl-runtime = { path = "crates/pearl-runtime", version = "0.13.0" }
+pearl-log = { path = "crates/pearl-log", version = "0.13.0" }
+pearl-image = { path = "crates/pearl-image", version = "0.13.0" }
+pearl-provider = { git = "https://github.com/OverbearingPearl/pearl-provider.git", rev = "e20a26b166509534cc57234bc8f37f1c98689e4b", version = "0.6.0" }
+pearl-protocols = { git = "https://github.com/OverbearingPearl/pearl-provider.git", rev = "e20a26b166509534cc57234bc8f37f1c98689e4b", version = "0.6.0" }
 pearl-price = { git = "https://github.com/OverbearingPearl/pearl-money.git", rev = "962b665e172b462fdd65ef385736192c6f24b0fc", version = "0.6.0" }
 pearl-balance = { git = "https://github.com/OverbearingPearl/pearl-money.git", rev = "962b665e172b462fdd65ef385736192c6f24b0fc", version = "0.6.0" }
 pearl-clipboard = { git = "https://github.com/OverbearingPearl/pearl-clipboard.git", rev = "7b765d85c0c77b900317002ba2b17e06ac6fd551", version = "0.7.0" }
-pearl-tools = { path = "crates/pearl-tools", version = "0.12.1" }
-pearl-sandbox = { path = "crates/pearl-sandbox", version = "0.12.1" }
-pearl-runner = { path = "crates/pearl-runner", version = "0.12.1" }
-pearl-host = { path = "crates/pearl-host", version = "0.12.1" }
+pearl-tools = { path = "crates/pearl-tools", version = "0.13.0" }
+pearl-sandbox = { path = "crates/pearl-sandbox", version = "0.13.0" }
+pearl-runner = { path = "crates/pearl-runner", version = "0.13.0" }
+pearl-host = { path = "crates/pearl-host", version = "0.13.0" }
 pearl-text = { git = "https://github.com/OverbearingPearl/pearl-text.git", version = "0.1.5" }
 pearl-terminal = { git = "https://github.com/OverbearingPearl/pearl-terminal.git", rev = "5fa8866a12a688032d4006b50aaed5af53461fdc", version = "0.1.0" }
 pearl-emacs = { git = "https://github.com/OverbearingPearl/pearl-emacs.git", rev = "503a22bc4e7afbc828deef93f621cd81243feb05", version = "0.2.7" }
 pearl-vim = { git = "https://github.com/OverbearingPearl/pearl-vim.git", rev = "6e108028212ba16ff3dcf4d7e35f149d27b14e5f", version = "0.2.4" }
 pearl-gwt = { git = "https://github.com/OverbearingPearl/pearl-gwt.git", version = "0.1.0" }
-pearl-tui = { path = "crates/pearl-tui", version = "0.12.1" }
+pearl-tui = { path = "crates/pearl-tui", version = "0.13.0" }
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }

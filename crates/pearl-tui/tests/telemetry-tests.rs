@@ -181,6 +181,95 @@ fn given_a_launch_with_spend_when_the_dashboard_is_read_then_each_curve_names_it
     );
 }
 
+fn measured_app() -> App {
+    let mut app = billed_app();
+    let at = now();
+    app.gauge.charge_at(
+        Cost {
+            up: 10_000,
+            down: 1_000,
+            ms: 41_000,
+            ttft_ms: Some(1_000),
+            gen_ms: Some(40_000),
+            rounds: 1,
+            ..Cost::default()
+        },
+        at - 10_000,
+    );
+    app
+}
+
+#[rstest]
+fn given_streamed_rounds_when_the_dashboard_is_read_then_flow_names_ttft_and_tpot() {
+    let mut app = measured_app();
+    app.handle_key(key(KeyCode::Char('d')));
+    let drawn = screen(&app, 140, 45);
+    let timing_line = drawn
+        .lines()
+        .find(|line| line.contains("ttft") && line.contains("tpot"))
+        .unwrap_or_default();
+    assert!(
+        timing_line.contains("1.0s"),
+        "the flow card does not show the mean first-token wait: {timing_line:?}\n{drawn}"
+    );
+    assert!(
+        timing_line.contains("40ms"),
+        "the flow card does not show the per-token time: {timing_line:?}\n{drawn}"
+    );
+    for label in ["ttft", "tpot"] {
+        assert!(
+            drawn
+                .lines()
+                .filter(|line| line.contains(&format!("│ {label} ")))
+                .count()
+                >= 1,
+            "the {label} curve is missing:\n{drawn}"
+        );
+    }
+}
+
+#[rstest]
+fn given_only_whole_answers_when_the_dashboard_is_read_then_ttft_and_tpot_read_as_unmeasured() {
+    let mut app = billed_app();
+    app.handle_key(key(KeyCode::Char('d')));
+    let drawn = screen(&app, 140, 45);
+    let timing_line = drawn
+        .lines()
+        .find(|line| line.contains("ttft") && line.contains("tpot"))
+        .unwrap_or_default();
+    assert!(
+        timing_line.matches('—').count() >= 2,
+        "a dashboard without streamed rounds claimed timing numbers: {timing_line:?}\n{drawn}"
+    );
+}
+
+#[rstest]
+fn given_streamed_rounds_when_the_status_bar_is_read_then_the_session_means_are_beside_the_other_readings()
+ {
+    let app = measured_app();
+    let drawn = screen(&app, 260, 24);
+    let header = drawn.lines().next().unwrap_or_default();
+    assert!(
+        header.contains("ttft 1.0s"),
+        "the status bar does not name the mean first-token wait:\n{header}"
+    );
+    assert!(
+        header.contains("tpot 40ms"),
+        "the status bar does not name the per-token time:\n{header}"
+    );
+}
+
+#[rstest]
+fn given_no_streamed_round_when_the_status_bar_is_read_then_it_stays_quiet_about_timing() {
+    let app = billed_app();
+    let drawn = screen(&app, 170, 24);
+    let header = drawn.lines().next().unwrap_or_default();
+    assert!(
+        !header.contains("ttft") && !header.contains("tpot"),
+        "a fresh session printed timing it never measured:\n{header}"
+    );
+}
+
 #[rstest]
 fn given_the_dashboard_is_open_when_any_other_key_is_pressed_then_the_queue_returns() {
     let mut app = billed_app();

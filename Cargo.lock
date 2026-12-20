@@ -1685,7 +1685,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-agent"
-version = "0.12.1"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1713,9 +1713,10 @@ dependencies = [
 
 [[package]]
 name = "pearl-anthropic-messages"
-version = "0.5.1"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=a962c0aa888b8dab5f371e64e06d136d2c854c14#a962c0aa888b8dab5f371e64e06d136d2c854c14"
+version = "0.6.0"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=e20a26b166509534cc57234bc8f37f1c98689e4b#e20a26b166509534cc57234bc8f37f1c98689e4b"
 dependencies = [
+ "futures-util",
  "pearl-provider",
  "reqwest",
  "serde_json",
@@ -1738,14 +1739,14 @@ source = "git+https://github.com/OverbearingPearl/pearl-clipboard.git?rev=7b765d
 
 [[package]]
 name = "pearl-context"
-version = "0.12.1"
+version = "0.13.0"
 dependencies = [
  "rstest",
 ]
 
 [[package]]
 name = "pearl-core"
-version = "0.12.1"
+version = "0.13.0"
 dependencies = [
  "pearl-gwt",
  "pearl-image",
@@ -1770,9 +1771,10 @@ dependencies = [
 
 [[package]]
 name = "pearl-gemini-generate-content"
-version = "0.5.1"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=a962c0aa888b8dab5f371e64e06d136d2c854c14#a962c0aa888b8dab5f371e64e06d136d2c854c14"
+version = "0.6.0"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=e20a26b166509534cc57234bc8f37f1c98689e4b#e20a26b166509534cc57234bc8f37f1c98689e4b"
 dependencies = [
+ "futures-util",
  "pearl-provider",
  "reqwest",
  "serde_json",
@@ -1797,7 +1799,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-host"
-version = "0.12.1"
+version = "0.13.0"
 dependencies = [
  "pearl-core",
  "pearl-log",
@@ -1812,7 +1814,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-image"
-version = "0.12.1"
+version = "0.13.0"
 dependencies = [
  "image",
  "serde",
@@ -1820,7 +1822,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-log"
-version = "0.12.1"
+version = "0.13.0"
 dependencies = [
  "pearl-context",
  "pearl-image",
@@ -1833,9 +1835,10 @@ dependencies = [
 
 [[package]]
 name = "pearl-openai-chat-completions"
-version = "0.5.1"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=a962c0aa888b8dab5f371e64e06d136d2c854c14#a962c0aa888b8dab5f371e64e06d136d2c854c14"
+version = "0.6.0"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=e20a26b166509534cc57234bc8f37f1c98689e4b#e20a26b166509534cc57234bc8f37f1c98689e4b"
 dependencies = [
+ "futures-util",
  "pearl-provider",
  "reqwest",
  "serde",
@@ -1844,9 +1847,10 @@ dependencies = [
 
 [[package]]
 name = "pearl-openai-responses"
-version = "0.5.1"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=a962c0aa888b8dab5f371e64e06d136d2c854c14#a962c0aa888b8dab5f371e64e06d136d2c854c14"
+version = "0.6.0"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=e20a26b166509534cc57234bc8f37f1c98689e4b#e20a26b166509534cc57234bc8f37f1c98689e4b"
 dependencies = [
+ "futures-util",
  "pearl-provider",
  "reqwest",
  "serde_json",
@@ -1865,8 +1869,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-protocols"
-version = "0.5.1"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=a962c0aa888b8dab5f371e64e06d136d2c854c14#a962c0aa888b8dab5f371e64e06d136d2c854c14"
+version = "0.6.0"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=e20a26b166509534cc57234bc8f37f1c98689e4b#e20a26b166509534cc57234bc8f37f1c98689e4b"
 dependencies = [
  "pearl-anthropic-messages",
  "pearl-gemini-generate-content",
@@ -1877,8 +1881,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-provider"
-version = "0.5.1"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=a962c0aa888b8dab5f371e64e06d136d2c854c14#a962c0aa888b8dab5f371e64e06d136d2c854c14"
+version = "0.6.0"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=e20a26b166509534cc57234bc8f37f1c98689e4b#e20a26b166509534cc57234bc8f37f1c98689e4b"
 dependencies = [
  "serde",
  "serde_json",
@@ -1887,7 +1891,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-runner"
-version = "0.12.1"
+version = "0.13.0"
 dependencies = [
  "futures",
  "jiff",
@@ -1909,7 +1913,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-runtime"
-version = "0.12.1"
+version = "0.13.0"
 dependencies = [
  "rstest",
  "tokio",
@@ -1917,7 +1921,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-sandbox"
-version = "0.12.1"
+version = "0.13.0"
 dependencies = [
  "landlock",
  "rstest",
@@ -1942,7 +1946,7 @@ source = "git+https://github.com/OverbearingPearl/pearl-text.git#ba53ade13f135a2
 
 [[package]]
 name = "pearl-tools"
-version = "0.12.1"
+version = "0.13.0"
 dependencies = [
  "pearl-sandbox",
  "rstest",
@@ -1955,7 +1959,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-tui"
-version = "0.12.1"
+version = "0.13.0"
 dependencies = [
  "crossterm",
  "pearl-balance",
@@ -2986,7 +2990,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

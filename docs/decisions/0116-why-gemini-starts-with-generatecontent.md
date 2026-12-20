@@ -4,7 +4,7 @@ Date: 2026-12-15
 
 ## Status
 
-Accepted
+Superseded by [125](0125-why-answers-stream-and-the-wait-is-read-as-ttft-and-tpot.md).
 
 ## Context
 

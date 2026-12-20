@@ -455,6 +455,17 @@ impl Queue {
     pub fn round_began(&self, id: NodeId, at: std::time::Instant) {
         if let Some(node) = self.tree().nodes.get_mut(&id) {
             node.round_started = Some(at);
+            node.round_first = None;
+        }
+    }
+
+    /// Mark the first content delta of the round in hand. Only the first one
+    /// counts; a later delta leaves the reading where it was.
+    pub fn round_first_token(&self, id: NodeId, at: std::time::Instant) {
+        if let Some(node) = self.tree().nodes.get_mut(&id) {
+            if node.round_first.is_none() {
+                node.round_first = Some(at);
+            }
         }
     }
 
@@ -469,6 +480,17 @@ impl Queue {
                         .checked_sub(elapsed)
                         .unwrap_or_else(std::time::Instant::now),
                 );
+                node.round_first = None;
+            }
+        }
+    }
+
+    /// Set the first-token mark by hand, as a duration after the round clock
+    /// started, so a story reads the two-phase line without a network.
+    pub fn set_round_first(&self, id: NodeId, after: std::time::Duration) {
+        if let Some(node) = self.tree().nodes.get_mut(&id) {
+            if let Some(started) = node.round_started {
+                node.round_first = Some(started + after);
             }
         }
     }
@@ -1141,10 +1163,12 @@ impl Tree {
             // its own clock from the runner, which is the only place that
             // knows when the model was asked again.
             n.round_started = None;
+            n.round_first = None;
         }
         if to == NodeState::Running && from != NodeState::Running {
             n.started = Some(std::time::Instant::now());
             n.round_started = None;
+            n.round_first = None;
         }
         n.state = to;
         Ok(Event::StateChanged { id, from, to })

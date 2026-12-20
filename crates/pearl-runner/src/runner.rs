@@ -232,6 +232,15 @@ impl From<pearl_core::QueueError> for RunnerError {
     }
 }
 
+/// How one streamed round spent its time: waiting for the first content
+/// delta, then producing the rest. Both readings stay `None` for a wire that
+/// answered whole with no delta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct StreamTiming {
+    ttft_ms: u64,
+    gen_ms: u64,
+}
+
 /// The loop: a queue, a provider, a log, and optionally a set of tools.
 pub struct Runner<P: Provider> {
     pub queue: Queue,
@@ -810,27 +819,30 @@ impl<P: Provider + Sync> Runner<P> {
     /// Ask the model, waiting out a transient failure or timeout a few times
     /// before giving the row up. A single lost socket used to fail a row that
     /// had already spent sixty-five rounds building its conversation.
+    ///
+    /// Retries stop at the first content delta: a second request after the
+    /// endpoint has already started answering would be billed twice for the
+    /// same round, so a failure from that point ends the round instead.
     async fn ask_with_retry(
         &self,
+        id: NodeId,
         request: &CompletionRequest,
-    ) -> Result<Completion, ProviderError> {
+    ) -> Result<(Completion, Option<StreamTiming>), ProviderError> {
         let mut attempt = 0usize;
         loop {
-            let answer = tokio::time::timeout(
-                std::time::Duration::from_secs(REQUEST_TIMEOUT_SECS),
-                self.provider.complete(request.clone()),
-            )
-            .await;
-            let result = match answer {
-                Ok(result) => result,
-                Err(_) => Err(ProviderError::Transport(format!(
-                    "request timed out after {REQUEST_TIMEOUT_SECS}s"
-                ))),
-            };
+            let mut first_seen = false;
+            let result = self
+                .ask_stream(request, |at| {
+                    first_seen = true;
+                    self.queue.round_first_token(id, at);
+                })
+                .await;
             match result {
-                Ok(completion) => return Ok(completion),
+                Ok(answer) => return Ok(answer),
                 Err(error)
-                    if attempt < RETRY_DELAYS_MS.len() && retryable_provider_error(&error) =>
+                    if !first_seen
+                        && attempt < RETRY_DELAYS_MS.len()
+                        && retryable_provider_error(&error) =>
                 {
                     tokio::time::sleep(std::time::Duration::from_millis(RETRY_DELAYS_MS[attempt]))
                         .await;
@@ -841,6 +853,45 @@ impl<P: Provider + Sync> Runner<P> {
         }
     }
 
+    /// One streaming request: the first delta marks the round's first-token
+    /// time and is handed to `on_first`; the whole completion is still what
+    /// comes back, with the timing when any delta arrived.
+    async fn ask_stream(
+        &self,
+        request: &CompletionRequest,
+        mut on_first: impl FnMut(std::time::Instant) + Send,
+    ) -> Result<(Completion, Option<StreamTiming>), ProviderError> {
+        let began = std::time::Instant::now();
+        let mut first: Option<std::time::Instant> = None;
+        let answer = {
+            let mut on_delta = |_delta: pearl_provider::Delta| {
+                if first.is_none() {
+                    let at = std::time::Instant::now();
+                    first = Some(at);
+                    on_first(at);
+                }
+            };
+            tokio::time::timeout(
+                std::time::Duration::from_secs(REQUEST_TIMEOUT_SECS),
+                self.provider.stream(request.clone(), &mut on_delta),
+            )
+            .await
+        };
+        let completed = match answer {
+            Ok(result) => result,
+            Err(_) => Err(ProviderError::Transport(format!(
+                "request timed out after {REQUEST_TIMEOUT_SECS}s"
+            ))),
+        };
+        let completion = completed?;
+        let ended = std::time::Instant::now();
+        let timing = first.map(|at| StreamTiming {
+            ttft_ms: at.saturating_duration_since(began).as_millis() as u64,
+            gen_ms: ended.saturating_duration_since(at).as_millis() as u64,
+        });
+        Ok((completion, timing))
+    }
+
     /// Teach the meter what the request actually cost, so the next estimate is
     /// in the provider's scale rather than in a character count.
     fn learn(
@@ -849,6 +900,7 @@ impl<P: Provider + Sync> Runner<P> {
         messages: &[ChatMessage],
         usage: pearl_provider::Usage,
         ms: u64,
+        timing: Option<StreamTiming>,
         note: String,
         rounds: usize,
         asked_model: &str,
@@ -859,6 +911,10 @@ impl<P: Provider + Sync> Runner<P> {
         self.gauge.spent_with_cache(billed, usage.cached_tokens);
         let mut cost =
             pearl_core::Cost::round_with_images(billed, usage.completion_tokens, images, ms);
+        if let Some(timing) = timing {
+            cost.ttft_ms = Some(timing.ttft_ms);
+            cost.gen_ms = Some(timing.gen_ms);
+        }
         cost.cached = usage.cached_tokens;
         cost.reasoning = reasoning_tokens;
         cost.actual_usd_nano = usage.cost_nano_usd;
@@ -1445,8 +1501,8 @@ impl<P: Provider + Sync> Runner<P> {
             };
             // A provider that refuses ends this task, not the run: the
             // surface still has a queue and the human still has other work.
-            let mut completion = match self.ask_with_retry(&request).await {
-                Ok(completion) => completion,
+            let (mut completion, timing) = match self.ask_with_retry(id, &request).await {
+                Ok(answer) => answer,
                 // A refusal about the thinking field is the endpoint telling
                 // us its dialect. Believing it once is cheaper than making
                 // the human read a 400 and guess which knob to set; asking
@@ -1552,6 +1608,7 @@ impl<P: Provider + Sync> Runner<P> {
                 &messages,
                 completion.usage,
                 began.elapsed().as_millis() as u64,
+                timing,
                 note,
                 rounds,
                 &asked_model,
@@ -2020,13 +2077,17 @@ impl<P: Provider + Sync> Runner<P> {
             tools: vec![],
         };
         let began = std::time::Instant::now();
-        let completion = self.provider.complete(request).await?;
+        let (completion, timing) = self.ask_stream(&request, |_| {}).await?;
         // A side question enters no task and no log, but it is still billed.
         let mut cost = pearl_core::Cost::round(
             completion.usage.prompt_tokens,
             completion.usage.completion_tokens,
             began.elapsed().as_millis() as u64,
         );
+        if let Some(timing) = timing {
+            cost.ttft_ms = Some(timing.ttft_ms);
+            cost.gen_ms = Some(timing.gen_ms);
+        }
         cost.cached = completion.usage.cached_tokens;
         cost.actual_usd_nano = completion.usage.cost_nano_usd;
         let house = self.provider.house();
