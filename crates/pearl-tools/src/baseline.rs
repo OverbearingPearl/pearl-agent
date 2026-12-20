@@ -398,23 +398,47 @@ fn head_of(root: &Path) -> Option<String> {
             root.join(path)
         }
     };
+    // A linked worktree's git dir holds `HEAD` and nothing else worth reading:
+    // the refs and `packed-refs` live in the repository its `commondir` names.
+    // Without this hop a worktree resolved no head at all, so a command that
+    // committed there was counted as leaving no commit.
+    let common = fs::read_to_string(git.join("commondir"))
+        .ok()
+        .map(|said| {
+            let path = Path::new(said.trim());
+            if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                git.join(path)
+            }
+        })
+        .unwrap_or_else(|| git.clone());
     let head = fs::read_to_string(git.join("HEAD")).ok()?;
     let head = head.trim();
     let Some(name) = head.strip_prefix("ref:") else {
         return (!head.is_empty()).then(|| String::from(head));
     };
     let name = name.trim();
-    if let Ok(loose) = fs::read_to_string(git.join(name)) {
-        let sha = loose.trim();
-        return (!sha.is_empty()).then(|| String::from(sha));
+    for dir in [&git, &common] {
+        if let Ok(loose) = fs::read_to_string(dir.join(name)) {
+            let sha = loose.trim();
+            if !sha.is_empty() {
+                return Some(String::from(sha));
+            }
+        }
+        // A ref git has packed: one line per ref, `sha name`, in a file whose
+        // first line is a header comment.
+        let Ok(packed) = fs::read_to_string(dir.join("packed-refs")) else {
+            continue;
+        };
+        if let Some(sha) = packed.lines().find_map(|line| {
+            let (sha, ref_name) = line.split_once(' ')?;
+            (ref_name.trim() == name).then(|| String::from(sha))
+        }) {
+            return Some(sha);
+        }
     }
-    // A ref git has packed: one line per ref, `sha name`, in a file whose first
-    // line is a header comment.
-    let packed = fs::read_to_string(git.join("packed-refs")).ok()?;
-    packed.lines().find_map(|line| {
-        let (sha, ref_name) = line.split_once(' ')?;
-        (ref_name.trim() == name).then(|| String::from(sha))
-    })
+    None
 }
 
 fn visit(

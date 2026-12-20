@@ -393,3 +393,63 @@ fn given_a_shell_row_when_another_row_asks_what_moved_then_the_shell_path_is_nam
         "the other row heard only that a command ran: {said}"
     );
 }
+
+/// A linked worktree's git directory holds `HEAD` and a `commondir` pointer;
+/// the refs and `packed-refs` stay in the repository it names. Reading only the
+/// worktree's own directory found no head at all, so a commit made there was
+/// counted as no commit and the row's badge said only that the tree moved.
+#[rstest]
+fn given_a_linked_worktree_when_a_command_commits_there_then_the_row_counts_one_commit() {
+    let trunk = TempDir::new().unwrap();
+    let branch = TempDir::new().unwrap();
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "pearl")
+            .env("GIT_AUTHOR_EMAIL", "pearl@example.com")
+            .env("GIT_COMMITTER_NAME", "pearl")
+            .env("GIT_COMMITTER_EMAIL", "pearl@example.com")
+            .output()
+            .expect("git");
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(trunk.path(), &["init", "-q", "--initial-branch=main"]);
+    std::fs::write(trunk.path().join("a.txt"), "first").unwrap();
+    git(trunk.path(), &["add", "a.txt"]);
+    git(trunk.path(), &["commit", "-q", "-m", "first"]);
+
+    let link = branch.path().join("worktree");
+    let said = std::process::Command::new("git")
+        .arg("-C")
+        .arg(trunk.path())
+        .args(["worktree", "add", "-q", "-b", "side"])
+        .arg(&link)
+        .output()
+        .expect("git worktree add");
+    assert!(
+        said.status.success(),
+        "git worktree add failed: {}",
+        String::from_utf8_lossy(&said.stderr)
+    );
+
+    let ops = Ops::new();
+    let before = Baseline::capture(&link).unwrap();
+    std::fs::write(link.join("a.txt"), "second").unwrap();
+    git(&link, &["add", "a.txt"]);
+    git(&link, &["commit", "-q", "-m", "second"]);
+    let after = Baseline::capture(&link).unwrap();
+    ops.record_shell(ops.next_op(), "task-a", "commit a.txt", &before, &after)
+        .unwrap();
+
+    assert_eq!(
+        ops.commits_of("task-a"),
+        Some(1),
+        "a commit made in a linked worktree was not counted"
+    );
+}

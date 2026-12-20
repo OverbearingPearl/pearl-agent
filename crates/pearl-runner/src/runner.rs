@@ -1237,6 +1237,29 @@ impl<P: Provider + Sync> Runner<P> {
 
     /// The rounds of a row that has settled, as one line.
     ///
+    /// What this row wrote and what it committed, written onto the row before
+    /// it settles.
+    ///
+    /// The ledger names the task behind every write; a whole-tree comparison
+    /// taken across the row would also name paths another line wrote while this
+    /// one was reading, and the reader would be told it changed things it never
+    /// touched. Both facts belong to the row whether it answered or failed: a
+    /// row that committed and then lost its endpoint still committed.
+    fn keep_facts(&mut self, id: NodeId) -> Result<(), RunnerError> {
+        let changed = self
+            .tools
+            .as_ref()
+            .map(|tools| tools.paths_of(&id.to_string()))
+            .unwrap_or_default();
+        self.queue.changed_to(id, changed)?;
+        let commits = self
+            .tools
+            .as_ref()
+            .and_then(|t| t.commits_of(&id.to_string()));
+        self.queue.commits_to(id, commits)?;
+        Ok(())
+    }
+
     /// A row that has answered is a question and an answer to whoever reads
     /// the conversation next; the rounds between them were the working, and
     /// they say how the answer was reached. Nothing asks again once it has
@@ -1627,6 +1650,11 @@ impl<P: Provider + Sync> Runner<P> {
                     continue;
                 }
                 Err(e) => {
+                    // The row is settling here, and what it wrote and committed
+                    // before the endpoint refused it is still true of the tree:
+                    // recorded first, so a row that committed and then failed
+                    // does not read as one that touched nothing.
+                    self.keep_facts(id)?;
                     self.queue.fail(id, format!("provider: {e}"))?;
                     return Ok(Some(id));
                 }
@@ -1947,22 +1975,7 @@ impl<P: Provider + Sync> Runner<P> {
             self.keep_thinking(id, &completion)?;
             self.store
                 .append(EntryRole::Assistant, completion.content.clone())?;
-            // What this row wrote, so the report can say whether its work
-            // happened. The ledger names the task behind every write; a
-            // whole-tree comparison taken across the row would also name paths
-            // another line wrote while this one was reading, and the reader
-            // would be told it changed things it never touched.
-            let changed = self
-                .tools
-                .as_ref()
-                .map(|tools| tools.paths_of(&id.to_string()))
-                .unwrap_or_default();
-            self.queue.changed_to(id, changed)?;
-            let commits = self
-                .tools
-                .as_ref()
-                .and_then(|t| t.commits_of(&id.to_string()));
-            self.queue.commits_to(id, commits)?;
+            self.keep_facts(id)?;
             // The page is taken out of the answer even on the round that
             // answers: a row that fills its window while answering writes the
             // page in that same message, and what the human reads is the
