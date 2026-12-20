@@ -52,7 +52,10 @@ pub fn words(root: &Path, policy: Policy, network: Network) -> String {
         "three lines: rounds: N, tokens: N, minutes: N -- as an estimate to compare with ",
         "what it spends. It is not a gate and never pauses the work.\n\n",
         "End every human answer with a ```next block: up to three concrete next moves, one ",
-        "per line, with nothing after the closing fence.\n\n",
+        "per line, with nothing after the closing fence. Each line is a plain statement of ",
+        "what the next action is -- never a question, a permission request, or an offer ",
+        "(\"shall I ...\", \"we could ...\"): write \"commit these two files\", not \"shall I ",
+        "commit these two files?\".\n\n",
         "End the task with a reply that calls no tool; that reply is the answer the human reads."
     );
     body.replace("{root}", &root.display().to_string())
