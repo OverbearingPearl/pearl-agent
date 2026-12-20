@@ -125,3 +125,5 @@
 | 0126 | [Why stream is the provider's one method](0126-why-stream-is-the-provider-s-one-method.md) | Accepted. Amends [125](0125-why-answers-stream-and-the-wait-is-read-as-ttft-and-tpot.md); supersedes [9](0009-why-one-provider-interface.md). |
 | 0127 | [A task reads the live surface and a new build replays it](0127-a-task-reads-the-live-surface-and-a-new-build-replays-it.md) | Accepted |
 | 0128 | [Why a commit hook's own caches are inside the write root and a sandbox is never nested](0128-why-a-commit-hook-s-own-caches-are-inside-the-write-root-and-a-sandbox-is-never-nested.md) | Accepted |
+| 0129 | [Why the round limit opens the row the answer named, and why PEARL's own rows are drawn dim](0129-why-the-round-limit-opens-the-row-the-answer-named-and-why-pearl-s-own-rows-are-drawn-dim.md) | Accepted |
+

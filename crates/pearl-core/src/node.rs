@@ -265,6 +265,14 @@ pub struct Node {
     /// line, so a line of work does not pay for the rounds behind it twice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handover: Option<String>,
+    /// The row this one continues, for a row PEARL opened by itself out of the
+    /// `next` block of an answer: the row it was standing after when it was
+    /// made. A row the human typed has none. It is kept on the row rather than
+    /// in the title because the title is the request the model reads, and a
+    /// mark in it would be a word no one wrote; the list paints the difference
+    /// instead (ADR 129).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_after: Option<NodeId>,
     /// Whether the row has already been told that the tree is as it found it.
     /// A row that works and then ends with nothing changed is asked to prove
     /// it once -- the change, or the sentence saying none was needed -- and a
@@ -315,6 +323,7 @@ impl Node {
             changed_paths: Vec::new(),
             commits: None,
             handover: None,
+            opened_after: None,
             held: false,
         }
     }

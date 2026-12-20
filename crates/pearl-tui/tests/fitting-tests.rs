@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use pearl_core::{NodeState, Queue};
-use pearl_tui::{App, Mode, row_style, screen};
+use pearl_tui::{App, Mode, cell_style, row_style, screen};
 use ratatui::style::{Color, Modifier};
 use rstest::rstest;
 
@@ -167,5 +167,45 @@ fn given_a_title_that_fits_when_the_row_is_read_then_it_says_nothing_extra() {
     assert!(
         !drawn.contains("(v shows it all)"),
         "an uncut row offers a key it does not need:\n{drawn}"
+    );
+}
+
+#[rstest]
+fn given_a_row_pearl_opened_when_the_list_is_drawn_then_it_is_dim_and_the_human_s_row_is_not() {
+    // Two rows of the same state in the same list: the one the human typed and
+    // the one PEARL opened out of an answer's `next` block. The dim one is what
+    // PEARL asked for itself; the bright one is what was asked of PEARL.
+    let queue = Queue::new();
+    let (mine, _) = queue.append("what the human typed");
+    queue
+        .continue_after(mine, "what the answer asked for")
+        .unwrap();
+    let app = App::new(queue);
+    let drawn = screen(&app, 70, 12);
+    // The weight of the row's first word, not of the first mark on the row:
+    // the list is framed, and the frame is furniture on every row alike, so
+    // reading a whole row's first cell read the border and called the human's
+    // own row dim too.
+    let weight_of = |needle: &str| -> Modifier {
+        let (row, line) = drawn
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.contains(needle))
+            .unwrap_or_else(|| panic!("{needle} is not on the screen:\n{drawn}"));
+        let column = line
+            .find(needle)
+            .map(|byte| line[..byte].chars().count() as u16)
+            .unwrap_or(0);
+        cell_style(&app, 70, 12, (column, row as u16)).1
+    };
+    let mine_weight = weight_of("what the human typed");
+    let theirs_weight = weight_of("what the answer asked for");
+    assert!(
+        !mine_weight.contains(Modifier::DIM),
+        "the human's own row was dimmed: {mine_weight:?}"
+    );
+    assert!(
+        theirs_weight.contains(Modifier::DIM),
+        "the row PEARL opened reads as the human's: {theirs_weight:?}"
     );
 }

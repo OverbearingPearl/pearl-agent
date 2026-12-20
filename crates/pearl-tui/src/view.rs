@@ -1331,7 +1331,25 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         // recede: the title stays the row's voice and the numbers stand in a
         // quiet column down the pane. The row's text is untouched, so a copy
         // of it still reads like the screen.
-        let badge = badge_style(node);
+        // A row PEARL opened by itself out of an answer's `next` block is drawn
+        // dim, the way furniture is, and the rows the human typed stay bright:
+        // the list then says at a glance which lines the human asked for and
+        // which ones the work asked for. No glyph says it -- a badge column
+        // reads the states, and a second meaning in that column would cost the
+        // first (ADR 129). A running or failed row keeps its weight whatever
+        // opened it: work still going is news.
+        let mine = node.opened_after.is_some()
+            && !matches!(
+                node.state,
+                NodeState::Running | NodeState::Failed | NodeState::AwaitingInput
+            )
+            && Some(node.id) != focus;
+        let badge = if mine {
+            style::dim()
+        } else {
+            badge_style(node)
+        };
+        let base = if mine { style::dim() } else { base };
         let spans = row_spans(&row, Some(badge));
         items.push(ListItem::new(Line::from(spans)).style(base));
     }

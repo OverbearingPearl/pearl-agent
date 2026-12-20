@@ -1810,6 +1810,10 @@ impl Tree {
         let id = NodeId::new();
         let mut node = Node::with_form(id, parent, title.clone(), Form::Task);
         node.parent = parent;
+        // The one row the human did not type: it carries the row it continues,
+        // so the list can draw what PEARL opened as quieter than what the human
+        // asked for -- the human's own rows are the bright ones.
+        node.opened_after = Some(row);
         node.serial = self.stamped();
         self.nodes.insert(id, node);
         // Beside the row it continues, not at the end of the list: a line of
