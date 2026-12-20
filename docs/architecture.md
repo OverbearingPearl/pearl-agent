@@ -688,11 +688,23 @@ nothing but rule characters is a rule.
 ### The surface reads an optional next block
 
 A model that has just read the file, the failing test or the diff may end an
-answer with a fenced block of up to three moves; the surface offers them on
-`M-1`..`M-3`. The harness does not ask for the block and no correction follows
-an answer without one. `pearl_core::next::split` reads the block as text and the
-report draws the words without it; taking a move puts its sentence in the draft
-rather than sending it. An answer with no block is an ordinary answer.
+answer with a fenced block; the surface offers up to three moves on `M-1`..`M-3`.
+The harness does not ask for the block and no correction follows an answer
+without one. `pearl_core::next::split` reads the block as text and the report
+draws the words without it; taking a move puts its sentence in the draft rather
+than sending it. An answer with no block is an ordinary answer.
+
+The block has to open with `left:` and one sentence naming what the message
+asked for that the answer did not do, before any of its lines count: a row that
+has finished has nothing to write there, so a block padded out to fill its three
+lines is not an offer at all. Its lines stay in the answer as words and no key
+takes them. Each move opens with one of four kinds -- `fix` writes, `check` runs,
+`read` looks, `commit` lands -- and the report draws the kind in a column of its
+own between the key and the sentence, so three offers that differ only in what
+taking one costs say that cost where the human compares them. A move written
+without a kind leaves the column blank rather than guessing one; a word before a
+colon that is not one of the four is part of the sentence. The rounds' own
+hard-limit continuation opens a row only from a block that named its gap.
 
 ### A level is a place, and the topic names it
 
@@ -1566,7 +1578,7 @@ request at a time, so attention stays single-thread (ADR 11). `t` takes, `Enter`
 steps into a topic, `a`/`i` place it, `Z` puts the last move back.
 
 Placing is not starting. Words a human writes land **held**: the row stands
-where they aimed it, wears `◇` rather than the `·` of a row the runner is about
+where they aimed it, wears `⋄` rather than the `◌` of a row the runner is about
 to lift, and nothing is spent until they press `␠` — which is also how a
 paused row goes on, so one key means "let this row work" and the row's own word
 says which reading applies. Composing a list is the one moment the human is not

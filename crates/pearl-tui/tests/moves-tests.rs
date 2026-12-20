@@ -27,11 +27,22 @@ fn escape() -> KeyEvent {
     KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)
 }
 
-/// An answer as the model writes it: the words a human reads, then the block.
+/// The kinds the stories give the moves they offer, in the order they are
+/// written: one of each, so a story that draws three moves draws all three
+/// columns.
+const KINDS: [&str; 3] = ["fix", "check", "read"];
+
+/// An answer as the model writes it: the words a human reads, then the block --
+/// which opens with the gap it is filling, because a block that names no gap
+/// is no offer and no key takes it.
 fn answer(said: &str, moves: &[&str]) -> String {
-    let mut text = format!("{said}\n\n```next\n");
+    if moves.is_empty() {
+        // A finished row names no moves and writes no block at all.
+        return format!("{said}\n");
+    }
+    let mut text = format!("{said}\n\n```next\nleft: the rest of the message is unwritten\n");
     for (i, mv) in moves.iter().enumerate() {
-        text.push_str(&format!("{}. {mv}\n", i + 1));
+        text.push_str(&format!("{}. {}: {mv}\n", i + 1, KINDS[i % KINDS.len()]));
     }
     text.push_str("```\n");
     text
@@ -294,7 +305,7 @@ fn given_a_style_when_the_report_is_drawn_then_the_key_is_spelled_the_way_that_s
     app.settings.apply(&format!("keys {style}")).unwrap();
     let drawn = screen(&app, 60, 40);
     assert!(
-        drawn.contains(&format!("{prefix}1  apply the fix")),
+        drawn.contains(&format!("{prefix}1 fix    apply the fix")),
         "{style} spelled the key another way:\n{drawn}"
     );
 }
@@ -330,7 +341,7 @@ fn given_the_keys_drawn_one_way_when_the_style_changes_then_the_pane_redraws_the
     app.settings.apply("keys emacs").unwrap();
     let after = screen(&app, 60, 40);
     assert!(
-        after.contains("M-1  apply the fix"),
+        after.contains("M-1 fix    apply the fix"),
         "the emacs hand kept the old spelling:\n{after}"
     );
     assert!(

@@ -1196,7 +1196,12 @@ impl App {
                 .with_task(id, |node| node.and_then(|n| n.result.clone()))
         });
         match answer {
-            Some(answer) => pearl_core::next::split(&answer).1,
+            Some(answer) => pearl_core::next::split(&answer)
+                .1
+                .moves
+                .into_iter()
+                .map(|mv| mv.said)
+                .collect(),
             None => Vec::new(),
         }
     }

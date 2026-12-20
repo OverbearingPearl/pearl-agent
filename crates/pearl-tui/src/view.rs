@@ -16,14 +16,26 @@ use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, Paragraph};
 use unicode_width::UnicodeWidthChar;
 
 /// A status badge: awareness at a glance, no attention demanded.
+///
+/// Every glyph here is East Asian Neutral or Narrow, so the one column `fit`
+/// and `badge_at` budget is the column the glass draws: a terminal set to draw
+/// ambiguous-width characters as two cells cannot overflow a row by the width
+/// of its own badge (ADR 21 and 102's rule). The glyphs are also ones the
+/// default monospace faces carry, so a badge is not left to a fallback font to
+/// invent.
+///
+/// The meaning each one carries, in the order the eye reads a row:
+/// `◌` a row not yet begun (hollow, so it asks for nothing), `◉` one in hand,
+/// `?` one asking the human a question, `¦` a row stopped mid-way (a stem with
+/// a break in it), `✓` settled, `✗` settled badly, `⊘` withdrawn.
 pub fn badge(state: NodeState) -> &'static str {
     match state {
-        NodeState::Queued => "○",
-        NodeState::Running => "●",
+        NodeState::Queued => "◌",
+        NodeState::Running => "◉",
         NodeState::AwaitingInput => "?",
-        NodeState::Paused => "‖",
+        NodeState::Paused => "¦",
         NodeState::Done => "✓",
-        NodeState::Failed => "×",
+        NodeState::Failed => "✗",
         NodeState::Cancelled => "⊘",
     }
 }
@@ -36,10 +48,13 @@ pub fn badge(state: NodeState) -> &'static str {
 /// rows mean opposite things -- one waits for the runner, one waits for the
 /// human -- and a queue where they look alike makes the press invisible: the
 /// human presses again, believing nothing was taken, or walks away believing a
-/// row is stopped while the runner is already lifting it. `◇` is hollow where
-/// `·` is a point, so the two are told apart in a monochrome terminal, and it
-/// is no state's own badge: `‖` is a paused row, one that had already begun.
-pub const HELD: &str = "◇";
+/// row is stopped while the runner is already lifting it. `⋄` is hollow where
+/// the queued row's `◌` is round, so the two are told apart in a monochrome
+/// terminal, and it is no state's own badge: `¦` is a paused row, one that had
+/// already begun. `⋄` U+22C4 is East Asian Neutral like every badge, which
+/// `◇` U+25C7 was not -- a Chinese terminal may draw that one two cells wide
+/// and the row would overflow by its own badge.
+pub const HELD: &str = "⋄";
 
 /// The badge of a settled row that moved the tree, and one whose commands
 /// also left a commit behind.
@@ -193,6 +208,10 @@ fn chrome_round(text: String, dim: Style) -> Line<'static> {
     Line::styled(text, dim)
 }
 
+/// The column the moves' kinds are drawn in: the longest kind, so the
+/// sentences after them start at one place.
+const KINDS_WIDTH: usize = 6;
+
 /// One round's work and its bill, fitted to the window.
 ///
 /// The work yields first -- `…` says it did -- because the bill is the reason
@@ -203,17 +222,27 @@ fn chrome_round(text: String, dim: Style) -> Line<'static> {
 /// The key is written where the eye looks for a beginning, and the sentence
 /// wraps under itself rather than under the key: a move is read as one thing to
 /// do, and a second line that starts at the margin reads as a second move.
+///
+/// The kind is drawn in a column of its own between the key and the sentence,
+/// one width for all four kinds, because three offers that differ only in what
+/// taking them costs have to say that cost on the line the human compares:
+/// `fix` writes, `check` runs, `read` looks, `commit` lands. A move the model
+/// wrote without a kind leaves the column blank rather than guessing one.
 fn move_rows(
     number: usize,
-    said: &str,
+    mv: &pearl_core::next::Move,
     width: usize,
     dim: Style,
     keys: Keys,
 ) -> Vec<Line<'static>> {
-    let lead = format!("{}{number}  ", key_name(keys));
+    let badge = match mv.kind {
+        Some(kind) => format!("{kind:<width$} ", width = KINDS_WIDTH),
+        None => " ".repeat(KINDS_WIDTH + 1),
+    };
+    let lead = format!("{}{number} {badge}", key_name(keys));
     let hang = crate::fit::width_of(&lead);
     let room = width.saturating_sub(hang).max(1);
-    wrap(said, room)
+    wrap(&mv.said, room)
         .into_iter()
         .enumerate()
         .map(|(i, line)| {
@@ -768,7 +797,8 @@ fn lay_out(
     // block nobody can press.
     let (said, moves) = match node.and_then(|n| n.result.as_deref()) {
         Some(result) => {
-            let (said, moves) = pearl_core::next::split(result);
+            let (said, offer) = pearl_core::next::split(result);
+            let moves = offer.moves;
             (Some(said.to_string()), moves)
         }
         None => (None, Vec::new()),
@@ -1259,7 +1289,7 @@ fn hole_row(view: &[pearl_core::Node], queue: &Queue, width: usize) -> Option<(u
     // never is.
     let mark = match node.form {
         Form::Topic => "◈",
-        _ => "○",
+        _ => "◌",
     };
     // The level's own rows in drawing order, so the placeholder lands where
     // the row will go back rather than after its neighbours' children.
@@ -1693,7 +1723,11 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         }
     };
     let (motions, _) = app.motion_hints();
-    let phase = if app.busy() { app.pulse.get() } else { 0 };
+    let phase = if app.busy() && !app.is_prompting() {
+        app.pulse.get()
+    } else {
+        0
+    };
     let block = queue_block(shown.clone(), hint_that_fits(area, &shown, motions), phase);
     frame.render_widget(block, area);
     frame.render_widget(List::new(items), content);

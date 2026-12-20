@@ -1966,6 +1966,7 @@ dependencies = [
  "pearl-clipboard",
  "pearl-core",
  "pearl-emacs",
+ "pearl-gwt",
  "pearl-image",
  "pearl-price",
  "pearl-sandbox",

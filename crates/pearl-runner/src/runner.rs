@@ -2035,8 +2035,11 @@ impl<P: Provider + Sync> Runner<P> {
             // offers no key for work that is already a row the human can read,
             // steer, or stop.
             if base_rounds.saturating_add(rounds) >= ROUND_HARD {
-                let (words, moves) = pearl_core::next::split(&said);
-                if let Some(the_move) = moves.first().cloned() {
+                // Only a block that names what is still left opens a row: the
+                // gap is what makes the move work rather than padding, and a
+                // block without one is not an offer at all.
+                let (words, offer) = pearl_core::next::split(&said);
+                if let Some(the_move) = offer.moves.first().map(|mv| mv.said.clone()) {
                     let words = words.to_string();
                     self.queue.continue_after(id, the_move)?;
                     said = words;

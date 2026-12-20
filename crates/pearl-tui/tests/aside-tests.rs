@@ -157,7 +157,10 @@ fn given_an_aside_answered_with_a_block_of_moves_when_the_line_is_read_then_only
         .aside
         .as_mut()
         .unwrap()
-        .answer("because it moved\n\n```next\n1. read the borrow\n2. run it\n```")
+        .answer(
+            "because it moved\n\n```next\nleft: the borrow is unwritten\n\
+             1. read: read the borrow\n2. check: run it\n```",
+        )
         .unwrap();
     let line = surface.aside_line().unwrap();
     assert!(line.contains("because it moved"));
