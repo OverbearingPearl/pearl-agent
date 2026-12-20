@@ -154,6 +154,8 @@ fn given_a_house_with_no_word_for_thinking_when_the_rung_list_opens_then_the_sta
     // house cannot say keeps its row and says so, rather than vanishing and
     // leaving a different menu per endpoint.
     let mut app = app_with(2);
+    // A host's name is only a guess; silence is a fact a server stated.
+    app.settings.apply("dialect silent").unwrap();
     app.handle_key(key(KeyCode::Char('E')));
     let shown = screen(&app, 100, 30);
     assert!(
@@ -1080,6 +1082,9 @@ fn given_a_draft_put_down_when_the_rung_list_is_dismissed_then_it_closes() {
 fn given_a_house_with_no_thinking_setting_when_the_effort_key_is_pressed_then_the_notice_says_why()
 {
     let mut app = app_with(2);
+    // Stated rather than derived: nothing about a host name says the endpoint
+    // lacks the field, and guessing so would be a guess no 400 could undo.
+    app.settings.apply("dialect silent").unwrap();
     app.handle_key(key(KeyCode::Char('e')));
     assert_eq!(
         app.settings.effort(),

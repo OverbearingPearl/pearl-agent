@@ -464,9 +464,20 @@ impl Settings {
         self.dialect_locked(&self.knobs())
     }
 
+    /// The house's dialect, with one correction to the house table's guess:
+    /// a house believed to be `Silent` is asked as the compatibility layer's
+    /// dialect instead. `Silent` is a fact a server states -- a 400 that named
+    /// the thinking field, remembered as `refused` -- and a name read off a
+    /// host is not that fact. Guessing silence has no way back: nothing is put
+    /// on the wire, so no answer can ever say otherwise, and the picker has no
+    /// rung to step to for a capability the endpoint really has.
     fn dialect_locked(&self, k: &Knobs) -> crate::dialect::Dialect {
-        k.dialect
-            .unwrap_or_else(|| crate::dialect::Dialect::for_house(&Self::house_locked(k)))
+        k.dialect.unwrap_or_else(|| {
+            match crate::dialect::Dialect::for_house(&Self::house_locked(k)) {
+                crate::dialect::Dialect::Silent => crate::dialect::Dialect::OpenAi,
+                other => other,
+            }
+        })
     }
 
     /// The house `-` resolves to, and the one a refusal is filed under.

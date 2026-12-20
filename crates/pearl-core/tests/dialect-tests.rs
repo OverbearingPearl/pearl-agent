@@ -54,13 +54,34 @@ fn given_an_openai_dialect_when_max_is_asked_for_then_it_is_refused_rather_than_
 }
 
 #[rstest]
-fn given_deepseek_when_the_effort_key_is_pressed_then_it_stays_auto_and_says_why() {
+fn given_a_house_believed_silent_when_the_effort_key_is_pressed_then_the_rungs_are_offered_until_the_endpoint_refuses_them()
+ {
+    // A host's name is a guess and nothing more: the picker offers the ladder
+    // the compatibility layer speaks, and the endpoint's own 400 is what takes
+    // it away. Guessing silence instead would be a guess nothing could ever
+    // correct, because a request with no thinking field cannot be told no.
     let s = Settings::new("deepseek-reasoner");
+    assert_eq!(
+        s.dialect(),
+        Dialect::OpenAi,
+        "a host name narrowed the ladder before any server spoke"
+    );
+    s.cycle_effort();
+    assert_eq!(
+        s.effort(),
+        Some(Effort::Off),
+        "the key stayed put on a guess"
+    );
+
+    // The endpoint says it takes no thinking field at all: the whole ladder is
+    // refused, and only now does the key have nothing to step to.
+    s.apply("effort auto").unwrap();
+    s.refuse_the_field();
     for _ in 0..4 {
         s.cycle_effort();
         assert!(
             s.effort().is_none(),
-            "a house with no effort knob was given one"
+            "a ladder the endpoint refused was still walked"
         );
     }
 }
@@ -237,6 +258,8 @@ fn given_a_rung_the_endpoint_cannot_be_told_when_it_is_chosen_then_the_answer_sa
     // The refusal is read by someone who never saw a wire: it names the
     // setting the endpoint lacks, not the name we gave the spelling.
     let s = Settings::new("deepseek-chat");
+    // Stated, not derived: `silent` is a conclusion a server's own 400 made.
+    s.apply("dialect silent").unwrap();
     let said = s.apply("effort high").unwrap_err();
     assert!(
         said.contains("no thinking setting"),
