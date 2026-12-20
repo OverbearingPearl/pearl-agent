@@ -278,6 +278,11 @@ pub fn spawn_confined(
             for dir in crate::scratch_dirs() {
                 let _ = granted_path(sid, &dir.to_string_lossy(), true, true);
             }
+            // The caches a commit hook's own tools write: pre-commit's patch,
+            // and cargo's lock and registry.
+            for dir in crate::cache_dirs() {
+                let _ = granted_path(sid, &dir.to_string_lossy(), true, true);
+            }
         }
 
         // What the launch may reach is the capability list (ADR 87): a

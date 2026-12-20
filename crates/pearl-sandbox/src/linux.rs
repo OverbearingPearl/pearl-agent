@@ -169,6 +169,15 @@ fn confined(
                     .map_err(to_io)?;
             }
         }
+        // The caches a commit hook's own tools write: pre-commit's patch, and
+        // cargo's lock and registry.
+        for dir in crate::cache_dirs() {
+            if let Ok(fd) = PathFd::new(&dir) {
+                ruleset = ruleset
+                    .add_rule(PathBeneath::new(fd, rights_for(&dir, abi)))
+                    .map_err(to_io)?;
+            }
+        }
         ruleset
     } else {
         ruleset
@@ -229,6 +238,9 @@ pub fn spawn_confined(
     let abi = abi_for(network);
     let mut command = std::process::Command::new(program);
     command.args(args).current_dir(&root);
+    // Named so a pearl inside this child does not try to apply a second
+    // boundary, which Landlock cannot stack (ADR 128).
+    command.env(crate::CONFINED_ENV, "1");
     super::stdio(&mut command, sink)?;
     let mut ruleset = ChildRuleset(Some(ruleset));
     unsafe {

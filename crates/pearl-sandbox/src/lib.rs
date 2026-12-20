@@ -199,6 +199,25 @@ pub fn permit_report(root: &str, paths: &[&std::path::Path]) -> io::Result<()> {
     }
 }
 
+/// The environment variable a confined child inherits, naming that it is
+/// inside a boundary already.
+///
+/// Seatbelt, Landlock and an AppContainer token have no nesting: a second
+/// boundary cannot be applied from inside the first, so a program that runs
+/// another pearl command -- a test that spawns a shell, a hook that drives the
+/// build -- dies with `sandbox_apply: Operation not permitted` before its own
+/// code runs (ADR 128). The outer boundary is still the one in force, so the
+/// inner call runs its command unconfined rather than refusing it: nothing is
+/// granted that the outermost launch did not already grant.
+pub const CONFINED_ENV: &str = "PEARL_CONFINED";
+
+/// Whether this process is a confined child already: the innermost boundary is
+/// the one that holds, and applying a second one is an error rather than a
+/// tightening.
+pub fn already_confined() -> bool {
+    std::env::var_os(CONFINED_ENV).is_some_and(|v| !v.is_empty())
+}
+
 /// Spawn `program` under `policy`, confined to writes under `root` where the
 /// policy allows them and to `network` for anything it opens. Returns the
 /// running child the caller can wait on.
@@ -224,9 +243,13 @@ pub fn spawn_with_scratch(
     scratch: Option<&Path>,
     sink: Sink<'_>,
 ) -> io::Result<ConfinedChild> {
-    if policy == Policy::Full {
+    // No confinement when the policy asks for none, and none when this
+    // process is already inside one: a boundary cannot be applied twice, and
+    // the outer one bounds the child regardless of what this call would add.
+    if policy == Policy::Full || already_confined() {
         let mut cmd = std::process::Command::new(program);
         cmd.args(args).current_dir(root);
+        cmd.env(CONFINED_ENV, "1");
         stdio(&mut cmd, sink)?;
         return cmd.spawn().map(ConfinedChild::Std);
     }
@@ -241,7 +264,8 @@ pub fn spawn_with_scratch(
             .arg(profile)
             .arg(program)
             .args(args)
-            .current_dir(&resolved);
+            .current_dir(&resolved)
+            .env(CONFINED_ENV, "1");
         stdio(&mut cmd, sink)?;
         return cmd.spawn().map(ConfinedChild::Std);
     }
@@ -449,6 +473,56 @@ pub fn scratch_dirs() -> Vec<std::path::PathBuf> {
     out.into_iter().filter(|p| p.is_dir()).collect()
 }
 
+/// The per-user caches a project's own tools write, without which a commit's
+/// hooks cannot run.
+///
+/// A hook is the project's own program and the tools it drives keep state in
+/// the user's home: pre-commit stashes the staged diff and writes its log under
+/// `$PRE_COMMIT_HOME` (default `~/.cache/pre-commit`), and cargo opens the
+/// package lock and writes the registry under `$CARGO_HOME` (default
+/// `~/.cargo`). None of that is the tree, so a commit the policy allows fails
+/// inside its own hook with `Operation not permitted` -- which reads as the
+/// sandbox refusing the commit rather than as a cache it never named.
+///
+/// These directories are named rather than the home being granted (ADR 128):
+/// the two tool caches, resolved, and nothing else.
+pub fn cache_dirs() -> Vec<std::path::PathBuf> {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from);
+    let mut out: Vec<std::path::PathBuf> = Vec::new();
+    let mut push = |p: std::path::PathBuf| {
+        if let Ok(real) = std::fs::canonicalize(&p)
+            && !out.contains(&real)
+        {
+            out.push(real);
+        }
+        if p.exists() && !out.contains(&p) {
+            out.push(p);
+        }
+    };
+    // pre-commit: the patch it stashes before a hook and its own log.
+    match std::env::var_os("PRE_COMMIT_HOME") {
+        Some(dir) => push(std::path::PathBuf::from(dir)),
+        None => {
+            if let Some(home) = &home {
+                push(home.join(".cache").join("pre-commit"));
+            }
+        }
+    }
+    // cargo: the package lock a build takes on every invocation, and the two
+    // trees a fetch writes into.
+    if let Some(cargo) = std::env::var_os("CARGO_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| home.as_ref().map(|h| h.join(".cargo")))
+    {
+        push(cargo.join(".package-cache"));
+        push(cargo.join("registry"));
+        push(cargo.join("git"));
+    }
+    out
+}
+
 /// The repository directories a command in this tree commits to.
 ///
 /// A plain checkout keeps `.git` under the tree and needs nothing here. A
@@ -610,13 +684,13 @@ pub fn seatbelt_profile_with_scratch(
             let d = dir.to_string_lossy();
             profile.push_str(&format!("(allow file-write* (subpath \"{d}\"))"));
         }
-        // A repository that lives outside the tree -- a submodule or a linked
-        // worktree -- is where a commit writes.
-        for dir in repository_dirs(root) {
+        for dir in scratch_dirs() {
             let d = dir.to_string_lossy();
             profile.push_str(&format!("(allow file-write* (subpath \"{d}\"))"));
         }
-        for dir in scratch_dirs() {
+        // The caches a hook's own tools write: pre-commit's patch and log,
+        // cargo's lock and registry.
+        for dir in cache_dirs() {
             let d = dir.to_string_lossy();
             profile.push_str(&format!("(allow file-write* (subpath \"{d}\"))"));
         }

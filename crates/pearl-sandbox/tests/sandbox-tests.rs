@@ -1165,3 +1165,45 @@ fn given_a_scratch_only_policy_when_the_profile_is_written_then_it_grants_only_t
         "a scratch-only line can write the trunk: {profile}"
     );
 }
+
+/// The tool caches a commit hook writes are named, so a hook that runs
+/// pre-commit and cargo inside the sandbox is not refused its own stash file
+/// or package lock (ADR 128).
+#[test]
+fn given_the_tool_caches_when_they_are_listed_then_pre_commit_and_cargo_are_among_them() {
+    let roots = pearl_sandbox::cache_dirs();
+    let named = |word: &str| {
+        roots
+            .iter()
+            .any(|r| r.to_string_lossy().contains(word))
+    };
+    assert!(
+        named("pre-commit"),
+        "the pre-commit cache was not a writable cache dir: {roots:?}"
+    );
+    assert!(
+        named(".package-cache") || named(".cargo"),
+        "the cargo cache was not a writable cache dir: {roots:?}"
+    );
+}
+
+/// The profile a WorkspaceWrite line is run under names the tool caches, so a
+/// hook's pre-commit stash and cargo's package lock are writable (ADR 128).
+#[cfg(target_os = "macos")]
+#[test]
+fn given_a_workspace_write_profile_when_it_is_written_then_the_tool_caches_are_in_it() {
+    let dir = TempDir::new().unwrap();
+    let profile = pearl_sandbox::seatbelt_profile(
+        Policy::WorkspaceWrite,
+        Network::Loopback,
+        dir.path(),
+    );
+    assert!(
+        profile.contains("pre-commit"),
+        "the pre-commit cache is not writable under WorkspaceWrite: {profile}"
+    );
+    assert!(
+        profile.contains("cargo"),
+        "the cargo cache is not writable under WorkspaceWrite: {profile}"
+    );
+}
