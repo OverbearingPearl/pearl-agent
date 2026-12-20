@@ -126,6 +126,62 @@ fn given_a_billed_launch_when_the_telemetry_key_is_pressed_then_the_screen_holds
 }
 
 #[rstest]
+fn given_a_launch_with_spend_when_the_dashboard_is_read_then_each_curve_names_its_scale_and_its_span()
+ {
+    let mut app = billed_app();
+    app.handle_key(key(KeyCode::Char('d')));
+    let drawn = screen(&app, 140, 45);
+
+    // The spend chart and the flow curves share one axis: where the span
+    // starts, where its middle falls, and the present at the right edge.
+    assert!(
+        drawn.contains("-5m"),
+        "the spend chart lost its start:\n{drawn}"
+    );
+    assert!(
+        drawn.contains("-2m30s"),
+        "no chart says where the middle of the span falls:\n{drawn}"
+    );
+
+    // Each flow curve is scaled to its own peak and says what that peak is,
+    // so a spike reads as an amount and not only as a taller glyph.
+    let line_with = |needle: &str| -> String {
+        drawn
+            .lines()
+            .find(|line| line.contains(needle))
+            .unwrap_or_default()
+            .to_string()
+    };
+    let tokens = line_with("tokens  ");
+    assert!(
+        tokens.contains("peak 11.0k"),
+        "the tokens curve has no scale: {tokens:?}"
+    );
+    let latency = line_with("latency ");
+    assert!(
+        latency.contains("peak 1.2s"),
+        "the latency curve has no scale: {latency:?}"
+    );
+    let cache = line_with("cache % ");
+    assert!(
+        cache.contains("peak 40%"),
+        "the cache curve has no scale: {cache:?}"
+    );
+
+    // The middle mark follows the span Tab picks, as the ends do.
+    app.handle_key(key(KeyCode::Tab));
+    assert!(
+        screen(&app, 140, 45).contains("-30m"),
+        "the hour span lost its middle mark"
+    );
+    app.handle_key(key(KeyCode::Tab));
+    assert!(
+        screen(&app, 140, 45).contains("-12h"),
+        "the day span lost its middle mark"
+    );
+}
+
+#[rstest]
 fn given_the_dashboard_is_open_when_any_other_key_is_pressed_then_the_queue_returns() {
     let mut app = billed_app();
     app.handle_key(key(KeyCode::Char('d')));

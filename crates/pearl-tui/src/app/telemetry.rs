@@ -47,6 +47,16 @@ impl Horizon {
             Self::Day => "24h",
         }
     }
+
+    /// The halfway mark, so a chart's axis says where the middle of the span
+    /// falls as well as where it starts and ends.
+    pub fn mid_label(self) -> &'static str {
+        match self {
+            Self::FiveMinutes => "-2m30s",
+            Self::Hour => "-30m",
+            Self::Day => "-12h",
+        }
+    }
 }
 
 /// Width one cell of text takes on the glass.
@@ -218,16 +228,41 @@ fn pair(
     out
 }
 
-/// A left-aligned label and a right-aligned word on one full-width line.
-fn axis(inner: usize, left: &str, right: &str) -> Line<'static> {
-    let lw = width(left);
+/// The time axis under a chart of `width` cells: where the span starts, where
+/// its middle falls, and the present at the right edge. A label that does not
+/// fit whole is dropped -- the middle first, then the start -- because the
+/// right edge is what says which way time runs.
+fn time_axis_spans(room: usize, horizon: Horizon) -> Vec<Span<'static>> {
+    let left = format!("-{}", horizon.label());
+    let mid = horizon.mid_label();
+    let right = "now";
+    let lw = width(&left);
+    let mw = width(mid);
     let rw = width(right);
-    let room = inner.saturating_sub(lw + rw);
-    Line::from(vec![
-        Span::styled(left.to_string(), style::dim()),
-        Span::raw(" ".repeat(room)),
-        Span::styled(right.to_string(), style::dim()),
-    ])
+    if room < lw + rw + 1 {
+        if room < rw {
+            return Vec::new();
+        }
+        let mut spans = Vec::new();
+        if room > rw {
+            spans.push(Span::raw(" ".repeat(room - rw)));
+        }
+        spans.push(Span::styled(right.to_string(), style::dim()));
+        return spans;
+    }
+    let mut spans = vec![Span::styled(left, style::dim())];
+    if room >= lw + mw + rw + 4 {
+        let mid_at = (room - mw) / 2;
+        let gap = mid_at.saturating_sub(lw);
+        spans.push(Span::raw(" ".repeat(gap)));
+        spans.push(Span::styled(mid.to_string(), style::dim()));
+        let rest = room.saturating_sub(lw + gap + mw + rw);
+        spans.push(Span::raw(" ".repeat(rest)));
+    } else {
+        spans.push(Span::raw(" ".repeat(room - lw - rw)));
+    }
+    spans.push(Span::styled(right.to_string(), style::dim()));
+    spans
 }
 
 fn state_style(state: NodeState) -> ratatui::style::Style {
@@ -574,7 +609,7 @@ impl App {
             }
         }
         let span_label = data.span.label();
-        let cols = (inner.saturating_sub(2) / 2).clamp(6, 28);
+        let cols = inner.max(1);
         let series = buckets(
             &data.charges,
             data.now,
@@ -600,10 +635,10 @@ impl App {
         if peak == 0 {
             card.dim("  no priced spend in this span");
         } else {
-            for row in bars(&series, 3) {
-                card.push(Line::styled(format!("  {row}"), style::cursor()));
+            for line in column_chart(&series, 4) {
+                card.push(line);
             }
-            card.push(axis(inner, &format!("-{span_label}"), "now"));
+            card.push(Line::from(time_axis_spans(inner, data.span)));
         }
         card
     }
@@ -660,58 +695,95 @@ impl App {
                 card.push(kv_strong(label, value, 11));
             }
         }
-        let spark_cols = inner.saturating_sub(9).clamp(8, 64);
-        let tokens: Vec<f64> = buckets(
-            &data.charges,
-            data.now,
-            data.span.span_ms(),
-            spark_cols,
-            |charge| Some(u64::from(charge.cost.up) + u64::from(charge.cost.down)),
-        )
-        .into_iter()
-        .map(|value| value as f64)
-        .collect();
-        let latency = buckets_f(
-            &data.charges,
-            data.now,
-            data.span.span_ms(),
-            spark_cols,
-            |charge| {
-                if charge.cost.rounds == 0 {
-                    0.0
-                } else {
-                    charge.cost.ms as f64 / f64::from(charge.cost.rounds)
+        // Three series share one time axis. Each is scaled to its own peak,
+        // so the peak is printed beside it: without the number the curve
+        // says "up" but not how much, and curves from different readings
+        // look the same. Empty buckets are dim dots so the span stays
+        // visible and the filled blocks carry the trend.
+        let label_w = 8;
+        let gap = 2usize;
+        let min_spark = 12usize;
+        let series_at = |cols: usize| -> Vec<(&'static str, Vec<f64>)> {
+            let tokens: Vec<f64> = buckets(
+                &data.charges,
+                data.now,
+                data.span.span_ms(),
+                cols,
+                |charge| Some(u64::from(charge.cost.up) + u64::from(charge.cost.down)),
+            )
+            .into_iter()
+            .map(|value| value as f64)
+            .collect();
+            let latency = buckets_f(
+                &data.charges,
+                data.now,
+                data.span.span_ms(),
+                cols,
+                |charge| {
+                    if charge.cost.rounds == 0 {
+                        0.0
+                    } else {
+                        charge.cost.ms as f64 / f64::from(charge.cost.rounds)
+                    }
+                },
+            );
+            let cache = buckets_f(
+                &data.charges,
+                data.now,
+                data.span.span_ms(),
+                cols,
+                |charge| {
+                    if charge.cost.up == 0 {
+                        0.0
+                    } else {
+                        f64::from(charge.cost.cached.min(charge.cost.up)) * 100.0
+                            / f64::from(charge.cost.up)
+                    }
+                },
+            );
+            vec![("tokens", tokens), ("latency", latency), ("cache %", cache)]
+        };
+        let peak_text = |label: &str, values: &[f64]| -> String {
+            let peak = values.iter().copied().fold(0.0f64, f64::max);
+            let said = match label {
+                "tokens" => pearl_core::tokens(peak.round().min(f64::from(u32::MAX)) as u32),
+                "latency" => duration_label(peak),
+                _ => format!("{peak:.0}%"),
+            };
+            format!("peak {said}")
+        };
+        // The peak column is measured at the widest the curves could be, then
+        // the curves take what is left; a window too narrow for both keeps
+        // the curve and drops the scale rather than cutting the trend.
+        let widest = series_at(inner.saturating_sub(label_w + gap).max(1));
+        let stat_w = widest
+            .iter()
+            .map(|(label, values)| width(&peak_text(label, values)))
+            .max()
+            .unwrap_or(0);
+        let show_scale = inner >= label_w + min_spark + gap + stat_w;
+        let spark_cols = if show_scale {
+            inner - label_w - gap - stat_w
+        } else {
+            inner.saturating_sub(label_w).max(1)
+        };
+        for (label, values) in series_at(spark_cols) {
+            let mut spans: Vec<Span<'static>> =
+                vec![Span::styled(pad_right(label, label_w), style::dim())];
+            spans.extend(sparkline_spans(&values));
+            if show_scale {
+                let peak = peak_text(label, &values);
+                spans.push(Span::raw(" ".repeat(gap)));
+                if let Some(value) = peak.strip_prefix("peak ") {
+                    spans.push(Span::styled("peak ", style::dim()));
+                    spans.push(Span::styled(value.to_string(), style::strong()));
                 }
-            },
-        );
-        let cache_series = buckets_f(
-            &data.charges,
-            data.now,
-            data.span.span_ms(),
-            spark_cols,
-            |charge| {
-                if charge.cost.up == 0 {
-                    0.0
-                } else {
-                    f64::from(charge.cost.cached.min(charge.cost.up)) * 100.0
-                        / f64::from(charge.cost.up)
-                }
-            },
-        );
-        for (label, series) in [
-            ("tokens", tokens),
-            ("latency", latency),
-            ("cache %", cache_series),
-        ] {
-            let quiet = series.iter().all(|value| *value <= 0.0);
-            card.push(Line::from(vec![
-                Span::styled(pad_right(label, 8), style::dim()),
-                Span::styled(
-                    sparkline(&series),
-                    if quiet { style::dim() } else { style::cursor() },
-                ),
-            ]));
+            }
+            card.push(Line::from(spans));
         }
+        let mut axis = vec![Span::raw(" ".repeat(label_w))];
+        axis.extend(time_axis_spans(spark_cols, data.span));
+        card.push(Line::from(axis));
         card
     }
 
@@ -1159,55 +1231,98 @@ fn bucket_index(now: i64, at: i64, span: i64, cols: usize) -> Option<usize> {
     Some(cols.saturating_sub(1).saturating_sub(offset.min(cols - 1)))
 }
 
+/// A duration as a chart label: milliseconds under a second, seconds after.
+fn duration_label(ms: f64) -> String {
+    if ms >= 1000.0 {
+        format!("{:.1}s", ms / 1000.0)
+    } else {
+        format!("{ms:.0}ms")
+    }
+}
+
 /// Eight rising blocks, from one eighth to a whole cell.
 const LEVELS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
-fn sparkline(values: &[f64]) -> String {
-    let max = values.iter().cloned().fold(0.0f64, f64::max);
-    if max <= 0.0 {
-        return "·".repeat(values.len());
+/// A run of chart cells in one weight: filled blocks carry the data, dots
+/// mark the empty buckets and stay quiet, and blanks are the space above a
+/// bar.
+fn chart_kind_span(kind: u8, text: String) -> Span<'static> {
+    match kind {
+        1 => Span::styled(text, style::dim()),
+        2 => Span::styled(text, style::cursor()),
+        _ => Span::raw(text),
     }
-    values
-        .iter()
-        .map(|value| {
-            if *value <= 0.0 {
-                '·'
-            } else {
-                let index = ((value / max * 7.0).ceil() as usize).min(7);
-                LEVELS[index]
-            }
-        })
-        .collect()
 }
 
-/// A two-column-wide bar chart of `rows` rows, tallest values as full blocks.
-fn bars(values: &[u64], rows: usize) -> Vec<String> {
+/// One sparkline row: a block per measured bucket and a dim dot for an empty
+/// one. A value above zero rises at least one level, so a small charge is
+/// never invisible.
+fn sparkline_spans(values: &[f64]) -> Vec<Span<'static>> {
+    let max = values.iter().copied().fold(0.0f64, f64::max);
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut run = String::new();
+    let mut kind = 0u8;
+    for &value in values {
+        let (glyph, next) = if max <= 0.0 || value <= 0.0 {
+            ('·', 1u8)
+        } else {
+            let index = ((value / max * 7.0).ceil() as usize).min(7);
+            (LEVELS[index], 2u8)
+        };
+        if next != kind && !run.is_empty() {
+            spans.push(chart_kind_span(kind, std::mem::take(&mut run)));
+        }
+        kind = next;
+        run.push(glyph);
+    }
+    if !run.is_empty() {
+        spans.push(chart_kind_span(kind, run));
+    }
+    spans
+}
+
+/// A column chart of `rows` rows, one cell per bucket, with the tallest
+/// bucket filling the chart. A bucket with any value is drawn from its
+/// baseline up, with a partial block at its top, so heights compare across
+/// the span; an empty bucket is a dim dot on the baseline and blank above
+/// it. The dots keep the time span visible between spikes, where a blank
+/// row would read as a missing chart rather than a quiet minute.
+fn column_chart(values: &[u64], rows: usize) -> Vec<Line<'static>> {
     let max = values.iter().copied().max().unwrap_or(0);
-    if max == 0 || rows == 0 {
-        return (0..rows).map(|_| "·".repeat(values.len() * 2)).collect();
+    if rows == 0 {
+        return Vec::new();
     }
     (0..rows)
         .rev()
         .map(|row| {
             let height = rows as f64;
-            let mut out = String::with_capacity(values.len() * 2);
+            let mut spans: Vec<Span<'static>> = Vec::new();
+            let mut run = String::new();
+            let mut kind = 0u8;
             for &value in values {
-                if value == 0 {
-                    out.push_str("  ");
-                    continue;
-                }
-                let cell = value as f64 / max as f64 * height - row as f64;
-                if cell >= 1.0 {
-                    out.push_str("██");
-                } else if cell <= 0.0 {
-                    out.push_str("  ");
+                let (glyph, next) = if value == 0 {
+                    if row == 0 { ('·', 1u8) } else { (' ', 0u8) }
                 } else {
-                    let index = ((cell * 8.0).ceil() as usize).clamp(1, 8) - 1;
-                    out.push(LEVELS[index]);
-                    out.push(' ');
+                    let cell = value as f64 / max as f64 * height - row as f64;
+                    if cell >= 1.0 {
+                        ('█', 2u8)
+                    } else if cell <= 0.0 {
+                        (' ', 0u8)
+                    } else {
+                        let index = ((cell * 8.0).ceil() as usize).clamp(1, 8) - 1;
+                        (LEVELS[index], 2u8)
+                    }
+                };
+                if next != kind && !run.is_empty() {
+                    spans.push(chart_kind_span(kind, std::mem::take(&mut run)));
                 }
+                kind = next;
+                run.push(glyph);
             }
-            out
+            if !run.is_empty() {
+                spans.push(chart_kind_span(kind, run));
+            }
+            Line::from(spans)
         })
         .collect()
 }
