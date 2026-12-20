@@ -736,6 +736,17 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
             for path in &n.changed_paths {
                 digest = fold(digest, path.as_bytes());
             }
+            // The words the human steered with are drawn from `said`, which
+            // only moves when the boundary drains the steering -- so a second
+            // sentence read at the same length would lay out the first one's
+            // report again and the human reads back a row obeying a sentence
+            // they cannot see. Folded in order, and counted, so the same words
+            // said twice do not fold the same as once.
+            digest = fold_u64(digest, n.said.len() as u64);
+            for said in &n.said {
+                digest = fold(digest, said.as_bytes());
+                digest = fold(digest, &[0]);
+            }
         }
         let laid = app.report.borrow();
         if let Some(laid) = laid.as_ref()
@@ -804,6 +815,24 @@ fn lay_out(
                 image.name,
                 image.size.saturating_add(512) / 1024
             );
+            for piece in wrap(&said, width) {
+                lines.push(Line::styled(piece, dim));
+            }
+        }
+        lines.push(Line::default());
+    }
+    // What the human steered this row with, before the bills those rounds ran
+    // up: it is what the money was spent on. The words stay after the boundary
+    // has read them into the conversation, because the row is then obeying a
+    // sentence that is no longer anywhere on the screen -- a human checking
+    // whether they said "serde" or "serde_json" had no way to tell, and said
+    // it again.
+    if let Some(n) = node
+        && !n.said.is_empty()
+    {
+        lines.push(Line::styled(String::from("you said"), style::key()));
+        for said in &n.said {
+            let said = format!("· {said}");
             for piece in wrap(&said, width) {
                 lines.push(Line::styled(piece, dim));
             }

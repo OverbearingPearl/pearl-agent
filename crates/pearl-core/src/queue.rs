@@ -20,6 +20,16 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::MutexGuard;
 
+/// How many changed paths a row keeps for its report. The true count stays in
+/// `changed`; the list only feeds "and N more", so a row that touched a whole
+/// build tree cannot make every queue snapshot megabytes.
+const KEPT_CHANGED_PATHS: usize = 8;
+
+/// How many steering messages a row keeps after they were read. The words go
+/// into the conversation at the boundary either way; this is the copy the
+/// human reads back, so the tail is enough and the whole night is not.
+const KEPT_STEERS: usize = 8;
+
 use pearl_runtime::{LaneQueue, LineQueue, Shared};
 
 use serde::de::Deserializer;
@@ -531,6 +541,7 @@ impl Queue {
         for node in tree.nodes.values_mut() {
             node.activity = None;
             node.cost = crate::Cost::default();
+            node.changed_paths.truncate(KEPT_CHANGED_PATHS);
         }
         serde_json::to_string(&tree).unwrap_or_default()
     }
@@ -1055,7 +1066,13 @@ impl Queue {
     /// never starts work: the human comes back to the list they left, and says
     /// which row goes on. Returns how many tasks came back.
     pub fn restore(&self, snapshot: &str) -> Option<usize> {
-        let tree: Tree = serde_json::from_str(snapshot).ok()?;
+        let mut tree: Tree = serde_json::from_str(snapshot).ok()?;
+        // Logs written before the list was bounded carry every path a row
+        // touched; trim it here so the next snapshot does not write the
+        // megabytes forward again.
+        for node in tree.nodes.values_mut() {
+            node.changed_paths.truncate(KEPT_CHANGED_PATHS);
+        }
         let held = tree
             .nodes
             .values()
@@ -1846,7 +1863,20 @@ impl Tree {
 
     fn drain_steering(&mut self, id: NodeId) -> Result<Vec<Event>> {
         self.expect(id, NodeState::Running, "running")?;
-        let drained: Vec<Steering> = std::mem::take(&mut self.node_mut(id)?.steering);
+        let node = self.node_mut(id)?;
+        let drained: Vec<Steering> = std::mem::take(&mut node.steering);
+        // The words are read into the conversation here, and the row keeps a
+        // copy of its own: the human typed them, and the report has no other
+        // way to say which sentence the work in front of them is obeying. A
+        // bounded tail, so a row steered fifty times cannot grow a snapshot
+        // without end.
+        for s in &drained {
+            node.said.push(s.text.clone());
+        }
+        if node.said.len() > KEPT_STEERS {
+            let drop = node.said.len() - KEPT_STEERS;
+            node.said.drain(..drop);
+        }
         Ok(drained
             .into_iter()
             .map(|s| Event::SteeringInjected { id, text: s.text })
@@ -2046,7 +2076,9 @@ impl Tree {
     fn changed_to(&mut self, id: NodeId, paths: Vec<String>) -> Result<()> {
         let node = self.node_mut(id)?;
         node.changed = Some(paths.len() as u32);
-        node.changed_paths = paths;
+        let mut kept = paths;
+        kept.truncate(KEPT_CHANGED_PATHS);
+        node.changed_paths = kept;
         Ok(())
     }
 

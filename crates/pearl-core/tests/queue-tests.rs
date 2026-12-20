@@ -1545,3 +1545,34 @@ fn given_a_task_when_a_part_is_nested_then_the_part_is_the_queue_s_and_runs() {
     );
     assert_eq!(q.next_queued(), Some(part));
 }
+
+#[rstest]
+fn given_a_row_that_changed_many_paths_when_it_is_snapshotted_then_the_path_list_stays_bounded() {
+    let q = Queue::new();
+    let (id, _) = q.append("work");
+    let paths: Vec<String> = (0..1000).map(|i| format!("src/f{i}.rs")).collect();
+    q.changed_to(id, paths.clone()).unwrap();
+    let node = q.get(id).unwrap();
+    assert_eq!(node.changed, Some(1000), "the true count was lost");
+    assert!(
+        node.changed_paths.len() < 100,
+        "a row kept {} changed paths",
+        node.changed_paths.len()
+    );
+    let snap = q.snapshot();
+    assert!(
+        snap.len() < 100_000,
+        "one queue snapshot was {} bytes",
+        snap.len()
+    );
+
+    // An old snapshot carrying ten thousand paths is trimmed on restore so the
+    // next snapshot cannot write them forward forever.
+    let mut value: serde_json::Value = serde_json::from_str(&snap).unwrap();
+    value["nodes"][id.to_string()]["changed_paths"] = serde_json::json!(paths);
+    let restored = Queue::new();
+    restored.restore(&value.to_string()).unwrap();
+    let back = restored.get(id).unwrap();
+    assert_eq!(back.changed, Some(1000));
+    assert_eq!(back.changed_paths.len(), node.changed_paths.len());
+}

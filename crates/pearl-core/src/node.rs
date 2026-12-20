@@ -177,6 +177,16 @@ pub struct Node {
     pub state: NodeState,
     pub children: Vec<NodeId>,
     pub steering: Vec<Steering>,
+    /// The words the human steered this row with, in the order they were read
+    /// at a boundary. Steering is drained into the conversation and the
+    /// drained rows are the model's to keep; the human is the one who needs
+    /// them back. A row that drains its steering and forgets it leaves a
+    /// person reading the work with no way to check which sentence it is
+    /// obeying, and the usual result is saying the same thing again. A
+    /// handful is kept, the rest counted away the way the changed paths are:
+    /// a row steered fifty times cannot grow a snapshot without end.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub said: Vec<String>,
     /// What this row said its work would cost, in the first message it wrote.
     /// It lives on the row rather than in the conversation because a fold
     /// keeps summaries, and a price a summary cannot carry is a price every
@@ -304,6 +314,7 @@ impl Node {
             state: NodeState::Queued,
             children: Vec::new(),
             steering: Vec::new(),
+            said: Vec::new(),
             plan: None,
             images: Vec::new(),
             frame: None,
