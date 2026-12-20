@@ -1172,11 +1172,7 @@ fn given_a_scratch_only_policy_when_the_profile_is_written_then_it_grants_only_t
 #[test]
 fn given_the_tool_caches_when_they_are_listed_then_pre_commit_and_cargo_are_among_them() {
     let roots = pearl_sandbox::cache_dirs();
-    let named = |word: &str| {
-        roots
-            .iter()
-            .any(|r| r.to_string_lossy().contains(word))
-    };
+    let named = |word: &str| roots.iter().any(|r| r.to_string_lossy().contains(word));
     assert!(
         named("pre-commit"),
         "the pre-commit cache was not a writable cache dir: {roots:?}"
@@ -1193,11 +1189,8 @@ fn given_the_tool_caches_when_they_are_listed_then_pre_commit_and_cargo_are_amon
 #[test]
 fn given_a_workspace_write_profile_when_it_is_written_then_the_tool_caches_are_in_it() {
     let dir = TempDir::new().unwrap();
-    let profile = pearl_sandbox::seatbelt_profile(
-        Policy::WorkspaceWrite,
-        Network::Loopback,
-        dir.path(),
-    );
+    let profile =
+        pearl_sandbox::seatbelt_profile(Policy::WorkspaceWrite, Network::Loopback, dir.path());
     assert!(
         profile.contains("pre-commit"),
         "the pre-commit cache is not writable under WorkspaceWrite: {profile}"
