@@ -1354,14 +1354,12 @@ impl<P: Provider + Sync> Runner<P> {
             let total_rounds = base_rounds.saturating_add(rounds);
             let closing = total_rounds >= ROUND_HARD;
             let point = self.working_at();
-            // A forced-answer round is already going to answer from what it
-            // has; folding here would rewrite the prefix and pay a cache miss
-            // for a request that will not reuse the smaller context.
-            let (mut request_messages, folded) = if closing {
-                (messages.clone(), pearl_context::Folded::default())
-            } else {
-                fold_request(&messages, point)
-            };
+            // Keep the working view folded on the closing round too: skipping
+            // the fold unfolded the whole history for one request (47k tokens
+            // where the previous round carried 16k) and made the estimate miss
+            // wildly. The tool schema stays identical, so the fold seam is the
+            // only thing that can change the cached prefix.
+            let (mut request_messages, folded) = fold_request(&messages, point);
             let mut folded_count = folded.folded;
             let fold_before = self.last_fold;
             // The tool-output fold is cheap and deterministic; when even that
@@ -1373,7 +1371,7 @@ impl<P: Provider + Sync> Runner<P> {
                 .map(|m| estimate_text(&m.content))
                 .sum();
             let mut auto_paged = false;
-            if !closing && over_after_fold > point.saturating_add(point / 2) {
+            if over_after_fold > point.saturating_add(point / 2) {
                 auto_paged = self.auto_page(id, rounds)?;
                 if auto_paged {
                     messages = self.messages()?;
