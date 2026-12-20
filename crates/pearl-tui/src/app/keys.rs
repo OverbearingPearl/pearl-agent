@@ -855,11 +855,11 @@ impl App {
                 }
             }
             KeyCode::Char('!') => {
-                if let Some(id) = self.target("start here") {
-                    let outcome = self.queue.start_from(id);
-                    if let Some(started) = self.did("start here", outcome) {
-                        self.notice = Some(start_here_said(&started));
-                    }
+                // No row is chosen: the key is about the whole list, because
+                // a resume holds every open line and the human wants it back.
+                if self.hand.is_none() {
+                    let started = self.queue.start_all();
+                    self.notice = Some(start_all_said(&started));
                 }
             }
             KeyCode::Enter => {
@@ -1531,28 +1531,17 @@ impl App {
     }
 }
 
-/// What `! start here` says a press did. The count comes from the queue
+/// What `! run all` says a press did. The count comes from the queue
 /// (`pearl_core::Started`), never from counting events: a topic opens for its
 /// parts and runs nothing, and a row a launch both held and paused is one row.
-/// The sentence names what stays behind and what was given up, because the key
-/// reaches the end of the list and cannot be taken back.
-fn start_here_said(started: &pearl_core::Started) -> String {
+/// The sentence names what was given up, because a pressed question cannot be
+/// taken back.
+fn start_all_said(started: &pearl_core::Started) -> String {
     let mut said = match started.rows {
-        0 => String::from("start here: nothing was waiting to run"),
-        1 => String::from("start here: 1 row runs"),
-        n => format!("start here: {n} rows run"),
+        0 => String::from("run all: nothing was waiting to run"),
+        1 => String::from("run all: 1 row runs"),
+        n => format!("run all: {n} rows run"),
     };
-    if started.stayed > 0 {
-        said.push_str(&format!(
-            "; {} earlier {} held",
-            started.stayed,
-            if started.stayed == 1 {
-                "row stays"
-            } else {
-                "rows stay"
-            }
-        ));
-    }
     if started.dropped_questions > 0 {
         said.push_str(if started.dropped_questions == 1 {
             "; 1 question was dropped"

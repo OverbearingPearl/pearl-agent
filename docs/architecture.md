@@ -388,7 +388,7 @@ how many times you pressed the last one.
 `VERBS` is the single table: **start** (a add, A make the row a topic), **look**
 (`1|2|3` panes, then `v` read, which help names and the row leaves out; the
 style's motions live on the windows themselves), **work** (i first, t take,
-r rewrite, s steer, n nest, ␠ pause, R retry, ! start here, c cancel, and the two readings
+r rewrite, s steer, n nest, ␠ pause, R retry, ! run all, c cancel, and the two readings
 the same key takes elsewhere -- `c dissolve` and `c drop`), **record** (f files,
 y copy, z undo), **ask** (/ btw, T reason), **set** (m/M model, e/E effort, w/W
 window, `\\` keyboard, S save, `:`, q quit). The table names the plain key;

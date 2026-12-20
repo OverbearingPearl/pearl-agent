@@ -1,6 +1,6 @@
-//! Stories for the whole product: a person comes back to a log, puts the
-//! cursor on a row and says where the work starts again. A queue state is not
-//! enough here; the row and the sentence the surface answers have to agree.
+//! Stories for the whole product: a person comes back to a log and lets all the
+//! stopped work go on. A queue state is not enough here; the row and the
+//! sentence the surface answers have to agree.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pearl_core::Queue;
@@ -13,8 +13,7 @@ fn key(code: KeyCode) -> KeyEvent {
 }
 
 #[rstest]
-fn given_a_resumed_list_when_start_is_pressed_on_the_middle_row_then_the_screen_says_where_work_resumes()
- {
+fn given_a_resumed_list_when_run_all_is_pressed_then_every_stopped_row_goes() {
     let source = Queue::new();
     let (a, _) = source.append("earlier work");
     let (b, _) = source.append("chosen work");
@@ -27,7 +26,7 @@ fn given_a_resumed_list_when_start_is_pressed_on_the_middle_row_then_the_screen_
 
     let before = screen(&app, 180, 20);
     assert!(
-        before.contains("! start here"),
+        before.contains("! run all"),
         "the key was not on the row: {before}"
     );
 
@@ -35,16 +34,17 @@ fn given_a_resumed_list_when_start_is_pressed_on_the_middle_row_then_the_screen_
 
     let after = screen(&app, 180, 20);
     assert!(
-        after.contains("start here: 2 rows run"),
+        after.contains("run all: 3 rows run"),
         "the surface did not say what started: {after}"
     );
-    assert!(
-        after.contains("1 earlier row stays held"),
-        "the surface did not say what it left behind: {after}"
+    assert_eq!(
+        q.next_queued(),
+        Some(a),
+        "the list did not start at its head"
     );
-    assert_eq!(q.next_queued(), Some(b), "the chosen row was not first");
-    assert!(q.get(a).unwrap().held, "an earlier row began on its own");
-    assert!(!q.get(c).unwrap().held, "a later row stayed held");
+    for id in [a, b, c] {
+        assert!(!q.get(id).unwrap().held, "a row stayed held");
+    }
 }
 
 gwt! {
@@ -77,7 +77,7 @@ gwt! {
             "put back",
             "⏎ in",
             "u out",
-            "! start here",
+            "! run all",
             "c cancel",
             "␠ pause",
             "t take",

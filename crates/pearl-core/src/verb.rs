@@ -36,7 +36,7 @@ pub enum Verb {
     Dissolve,
     /// Start a settled task again, with the words it already has.
     Retry,
-    /// Let this row and the ones after it go on, from a list a resume held.
+    /// Let every stopped row go on again, wherever it stands on the list.
     ///
     /// A row a launch left waiting on a question has no loop on this side of
     /// the resume: the key puts it back in line carrying what the human

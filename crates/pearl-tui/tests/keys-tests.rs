@@ -1626,7 +1626,7 @@ fn given_a_row_written_by_a_human_when_the_screen_is_drawn_then_it_says_the_row_
 }
 
 #[rstest]
-fn given_three_rows_just_written_when_start_here_is_pressed_then_the_whole_batch_goes() {
+fn given_three_rows_just_written_when_run_all_is_pressed_then_the_whole_batch_goes() {
     // One row is `␠`; a list is `!`. Writing a list and then starting each row
     // by hand would make composing one cost a keypress a row.
     let mut app = App::new(Queue::new());
@@ -1650,6 +1650,6 @@ fn given_three_rows_just_written_when_start_here_is_pressed_then_the_whole_batch
     assert_eq!(app.queue.next_queued(), Some(first));
     assert!(
         app.queue.view().iter().all(|n| !n.held),
-        "start here left a written row behind"
+        "run all left a written row behind"
     );
 }

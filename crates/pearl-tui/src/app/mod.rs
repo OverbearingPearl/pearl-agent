@@ -493,10 +493,10 @@ const VERBS: &[Verb] = &[
     Verb {
         group: "work",
         keys: "!",
-        row: Some("! start here"),
+        row: Some("! run all"),
         tail: false,
-        en: "start this row and the ones after it on the list: the way to pick up a resumed list where you left off, leaving earlier rows held, and the way a batch of rows you have just written is let go",
-        zh: "从这一行开始往下跑：resume 回来后指定起点的键，前面的行仍然保持停住；刚写好的一批行也用它放行",
+        en: "let every stopped row go on at once: everything a resume held, a pause stopped or a question left waiting, in every topic -- each line of work still runs one round at a time",
+        zh: "把所有停住的行一次放行：resume 按住的、暂停的、等回答的，每个 topic 里的都算；每条工作线仍是一次只跑一轮",
     },
     Verb {
         group: "work",
