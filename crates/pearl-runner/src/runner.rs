@@ -1342,14 +1342,19 @@ impl<P: Provider + Sync> Runner<P> {
                 .iter()
                 .map(|m| estimate_text(&m.content))
                 .sum::<u32>();
-            let previous_bill = self.queue.get(id).and_then(|n| n.bills.last().cloned());
+            let total_rounds = base_rounds.saturating_add(rounds);
+            let bills = self
+                .queue
+                .get(id)
+                .map(|n| n.bills.clone())
+                .unwrap_or_default();
             self.pending_estimate = Some(predict_estimate(
-                previous_bill.as_ref(),
+                &bills,
                 self.read_view,
                 prev_view,
                 folded_count > fold_before || auto_paged,
+                total_rounds >= ROUND_HARD,
             ));
-            let total_rounds = base_rounds.saturating_add(rounds);
             request_messages.push(ChatMessage::new(
                 Role::User,
                 facts::status(
@@ -1362,13 +1367,6 @@ impl<P: Provider + Sync> Runner<P> {
                     self.queue.get(id).map(|n| n.cost).unwrap_or_default(),
                 ),
             ));
-            let mut active_specs = specs.clone();
-            if total_rounds >= ROUND_HARD {
-                // A model that never stops calling tools has had every warning
-                // the loop can give; the last round is its answer, not another
-                // command.
-                active_specs.clear();
-            }
             let request = CompletionRequest {
                 model: asked_model.clone(),
                 effort: self.settings.effort(),
@@ -1376,7 +1374,10 @@ impl<P: Provider + Sync> Runner<P> {
                 window: self.settings.window(),
                 messages: request_messages,
                 stream: false,
-                tools: active_specs,
+                // The tool schema stays byte-identical even on the forced
+                // answer round: clearing it changed the prompt prefix and made
+                // the last round a full-price cache miss.
+                tools: specs.clone(),
             };
             // A provider that refuses ends this task, not the run: the
             // surface still has a queue and the human still has other work.
@@ -1945,14 +1946,17 @@ fn answer_note(content: &str) -> String {
 /// predicted cached half is the previous billed prompt; a fold or a fresh page
 /// starts the cache cold. The estimate is written to the bill beside it.
 fn predict_estimate(
-    previous: Option<&pearl_core::Bill>,
+    bills: &[pearl_core::Bill],
     view: u32,
     previous_view: u32,
     cache_reset: bool,
+    closing: bool,
 ) -> pearl_core::Estimate {
-    let Some(previous) = previous else {
+    let Some(previous) = bills.last() else {
         return pearl_core::Estimate {
             up: view,
+            down: 300,
+            ms: 2_000,
             ..Default::default()
         };
     };
@@ -1967,14 +1971,34 @@ fn predict_estimate(
     } else {
         previous.cost.up.min(up)
     };
+    let recent: Vec<&pearl_core::Bill> = bills.iter().rev().take(5).collect();
+    let mut downs: Vec<u32> = recent.iter().map(|b| b.cost.down).collect();
+    let mut times: Vec<u64> = recent.iter().map(|b| b.cost.ms).collect();
+    downs.sort_unstable();
+    times.sort_unstable();
+    let median_down = downs[downs.len() / 2];
+    let median_ms = times[times.len() / 2];
+    let avg_down = downs.iter().map(|&n| u64::from(n)).sum::<u64>() / downs.len() as u64;
+    let avg_ms = times.iter().sum::<u64>() / times.len() as u64;
+    let max_down = *downs.last().unwrap_or(&0);
+    let max_ms = *times.last().unwrap_or(&0);
+    let (down, ms) = if closing {
+        (
+            (avg_down * 3)
+                .max(u64::from(max_down) * 2)
+                .min(u64::from(u32::MAX)) as u32,
+            (avg_ms * 2).max(max_ms + max_ms / 2),
+        )
+    } else {
+        (median_down, median_ms)
+    };
     pearl_core::Estimate {
         up,
         cached,
-        down: previous.cost.down,
-        ms: previous.cost.ms,
+        down,
+        ms,
     }
 }
-
 /// Whether a provider failure is worth another request. A refusal the
 /// endpoint meant (bad request, auth, context overflow, thinking dialect) is
 /// not; a lost connection, timeout, rate limit or server fault is.

@@ -140,3 +140,33 @@ async fn given_a_transient_transport_error_when_the_endpoint_recovers_then_the_r
         "two retries should precede the answer"
     );
 }
+
+#[test]
+fn given_outputs_past_the_keep_window_when_one_more_arrives_then_the_seam_waits_for_a_whole_group()
+{
+    use pearl_context::fold::{Fold, fold_results};
+    let make = |n: usize| -> Vec<String> {
+        (0..n)
+            .map(|i| format!("output-{i} {}", "x".repeat(400)))
+            .collect()
+    };
+    let fold = Fold::new(8, 8, 32_000);
+    let mut first = make(16);
+    let folded = fold_results(
+        &mut first,
+        |m: &String| Some((None, m.as_str())),
+        |m: &mut String| m,
+        &fold,
+    );
+    assert_eq!(folded.folded, 8);
+    let captured = first.clone();
+    let mut second = make(17);
+    let more = fold_results(
+        &mut second,
+        |m: &String| Some((None, m.as_str())),
+        |m: &mut String| m,
+        &fold,
+    );
+    assert_eq!(more.folded, 8, "one new output moved the seam");
+    assert_eq!(&second[..16], &captured[..16]);
+}
