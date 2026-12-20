@@ -24,6 +24,11 @@ mod surface;
 pub use surface::cell_style;
 use surface::draw;
 
+/// The version the surface prints on its key screen. Read from this crate's
+/// manifest, which the workspace keeps at one version with the binary, so the
+/// key screen and `pearl --version` cannot name different releases.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub use app::{
     App, BalanceSlot, BalanceState, HelpRow, Input, InputKind, Lang, Mode, Panes, Pick, key,
     offered_keys, steering, wordmark,

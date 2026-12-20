@@ -34,3 +34,37 @@ gwt! {
         );
     }
 }
+
+gwt! {
+    given "the first screen"
+    when "help is asked for"
+    then "the key screen names the version that is answering and says what the program is" {
+        let mut app = App::new(Queue::new());
+        app.handle_key(key(KeyCode::Char('?')));
+
+        let en = screen(&app, 100, 40);
+        let version = format!("v{}", pearl_tui::VERSION);
+        assert!(
+            en.contains(&version),
+            "the key screen does not name the version {version}:\n{en}"
+        );
+        assert!(
+            en.contains("queue-centric agent development environment"),
+            "the key screen does not say what the program is:\n{en}"
+        );
+
+        app.handle_key(key(KeyCode::Tab));
+        let zh: String = screen(&app, 100, 60)
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        assert!(
+            zh.contains(&version),
+            "the version left when the screen switched language:\n{zh}"
+        );
+        assert!(
+            zh.contains("以队列为中心的智能体开发环境"),
+            "the about line stayed English:\n{zh}"
+        );
+    }
+}

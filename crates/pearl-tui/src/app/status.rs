@@ -383,13 +383,15 @@ impl App {
     }
 
     /// How many body lines the key screen has, so scrolling knows where it
-    /// ends. Each group is a bordered card (top, rows, bottom), with one blank
-    /// line between cards; a notice, when there is one, closes the body.
+    /// ends. The about card opens the body, then one blank line and a bordered
+    /// card (top, rows, bottom) per group; a notice, when there is one,
+    /// closes the body.
     pub fn help_len(&self) -> usize {
         let groups = self.help_groups();
         let cards: usize = groups.iter().map(|(_, _, entries)| 2 + entries.len()).sum();
-        let gaps = groups.len().saturating_sub(1);
-        cards + gaps + usize::from(self.notice.is_some())
+        // The about card, then the blank line before every group's card --
+        // including the first, which sits under the about card.
+        crate::surface::ABOUT_CARD_LINES + groups.len() + cards + usize::from(self.notice.is_some())
     }
 
     /// Move through the key screen. True when the key was a movement, so the

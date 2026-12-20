@@ -812,56 +812,108 @@ fn help_footer(app: &App, width: usize, at: usize, visible: usize, page: usize) 
     Line::from(spans)
 }
 
+/// The about card is three lines: its top edge, its one row and its bottom.
+/// The key screen scrolls by `help_len`, which counts it before the cards.
+pub(crate) const ABOUT_CARD_LINES: usize = 3;
+
 fn help_body(app: &App, width: usize) -> Vec<Line<'static>> {
     let lang = app.help_lang;
     let width = width.max(10);
     let inner = width.saturating_sub(4);
-    let mut out: Vec<Line<'static>> = Vec::new();
-    for (i, (en, zh, entries)) in app.help_groups().into_iter().enumerate() {
-        if i > 0 {
-            out.push(Line::raw(""));
-        }
+    let mut out = about_card(lang, width);
+    for (en, zh, entries) in app.help_groups() {
+        out.push(Line::raw(""));
         let name = match lang {
             Lang::En => en,
             Lang::Zh => zh,
         };
-        let title = fit::head(name, width.saturating_sub(5));
-        let fill = width.saturating_sub(5 + fit::width_of(&title));
-        out.push(Line::from(vec![
-            Span::styled("╭─ ", style::border()),
-            Span::styled(title, style::strong()),
-            Span::styled(format!(" {}╮", "─".repeat(fill)), style::border()),
-        ]));
+        out.push(card_top(name, width, style::cursor()));
         for row in entries {
-            // A key that fills the ten-column gutter still needs a space
-            // before its sentence, or the two read as one word.
-            let key_cell = if fit::width_of(&row.keys) >= 10 {
-                format!("{} ", row.keys)
-            } else {
-                format!("{:<10}", row.keys)
-            };
-            let key_cell = fit::head(&key_cell, inner);
-            let key_w = fit::width_of(&key_cell);
-            let body = fit::head(row.text(lang), inner.saturating_sub(key_w));
-            let used = key_w + fit::width_of(&body);
-            let mut spans = vec![
-                Span::styled("│ ", style::border()),
-                Span::styled(key_cell, style::key()),
-                Span::raw(body),
-            ];
-            if used < inner {
-                spans.push(Span::raw(" ".repeat(inner - used)));
-            }
-            spans.push(Span::styled(" │", style::border()));
-            out.push(Line::from(spans));
+            out.push(card_row(&row.keys, row.text(lang), inner));
         }
-        out.push(Line::from(Span::styled(
-            format!("╰{}╯", "─".repeat(width.saturating_sub(2))),
-            style::border(),
-        )));
+        out.push(card_bottom(width));
     }
     if let Some(note) = &app.notice {
         out.push(Line::styled(note.clone(), style::notice()));
     }
     out
+}
+
+/// The first card on the key screen: the name, the version answering, and one
+/// line saying what the program is. The name and version sit in the top edge
+/// the way the groups' names do, so the version is the first number the eye
+/// finds and the reason the screen was opened.
+fn about_card(lang: Lang, width: usize) -> Vec<Line<'static>> {
+    let name = format!("{}  v{}", wordmark(), VERSION);
+    let tagline = match lang {
+        Lang::En => "a queue-centric agent development environment",
+        Lang::Zh => "以队列为中心的智能体开发环境",
+    };
+    vec![
+        card_top(&name, width, style::cursor()),
+        card_plain(tagline, width, style::dim()),
+        card_bottom(width),
+    ]
+}
+
+/// A card's top edge: a rounded corner, the name of what the card holds, and
+/// a rule running to the far corner. The name is cut before the edge is, so a
+/// long name never pushes the box past the glass.
+fn card_top(title: &str, width: usize, paint: ratatui::style::Style) -> Line<'static> {
+    let title = fit::head(title, width.saturating_sub(5));
+    let fill = width.saturating_sub(5 + fit::width_of(&title));
+    Line::from(vec![
+        Span::styled("╭─ ", style::border()),
+        Span::styled(title, paint),
+        Span::styled(format!(" {}╮", "─".repeat(fill)), style::border()),
+    ])
+}
+
+/// A card's bottom edge, as wide as its top.
+fn card_bottom(width: usize) -> Line<'static> {
+    Line::from(Span::styled(
+        format!("╰{}╯", "─".repeat(width.saturating_sub(2))),
+        style::border(),
+    ))
+}
+
+/// One row inside a card. The key waits in the ten-column gutter so every
+/// sentence starts on the same column; a key that fills the gutter still
+/// needs a space before its sentence, or the two read as one word.
+fn card_row(keys: &str, text: &str, inner: usize) -> Line<'static> {
+    let key_cell = if fit::width_of(keys) >= 10 {
+        format!("{keys} ")
+    } else {
+        format!("{keys:<10}")
+    };
+    let key_cell = fit::head(&key_cell, inner);
+    let key_w = fit::width_of(&key_cell);
+    let body = fit::head(text, inner.saturating_sub(key_w));
+    let used = key_w + fit::width_of(&body);
+    let mut spans = vec![
+        Span::styled("│ ", style::border()),
+        Span::styled(key_cell, style::key()),
+        Span::raw(body),
+    ];
+    if used < inner {
+        spans.push(Span::raw(" ".repeat(inner - used)));
+    }
+    spans.push(Span::styled(" │", style::border()));
+    Line::from(spans)
+}
+
+/// A row with no key gutter: the about card's tagline.
+fn card_plain(text: &str, width: usize, paint: ratatui::style::Style) -> Line<'static> {
+    let inner = width.saturating_sub(4);
+    let body = fit::head(text, inner);
+    let used = fit::width_of(&body);
+    let mut spans = vec![
+        Span::styled("│ ", style::border()),
+        Span::styled(body, paint),
+    ];
+    if used < inner {
+        spans.push(Span::raw(" ".repeat(inner - used)));
+    }
+    spans.push(Span::styled(" │", style::border()));
+    Line::from(spans)
 }
