@@ -340,3 +340,54 @@ fn given_the_flag_on_the_report_when_planned_then_it_is_refused() {
         "the refusal does not name the flag it refused: {said}"
     );
 }
+
+// The render command is how a new build sees the surface against a real log
+// without a terminal or the log's lease. Its size and part are values the
+// command line names, with defaults a person can type without reading help.
+#[rstest]
+fn given_the_render_subcommand_when_planned_then_it_draws_the_default_size_from_the_default_log() {
+    assert_eq!(
+        plan(&["pearl", "render"]).unwrap(),
+        Plan::Render {
+            log: "pearl-log.jsonl".into(),
+            root: ".".into(),
+            width: 100,
+            height: 30,
+            part: "all".into(),
+        }
+    );
+}
+
+#[rstest]
+fn given_the_render_subcommand_with_a_size_and_part_when_planned_then_the_flags_win() {
+    assert_eq!(
+        plan(&[
+            "pearl",
+            "render",
+            "--log",
+            "/tmp/x.jsonl",
+            "--width",
+            "80",
+            "--height",
+            "24",
+            "--part",
+            "screen",
+        ])
+        .unwrap(),
+        Plan::Render {
+            log: "/tmp/x.jsonl".into(),
+            root: ".".into(),
+            width: 80,
+            height: 24,
+            part: "screen".into(),
+        }
+    );
+}
+
+// A render opens no process and starts no conversation, so the two flags
+// that say otherwise are refused on it the way they are on the reports.
+#[rstest]
+fn given_render_with_fresh_or_allow_network_when_planned_then_each_flag_is_refused() {
+    assert!(plan(&["pearl", "render", "--fresh"]).is_err());
+    assert!(plan(&["pearl", "--allow-network", "render"]).is_err());
+}

@@ -24,6 +24,7 @@ use pearl_sandbox::{Network, Policy};
 use pearl_tools::Scope;
 use serde_json::Value;
 use std::path::Path;
+use std::sync::Arc;
 use tokio::sync::watch;
 
 /// A bound on tool rounds, so a model that never stops calling tools cannot
@@ -35,10 +36,16 @@ const ASK: &str = "ask";
 /// row; unlike `ask`, it asks for evidence and never reaches for a screen of
 /// its own. The human attaches a picture and answers on the same row.
 const REQUEST_IMAGE: &str = "request_image";
+/// The tool that reads what the human's screen is showing. Like a picture,
+/// it is the surface's to answer, not the workspace's: PEARL's own rendered
+/// frame and the report past the page, never a capture of the OS screen.
+const SURFACE: &str = "surface";
+/// Reads the live surface by part: `all`, `screen`, `report`, or `list`.
+pub type SurfaceRead = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
 fn wants_ask(c: &pearl_provider::Completion) -> bool {
-    c.tool_calls
-        .iter()
-        .any(|t| t.function.name == ASK || t.function.name == REQUEST_IMAGE)
+    c.tool_calls.iter().any(|t| {
+        t.function.name == ASK || t.function.name == REQUEST_IMAGE || t.function.name == SURFACE
+    })
 }
 
 /// The clock the report reads by: local time, to the minute. A queue has no
@@ -249,6 +256,9 @@ pub struct Runner<P: Provider> {
     settings: Settings,
     gauge: Gauge,
     tools: Option<ToolRegistry>,
+    /// The live surface the `surface` tool reads, when a surface is running
+    /// with this loop. `None` for a one-shot run: the tool is not offered.
+    surface: Option<SurfaceRead>,
     /// The launch's one write lane, shared by every line's tools.
     lane: Option<WriteLane>,
     /// The lines already held by runners in this launch. Without one, a
@@ -330,6 +340,7 @@ impl<P: Provider + Sync> Runner<P> {
             settings: Settings::new(model),
             gauge: Gauge::new(),
             tools: None,
+            surface: None,
             lane: None,
             claims: None,
             net: Network::Loopback,
@@ -355,6 +366,13 @@ impl<P: Provider + Sync> Runner<P> {
     /// is in force for the next request rather than the next process.
     pub fn with_settings(mut self, settings: Settings) -> Self {
         self.settings = settings;
+        self
+    }
+
+    /// Attach the live surface so the task can read its frame and the report
+    /// past the page. A runner without one does not offer the tool.
+    pub fn with_surface(mut self, surface: SurfaceRead) -> Self {
+        self.surface = Some(surface);
         self
     }
 
@@ -489,6 +507,13 @@ impl<P: Provider + Sync> Runner<P> {
             "Ask the human to attach a picture when pixels are needed; the row waits for a picture or words.",
             serde_json::json!({"type":"object","properties":{"reason":{"type":"string"}},"required":["reason"]}),
         ));
+        if self.surface.is_some() {
+            specs.push(pearl_provider::ToolSpec::new(
+                SURFACE,
+                "Read the live PEARL surface: the frame on screen and the full report beyond the visible page (`part`: all, screen, report, list; default all).",
+                serde_json::json!({"type":"object","properties":{"part":{"type":"string","enum":["all","screen","report","list"]}}}),
+            ));
+        }
         specs
     }
 
@@ -1102,6 +1127,7 @@ impl<P: Provider + Sync> Runner<P> {
             settings: self.settings.clone(),
             gauge: self.gauge.clone(),
             tools: self.tools.as_ref().map(|tools| tools.fork_line(scratch)),
+            surface: self.surface.clone(),
             lane: self.lane.clone(),
             claims: self.claims.clone(),
             net: self.net,
@@ -1705,6 +1731,27 @@ impl<P: Provider + Sync> Runner<P> {
                     self.store.append_answered(call.id.clone(), said.clone())?;
                     messages.push(ChatMessage::tool_result(call.id.clone(), said));
                 }
+                // The live surface is the host's too: the task reads the
+                // frame the human is looking at and the report past the
+                // page, never the screen itself.
+                for call in completion
+                    .tool_calls
+                    .iter()
+                    .filter(|c| c.function.name == SURFACE)
+                {
+                    let args: Value =
+                        serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
+                    let part = args.get("part").and_then(Value::as_str).unwrap_or("all");
+                    let said = match &self.surface {
+                        Some(read) => read(part).unwrap_or_else(|why| format!("surface: {why}")),
+                        None => String::from("surface: no live surface is attached to this launch"),
+                    };
+                    self.store.append_answered(call.id.clone(), said.clone())?;
+                    messages.push(ChatMessage::tool_result(
+                        call.id.clone(),
+                        truncate_output(&said),
+                    ));
+                }
                 // Ordinary tools run through the shared registry.
                 {
                     if let Some(tools) = &mut self.tools {
@@ -1736,6 +1783,7 @@ impl<P: Provider + Sync> Runner<P> {
                             .filter(|(_, call)| !call.function.name.is_empty())
                             .filter(|(_, call)| call.function.name != ASK)
                             .filter(|(_, call)| call.function.name != REQUEST_IMAGE)
+                            .filter(|(_, call)| call.function.name != SURFACE)
                             .filter(|(_, call)| call.function.name != "look")
                             .map(|(at, call)| {
                                 (

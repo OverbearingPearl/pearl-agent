@@ -123,4 +123,5 @@
 | 0124 | [Why a row states a price without a gate](0124-why-a-row-states-a-price-without-a-gate.md) | Accepted. Amends [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0125 | [Why answers stream and the wait is read as ttft and tpot](0125-why-answers-stream-and-the-wait-is-read-as-ttft-and-tpot.md) | Accepted. Supersedes [116](0116-why-gemini-starts-with-generatecontent.md). Amended by [126](0126-why-stream-is-the-provider-s-one-method.md). |
 | 0126 | [Why stream is the provider's one method](0126-why-stream-is-the-provider-s-one-method.md) | Accepted. Amends [125](0125-why-answers-stream-and-the-wait-is-read-as-ttft-and-tpot.md); supersedes [9](0009-why-one-provider-interface.md). |
+| 0127 | [A task reads the live surface and a new build replays it](0127-a-task-reads-the-live-surface-and-a-new-build-replays-it.md) | Accepted |
 

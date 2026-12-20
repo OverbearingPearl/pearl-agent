@@ -211,7 +211,17 @@ pub fn ground_with(
 /// Put the last run's queue back on a fresh handle with everything unfinished
 /// held, rehydrating what each task answered.
 pub fn restore_queue(store: &Store, queue: &Queue) -> Result<Option<usize>, StoreError> {
-    let entries = store.read_restore()?;
+    restore_entries(&store.read_restore()?, queue)
+}
+
+/// The same restore from a log path, read without a store and without its
+/// lease: a build under test can see the list a running PEARL is holding
+/// without opening a second writer on the file.
+pub fn restore_queue_at(path: &Path, queue: &Queue) -> Result<Option<usize>, StoreError> {
+    restore_entries(&Store::read_restore_at(path)?, queue)
+}
+
+fn restore_entries(entries: &[Entry], queue: &Queue) -> Result<Option<usize>, StoreError> {
     let began = entries
         .iter()
         .rposition(|entry| entry.role == Role::Launch)

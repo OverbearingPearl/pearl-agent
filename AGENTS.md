@@ -52,6 +52,16 @@
 - Status: Proposed / Accepted / Deprecated / Superseded by / Amended by.
 - Read an existing ADR covering an area before changing it.
 
+## Debugging the UI
+
+- `pearl render --log <log> --width 100 --height 30 [--part all|screen|report|list]`
+  prints a screen of the restored log without opening a terminal or taking the
+  log's lease. Build and run it to see a change against the log a running
+  PEARL is writing.
+- `pearl_tui::snapshot(app, width, height)` and `snapshot_text` render the same
+  reading in memory; `pearl_tui::SurfaceFeed` is what the live `surface` host
+  tool reads after each drawn frame.
+
 ## Commands
 
 - `make lint` (must be green)

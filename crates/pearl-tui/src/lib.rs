@@ -14,6 +14,7 @@ mod fit;
 pub mod frame;
 mod marks;
 pub mod picture;
+pub mod snapshot;
 mod style;
 pub mod terminal_copy;
 mod view;
@@ -40,6 +41,7 @@ pub use draft::Placed;
 /// Chinese, so the count is in columns everywhere, and a story can ask for it.
 pub use fit::width_of as columns;
 pub use picture::{ClipboardPicture, MAX_CLIPBOARD_BYTES};
+pub use snapshot::{Snapshot, SurfaceFeed, snapshot, snapshot_text};
 pub use view::{
     CHANGED, COMMITTED, HELD, badge, badge_of, list_lines, list_offset, pane_rows, render,
     report_lines, report_offset,
@@ -208,7 +210,7 @@ pub fn cursor_style(shape: pearl_vim::CursorShape) -> SetCursorStyle {
     }
 }
 
-fn test_terminal(width: u16, height: u16) -> Terminal<ratatui::backend::TestBackend> {
+pub(crate) fn test_terminal(width: u16, height: u16) -> Terminal<ratatui::backend::TestBackend> {
     Terminal::new(ratatui::backend::TestBackend::new(width, height)).expect("test backend")
 }
 
@@ -350,11 +352,26 @@ pub fn run_with_files(
 /// holds the app after the loop has finished.
 pub fn run_with_usage(
     app: &mut App,
+    answer: impl FnMut(&str) -> Result<Reply, String>,
+    undo: impl FnMut(NodeId) -> Result<String, String>,
+    save: impl FnMut() -> Result<String, String>,
+    files: impl FnMut(&[String]) -> Result<String, String>,
+    done: impl FnMut(&App),
+) -> io::Result<()> {
+    run_with_feed(app, answer, undo, save, files, done, SurfaceFeed::new())
+}
+
+/// The same, with a feed the caller can read while the surface runs: every
+/// frame the loop draws lands there with the whole report and list, so a
+/// task (or a story) can read the surface the human is looking at.
+pub fn run_with_feed(
+    app: &mut App,
     mut answer: impl FnMut(&str) -> Result<Reply, String>,
     mut undo: impl FnMut(NodeId) -> Result<String, String>,
     mut save: impl FnMut() -> Result<String, String>,
     mut files: impl FnMut(&[String]) -> Result<String, String>,
     mut done: impl FnMut(&App),
+    feed: SurfaceFeed,
 ) -> io::Result<()> {
     // The lease: raw mode, the alternate buffer, paste and the mouse. The
     // guard hands every one of them back on every way out, a panic included.
@@ -376,6 +393,7 @@ pub fn run_with_usage(
         &mut undo,
         &mut save,
         &mut files,
+        &feed,
     );
     // The screen is handed back here rather than after the frame's own backend
     // has been dropped: a `?` anywhere above this line, in the drawing or in
@@ -486,6 +504,7 @@ fn event_loop(
     undo: &mut impl FnMut(NodeId) -> Result<String, String>,
     save: &mut impl FnMut() -> Result<String, String>,
     files: &mut impl FnMut(&[String]) -> Result<String, String>,
+    feed: &SurfaceFeed,
 ) -> io::Result<()> {
     let mut runtime = Runtime::new();
     let mut sent: Option<(String, Reply)> = None;
@@ -569,6 +588,10 @@ fn event_loop(
                 app.pulse.set(app.pulse.get().wrapping_add(1));
             }
             terminal.draw(|frame| draw(app, frame))?;
+            // The frame that just reached the glass is the one a task reads
+            // back: the same rows and the documents that run past them, taken
+            // from the buffer the draw has just filled.
+            feed.publish(app, terminal.current_buffer_mut());
             // A hidden cursor still has a position, and a terminal anchors the
             // input method's unconfirmed spelling there. Left where the last
             // cell was written, that is the corner of the last row: the

@@ -55,6 +55,21 @@ pub enum Plan {
     /// Fetch a rate-card snapshot and leave. An explicit command, because a
     /// launch drawing a number on the status line must not reach the network.
     Price {},
+    /// Draw the log's list as the surface would draw it and print it, with
+    /// no terminal, no runner and no lease on the log: a new build reads the
+    /// state a running PEARL holds.
+    Render {
+        /// The log to read.
+        log: PathBuf,
+        /// The tree the surface names in its header.
+        root: PathBuf,
+        /// The columns to draw at.
+        width: u16,
+        /// The rows to draw at.
+        height: u16,
+        /// What to print: all, screen, report, or list.
+        part: String,
+    },
     /// Run one task end to end, print what it said, and exit.
     Run {
         /// The task to carry out.
@@ -144,6 +159,20 @@ enum Command {
         #[arg(long)]
         fresh: bool,
     },
+    /// Draw the log's list as the surface would, and leave. No terminal is
+    /// opened and the log is read without its lease, so a build under test
+    /// can see the state a running PEARL holds.
+    Render {
+        /// The columns to draw at.
+        #[arg(long, default_value_t = 100)]
+        width: u16,
+        /// The rows to draw at.
+        #[arg(long, default_value_t = 30)]
+        height: u16,
+        /// What to print: all, screen, report, or list.
+        #[arg(long, default_value = "all")]
+        part: String,
+    },
     /// Say which keys this log shows a human pressing, and leave.
     Usage {},
     /// Refresh the local rate-card snapshot from each house's own published
@@ -160,7 +189,7 @@ pub fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan, clap::Error>
     if cli.fresh
         && matches!(
             &cli.command,
-            Some(Command::Usage {}) | Some(Command::Price {})
+            Some(Command::Usage {}) | Some(Command::Price {}) | Some(Command::Render { .. })
         )
     {
         return Err(clap::Error::raw(
@@ -168,10 +197,15 @@ pub fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan, clap::Error>
             "`--fresh` starts a conversation; the usage report opens none\n",
         ));
     }
-    if cli.allow_network && matches!(&cli.command, Some(Command::Usage {})) {
+    if cli.allow_network
+        && matches!(
+            &cli.command,
+            Some(Command::Usage {}) | Some(Command::Render { .. })
+        )
+    {
         return Err(clap::Error::raw(
             clap::error::ErrorKind::ArgumentConflict,
-            "`--allow-network` opens a process; the usage report opens none\n",
+            "`--allow-network` opens a process; this report opens none\n",
         ));
     }
     let network = if cli.allow_network {
@@ -191,6 +225,17 @@ pub fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan, clap::Error>
             resumed: !(cli.fresh || fresh),
             named,
             network,
+        },
+        Some(Command::Render {
+            width,
+            height,
+            part,
+        }) => Plan::Render {
+            log,
+            root,
+            width,
+            height,
+            part,
         },
         Some(Command::Usage {}) => Plan::Usage { log },
         Some(Command::Price {}) => Plan::Price {},
@@ -415,6 +460,60 @@ pub fn spawn_runner_with_scope<P: Provider + Send + Sync + 'static>(
     tokio::sync::watch::Sender<bool>,
     tokio::task::JoinHandle<Result<usize, RunnerError>>,
 ) {
+    spawn_runner_with(
+        root, queue, provider, store, settings, ops, gauge, scope, network, None,
+    )
+}
+
+/// The same launch with a surface to read: the `surface` host tool answers
+/// from the feed the live loop publishes, so a task can see the frame on the
+/// glass and the report past the page.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_runner_with_surface<P: Provider + Send + Sync + 'static>(
+    root: PathBuf,
+    queue: Queue,
+    provider: P,
+    store: Store,
+    settings: pearl_core::Settings,
+    ops: pearl_tools::Ops,
+    gauge: pearl_core::Gauge,
+    scope: Scope,
+    network: Network,
+    surface: pearl_runner::SurfaceRead,
+) -> (
+    tokio::sync::watch::Sender<bool>,
+    tokio::task::JoinHandle<Result<usize, RunnerError>>,
+) {
+    spawn_runner_with(
+        root,
+        queue,
+        provider,
+        store,
+        settings,
+        ops,
+        gauge,
+        scope,
+        network,
+        Some(surface),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_runner_with<P: Provider + Send + Sync + 'static>(
+    root: PathBuf,
+    queue: Queue,
+    provider: P,
+    store: Store,
+    settings: pearl_core::Settings,
+    ops: pearl_tools::Ops,
+    gauge: pearl_core::Gauge,
+    scope: Scope,
+    network: Network,
+    surface: Option<pearl_runner::SurfaceRead>,
+) -> (
+    tokio::sync::watch::Sender<bool>,
+    tokio::task::JoinHandle<Result<usize, RunnerError>>,
+) {
     let model = settings.model();
     let mut runner = Runner::new(queue, std::sync::Arc::new(provider), store, model)
         .with_settings(settings)
@@ -423,6 +522,9 @@ pub fn spawn_runner_with_scope<P: Provider + Send + Sync + 'static>(
         .with_ops(ops)
         .with_lane(pearl_runner::WriteLane::new())
         .with_gauge(gauge);
+    if let Some(surface) = surface {
+        runner = runner.with_surface(surface);
+    }
     let (halt, rx) = tokio::sync::watch::channel(false);
     let handle = tokio::spawn(async move { runner.serve_lanes(rx, LINES).await });
     (halt, handle)
@@ -484,6 +586,15 @@ pub fn ground(
 
 pub fn restore_queue(store: &Store, queue: &Queue) -> Result<Option<usize>, pearl_log::StoreError> {
     pearl_host::restore_queue(store, queue)
+}
+
+/// The same restore from a log path, read without opening a store or taking
+/// its lease.
+pub fn restore_queue_at(
+    path: &std::path::Path,
+    queue: &Queue,
+) -> Result<Option<usize>, pearl_log::StoreError> {
+    pearl_host::restore_queue_at(path, queue)
 }
 
 /// Write the list down, so a run with no surface still leaves one.

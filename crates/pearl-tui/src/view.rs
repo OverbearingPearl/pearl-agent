@@ -582,6 +582,16 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
     })
 }
 
+/// The report's rows from the last drawing, if one has laid them out. The
+/// whole document, not only the window the glass showed: a snapshot hands
+/// the pages past the pane to a reader with no terminal to scroll.
+pub(crate) fn cached_report_lines(app: &App) -> Option<std::sync::Arc<Vec<Line<'static>>>> {
+    app.report
+        .borrow()
+        .as_ref()
+        .map(|laid| std::sync::Arc::clone(&laid.lines))
+}
+
 /// The rows themselves, from the node as it stood when they were asked for.
 fn lay_out(
     app: &App,

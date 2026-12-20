@@ -43,6 +43,13 @@ async fn main() -> Result<()> {
             named,
             network,
         } => surface(log, root, resumed, named, network),
+        pearl_agent::Plan::Render {
+            log,
+            root,
+            width,
+            height,
+            part,
+        } => render(log, root, width, height, &part),
         pearl_agent::Plan::Usage { log } => usage(&log),
         pearl_agent::Plan::Price {} => price_refresh().await,
     }
@@ -59,6 +66,31 @@ fn absolute_root(root: PathBuf) -> Result<PathBuf> {
         anyhow::bail!("--root {} is not a directory", root.display());
     }
     Ok(path)
+}
+
+/// Draw the log's list as the surface would, and print it.
+///
+/// No terminal opens and no lease is taken: the log is read through the same
+/// restore a resume uses, so a build under test can look at the state a
+/// running PEARL holds while that PEARL keeps writing. This is how a change
+/// to the surface is seen with the real list instead of a fixture.
+fn render(path: PathBuf, root: PathBuf, width: u16, height: u16, part: &str) -> Result<()> {
+    let root = absolute_root(root)?;
+    let queue = Queue::new();
+    pearl_agent::restore_queue_at(&path, &queue)
+        .with_context(|| format!("reading {}", path.display()))?;
+    let house = pearl_provider::auth::provider_name(&pearl_provider::auth::host_of(&base_url()));
+    let settings = pearl_agent::knobs("deepseek-chat", &house);
+    let app = App::new(queue)
+        .with_scope(Scope::new(&root))
+        .with_settings(settings)
+        .with_launch(base_url())
+        .with_place(root, pearl_agent::RUNNER_POLICY)
+        .with_net(Network::Loopback);
+    let snapshot = pearl_tui::snapshot(&app, width, height);
+    let text = pearl_tui::snapshot_text(&snapshot, part).map_err(anyhow::Error::msg)?;
+    println!("{text}");
+    Ok(())
 }
 
 /// Print what the log says about key use, then leave.
@@ -238,6 +270,13 @@ fn surface(
     pearl_balance::spawn_driver(fetcher);
     let gauge = pearl_core::Gauge::new();
     let scope = Scope::new(&root);
+    // The live reading a task can ask for: the loop publishes each frame,
+    // and the runner's `surface` tool reads the last one.
+    let feed = pearl_tui::SurfaceFeed::new();
+    let reading: pearl_runner::SurfaceRead = {
+        let feed = feed.clone();
+        std::sync::Arc::new(move |part: &str| feed.read(part))
+    };
     let mut app = App::new(queue.clone())
         .with_scope(scope.clone())
         .with_settings(settings.clone())
@@ -353,7 +392,7 @@ fn surface(
     .with_settings(settings.clone());
     // One ledger of takeable writes: the runner records, the keyboard undoes.
     let ops = pearl_tools::Ops::new();
-    let halter = pearl_agent::spawn_runner_with_scope(
+    let halter = pearl_agent::spawn_runner_with_surface(
         root.clone(),
         queue.clone(),
         houses(&settings),
@@ -363,6 +402,7 @@ fn surface(
         gauge.clone(),
         scope,
         network,
+        reading,
     )
     .0;
     let undo_ops = ops.clone();
@@ -429,7 +469,7 @@ fn surface(
     let done = move |app: &pearl_tui::App| {
         let _ = usage_store.append(pearl_log::Role::Usage, app.usage_json());
     };
-    let ran = pearl_tui::run_with_usage(&mut app, answer, undo, save, files, done)
+    let ran = pearl_tui::run_with_feed(&mut app, answer, undo, save, files, done, feed)
         .context("running the queue surface");
     let _ = halter.send(true);
     ran
