@@ -1211,6 +1211,14 @@ impl<P: Provider + Sync> Runner<P> {
         // log keeps the durable text record of everything that happened.
         let mut messages = self.messages()?;
         let specs = self.all_specs();
+        // A resumed or retried row already paid for the rounds in its bills.
+        // The hard bound is the row's bound, not this process stretch's
+        // bound, or pressing R on a 65-round failure buys another 32 rounds.
+        let base_rounds = self
+            .queue
+            .get(id)
+            .map(|n| n.cost.rounds as usize)
+            .unwrap_or(0);
 
         let mut rounds = 0;
         // How many rounds in a row have asked for exactly one read. A run of
@@ -1341,10 +1349,11 @@ impl<P: Provider + Sync> Runner<P> {
                 prev_view,
                 folded_count > fold_before || auto_paged,
             ));
+            let total_rounds = base_rounds.saturating_add(rounds);
             request_messages.push(ChatMessage::new(
                 Role::User,
                 facts::status(
-                    rounds,
+                    total_rounds,
                     ROUND_SOFT,
                     ROUND_HARD,
                     self.read_view,
@@ -1354,7 +1363,7 @@ impl<P: Provider + Sync> Runner<P> {
                 ),
             ));
             let mut active_specs = specs.clone();
-            if rounds >= ROUND_HARD {
+            if total_rounds >= ROUND_HARD {
                 // A model that never stops calling tools has had every warning
                 // the loop can give; the last round is its answer, not another
                 // command.
@@ -1483,7 +1492,7 @@ impl<P: Provider + Sync> Runner<P> {
                 )?;
                 return Ok(Some(id));
             }
-            let ran_tools = rounds < ROUND_HARD
+            let ran_tools = base_rounds.saturating_add(rounds) < ROUND_HARD
                 && completion.wants_tools()
                 && (self.tools.is_some() || wants_ask(&completion));
             if ran_tools {
@@ -1705,7 +1714,7 @@ impl<P: Provider + Sync> Runner<P> {
             } else {
                 completion.content.clone()
             };
-            if said.trim().is_empty() && rounds >= ROUND_HARD {
+            if said.trim().is_empty() && base_rounds.saturating_add(rounds) >= ROUND_HARD {
                 said = String::from(
                     "stopped at the hard round limit without a written answer; the log keeps the rounds above",
                 );

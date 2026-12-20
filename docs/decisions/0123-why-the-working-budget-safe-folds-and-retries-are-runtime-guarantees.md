@@ -46,7 +46,10 @@ whose project lies outside the root is named instead of worked around.
 `budget` is a working-context target independent of the model's advertised
 `window`: context work starts at `min(window * trigger, budget)` (default
 32k). Older tool outputs are folded to deterministic stubs in the wire view
-when the request exceeds that point; the log keeps every original result. If
+when the request exceeds that point; the log keeps every original result.
+The fold seam moves only in whole groups of eight outputs (holding eight
+results whole), so one new result does not rewrite the cached middle of the
+conversation every round. If
 even that leaves the view well over budget, the harness appends its own Fold
 page of the oldest entries. `carry` remains accepted, never required. The
 overflow fallback never removes an arbitrary message: it drops whole oldest

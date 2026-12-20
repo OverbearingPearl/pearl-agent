@@ -177,13 +177,17 @@ fn given_workspace_write_when_the_boundary_is_named_then_scratch_is_named_too() 
     let place = Place::read(dir.path(), Policy::WorkspaceWrite, Network::Loopback, false);
     let said = place.describe();
     assert!(
-        said.contains("+tmp"),
+        said.contains("scratch:tmp"),
         "the boundary hid the scratch grant: {said}"
+    );
+    assert!(
+        !said.contains("write:") || !said.contains("+tmp"),
+        "the write path and scratch suffix look like one directory: {said}"
     );
 }
 
 // The line names a boundary, and a boundary that moves with the shell that
-// started the runner is not one: `write:../../elisp+tmp` is the tree beside
+// started the runner is not one: `write:../../elisp` is the tree beside
 // the runner only for as long as nobody changes directory, and two hours later
 // the human reading it cannot tell which tree the writes land in. The place is
 // read every couple of seconds, so resolving it costs nothing a refresh would
@@ -209,8 +213,10 @@ fn given_a_root_named_from_above_when_the_place_is_read_then_the_line_names_the_
     // home, and Windows may name the same tree with a verbatim prefix or a
     // different casing. Resolve both sides and compare the trees.
     let mut named = said
+        .split("  ")
+        .next()
+        .unwrap_or(said.as_str())
         .strip_prefix("write:")
-        .and_then(|rest| rest.strip_suffix("+tmp"))
         .unwrap_or(said.as_str())
         .to_string();
     if let Some(rest) = named.strip_prefix('~') {

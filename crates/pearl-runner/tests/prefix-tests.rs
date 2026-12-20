@@ -50,8 +50,8 @@ fn given_a_runtime_statement_when_it_is_written_then_it_is_short_and_has_no_flow
     assert!(words.starts_with("You are a coding agent"));
     assert!(words.contains("/tmp/tree"));
     assert!(words.contains("calls no tool"));
-    assert!(pearl_context::estimate_text(&words) < 400);
-    for forbidden in ["```plan", "```next", "subagent", "worktree", "still owed"] {
+    assert!(pearl_context::estimate_text(&words) < 450);
+    for forbidden in ["```plan", "subagent", "worktree", "still owed"] {
         assert!(
             !words.contains(forbidden),
             "flow script remained: {forbidden}"

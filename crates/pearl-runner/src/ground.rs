@@ -47,6 +47,8 @@ pub fn words(root: &Path, policy: Policy, network: Network) -> String {
         "When you commit, name the paths you wrote with `git commit -- <paths>`; never use ",
         "`git commit -a` or `git add .`, which would carry another line's uncommitted files ",
         "into your commit.\n\n",
+        "End every human answer with a ```next block: up to three concrete next moves, one ",
+        "per line, with nothing after the closing fence.\n\n",
         "End the task with a reply that calls no tool; that reply is the answer the human reads."
     );
     body.replace("{root}", &root.display().to_string())

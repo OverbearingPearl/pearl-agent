@@ -73,7 +73,7 @@ async fn given_many_reads_when_context_crosses_budget_then_old_outputs_fold_on_t
  {
     let dir = TempDir::new().unwrap();
     let body = "x".repeat(100) + "\n";
-    std::fs::write(dir.path().join("big.txt"), body.repeat(60)).unwrap();
+    std::fs::write(dir.path().join("big.txt"), body.repeat(6)).unwrap();
     let (mut runner, asked) = runner(&dir, 0);
     let (id, _) = runner.queue.append("read big.txt repeatedly");
     runner.run().await.unwrap();

@@ -464,6 +464,7 @@ fn styled_header(app: &App, text: &str) -> Line<'static> {
         {
             style::strong()
         } else if item.starts_with("write:")
+            || item.starts_with("scratch:")
             || item.starts_with("git:")
             || item.starts_with("sandbox:")
             || item.starts_with("net:")

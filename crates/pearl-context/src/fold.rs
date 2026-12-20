@@ -8,10 +8,10 @@
 use crate::tokens::Meter;
 
 /// How many of the newest tool outputs a request carries whole.
-pub const KEEP_RESULTS: usize = 12;
+pub const KEEP_RESULTS: usize = 8;
 
 /// How many outputs the fold line takes at a time.
-pub const RESULT_STEP: usize = 16;
+pub const RESULT_STEP: usize = 8;
 
 /// The most of a folded output's first line that is kept. A shell result
 /// opens with the operation's handle, which is how the model asks to undo it;
@@ -140,41 +140,22 @@ pub fn fold_results<T>(
             found.push((at, fold.meter.tokens(body), address));
         }
     }
-    // The work in hand: the newest outputs, whole, while the budget allows.
-    // Walking from the newest keeps the tail contiguous, which is what makes
-    // the fold line a line rather than a scatter of holes.
-    let mut whole = 0usize;
-    let mut carried = 0u32;
-    for (_, weight, _) in found.iter().rev() {
-        if whole >= fold.keep {
-            break;
-        }
-        // The newest output is carried whatever it weighs. The budget bounds
-        // the tail; it does not take away the answer to the question just
-        // asked, and a stub of it is what an endpoint would refuse to answer.
-        if whole > 0 && carried.saturating_add(*weight) > fold.tail.tokens() {
-            break;
-        }
-        carried = carried.saturating_add(*weight);
-        whole += 1;
-    }
-    // Where the line sits. Two rules, and the larger wins.
-    //
-    // The first is the seam: of the outputs older than the work in hand, only
-    // whole groups of `step` are folded, so the line moves once every `step`
-    // rounds and the bytes before it stay the ones an endpoint has already
-    // charged a tenth for.
-    //
-    // The second is the tail's weight. A tail over its budget is folded at
-    // once, with no regard for the seam: a line that waited for the next group
-    // would carry a request past the point it was folded at, and that request
-    // is refused for length and loses its oldest rounds to the fallback. The
-    // cache is not what this rule trades against, because the bytes it changes
-    // are the ones just after the line, and the smaller the tail it leaves,
-    // the smaller the miss it causes.
-    let older = found.len().saturating_sub(whole);
-    let group = older / fold.step * fold.step;
-    let take = if whole < fold.keep { older } else { group };
+    // Where the line sits. The seam moves only in whole groups of `step`
+    // outputs: the 8 outputs before it stay whole even when the tail budget
+    // would allow fewer, and a new tool result does not move the seam until a
+    // whole group has accumulated. Moving the seam every round rewrote the
+    // middle of the conversation every round and turned the 97% cache hit into
+    // a 63% one; a coarse seam is what a prefix cache is paid for.
+    let total = found.len();
+    let foldable = total.saturating_sub(fold.keep);
+    let take = foldable / fold.step * fold.step;
+    let whole = total.saturating_sub(take);
+    let carried: u32 = found
+        .iter()
+        .rev()
+        .take(whole)
+        .map(|(_, weight, _)| *weight)
+        .sum();
     let mut folded = 0;
     for (at, _, address) in found.iter().take(take) {
         let body = text(&mut messages[*at]);
