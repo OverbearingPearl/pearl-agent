@@ -1106,6 +1106,11 @@ pub struct App {
     /// ninety-odd rows of code become thousands of small allocations, most of
     /// them thrown away before the next frame.
     pub(crate) report: std::cell::RefCell<Option<crate::view::Laid>>,
+    /// The rows the queue pane last drew, and the readings they were laid out
+    /// from. A live round redraws the list ten times a second while nothing on
+    /// it moved; the same rows are handed back until one of the fields they
+    /// were made of moves.
+    pub(crate) list: std::cell::RefCell<Option<crate::view::Listed>>,
     pub keys_capable: bool,
     /// The task the cursor was on, and the state it was in, as of the last
     /// frame. A task that settles has to be noticed once: noticed twice it
@@ -1199,6 +1204,7 @@ impl App {
             report_of,
             show_thinking: false,
             report: std::cell::RefCell::new(None),
+            list: std::cell::RefCell::new(None),
             gauge: Gauge::new(),
             balance_slot: None,
             balance_signal: None,

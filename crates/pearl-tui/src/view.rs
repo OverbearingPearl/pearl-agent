@@ -555,6 +555,77 @@ fn fold(hash: u64, bytes: &[u8]) -> u64 {
     h
 }
 
+fn fold_u64(hash: u64, value: u64) -> u64 {
+    fold(hash, &value.to_le_bytes())
+}
+
+fn fold_u32(hash: u64, value: u32) -> u64 {
+    fold(hash, &value.to_le_bytes())
+}
+
+/// A `Display` sink writing into a stack buffer: an id is thirty-six bytes,
+/// and a `String` per row per frame is the bill this cache is here to stop.
+struct Folding<'a> {
+    buf: &'a mut [u8; 64],
+    at: usize,
+}
+
+impl std::fmt::Write for Folding<'_> {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let bytes = s.as_bytes();
+        if self.at + bytes.len() > self.buf.len() {
+            return Err(std::fmt::Error);
+        }
+        self.buf[self.at..self.at + bytes.len()].copy_from_slice(bytes);
+        self.at += bytes.len();
+        Ok(())
+    }
+}
+
+/// The id folded without an allocation, as the bytes `Display` writes.
+fn fold_id(hash: u64, id: pearl_core::NodeId) -> u64 {
+    let mut buf = [0u8; 64];
+    let at = {
+        let mut sink = Folding {
+            buf: &mut buf,
+            at: 0,
+        };
+        let _ = std::fmt::Write::write_fmt(&mut sink, format_args!("{id}"));
+        sink.at
+    };
+    fold(hash, &buf[..at])
+}
+
+/// The state as one byte: the tag reaches the digest without a clone, and a
+/// row that changed state is a row whose glyph and weight both move.
+fn state_tag(state: NodeState) -> u8 {
+    match state {
+        NodeState::Queued => 0,
+        NodeState::Running => 1,
+        NodeState::AwaitingInput => 2,
+        NodeState::Paused => 3,
+        NodeState::Done => 4,
+        NodeState::Failed => 5,
+        NodeState::Cancelled => 6,
+    }
+}
+
+/// Every figure a row's readings are drawn from: the ledger is printed from
+/// the cost's own counts, and a cost that grew while the digest stood still is
+/// a row that keeps saying it never folded.
+fn fold_cost(hash: u64, cost: &pearl_core::Cost) -> u64 {
+    let mut h = fold_u32(hash, cost.rounds);
+    h = fold_u32(h, cost.up);
+    h = fold_u32(h, cost.down);
+    h = fold_u32(h, cost.cached);
+    h = fold_u32(h, cost.images);
+    h = fold_u64(h, cost.ms);
+    h = fold_u32(h, cost.folded);
+    h = fold_u32(h, cost.window_full);
+    h = fold_u32(h, cost.left_out);
+    fold_u64(h, cost.actual_usd_nano.unwrap_or(0))
+}
+
 /// Whether the row has stopped for good. A row that is queued, running or
 /// waiting on the human is still going to say something; everything else has
 /// said all it will, so an unpriced row can admit it promised nothing rather
@@ -833,7 +904,7 @@ fn lay_out(
             n => format!("{n} paths changed"),
         };
         let mut names: Vec<String> = n.changed_paths.iter().take(NAMED_PATHS).cloned().collect();
-        let rest = n.changed_paths.len().saturating_sub(names.len());
+        let rest = (paths as usize).saturating_sub(names.len());
         if rest > 0 {
             names.push(format!("and {rest} more"));
         }
@@ -1062,6 +1133,124 @@ fn list_rows_in(
     rows
 }
 
+/// The list's rows and the readings they were laid out from. A live round
+/// redraws ten times a second while the queue behind it has not moved, and
+/// fitting every row -- measured, cut, allocated -- to print the same words is
+/// the bill this stops.
+#[derive(Debug, Clone)]
+pub struct Listed {
+    digest: u64,
+    rows: std::sync::Arc<Vec<(Option<pearl_core::NodeId>, RowView)>>,
+}
+
+/// Everything a drawn row is made of, in one number: the view's ids in order,
+/// the width, the cursor, every field a row reads off its node, and the hand's
+/// lifted triple -- the hole is drawn from the row in hand, so a lift that
+/// moved it has to move the digest too.
+fn list_digest(view: &[pearl_core::Node], queue: &Queue, width: usize) -> u64 {
+    let mut digest = 0xcbf2_9ce4_8422_2325;
+    digest = fold_u64(digest, width as u64);
+    digest = fold_u64(
+        digest,
+        match queue.scope() {
+            Some(id) => 1 + fold_id(0, id),
+            None => 0,
+        },
+    );
+    digest = fold_u64(
+        digest,
+        match queue.focus() {
+            Some(id) => 1 + fold_id(0, id),
+            None => 0,
+        },
+    );
+    match queue.lifted() {
+        Some((id, parent, index)) => {
+            digest = fold(digest, &[1]);
+            digest = fold_id(digest, id);
+            digest = fold_u64(
+                digest,
+                match parent {
+                    Some(p) => 1 + fold_id(0, p),
+                    None => 0,
+                },
+            );
+            digest = fold_u64(digest, index as u64);
+            // The hole wears the lifted row's title and form, and the row is in
+            // the hand rather than in the view: nothing else here reads it.
+            if let Some(held) = queue.get(id) {
+                digest = fold(digest, held.title.as_bytes());
+                digest = fold(digest, &[u8::from(held.form == Form::Topic)]);
+            }
+        }
+        None => digest = fold(digest, &[0]),
+    }
+    for n in view {
+        digest = fold_id(digest, n.id);
+        // The badge reads the state, the form, the held flag and the two
+        // counts, and the weight the state and the hand that opened the row.
+        digest = fold(digest, badge_of(n).as_bytes());
+        digest = fold(
+            digest,
+            &[
+                state_tag(n.state),
+                u8::from(n.held),
+                u8::from(n.opened_after.is_some()),
+                u8::from(n.form == Form::Topic),
+            ],
+        );
+        digest = fold(digest, n.title.as_bytes());
+        digest = fold_u64(digest, n.children.len() as u64);
+        for child in &n.children {
+            digest = fold_id(digest, *child);
+        }
+        digest = fold_u32(digest, n.changed.unwrap_or(0));
+        digest = fold_u32(digest, n.commits.unwrap_or(0));
+        digest = fold_u32(digest, n.steering.len() as u32);
+        digest = fold(digest, n.question.as_deref().unwrap_or("").as_bytes());
+        digest = fold_cost(digest, &n.cost);
+        // A running row counts its wait up in the reading it was billed in. Its
+        // clock is folded by the tenth of a second the reading prints: the pane
+        // asks for the same rows ten times a second, and a finer tick would lay
+        // an unchanged row out again to print the same number.
+        digest = fold_u64(
+            digest,
+            if n.state == NodeState::Running {
+                n.worked_ms().div_euclid(100)
+            } else {
+                0
+            },
+        );
+        digest = fold_u64(digest, n.bills.len() as u64);
+        for bill in &n.bills {
+            digest = fold_cost(digest, &bill.cost);
+            digest = fold(digest, bill.note.as_bytes());
+        }
+    }
+    digest
+}
+
+/// The rows as the list draws them, handed back as they were while nothing
+/// they were made of moved.
+fn listed(
+    app: &App,
+    view: &[pearl_core::Node],
+    width: usize,
+) -> std::sync::Arc<Vec<(Option<pearl_core::NodeId>, RowView)>> {
+    let digest = list_digest(view, &app.queue, width);
+    if let Some(listed) = app.list.borrow().as_ref()
+        && listed.digest == digest
+    {
+        return std::sync::Arc::clone(&listed.rows);
+    }
+    let rows = std::sync::Arc::new(list_rows_in(view, &app.queue, width));
+    *app.list.borrow_mut() = Some(Listed {
+        digest,
+        rows: std::sync::Arc::clone(&rows),
+    });
+    rows
+}
+
 /// The placeholder a row in hand leaves, where it lands among the level's
 /// rows, or nothing when the hand is empty or its level is not on screen.
 fn hole_row(view: &[pearl_core::Node], queue: &Queue, width: usize) -> Option<(usize, RowView)> {
@@ -1169,6 +1358,7 @@ fn depth_of(queue: &Queue, at: Option<pearl_core::NodeId>) -> usize {
 /// badge, the `(v shows it all)` hint, and the right-aligned readings. The
 /// string is exactly what `row_text` returns; the offsets are in characters,
 /// because the spans are cut from the same characters the string carries.
+#[derive(Debug, Clone)]
 struct RowView {
     text: String,
     badge_at: Option<usize>,
@@ -1404,25 +1594,27 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     app.queue_page.set(rows.max(1));
     let nodes = queue.view();
     let width = content.width as usize;
-    let hole = hole_row(&nodes, queue, width);
-    let total = nodes.len() + usize::from(hole.is_some());
+    let drawn = listed(app, &nodes, width);
+    // The hole is the one row with no node behind it, and it stands where the
+    // lifted row stood, so a row after it is one place earlier in the view.
+    let hole_at = drawn.iter().position(|(id, _)| id.is_none());
+    let total = drawn.len();
     let start = list_offset_in(&nodes, focus, rows);
     let end = start.saturating_add(rows).min(total);
-    let focus = queue.focus();
     let mut items: Vec<ListItem> = Vec::with_capacity(end.saturating_sub(start));
     for at in start..end {
-        if let Some((hole_at, row)) = &hole
-            && *hole_at == at
-        {
+        let Some((id, row)) = drawn.get(at) else {
+            continue;
+        };
+        if id.is_none() {
             // The placeholder is a hole, not a row: no badge, no weight.
             items.push(ListItem::new(Line::raw(row.text.clone())).style(crate::style::dim()));
             continue;
         }
-        let n = at - usize::from(hole.as_ref().is_some_and(|(hole_at, _)| *hole_at < at));
+        let n = at - usize::from(hole_at.is_some_and(|hole_at| hole_at < at));
         let Some(node) = nodes.get(n) else {
             continue;
         };
-        let row = row_view(queue, node, width, focus);
         let base = if Some(node.id) == focus {
             // Exactly one row is the cursor, and it is the only row drawn
             // heavy. A topic is a row like every other row of the list and
@@ -1465,11 +1657,10 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     // The count is of rows the cursor can stand on: a placeholder left by a
     // lift is a hole, not a task, and counting it would make the list claim a
     // row the human cannot reach.
-    let holes_before = usize::from(hole.as_ref().is_some_and(|(hole_at, _)| *hole_at < start));
+    let holes_before = usize::from(hole_at.is_some_and(|hole_at| hole_at < start));
     let before = start.saturating_sub(holes_before);
     let in_window = (end - start).saturating_sub(usize::from(
-        hole.as_ref()
-            .is_some_and(|(hole_at, _)| (start..end).contains(hole_at)),
+        hole_at.is_some_and(|hole_at| (start..end).contains(&hole_at)),
     ));
     let shown = if nodes.is_empty() {
         format!("{RULE_STUB}queue ")
