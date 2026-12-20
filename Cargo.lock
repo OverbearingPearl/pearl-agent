@@ -1685,7 +1685,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-agent"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1738,14 +1738,14 @@ source = "git+https://github.com/OverbearingPearl/pearl-clipboard.git?rev=7b765d
 
 [[package]]
 name = "pearl-context"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "rstest",
 ]
 
 [[package]]
 name = "pearl-core"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "pearl-gwt",
  "pearl-image",
@@ -1797,7 +1797,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-host"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "pearl-core",
  "pearl-log",
@@ -1812,7 +1812,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-image"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "image",
  "serde",
@@ -1820,7 +1820,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-log"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "pearl-context",
  "pearl-image",
@@ -1887,7 +1887,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-runner"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "futures",
  "jiff",
@@ -1909,7 +1909,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-runtime"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "rstest",
  "tokio",
@@ -1917,7 +1917,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-sandbox"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "landlock",
  "rstest",
@@ -1942,7 +1942,7 @@ source = "git+https://github.com/OverbearingPearl/pearl-text.git#ba53ade13f135a2
 
 [[package]]
 name = "pearl-tools"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "pearl-sandbox",
  "rstest",
@@ -1955,7 +1955,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-tui"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "crossterm",
  "pearl-balance",

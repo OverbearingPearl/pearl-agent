@@ -79,7 +79,12 @@ impl Workspace {
         let inside = if name.has_root() {
             match name.strip_prefix(&self.root) {
                 Ok(inside) => inside,
-                Err(_) => return Err(ToolError::Rejected(format!("path escapes the root: {rel}"))),
+                Err(_) => {
+                    return Err(ToolError::Rejected(format!(
+                        "path escapes the root: {rel} (workspace root is {})",
+                        self.root.display()
+                    )));
+                }
             }
         } else {
             name
@@ -91,7 +96,10 @@ impl Workspace {
                 std::path::Component::ParentDir => {
                     depth -= 1;
                     if depth < 0 {
-                        return Err(ToolError::Rejected(format!("path escapes the root: {rel}")));
+                        return Err(ToolError::Rejected(format!(
+                            "path escapes the root: {rel} (workspace root is {})",
+                            self.root.display()
+                        )));
                     }
                 }
                 std::path::Component::Normal(_) => depth += 1,

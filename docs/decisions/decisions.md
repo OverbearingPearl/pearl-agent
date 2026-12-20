@@ -119,4 +119,5 @@
 | 0120 | [Why a worktree landing remembers what crossed](0120-why-a-worktree-landing-remembers-what-crossed.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0121 | [Why the prompt is short and the workspace is single](0121-why-the-prompt-is-short-and-the-workspace-single.md) | Accepted. Supersedes [15](0015-why-a-fan-out-copies-the-workspace.md), |
 | 0122 | [Why the embedding face is a crate in this workspace](0122-why-the-embedding-face-is-a-crate-in-this-workspace.md) | Accepted |
+| 0123 | [Why the working budget, safe folds and retries are runtime guarantees](0123-why-the-working-budget-safe-folds-and-retries-are-runtime-guarantees.md) | Accepted |
 

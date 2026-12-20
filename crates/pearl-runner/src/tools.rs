@@ -245,7 +245,7 @@ impl ToolRegistry {
             };
             let notice = self.refusal_notice(said);
             return ToolOutput {
-                content: String::from(content),
+                content: format!("{content}\n{notice}"),
                 is_error: true,
                 notice: Some(notice),
             };
@@ -306,6 +306,7 @@ impl ToolRegistry {
             if let Some(said) = said {
                 let notice = self.refusal_notice(said);
                 let mut output = output;
+                output.content = format!("{}\n{notice}", output.content.trim());
                 output.notice = Some(notice);
                 return output;
             }
@@ -427,7 +428,7 @@ impl ToolRegistry {
         specs.push(ToolSpec::new(
             "bash",
             BASH_ABOUT,
-            json!({"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}),
+            json!({"type":"object","properties":{"command":{"type":"string"},"timeout_s":{"type":"integer","description":"seconds before the command is killed (default 120, max 600)"}},"required":["command"]}),
         ));
         if self.policy != Policy::ReadOnly {
             specs.push(ToolSpec::new(
@@ -473,6 +474,17 @@ impl ToolRegistry {
         let Some(command) = args.get("command").and_then(|v| v.as_str()) else {
             return ToolOutput::err("bash needs a command");
         };
+        // A command gets a shorter default bound and may ask for more up to
+        // the registry's hard ceiling. A network-hung build should not spend
+        // ten minutes inside one round before the row can say what happened.
+        let cap = self
+            .limit
+            .unwrap_or_else(|| Duration::from_secs(BASH_MAX_SECS));
+        let asked = args.get("timeout_s").and_then(Value::as_u64);
+        let seconds = asked
+            .map(|s| s.clamp(1, BASH_MAX_SECS))
+            .unwrap_or(BASH_DEFAULT_SECS);
+        let limit = Some(Duration::from_secs(seconds).min(cap));
         // A command the words say only reads takes the fast path: it stays in
         // this line's scratch-only sandbox. Anything else waits for the lane
         // first. The OS is the boundary -- a whitelist that guessed wrong
@@ -506,7 +518,7 @@ impl ToolRegistry {
         };
         let capture = capture_root.join(&capture_name);
         let mut output = self
-            .run_capturing(command, &capture_name, &capture, policy)
+            .run_capturing(command, &capture_name, &capture, policy, limit)
             .await;
         let text = std::fs::read_to_string(&capture).unwrap_or_default();
         let _ = std::fs::remove_file(&capture);
@@ -585,6 +597,7 @@ impl ToolRegistry {
                 output.notice = Some(self.startup_notice(&program));
             } else if let Some(said) = sandbox::refusal(policy, &output.content) {
                 let notice = self.refusal_notice(said);
+                output.content = format!("{}\n{notice}", output.content.trim());
                 output.notice = Some(notice);
             }
         }
@@ -728,6 +741,7 @@ impl ToolRegistry {
         _capture: &str,
         path: &std::path::Path,
         policy: Policy,
+        limit: Option<Duration>,
     ) -> ToolOutput {
         // Windows has no shell it can rely on being installed: `sh` is a
         // third-party addendum there, and MSYS does not start inside an
@@ -776,7 +790,9 @@ impl ToolRegistry {
             let ran = format!("{} > {} 2>&1", named(&script), named(path));
             // The batch file redirects its own output; the child still gets
             // no std handle, because CreateProcessW inherits none there.
-            let output = self.bash_into(&ran, sandbox::Sink::None, policy).await;
+            let output = self
+                .bash_into(&ran, sandbox::Sink::None, policy, limit)
+                .await;
             let _ = std::fs::remove_file(&script);
             return output;
         }
@@ -787,7 +803,7 @@ impl ToolRegistry {
             // never happens, so its complaint about the command would have
             // been printed on the frame instead of into the capture.
             let wrapped = format!("{{ {command} ; }}");
-            self.bash_into(&wrapped, sandbox::Sink::File(path), policy)
+            self.bash_into(&wrapped, sandbox::Sink::File(path), policy, limit)
                 .await
         }
     }
@@ -799,6 +815,7 @@ impl ToolRegistry {
         command: &str,
         sink: sandbox::Sink<'_>,
         policy: Policy,
+        limit: Option<Duration>,
     ) -> ToolOutput {
         let root = self.workspace.root().to_string_lossy().into_owned();
         #[cfg(target_os = "windows")]
@@ -818,7 +835,7 @@ impl ToolRegistry {
             Ok(c) => c,
             Err(e) => return ToolOutput::err(format!("could not spawn: {e}")),
         };
-        let ended = self.weigh(&mut child).await;
+        let ended = self.weigh(&mut child, limit).await;
         match ended {
             Ok(Ending::Code(code)) => {
                 let code = code.unwrap_or(0);
@@ -839,7 +856,7 @@ impl ToolRegistry {
             // not a fault of the run: the words say what the bound was, so the
             // model can ask for less work rather than ask again.
             Ok(Ending::OutOfTime { still_running }) => {
-                let bound = match self.limit {
+                let bound = match limit {
                     Some(limit) => format!("{}s", limit.as_secs()),
                     None => String::from("its bound"),
                 };
@@ -868,7 +885,11 @@ impl ToolRegistry {
     /// questions possible -- and the nap grows from a millisecond to
     /// twenty-five, so a command that answers at once costs one ask and a slow
     /// one costs forty asks a second rather than a thousand.
-    async fn weigh(&self, child: &mut ConfinedChild) -> std::io::Result<Ending> {
+    async fn weigh(
+        &self,
+        child: &mut ConfinedChild,
+        limit: Option<Duration>,
+    ) -> std::io::Result<Ending> {
         let began = Instant::now();
         let mut nap = Duration::from_millis(1);
         loop {
@@ -876,7 +897,7 @@ impl ToolRegistry {
                 return Ok(Ending::Code(code));
             }
             let asked = !self.still_wanted();
-            let over = self.limit.is_some_and(|limit| began.elapsed() >= limit);
+            let over = limit.is_some_and(|limit| began.elapsed() >= limit);
             if !asked && !over {
                 tokio::time::sleep(nap).await;
                 nap = (nap * 2).min(Duration::from_millis(25));
@@ -913,6 +934,10 @@ impl ToolRegistry {
         }
     }
 }
+
+/// Default and hard per-command bounds.
+const BASH_DEFAULT_SECS: u64 = 120;
+const BASH_MAX_SECS: u64 = 600;
 
 /// What the shell tool tells the model about the shell it is talking to.
 ///

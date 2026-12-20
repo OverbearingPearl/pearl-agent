@@ -24,6 +24,11 @@ struct Knobs {
     effort: Option<Effort>,
     window: u32,
     trigger: f64,
+    /// The working context budget. A model can advertise a huge window; that
+    /// is a ceiling, not a target. This is the size the loop aims to keep the
+    /// conversation under, so long tool work does not re-send a growing
+    /// transcript every round.
+    budget: u32,
     keys: Keys,
     /// A dialect the human stated, overriding the house's. None means read it
     /// off the endpoint, which is right until the endpoint proves otherwise.
@@ -94,6 +99,7 @@ impl Settings {
                 effort: None,
                 window: 128_000,
                 trigger: 0.875,
+                budget: 32_000,
                 keys: Keys::Plain,
                 dialect: None,
                 launch_house: String::from("deepseek"),
@@ -171,6 +177,19 @@ impl Settings {
 
     pub fn trigger(&self) -> f64 {
         self.knobs().trigger
+    }
+
+    /// The working context budget, independent of the endpoint's hard window.
+    pub fn budget(&self) -> u32 {
+        self.knobs().budget
+    }
+
+    /// Where context work actually starts: the smaller of the model-window
+    /// fold point and the working budget. A one-million-token window does not
+    /// mean a one-million-token prompt should be sent every round.
+    pub fn working_at(&self) -> u32 {
+        let k = self.knobs();
+        Self::fold_point_of(&k).min(k.budget)
     }
 
     /// The prompt size at which the oldest messages fold into the carry: the
@@ -300,8 +319,19 @@ impl Settings {
                 k.trigger = f;
                 Ok(format!("trigger {f}, folds at {}", Self::fold_point_of(&k)))
             }
+            "budget" => {
+                let n: u32 = value.parse().map_err(|_| "budget is a number of tokens")?;
+                if n < 1_000 {
+                    return Err(String::from("budget is at least 1000 tokens"));
+                }
+                k.budget = n;
+                Ok(format!(
+                    "budget {n}, context work at {}",
+                    Self::fold_point_of(&k).min(k.budget)
+                ))
+            }
             other => Err(format!(
-                "no setting called {other}: models, add, remove, edit, choose, model, effort, refused, window, trigger, keys, dialect"
+                "no setting called {other}: models, add, remove, edit, choose, model, effort, refused, window, trigger, budget, keys, dialect"
             )),
         }
     }
@@ -629,6 +659,7 @@ impl Settings {
         }
         lines.push(format!("window {}", k.window));
         lines.push(format!("trigger {}", k.trigger));
+        lines.push(format!("budget {}", k.budget));
         lines.push(format!("keys {}", k.keys.as_str()));
         // The dialect goes first: it decides which effort rungs the lines
         // below are allowed to name, and a file read top to bottom has to
@@ -683,10 +714,11 @@ impl Settings {
         let k = self.knobs();
         let effort = k.effort.map(Effort::as_str).unwrap_or("auto");
         format!(
-            "{} | effort {effort} | window {} | fold {:.0}%",
+            "{} | effort {effort} | window {} | fold {:.0}% | budget {}",
             k.candidates[k.chosen].label(),
             k.window,
-            k.trigger * 100.0
+            k.trigger * 100.0,
+            Self::fold_point_of(&k).min(k.budget)
         )
     }
 }

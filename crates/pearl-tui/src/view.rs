@@ -242,7 +242,17 @@ fn round_line(number: usize, note: &str, cost: &str, width: usize) -> String {
 }
 
 fn bill_line(number: usize, paid: &Bill, width: usize) -> String {
-    round_line(number, &paid.note, &paid.bill(), width)
+    let reading = match paid.estimate {
+        Some(est) => format!(
+            "{} [est ↑{} ↓{} {:.1}s]",
+            paid.bill(),
+            pearl_core::tokens(est.up),
+            pearl_core::tokens(est.down),
+            est.ms as f64 / 1000.0
+        ),
+        None => paid.bill(),
+    };
+    round_line(number, &paid.note, &reading, width)
 }
 
 /// The round in hand, before there is a bill to print. It ends in the same

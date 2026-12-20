@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use pearl_core::{NodeId, NodeState, Queue};
 use pearl_log::Store;
-use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError, Usage};
+use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError, RefusalKind, Usage};
 use pearl_runner::Runner;
 use rstest::rstest;
 use tempfile::TempDir;
@@ -73,9 +73,13 @@ impl Provider for Talker {
             tokio::time::sleep(self.delay).await;
         }
         if self.fail_first && n == 0 {
-            return Err(ProviderError::Transport(String::from(
-                "the endpoint refused",
-            )));
+            // A refusal the endpoint meant is not retried: the task fails
+            // while the run stays alive for the next row.
+            return Err(ProviderError::Refused {
+                status: 401,
+                message: String::from("the endpoint refused"),
+                kind: RefusalKind::Other,
+            });
         }
         Ok(Completion {
             content: format!("answer {n}"),

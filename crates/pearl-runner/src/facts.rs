@@ -56,13 +56,31 @@ pub fn without_page(said: &str) -> String {
 ///
 /// It is not stored in the log: because it sits last, the next request shares
 /// the whole prior prefix and only pays for this small line again.
-pub fn status(round: usize, carried: u32, window: u32, point: u32) -> String {
+pub fn status(
+    round: usize,
+    soft: usize,
+    hard: usize,
+    carried: u32,
+    budget: u32,
+    point: u32,
+    spent: pearl_core::Cost,
+) -> String {
     let mut line = format!(
-        "[harness] turn {round} | context {} / {} tokens",
+        "[harness] turn {round}/{hard} | context {} / {} budget | spent {} up ({}% cached) {} down, {:.1}s",
         tokens(carried),
-        tokens(window)
+        tokens(budget),
+        tokens(spent.up),
+        spent.cache_rate().unwrap_or(0),
+        tokens(spent.down),
+        spent.ms as f64 / 1000.0,
     );
-    if carried >= point {
+    if round >= hard {
+        line.push_str(" | hard turn limit reached: answer now without tools");
+    } else if round >= soft {
+        line.push_str(
+            " | start concluding: verify only what is needed, then answer or name the blocker",
+        );
+    } else if carried >= point {
         line.push_str(
             " | context is nearly full: write a ```carry page with what matters and what is left, then continue",
         );

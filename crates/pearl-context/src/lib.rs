@@ -6,9 +6,11 @@
 //! one-shot is what lets the request prefix stay byte-identical across rounds.
 
 pub mod cache;
+pub mod fold;
 pub mod limit;
 pub mod tokens;
 
 pub use cache::CacheWatch;
+pub use fold::{Budget, Fold, Folded, KEEP_RESULTS, RESULT_STEP, fold_results};
 pub use limit::{OUTPUT_LIMIT, truncate_middle, truncate_output};
 pub use tokens::{Meter, estimate_text};

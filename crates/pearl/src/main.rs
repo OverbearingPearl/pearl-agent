@@ -48,6 +48,19 @@ async fn main() -> Result<()> {
     }
 }
 
+/// Resolve the launch root once, before anything reads it. The ground and
+/// the tools must name the same absolute directory; a relative `--root` in
+/// the prompt is how a model came to spend its first rounds guessing where
+/// it was.
+fn absolute_root(root: PathBuf) -> Result<PathBuf> {
+    let path = std::fs::canonicalize(&root)
+        .with_context(|| format!("opening workspace root {}", root.display()))?;
+    if !path.is_dir() {
+        anyhow::bail!("--root {} is not a directory", root.display());
+    }
+    Ok(path)
+}
+
 /// Print what the log says about key use, then leave.
 ///
 /// The report is deliberately dull: presses per key and their share, the keys
@@ -191,6 +204,7 @@ fn surface(
     named: bool,
     network: Network,
 ) -> Result<()> {
+    let root = absolute_root(root)?;
     let queue = Queue::new();
     // One set of knobs for the surface, the runner and the aside: a change at
     // the keyboard is in force for the next request, not the next process.
@@ -492,6 +506,7 @@ async fn run(
     named: bool,
     network: Network,
 ) -> Result<()> {
+    let root = absolute_root(root)?;
     let house = pearl_provider::auth::provider_name(&pearl_provider::auth::host_of(&base_url()));
     let settings = pearl_agent::knobs(&model, &house);
     let provider = houses(&settings);

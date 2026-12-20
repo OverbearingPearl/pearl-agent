@@ -13,6 +13,12 @@ pub struct Cost {
     pub up: u32,
     /// Completion tokens billed.
     pub down: u32,
+    /// The part of `down` (or the reasoning field the endpoint reported) that
+    /// was thinking rather than answer or tool arguments. A reasoning model
+    /// can spend most of its bill here, and it is invisible in an ordinary
+    /// output count.
+    #[serde(default, skip_serializing_if = "zero")]
+    pub reasoning: u32,
     /// Pictures the request carried. Their tokens are in `up` as reported by
     /// the endpoint; this count only says why a bill cannot be priced from a
     /// text-only rate card.
@@ -96,6 +102,7 @@ impl Cost {
         let empty = self.rounds == 0;
         self.up = self.up.saturating_add(other.up);
         self.down = self.down.saturating_add(other.down);
+        self.reasoning = self.reasoning.saturating_add(other.reasoning);
         self.images = self.images.saturating_add(other.images);
         self.ms = self.ms.saturating_add(other.ms);
         self.rounds = self.rounds.saturating_add(other.rounds);
@@ -253,6 +260,15 @@ pub fn one_line(text: &str) -> String {
     out
 }
 
+/// What the loop expected the next request to cost, before it was sent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Estimate {
+    pub up: u32,
+    pub cached: u32,
+    pub down: u32,
+    pub ms: u64,
+}
+
 /// One request: the bill it took and, in a few words, what it was doing.
 ///
 /// A bill on its own is a number that no round owns -- `round 3  ↑12.4k` says a
@@ -297,6 +313,11 @@ pub struct Bill {
     /// falls back to its house.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// What the loop expected before the request went out. Kept beside the
+    /// actual bill so the human sees a miss as a miss, and the next estimate
+    /// has a record to learn from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimate: Option<Estimate>,
 }
 
 impl Bill {
@@ -309,6 +330,7 @@ impl Bill {
             at: None,
             house: None,
             model: None,
+            estimate: None,
         }
     }
 
@@ -343,6 +365,7 @@ impl Bill {
             at: None,
             house: None,
             model: None,
+            estimate: None,
         }
     }
 
@@ -392,6 +415,7 @@ impl From<Cost> for Bill {
             at: None,
             house: None,
             model: None,
+            estimate: None,
         }
     }
 }

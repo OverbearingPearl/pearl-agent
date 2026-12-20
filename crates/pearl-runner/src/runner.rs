@@ -10,6 +10,7 @@
 
 use crate::facts;
 use crate::tools::ToolRegistry;
+use pearl_context::fold::{Fold, KEEP_RESULTS, RESULT_STEP, fold_results};
 use pearl_context::{CacheWatch, Meter, estimate_text, truncate_output};
 use pearl_core::{Event, Gauge, NodeId, NodeState, Queue, Scheduler, Settings};
 use pearl_log::{Entry, Role as EntryRole, Store, StoreError};
@@ -62,6 +63,17 @@ fn stamped_now() -> i64 {
 /// not about the run: a command that never ends holds a round open forever, and
 /// the answer to that is a clock on the command, not a wall on the work.
 const COMMAND_LIMIT: u64 = 600;
+/// How long one model request may wait before it is abandoned as a transport
+/// failure. Without a bound a stalled socket holds a row open forever.
+const REQUEST_TIMEOUT_SECS: u64 = 300;
+/// Waits between transient provider failures. A lost packet should cost a
+/// pause, not the whole conversation.
+const RETRY_DELAYS_MS: [u64; 3] = [500, 1_000, 2_000];
+/// A row is warned to conclude at the soft limit and forced to answer at the
+/// hard limit. The bounds are safety nets, not a workflow: a healthy task
+/// should settle well before them.
+const ROUND_SOFT: usize = 16;
+const ROUND_HARD: usize = 32;
 
 /// Whether a shell command only reads. The reading words are a whitelist,
 /// and the writing ones are named outright: a command that redirects or
@@ -251,6 +263,11 @@ pub struct Runner<P: Provider> {
     /// attached carries the pixels, or the next ten rounds pay to see the
     /// same screenshot again.
     images_logged: std::collections::HashMap<NodeId, std::collections::HashSet<(String, u128)>>,
+    /// How many older outputs the previous request folded; a new fold is
+    /// named once in the report rather than every round.
+    last_fold: usize,
+    /// The prediction for the request in flight, written onto its bill.
+    pending_estimate: Option<pearl_core::Estimate>,
 }
 
 impl<P: Provider + Sync> Runner<P> {
@@ -276,6 +293,8 @@ impl<P: Provider + Sync> Runner<P> {
             cache: std::collections::HashMap::new(),
             asking: None,
             images_logged: std::collections::HashMap::new(),
+            last_fold: 0,
+            pending_estimate: None,
             meter: Meter::new(),
         }
     }
@@ -535,7 +554,7 @@ impl<P: Provider + Sync> Runner<P> {
     /// call is behind the page, and a tail that opens with an answer whose
     /// question is gone reads as an interruption.
     fn page_boundary(&self, view: &[pearl_log::Entry]) -> Option<(u64, usize)> {
-        let cap = self.fold_at() / 4;
+        let cap = self.working_at() / 4;
         let weigh = |from: usize| -> u32 { view[from..].iter().map(|e| e.weighed_tokens()).sum() };
         let mut at = view.len();
         while at > 0 {
@@ -651,6 +670,78 @@ impl<P: Provider + Sync> Runner<P> {
         );
         Ok(true)
     }
+    /// A harness-written summary page for the oldest entries when tool-output
+    /// folding is not enough. It is deterministic, shorter than what it
+    /// replaces, and appended as a Fold so the log keeps every original word.
+    fn auto_page(&mut self, id: NodeId, round: usize) -> Result<bool, RunnerError> {
+        let view = self.view_for_request()?;
+        let Some((boundary, kept)) = self.page_boundary(&view) else {
+            return Ok(false);
+        };
+        let mut page = String::from("[harness] earlier work folded automatically:\n");
+        let mut replaced = 0u32;
+        let mut named = 0usize;
+        for entry in &view {
+            if entry.seq > boundary || matches!(entry.role, EntryRole::System | EntryRole::Fold) {
+                continue;
+            }
+            replaced = replaced.saturating_add(estimate_text(&entry.content));
+            let Some(first) = entry
+                .content
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+            else {
+                continue;
+            };
+            if page.len() > 1_800 {
+                page.push_str("- ... more older entries are kept whole in the log\n");
+                break;
+            }
+            let role = match entry.role {
+                EntryRole::User => "user",
+                EntryRole::Assistant => "assistant",
+                EntryRole::Tool => "tool",
+                _ => "entry",
+            };
+            let short: String = first.chars().take(160).collect();
+            page.push_str(&format!("- {role}: {short}\n"));
+            named += 1;
+        }
+        if named == 0 {
+            return Ok(false);
+        }
+        let paid = estimate_text(&page);
+        if paid >= replaced {
+            return Ok(false);
+        }
+        self.store.append_fold(
+            page,
+            pearl_log::Coverage {
+                first: 1,
+                last: boundary,
+            },
+        )?;
+        self.gauge.folded(id);
+        self.queue.folded(id);
+        self.read = None;
+        self.read_view = self
+            .view_for_request()?
+            .iter()
+            .fold(0u32, |n, e| n.saturating_add(e.weighed_tokens()));
+        let _ = self.noticed(
+            id,
+            round,
+            format!(
+                "history: auto-folded {} older entries into a page, kept the last {kept} entries readable, {} -> {}",
+                named,
+                pearl_core::tokens(replaced),
+                pearl_core::tokens(paid)
+            ),
+        );
+        Ok(true)
+    }
+
     /// Where the conversation is folded, in the meter's own scale.
     ///
     /// The human sets a window for a model, and nothing in the loop can check
@@ -666,11 +757,45 @@ impl<P: Provider + Sync> Runner<P> {
     /// it is the smaller of that and half of what was refused, because the
     /// estimate that sent the request out is the estimate that must not be
     /// trusted twice.
-    fn fold_at(&self) -> u32 {
-        let set = self.settings.fold_at();
+    fn working_at(&self) -> u32 {
+        let set = self.settings.working_at();
         match self.ceiling {
             Some(ceiling) => set.min(ceiling / 2),
             None => set,
+        }
+    }
+
+    /// Ask the model, waiting out a transient failure or timeout a few times
+    /// before giving the row up. A single lost socket used to fail a row that
+    /// had already spent sixty-five rounds building its conversation.
+    async fn ask_with_retry(
+        &self,
+        request: &CompletionRequest,
+    ) -> Result<Completion, ProviderError> {
+        let mut attempt = 0usize;
+        loop {
+            let answer = tokio::time::timeout(
+                std::time::Duration::from_secs(REQUEST_TIMEOUT_SECS),
+                self.provider.complete(request.clone()),
+            )
+            .await;
+            let result = match answer {
+                Ok(result) => result,
+                Err(_) => Err(ProviderError::Transport(format!(
+                    "request timed out after {REQUEST_TIMEOUT_SECS}s"
+                ))),
+            };
+            match result {
+                Ok(completion) => return Ok(completion),
+                Err(error)
+                    if attempt < RETRY_DELAYS_MS.len() && retryable_provider_error(&error) =>
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(RETRY_DELAYS_MS[attempt]))
+                        .await;
+                    attempt += 1;
+                }
+                Err(error) => return Err(error),
+            }
         }
     }
 
@@ -686,12 +811,14 @@ impl<P: Provider + Sync> Runner<P> {
         rounds: usize,
         asked_model: &str,
         images: u32,
+        reasoning_tokens: u32,
     ) {
         let billed = usage.prompt_tokens;
         self.gauge.spent_with_cache(billed, usage.cached_tokens);
         let mut cost =
             pearl_core::Cost::round_with_images(billed, usage.completion_tokens, images, ms);
         cost.cached = usage.cached_tokens;
+        cost.reasoning = reasoning_tokens;
         cost.actual_usd_nano = usage.cost_nano_usd;
         let added = self.read.map(|was| billed.saturating_sub(was));
         self.read = Some(billed);
@@ -703,16 +830,15 @@ impl<P: Provider + Sync> Runner<P> {
         // The bill in the log and the charge in the gauge carry the same
         // stamp, house and model.
         let house = self.provider.house();
-        let bill = match added {
+        let mut bill = match added {
             Some(added) => pearl_core::Bill::reading(cost, added, note).at(at),
             None => pearl_core::Bill::doing(cost, note).at(at),
         };
-        let bill = bill.model(asked_model);
-        let bill = if house.is_empty() {
-            bill
-        } else {
-            bill.house(house.clone())
-        };
+        bill.estimate = self.pending_estimate.take();
+        let mut bill = bill.model(asked_model);
+        if !house.is_empty() {
+            bill = bill.house(house.clone());
+        }
         self.queue.charge(id, bill);
         if house.is_empty() {
             self.gauge.charge_at(cost, at);
@@ -876,6 +1002,8 @@ impl<P: Provider + Sync> Runner<P> {
             cache: std::collections::HashMap::new(),
             asking: None,
             images_logged: std::collections::HashMap::new(),
+            last_fold: 0,
+            pending_estimate: None,
         }
     }
 
@@ -1163,20 +1291,75 @@ impl<P: Provider + Sync> Runner<P> {
             // bill and the gauge charge are written from this name, not from
             // whatever the selected row holds when the answer lands.
             let asked_model = self.settings.model();
-            self.read_view = messages
+            // Older tool outputs are shortened in the wire view only. The log
+            // keeps every result whole, and the rule is deterministic: the
+            // same history always folds to the same bytes, so replay and a
+            // later round see one conversation.
+            let point = self.working_at();
+            let (mut request_messages, folded) = fold_request(&messages, point);
+            let mut folded_count = folded.folded;
+            let fold_before = self.last_fold;
+            // The tool-output fold is cheap and deterministic; when even that
+            // leaves the conversation well over budget, the harness makes a
+            // compact page of the oldest entries itself. A model that never
+            // writes a carry block no longer leaves the row to overflow.
+            let over_after_fold: u32 = request_messages
+                .iter()
+                .map(|m| estimate_text(&m.content))
+                .sum();
+            let mut auto_paged = false;
+            if over_after_fold > point.saturating_add(point / 2) {
+                auto_paged = self.auto_page(id, rounds)?;
+                if auto_paged {
+                    messages = self.messages()?;
+                    let (next, more) = fold_request(&messages, point);
+                    request_messages = next;
+                    folded_count = folded_count.max(more.folded);
+                }
+            }
+            if folded_count > fold_before {
+                self.last_fold = folded_count;
+                let _ = self.noticed(
+                    id,
+                    rounds,
+                    format!(
+                        "history: folded {} older tool outputs to stubs to hold the working context at {}",
+                        folded_count,
+                        pearl_core::tokens(point)
+                    ),
+                );
+            }
+            let prev_view = self.read_view;
+            self.read_view = request_messages
                 .iter()
                 .map(|m| estimate_text(&m.content))
                 .sum::<u32>();
-            let mut request_messages = messages.clone();
+            let previous_bill = self.queue.get(id).and_then(|n| n.bills.last().cloned());
+            self.pending_estimate = Some(predict_estimate(
+                previous_bill.as_ref(),
+                self.read_view,
+                prev_view,
+                folded_count > fold_before || auto_paged,
+            ));
             request_messages.push(ChatMessage::new(
                 Role::User,
                 facts::status(
                     rounds,
+                    ROUND_SOFT,
+                    ROUND_HARD,
                     self.read_view,
-                    self.settings.window(),
-                    self.fold_at(),
+                    self.settings.budget(),
+                    self.working_at(),
+                    self.queue.get(id).map(|n| n.cost).unwrap_or_default(),
                 ),
             ));
+            let mut active_specs = specs.clone();
+            if rounds >= ROUND_HARD {
+                // A model that never stops calling tools has had every warning
+                // the loop can give; the last round is its answer, not another
+                // command.
+                active_specs.clear();
+            }
             let request = CompletionRequest {
                 model: asked_model.clone(),
                 effort: self.settings.effort(),
@@ -1184,11 +1367,11 @@ impl<P: Provider + Sync> Runner<P> {
                 window: self.settings.window(),
                 messages: request_messages,
                 stream: false,
-                tools: specs.clone(),
+                tools: active_specs,
             };
             // A provider that refuses ends this task, not the run: the
             // surface still has a queue and the human still has other work.
-            let completion = match self.provider.complete(request).await {
+            let completion = match self.ask_with_retry(&request).await {
                 Ok(completion) => completion,
                 // A refusal about the thinking field is the endpoint telling
                 // us its dialect. Believing it once is cheaper than making
@@ -1261,14 +1444,7 @@ impl<P: Provider + Sync> Runner<P> {
                     // newest rounds and one line saying what is missing -- and
                     // the log keeps every word of them.
                     messages = self.messages()?;
-                    let mut dropped = 0usize;
-                    let weigh = |messages: &[ChatMessage]| -> u32 {
-                        messages.iter().map(|m| estimate_text(&m.content)).sum()
-                    };
-                    while messages.len() > 3 && weigh(&messages) > self.fold_at() {
-                        messages.remove(1);
-                        dropped += 1;
-                    }
+                    let dropped = trim_to_budget(&mut messages, self.working_at());
                     // The row keeps the reading, not just the sentence the
                     // request carries: how many times the window refused it,
                     // and how many rounds the retry had to leave out.
@@ -1294,6 +1470,11 @@ impl<P: Provider + Sync> Runner<P> {
                 rounds,
                 &asked_model,
                 request_images(&messages),
+                completion
+                    .reasoning
+                    .as_deref()
+                    .map(estimate_text)
+                    .unwrap_or(0),
             );
             if self.halted(id) {
                 self.store.append(
@@ -1302,14 +1483,16 @@ impl<P: Provider + Sync> Runner<P> {
                 )?;
                 return Ok(Some(id));
             }
-            let ran_tools =
-                completion.wants_tools() && (self.tools.is_some() || wants_ask(&completion));
+            let ran_tools = rounds < ROUND_HARD
+                && completion.wants_tools()
+                && (self.tools.is_some() || wants_ask(&completion));
             if ran_tools {
                 messages.push(ChatMessage::assistant_calls(completion.tool_calls.clone()));
                 self.store.append_asked(
                     serde_json::to_string(&completion.tool_calls).unwrap_or_default(),
                     format!("[calling {} tool(s)]", completion.tool_calls.len()),
                 )?;
+                self.keep_thinking(id, &completion)?;
                 // A question is the loop's own move too: it needs the queue
                 // and the human, not the workspace.
                 for call in completion
@@ -1517,11 +1700,16 @@ impl<P: Provider + Sync> Runner<P> {
             // nothing else has said what it did and nothing about the request,
             // so the words go to the log -- the fold if it was taken, the
             // whole page if it was not -- and the row goes on.
-            let said = if wrote_a_page {
+            let mut said = if wrote_a_page {
                 facts::without_page(&completion.content)
             } else {
                 completion.content.clone()
             };
+            if said.trim().is_empty() && rounds >= ROUND_HARD {
+                said = String::from(
+                    "stopped at the hard round limit without a written answer; the log keeps the rounds above",
+                );
+            }
             if wrote_a_page && said.trim().is_empty() {
                 messages = self.messages()?;
                 continue;
@@ -1741,6 +1929,130 @@ fn answer_note(content: &str) -> String {
         Some(first) => format!("answer {}", pearl_core::one_line(first)),
         None => String::from("answer"),
     }
+}
+
+/// Predict the next round from the previous one and the measured growth of
+/// the view. A steady prefix re-sends its whole prompt from cache, so the
+/// predicted cached half is the previous billed prompt; a fold or a fresh page
+/// starts the cache cold. The estimate is written to the bill beside it.
+fn predict_estimate(
+    previous: Option<&pearl_core::Bill>,
+    view: u32,
+    previous_view: u32,
+    cache_reset: bool,
+) -> pearl_core::Estimate {
+    let Some(previous) = previous else {
+        return pearl_core::Estimate {
+            up: view,
+            ..Default::default()
+        };
+    };
+    let ratio = if previous_view > 0 {
+        f64::from(previous.cost.up) / f64::from(previous_view)
+    } else {
+        1.0
+    };
+    let up = (f64::from(view) * ratio).round() as u32;
+    let cached = if cache_reset {
+        0
+    } else {
+        previous.cost.up.min(up)
+    };
+    pearl_core::Estimate {
+        up,
+        cached,
+        down: previous.cost.down,
+        ms: previous.cost.ms,
+    }
+}
+
+/// Whether a provider failure is worth another request. A refusal the
+/// endpoint meant (bad request, auth, context overflow, thinking dialect) is
+/// not; a lost connection, timeout, rate limit or server fault is.
+fn retryable_provider_error(error: &ProviderError) -> bool {
+    match error {
+        ProviderError::Transport(_) | ProviderError::EmptyResponse => true,
+        ProviderError::Refused { status, kind, .. } => {
+            !matches!(
+                kind,
+                RefusalKind::ContextOverflow
+                    | RefusalKind::ThinkingField
+                    | RefusalKind::ThinkingRung
+            ) && matches!(*status, 408 | 409 | 425 | 429 | 500..=599)
+        }
+        ProviderError::Decode(_) => false,
+    }
+}
+
+/// Fold the wire copy of a conversation into a working budget. The log is
+/// untouched: the rule is a pure function of the same bytes, so every replay
+/// produces the same view.
+fn fold_request(messages: &[ChatMessage], point: u32) -> (Vec<ChatMessage>, pearl_context::Folded) {
+    let mut out = messages.to_vec();
+    let weighed = out.iter().map(|m| estimate_text(&m.content)).sum::<u32>();
+    if weighed <= point {
+        return (out, pearl_context::Folded::default());
+    }
+    let rule = Fold::new(KEEP_RESULTS, RESULT_STEP, point);
+    let folded = fold_results(
+        &mut out,
+        |m| (m.role == Role::Tool).then_some((None, m.content.as_str())),
+        |m| &mut m.content,
+        &rule,
+    );
+    (out, folded)
+}
+
+/// Drop the oldest whole exchanges from a refused request until it fits the
+/// working budget. The first request and the system statement stay, and an
+/// assistant's tool calls leave together with their results so the endpoint
+/// never receives a torn pair.
+fn trim_to_budget(messages: &mut Vec<ChatMessage>, budget: u32) -> usize {
+    let weigh = |m: &ChatMessage| estimate_text(&m.content);
+    let has_system = messages.first().is_some_and(|m| m.role == Role::System);
+    let keep_first = if has_system {
+        messages
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find(|(_, m)| m.role == Role::User && m.tool_calls.is_empty())
+            .map(|(i, _)| i)
+    } else {
+        messages
+            .iter()
+            .enumerate()
+            .find(|(_, m)| m.role == Role::User && m.tool_calls.is_empty())
+            .map(|(i, _)| i)
+    };
+    let mut dropped = 0usize;
+    loop {
+        let total: u32 = messages.iter().map(weigh).sum();
+        if total <= budget || messages.len() <= 3 {
+            break;
+        }
+        let start = if has_system {
+            if keep_first == Some(1) { 2 } else { 1 }
+        } else if keep_first == Some(0) {
+            1
+        } else {
+            0
+        };
+        if start >= messages.len() {
+            break;
+        }
+        // An assistant call and the tool messages answering it are one unit.
+        let mut end = start + 1;
+        if messages[start].role == Role::Assistant && !messages[start].tool_calls.is_empty() {
+            while end < messages.len() && messages[end].role == Role::Tool {
+                end += 1;
+            }
+        } else if messages[start].role == Role::Tool {
+            end = start + 1;
+        }
+        messages.drain(start..end);
+        dropped += 1;
+    }
+    dropped
 }
 
 fn work(completion: &Completion, root: Option<&Path>) -> String {

@@ -34,7 +34,7 @@ pub mod verb;
 pub const FIELD_SEP: &str = "\u{22ee} ";
 
 pub use catalog::Candidate;
-pub use cost::{Bill, Cost, one_line, tokens};
+pub use cost::{Bill, Cost, Estimate, one_line, tokens};
 pub use dialect::Dialect;
 pub use event::Event;
 pub use gauge::{Charge, Gauge};
