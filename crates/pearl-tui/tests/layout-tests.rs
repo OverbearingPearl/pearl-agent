@@ -2560,6 +2560,20 @@ fn given_a_correction_not_yet_read_when_the_list_is_drawn_then_the_row_counts_it
         !row.contains("to read"),
         "the count outlived the drain: {row}"
     );
+
+    // The sentence outlives the count. The row has read the words into the
+    // conversation, and from that moment it is obeying a sentence that was
+    // nowhere on the screen: a human checking whether they said "serde" or
+    // "serde_json" could not tell, and said it again.
+    let report: String = report_lines(&app, 80)
+        .iter()
+        .map(|l| l.to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        report.contains("you said") && report.contains("use serde instead"),
+        "the words the human steered with left the report with the count: {report}"
+    );
 }
 
 /// A task that ended badly is told apart by its `×` and its weight, not by

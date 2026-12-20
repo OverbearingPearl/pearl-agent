@@ -73,23 +73,57 @@ fn given_the_surface_is_not_typing_when_the_cursor_is_parked_then_it_is_hidden_a
     // method there. Left at the corner it starts the composition in the last
     // column, the second character wraps, and the bottom row wrapping scrolls
     // the whole surface up. Parked at the left there is a line's room.
-    let mut terminal =
-        ratatui::Terminal::new(ratatui::backend::TestBackend::new(50, 12)).expect("test backend");
+    //
+    // The park is the backend wrapper's, not the loop's: a screen with no
+    // caret is a screen the frame names no cursor for, and `Quiet` is what
+    // turns that hide into the park. So the story draws through it.
+    use pearl_tui::Quiet;
+    let backend = Quiet::new(ratatui::backend::TestBackend::new(50, 12));
+    let mut terminal = ratatui::Terminal::new(backend).expect("test backend");
     terminal
         .draw(|frame| pearl_tui::draw_for_test(&App::new(Queue::new()), frame))
         .expect("test draw");
-    pearl_tui::park_cursor(&mut terminal);
 
     assert!(
-        !terminal.backend().cursor_visible(),
+        !terminal.backend().inner().cursor_visible(),
         "the parked cursor is visible"
     );
-    let at = terminal.backend().cursor_position();
+    let at = terminal.backend().inner().cursor_position();
     assert_eq!(
         (at.x, at.y),
         (0, 11),
         "the cursor is not parked at the left of the last row"
     );
+}
+
+#[test]
+fn given_a_parked_cursor_when_a_busy_frame_redraws_then_it_is_never_seen_elsewhere() {
+    // A frame's diff walks the cursor over every run of cells it writes. A
+    // terminal anchors the input method's unconfirmed spelling at the cursor,
+    // so a park written only after the frame is a spelling that moves across
+    // the row and home again on every tick -- the flicker under the hands.
+    // Through `Quiet` the park is the tail of the frame's own bytes, and a
+    // frame that changed nothing writes no cursor command at all.
+    use pearl_tui::Quiet;
+    let backend = Quiet::new(ratatui::backend::TestBackend::new(50, 12));
+    let mut terminal = ratatui::Terminal::new(backend).expect("test backend");
+    let app = App::new(Queue::new());
+    app.pulse.set(0);
+    terminal
+        .draw(|frame| pearl_tui::draw_for_test(&app, frame))
+        .expect("test draw");
+    for phase in 1..6u64 {
+        app.pulse.set(phase);
+        terminal
+            .draw(|frame| pearl_tui::draw_for_test(&app, frame))
+            .expect("test draw");
+        let at = terminal.backend().inner().cursor_position();
+        assert_eq!((at.x, at.y), (0, 11), "the park moved on frame {phase}");
+        assert!(
+            !terminal.backend().inner().cursor_visible(),
+            "the park showed on frame {phase}"
+        );
+    }
 }
 
 #[test]

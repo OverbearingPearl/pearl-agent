@@ -14,6 +14,17 @@ pub(crate) fn draw(app: &App, frame: &mut ratatui::Frame) {
     draw_screen(app, frame);
 }
 
+/// The cell a surface with nothing to type into leaves its cursor on, hidden:
+/// the left of the bottom row, where the input method's unconfirmed spelling
+/// has a whole line's room. A composition started in the last column wraps,
+/// and the bottom row wrapping scrolls the screen.
+///
+/// The frame names no caret on such a screen, so the backend's hide is what
+/// parks; this is the one place the cell is spelled out.
+pub(crate) fn park(area: Rect) -> (u16, u16) {
+    (area.x, area.y.saturating_add(area.height.saturating_sub(1)))
+}
+
 fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     let area = frame.area();
     // The surface owns the left and right edges. Nothing painted on it may

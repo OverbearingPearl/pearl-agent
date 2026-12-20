@@ -237,6 +237,7 @@ fn surface(
     network: Network,
 ) -> Result<()> {
     let root = absolute_root(root)?;
+    announce_large_log(&path);
     let queue = Queue::new();
     // One set of knobs for the surface, the runner and the aside: a change at
     // the keyboard is in force for the next request, not the next process.
@@ -522,6 +523,28 @@ fn credential() -> Option<pearl_provider::auth::Credential> {
     Houses::new(base_url(), base_url).credential()
 }
 
+/// Say how long a very large log may take to read before the screen opens.
+///
+/// The first history read indexes the whole file once; a multi-gigabyte log
+/// pauses the launch while that happens, and silence during the pause reads as
+/// a hang. The estimate uses the measured ~125 MB/s restore rate with margin.
+fn announce_large_log(path: &std::path::Path) {
+    const LARGE_LOG_BYTES: u64 = 128 * 1024 * 1024;
+    const READ_BYTES_PER_SECOND: u64 = 120 * 1024 * 1024;
+    let Ok(meta) = std::fs::metadata(path) else {
+        return;
+    };
+    if meta.len() < LARGE_LOG_BYTES {
+        return;
+    }
+    let mb = meta.len() / (1024 * 1024);
+    let seconds = meta.len().div_ceil(READ_BYTES_PER_SECOND).max(1);
+    eprintln!(
+        "log {} is {mb} MB: reading its history can take about {seconds} s before the screen opens",
+        path.display()
+    );
+}
+
 /// The launch a human asked to carry on, at a file that holds nothing to carry.
 ///
 /// A path they named is a promise that something is already written there. The
@@ -551,6 +574,7 @@ async fn run(
     network: Network,
 ) -> Result<()> {
     let root = absolute_root(root)?;
+    announce_large_log(&log);
     let house = pearl_provider::auth::provider_name(&pearl_provider::auth::host_of(&base_url()));
     let settings = pearl_agent::knobs(&model, &house);
     let provider = houses(&settings);

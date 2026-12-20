@@ -479,6 +479,12 @@ pub struct Quiet<B> {
     visible: bool,
     /// Where the terminal's cursor was last put, while it is still there.
     at: Option<ratatui::layout::Position>,
+    /// The spot the terminal was left hidden at, while it is still there. A
+    /// park is held across a frame: the cells a diff writes walk the cursor
+    /// over the rows they changed, so the park is written again at the end of
+    /// the same flush, and the terminal never sees a frame with the
+    /// composition anywhere but where it was parked.
+    parked: Option<ratatui::layout::Position>,
 }
 
 impl<B> Quiet<B> {
@@ -488,7 +494,14 @@ impl<B> Quiet<B> {
             // Assumed shown, so a frame that wants it hidden says so once.
             visible: true,
             at: None,
+            parked: None,
         }
+    }
+
+    /// The backend underneath, for a story that counts what actually reached
+    /// the terminal rather than what was asked of the wrapper.
+    pub fn inner(&self) -> &B {
+        &self.inner
     }
 }
 
@@ -523,16 +536,45 @@ impl<B: ratatui::backend::Backend> ratatui::backend::Backend for Quiet<B> {
         // stands is not known here: the frame's own placement below is the
         // one that puts it back on the caret, and it must not be skipped.
         self.at = None;
+        // A hidden cursor still has a position, and the input method draws its
+        // unconfirmed spelling there. Put it back on the parked cell as the
+        // tail of the bytes this frame is about to flush: the terminal then
+        // renders one frame with the spelling where it was, instead of walking
+        // it across the row the diff changed and home again thirty times a
+        // second, which is the spelling blinking under the human's hands. A
+        // cursor nobody parked is left where the diff left it, for the frame's
+        // own placement to deal with.
+        if let Some(parked) = self.parked {
+            self.inner.set_cursor_position(parked)?;
+            self.at = Some(parked);
+        }
         Ok(())
     }
 
     fn hide_cursor(&mut self) -> Result<(), Self::Error> {
+        // A frame that names no caret is a surface with nothing to type into,
+        // and the cursor it hides is where the input method draws its
+        // unconfirmed spelling. Left on the last cell the diff wrote, that is
+        // the corner of the bottom row: the composition starts in the last
+        // column, its second character wraps, and the bottom row wrapping
+        // scrolls the whole screen under the human's eyes. Parked at the left
+        // of the bottom row there is a line's room for it -- and the park is
+        // the frame's own decision, so the loop writes no cursor command of
+        // its own after the draw.
         if self.visible {
             self.inner.hide_cursor()?;
             self.visible = false;
-            // A hidden cursor is still somewhere; nothing is known about where.
-            self.at = None;
         }
+        let size = self.inner.size()?;
+        let (x, y) = surface::park(Rect::new(0, 0, size.width, size.height));
+        let park = ratatui::layout::Position::new(x, y);
+        // Held rather than asked for again: a frame that changed nothing is a
+        // frame that writes no cursor command at all.
+        if self.at != Some(park) {
+            self.inner.set_cursor_position(park)?;
+            self.at = Some(park);
+        }
+        self.parked = Some(park);
         Ok(())
     }
 
@@ -541,6 +583,8 @@ impl<B: ratatui::backend::Backend> ratatui::backend::Backend for Quiet<B> {
             self.inner.show_cursor()?;
             self.visible = true;
         }
+        // A shown cursor belongs to a caret the frame placed, not to a park.
+        self.parked = None;
         Ok(())
     }
 
@@ -558,6 +602,9 @@ impl<B: ratatui::backend::Backend> ratatui::backend::Backend for Quiet<B> {
         }
         self.inner.set_cursor_position(position)?;
         self.at = Some(position);
+        // A cursor moved on purpose is not parked where it was; the next hide
+        // is what parks it.
+        self.parked = None;
         Ok(())
     }
 
@@ -580,19 +627,6 @@ impl<B: ratatui::backend::Backend> ratatui::backend::Backend for Quiet<B> {
     fn flush(&mut self) -> Result<(), Self::Error> {
         self.inner.flush()
     }
-}
-
-/// Park the terminal's cursor at the left of the bottom row, hidden, so the
-/// input method's unconfirmed spelling is drawn where it has room.
-pub fn park_cursor<B>(terminal: &mut Terminal<B>)
-where
-    B: ratatui::backend::Backend,
-{
-    let rows = terminal.size().map(|size| size.height).unwrap_or(1);
-    let _ = terminal
-        .backend_mut()
-        .set_cursor_position(ratatui::layout::Position::new(0, rows.saturating_sub(1)));
-    let _ = terminal.hide_cursor();
 }
 
 /// How often a screen with work moving on it wakes to redraw. A screen at
@@ -720,17 +754,14 @@ fn event_loop(
             // back: the same rows and the documents that run past them, taken
             // from the buffer the draw has just filled.
             feed.publish(app, terminal.current_buffer_mut());
-            // A hidden cursor still has a position, and a terminal anchors the
-            // input method's unconfirmed spelling there. Left where the last
-            // cell was written, that is the corner of the last row: the
-            // composition starts in the last column, its second character
-            // wraps, and the row that wraps is the bottom one, so the alt
-            // screen scrolls up under the human's eyes with no keystroke in
-            // the event log to blame. Parked at the left of the bottom row
-            // there is a whole line's room for it.
-            if !app.is_prompting() {
-                park_cursor(terminal);
-            } else {
+            // Where the cursor goes is the frame's own decision: a prompt
+            // names the caret, and a surface with nothing to type into names
+            // none, which is the backend hiding the cursor and leaving it
+            // parked at the left of the bottom row where the input method's
+            // unconfirmed spelling has a line's room (`Quiet::hide_cursor`).
+            // The loop writes no cursor command of its own after a draw, so a
+            // tick that changed nothing is a tick that sends no bytes.
+            if app.is_prompting() {
                 // The cursor was placed on the caret by the frame. Ask the
                 // terminal for the shape the live editor named so a hand in
                 // Normal sees a block and one writing sees a bar. A shape is a
