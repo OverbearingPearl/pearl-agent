@@ -37,6 +37,29 @@ fn given_a_running_task_when_the_pulse_advances_then_the_words_stay_and_the_ligh
 }
 
 #[test]
+fn given_an_empty_topic_when_the_pulse_advances_then_nothing_shimmers() {
+    let queue = Queue::new();
+    queue.topic("a line of work").unwrap();
+    let app = App::new(queue);
+    assert!(
+        !app.busy(),
+        "a fresh topic has nothing to run, so the light must rest"
+    );
+
+    let weights = |phase: u64| -> Vec<ratatui::style::Modifier> {
+        app.pulse.set(phase);
+        (0..90)
+            .map(|x| cell_style(&app, 90, 22, (x, 0)).1)
+            .collect()
+    };
+    assert_eq!(
+        weights(2),
+        weights(8),
+        "an empty topic drew a light that moved"
+    );
+}
+
+#[test]
 fn given_the_help_is_open_when_it_is_drawn_then_it_has_cards_and_a_fixed_footer() {
     let mut app = App::new(Queue::new());
     app.handle_key(key(KeyCode::Char('?')));

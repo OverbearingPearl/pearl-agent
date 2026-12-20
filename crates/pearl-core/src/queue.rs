@@ -981,10 +981,15 @@ impl Queue {
     /// held. The screen asks this to decide whether a frame can still change
     /// without a key, without copying the whole list out of the lock on every
     /// tick.
+    ///
+    /// A topic is a place, not a round: the runner is never handed one, so a
+    /// fresh topic waiting for its first part is as still as an empty list.
+    /// Counting it would keep the light moving over a queue with nothing to
+    /// run, and wake the loop every tick for a screen that cannot change.
     pub fn moving(&self) -> bool {
         self.tree().nodes.values().any(|node| match node.state {
             crate::NodeState::Running | crate::NodeState::AwaitingInput => true,
-            crate::NodeState::Queued => !node.held,
+            crate::NodeState::Queued => !node.held && node.form != crate::Form::Topic,
             _ => false,
         })
     }
