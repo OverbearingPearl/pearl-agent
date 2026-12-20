@@ -15,10 +15,6 @@ pub(crate) fn draw(app: &App, frame: &mut ratatui::Frame) {
 }
 
 fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
-    // Each frame says where its own caret went, or that it drew none: a caret
-    // left over from the last prompt is a cell a story and a loop would go on
-    // believing in.
-    app.caret.set(None);
     let area = frame.area();
     // The surface owns the left and right edges. Nothing painted on it may
     // borrow a character from either column, and no line has to spell out
@@ -214,16 +210,11 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
                     // `caret` is (row within the draft, column of cells) from
                     // the draft's own origin. The surface moves that point by
                     // its left edge, so the caret and the words agree on where
-                    // column zero is. The caret is a cell this surface paints,
-                    // not a cursor it hands the terminal: the loop redraws
-                    // thirty times a second while work is moving, and a
-                    // terminal cursor placed on each of those frames restarts
-                    // its blink every time and flickers under the human's
-                    // hands.
+                    // column zero is.
                     let (at_row, at_col) = placed.caret;
                     let at_col = at_col.min(inner) as u16;
                     let (x, y) = surface.point(chunks[row], at_col, at_row as u16);
-                    paint_caret(app, frame, x, y);
+                    frame.set_cursor_position((x, y));
                 }
             }
             None => {
@@ -231,7 +222,7 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
                 let line = fit::label_keeping(&label, &body, inner);
                 let caret = fit::width_of(&line).min(inner) as u16;
                 let (x, y) = surface.point(chunks[row], caret, 0);
-                paint_caret(app, frame, x, y);
+                frame.set_cursor_position((x, y));
                 let rail = Rect {
                     x: area.x,
                     y: chunks[row].y,
@@ -263,22 +254,6 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
             surface.row(chunks[row]),
         );
     }
-}
-
-/// Stand the caret on the cell the next letter will land in, and remember
-/// where it went so the loop and the stories can read it back. The cell's
-/// glyph stays: a reverse on the character it is over is the caret, and a
-/// caret that chewed the character out from under itself would be a draft the
-/// human cannot read where they are writing.
-fn paint_caret(app: &App, frame: &mut ratatui::Frame, x: u16, y: u16) {
-    app.caret.set(Some((x, y)));
-    let area = frame.area();
-    if x >= area.width || y >= area.height {
-        return;
-    }
-    let cell = &mut frame.buffer_mut()[(x, y)];
-    let style = cell.style().patch(style::caret());
-    cell.set_style(style);
 }
 
 /// A row the human is working on, in the colour of the work.

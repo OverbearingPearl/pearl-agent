@@ -187,14 +187,18 @@ pub fn cell_colours(
     out
 }
 
-/// Where the surface stood the caret on the last frame it drew, or `None` when
-/// it drew none. The caret is a cell this surface paints rather than the
-/// terminal's own cursor, so it is read off the frame's own drawing; the
-/// terminal's cursor stays parked and hidden on every frame.
+/// Where the terminal will draw the cursor, or `None` when the surface hides
+/// it. The input method anchors its unconfirmed spelling here, which is why a
+/// prompt places it and every other screen leaves it hidden.
 pub fn caret(app: &App, width: u16, height: u16) -> Option<(u16, u16)> {
     let mut terminal = test_terminal(width, height);
     terminal.draw(|frame| draw(app, frame)).expect("test draw");
-    app.caret.get()
+    if terminal.backend().cursor_visible() {
+        let at = terminal.backend().cursor_position();
+        Some((at.x, at.y))
+    } else {
+        None
+    }
 }
 
 /// The terminal's own cursor shape for a caret. Vim names the shape in each
@@ -382,7 +386,7 @@ pub fn run_with_feed(
     let info = pearl_terminal::probe();
     let asked = screen.enhance(info.encoding());
     app.keys_capable = asked;
-    let backend = CrosstermBackend::new(io::stdout());
+    let backend = Quiet::new(CrosstermBackend::new(io::stdout()));
     let mut terminal = Terminal::new(backend)?;
     let mut log = event_log();
     let result = event_loop(
@@ -454,6 +458,129 @@ pub fn draw_for_test(app: &App, frame: &mut ratatui::Frame) {
     draw(app, frame);
 }
 
+/// A backend that keeps the terminal's cursor out of the drawing.
+///
+/// ratatui moves the terminal's cursor over every run of cells its diff writes,
+/// so a screen with work moving on it -- thirty frames a second -- sends the
+/// cursor darting about the glass and back onto the caret on each frame, which
+/// the human sees as a caret flickering under their hands. This wraps the real
+/// backend: the cursor is hidden for the length of a draw and the frame's own
+/// placement is the one that shows it, at the cell the caret stands on, in the
+/// shape the editor asked for, so the input method still anchors its spelling
+/// there. A command the terminal is already in is not written again.
+pub struct Quiet<B> {
+    inner: B,
+    /// Whether the terminal was last told to show its cursor.
+    visible: bool,
+    /// Where the terminal's cursor was last put, while it is still there.
+    at: Option<ratatui::layout::Position>,
+}
+
+impl<B> Quiet<B> {
+    pub fn new(inner: B) -> Self {
+        Self {
+            inner,
+            // Assumed shown, so the first draw hides it rather than hoping.
+            visible: true,
+            at: None,
+        }
+    }
+}
+
+impl<B: io::Write> io::Write for Quiet<B> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.inner.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+impl<B: ratatui::backend::Backend> ratatui::backend::Backend for Quiet<B> {
+    type Error = B::Error;
+
+    fn draw<'a, I>(&mut self, content: I) -> Result<(), Self::Error>
+    where
+        I: Iterator<Item = (u16, u16, &'a ratatui::buffer::Cell)>,
+    {
+        // A frame with nothing to write leaves the terminal alone altogether.
+        // A busy screen redraws thirty times a second, and a frame whose cells
+        // are the last frame's has nothing to say: hiding and showing the
+        // cursor for it would restart the caret's blink under the human's
+        // hands, which is the whole reason this wrapper exists.
+        let mut content = content.peekable();
+        if content.peek().is_none() {
+            return Ok(());
+        }
+        // Hidden for the length of the writing: the cursor is put down the
+        // glass wherever the diff happens to be, and a cursor that travels is
+        // a cursor the human sees flicker. The frame's own show below is the
+        // one place it comes back.
+        if self.visible {
+            self.inner.hide_cursor()?;
+            self.visible = false;
+        }
+        self.inner.draw(&mut content)?;
+        // The cursor now stands wherever the last cell was written.
+        self.at = None;
+        Ok(())
+    }
+
+    fn hide_cursor(&mut self) -> Result<(), Self::Error> {
+        if self.visible {
+            self.inner.hide_cursor()?;
+            self.visible = false;
+        }
+        Ok(())
+    }
+
+    fn show_cursor(&mut self) -> Result<(), Self::Error> {
+        if !self.visible {
+            self.inner.show_cursor()?;
+            self.visible = true;
+        }
+        Ok(())
+    }
+
+    fn get_cursor_position(&mut self) -> Result<ratatui::layout::Position, Self::Error> {
+        self.inner.get_cursor_position()
+    }
+
+    fn set_cursor_position<P: Into<ratatui::layout::Position>>(
+        &mut self,
+        position: P,
+    ) -> Result<(), Self::Error> {
+        let position = position.into();
+        if self.at == Some(position) {
+            return Ok(());
+        }
+        self.inner.set_cursor_position(position)?;
+        self.at = Some(position);
+        Ok(())
+    }
+
+    fn clear(&mut self) -> Result<(), Self::Error> {
+        self.inner.clear()
+    }
+
+    fn clear_region(&mut self, clear_type: ratatui::backend::ClearType) -> Result<(), Self::Error> {
+        self.inner.clear_region(clear_type)
+    }
+
+    fn size(&self) -> Result<ratatui::layout::Size, Self::Error> {
+        self.inner.size()
+    }
+
+    fn window_size(&mut self) -> Result<ratatui::backend::WindowSize, Self::Error> {
+        self.inner.window_size()
+    }
+
+    fn flush(&mut self) -> Result<(), Self::Error> {
+        self.inner.flush()
+    }
+}
+
 /// Park the terminal's cursor at the left of the bottom row, hidden, so the
 /// input method's unconfirmed spelling is drawn where it has room.
 pub fn park_cursor<B>(terminal: &mut Terminal<B>)
@@ -497,7 +624,7 @@ fn log_terminal(log: &mut Option<std::fs::File>, event: &TerminalEvent) {
 }
 
 fn event_loop(
-    terminal: &mut Terminal<CrosstermBackend<Stdout>>,
+    terminal: &mut Terminal<Quiet<CrosstermBackend<Stdout>>>,
     app: &mut App,
     log: &mut Option<std::fs::File>,
     answer: &mut impl FnMut(&str) -> Result<Reply, String>,
@@ -600,19 +727,20 @@ fn event_loop(
             // screen scrolls up under the human's eyes with no keystroke in
             // the event log to blame. Parked at the left of the bottom row
             // there is a whole line's room for it.
-            // The caret is a cell the frame painted, so the terminal's own
-            // cursor is hidden and parked on every frame -- prompted or not.
-            // Placing it on the caret each frame is what made it flicker: a
-            // screen with work moving redraws thirty times a second, and a
-            // cursor told its place restarts its blink every time.
-            park_cursor(terminal);
-            // A shape is a mode of the terminal rather than of a frame, and
-            // re-sending it on every frame restarts the terminal's own cursor
-            // timer on the ones that draw one. Only a change is written.
-            let shape = cursor_style(app.caret_shape());
-            if app.is_prompting() && last_shape != Some(shape) {
-                execute!(terminal.backend_mut(), shape)?;
-                last_shape = Some(shape);
+            if !app.is_prompting() {
+                park_cursor(terminal);
+            } else {
+                // The cursor was placed on the caret by the frame. Ask the
+                // terminal for the shape the live editor named so a hand in
+                // Normal sees a block and one writing sees a bar. A shape is a
+                // mode of the terminal rather than of a frame, so only a
+                // change is written: re-sending the same figure on each of
+                // thirty frames a second is bytes the terminal already has.
+                let shape = cursor_style(app.caret_shape());
+                if last_shape != Some(shape) {
+                    execute!(terminal.backend_mut(), shape)?;
+                    last_shape = Some(shape);
+                }
             }
         }
         // Hand a copied document to the terminal, which owns the clipboard,
