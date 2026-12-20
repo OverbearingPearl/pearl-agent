@@ -99,4 +99,33 @@ impl Aside {
     pub fn is_settled(&self) -> bool {
         self.state != AsideState::Asking
     }
+
+    /// The whole aside as a document for the read screen: the question, the
+    /// answer whole (without the moves' block), and the bill when there was
+    /// one. The one-line summary on the surface is a shortening of this; a
+    /// long or many-lined answer is read here where it has room to wrap.
+    pub fn document(&self) -> String {
+        let mut doc = format!("btw: {}\n", self.question.trim_end());
+        match self.state {
+            AsideState::Asking => {
+                doc.push_str("\n(asking the model...)\n");
+            }
+            AsideState::Answered => {
+                doc.push('\n');
+                doc.push_str(pearl_core::next::split(self.answer.as_deref().unwrap_or("")).0);
+                doc.push('\n');
+                if let Some(cost) = &self.cost {
+                    doc.push_str(&format!("\nbilled: {}\n", cost.describe()));
+                }
+            }
+            AsideState::Failed => {
+                doc.push('\n');
+                doc.push_str(&format!(
+                    "failed: {}\n",
+                    self.answer.as_deref().unwrap_or("")
+                ));
+            }
+        }
+        doc
+    }
 }

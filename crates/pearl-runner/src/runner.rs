@@ -2182,7 +2182,25 @@ impl<P: Provider + Sync> Runner<P> {
     /// that shows the answer, and a total holding a charge no line explains
     /// stops being unexplainable.
     pub async fn btw(&mut self, question: &str) -> Result<(String, pearl_core::Cost), RunnerError> {
-        let mut messages = self.messages()?;
+        // Ask against the conversation the human is looking at: the focused
+        // row decides which topic and which tasks the view may read, the same
+        // scope its own rounds would get.
+        self.task = self.queue.focus();
+        self.topic = self
+            .task
+            .and_then(|id| self.queue.topic_of(id))
+            .map(|h| h.to_string());
+        let messages = self.messages()?;
+        // The same working budget every round is held to: older tool outputs
+        // fold to stubs, and what still does not fit is left out of the front
+        // so a long session cannot make a side question overflow the window.
+        let point = self.working_at();
+        let (mut messages, _folded) = fold_request(&messages, point);
+        let weighed: u32 = messages.iter().map(|m| estimate_text(&m.content)).sum();
+        if weighed > point {
+            trim_to_budget(&mut messages, point);
+        }
+        let images = request_images(&messages);
         messages.push(ChatMessage::new(Role::User, question.to_string()));
         let asked_model = self.settings.model();
         let request = CompletionRequest {
@@ -2194,11 +2212,26 @@ impl<P: Provider + Sync> Runner<P> {
             tools: vec![],
         };
         let began = std::time::Instant::now();
-        let (completion, timing) = self.ask_stream(&request, |_| {}).await?;
+        // A side question waits out a transient failure like a round does,
+        // and a refusal for length retries with half the room before it is
+        // called a failure.
+        let (completion, timing) = match self.ask_quiet(&request).await {
+            Ok(answer) => answer,
+            Err(ProviderError::Refused {
+                kind: RefusalKind::ContextOverflow,
+                ..
+            }) => {
+                let mut tighter = request.clone();
+                trim_to_budget(&mut tighter.messages, point / 2);
+                self.ask_quiet(&tighter).await?
+            }
+            Err(error) => return Err(error.into()),
+        };
         // A side question enters no task and no log, but it is still billed.
-        let mut cost = pearl_core::Cost::round(
+        let mut cost = pearl_core::Cost::round_with_images(
             completion.usage.prompt_tokens,
             completion.usage.completion_tokens,
+            images,
             began.elapsed().as_millis() as u64,
         );
         if let Some(timing) = timing {
@@ -2206,6 +2239,11 @@ impl<P: Provider + Sync> Runner<P> {
             cost.gen_ms = Some(timing.gen_ms);
         }
         cost.cached = completion.usage.cached_tokens;
+        cost.reasoning = completion
+            .reasoning
+            .as_deref()
+            .map(estimate_text)
+            .unwrap_or(0);
         cost.actual_usd_nano = completion.usage.cost_nano_usd;
         let house = self.provider.house();
         if house.is_empty() {
@@ -2215,6 +2253,29 @@ impl<P: Provider + Sync> Runner<P> {
                 .charge_for_model(cost, stamped_now(), house, asked_model);
         }
         Ok((completion.content, cost))
+    }
+
+    /// Ask once, waiting out a transient failure or timeout the same way a
+    /// round does, without a row to note the retries on. A side question has
+    /// no queue node; the surface's own line is the only clock it has.
+    async fn ask_quiet(
+        &self,
+        request: &CompletionRequest,
+    ) -> Result<(Completion, Option<StreamTiming>), ProviderError> {
+        let mut attempt = 0usize;
+        loop {
+            match self.ask_stream(request, |_| {}).await {
+                Ok(answer) => return Ok(answer),
+                Err(error)
+                    if attempt < RETRY_DELAYS_MS.len() && retryable_provider_error(&error) =>
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(RETRY_DELAYS_MS[attempt]))
+                        .await;
+                    attempt += 1;
+                }
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     /// Drain the queue, running every dispatchable task in order.

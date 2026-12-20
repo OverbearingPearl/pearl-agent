@@ -1,8 +1,9 @@
 //! Stories for the side question: an answer that leaves no trace in the record.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use pearl_core::Queue;
+use pearl_core::{Gauge, Queue};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError};
 use pearl_runner::Runner;
@@ -86,4 +87,133 @@ async fn given_an_empty_log_when_btw_then_the_question_still_reaches_the_model()
         Some("a cold question")
     );
     assert!(a.log().read().unwrap().is_empty());
+}
+
+/// A provider that loses the first socket and then answers.
+struct FlakyProvider {
+    calls: AtomicUsize,
+    answer: &'static str,
+}
+
+impl Provider for FlakyProvider {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        if n == 0 {
+            return Err(ProviderError::Transport(String::from("lost socket")));
+        }
+        Ok(Completion {
+            content: self.answer.to_string(),
+            reasoning: None,
+            model: "mock".into(),
+            tool_calls: vec![],
+            usage: Default::default(),
+        })
+    }
+}
+
+/// A provider that keeps the whole conversation it was asked, so a story can
+/// say which conversations the aside read and which it left out.
+struct HistoryProvider {
+    seen: Mutex<Vec<String>>,
+}
+
+impl Provider for HistoryProvider {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        let mut seen = self.seen.lock().unwrap();
+        *seen = request.messages.iter().map(|m| m.content.clone()).collect();
+        Ok(Completion {
+            content: "the side answer".to_string(),
+            reasoning: None,
+            model: "mock".into(),
+            tool_calls: vec![],
+            usage: Default::default(),
+        })
+    }
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_shared_gauge_when_btw_then_the_charge_is_on_it() {
+    // The aside line shows the bill; the surface total must hold the same
+    // charge, or the money exists in one place and not the other.
+    let dir = TempDir::new().unwrap();
+    let store = Store::open(dir.path().join("log.jsonl")).unwrap();
+    let provider = CapturingProvider {
+        answer: "the side answer",
+        last: Mutex::new(None),
+    };
+    let gauge = Gauge::new();
+    let mut a = Runner::new(Queue::new(), provider, store, "mock").with_gauge(gauge.clone());
+    let (_, bill) = a.btw("why?").await.unwrap();
+    let charged = gauge.cost();
+    assert_eq!(
+        charged.up, bill.up,
+        "the prompt tokens never reached the gauge"
+    );
+    assert_eq!(
+        charged.down, bill.down,
+        "the completion tokens never reached the gauge"
+    );
+    assert_eq!(
+        charged.rounds, 1,
+        "the gauge did not count the aside's round"
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_lost_socket_when_btw_then_it_is_retried_and_answers() {
+    // A side question waits out a transient failure the way a round does
+    // instead of failing on the first dropped connection.
+    let dir = TempDir::new().unwrap();
+    let store = Store::open(dir.path().join("log.jsonl")).unwrap();
+    let provider = FlakyProvider {
+        calls: AtomicUsize::new(0),
+        answer: "recovered",
+    };
+    let mut a = Runner::new(Queue::new(), provider, store, "mock");
+    let (answer, _) = a.btw("why?").await.unwrap();
+    assert_eq!(answer, "recovered");
+    assert_eq!(
+        a.provider().calls.load(Ordering::SeqCst),
+        2,
+        "the ask was not retried"
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_focused_row_when_btw_then_it_reads_that_row_s_conversation_only() {
+    // A side question asked while looking at one row is about that row's
+    // conversation; another row's transcript is not its context.
+    let dir = TempDir::new().unwrap();
+    let mut store = Store::open(dir.path().join("log.jsonl")).unwrap();
+    let queue = Queue::new();
+    let (first, _) = queue.append("first row");
+    let (second, _) = queue.append("second row");
+    store.in_task(Some(first.to_string()));
+    store
+        .append(pearl_log::Role::User, "the first conversation")
+        .unwrap();
+    store.in_task(Some(second.to_string()));
+    store
+        .append(pearl_log::Role::User, "the second conversation")
+        .unwrap();
+    queue.focus_on(first).unwrap();
+    let provider = HistoryProvider {
+        seen: Mutex::new(Vec::new()),
+    };
+    let mut a = Runner::new(queue, provider, store, "mock");
+    a.btw("why?").await.unwrap();
+    let seen = a.provider().seen.lock().unwrap().join("\n");
+    assert!(seen.contains("the first conversation"), "{seen}");
+    assert!(!seen.contains("the second conversation"), "{seen}");
 }

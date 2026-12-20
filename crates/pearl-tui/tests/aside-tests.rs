@@ -170,3 +170,187 @@ fn given_an_aside_answered_with_a_block_of_moves_when_the_line_is_read_then_only
         "unpressable moves were shown: {line}"
     );
 }
+
+#[rstest]
+fn given_the_btw_prompt_when_enter_is_pressed_with_no_words_then_nothing_is_asked(
+    mut surface: App,
+) {
+    // An empty question would spend a provider round on nothing and answer a
+    // blank line; the prompt refuses it the way an empty scope is refused.
+    surface.handle_key(key(KeyCode::Char('/')));
+    surface.handle_key(key(KeyCode::Enter));
+    assert!(surface.aside.is_none(), "an empty question was sent");
+    assert!(
+        surface
+            .notice
+            .as_deref()
+            .unwrap_or_default()
+            .contains("needs a question"),
+        "the refusal did not say why: {:?}",
+        surface.notice
+    );
+
+    surface.handle_key(key(KeyCode::Char('/')));
+    surface.handle_key(key(KeyCode::Char(' ')));
+    surface.handle_key(key(KeyCode::Enter));
+    assert!(surface.aside.is_none(), "a blank question was sent");
+}
+
+#[rstest]
+fn given_a_many_lined_aside_when_the_line_is_read_then_it_is_one_line(mut surface: App) {
+    // A one-row paragraph draws only its first logical line: a newline left in
+    // the summary would hide everything after it, including the answer.
+    surface.handle_key(key(KeyCode::Char('/')));
+    type_text(&mut surface, "why?");
+    surface
+        .aside
+        .as_mut()
+        .unwrap()
+        .answer("first line\nsecond line")
+        .unwrap();
+    let line = surface.aside_line().unwrap();
+    assert!(
+        !line.contains('\n'),
+        "a newline survived into the one line: {line:?}"
+    );
+    assert!(line.contains("first line"), "{line}");
+    assert!(
+        line.contains("second line"),
+        "the tail of the answer was lost: {line}"
+    );
+}
+
+#[rstest]
+fn given_a_many_lined_question_when_the_line_is_read_then_the_answer_is_still_there(
+    mut surface: App,
+) {
+    surface.handle_key(key(KeyCode::Char('/')));
+    surface.handle_key(key(KeyCode::Char('a')));
+    surface.handle_key(key(KeyCode::Enter));
+    // type_text only makes single-line questions, so build the state directly.
+    let mut aside = pearl_tui::Aside::new("line one\nline two");
+    aside.answer("the answer").unwrap();
+    surface.aside = Some(aside);
+    let line = surface.aside_line().unwrap();
+    assert!(
+        line.contains("the answer"),
+        "the question hid the answer: {line:?}"
+    );
+    assert!(!line.contains('\n'));
+}
+
+#[rstest]
+fn given_a_long_question_on_a_narrow_surface_when_the_line_is_read_then_the_answer_survives(
+    mut surface: App,
+) {
+    surface.handle_key(key(KeyCode::Char('/')));
+    type_text(&mut surface, &"a very long question ".repeat(8));
+    surface
+        .aside
+        .as_mut()
+        .unwrap()
+        .answer("THE ANSWER")
+        .unwrap();
+    let line = surface.aside_line_within(60).unwrap();
+    assert!(
+        pearl_tui::columns(&line) <= 60,
+        "the line overflows: {line:?}"
+    );
+    assert!(
+        line.contains("THE ANSWER"),
+        "the answer was pushed off the glass: {line:?}"
+    );
+}
+
+#[rstest]
+fn given_a_failed_aside_when_the_line_is_read_then_the_failure_is_named(mut surface: App) {
+    surface.handle_key(key(KeyCode::Char('/')));
+    type_text(&mut surface, "why?");
+    surface
+        .aside
+        .as_mut()
+        .unwrap()
+        .fail("provider unreachable")
+        .unwrap();
+    let line = surface.aside_line().unwrap();
+    assert!(line.contains("failed"), "{line}");
+    assert!(line.contains("provider unreachable"), "{line}");
+}
+
+#[rstest]
+fn given_an_asking_aside_while_a_draft_is_open_when_escape_then_the_wait_goes_on(mut surface: App) {
+    // Dropping a sentence is not recalling a question: the aside is not a
+    // draft, and Escape in the draft goes on meaning the draft. The first
+    // Escape blurs the draft, the second drops it -- neither ends the wait.
+    surface.handle_key(key(KeyCode::Char('/')));
+    type_text(&mut surface, "why?");
+    surface.handle_key(key(KeyCode::Char('a')));
+    surface.handle_key(key(KeyCode::Char('x')));
+    assert!(surface.is_prompting());
+    surface.handle_key(key(KeyCode::Esc));
+    assert!(
+        surface.aside.as_ref().is_some_and(|a| a.is_asking()),
+        "blurring a draft silently recalled the asking aside"
+    );
+    assert!(
+        surface
+            .notice
+            .as_deref()
+            .unwrap_or_default()
+            .contains("draft is kept"),
+        "{:?}",
+        surface.notice
+    );
+    surface.handle_key(key(KeyCode::Esc));
+    assert!(
+        surface.aside.as_ref().is_some_and(|a| a.is_asking()),
+        "dropping a draft silently recalled the asking aside"
+    );
+    assert!(
+        surface
+            .notice
+            .as_deref()
+            .unwrap_or_default()
+            .contains("draft was dropped"),
+        "{:?}",
+        surface.notice
+    );
+}
+
+#[rstest]
+fn given_an_answered_aside_when_o_is_pressed_then_the_whole_answer_opens_and_y_copies_it(
+    mut surface: App,
+) {
+    surface.handle_key(key(KeyCode::Char('/')));
+    type_text(&mut surface, "why?");
+    surface
+        .aside
+        .as_mut()
+        .unwrap()
+        .answer("first line\nsecond line")
+        .unwrap();
+    surface.handle_key(key(KeyCode::Char('o')));
+    assert!(surface.read, "o did not open the aside document");
+    assert_eq!(surface.read_title.as_deref(), Some("btw"));
+    assert!(
+        surface
+            .read_text
+            .as_deref()
+            .unwrap_or_default()
+            .contains("second line"),
+        "the whole answer is not on the read screen"
+    );
+    surface.handle_key(key(KeyCode::Char('y')));
+    assert!(
+        surface
+            .pending_copy
+            .as_deref()
+            .unwrap_or_default()
+            .contains("second line"),
+        "y did not copy the document"
+    );
+    assert!(surface.read, "copying closed the screen");
+    surface.handle_key(key(KeyCode::Esc));
+    assert!(!surface.read);
+    assert!(surface.read_title.is_none());
+}

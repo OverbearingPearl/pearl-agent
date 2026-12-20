@@ -776,6 +776,7 @@ fn event_loop(
                 Ok(text) => text,
                 Err(why) => why,
             });
+            app.read_title = None;
             app.read = true;
             app.read_at = 0;
             touched = true;

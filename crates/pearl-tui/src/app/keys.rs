@@ -81,10 +81,23 @@ impl App {
             return;
         }
         if self.read {
+            // The document open on this screen is worth taking whole: a copy
+            // made from here is the words and not the keys that scrolled
+            // them. The screen stays open so the human can read and copy
+            // without opening it again.
+            if key.code == KeyCode::Char('y') && key.modifiers.is_empty() {
+                let doc = match &self.read_text {
+                    Some(text) => text.clone(),
+                    None => self.request_text(),
+                };
+                self.pending_copy = Some(doc);
+                return;
+            }
             if !self.scroll_read(key) {
                 self.read = false;
                 self.read_at = 0;
                 self.read_text = None;
+                self.read_title = None;
             }
             return;
         }
@@ -297,8 +310,9 @@ impl App {
                     self.report_end();
                 }
                 KeyCode::Char('g') if ctrl => {
+                    let was_asking = self.aside.as_ref().is_some_and(|a| a.is_asking());
                     self.aside = None;
-                    self.notice = None;
+                    self.notice = was_asking.then(|| String::from("not waiting any more"));
                 }
                 KeyCode::Char('^') => self.step_out(),
                 KeyCode::Char('x') if ctrl => {
@@ -487,6 +501,24 @@ impl App {
                 self.quit = true;
             }
             KeyCode::Char('/') => self.prompt(InputKind::Aside),
+            // The one-line aside is a shortening of a whole answer: this is
+            // where the rest of it lives, wrapped and scrollable, and `y`
+            // there copies it.
+            KeyCode::Char('o') => {
+                let state = self.aside.as_ref().map(|aside| aside.state);
+                match (state, self.aside.as_ref()) {
+                    (Some(AsideState::Asking), _) => {
+                        self.notice = Some(String::from("btw: still asking -- Esc ends the wait"));
+                    }
+                    (Some(_), Some(aside)) => {
+                        self.read_text = Some(aside.document());
+                        self.read_title = Some(String::from("btw"));
+                        self.read_at = 0;
+                        self.read = true;
+                    }
+                    _ => {}
+                }
+            }
             KeyCode::Char('X') => {
                 self.notice = Some(String::from(
                     "scope: name a path to take back from git's ignore rules",
@@ -578,9 +610,10 @@ impl App {
                 } else if matches!(self.mode, Mode::Input(_)) {
                     // A draft that lost the caret is still the human's words,
                     // so Escape is how they are let go; nothing else on the
-                    // surface throws them away.
+                    // surface throws them away. A side question is not a
+                    // draft: dropping a sentence must not silently recall a
+                    // question the human is still waiting on.
                     self.mode = Mode::Normal;
-                    self.aside = None;
                     self.notice = Some(String::from("the draft was dropped"));
                 } else if self.hand.is_some() {
                     // A lift is a move half made, and a mis-pressed `t` must
@@ -594,7 +627,6 @@ impl App {
                             self.notice = Some(String::from("the row is back where it was"));
                         }
                     }
-                    self.aside = None;
                 } else {
                     self.aside = None;
                     self.notice = None;
@@ -708,6 +740,7 @@ impl App {
                 self.read = true;
                 self.read_at = 0;
                 self.read_text = None;
+                self.read_title = None;
             }
             // Rewrite the focused task where it stands. Moving it through the
             // hand would lose the two things this keeps: its place on the list

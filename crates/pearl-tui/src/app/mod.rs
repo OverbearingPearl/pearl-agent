@@ -12,7 +12,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 
-use crate::aside::Aside;
+use crate::aside::{Aside, AsideState};
 use crate::draft;
 use pearl_core::{
     Effort, Form, Gauge, Keys, NodeId, NodeState, Position, Queue, QueueError, Request, Settings,
@@ -551,6 +551,14 @@ const VERBS: &[Verb] = &[
     },
     Verb {
         group: "ask",
+        keys: "o",
+        row: Some("o open btw"),
+        tail: false,
+        en: "open the side question and its whole answer on a screen of their own, wrapped and scrollable; y there copies it",
+        zh: "把顺手问的那一问和完整回答单独打开，自动换行可滚动，按 y 复制",
+    },
+    Verb {
+        group: "ask",
         keys: "T",
         row: Some("T reason"),
         tail: false,
@@ -1020,6 +1028,10 @@ pub struct App {
     /// one task touched, asked for with `f` and built by the caller, who holds
     /// the ledger.
     pub read_text: Option<String>,
+    /// What the read screen is showing when `read_text` holds it: the files a
+    /// task touched, or a side question and its answer. `None` keeps the
+    /// default titles for the request and the files.
+    pub read_title: Option<String>,
     /// The task whose file report was asked for, waiting on the caller.
     pub files_requested: Option<NodeId>,
     /// Whether a key can be found for an endpoint. Injected because finding
@@ -1191,6 +1203,7 @@ impl App {
             read: false,
             read_at: 0,
             read_text: None,
+            read_title: None,
             files_requested: None,
             undo_requested: None,
             save_requested: false,
@@ -1955,6 +1968,7 @@ impl App {
             self.read = false;
             self.read_at = 0;
             self.read_text = None;
+            self.read_title = None;
             return;
         }
         if self.telemetry {

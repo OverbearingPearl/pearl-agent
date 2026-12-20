@@ -5,6 +5,8 @@
 
 use super::*;
 
+use crate::fit;
+
 impl App {
     /// What is in force, in one line. A knob nobody can read is a knob nobody
     /// trusts: the human has to see the model and the window they are on.
@@ -1168,37 +1170,59 @@ impl App {
     /// `None` when no aside is held. The caller settles the aside through
     /// `App::aside` once the model answers; the surface only shows it.
     pub fn aside_line(&self) -> Option<String> {
+        self.aside_line_within(usize::MAX)
+    }
+
+    /// The aside line fitted to `room` columns. A question or an answer may
+    /// carry newlines, and a one-row paragraph draws only its first line:
+    /// everything is flattened to one line first, or a multi-line question
+    /// would hide the answer entirely. When the whole line does not fit, the
+    /// question yields first -- the answer is what the human asked to see,
+    /// and a long question must not push it off the glass.
+    ///
+    /// A side question is asked with the same ground as a task, so its answer
+    /// may end with the moves' block -- and a side question has no queue
+    /// entry, no report and no keys, so there is nothing the keys could take.
+    /// The words are the whole of what can be shown; the block would be a
+    /// fence the human reads and cannot press.
+    ///
+    /// The bill is the aside's only ledger entry: it entered no log, so the
+    /// line that shows the answer is the one place the money can be read as
+    /// money. Without it the total holds a charge with no story.
+    pub fn aside_line_within(&self, room: usize) -> Option<String> {
         let aside = self.aside.as_ref()?;
-        Some(match &aside.answer {
-            // A side question is asked with the same ground as a task, so its
-            // answer may end with the moves' block -- and a side question has
-            // no queue entry, no report and no keys, so there is nothing the
-            // keys could take. The words are the whole of what can be shown;
-            // the block would be a fence the human reads and cannot press.
-            // The bill is the aside's only ledger entry: it entered no log, so
-            // the line that shows the answer is the one place the money can be
-            // read as money. Without it the total holds a charge with no story.
-            Some(text) => match &aside.cost {
-                Some(cost) => format!(
-                    "btw: {} -- {} {}",
-                    aside.question,
-                    pearl_core::next::split(text).0,
-                    cost.describe()
-                ),
-                None => format!(
-                    "btw: {} -- {}",
-                    aside.question,
-                    pearl_core::next::split(text).0
-                ),
-            },
-            // The count is the proof the surface is still turning: a line
-            // that only says `asking` looks the same as one that froze.
-            None => match aside.elapsed() {
-                Some(elapsed) => {
-                    format!("btw: {} (asking...) {}s", aside.question, elapsed.as_secs())
+        let question = pearl_core::one_line(&aside.question);
+        let room = room.max(1);
+        Some(match aside.state {
+            AsideState::Asking => {
+                // The count is the proof the surface is still turning: a line
+                // that only says `asking` looks the same as one that froze.
+                let wait = match aside.elapsed() {
+                    Some(elapsed) => format!(" (asking...) {}s", elapsed.as_secs()),
+                    None => String::from(" (asking...)"),
+                };
+                let prefix = "btw: ";
+                let q_room = room.saturating_sub(fit::width_of(prefix) + fit::width_of(&wait));
+                if q_room >= 4 {
+                    format!("{prefix}{}{wait}", fit::head(&question, q_room))
+                } else {
+                    fit::head(&format!("{prefix}{question}{wait}"), room)
                 }
-                None => format!("btw: {} (asking...)", aside.question),
-            },
+            }
+            AsideState::Answered => {
+                let answer = pearl_core::one_line(
+                    pearl_core::next::split(aside.answer.as_deref().unwrap_or("")).0,
+                );
+                let tail = match &aside.cost {
+                    Some(cost) => format!(" {}", cost.describe()),
+                    None => String::new(),
+                };
+                aside_fit("btw: ", &question, " -- ", &answer, &tail, room)
+            }
+            AsideState::Failed => {
+                let why = pearl_core::one_line(aside.answer.as_deref().unwrap_or(""));
+                aside_fit("btw: ", &question, " -- failed: ", &why, "", room)
+            }
         })
     }
 
@@ -1296,5 +1320,40 @@ impl App {
                 )
             }
         }
+    }
+}
+
+/// One `btw: question -- answer` line fitted to `room` columns: the question
+/// yields first, then the bill, so the answer or the failure survives a
+/// narrow pane with a marker that says it was cut.
+fn aside_fit(
+    prefix: &str,
+    question: &str,
+    sep: &str,
+    answer: &str,
+    tail: &str,
+    room: usize,
+) -> String {
+    let whole = format!("{prefix}{question}{sep}{answer}{tail}");
+    if fit::width_of(&whole) <= room {
+        return whole;
+    }
+    // Keep the bill only when it leaves the answer enough room to be read.
+    let tail = if fit::width_of(tail) + 12 <= room {
+        tail
+    } else {
+        ""
+    };
+    let fixed = fit::width_of(prefix) + fit::width_of(sep) + fit::width_of(tail);
+    let budget = room.saturating_sub(fixed);
+    let q_room = (budget / 3).min(fit::width_of(question));
+    let shown_q = fit::head(question, q_room);
+    let a_room = budget.saturating_sub(fit::width_of(&shown_q));
+    if a_room >= 8 {
+        format!("{prefix}{shown_q}{sep}{}{tail}", fit::head(answer, a_room))
+    } else {
+        // Too narrow for both: the answer alone, with its prefix and bill.
+        let a_room = room.saturating_sub(fit::width_of(prefix) + fit::width_of(tail));
+        format!("{prefix}{}{tail}", fit::head(answer, a_room))
     }
 }

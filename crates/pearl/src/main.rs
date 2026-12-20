@@ -389,7 +389,11 @@ fn surface(
         store.clone(),
         settings.model(),
     )
-    .with_settings(settings.clone());
+    .with_settings(settings.clone())
+    // The aside is billed like any other round: it has to charge the same
+    // gauge the surface reads, or the directory total excludes a charge the
+    // aside line still shows.
+    .with_gauge(gauge.clone());
     // One ledger of takeable writes: the runner records, the keyboard undoes.
     let ops = pearl_tools::Ops::new();
     let halter = pearl_agent::spawn_runner_with_surface(

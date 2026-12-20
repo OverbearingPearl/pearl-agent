@@ -797,6 +797,25 @@ fn given_an_aside_when_the_frame_is_read_then_it_keeps_one_column_of_air() {
 }
 
 #[rstest]
+fn given_a_long_btw_question_on_a_narrow_screen_when_the_frame_is_read_then_the_answer_is_drawn() {
+    // The question comes first in the line, but the answer is what the human
+    // asked to see: at sixty columns a long question must yield, not push the
+    // answer past the right edge where it is silently clipped.
+    let mut app = app_with(2);
+    let mut aside = Aside::new(
+        "why does the borrow checker complain about this value being moved into the closure here",
+    );
+    aside.answer = Some(String::from("THE ANSWER"));
+    aside.state = AsideState::Answered;
+    app.aside = Some(aside);
+    let frame = screen(&app, 60, 24);
+    assert!(
+        frame.contains("THE ANSWER"),
+        "the answer was clipped off the narrow frame: {frame}"
+    );
+}
+
+#[rstest]
 fn given_a_full_surface_when_every_row_is_read_then_each_keeps_one_column_of_air() {
     // The left edge belongs to the surface, not to each line's author. The
     // queue's rows were the last text flush against it: their cursor sat in

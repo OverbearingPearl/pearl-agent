@@ -40,7 +40,7 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
         draw_read(app, frame, area);
         return;
     }
-    let aside = app.aside_line();
+    let aside = app.aside_line_within(inner);
     // Two rows of furniture, one at each edge: the header says what and where,
     // the footer says how. Everything between them is the work.
     // The draft takes the rows it needs before the panes see any: what the
@@ -137,7 +137,14 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     render(app, frame, chunks[body]);
     let mut row = body + 1;
     if let Some(line) = aside {
-        let widget = Paragraph::new(line);
+        // The three states read differently at a glance: a wait is quiet, an
+        // answer is the thing the human asked for, a failure is marked red.
+        let aside_style = match app.aside.as_ref().map(|aside| aside.state) {
+            Some(AsideState::Asking) => style::dim(),
+            Some(AsideState::Failed) => style::failed(),
+            _ => ratatui::style::Style::default(),
+        };
+        let widget = Paragraph::new(line).style(aside_style);
         frame.render_widget(widget, surface.row(chunks[row]));
         row += 1;
     }
@@ -585,14 +592,14 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
 fn draw_read(app: &App, frame: &mut ratatui::Frame, area: Rect) {
     let surface = Surface::new(area);
     let width = surface.width();
-    let title = if app.read_text.is_some() {
-        "files"
-    } else {
-        "request"
+    let title = match &app.read_title {
+        Some(title) => title.as_str(),
+        None if app.read_text.is_some() => "files",
+        None => "request",
     };
     let mut lines = vec![Line::styled(
         format!(
-            "{title}  ({} scroll, any other key closes)",
+            "{title}  ({} scroll, y copies, any other key closes)",
             app.read_motion()
         ),
         style::strong(),
