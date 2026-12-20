@@ -1528,12 +1528,35 @@ fn given_a_task_when_it_settles_above_a_topic_then_the_cursor_stands_on_the_topi
     app.follow();
     app.queue.start(first).unwrap();
     app.follow();
-    app.queue.complete(first, "an answer").unwrap();
+    // Stopped without an answer: that is the settle that leaves nothing to
+    // read, so it is the one that hands the cursor on.
+    app.queue.cancel(first).unwrap();
     app.follow();
     assert_eq!(
         app.queue.focus(),
         Some(part),
         "the cursor stood on the topic rather than the work inside it"
+    );
+}
+
+#[rstest]
+fn given_a_task_that_writes_an_answer_when_it_settles_then_the_cursor_stays_on_it() {
+    // The moment an answer lands is the moment there is something to read, so
+    // the cursor does not walk away from it. Work waiting below is reached by
+    // a key, not by the queue deciding where the eye goes.
+    let mut app = App::new(Queue::new());
+    let (first, _) = app.queue.append("first");
+    let _ = app.queue.append("second");
+    app.queue.focus_on(first).unwrap();
+    app.follow();
+    app.queue.start(first).unwrap();
+    app.follow();
+    app.queue.complete(first, "an answer").unwrap();
+    app.follow();
+    assert_eq!(
+        app.queue.focus(),
+        Some(first),
+        "the cursor left the answer it had just written"
     );
 }
 
@@ -1554,7 +1577,7 @@ fn given_a_held_part_when_the_cursor_carries_then_it_does_not_stop_on_the_pause(
     app.follow();
     app.queue.start(first).unwrap();
     app.follow();
-    app.queue.complete(first, "an answer").unwrap();
+    app.queue.cancel(first).unwrap();
     app.follow();
     assert_eq!(
         app.queue.focus(),

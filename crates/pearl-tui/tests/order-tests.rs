@@ -112,12 +112,12 @@ fn given_two_tasks_when_another_is_inserted_now_then_the_cursor_is_on_it() {
 }
 
 #[rstest]
-fn given_three_tasks_when_each_running_one_settles_then_the_cursor_moves_on_and_stops_at_the_last()
+fn given_three_tasks_when_each_running_one_stops_without_an_answer_then_the_cursor_moves_on_and_stays_at_the_last()
 {
-    // The queue is not only typed into: the runner starts and finishes tasks
-    // while the human watches, so the cursor has to move with the queue or the
-    // report goes on describing work that is over. The last task keeps it,
-    // because the answer it just wrote is the thing there is to read.
+    // A run ends without a keystroke, so a row that stops without an answer --
+    // a cancel, a failure with no words of its own -- leaves an empty page and
+    // the cursor goes to the work that continues. Nothing below keeps it where
+    // the answer is, and a row that wrote one keeps the cursor at all.
     let mut app = App::new(Queue::new());
     send(&mut app, "first");
     send(&mut app, "second");
@@ -128,7 +128,7 @@ fn given_three_tasks_when_each_running_one_settles_then_the_cursor_moves_on_and_
         let id = id_of(&app, running);
         app.queue.start(id).unwrap();
         app.follow();
-        app.queue.complete(id, "an answer").unwrap();
+        app.queue.cancel(id).unwrap();
         app.follow();
         assert_eq!(
             focused(&app).as_deref(),
@@ -156,7 +156,7 @@ fn given_a_settled_task_when_the_human_moves_back_to_it_then_the_cursor_stays_th
     app.follow();
     app.queue.start(first).unwrap();
     app.follow();
-    app.queue.complete(first, "answer").unwrap();
+    app.queue.cancel(first).unwrap();
     app.follow();
     assert_eq!(focused(&app).as_deref(), Some("second"));
     app.handle_key(key(KeyCode::Up));
@@ -242,7 +242,7 @@ fn given_an_empty_topic_in_the_way_then_the_cursor_passes_over_it_to_the_work() 
     app.queue.start(first).unwrap();
     app.follow();
 
-    app.queue.complete(first, "an answer").unwrap();
+    app.queue.cancel(first).unwrap();
     app.follow();
 
     assert_eq!(focused(&app).as_deref(), Some("third"));

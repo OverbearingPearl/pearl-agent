@@ -1791,13 +1791,16 @@ impl App {
         let _ = self.queue.focus_on(ids[next]);
     }
 
-    /// Where the attention goes when the task in front of you settles: the next
-    /// unsettled task below it, and no further. A run ends without a keystroke,
-    /// so the cursor has to move with the queue or the report beside it goes on
-    /// describing work that is over. Only a change under the cursor moves it:
-    /// a human who walked back to a finished task asked for that task, and a
-    /// walk is not a queue move. The last task keeps the cursor, because the
-    /// answer it just wrote is what there is to read.
+    /// Where the attention goes when the task in front of you settles: away
+    /// from a row that left nothing to read, and nowhere else.
+    ///
+    /// A row that wrote an answer keeps the cursor: the moment it lands is the
+    /// moment the human reads it, and moving the cursor would take the report
+    /// away from the one thing there is to look at. A row that stopped without
+    /// one -- a cancel, a failure with no words of its own -- leaves an empty
+    /// page, and the cursor goes to the next row that still has work. Only a
+    /// change under the cursor moves it: a human who walked back to a finished
+    /// task asked for that task, and a walk is not a queue move.
     pub fn follow(&mut self) {
         self.carry_cursor();
         self.settle_page();
@@ -1876,31 +1879,30 @@ impl App {
             let ids = self.queue.view_ids();
             let at = ids.iter().position(|row| *row == id);
             if let Some(at) = at {
-                // Down first, because work runs in the order the list
-                // shows it. Below the row that just went is the work that
-                // continues. Nothing below means either the answer that
-                // was just written -- which is what there is to read, so
-                // the cursor stays on it -- or a row that stopped without
-                // one, a cancel, which leaves nothing to read and work
-                // still waiting a screen up.
-                let below = ids[at + 1..]
-                    .iter()
-                    .find_map(|row| first_movable(&self.queue, *row));
-                let above = || {
-                    ids[..at]
+                // A row that wrote an answer is the thing to read, and the
+                // cursor stays on it however the work below it continues: a
+                // human who wants the next row walks to it. What the queue
+                // hands over is a cursor the human has no use for -- one on a
+                // row that stopped without an answer, a cancel or a failure
+                // with no words of its own, whose page says nothing at all.
+                let wrote = self.queue.with_task(id, |node| {
+                    node.and_then(|n| n.result.as_ref()).is_some()
+                });
+                if !wrote {
+                    // Down first, because work runs in the order the list
+                    // shows it. Below the row that just went is the work that
+                    // continues; nothing below means the work that has not run
+                    // is a screen up.
+                    let below = ids[at + 1..]
+                        .iter()
+                        .find_map(|row| first_movable(&self.queue, *row));
+                    let above = ids[..at]
                         .iter()
                         .rev()
-                        .find_map(|row| first_movable(&self.queue, *row))
-                };
-                let next = below.or_else(|| {
-                    if state == NodeState::Done {
-                        None
-                    } else {
-                        above()
+                        .find_map(|row| first_movable(&self.queue, *row));
+                    if let Some(next) = below.or(above) {
+                        let _ = self.queue.focus_on(next);
                     }
-                });
-                if let Some(next) = next {
-                    let _ = self.queue.focus_on(next);
                 }
             }
             self.seen = self

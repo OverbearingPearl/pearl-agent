@@ -537,9 +537,10 @@ fn given_a_report_read_back_when_the_level_key_carries_the_cursor_in_then_the_ch
 #[rstest]
 fn given_a_running_task_read_back_when_it_settles_and_the_cursor_moves_then_the_next_task_opens_at_its_newest()
  {
-    // A task that settles under the cursor hands the cursor on without a
-    // keystroke. The reader was in the one that finished; the report below is
-    // now the next task's, and it opens where a reader starts: the newest line.
+    // A task that stops without an answer under the cursor hands the cursor on
+    // without a keystroke. The reader was in the one that stopped; the report
+    // below is now the next task's, and it opens where a reader starts: the
+    // newest line.
     let queue = Queue::new();
     let (first, _) = queue.append("write the parser");
     let (second, _) = queue.append("write the lexer");
@@ -561,7 +562,7 @@ fn given_a_running_task_read_back_when_it_settles_and_the_cursor_moves_then_the_
         "the page did not go back:\n{}",
         screen(&app, 80, 24)
     );
-    queue.complete(first, &numbered(20)).unwrap();
+    queue.cancel(first).unwrap();
     app.follow();
     let drawn = screen(&app, 80, 24);
     assert_eq!(

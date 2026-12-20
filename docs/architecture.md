@@ -765,9 +765,11 @@ that said only "queue" would name a place nothing lands in. The report follows t
 to read; moving the cursor resumes following, because a new task's answer should
 not arrive behind a scroll offset from the last one. The cursor is the
 attention, so the queue moves it and never the other way round: `a` and `i` put
-it on the task they place, a focused task that settles hands it to the next
-unsettled task below, the last one keeps it so its answer stays readable, and a
-human who walked back to a finished task keeps it there. `Tab` cycles split → report
+it on the task they place, a focused task that settles *with an answer* keeps it,
+because the moment the answer lands is the moment there is something to read,
+and only a row that stopped without one -- a cancel, a failure with no words of
+its own -- hands the cursor to the next row that still has work. A human who
+walked back to a finished task keeps it there: a walk is not a queue move. `Tab` cycles split → report
 → queue, which is the switch between watching the model and reviewing the work.
 
 ### Selection is the terminal's
