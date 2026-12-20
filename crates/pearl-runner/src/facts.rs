@@ -175,7 +175,7 @@ pub fn handover(node: &Node, stopped: Option<&str>) -> String {
     };
     let promised = match node.plan {
         Some(plan) => format!(", promised {plan}"),
-        None => String::new(),
+        None => String::from(", promised nothing"),
     };
     format!(
         "handed on: {} -- {moved}{promised}, spent {}r/{} up{where_it_stopped}",

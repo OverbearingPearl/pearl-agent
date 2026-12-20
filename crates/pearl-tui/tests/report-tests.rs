@@ -1130,7 +1130,14 @@ fn given_a_row_that_began_without_a_price_when_the_report_is_read_then_it_says_i
 
     let screen = render_to_string(&queue, 80, 24);
     assert!(
+        screen.contains("promised estimating…"),
+        "a row still going that priced nothing did not say it was estimating:\n{screen}"
+    );
+
+    queue.fail(id, "provider: connection refused").unwrap();
+    let screen = render_to_string(&queue, 80, 24);
+    assert!(
         screen.contains("promised nothing"),
-        "a row that priced nothing said nothing about it:\n{screen}"
+        "a row that ended with nothing priced said nothing about it:\n{screen}"
     );
 }

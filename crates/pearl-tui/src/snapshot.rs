@@ -34,6 +34,12 @@ pub struct Snapshot {
 #[derive(Clone, Default)]
 pub struct SurfaceFeed {
     held: Arc<Mutex<Option<Snapshot>>>,
+    /// The report text last built, and what it was built from: the rows it was
+    /// flattened out of and the width they were laid out at. A live round
+    /// publishes every frame at thirty frames a second whether or not a word of
+    /// the answer moved, and flattening a forty-kilobyte answer into one string
+    /// per frame is a tax the human typing on that screen pays.
+    report: Arc<Mutex<Option<Flattened>>>,
 }
 
 impl SurfaceFeed {
@@ -44,7 +50,7 @@ impl SurfaceFeed {
     /// Take the frame just drawn, with the whole report and list behind it.
     /// Called after the loop's own `draw`, from the buffer the glass has.
     pub fn publish(&self, app: &App, buffer: &Buffer) {
-        let held = snapshot_of(app, buffer);
+        let held = snapshot_of(app, buffer, &self.report);
         *self.held.lock().unwrap_or_else(|e| e.into_inner()) = Some(held);
     }
 
@@ -72,7 +78,11 @@ pub fn snapshot(app: &App, width: u16, height: u16) -> Snapshot {
     terminal
         .draw(|frame| crate::surface::draw(app, frame))
         .expect("draw");
-    snapshot_of(app, terminal.backend().buffer())
+    snapshot_of(
+        app,
+        terminal.backend().buffer(),
+        &Arc::new(Mutex::new(None)),
+    )
 }
 
 /// One snapshot's text, by part: `screen` is the frame alone, `report` the
@@ -100,11 +110,40 @@ pub fn snapshot_text(snapshot: &Snapshot, part: &str) -> Result<String, String> 
     }
 }
 
-fn snapshot_of(app: &App, buffer: &Buffer) -> Snapshot {
+/// The report text last flattened, with the rows it came from. The rows are
+/// held, not only pointed at: the drawing hands back the same `Arc` while
+/// nothing moved, and holding a clone is what keeps a freed one's address from
+/// being handed to a later answer by the allocator.
+struct Flattened {
+    rows: Arc<Vec<Line<'static>>>,
+    width: u16,
+    text: String,
+}
+
+fn snapshot_of(app: &App, buffer: &Buffer, kept: &Arc<Mutex<Option<Flattened>>>) -> Snapshot {
     let area = buffer.area;
-    let report = crate::view::cached_report_lines(app)
-        .map(|lines| plain_lines(&lines))
-        .unwrap_or_default();
+    let report = match crate::view::cached_report_lines(app) {
+        Some(rows) => {
+            let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
+            let unchanged = kept
+                .as_ref()
+                .is_some_and(|last| last.width == area.width && Arc::ptr_eq(&last.rows, &rows));
+            if unchanged {
+                kept.as_ref()
+                    .map(|last| last.text.clone())
+                    .unwrap_or_default()
+            } else {
+                let text = plain_lines(&rows);
+                *kept = Some(Flattened {
+                    rows,
+                    width: area.width,
+                    text: text.clone(),
+                });
+                text
+            }
+        }
+        None => String::new(),
+    };
     let list =
         crate::view::list_lines(&app.queue, area.width.saturating_sub(6) as usize).join("\n");
     Snapshot {

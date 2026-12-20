@@ -238,6 +238,27 @@ pub fn key_name(keys: Keys) -> &'static str {
 }
 
 fn round_line(number: usize, note: &str, cost: &str, width: usize) -> String {
+    let laid = lay_round(number, note, cost, width);
+    format!(
+        "{}{}{}{}",
+        laid.lead,
+        laid.note,
+        " ".repeat(laid.gap),
+        laid.cost
+    )
+}
+
+/// A round's line in pieces: the `round 3` at the head, the note cut to its
+/// room, the daylight and the bill. A bill that carries an outcome needs the
+/// mark styled on its own, and taking the line apart again would be a guess.
+struct RoundBox {
+    lead: String,
+    note: String,
+    gap: usize,
+    cost: String,
+}
+
+fn lay_round(number: usize, note: &str, cost: &str, width: usize) -> RoundBox {
     /// The least daylight between the work and its bill. Part of the chrome,
     /// not of the slack: a note long enough to fill its room used to end
     /// against the arrow, and `;}EOF↑5.0k` reads as one word.
@@ -254,10 +275,24 @@ fn round_line(number: usize, note: &str, cost: &str, width: usize) -> String {
     // written before the runner kept them to one line.
     let note = crate::fit::middle(&pearl_core::one_line(note), room);
     let gap = GAP + room.saturating_sub(crate::fit::width_of(&note));
-    format!("{lead}{note}{}{cost}", " ".repeat(gap))
+    RoundBox {
+        lead,
+        note,
+        gap,
+        cost: cost.to_string(),
+    }
 }
 
-fn bill_line(number: usize, paid: &Bill, width: usize) -> String {
+/// The round's bill as a drawn line.
+///
+/// A round whose tools did not do what was asked says so on its own line, in
+/// the weight and the soft red the list gives a failed row: `✗ 101` beside the
+/// `bash cargo test` that printed it. Weight rather than a coloured ground,
+/// because a round's line is one of many a reader's eye passes over and a
+/// background block there is noise (ADR 0024) -- and because a terminal with
+/// no hue left still shows the heavier glyph. A round that worked says
+/// nothing, so the page stays as quiet as it was.
+fn bill_line(number: usize, paid: &Bill, width: usize) -> Line<'static> {
     let reading = match paid.estimate {
         Some(est) => format!(
             "{} [est ↑{} ↓{} {:.1}s]",
@@ -268,7 +303,35 @@ fn bill_line(number: usize, paid: &Bill, width: usize) -> String {
         ),
         None => paid.bill(),
     };
-    round_line(number, &paid.note, &reading, width)
+    let mark = paid.outcome.as_ref().map(|outcome| outcome.mark());
+    let note = match (&mark, paid.note.is_empty()) {
+        (Some(mark), false) => format!("{}  {mark}", paid.note),
+        (Some(mark), true) => mark.clone(),
+        (None, _) => paid.note.clone(),
+    };
+    let laid = lay_round(number, &note, &reading, width);
+    let rest = format!("{}{}{}", laid.note, " ".repeat(laid.gap), laid.cost);
+    let digits = laid.lead.trim_start_matches("round ").len();
+    let (head, tail) = laid.lead.split_at("round ".len() + digits);
+    // The mark is at the note's tail and the cut keeps both ends, so the tail
+    // of the cut is where it survives. A note squeezed past the mark loses it
+    // and is printed plain: a `✗` on the wrong words would be a lie.
+    let body = match mark.filter(|mark| rest.contains(mark.as_str())) {
+        Some(mark) => {
+            let at = rest.rfind(mark.as_str()).unwrap_or(0);
+            let cut = at + mark.len();
+            vec![
+                Span::styled(rest[..at].to_string(), style::dim()),
+                Span::styled(rest[at..cut].to_string(), style::failed()),
+                Span::styled(rest[cut..].to_string(), style::dim()),
+            ]
+        }
+        None => vec![Span::styled(rest, style::dim())],
+    };
+    let mut spans = vec![Span::styled(head.to_string(), style::key())];
+    spans.push(Span::styled(tail.to_string(), style::dim()));
+    spans.extend(body);
+    Line::from(spans)
 }
 
 /// The round in hand, before there is a bill to print. It ends in the same
@@ -492,6 +555,19 @@ fn fold(hash: u64, bytes: &[u8]) -> u64 {
     h
 }
 
+/// Whether the row has stopped for good. A row that is queued, running or
+/// waiting on the human is still going to say something; everything else has
+/// said all it will, so an unpriced row can admit it promised nothing rather
+/// than claiming an estimate still on its way.
+fn row_ended(state: pearl_core::NodeState) -> bool {
+    !matches!(
+        state,
+        pearl_core::NodeState::Queued
+            | pearl_core::NodeState::Running
+            | pearl_core::NodeState::AwaitingInput
+    )
+}
+
 /// The report as the pane draws it: the whole document, in order, whether or
 /// not it fits. The pane shows the window its offset names, and a story can
 /// read what is beyond the glass without a terminal to scroll.
@@ -541,6 +617,19 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
             }
             for bill in &n.bills {
                 digest = fold(digest, bill.note.as_bytes());
+                // Whether the round worked is written after the bill was
+                // charged -- the tools run once the completion has landed --
+                // so the note alone does not move when the runner fills this
+                // in. Tagged, so a round that failed reads differently from
+                // one that has said nothing yet, and the `✗` reaches the
+                // glass the frame it lands rather than the next change.
+                match &bill.outcome {
+                    Some(outcome) => {
+                        digest = fold(digest, &[1]);
+                        digest = fold(digest, outcome.mark().as_bytes());
+                    }
+                    None => digest = fold(digest, &[0]),
+                }
             }
             // The ledger is drawn from the cost's own counts, and a cost that
             // grew without the digest growing is a row that keeps saying it
@@ -557,8 +646,16 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
             }
             // The promise is drawn above the rounds, so a plan that lands
             // without a bill moving is a row that keeps saying it promised
-            // nothing.
-            digest = fold(digest, &[u8::from(n.plan.is_some())]);
+            // nothing. A row still running without a price says it is still
+            // estimating, so the three states have to fold differently or the
+            // line keeps claiming an estimate the row has not made, or drops
+            // "nothing" the moment the row ends.
+            let plan_tag: u8 = match n.plan {
+                Some(_) => 2,
+                None if row_ended(n.state) && !n.bills.is_empty() => 0,
+                None => 1,
+            };
+            digest = fold(digest, &[plan_tag]);
             if let Some(plan) = n.plan {
                 digest = fold(digest, &plan.rounds.to_le_bytes());
                 digest = fold(digest, &plan.tokens.to_le_bytes());
@@ -652,18 +749,29 @@ fn lay_out(
         // answer has not come back yet has billed nothing and promised
         // nothing, so the line waits for the first bill instead of claiming
         // an estimate the row has not made.
-        if !n.bills.is_empty() {
-            let promise = match n.plan {
-                Some(plan) => plan.to_string(),
-                None => String::from("nothing"),
-            };
+        let promise = match n.plan {
+            Some(plan) => Some(plan.to_string()),
+            // A row that spent something and never said what it would spend
+            // can only own up to it once it has stopped: a row still going is
+            // estimating, and one that has not billed yet has nothing to
+            // account for and keeps the quiet page a plain reply deserves.
+            None if row_ended(n.state) && !n.bills.is_empty() => Some(String::from("nothing")),
+            None if !n.bills.is_empty() || n.state == pearl_core::NodeState::Running => {
+                Some(String::from("estimating…"))
+            }
+            None => None,
+        };
+        if let Some(promise) = promise {
             lines.push(Line::from(vec![
                 Span::styled("promised", style::key()),
                 Span::styled(format!(" {promise}"), dim),
             ]));
         }
         for (i, bill) in n.bills.iter().enumerate() {
-            lines.push(chrome_round(bill_line(i + 1, bill, width), dim));
+            // The bill comes back already dressed: the round's number on its
+            // key, the note on the quiet style, and the mark of a round that
+            // did not work on its own.
+            lines.push(bill_line(i + 1, bill, width));
         }
         // A bill is written at the end of a round, so without this line the
         // report goes quiet for the whole wait the human is living through.

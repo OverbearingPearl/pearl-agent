@@ -1902,6 +1902,25 @@ impl<P: Provider + Sync> Runner<P> {
                             None
                         };
                         let total_outputs = outputs.len();
+                        // The round was charged when the model answered and its
+                        // tools ran after that, so what they did is written
+                        // onto the bill the round already has: the money and
+                        // the failure are one line's. A round that worked
+                        // writes nothing, and the first call that did not work
+                        // speaks for the round.
+                        if let Some(outcome) =
+                            asked
+                                .iter()
+                                .zip(outputs.iter())
+                                .find_map(|((at, _), output)| {
+                                    outcome_of(
+                                        completion.tool_calls[*at].function.name.as_str(),
+                                        output,
+                                    )
+                                })
+                        {
+                            self.queue.mark_round(id, outcome);
+                        }
                         for (index, ((at, args), output)) in asked.iter().zip(outputs).enumerate() {
                             let call = &completion.tool_calls[*at];
                             if let Some(notice) = output.notice.clone() {
@@ -2451,6 +2470,36 @@ fn work(completion: &Completion, root: Option<&Path>) -> String {
     // file being saved. A note carrying breaks was drawn as a row shorter than
     // its neighbours, so the bill at the end stood in a column of its own.
     pearl_core::one_line(&line)
+}
+
+/// What a round's tool did, when it was not what was asked.
+///
+/// The shell answers with a number and every other tool with its own words, so
+/// a command that came apart reads as `✗ 101` and a refusal as `✗ read-only:
+/// this launch does not write files`. Both are the same kind of news as far as
+/// a reader of the record is concerned, and both ride on the round's own bill.
+/// A round that worked says nothing.
+fn outcome_of(tool: &str, output: &pearl_tools::ToolOutput) -> Option<pearl_core::RoundOutcome> {
+    if !output.is_error {
+        return None;
+    }
+    if tool == "bash"
+        && let Some(code) = exit_code_of(&output.content)
+    {
+        return Some(pearl_core::RoundOutcome::Exit(code));
+    }
+    Some(pearl_core::RoundOutcome::Refused(output.content.clone()))
+}
+
+/// The number the shell printed as its own answer: `exit 101`, or `exit 127:
+/// the loader could not start it`.
+fn exit_code_of(content: &str) -> Option<i32> {
+    let rest = content.strip_prefix("exit ")?;
+    let digits: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '-')
+        .collect();
+    digits.parse().ok()
 }
 
 fn act(tool: &str, args: &Value, root: Option<&Path>) -> String {
