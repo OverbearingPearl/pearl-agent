@@ -108,6 +108,27 @@ async fn given_a_row_that_piped_a_stream_through_sed_when_the_answer_is_read_the
 
 #[rstest]
 #[tokio::test]
+async fn given_a_row_that_read_a_range_with_sed_when_the_answer_is_read_then_read_is_offered() {
+    let dir = TempDir::new().unwrap();
+    let plan = Plan::new(vec![vec![(
+        "bash",
+        r#"{"command":"sed -n '10,20p' a.txt"}"#,
+    )]]);
+    let asked = plan.asked.clone();
+    let mut a = setup(&dir, plan);
+    let (_id, _) = a.queue.append("read part of a.txt");
+    a.run().await.unwrap();
+
+    let asked = asked.lock().unwrap();
+    let got = answers(&asked[1]).pop().expect("a tool answer");
+    assert!(
+        got.contains("[the loop: read this with the read tool: offset 10, limit 11"),
+        "the sed range did not receive the read hint: {got}"
+    );
+}
+
+#[rstest]
+#[tokio::test]
 async fn given_a_row_that_read_with_sed_when_the_log_is_read_back_then_the_loop_s_words_are_absent()
 {
     let dir = TempDir::new().unwrap();

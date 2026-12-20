@@ -137,6 +137,48 @@ fn without_the_walk_in(command: &str) -> &str {
     }
 }
 
+/// The one sentence the loop adds when a turn asks for a file range through
+/// `sed -n 'A,Bp'` instead of the read tool. The log keeps the tool answer
+/// alone; the sentence is wire-only and appears at the tail of that answer.
+fn sed_range_nudge(command: &str) -> Option<String> {
+    let command = without_the_walk_in(command);
+    let mut parts = command.trim().splitn(2, char::is_whitespace);
+    if parts.next() != Some("sed") {
+        return None;
+    }
+    let rest = parts.next()?;
+    if !rest.starts_with("-n") {
+        return None;
+    }
+    let after_flag = rest[2..].trim_start();
+    if after_flag.contains('|') {
+        return None;
+    }
+    let (expr, path) = match after_flag.strip_prefix('\'') {
+        Some(quoted) => {
+            let (inside, tail) = quoted.split_once('\'')?;
+            (inside.trim(), tail.trim())
+        }
+        None => {
+            let (inside, tail) = after_flag.split_once(char::is_whitespace)?;
+            (inside.trim(), tail.trim())
+        }
+    };
+    if path.is_empty() || path.starts_with('|') || path.contains('|') {
+        return None;
+    }
+    let range = expr.strip_suffix('p')?.split_once(',')?;
+    let start: usize = range.0.parse().ok()?;
+    let end: usize = range.1.parse().ok()?;
+    if start == 0 || end < start {
+        return None;
+    }
+    Some(format!(
+        "read this with the read tool: offset {start}, limit {} -- it names the file and skips the baseline every shell command pays",
+        end - start + 1
+    ))
+}
+
 /// Whether the words name a file to write: a redirect outside quotes that is
 /// not to the null device and not from one stream to another. A pattern with
 /// a `>` in it and a `2>/dev/null` on the end of a read are both reads, and a
@@ -1228,6 +1270,12 @@ impl<P: Provider + Sync> Runner<P> {
         // refusing something else, and looping would spend the human's money
         // finding that out.
         let mut taught = false;
+        // How many rounds in a row have asked for exactly one tool call, and
+        // which read paths this row already saw. Both are wire-only reminders:
+        // they sit at the tail of a fresh tool answer and never enter the log.
+        let mut single_calls = 0usize;
+        let mut seen_reads: std::collections::HashMap<String, (usize, bool)> =
+            std::collections::HashMap::new();
         // One recovery per task. An endpoint that refuses the folded request
         // too is refusing something a shorter history will not fix.
         let mut overflowed = false;
@@ -1303,8 +1351,17 @@ impl<P: Provider + Sync> Runner<P> {
             // keeps every result whole, and the rule is deterministic: the
             // same history always folds to the same bytes, so replay and a
             // later round see one conversation.
+            let total_rounds = base_rounds.saturating_add(rounds);
+            let closing = total_rounds >= ROUND_HARD;
             let point = self.working_at();
-            let (mut request_messages, folded) = fold_request(&messages, point);
+            // A forced-answer round is already going to answer from what it
+            // has; folding here would rewrite the prefix and pay a cache miss
+            // for a request that will not reuse the smaller context.
+            let (mut request_messages, folded) = if closing {
+                (messages.clone(), pearl_context::Folded::default())
+            } else {
+                fold_request(&messages, point)
+            };
             let mut folded_count = folded.folded;
             let fold_before = self.last_fold;
             // The tool-output fold is cheap and deterministic; when even that
@@ -1316,7 +1373,7 @@ impl<P: Provider + Sync> Runner<P> {
                 .map(|m| estimate_text(&m.content))
                 .sum();
             let mut auto_paged = false;
-            if over_after_fold > point.saturating_add(point / 2) {
+            if !closing && over_after_fold > point.saturating_add(point / 2) {
                 auto_paged = self.auto_page(id, rounds)?;
                 if auto_paged {
                     messages = self.messages()?;
@@ -1324,6 +1381,9 @@ impl<P: Provider + Sync> Runner<P> {
                     request_messages = next;
                     folded_count = folded_count.max(more.folded);
                 }
+            }
+            if folded_count > fold_before || auto_paged {
+                seen_reads.clear();
             }
             if folded_count > fold_before {
                 self.last_fold = folded_count;
@@ -1342,7 +1402,6 @@ impl<P: Provider + Sync> Runner<P> {
                 .iter()
                 .map(|m| estimate_text(&m.content))
                 .sum::<u32>();
-            let total_rounds = base_rounds.saturating_add(rounds);
             let bills = self
                 .queue
                 .get(id)
@@ -1353,7 +1412,8 @@ impl<P: Provider + Sync> Runner<P> {
                 self.read_view,
                 prev_view,
                 folded_count > fold_before || auto_paged,
-                total_rounds >= ROUND_HARD,
+                closing,
+                static_prefix_tokens(&messages, &specs),
             ));
             request_messages.push(ChatMessage::new(
                 Role::User,
@@ -1655,14 +1715,70 @@ impl<P: Provider + Sync> Runner<P> {
                                 ChatMessage::tool_result(call.id.clone(), said).with_images(parts),
                             );
                         }
-                        for ((at, _), output) in asked.iter().zip(outputs) {
+                        let single_reminder = if asked.len() == 1 {
+                            single_calls += 1;
+                            (single_calls >= 3).then(|| {
+                                format!(
+                                    "{single_calls} rounds in a row have each asked for one call; the calls you already know you need belong in one message"
+                                )
+                            })
+                        } else {
+                            single_calls = 0;
+                            None
+                        };
+                        let total_outputs = outputs.len();
+                        for (index, ((at, args), output)) in asked.iter().zip(outputs).enumerate() {
                             let call = &completion.tool_calls[*at];
                             if let Some(notice) = output.notice.clone() {
                                 let _ = self.noticed(id, rounds, notice);
                             }
+                            let mut notes: Vec<String> = Vec::new();
+                            match call.function.name.as_str() {
+                                "read" => {
+                                    let mut paths: Vec<String> = Vec::new();
+                                    if let Some(path) = args.get("path").and_then(Value::as_str) {
+                                        paths.push(path.to_string());
+                                    }
+                                    if let Some(list) = args.get("paths").and_then(Value::as_array)
+                                    {
+                                        for path in list.iter().filter_map(Value::as_str) {
+                                            paths.push(path.to_string());
+                                        }
+                                    }
+                                    for path in paths {
+                                        if let Some((round, warned)) = seen_reads.get_mut(&path) {
+                                            if !*warned {
+                                                *warned = true;
+                                                notes.push(format!(
+                                                    "{path} was already read in round {round}"
+                                                ));
+                                            }
+                                        } else {
+                                            seen_reads.insert(path, (rounds, false));
+                                        }
+                                    }
+                                }
+                                "bash" => {
+                                    if let Some(command) =
+                                        args.get("command").and_then(Value::as_str)
+                                        && let Some(nudge) = sed_range_nudge(command)
+                                    {
+                                        notes.push(nudge);
+                                    }
+                                }
+                                _ => {}
+                            }
+                            if index + 1 == total_outputs
+                                && let Some(reminder) = &single_reminder
+                            {
+                                notes.push(reminder.clone());
+                            }
                             self.store
                                 .append_answered(call.id.clone(), output.content.clone())?;
-                            let said = truncate_output(&output.content);
+                            let mut said = truncate_output(&output.content);
+                            for note in notes {
+                                said.push_str(&format!("\n[the loop: {note}]"));
+                            }
                             messages.push(ChatMessage::tool_result(call.id.clone(), said));
                         }
                         // The round's line is one round-trip: the model's wait
@@ -1945,12 +2061,31 @@ fn answer_note(content: &str) -> String {
 /// the view. A steady prefix re-sends its whole prompt from cache, so the
 /// predicted cached half is the previous billed prompt; a fold or a fresh page
 /// starts the cache cold. The estimate is written to the bill beside it.
+/// The part of every request that does not change when old history is
+/// folded: the system statement and the tool schemas. After a fold the cache
+/// can still serve this much; predicting zero was needlessly pessimistic.
+fn static_prefix_tokens(messages: &[ChatMessage], specs: &[pearl_provider::ToolSpec]) -> u32 {
+    let system = messages
+        .first()
+        .filter(|m| m.role == Role::System)
+        .map(|m| estimate_text(&m.content))
+        .unwrap_or(0);
+    let tools = specs.iter().fold(0u32, |sum, spec| {
+        let args = serde_json::to_string(&spec.parameters).unwrap_or_default();
+        sum.saturating_add(estimate_text(&spec.name))
+            .saturating_add(estimate_text(&spec.description))
+            .saturating_add(estimate_text(&args))
+    });
+    system.saturating_add(tools)
+}
+
 fn predict_estimate(
     bills: &[pearl_core::Bill],
     view: u32,
     previous_view: u32,
     cache_reset: bool,
     closing: bool,
+    static_prefix: u32,
 ) -> pearl_core::Estimate {
     let Some(previous) = bills.last() else {
         return pearl_core::Estimate {
@@ -1967,7 +2102,7 @@ fn predict_estimate(
     };
     let up = (f64::from(view) * ratio).round() as u32;
     let cached = if cache_reset {
-        0
+        static_prefix.min(up)
     } else {
         previous.cost.up.min(up)
     };
