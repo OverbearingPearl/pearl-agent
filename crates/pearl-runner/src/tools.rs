@@ -221,6 +221,68 @@ impl ToolRegistry {
         }
     }
 
+    /// Commit this line of work, and only this line of work.
+    ///
+    /// The paths come from the ledger, not from the tree: a line that played
+    /// safe by naming its own paths in a `git add` had no commit to make once a
+    /// path was shared, so it made none. The commit is built through a scratch
+    /// index, so the repository's own index is untouched and no dirty file of
+    /// another line can ride along.
+    async fn commit_own(&mut self, args: Value) -> ToolOutput {
+        let root = self.workspace.root().to_path_buf();
+        let own = self.own_tasks();
+        let mut paths: Vec<String> = Vec::new();
+        for task in &own {
+            for path in self.ops.paths_of(task, &root) {
+                if !paths.contains(&path) {
+                    paths.push(path);
+                }
+            }
+        }
+        // Pearl's own state is never the human's work to commit.
+        paths.retain(|path| !self.is_our_state(std::path::Path::new(path)));
+        if paths.is_empty() {
+            return ToolOutput::ok(String::from(
+                "nothing to commit: this line of work has written no path",
+            ));
+        }
+        let message = args
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| self.commit_message(&paths));
+        match pearl_tools::commit::commit_paths(&root, &paths, &message) {
+            Ok(done) if done.empty => ToolOutput::ok(format!(
+                "nothing to commit: {} path(s) of this line already match HEAD",
+                paths.len()
+            )),
+            Ok(done) => ToolOutput::ok(format!(
+                "committed {} path(s) as {}: {}",
+                done.paths.len(),
+                done.head.unwrap_or_default(),
+                done.paths.join(", ")
+            )),
+            Err(e) => ToolOutput::err(format!("cannot commit this line's paths: {e}")),
+        }
+    }
+
+    /// The message a commit made without one names the work it belongs to, so
+    /// the log says whose commit this is without anyone having to guess.
+    fn commit_message(&self, paths: &[String]) -> String {
+        let who = if self.task.is_empty() {
+            String::from("pearl")
+        } else {
+            self.task.clone()
+        };
+        let first = paths.first().map(String::as_str).unwrap_or("nothing");
+        let more = paths.len().saturating_sub(1);
+        if more == 0 {
+            format!("{who}: {first}")
+        } else {
+            format!("{who}: {first} and {more} more")
+        }
+    }
+
     /// The workspace the file tools act on, for revert and snapshots.
     pub fn workspace(&self) -> &Workspace {
         &self.workspace
@@ -439,6 +501,11 @@ impl ToolRegistry {
                 "Take this row's writes back.",
                 json!({"type":"object","properties":{}}),
             ));
+            specs.push(ToolSpec::new(
+                "commit",
+                "Commit exactly what this line of work wrote, and nothing else in the tree. The commit is built from the ledger's paths through an index of its own, so another line's staged or dirty file cannot ride along; a line that has nothing new reports that instead of failing. Optional `message`.",
+                json!({"type":"object","properties":{"message":{"type":"string"}}}),
+            ));
         }
         specs
     }
@@ -455,6 +522,10 @@ impl ToolRegistry {
                 Err(said) => ToolOutput::err(said),
             },
             "bash" => self.bash_revertible(args).await,
+            "commit" => match self.write_access().await {
+                Ok((_guard, _policy)) => self.commit_own(args).await,
+                Err(said) => ToolOutput::err(said),
+            },
             "revert" => match self.take_back() {
                 Ok(undone) if undone.paths == 0 => {
                     ToolOutput::err(String::from("this row has nothing to restore"))
