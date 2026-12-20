@@ -39,3 +39,7 @@ children/
 # memory, like the log above, and not source. The whole directory is ignored
 # so a note written mid-run never turns into a commit nobody asked for.
 .workbuddy/
+
+# A cargo target directory named inside the workspace: verification writes it
+# here and none of it is work, so a build must not show up as untracked.
+/.cargo-check-target/
