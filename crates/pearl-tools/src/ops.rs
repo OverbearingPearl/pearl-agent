@@ -7,7 +7,7 @@
 //! restores from it, without asking the loop for permission.
 
 use crate::baseline::{Baseline, Own, Seen};
-use crate::scope::Scope;
+use crate::scope::{Scope, skip_name};
 use crate::snapshots::{FileSnapshot, Kept, SnapshotStore};
 use std::collections::HashMap;
 use std::io;
@@ -72,15 +72,93 @@ struct Landed {
     after: Option<FileSnapshot>,
 }
 
+/// How many paths a note names before it summarises the rest.
+const ELSEWHERE_NAMES: usize = 8;
+/// How many characters a note may spend on the flat list of paths.
+const ELSEWHERE_CHARS: usize = 1_200;
+
 fn paths_to_note(paths: &[PathBuf]) -> Option<String> {
-    if paths.is_empty() {
+    // Machinery is not another line's work. A cargo target directory changes
+    // by the thousand on every build, and naming those paths once cost a row
+    // 140k tokens of context and a fold on every round.
+    let mut kept: Vec<&PathBuf> = paths
+        .iter()
+        .filter(|path| {
+            !path
+                .components()
+                .any(|c| c.as_os_str().to_str().is_some_and(skip_name))
+        })
+        .collect();
+    if kept.is_empty() {
         return None;
     }
-    let names: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
-    Some(format!(
+    kept.sort();
+    kept.dedup();
+    let names: Vec<String> = kept.iter().map(|p| p.display().to_string()).collect();
+    let flat = format!(
         "elsewhere in this workspace, other work changed {}",
         names.join(", ")
+    );
+    if names.len() <= ELSEWHERE_NAMES && flat.len() <= ELSEWHERE_CHARS {
+        return Some(flat);
+    }
+    // Too many paths to spell out: name the first few and group the rest
+    // under the directory they share, so the model still knows what moved
+    // without paying a token for every file.
+    let prefix = common_prefix(&kept);
+    let head = "elsewhere in this workspace, other work changed ";
+    let mut shown: Vec<String> = Vec::new();
+    let mut used = head.len();
+    for name in &names {
+        let add = name.len() + if shown.is_empty() { 0 } else { 2 };
+        if shown.len() >= ELSEWHERE_NAMES || (used + add > ELSEWHERE_CHARS && !shown.is_empty()) {
+            break;
+        }
+        shown.push(name.clone());
+        used += add;
+    }
+    let rest = &kept[shown.len()..];
+    let mut groups: HashMap<&str, usize> = HashMap::new();
+    for path in rest {
+        let rel = path.strip_prefix(&prefix).unwrap_or(path);
+        let key = rel
+            .parent()
+            .and_then(|p| p.components().next())
+            .and_then(|c| c.as_os_str().to_str())
+            .filter(|dir| !dir.is_empty() && *dir != ".")
+            .unwrap_or(".");
+        *groups.entry(key).or_default() += 1;
+    }
+    let mut grouped: Vec<(&str, usize)> = groups.into_iter().collect();
+    grouped.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    let mut locations: Vec<String> = grouped
+        .iter()
+        .take(4)
+        .map(|(dir, n)| format!("{dir} ({n})"))
+        .collect();
+    if grouped.len() > 4 {
+        locations.push(format!("{} other places", grouped.len() - 4));
+    }
+    Some(format!(
+        "{head}{}, and {} more under {}",
+        shown.join(", "),
+        rest.len(),
+        locations.join(", ")
     ))
+}
+
+/// The deepest directory every path shares, so a grouped note names a path
+/// relative to the workspace's own root rather than repeating it.
+fn common_prefix(paths: &[&PathBuf]) -> PathBuf {
+    let mut prefix = paths.first().map(|p| p.to_path_buf()).unwrap_or_default();
+    for path in paths.iter().skip(1) {
+        while !path.starts_with(&prefix) {
+            if !prefix.pop() {
+                break;
+            }
+        }
+    }
+    prefix
 }
 
 impl Entry {
@@ -624,6 +702,12 @@ impl Ops {
         let mut paths: Vec<String> = Vec::new();
         let mut push = |path: &PathBuf| {
             let name = relative_name(root, path);
+            if std::path::Path::new(&name)
+                .components()
+                .any(|c| c.as_os_str().to_str().is_some_and(skip_name))
+            {
+                return;
+            }
             if !paths.contains(&name) {
                 paths.push(name);
             }

@@ -92,3 +92,23 @@ fn given_a_glob_that_matches_nothing_when_the_search_runs_then_it_says_so_rather
     assert!(found.hits.is_empty());
     assert_eq!(found.files, 0);
 }
+
+#[test]
+fn given_a_cargo_target_dir_in_the_workspace_when_the_scope_is_read_then_the_build_output_is_hidden()
+ {
+    let dir = tempfile::TempDir::new().unwrap();
+    fs::create_dir_all(dir.path().join(".cargo-check-target/debug")).unwrap();
+    fs::create_dir_all(dir.path().join("src")).unwrap();
+    fs::write(
+        dir.path().join(".cargo-check-target/debug/fingerprint"),
+        "melpa\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("src/lib.rs"), "// melpa\n").unwrap();
+
+    let scope = Scope::new(dir.path());
+    assert!(scope.hidden(Path::new(".cargo-check-target/debug/fingerprint")));
+
+    let found = search::lines_with_scope(dir.path(), None, "melpa", false, None, &scope).unwrap();
+    assert_eq!(found.hits, vec!["src/lib.rs:1:// melpa".to_string()]);
+}

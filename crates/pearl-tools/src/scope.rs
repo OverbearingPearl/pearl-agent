@@ -14,7 +14,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// Directories never discovered, whatever git's rules say. Version control
 /// and build output are machinery, not work, and pearl's own scratch is the
 /// record of the conversation rather than part of it.
-const SKIP_DIRS: &[&str] = &[".git", "target", "node_modules", "dist", ".cache"];
+const SKIP_DIRS: &[&str] = &[
+    ".git",
+    "target",
+    "node_modules",
+    "dist",
+    ".cache",
+    // A cargo target directory named inside the workspace: every build
+    // rewrites thousands of files under it, and none of them is work.
+    ".cargo-check-target",
+];
 
 /// Files an operating system writes to hold folder view state. They are not
 /// work, and they turn up even where git's ignore rules do not reach -- a

@@ -548,3 +548,82 @@ fn given_a_root_checkout_when_a_command_commits_there_then_the_row_still_counts_
 
     assert_eq!(ops.commits_of("task-a"), Some(1));
 }
+
+#[rstest]
+fn given_only_build_output_when_another_row_asks_then_the_note_stays_silent() {
+    let dir = TempDir::new().unwrap();
+    let ops = Ops::new();
+    for (i, rel) in [
+        ".cargo-check-target/debug/build/a/fingerprint",
+        ".cargo-check-target/debug/incremental/b/query-cache.bin",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let path = dir.path().join(rel);
+        ops.record_file(
+            i as u64,
+            "theirs",
+            "cargo check",
+            path,
+            None,
+            b"build".to_vec(),
+        );
+    }
+
+    assert!(
+        ops.elsewhere(&[String::from("mine")]).is_none(),
+        "a build directory was reported as another line's work"
+    );
+}
+
+#[rstest]
+fn given_many_changed_source_files_when_another_row_asks_then_the_note_is_bounded_and_grouped() {
+    let dir = TempDir::new().unwrap();
+    let ops = Ops::new();
+    let mut op = 0u64;
+    for i in 0..40 {
+        ops.record_file(
+            op,
+            "theirs",
+            "edit source",
+            dir.path().join(format!("crates/f{i:03}.rs")),
+            None,
+            b"source".to_vec(),
+        );
+        op += 1;
+    }
+    for i in 0..3 {
+        ops.record_file(
+            op,
+            "theirs",
+            "edit docs",
+            dir.path().join(format!("docs/d{i}.md")),
+            None,
+            b"docs".to_vec(),
+        );
+        op += 1;
+    }
+
+    let said = ops
+        .elsewhere(&[String::from("mine")])
+        .expect("nothing said about a whole tree of writes");
+
+    assert!(
+        said.starts_with("elsewhere in this workspace, other work changed "),
+        "{said}"
+    );
+    assert!(
+        said.contains("more under") && said.contains("crates") && said.contains("docs"),
+        "the note did not summarise the rest by directory: {said}"
+    );
+    assert!(
+        said.len() < 1_600,
+        "a many-file change produced an unbounded note of {} chars",
+        said.len()
+    );
+    assert!(
+        !said.contains("f039.rs"),
+        "the note still names every file instead of grouping them: {said}"
+    );
+}
