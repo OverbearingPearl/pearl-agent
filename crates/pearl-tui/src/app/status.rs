@@ -175,7 +175,14 @@ impl App {
                 }
             }
             "R" => self.queue.can(id, Act::Retry).then_some(row),
-            "!" => self.queue.can(id, Act::Start).then_some(row),
+            // `!` reaches the end of the list, so it is on the row only while
+            // there is something from here down that a resume held or a pause
+            // stopped: a key that would free nothing is not a key to offer.
+            "!" => self
+                .queue
+                .can_start_from(id)
+                .then_some(row)
+                .filter(|_| self.queue.can(id, Act::Start)),
             // A row is only offered the key that takes a move back when there
             // is a move to take back: the row is a keyboard, and a key it
             // would refuse is not on it.

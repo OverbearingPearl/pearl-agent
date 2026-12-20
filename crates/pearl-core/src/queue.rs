@@ -59,6 +59,27 @@ pub enum QueueError {
 
 type Result<T> = std::result::Result<T, QueueError>;
 
+/// What one `start here` did.
+///
+/// The surface says how many rows will run, so the queue counts them and does
+/// not leave the surface to count events: a topic opens for its parts and runs
+/// nothing itself, a row a launch both held and paused was two facts about one
+/// row, and a row that was already free raises no event at all. Events are not
+/// rows, so the number the human reads has to come from here.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Started {
+    /// Task rows that are dispatchable now: queued, not held, and not a topic.
+    pub rows: usize,
+    /// Rows whose question to the human was dropped on the way, because a
+    /// question from an earlier process has no loop to answer it.
+    pub dropped_questions: usize,
+    /// Unsettled rows before the chosen one that are still held: what the
+    /// human is being told stays where it is.
+    pub stayed: usize,
+    /// What the queue reported upward.
+    pub events: Vec<Event>,
+}
+
 /// The task tree. Serialize it to persist the list; deserialize to resume.
 ///
 /// Cloning the queue does not copy the tree: every clone points at the same
@@ -875,12 +896,20 @@ impl Queue {
         self.tree().retry(id)
     }
 
-    /// Let the focused row and every row after it go on from a list a resume
-    /// held. Earlier rows and their subtrees stay held, so the row the human
-    /// pointed at is where the work starts again. The place the row sits in
-    /// opens too: a held topic would otherwise keep all of its parts waiting.
-    pub fn start_from(&self, id: NodeId) -> Result<Vec<Event>> {
+    /// Let this row and every row after it on its level go on, from a list a
+    /// resume held or a pause stopped. It runs to the end of the list: earlier
+    /// rows and their subtrees stay held, so the row the human pointed at is
+    /// where the work starts again. The place the row sits in opens too: a
+    /// held topic would otherwise keep all of its parts waiting.
+    pub fn start_from(&self, id: NodeId) -> Result<Started> {
         self.tree().start_from(id)
+    }
+
+    /// Whether `!` on this row would let anything run: something from here to
+    /// the end of the list that a resume held or a pause stopped. The surface
+    /// asks this so a key that would free nothing is not on the row.
+    pub fn can_start_from(&self, id: NodeId) -> bool {
+        self.tree().can_start_from(id)
     }
 
     /// Cancel a task and, recursively, its unfinished children.
@@ -2044,7 +2073,53 @@ impl Tree {
     /// The resume promise has a starting point: this row, then the rest of
     /// the list below it. Nothing here starts a round -- that is the
     /// runner's job -- and nothing earlier on the list is woken up.
-    fn start_from(&mut self, id: NodeId) -> Result<Vec<Event>> {
+    fn start_from(&mut self, id: NodeId) -> Result<Started> {
+        let (rows, stayed) = self.start_levers(id)?;
+        let mut started = Started {
+            stayed,
+            ..Started::default()
+        };
+        for row in rows {
+            let before = self.node(row)?;
+            // A row counts as started only when this press is what freed it.
+            let freed = before.held
+                || matches!(before.state, NodeState::Paused | NodeState::AwaitingInput);
+            if before.state == NodeState::AwaitingInput {
+                // The question went with the earlier process: there is no loop
+                // on this side waiting for the answer. Counted so the surface
+                // can say so instead of dropping a question in silence.
+                started.dropped_questions += 1;
+            }
+            started.events.extend(self.release(row)?);
+            // A row runs when it is a task, queued and free. A topic opens for
+            // its parts and runs nothing itself, which is why the count is
+            // read off the nodes and never off the events.
+            let after = self.node(row)?;
+            if freed
+                && after.form != Form::Topic
+                && after.state == NodeState::Queued
+                && !after.held
+            {
+                started.rows += 1;
+            }
+        }
+        Ok(started)
+    }
+
+    fn can_start_from(&mut self, id: NodeId) -> bool {
+        let Ok((rows, _)) = self.start_levers(id) else {
+            return false;
+        };
+        rows.into_iter()
+            .filter_map(|row| self.nodes.get(&row))
+            .any(|n| n.held || matches!(n.state, NodeState::Paused | NodeState::AwaitingInput))
+    }
+
+    /// Every row `start here` would touch, in the order it touches them: the
+    /// path of places above the chosen row, then every unsettled row from it
+    /// to the end of its level. One list, so the key that is offered and the
+    /// key that acts cannot answer differently.
+    fn start_levers(&mut self, id: NodeId) -> Result<(Vec<NodeId>, usize)> {
         let node = self.node(id)?.clone();
         if !Verb::Start.accepts_form(node.state, node.held, node.form) {
             return Err(Verb::Start.wrong_state(id, node.state));
@@ -2067,15 +2142,24 @@ impl Tree {
             rows.push(parent);
             ancestor = self.node(parent)?.parent;
         }
-        for row in side.into_iter().skip(at) {
+        for row in side.iter().copied().skip(at) {
             self.collect_unsettled(row, &mut rows);
         }
-
-        let mut events = Vec::new();
-        for row in rows {
-            events.extend(self.release(row)?);
+        // How many unsettled rows stand before the chosen one: the sentence
+        // the surface answers with says what stays where it is, so the human
+        // is told the whole effect of a key that reaches the end of the list.
+        let mut stayed = Vec::new();
+        for row in side.iter().copied().take(at) {
+            self.collect_unsettled(row, &mut stayed);
         }
-        Ok(events)
+        // A topic among the rows before is not work of its own; nothing under
+        // a held topic runs, so the count is of rows that would otherwise run.
+        let stayed = stayed
+            .into_iter()
+            .filter_map(|row| self.nodes.get(&row))
+            .filter(|n| n.form != Form::Topic && n.held)
+            .count();
+        Ok((rows, stayed))
     }
 
     fn collect_unsettled(&self, id: NodeId, into: &mut Vec<NodeId>) {
@@ -2096,21 +2180,28 @@ impl Tree {
     fn release(&mut self, id: NodeId) -> Result<Vec<Event>> {
         let node = self.node(id)?.clone();
         let mut events = Vec::new();
-        if node.held {
+        let was_held = node.held;
+        if was_held {
             self.node_mut(id)?.held = false;
-            events.push(Event::Resumed { id });
         }
+        // One row, one resume: a row a launch both held and paused was two
+        // facts about the same row, and reporting two `Resumed` for it made
+        // every reader that counts events count the row twice.
+        let mut resumed = was_held;
         match node.state {
             NodeState::Paused => {
                 events.push(self.set_state(id, NodeState::Queued)?);
-                events.push(Event::Resumed { id });
+                resumed = true;
             }
             NodeState::AwaitingInput => {
                 self.node_mut(id)?.question = None;
                 events.push(self.set_state(id, NodeState::Queued)?);
-                events.push(Event::Resumed { id });
+                resumed = true;
             }
             _ => {}
+        }
+        if resumed {
+            events.push(Event::Resumed { id });
         }
         Ok(events)
     }

@@ -120,3 +120,83 @@ gwt! {
         assert!(q.next_queued().is_none(), "an answer became work again");
     }
 }
+
+gwt! {
+    given "a restored list where the chosen row is both held and paused, inside a held topic"
+    when "the human starts from that row"
+    then "the count is of rows that will run: no topic and no row counted twice" {
+        let source = Queue::new();
+        let (topic, _) = source.topic("console").unwrap();
+        let (first, _) = source.add_child(topic, "earlier part").unwrap();
+        let (second, _) = source.add_child(topic, "chosen part").unwrap();
+        source.start(second).unwrap();
+        // A row a launch held and a pause stopped: two facts about one row.
+        source.hold(second, "stopped at the lexer").unwrap();
+        let q = Queue::new();
+        q.restore(&source.snapshot()).unwrap();
+        q.focus_on(second).unwrap();
+
+        let started = q.start_from(second).unwrap();
+
+        assert_eq!(started.rows, 1, "the count is not of rows: {started:?}");
+        assert_eq!(started.stayed, 1, "the earlier part was not counted as staying");
+        assert!(!q.get(second).unwrap().held);
+        assert_eq!(q.get(second).unwrap().state, NodeState::Queued);
+        assert_eq!(q.get(second).unwrap().state, NodeState::Queued);
+        assert!(q.get(first).unwrap().held, "an earlier part began on its own");
+        let resumes = started
+            .events
+            .iter()
+            .filter(|e| matches!(e, pearl_core::Event::Resumed { id } if *id == second))
+            .count();
+        assert_eq!(resumes, 1, "one row was resumed twice: {started:?}");
+    }
+}
+
+gwt! {
+    given "a restored list whose chosen row waits on a question"
+    when "the human starts from it"
+    then "the surface is told that a question went with the row" {
+        let source = Queue::new();
+        let (id, _) = source.append("which file?");
+        source.start(id).unwrap();
+        source.ask(id, "which file do you mean?").unwrap();
+        let q = Queue::new();
+        q.restore(&source.snapshot()).unwrap();
+
+        let started = q.start_from(id).unwrap();
+
+        assert_eq!(started.dropped_questions, 1, "a question went silently: {started:?}");
+        assert_eq!(started.rows, 1);
+    }
+}
+
+gwt! {
+    given "a restored list whose chosen row is already free"
+    when "the human starts from it again"
+    then "nothing is left to start, and the key is no longer offered" {
+        let q = Queue::new();
+        let (a, _) = q.append("first");
+        let (b, _) = q.append("second");
+        let q = {
+            let snapshot = q.snapshot();
+            let fresh = Queue::new();
+            fresh.restore(&snapshot).unwrap();
+            fresh
+        };
+        let _ = a;
+
+        assert!(q.can_start_from(b), "the key was not offered on a held row");
+        let started = q.start_from(b).unwrap();
+        assert_eq!(started.rows, 1);
+        assert_eq!(started.stayed, 1, "the row before was not counted as staying");
+
+        assert!(
+            !q.can_start_from(b),
+            "the key is still offered with nothing left to free"
+        );
+        let again = q.start_from(b).unwrap();
+        assert_eq!(again.rows, 0, "an empty press claimed rows would run: {again:?}");
+        assert!(again.events.is_empty(), "an empty press raised events: {again:?}");
+    }
+}

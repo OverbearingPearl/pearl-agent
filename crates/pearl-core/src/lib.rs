@@ -41,7 +41,7 @@ pub use gauge::{Charge, Gauge};
 pub use id::NodeId;
 pub use node::{Form, Frame, Node, NodeState, Position, Report, Request, Steering};
 pub use plan::Plan;
-pub use queue::{Queue, QueueError};
+pub use queue::{Queue, QueueError, Started};
 pub use scheduler::Scheduler;
 pub use settings::{Effort, Keys, Settings};
 pub use verb::Verb;

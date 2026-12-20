@@ -35,8 +35,12 @@ fn given_a_resumed_list_when_start_is_pressed_on_the_middle_row_then_the_screen_
 
     let after = screen(&app, 180, 20);
     assert!(
-        after.contains("start here: 2 row(s) will run"),
+        after.contains("start here: 2 rows run"),
         "the surface did not say what started: {after}"
+    );
+    assert!(
+        after.contains("1 earlier row stays held"),
+        "the surface did not say what it left behind: {after}"
     );
     assert_eq!(q.next_queued(), Some(b), "the chosen row was not first");
     assert!(q.get(a).unwrap().held, "an earlier row began on its own");

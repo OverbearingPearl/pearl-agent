@@ -37,6 +37,10 @@ pub enum Verb {
     /// Start a settled task again, with the words it already has.
     Retry,
     /// Let this row and the ones after it go on, from a list a resume held.
+    ///
+    /// A row a launch left waiting on a question has no loop on this side of
+    /// the resume: the key puts it back in line carrying what the human
+    /// already said, and the surface says that a question went with it.
     Start,
 }
 
