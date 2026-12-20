@@ -25,13 +25,19 @@ enum Entry {
         files: Vec<Landed>,
         root: PathBuf,
         head: Option<String>,
-        /// How many commits `HEAD` took on while this command ran, measured
-        /// once when the op is recorded: the two snapshots already hold both
-        /// ends of the range, and a later question about a row would have to
-        /// ask git again for a range no snapshot covers any more. `None` when
-        /// the tree cannot say -- no repository, or a `HEAD` the snapshot did
-        /// not read.
+        /// How many commits this command left, in the root repository and in
+        /// every nested checkout it committed in, measured once when the op is
+        /// recorded: the two snapshots already hold both ends of the range,
+        /// and a later question about a row would have to ask git again for a
+        /// range no snapshot covers any more. `None` when the tree cannot say
+        /// -- no repository, or a `HEAD` the snapshot did not read.
         commits: Option<u32>,
+        /// The nested checkouts whose `HEAD` moved while this command ran: the
+        /// directory relative to `root`, and the `HEAD` before it. A workspace
+        /// of submodules keeps one history per module, so a commit in
+        /// `pearl-agent` leaves the root's `HEAD` alone; without this the undo
+        /// sentence said no commit had landed.
+        moved: Vec<(PathBuf, String)>,
     },
     File {
         task: String,
@@ -147,6 +153,37 @@ fn commits_since(root: &Path, head: Option<&str>) -> Option<u32> {
     commits_between(root, head?, "HEAD")
 }
 
+/// How many commits a command left, across every repository the two
+/// snapshots read a `HEAD` from: the root, then each nested checkout whose
+/// `HEAD` moved. `None` when nothing could be measured at all.
+fn commits_of_heads(root: &Path, head: Option<&str>, moved: &[(PathBuf, String)]) -> Option<u32> {
+    let mut total = None;
+    let mut add = |n: Option<u32>| {
+        if let Some(n) = n {
+            total = Some(total.unwrap_or(0) + n);
+        }
+    };
+    add(commits_since(root, head));
+    for (rel, from) in moved {
+        add(commits_since(&root.join(rel), Some(from)));
+    }
+    total
+}
+
+/// The nested checkouts the two snapshots read different `HEAD`s for, root
+/// excluded: the root's own head is carried beside them.
+fn moved_heads(before: &Baseline, after: &Baseline) -> Vec<(PathBuf, String)> {
+    after
+        .heads()
+        .iter()
+        .filter(|(rel, _)| !rel.as_os_str().is_empty())
+        .filter_map(|(rel, to)| {
+            let (_, from) = before.heads().iter().find(|(was, _)| was == rel)?;
+            (from != to).then(|| (rel.clone(), from.clone()))
+        })
+        .collect()
+}
+
 /// How many commits lie in `from..to`, when git can count them.
 ///
 /// `from` is whatever the snapshot read -- a sha, since `head_of` resolves the
@@ -244,10 +281,11 @@ impl Ops {
         let root = before.root();
         // A command that committed nothing leaves `HEAD` where it was, and a
         // row of them costs no process: the snapshot already read both ends.
-        let commits = match (before.head(), after.head()) {
-            (Some(from), Some(to)) => commits_between(root, from, to),
-            _ => None,
-        };
+        // A commit in a nested checkout leaves the root's `HEAD` exactly where
+        // it was, so both ends are compared per repository, not at the root
+        // alone.
+        let moved = moved_heads(before, after);
+        let commits = commits_of_heads(root, before.head(), &moved);
         let files = changed
             .into_iter()
             .map(|(path, was, is)| Landed {
@@ -265,6 +303,7 @@ impl Ops {
                 root: before.root().to_path_buf(),
                 head: before.head().map(str::to_string),
                 commits,
+                moved,
             },
         );
         Ok(())
@@ -694,16 +733,23 @@ impl Ops {
             for (_, entry) in &mine {
                 match entry {
                     Entry::Shell {
-                        files, root, head, ..
+                        files,
+                        root,
+                        head,
+                        moved,
+                        ..
                     } => {
                         for file in files {
                             file.before.restore(&file.path, snapshots.as_deref())?;
                             paths += 1;
                         }
                         // The command's first snapshot names the `HEAD` the
-                        // commit count is read from; the files undo does not
-                        // reach git either way.
-                        commits = commits_since(root, head.as_deref());
+                        // commit count is read from, in the root and in every
+                        // nested checkout the command committed in; the files
+                        // undo does not reach git either way.
+                        if let Some(n) = commits_of_heads(root, head.as_deref(), moved) {
+                            commits = Some(n);
+                        }
                     }
                     Entry::File { path, before, .. } => {
                         before.restore(path, snapshots.as_deref())?;

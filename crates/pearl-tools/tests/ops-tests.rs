@@ -453,3 +453,98 @@ fn given_a_linked_worktree_when_a_command_commits_there_then_the_row_counts_one_
         "a commit made in a linked worktree was not counted"
     );
 }
+
+/// A workspace of submodules keeps one history per module: a commit inside
+/// `pearl-agent` leaves the superproject's `HEAD` exactly where it was. Reading
+/// only the root's head counted every such commit as none, so no row ever
+/// wore the committed badge.
+#[rstest]
+fn given_a_nested_checkout_when_a_command_commits_there_then_the_row_counts_one_commit() {
+    let dir = TempDir::new().unwrap();
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "pearl")
+            .env("GIT_AUTHOR_EMAIL", "pearl@example.com")
+            .env("GIT_COMMITTER_NAME", "pearl")
+            .env("GIT_COMMITTER_EMAIL", "pearl@example.com")
+            .output()
+            .expect("git");
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(dir.path(), &["init", "-q", "--initial-branch=main"]);
+    std::fs::write(dir.path().join("root.txt"), "root").unwrap();
+    git(dir.path(), &["add", "root.txt"]);
+    git(dir.path(), &["commit", "-q", "-m", "root"]);
+
+    let sub = dir.path().join("pearl-agent");
+    std::fs::create_dir_all(&sub).unwrap();
+    git(&sub, &["init", "-q", "--initial-branch=main"]);
+    std::fs::write(sub.join("a.txt"), "first").unwrap();
+    git(&sub, &["add", "a.txt"]);
+    git(&sub, &["commit", "-q", "-m", "first"]);
+
+    let ops = Ops::new();
+    let before = Baseline::capture(dir.path()).unwrap();
+    std::fs::write(sub.join("a.txt"), "second").unwrap();
+    git(&sub, &["add", "a.txt"]);
+    git(&sub, &["commit", "-q", "-m", "second"]);
+    let after = Baseline::capture(dir.path()).unwrap();
+    ops.record_shell(ops.next_op(), "task-a", "git commit", &before, &after)
+        .unwrap();
+
+    assert_eq!(
+        ops.commits_of("task-a"),
+        Some(1),
+        "a commit made in a nested repository was not counted"
+    );
+    let undone = ops.take_back("task-a").unwrap();
+    assert!(
+        undone.note().contains("1 commit landed since"),
+        "the undo said nothing about the commit it does not reach: {:?}",
+        undone.note()
+    );
+}
+
+#[rstest]
+fn given_a_root_checkout_when_a_command_commits_there_then_the_row_still_counts_one_commit() {
+    let dir = TempDir::new().unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir.path())
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "pearl")
+            .env("GIT_AUTHOR_EMAIL", "pearl@example.com")
+            .env("GIT_COMMITTER_NAME", "pearl")
+            .env("GIT_COMMITTER_EMAIL", "pearl@example.com")
+            .output()
+            .expect("git");
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init", "-q", "--initial-branch=main"]);
+    std::fs::write(dir.path().join("a.txt"), "first").unwrap();
+    git(&["add", "a.txt"]);
+    git(&["commit", "-q", "-m", "first"]);
+
+    let ops = Ops::new();
+    let before = Baseline::capture(dir.path()).unwrap();
+    std::fs::write(dir.path().join("a.txt"), "second").unwrap();
+    git(&["add", "a.txt"]);
+    git(&["commit", "-q", "-m", "second"]);
+    let after = Baseline::capture(dir.path()).unwrap();
+    ops.record_shell(ops.next_op(), "task-a", "git commit", &before, &after)
+        .unwrap();
+
+    assert_eq!(ops.commits_of("task-a"), Some(1));
+}

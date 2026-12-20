@@ -93,11 +93,15 @@ fn absolute(path: &Path) -> PathBuf {
 #[derive(Debug, Clone)]
 pub struct Baseline {
     root: PathBuf,
-    /// What the repository's `HEAD` said when the snapshot was taken, when
-    /// this tree is a checkout of one. Undoing an op puts files back; a commit
-    /// the op made moves this and nothing in the snapshot follows it, so the
-    /// sentence the human reads has to name what stood still.
-    head: Option<String>,
+    /// What every repository's `HEAD` said when the snapshot was taken: the
+    /// root first, under the empty path, then each nested checkout by its
+    /// directory. Undoing an op puts files back; a commit the op made moves a
+    /// `HEAD` and nothing in the snapshot follows it, so the sentence the
+    /// human reads has to name what stood still. A workspace of submodules
+    /// keeps one history per module -- a commit in `pearl-agent` leaves the
+    /// superproject's `HEAD` exactly where it was, so a snapshot that read
+    /// only the root counted that commit as none.
+    heads: Vec<(PathBuf, String)>,
     files: HashMap<PathBuf, FileSnapshot>,
     /// The bytes themselves, shared with every other op that captured into the
     /// same store. Held here so an entry outliving its ledger can still be
@@ -261,7 +265,7 @@ impl Baseline {
             Ok(())
         })?;
         Ok(Self {
-            head: head_of(&root),
+            heads: heads_of(&root),
             root,
             files,
             snapshots,
@@ -274,9 +278,18 @@ impl Baseline {
         &self.root
     }
 
-    /// `HEAD` as it stood at capture, when the tree is a checkout.
+    /// `HEAD` of the root as it stood at capture, when the tree is a checkout.
     pub fn head(&self) -> Option<&str> {
-        self.head.as_deref()
+        self.heads
+            .iter()
+            .find(|(rel, _)| rel.as_os_str().is_empty())
+            .map(|(_, sha)| sha.as_str())
+    }
+
+    /// Every repository in the tree, root first, each by its directory
+    /// relative to the root and the `HEAD` it stood on.
+    pub fn heads(&self) -> &[(PathBuf, String)] {
+        &self.heads
     }
 
     /// The paths whose bytes differ between two snapshots, with both sides.
@@ -439,6 +452,48 @@ fn head_of(root: &Path) -> Option<String> {
         }
     }
     None
+}
+
+/// Every checkout the tree holds, root first under the empty path.
+fn heads_of(root: &Path) -> Vec<(PathBuf, String)> {
+    let mut heads = Vec::new();
+    if let Some(sha) = head_of(root) {
+        heads.push((PathBuf::new(), sha));
+    }
+    let mut nested = Vec::new();
+    find_checkouts(root, root, &mut nested);
+    nested.sort();
+    heads.extend(nested);
+    heads
+}
+
+/// The nested repositories below `dir`, by path relative to `root`. The walk
+/// stops at the names discovery never reaches, so build output costs a
+/// baseline nothing, and it does not follow a symlink -- a directory loop
+/// would hang the snapshot. Neither a directory read nor a ref read starts a
+/// process: this runs before and after every command.
+fn find_checkouts(root: &Path, dir: &Path, found: &mut Vec<(PathBuf, String)>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+        if !is_dir {
+            continue;
+        }
+        let name = entry.file_name();
+        if scope::skip_name(&name.to_string_lossy()) {
+            continue;
+        }
+        let path = entry.path();
+        if path.join(".git").exists() {
+            if let Some(sha) = head_of(&path) {
+                let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
+                found.push((rel, sha));
+            }
+        }
+        find_checkouts(root, &path, found);
+    }
 }
 
 fn visit(
