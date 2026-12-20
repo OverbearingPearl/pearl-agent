@@ -9,6 +9,7 @@ use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Delta, Provider, ProviderError, Usage};
 use pearl_runner::Runner;
 use rstest::rstest;
+use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
 /// A provider that streams two pieces, sleeps between them so the clock has
@@ -109,6 +110,55 @@ async fn given_a_provider_that_loses_the_socket_before_its_first_delta_when_one_
     let node = runner.queue.get(id).expect("the task vanished");
     assert_eq!(node.state, pearl_core::NodeState::Done);
     assert!(node.cost.ttft_ms.is_some());
+}
+
+/// A lost socket must not be silent. The human waits through the backoff, so
+/// the row has to say so while it waits -- an eye watching the queue during the
+/// run sees a line about the retry, not just "asking the model" and then the
+/// endpoint's own error. The eye is another task, like the surface's draw loop.
+#[rstest]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn given_a_lost_socket_before_the_first_delta_when_the_round_is_retried_then_the_row_says_it_is_asking_again()
+ {
+    let dir = TempDir::new().unwrap();
+    let store = Store::open(dir.path().join("log.jsonl")).unwrap();
+    let queue = Queue::new();
+    let mut provider = Streaming::new();
+    provider.fail_before_delta = true;
+    let mut runner = Runner::new(queue.clone(), provider, store, "mock");
+    let (id, _) = runner.queue.append("say hello");
+
+    let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    let eye = queue.clone();
+    let watching = tokio::spawn(async move {
+        loop {
+            if let Some(node) = eye.get(id) {
+                if let Some(act) = node.activity {
+                    let mut seen = sink.lock().unwrap();
+                    if seen.last() != Some(&act) {
+                        seen.push(act);
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    });
+
+    runner.step().await.unwrap();
+    watching.abort();
+
+    let acts = seen.lock().unwrap().clone();
+    assert!(
+        acts.iter().any(|act| act.contains("retry 1/3")),
+        "the retry was invisible to the human: {acts:?}"
+    );
+    assert!(
+        acts.iter().any(|act| act.contains("lost socket")),
+        "the line did not say what went wrong: {acts:?}"
+    );
+    let node = runner.queue.get(id).expect("the task vanished");
+    assert_eq!(node.state, pearl_core::NodeState::Done);
 }
 
 #[rstest]

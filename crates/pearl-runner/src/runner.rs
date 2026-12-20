@@ -844,6 +844,23 @@ impl<P: Provider + Sync> Runner<P> {
                         && attempt < RETRY_DELAYS_MS.len()
                         && retryable_provider_error(&error) =>
                 {
+                    // A lost socket used to be silent: the row sat on "asking
+                    // the model" through the backoff and then failed with the
+                    // endpoint's own words, so the human could not tell a
+                    // retry from a hang. The human is waiting through this,
+                    // so the line says what it is waiting on and for how
+                    // long. A note is presentation: a cancelled node refuses
+                    // it and the work goes on.
+                    let short: String = error.to_string().chars().take(120).collect();
+                    let _ = self.queue.note(
+                        id,
+                        format!(
+                            "the connection was lost ({short}): asking again, retry {}/{} in {}ms",
+                            attempt + 1,
+                            RETRY_DELAYS_MS.len(),
+                            RETRY_DELAYS_MS[attempt]
+                        ),
+                    );
                     tokio::time::sleep(std::time::Duration::from_millis(RETRY_DELAYS_MS[attempt]))
                         .await;
                     attempt += 1;
