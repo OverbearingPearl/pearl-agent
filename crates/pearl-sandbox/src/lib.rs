@@ -52,8 +52,7 @@ fn git_command() -> std::process::Command {
 pub enum Policy {
     /// Read anything, write nothing.
     ReadOnly,
-    /// Read anything, write only in this line's private scratch root. A
-    /// line that needs the trunk asks for the write lane first.
+    /// Read anything, write only in a caller-supplied private directory.
     ScratchOnly,
     /// Read anything, write only under the workspace root.
     WorkspaceWrite,
@@ -232,8 +231,8 @@ pub fn spawn(
     spawn_with_scratch(program, args, policy, network, root, None, sink)
 }
 
-/// The same spawn, with a private scratch root for a line that has not been
-/// handed the write lane. `scratch` is ignored by every other policy.
+/// The same spawn, with a private scratch root for a caller that wants one.
+/// `scratch` is ignored by every other policy.
 pub fn spawn_with_scratch(
     program: &str,
     args: &[String],

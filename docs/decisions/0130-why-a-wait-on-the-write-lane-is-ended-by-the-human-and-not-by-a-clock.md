@@ -4,7 +4,7 @@ Date: 2026-12-21
 
 ## Status
 
-Accepted
+Superseded by [132](0132-why-every-topic-owns-a-git-worktree.md).
 
 ## Context
 

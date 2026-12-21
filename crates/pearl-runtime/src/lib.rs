@@ -12,7 +12,7 @@ pub mod shared;
 pub mod watch;
 pub mod worker;
 
-pub use lane::{LaneQueue, LaneWait, LineClaims, LineQueue, WriteGuard, WriteLane};
+pub use lane::{LineClaims, LineQueue};
 pub use shared::Shared;
 pub use watch::watch;
 pub use worker::{IDLE_POLL, Worker, WorkerError, run_lanes, serve, serve_lanes};

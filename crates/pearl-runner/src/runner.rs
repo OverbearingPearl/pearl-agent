@@ -3,7 +3,8 @@
 //! The loop dispatches the next queued node on its line, asks the model, and
 //! either finishes the node or executes the tool calls the model requests and
 //! asks again. A launch may fork one runner per work line; each keeps its own
-//! conversation state while sharing the queue, log, ledger and write lane.
+//! conversation state while sharing the queue, log and ledger. Each topic
+//! works in its own git worktree; the default line works on the user's branch.
 //! Tool calls run under the node; the log records every result, so a file edit
 //! is revertible from the log. The model is chosen per request; the queue is
 //! the subject the loop serves.
@@ -19,11 +20,11 @@ use pearl_provider::{
     ChatMessage, Completion, CompletionRequest, Provider, ProviderError, RefusalKind, Role,
     ToolCall,
 };
-use pearl_runtime::{Worker, WorkerError, WriteLane};
+use pearl_runtime::{Worker, WorkerError};
 use pearl_sandbox::{Network, Policy};
 use pearl_tools::Scope;
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::watch;
 
@@ -42,6 +43,16 @@ const REQUEST_IMAGE: &str = "request_image";
 const SURFACE: &str = "surface";
 /// Reads the live surface by part: `all`, `screen`, `report`, or `list`.
 pub type SurfaceRead = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
+
+/// How many resolve rows one conflict may open before the runner gives up and
+/// names the paths to the human. A model that cannot settle the conflict once
+/// is not served by paying for the same round without end.
+const MAX_RESOLVE: u32 = 3;
+
+/// The branch a directory is on, for a commit message that names its work.
+pub fn branch_label(dir: &Path) -> Option<String> {
+    pearl_tools::worktree::discover(dir).and_then(|repo| repo.current_branch())
+}
 fn wants_ask(c: &pearl_provider::Completion) -> bool {
     c.tool_calls.iter().any(|t| {
         t.function.name == ASK || t.function.name == REQUEST_IMAGE || t.function.name == SURFACE
@@ -81,43 +92,6 @@ const RETRY_DELAYS_MS: [u64; 3] = [500, 1_000, 2_000];
 /// should settle well before them.
 const ROUND_SOFT: usize = 16;
 const ROUND_HARD: usize = 32;
-
-/// Whether a shell command only reads. The reading words are a whitelist,
-/// and the writing ones are named outright: a command that redirects or
-/// edits in place is work, however innocuous its first word.
-pub(crate) fn only_reads(command: &str) -> bool {
-    let c = without_the_walk_in(command);
-    if c.contains("sed -i") || c.contains(" tee ") || names_a_write(c) {
-        return false;
-    }
-    const READS: &[&str] = &[
-        "grep",
-        "rg",
-        "cat",
-        "ls",
-        "find",
-        "head",
-        "tail",
-        "wc",
-        "awk",
-        "sed",
-        "diff",
-        "echo",
-        "sort",
-        "uniq",
-        "pwd",
-        "which",
-        "file",
-        "stat",
-        "env",
-        "git log",
-        "git show",
-        "git diff",
-        "git status",
-        "git branch",
-    ];
-    READS.iter().any(|w| c.starts_with(w))
-}
 
 /// The command with the `cd <path> && ` in front of it taken off. The shell
 /// a row is handed starts at the root of its copy, so a row that names a
@@ -186,38 +160,6 @@ fn sed_range_nudge(command: &str) -> Option<String> {
     ))
 }
 
-/// Whether the words name a file to write: a redirect outside quotes that is
-/// not to the null device and not from one stream to another. A pattern with
-/// a `>` in it and a `2>/dev/null` on the end of a read are both reads, and a
-/// survey written either way is still a survey.
-fn names_a_write(command: &str) -> bool {
-    let mut quote: Option<char> = None;
-    let mut chars = command.chars().peekable();
-    while let Some(c) = chars.next() {
-        match (quote, c) {
-            (Some(q), c) if c == q => quote = None,
-            (Some(_), _) => {}
-            (None, q @ ('"' | '\'')) => quote = Some(q),
-            (None, '>') => {
-                let rest: String = chars.clone().collect();
-                let rest = rest.trim_start();
-                if !(rest.starts_with('&') || rest.starts_with("/dev/null")) {
-                    return true;
-                }
-                // Past the device or the stream this redirect names, so a
-                // second redirect in the same words is read as one.
-                for c in chars.by_ref() {
-                    if c.is_whitespace() || matches!(c, ';' | '|' | '&' | ')') {
-                        break;
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    false
-}
-
 /// An error from the provider, the log, or the queue.
 #[derive(Debug, thiserror::Error)]
 pub enum RunnerError {
@@ -256,11 +198,12 @@ pub struct Runner<P: Provider> {
     settings: Settings,
     gauge: Gauge,
     tools: Option<ToolRegistry>,
+    /// The workspace root the launch was given, before any topic worktree
+    /// points its registry somewhere else.
+    root: Option<std::path::PathBuf>,
     /// The live surface the `surface` tool reads, when a surface is running
     /// with this loop. `None` for a one-shot run: the tool is not offered.
     surface: Option<SurfaceRead>,
-    /// The launch's one write lane, shared by every line's tools.
-    lane: Option<WriteLane>,
     /// The lines already held by runners in this launch. Without one, a
     /// runner keeps the original one-row-at-a-time behaviour.
     claims: Option<crate::LineClaims>,
@@ -329,6 +272,48 @@ pub struct Runner<P: Provider> {
     last_fold: usize,
     /// The prediction for the request in flight, written onto its bill.
     pending_estimate: Option<pearl_core::Estimate>,
+    /// How many resolve rows a topic sync has opened without settling, so a
+    /// conflict that cannot be resolved stops instead of spinning.
+    sync_tries: std::collections::HashMap<NodeId, u32>,
+    /// Whether this runner has already queued merges for topic branches left
+    /// ahead of their main lines by a previous process.
+    recovered: bool,
+}
+
+/// What preparing a topic row's worktree decided.
+enum Prepared {
+    /// The row may run in the worktree the tools are now pointed at.
+    Ready,
+    /// The row cannot run; the reason is written onto it as its failure.
+    Failed(String),
+    /// A resolve row was opened at the front of the topic; it runs first.
+    Resolve(NodeId),
+}
+
+/// What one call to `step_task` did.
+enum RowStep {
+    /// The row was carried and may be settled and measured.
+    Ran(NodeId),
+    /// A resolve row opened before the row could start; it runs first, then
+    /// the original row is tried again.
+    Resolve {
+        resolve_id: NodeId,
+        original: NodeId,
+    },
+}
+
+fn sync_conflict_prompt(paths: &[String]) -> String {
+    format!(
+        "Resolve the git merge conflicts in this topic's worktree so the main line can be synced in. Conflicted paths: {}. Edit them to keep both sides' intended changes and remove every conflict marker, then answer with a short summary. The merge is committed automatically when the row ends.",
+        paths.join(", ")
+    )
+}
+
+fn merge_conflict_prompt(branch: &str, paths: &[String]) -> String {
+    format!(
+        "Resolve the git merge conflicts in the main worktree after merging {branch}. Conflicted paths: {}. Edit them to keep both sides' intended changes and remove every conflict marker, then answer with a short summary. The merge is committed automatically when the row ends.",
+        paths.join(", ")
+    )
 }
 
 impl<P: Provider + Sync> Runner<P> {
@@ -340,8 +325,8 @@ impl<P: Provider + Sync> Runner<P> {
             settings: Settings::new(model),
             gauge: Gauge::new(),
             tools: None,
+            root: None,
             surface: None,
-            lane: None,
             claims: None,
             net: Network::Loopback,
             topic: None,
@@ -357,6 +342,8 @@ impl<P: Provider + Sync> Runner<P> {
             images_logged: std::collections::HashMap::new(),
             last_fold: 0,
             pending_estimate: None,
+            sync_tries: std::collections::HashMap::new(),
+            recovered: false,
             meter: Meter::new(),
         }
     }
@@ -415,16 +402,6 @@ impl<P: Provider + Sync> Runner<P> {
         self
     }
 
-    /// Give every line of this launch the same write lane. The hands already
-    /// given are told too, so the order of the builders does not matter.
-    pub fn with_lane(mut self, lane: WriteLane) -> Self {
-        if let Some(tools) = self.tools.take() {
-            self.tools = Some(tools.with_lane(lane.clone()));
-        }
-        self.lane = Some(lane);
-        self
-    }
-
     /// Give the model hands: a workspace and a sandbox policy for its tools.
     pub fn with_tools(self, root: impl AsRef<std::path::Path>, policy: Policy) -> Self {
         let scope = Scope::new(root.as_ref());
@@ -438,6 +415,7 @@ impl<P: Provider + Sync> Runner<P> {
         policy: Policy,
         scope: Scope,
     ) -> Self {
+        self.root = Some(root.as_ref().to_path_buf());
         let tools = ToolRegistry::new(&root, policy)
             .with_net(self.net)
             .with_scope(scope)
@@ -1049,15 +1027,21 @@ impl<P: Provider + Sync> Runner<P> {
         // cannot tell from the total: 600.0k billed says nothing about
         // whether the round learned anything. A record older than the
         // measurement counts its prompt as new, which is what it said at the
-        // time (Cost::added); every later one says its own growth.
+        // time (Cost::added); every later one says its own growth. A bill
+        // written after a fold carries no `added` -- the fold resets the
+        // meter's baseline -- so its growth is read from the prompt it
+        // replaced: a smaller prompt after a fold added nothing, and a prompt
+        // that grew still says by how much.
         let bills = self.queue.bills_since(id, 0);
         let mut new = 0u64;
+        let mut before = 0u32;
         for (at, bill) in bills.iter().enumerate() {
             new += match bill.added {
                 Some(added) => u64::from(added),
                 None if at == 0 => u64::from(bill.cost.up),
-                None => 0,
+                None => u64::from(bill.cost.up.saturating_sub(before)),
             };
+            before = bill.cost.up;
         }
         let new = new.min(paid);
         let windows = (paid / window) as u32;
@@ -1112,24 +1096,21 @@ impl<P: Provider + Sync> Runner<P> {
     }
 
     /// A second runner for another work line. It shares the queue, the log,
-    /// the ledger, the gauge, the provider and the write lane, but keeps its
-    /// own conversation state and its own scratch. A line that does not hold
-    /// the lane cannot write the trunk even by accident.
-    fn fork(&self, number: usize) -> Self
+    /// the ledger, the gauge and the provider, but keeps its own conversation
+    /// state. A topic points its tools at its own worktree before each row.
+    fn fork(&self, _number: usize) -> Self
     where
         P: Clone,
     {
-        let scratch =
-            std::env::temp_dir().join(format!("pearl-line-{}-{number}", std::process::id()));
         Self {
             queue: self.queue.clone(),
             provider: self.provider.clone(),
             store: self.store.clone(),
             settings: self.settings.clone(),
             gauge: self.gauge.clone(),
-            tools: self.tools.as_ref().map(|tools| tools.fork_line(scratch)),
+            tools: self.tools.as_ref().map(|tools| tools.fork()),
+            root: self.root.clone(),
             surface: self.surface.clone(),
-            lane: self.lane.clone(),
             claims: self.claims.clone(),
             net: self.net,
             meter: self.meter,
@@ -1146,6 +1127,8 @@ impl<P: Provider + Sync> Runner<P> {
             images_logged: std::collections::HashMap::new(),
             last_fold: 0,
             pending_estimate: None,
+            sync_tries: self.sync_tries.clone(),
+            recovered: true,
         }
     }
 
@@ -1192,26 +1175,73 @@ impl<P: Provider + Sync> Runner<P> {
     /// calls and ask again, then finish. Returns the task id, or `None` when
     /// the queue has nothing dispatchable.
     pub async fn step(&mut self) -> Result<Option<NodeId>, RunnerError> {
+        self.recover_merges();
+        if self.queue.next_queued().is_none() && self.queue.has_merges() {
+            return self.run_merge().await;
+        }
         self.step_from(None).await
+    }
+
+    /// A topic branch that already carries commits but has no merge queued --
+    /// a row whose commit was made by hand, or a previous process that stopped
+    /// before merging -- is queued once when this runner starts. The queue
+    /// deduplicates by topic and repository, so repeated recovery is harmless.
+    fn recover_merges(&mut self) {
+        if self.recovered {
+            return;
+        }
+        self.recovered = true;
+        for (topic, wt) in self.queue.worktree_topics() {
+            let path = PathBuf::from(&wt.path);
+            if !path.is_dir() {
+                continue;
+            }
+            let main_root = PathBuf::from(&wt.repo);
+            for committed in
+                pearl_tools::worktree::pending_commits(&path, &main_root, &topic.to_string())
+            {
+                self.queue.request_merge_in(
+                    committed.repo.to_string_lossy().into_owned(),
+                    topic,
+                    committed.branch.clone(),
+                    wt.path.clone(),
+                    Some(committed.commit.clone()),
+                );
+            }
+        }
     }
 
     /// Step one claimed row. The line stays held until the row settles, so a
     /// second runner can work another line for the whole of this row without
-    /// either runner seeing the other's conversation.
+    /// either runner seeing the other's conversation. When no row can be
+    /// claimed and the default line is free, a queued merge uses that line.
     async fn step_claimed(&mut self) -> Result<Option<NodeId>, RunnerError> {
-        let Some(id) = self
+        self.recover_merges();
+        if let Some(id) = self
             .claims
             .as_ref()
             .and_then(|claims| claims.take(&self.queue))
-        else {
-            return Ok(None);
-        };
-        let line = self.queue.line_of(id);
-        let ran = self.step_from(Some(id)).await;
-        if let Some(claims) = &self.claims {
-            claims.put(line);
+        {
+            let line = self.queue.line_of(id);
+            let ran = self.step_from(Some(id)).await;
+            if let Some(claims) = &self.claims {
+                claims.put(line);
+            }
+            return ran;
         }
-        ran
+        if self.queue.has_merges()
+            && self
+                .claims
+                .as_ref()
+                .is_some_and(|claims| claims.claim(None))
+        {
+            let ran = self.run_merge().await;
+            if let Some(claims) = &self.claims {
+                claims.put(None);
+            }
+            return ran;
+        }
+        Ok(None)
     }
 
     async fn step_from(&mut self, chosen: Option<NodeId>) -> Result<Option<NodeId>, RunnerError> {
@@ -1223,17 +1253,341 @@ impl<P: Provider + Sync> Runner<P> {
         if let Some(last) = self.request.as_ref().map(|(id, _, _)| *id) {
             self.close_the_row(last)?;
         }
-        let Some(id) = chosen.or_else(|| self.queue.next_queued()) else {
+        let mut next = chosen;
+        let mut retry: Vec<NodeId> = Vec::new();
+        loop {
+            let Some(id) = next.take().or_else(|| self.queue.next_queued()) else {
+                return Ok(None);
+            };
+            match self.step_task(id).await? {
+                RowStep::Resolve {
+                    resolve_id,
+                    original,
+                } => {
+                    retry.push(original);
+                    next = Some(resolve_id);
+                }
+                RowStep::Ran(id) => {
+                    // Every exit lands here, so a round is written whatever
+                    // ended the task: an answer, a refusal, a cancel, or the
+                    // round limit.
+                    self.log_bills(id)?;
+                    self.close_the_row(id)?;
+                    self.after_row(id)?;
+                    if let Some(again) = retry.pop() {
+                        next = Some(again);
+                    } else {
+                        return Ok(Some(id));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Cut or reuse the topic's worktree, point the tools at it, and sync it
+    /// with the user's current branch before the row starts. A conflict opens
+    /// a resolve row at the front of the topic and hands it back to the
+    /// scheduler; the original row is tried again when that row settles.
+    async fn prepare_topic_row(
+        &mut self,
+        id: NodeId,
+        topic: NodeId,
+    ) -> Result<Prepared, RunnerError> {
+        let Some(launch_root) = self.root.clone() else {
+            return Ok(Prepared::Ready);
+        };
+        let repo = match pearl_tools::worktree::require(&launch_root) {
+            Ok(repo) => repo,
+            Err(e) => return Ok(Prepared::Failed(e.to_string())),
+        };
+        let topic_name = topic.to_string();
+        let worktree = match self.queue.worktree_of(topic) {
+            Some(bound) => {
+                let path = PathBuf::from(&bound.path);
+                if path.is_dir() {
+                    if let Err(e) =
+                        pearl_tools::worktree::ensure_submodules(&path, &repo.root, &topic_name)
+                    {
+                        return Ok(Prepared::Failed(e.to_string()));
+                    }
+                    pearl_tools::worktree::TopicWorktree {
+                        root: path,
+                        branch: bound.branch,
+                    }
+                } else {
+                    match pearl_tools::worktree::ensure_worktree(
+                        &repo,
+                        &topic_name,
+                        repo.current_head().as_deref(),
+                    ) {
+                        Ok(wt) => wt,
+                        Err(e) => return Ok(Prepared::Failed(e.to_string())),
+                    }
+                }
+            }
+            None => match pearl_tools::worktree::ensure_worktree(
+                &repo,
+                &topic_name,
+                repo.current_head().as_deref(),
+            ) {
+                Ok(wt) => {
+                    let bound = pearl_core::Worktree {
+                        repo: repo.root.to_string_lossy().into_owned(),
+                        path: wt.root.to_string_lossy().into_owned(),
+                        branch: wt.branch.clone(),
+                    };
+                    self.queue.bind_worktree(topic, bound)?;
+                    wt
+                }
+                Err(e) => return Ok(Prepared::Failed(e.to_string())),
+            },
+        };
+        if let Some(tools) = self.tools.take() {
+            let mut tools = tools;
+            tools.for_root(&worktree.root);
+            self.tools = Some(tools);
+        }
+        let resolve_row = self.queue.get(id).map(|node| node.resolve).unwrap_or(false);
+        if resolve_row {
+            return Ok(Prepared::Ready);
+        }
+        match pearl_tools::worktree::sync_from_main(&worktree.root, &repo.root) {
+            Ok(
+                pearl_tools::worktree::SyncOutcome::UpToDate
+                | pearl_tools::worktree::SyncOutcome::Merged,
+            ) => {
+                self.sync_tries.remove(&topic);
+                Ok(Prepared::Ready)
+            }
+            Ok(pearl_tools::worktree::SyncOutcome::Conflicts(paths)) => {
+                let tries = self.sync_tries.entry(topic).or_insert(0);
+                *tries += 1;
+                if *tries > MAX_RESOLVE {
+                    let _ = pearl_tools::worktree::abort_merge(&worktree.root);
+                    let _ = self.queue.notice_topic(
+                        topic,
+                        0,
+                        format!(
+                            "worktree: sync conflicts in {} could not be resolved automatically",
+                            paths.join(", ")
+                        ),
+                    );
+                    return Ok(Prepared::Failed(format!(
+                        "sync conflicts could not be resolved automatically: {}",
+                        paths.join(", ")
+                    )));
+                }
+                let title = sync_conflict_prompt(&paths);
+                let (resolve_id, _) = self.queue.add_resolve_child(topic, title)?;
+                Ok(Prepared::Resolve(resolve_id))
+            }
+            Err(e) => Ok(Prepared::Failed(e.to_string())),
+        }
+    }
+
+    /// Commit what a topic's row changed in its worktree and queue a merge
+    /// for the main line. A row that failed or was stopped after writing is
+    /// committed too: the tree holds work, whichever way the row ended.
+    fn after_row(&mut self, id: NodeId) -> Result<(), RunnerError> {
+        let Some(topic) = self.queue.topic_of(id) else {
+            return Ok(());
+        };
+        let Some(bound) = self.queue.worktree_of(topic) else {
+            return Ok(());
+        };
+        let root = PathBuf::from(&bound.path);
+        if !root.is_dir() {
+            return Ok(());
+        }
+        if let Some(tools) = self.tools.take() {
+            let mut tools = tools;
+            tools.for_root(&root);
+            self.tools = Some(tools);
+        }
+        let title = self
+            .queue
+            .get(id)
+            .map(|n| n.title.lines().next().unwrap_or("row").to_string())
+            .unwrap_or_else(|| String::from("row"));
+        let topic_title = self
+            .queue
+            .get(topic)
+            .map(|n| n.title.clone())
+            .unwrap_or_else(|| topic.to_string());
+        let message = format!("{}: {}", topic_title, title);
+        let main_root = PathBuf::from(&bound.repo);
+        match pearl_tools::worktree::commit_topic(&root, &main_root, &topic.to_string(), &message) {
+            Ok(pearl_tools::worktree::TopicCommits::Committed(commits)) => {
+                for committed in commits {
+                    self.queue.request_merge_in(
+                        committed.repo.to_string_lossy().into_owned(),
+                        topic,
+                        committed.branch.clone(),
+                        bound.path.clone(),
+                        Some(committed.commit.clone()),
+                    );
+                    let short: String = committed.commit.chars().take(7).collect();
+                    let name = committed
+                        .repo
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| committed.repo.to_string_lossy().into_owned());
+                    let _ = self.queue.notice_topic(
+                        topic,
+                        0,
+                        format!(
+                            "worktree: committed {} path(s) in {name} as {short} on {} and queued a merge",
+                            committed.paths.len(),
+                            committed.branch
+                        ),
+                    );
+                }
+            }
+            Ok(pearl_tools::worktree::TopicCommits::Conflicts(paths)) => {
+                let _ = self.queue.notice_topic(
+                    topic,
+                    0,
+                    format!("worktree: merge conflicts remain in {}", paths.join(", ")),
+                );
+            }
+            Err(e) => {
+                let said = format!("worktree: could not commit this row: {e}");
+                let _ = self.queue.notice_topic(topic, 0, said);
+                let already_resolving =
+                    self.queue.get(id).map(|node| node.resolve).unwrap_or(false);
+                if !already_resolving {
+                    let short: String = e
+                        .to_string()
+                        .replace(['\n', '\r'], " ")
+                        .chars()
+                        .take(500)
+                        .collect();
+                    let title = format!(
+                        "The repository's commit hook refused the automatic commit ({short}). The changes are staged in this worktree: inspect the hook or its message rules, commit the staged work with a message the repository accepts, then answer briefly."
+                    );
+                    let _ = self.queue.add_resolve_child(topic, title);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Carry the next queued merge into the main line while the main line is
+    /// idle. A conflict opens a resolve row at the root and requeues the
+    /// merge; the scheduler runs the resolve row first and the next pass
+    /// finishes the merge.
+    async fn run_merge(&mut self) -> Result<Option<NodeId>, RunnerError> {
+        let Some(mut request) = self.queue.take_merge() else {
             return Ok(None);
         };
-        let ran = self.step_task(id).await;
-        // Every exit lands here, so a round is written whatever ended the
-        // task: an answer, a refusal, a cancel, or the round limit.
-        if ran.is_ok() {
-            self.log_bills(id)?;
-            self.close_the_row(id)?;
+        let Some(launch_root) = self.root.clone() else {
+            self.queue.requeue_merge(request);
+            return Ok(None);
+        };
+        let target_root = if request.repo.is_empty() {
+            launch_root.clone()
+        } else {
+            PathBuf::from(&request.repo)
+        };
+        let repo = match pearl_tools::worktree::require(&target_root) {
+            Ok(repo) => repo,
+            Err(e) => {
+                let topic = request.topic;
+                let _ = self.queue.notice(topic, 0, format!("merge: {e}"));
+                self.queue.requeue_merge(request);
+                return Ok(Some(topic));
+            }
+        };
+        if let Some(tools) = self.tools.take() {
+            let mut tools = tools;
+            tools.for_root(&launch_root);
+            self.tools = Some(tools);
         }
-        ran
+        match pearl_tools::worktree::merge_into_main_reporting(&repo.root, &request.branch) {
+            Ok((pearl_tools::worktree::MergeOutcome::Merged, warnings)) => {
+                for warning in warnings {
+                    let _ = self
+                        .queue
+                        .notice_topic(request.topic, 0, format!("merge: {warning}"));
+                }
+                let target = repo
+                    .current_branch()
+                    .unwrap_or_else(|| String::from("HEAD"));
+                if request.drop {
+                    let check = pearl_tools::worktree::check_drop(
+                        &repo,
+                        Path::new(&request.worktree),
+                        &request.branch,
+                    );
+                    match check {
+                        pearl_tools::worktree::DropCheck::Dirty => {
+                            self.queue.clear_drop(request.topic);
+                            let _ = self.queue.notice_topic(
+                                request.topic,
+                                0,
+                                String::from(
+                                    "drop: the merge landed, but the worktree has uncommitted changes; the topic stays on the list",
+                                ),
+                            );
+                        }
+                        pearl_tools::worktree::DropCheck::Unmerged => {
+                            self.queue.clear_drop(request.topic);
+                            let _ = self.queue.notice_topic(
+                                request.topic,
+                                0,
+                                String::from(
+                                    "drop: the merge landed, but the topic still has unmerged work; the topic stays on the list",
+                                ),
+                            );
+                        }
+                        pearl_tools::worktree::DropCheck::Ready => {
+                            pearl_tools::worktree::remove_worktree(
+                                &repo,
+                                Path::new(&request.worktree),
+                                &request.branch,
+                            );
+                            let _ = self.queue.finish_drop(request.topic);
+                        }
+                    }
+                } else {
+                    let _ = self.queue.notice_topic(
+                        request.topic,
+                        0,
+                        format!("merge: {} merged into {target}", request.branch),
+                    );
+                }
+                Ok(Some(request.topic))
+            }
+            Ok((pearl_tools::worktree::MergeOutcome::Conflicts(paths), _)) => {
+                request.attempts = request.attempts.saturating_add(1);
+                if request.attempts > MAX_RESOLVE {
+                    let _ = self.queue.notice_topic(
+                        request.topic,
+                        0,
+                        format!(
+                            "merge: conflicts in {} still need a model resolve row (attempt {})",
+                            paths.join(", "),
+                            request.attempts
+                        ),
+                    );
+                }
+                let title = merge_conflict_prompt(&request.branch, &paths);
+                let (resolve_id, _) = self.queue.add_resolve_root(title)?;
+                self.queue.requeue_merge(request);
+                Ok(Some(resolve_id))
+            }
+            Err(e) => {
+                request.attempts = request.attempts.saturating_add(1);
+                let topic = request.topic;
+                let _ = self.queue.notice_topic(
+                    topic,
+                    0,
+                    format!("merge: {} waits for the main line: {e}", request.branch),
+                );
+                self.queue.requeue_merge(request);
+                Ok(Some(topic))
+            }
+        }
     }
 
     /// The rounds of a row that has settled, as one line.
@@ -1315,7 +1669,27 @@ impl<P: Provider + Sync> Runner<P> {
         Ok(())
     }
 
-    async fn step_task(&mut self, id: NodeId) -> Result<Option<NodeId>, RunnerError> {
+    async fn step_task(&mut self, id: NodeId) -> Result<RowStep, RunnerError> {
+        // A topic works in its own git worktree: cut or reuse it and sync it
+        // with the user's current branch before the row opens a round.
+        if let Some(topic) = self.queue.topic_of(id) {
+            match self.prepare_topic_row(id, topic).await? {
+                Prepared::Ready => {}
+                Prepared::Failed(reason) => {
+                    self.queue.start(id)?;
+                    self.queue.fail(id, reason)?;
+                    return Ok(RowStep::Ran(id));
+                }
+                Prepared::Resolve(resolve_id) => {
+                    return Ok(RowStep::Resolve {
+                        resolve_id,
+                        original: id,
+                    });
+                }
+            }
+        } else if let (Some(tools), Some(root)) = (self.tools.as_mut(), self.root.as_ref()) {
+            tools.for_root(root);
+        }
         // The rounds already on the row are the rounds the log has seen: a
         // bill is written when a stretch ends, and a row comes back from the
         // log carrying its bills. Starting from nought here wrote the first
@@ -1348,17 +1722,6 @@ impl<P: Provider + Sync> Runner<P> {
             })
             .unwrap_or_default();
 
-        // A topic scopes the conversation, not the files: say what other lines
-        // of work wrote before this row began, or this task reads a file as it
-        // no longer is. Writes that land while the row is running are reported
-        // at the next round instead, from this ledger point forward.
-        let mut elsewhere_at = self.tools.as_ref().map(|t| t.high_water()).unwrap_or(0);
-        if let (Some(topic), Some(tools)) = (topic, self.tools.as_ref()) {
-            let own = self.queue.tasks_under(topic);
-            if let Some(said) = tools.elsewhere(&own) {
-                self.store.append(EntryRole::Note, said)?;
-            }
-        }
         self.queue.start(id)?;
         for s in steering {
             self.store.append(EntryRole::User, s)?;
@@ -1422,7 +1785,7 @@ impl<P: Provider + Sync> Runner<P> {
                     EntryRole::User,
                     "[the human cancelled this task: everything above it is work in progress, not an answer]",
                 )?;
-                return Ok(Some(id));
+                return Ok(RowStep::Ran(id));
             }
             // What the human said while the last round was running lands here,
             // at the boundary between rounds and never mid-token: the round is
@@ -1438,26 +1801,6 @@ impl<P: Provider + Sync> Runner<P> {
             // they said.
             for message in self.read_steering(id)? {
                 messages.push(message);
-            }
-            // Another line can write to the shared tree while this one is
-            // working. Say what landed since the last round in the round that
-            // follows it, once: the model reads the path in the request, and
-            // the human reads the same sentence in the report. The ledger's
-            // op id is the watermark, so a line that keeps writing does not
-            // make this row repeat the note every round.
-            let fresh = if let Some(topic) = topic {
-                self.tools.as_ref().and_then(|tools| {
-                    let own = self.queue.tasks_under(topic);
-                    let (at, said) = tools.elsewhere_since(&own, elsewhere_at);
-                    Some((at, said))
-                })
-            } else {
-                None
-            };
-            if let Some((at, Some(said))) = fresh {
-                elsewhere_at = at;
-                self.store.append(EntryRole::Note, said.clone())?;
-                messages.push(ChatMessage::new(Role::User, said));
             }
             // The clock starts before the fold and before any retry, because
             // it is the human's wait that the line reports, not the length of
@@ -1657,7 +2000,7 @@ impl<P: Provider + Sync> Runner<P> {
                     // does not read as one that touched nothing.
                     self.keep_facts(id)?;
                     self.queue.fail(id, format!("provider: {e}"))?;
-                    return Ok(Some(id));
+                    return Ok(RowStep::Ran(id));
                 }
             };
             let mut plan_only = false;
@@ -1695,7 +2038,7 @@ impl<P: Provider + Sync> Runner<P> {
                     EntryRole::User,
                     "[the human cancelled this task while the model was answering: the answer above was not kept]",
                 )?;
-                return Ok(Some(id));
+                return Ok(RowStep::Ran(id));
             }
             if plan_only {
                 self.keep_thinking(id, &completion)?;
@@ -1785,14 +2128,7 @@ impl<P: Provider + Sync> Runner<P> {
                 {
                     if let Some(tools) = &mut self.tools {
                         let tools_began = std::time::Instant::now();
-                        // A write belongs to the whole line, not just this
-                        // row: a sibling's file is ours, another topic's is
-                        // not. Bind the set before any tool can write.
-                        let own = topic
-                            .map(|t| self.queue.tasks_under(t))
-                            .unwrap_or_else(|| vec![id.to_string()]);
                         tools.for_task(id.to_string());
-                        tools.for_tasks(own);
                         // A shell command cannot be walked away from between
                         // calls, so the wait asks the row itself whether the
                         // human still wants it. This is the arming for that
@@ -2046,7 +2382,7 @@ impl<P: Provider + Sync> Runner<P> {
                 }
             }
             self.queue.complete(id, said)?;
-            return Ok(Some(id));
+            return Ok(RowStep::Ran(id));
         }
     }
 
@@ -3008,8 +3344,10 @@ impl<P: Provider + Send + Sync + 'static> Worker for Runner<P> {
 
     fn ready(&self) -> bool {
         match &self.claims {
-            Some(claims) => claims.has_free(&self.queue),
-            None => self.queue.next_queued().is_some(),
+            Some(claims) => {
+                claims.has_free(&self.queue) || (self.queue.has_merges() && !claims.is_held(None))
+            }
+            None => self.queue.next_queued().is_some() || self.queue.has_merges(),
         }
     }
 

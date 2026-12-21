@@ -4,7 +4,7 @@ Date: 2026-12-16
 
 ## Status
 
-Accepted. Supersedes [15](0015-why-a-fan-out-copies-the-workspace.md),
+Accepted. Amended by [132](0132-why-every-topic-owns-a-git-worktree.md). Supersedes [15](0015-why-a-fan-out-copies-the-workspace.md),
 [36](0036-why-an-older-tool-output-is-a-line-and-not-a-summary.md),
 [37](0037-why-the-fold-point-is-three-eighths-of-the-window.md),
 [49](0049-why-a-landing-is-computed-against-the-copy-the-child-was-given.md),

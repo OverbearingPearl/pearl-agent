@@ -9,8 +9,6 @@ pub mod ground;
 pub mod runner;
 pub mod tools;
 
-pub use pearl_runtime::{LaneWait, WriteGuard, WriteLane};
-
 /// The line claims a fleet of one launch shares.
 pub type LineClaims = pearl_runtime::LineClaims<pearl_core::NodeId>;
 pub use pearl_sandbox::{Network, Policy};

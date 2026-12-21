@@ -234,6 +234,24 @@ fn ask_then_answer(command: &str, marker: &'static str) -> (String, std::thread:
     (format!("http://127.0.0.1:{port}"), served)
 }
 
+/// Make the story's directory its own repository, the ground a launch accepts.
+fn init_repo(root: &std::path::Path) {
+    let out = std::process::Command::new("git")
+        .args(["init", "-q", "-b", "main"])
+        .arg(root)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_COMMON_DIR")
+        .output()
+        .expect("git init");
+    assert!(
+        out.status.success(),
+        "git init failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 #[cfg(unix)]
 gwt! {
     effects(home, env, process);
@@ -245,6 +263,7 @@ gwt! {
         let (endpoint, served) = ask_then_answer(&beyond.command(), beyond.marker);
 
         let root = story.dir().to_path_buf();
+        init_repo(&root);
         let log = story.file("pearl-log.jsonl");
         story.env("PEARL_CONFIG", root.join("config"));
         story.env("PEARL_BASE_URL", &endpoint);
@@ -291,6 +310,7 @@ gwt! {
         let (endpoint, served) = ask_then_answer(&beyond.command(), beyond.marker);
 
         let root = story.dir().to_path_buf();
+        init_repo(&root);
         let log = story.file("pearl-log.jsonl");
         story.env("PEARL_CONFIG", root.join("config"));
         story.env("PEARL_BASE_URL", &endpoint);

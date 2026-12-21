@@ -43,8 +43,8 @@ pub use fit::width_of as columns;
 pub use picture::{ClipboardPicture, MAX_CLIPBOARD_BYTES};
 pub use snapshot::{Snapshot, SurfaceFeed, snapshot, snapshot_text};
 pub use view::{
-    CHANGED, COMMITTED, HELD, badge, badge_of, list_lines, list_offset, pane_rows, render,
-    report_lines, report_offset,
+    CHANGED, COMMITTED, HELD, badge, badge_of, list_lines, list_offset, pane_rows,
+    prime_worktree_labels, render, report_lines, report_offset, worktree_mark,
 };
 
 use crate::frame::Surface;

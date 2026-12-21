@@ -744,6 +744,11 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
             for path in &n.changed_paths {
                 digest = fold(digest, path.as_bytes());
             }
+            if let Some(wt) = n.worktree.as_deref() {
+                digest = fold(digest, wt.repo.as_bytes());
+                digest = fold(digest, wt.path.as_bytes());
+                digest = fold(digest, wt.branch.as_bytes());
+            }
             // The words the human steered with are drawn from `said`, which
             // only moves when the boundary drains the steering -- so a second
             // sentence read at the same length would lay out the first one's
@@ -857,6 +862,12 @@ fn lay_out(
         // and "nothing" were one absence said two ways, and the top of the
         // report changed its words while the bills under it stood still, which
         // reads as an estimate that moved.
+        if let Some(wt) = n.worktree.as_deref() {
+            lines.push(Line::from(vec![
+                Span::styled("worktree", style::key()),
+                Span::styled(format!("  {} · {} · {}", wt.repo, wt.path, wt.branch), dim),
+            ]));
+        }
         if let Some(plan) = n.plan {
             lines.push(Line::from(vec![
                 Span::styled("promised", style::key()),
@@ -1222,9 +1233,18 @@ fn list_digest(view: &[pearl_core::Node], queue: &Queue, width: usize) -> u64 {
                 u8::from(n.held),
                 u8::from(n.opened_after.is_some()),
                 u8::from(n.form == Form::Topic),
+                u8::from(n.dropping),
             ],
         );
         digest = fold(digest, n.title.as_bytes());
+        digest = fold(
+            digest,
+            n.worktree
+                .as_deref()
+                .map(worktree_mark)
+                .unwrap_or_default()
+                .as_bytes(),
+        );
         digest = fold_u64(digest, n.children.len() as u64);
         for child in &n.children {
             digest = fold_id(digest, *child);
@@ -1391,6 +1411,54 @@ struct RowView {
     tail_at: Option<usize>,
 }
 
+/// Prime the row labels a restored queue already knows from its changed
+/// paths. This runs once when the surface opens, reads only `.gitmodules`
+/// from disk, and never spawns git, so a restart names `pearl-agent` again
+/// without paying for a submodule walk on every cursor move.
+pub fn prime_worktree_labels(queue: &Queue) {
+    let mut shelves: std::collections::HashMap<std::path::PathBuf, Vec<String>> =
+        std::collections::HashMap::new();
+    for (wt, paths) in queue.worktree_changes() {
+        let repo = std::path::PathBuf::from(&wt.repo);
+        let subs = shelves
+            .entry(repo.clone())
+            .or_insert_with(|| pearl_tools::worktree::submodule_paths(&repo));
+        let mut targets: Vec<String> = Vec::new();
+        for path in &paths {
+            for sub in subs.iter() {
+                if path == sub || path.starts_with(&format!("{sub}/")) {
+                    if !targets.contains(sub) {
+                        targets.push(sub.clone());
+                    }
+                    break;
+                }
+            }
+        }
+        if !targets.is_empty() {
+            pearl_tools::worktree::remember_worktree_label(
+                std::path::Path::new(&wt.path),
+                &targets,
+                &repo,
+            );
+        }
+    }
+}
+
+/// The reading a topic row wears once the runner has cut a worktree of its
+/// own: the fork mark and the repositories the topic is working in.
+///
+/// The label was computed when the runner prepared the worktree or committed
+/// a row; drawing reads that cached name and never runs git, so moving the
+/// cursor stays cheap even in a workspace with many submodules. The report
+/// beside the row spells out the repository, the directory and the branch.
+pub fn worktree_mark(wt: &pearl_core::Worktree) -> String {
+    let name = pearl_tools::worktree::cached_worktree_label(
+        std::path::Path::new(&wt.path),
+        std::path::Path::new(&wt.repo),
+    );
+    format!("⑂ {name}")
+}
+
 fn row_view(
     queue: &Queue,
     node: &pearl_core::Node,
@@ -1439,6 +1507,13 @@ fn row_view(
             .filter(|id| queue.get(**id).map(|n| n.is_settled()).unwrap_or(false))
             .count();
         tail.push_str(&format!("  {done}/{}", node.children.len()));
+        if let Some(wt) = node.worktree.as_deref() {
+            tail.push_str("  ");
+            tail.push_str(&worktree_mark(wt));
+        }
+        if node.dropping {
+            tail.push_str("  merging to drop");
+        }
     } else if !node.children.is_empty() {
         tail.push_str(&format!("  [{}]", node.children.len()));
     }

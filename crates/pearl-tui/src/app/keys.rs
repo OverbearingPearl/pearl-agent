@@ -864,14 +864,56 @@ impl App {
             // took the row apart while the row said `cancel`.
             KeyCode::Char('c') => {
                 if let Some(id) = self.target("cancel") {
+                    if self.queue.get(id).is_some_and(|n| n.dropping) {
+                        self.notice = Some(String::from(
+                            "drop: this topic waits for its final merge before it leaves the list",
+                        ));
+                        return;
+                    }
                     match self.c_verb(id) {
                         Some(pearl_core::Verb::Dissolve) => {
                             let outcome = self.queue.dissolve(id);
                             self.did("dissolve", outcome);
                         }
                         Some(pearl_core::Verb::Drop) => {
+                            let title = self.title_of(id);
+                            let worktree = self.queue.get(id).and_then(|n| n.worktree);
+                            if let Some(wt) = worktree {
+                                let path = std::path::PathBuf::from(&wt.path);
+                                match pearl_tools::worktree::require(std::path::Path::new(&wt.repo))
+                                {
+                                    Ok(repo) => match pearl_tools::worktree::check_drop(
+                                        &repo, &path, &wt.branch,
+                                    ) {
+                                        pearl_tools::worktree::DropCheck::Dirty => {
+                                            self.notice = Some(format!(
+                                                "drop: \"{title}\" has uncommitted changes in its worktree; commit or undo them first"
+                                            ));
+                                            return;
+                                        }
+                                        pearl_tools::worktree::DropCheck::Ready => {
+                                            pearl_tools::worktree::remove_worktree(
+                                                &repo, &path, &wt.branch,
+                                            );
+                                            let outcome = self.queue.finish_drop(id);
+                                            if self.did("drop", outcome).is_some() {
+                                                self.notice = Some(format!("dropped \"{title}\""));
+                                            }
+                                            return;
+                                        }
+                                        pearl_tools::worktree::DropCheck::Unmerged => {}
+                                    },
+                                    Err(_) => {}
+                                }
+                            }
                             let outcome = self.queue.withdraw(id);
-                            self.did("drop", outcome);
+                            if self.did("drop", outcome).is_some()
+                                && self.queue.get(id).is_some_and(|n| n.dropping)
+                            {
+                                self.notice = Some(format!(
+                                    "drop: \"{title}\" is merging its work before leaving the list"
+                                ));
+                            }
                         }
                         Some(_) => {
                             let outcome = self.queue.cancel(id);
@@ -888,11 +930,12 @@ impl App {
                 }
             }
             KeyCode::Char('!') => {
-                // No row is chosen: the key is about the whole list, because
-                // a resume holds every open line and the human wants it back.
+                // No row is chosen: the key is about every line, resuming the
+                // paused work and waiting questions in all of them while the
+                // held `⋄` rows that have not begun stay where they are.
                 if self.hand.is_none() {
-                    let started = self.queue.start_all();
-                    self.notice = Some(start_all_said(&started));
+                    let resumed = self.queue.resume_stopped();
+                    self.notice = Some(resume_said(&resumed));
                 }
             }
             KeyCode::Enter => {
@@ -1569,19 +1612,19 @@ impl App {
     }
 }
 
-/// What `! run all` says a press did. The count comes from the queue
-/// (`pearl_core::Started`), never from counting events: a topic opens for its
+/// What `! resume` says a press did. The count comes from the queue
+/// (`pearl_core::Resumed`), never from counting events: a topic opens for its
 /// parts and runs nothing, and a row a launch both held and paused is one row.
 /// The sentence names what was given up, because a pressed question cannot be
 /// taken back.
-fn start_all_said(started: &pearl_core::Started) -> String {
-    let mut said = match started.rows {
-        0 => String::from("run all: nothing was waiting to run"),
-        1 => String::from("run all: 1 row runs"),
-        n => format!("run all: {n} rows run"),
+fn resume_said(resumed: &pearl_core::Resumed) -> String {
+    let mut said = match resumed.rows {
+        0 => String::from("resume: nothing was paused or waiting"),
+        1 => String::from("resume: 1 row resumes"),
+        n => format!("resume: {n} rows resume"),
     };
-    if started.dropped_questions > 0 {
-        said.push_str(if started.dropped_questions == 1 {
+    if resumed.dropped_questions > 0 {
+        said.push_str(if resumed.dropped_questions == 1 {
             "; 1 question was dropped"
         } else {
             "; questions were dropped"

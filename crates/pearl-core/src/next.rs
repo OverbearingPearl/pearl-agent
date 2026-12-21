@@ -145,7 +145,11 @@ fn block(answer: &str) -> Option<(usize, usize, Offer)> {
 /// `left:`, which has to say something to be a gap.
 fn left_of(line: &str) -> Option<String> {
     let said = line.trim();
-    if said.len() < LEFT.len() || !said[..LEFT.len()].eq_ignore_ascii_case(LEFT) {
+    // A line that does not open with the ASCII marker may be any text at
+    // all, Chinese included: slicing at a byte count would land inside a
+    // character and take the whole surface down with a malformed block.
+    let head = said.get(..LEFT.len())?;
+    if !head.eq_ignore_ascii_case(LEFT) {
         return None;
     }
     let left = said[LEFT.len()..].trim();

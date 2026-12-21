@@ -1,28 +1,21 @@
 //! tools --- the agent's hands: read, edit, write, bash, under one policy.
 //!
-//! A registry binds a workspace (so file edits are revertible from the log),
-//! a sandbox policy (so bash is confined), and possibly the launch's write
-//! lane (so a line that is not writing the trunk waits its turn).
-//! The loop calls `call` with a tool name and JSON arguments; the result is
-//! text the model reads on the next round.
+//! A registry binds a workspace root (so file edits are revertible from the
+//! log) and a sandbox policy (so bash is confined). A topic's registry is
+//! rooted in its own git worktree, so its writes never contend with another
+//! line's. The loop calls `call` with a tool name and JSON arguments; the
+//! result is text the model reads on the next round.
 
 use pearl_core::{NodeId, NodeState, Queue};
 use pearl_provider::ToolSpec;
-use pearl_runtime::{LaneWait, WriteGuard, WriteLane};
 use pearl_sandbox as sandbox;
 use pearl_sandbox::{ConfinedChild, Network, Policy};
 use pearl_tools::{
     EditTool, Ops, Own, ReadTool, Scope, SearchTool, Tool, ToolOutput, Workspace, WriteTool,
 };
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-
-/// How often a waiting row says again in its report who holds the write lane.
-/// It is not a bound on the wait: a bound here handed the round back to the
-/// model as a failed call, and the model's only next move was the same call
-/// again, so three rounds were bought to be told the same sentence.
-const WRITE_WAIT: Duration = Duration::from_secs(60);
 
 /// Why a wait on a command ended. A command the wait killed is not the same
 /// news as one that ended, and the model reads a different sentence for each.
@@ -54,9 +47,6 @@ pub struct ToolRegistry {
     /// when the caller does not say, which is every caller that is not the
     /// runner.
     task: String,
-    /// Every task in this line of work, so a sibling row's write is not
-    /// mistaken for another line's. Empty until a runner binds a topic.
-    topic_tasks: Vec<String>,
     /// Pearl's own state inside the workspace: the log and its claim.
     /// A baseline leaves these alone, so an undo of a command cannot rewind
     /// the conversation that recorded it.
@@ -68,15 +58,18 @@ pub struct ToolRegistry {
     /// The longest a command may run, from the human's settings. `None` is a
     /// launch that asked for no bound.
     limit: Option<Duration>,
-    /// This line's own scratch, for commands that do not hold the write lane.
-    scratch: Option<PathBuf>,
-    /// The launch's one write lane, shared by every forked registry.
-    lane: Option<WriteLane>,
+    /// The root the launch was given, and the discovery scope that belongs
+    /// to it, so a row can be pointed at a topic's worktree and back again.
+    home: PathBuf,
+    home_scope: Scope,
 }
 
 impl ToolRegistry {
     pub fn new(root: impl AsRef<std::path::Path>, policy: Policy) -> Self {
+        let root = root.as_ref();
         let ops = Ops::new();
+        let home_scope = Scope::new(root);
+        let ops = ops.with_scope(home_scope.clone());
         // One store for both halves of an undo: a shell op's before-snapshot
         // and a write's are the same bytes, so they wait in the same place.
         let workspace = Workspace::with_store(root, ops.snapshots());
@@ -86,38 +79,35 @@ impl ToolRegistry {
             net: Network::Loopback,
             ops,
             task: String::new(),
-            topic_tasks: Vec::new(),
             own: Own::new(),
             row: None,
             limit: None,
-            scratch: None,
-            lane: None,
+            home: root.to_path_buf(),
+            home_scope,
         }
     }
 
-    /// Give this line its own scratch root. A line that does not hold the
-    /// write lane may build and test there, and two lines cannot read each
-    /// other's captures or intermediate files.
-    pub fn with_scratch(mut self, root: impl AsRef<std::path::Path>) -> Self {
-        let root = root.as_ref().to_path_buf();
-        let _ = std::fs::create_dir_all(&root);
-        self.scratch = Some(root);
-        self
+    /// Point this registry at another tree: the launch root for the default
+    /// line, or the directory a topic's worktree maps the launch root to.
+    /// The ledger and its undo snapshots stay shared; the workspace, its
+    /// discovery scope and its baseline root follow the line.
+    pub fn for_root(&mut self, root: impl AsRef<Path>) {
+        let root = root.as_ref();
+        let scope = if root == self.home {
+            self.home_scope.clone()
+        } else {
+            let scope = Scope::new(root);
+            for exception in self.home_scope.exceptions() {
+                let _ = scope.include(&exception);
+            }
+            scope
+        };
+        self.ops = self.ops.clone().with_scope(scope);
+        self.workspace = Workspace::with_store(root, self.ops.snapshots());
     }
 
-    pub fn scratch(&self) -> Option<&std::path::Path> {
-        self.scratch.as_deref()
-    }
-
-    /// Share the launch's write lane. With one, an `edit`, a `write` or a
-    /// command that may write waits its turn instead of racing the trunk.
-    pub fn with_lane(mut self, lane: WriteLane) -> Self {
-        self.lane = Some(lane);
-        self
-    }
-
-    /// A second registry for another line, sharing the workspace, the ledger
-    /// and the write lane. Its task, row and activity are its own.
+    /// A second registry for another line, sharing the workspace root, the
+    /// ledger and the policy. Its task, row and activity are its own.
     pub fn fork(&self) -> Self {
         Self {
             workspace: self.workspace.clone(),
@@ -125,21 +115,12 @@ impl ToolRegistry {
             net: self.net,
             ops: self.ops.clone(),
             task: String::new(),
-            topic_tasks: self.topic_tasks.clone(),
             own: self.own.clone(),
             row: None,
             limit: self.limit,
-            scratch: None,
-            lane: self.lane.clone(),
+            home: self.home.clone(),
+            home_scope: self.home_scope.clone(),
         }
-    }
-
-    /// A registry for a line that shares this launch but does not own the
-    /// trunk yet: scratch-only until a call takes the write lane.
-    pub fn fork_line(&self, scratch: impl AsRef<std::path::Path>) -> Self {
-        let mut forked = self.fork().with_scratch(scratch);
-        forked.policy = Policy::ScratchOnly;
-        forked
     }
 
     /// Say where this launch's shell may reach. A launch nobody told keeps
@@ -152,6 +133,7 @@ impl ToolRegistry {
     /// Share one discovery scope with the surface. Every tool that walks
     /// the tree reads the same object the human edits with a key.
     pub fn with_scope(mut self, scope: Scope) -> Self {
+        self.home_scope = scope.clone();
         self.ops = self.ops.with_scope(scope);
         self
     }
@@ -183,106 +165,50 @@ impl ToolRegistry {
         }
     }
 
-    /// The name a wait puts in the row's report: the row's title when there
-    /// is one, the task id otherwise. A reader should know who holds the lane.
-    fn who(&self) -> String {
-        match &self.row {
-            Some((queue, id)) => queue
-                .get(*id)
-                .map(|n| n.title.clone())
-                .unwrap_or_else(|| id.to_string()),
-            None => self.task.clone(),
-        }
-    }
-
-    /// Permission to write the trunk. A launch on its own keeps its original
-    /// policy; a line in a shared launch starts scratch-only and is handed
-    /// `WorkspaceWrite` for the one call that holds the lane.
-    async fn write_access(&self) -> Result<(Option<WriteGuard>, Policy), String> {
-        let base = self.policy;
-        if base != Policy::ScratchOnly {
-            return Ok((None, base));
-        }
-        let Some(lane) = self.lane.as_ref() else {
-            return Ok((None, base));
-        };
-        let (queue, id) = self.row.clone().unwrap_or_else(|| {
-            let row = Queue::new();
-            let (id, _) = row.append(self.who());
-            let _ = row.start(id);
-            (row, id)
-        });
-        match lane.acquire(&queue, id, self.who(), WRITE_WAIT).await {
-            Ok(guard) => Ok((Some(guard), Policy::WorkspaceWrite)),
-            Err(LaneWait::Cancelled) => Err(String::from("stopped: this row is no longer running")),
-            // No clock ends this wait (ADR 130): the lane is held until the
-            // writer lets go or the human takes this row away.
-            Err(LaneWait::TimedOut(at)) => Err(format!(
-                "stopped: waited {at:?} for the write lane; another line is still writing the trunk"
-            )),
-        }
-    }
-
-    /// Commit this line of work, and only this line of work.
+    /// Commit everything the row left in its own worktree.
     ///
-    /// The paths come from the ledger, not from the tree: a line that played
-    /// safe by naming its own paths in a `git add` had no commit to make once a
-    /// path was shared, so it made none. The commit is built through a scratch
-    /// index, so the repository's own index is untouched and no dirty file of
-    /// another line can ride along.
+    /// A topic's worktree belongs to that topic alone and the default line
+    /// is serial, so there is no other line's staged or dirty file to dodge:
+    /// the tree is committed whole, and git's own index is the index.
     async fn commit_own(&mut self, args: Value) -> ToolOutput {
         let root = self.workspace.root().to_path_buf();
-        let own = self.own_tasks();
-        let mut paths: Vec<String> = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        for task in &own {
-            for path in self.ops.paths_of(task, &root) {
-                if seen.insert(path.clone()) {
-                    paths.push(path);
-                }
-            }
-        }
-        // Pearl's own state is never the human's work to commit.
-        paths.retain(|path| !self.is_our_state(std::path::Path::new(path)));
-        if paths.is_empty() {
-            return ToolOutput::ok(String::from(
-                "nothing to commit: this line of work has written no path",
-            ));
-        }
         let message = args
             .get("message")
             .and_then(Value::as_str)
             .map(str::to_string)
-            .unwrap_or_else(|| self.commit_message(&paths));
-        match pearl_tools::commit::commit_paths(&root, &paths, &message) {
-            Ok(done) if done.empty => ToolOutput::ok(format!(
-                "nothing to commit: {} path(s) of this line already match HEAD",
-                paths.len()
+            .unwrap_or_else(|| self.commit_message(&root));
+        match pearl_tools::worktree::commit_worktree(&root, &message) {
+            Ok(pearl_tools::worktree::CommitOutcome::Empty) => {
+                ToolOutput::ok(String::from("nothing to commit: the tree matches HEAD"))
+            }
+            Ok(pearl_tools::worktree::CommitOutcome::Committed { head, paths }) => {
+                ToolOutput::ok(format!(
+                    "committed {} path(s) as {}: {}",
+                    paths.len(),
+                    head,
+                    paths.join(", ")
+                ))
+            }
+            Ok(pearl_tools::worktree::CommitOutcome::Conflicts(paths)) => ToolOutput::err(format!(
+                "cannot commit while these paths are unmerged: {}",
+                paths.join(", ")
             )),
-            Ok(done) => ToolOutput::ok(format!(
-                "committed {} path(s) as {}: {}",
-                done.paths.len(),
-                done.head.unwrap_or_default(),
-                done.paths.join(", ")
-            )),
-            Err(e) => ToolOutput::err(format!("cannot commit this line's paths: {e}")),
+            Err(e) => ToolOutput::err(format!("cannot commit: {e}")),
         }
     }
 
     /// The message a commit made without one names the work it belongs to, so
     /// the log says whose commit this is without anyone having to guess.
-    fn commit_message(&self, paths: &[String]) -> String {
+    fn commit_message(&self, root: &Path) -> String {
         let who = if self.task.is_empty() {
             String::from("pearl")
         } else {
             self.task.clone()
         };
-        let first = paths.first().map(String::as_str).unwrap_or("nothing");
-        let more = paths.len().saturating_sub(1);
-        if more == 0 {
-            format!("{who}: {first}")
-        } else {
-            format!("{who}: {first} and {more} more")
+        let branch = crate::runner::branch_label(root);
+        match branch {
+            Some(branch) => format!("{who}: {branch}"),
+            None => format!("{who}: row"),
         }
     }
 
@@ -299,21 +225,10 @@ impl ToolRegistry {
         // process, so the same policy has to be kept here by the tool itself.
         // Without this a read-only launch could still write, which makes the
         // policy a promise the screen prints and the code does not keep.
-        if policy == Policy::ReadOnly || policy == Policy::ScratchOnly {
-            let (said, content) = if policy == Policy::ScratchOnly {
-                (
-                    "this line may write only in its own scratch",
-                    "scratch-only: this line may write only in its own scratch; the shared tree needs the write lane",
-                )
-            } else {
-                (
-                    "the policy is read-only",
-                    "read-only: this launch does not write files",
-                )
-            };
-            let notice = self.refusal_notice(said);
+        if policy == Policy::ReadOnly {
+            let notice = self.refusal_notice("the policy is read-only");
             return ToolOutput {
-                content: format!("{content}\n{notice}"),
+                content: format!("read-only: this launch does not write files\n{notice}"),
                 is_error: true,
                 notice: Some(notice),
             };
@@ -324,19 +239,6 @@ impl ToolRegistry {
             .unwrap_or_default()
             .to_string();
         let path = self.workspace.root().join(&rel);
-        // The ledger knows whose write is whose; the filesystem does not.
-        // Refuse before reading or writing, so another line's uncommitted
-        // work survives untouched, and say what can separate the two lines.
-        if self
-            .ops
-            .written_elsewhere(self.workspace.root(), &path, &self.own_tasks())
-        {
-            return ToolOutput {
-                content: format!("conflict: {rel} is another line's file"),
-                is_error: true,
-                notice: Some(format!("write refused: another line already wrote {rel}")),
-            };
-        }
         let before = std::fs::read(&path).ok();
         let output = match name {
             "edit" => EditTool {
@@ -366,8 +268,6 @@ impl ToolRegistry {
                 Some("outside the workspace")
             } else if policy == Policy::ReadOnly {
                 Some("the policy is read-only")
-            } else if policy == Policy::ScratchOnly {
-                Some("this line may write only in its own scratch")
             } else {
                 sandbox::refused(policy, &output.content)
             };
@@ -425,39 +325,6 @@ impl ToolRegistry {
     /// one row touched rather than everything the run did.
     pub fn for_task(&mut self, task: impl Into<String>) {
         self.task = task.into();
-    }
-
-    /// Say which rows share this line's ledger. A write by a row outside this
-    /// set belongs to another line of work, and a file tool must not walk over
-    /// it; a sibling row's write is this line's own.
-    pub fn for_tasks(&mut self, tasks: Vec<String>) {
-        self.topic_tasks = tasks;
-    }
-
-    /// The rows whose writes belong to this line. A sibling row's file is
-    /// ours to commit; another topic's is not ours to touch.
-    fn own_tasks(&self) -> Vec<String> {
-        if self.topic_tasks.is_empty() {
-            vec![self.task.clone()]
-        } else {
-            self.topic_tasks.clone()
-        }
-    }
-
-    /// Pearl's own files are not another line's work. A broad `git add .`
-    /// can sweep the log, its lock and a command's output into a commit;
-    /// naming those as foreign would bury the path that matters.
-    fn is_our_state(&self, path: &std::path::Path) -> bool {
-        if path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with(".pearl-out-"))
-        {
-            return true;
-        }
-        let full = self.workspace.root().join(path);
-        let full = std::fs::canonicalize(&full).unwrap_or(full);
-        self.own.paths().iter().any(|ours| ours == &full)
     }
 
     /// The tool specs offered to the model: read, search, and the writers
@@ -520,15 +387,12 @@ impl ToolRegistry {
             return output;
         }
         match name {
-            "edit" | "write" => match self.write_access().await {
-                Ok((_guard, policy)) => self.file_tool(&name, args, policy).await,
-                Err(said) => ToolOutput::err(said),
-            },
+            "edit" | "write" => {
+                let policy = self.policy;
+                self.file_tool(&name, args, policy).await
+            }
             "bash" => self.bash_revertible(args).await,
-            "commit" => match self.write_access().await {
-                Ok((_guard, _policy)) => self.commit_own(args).await,
-                Err(said) => ToolOutput::err(said),
-            },
+            "commit" => self.commit_own(args).await,
             "revert" => match self.take_back() {
                 Ok(undone) if undone.paths == 0 => {
                     ToolOutput::err(String::from("this row has nothing to restore"))
@@ -562,38 +426,21 @@ impl ToolRegistry {
             .map(|s| s.clamp(1, BASH_MAX_SECS))
             .unwrap_or(BASH_DEFAULT_SECS);
         let limit = Some(Duration::from_secs(seconds).min(cap));
-        // A command the words say only reads takes the fast path: it stays in
-        // this line's scratch-only sandbox. Anything else waits for the lane
-        // first. The OS is the boundary -- a whitelist that guessed wrong
-        // costs a refused call, not a write to another line's work.
-        let (_guard, policy) = if crate::runner::only_reads(command) {
-            (None, self.policy)
-        } else {
-            match self.write_access().await {
-                Ok(granted) => granted,
-                Err(said) => return ToolOutput::err(said),
-            }
-        };
+        // This line's own tree is the boundary: a topic's worktree belongs to
+        // its topic, and the default line is serial with every merge.
+        let policy = self.policy;
         let baseline = match self.ops.capture(self.workspace.root(), &self.own) {
             Ok(b) => b,
             Err(e) => return ToolOutput::err(format!("cannot snapshot workspace: {e}")),
         };
         let op = self.ops.next_op();
 
-        // Redirect the command's output to a per-op file the sandbox can
-        // write: the workspace root while holding the lane, this line's
-        // scratch otherwise. Both are named relative to the sandbox's working
-        // directory, so a relative name needs no quoting on either shell. It
-        // is read and removed here; it never reaches the baseline or the model.
+        // Redirect the command's output to a per-op file in this line's tree.
+        // It is named relative to the sandbox's working directory, so it needs
+        // no quoting, and it is read and removed here; it never reaches the
+        // baseline or the model.
         let capture_name = format!(".pearl-out-{op}");
-        let capture_root = if policy == Policy::WorkspaceWrite {
-            self.workspace.root()
-        } else {
-            self.scratch
-                .as_deref()
-                .unwrap_or_else(|| self.workspace.root())
-        };
-        let capture = capture_root.join(&capture_name);
+        let capture = self.workspace.root().join(&capture_name);
         let mut output = self
             .run_capturing(command, &capture_name, &capture, policy, limit)
             .await;
@@ -616,22 +463,6 @@ impl ToolRegistry {
         {
             return ToolOutput::err(format!("cannot record what the command changed: {e}"));
         }
-
-        // A commit in a shared tree can carry another line's file. The commit
-        // has landed, and `z` cannot take it back, so the path is named on the
-        // row while the human is still reading it. Git says what HEAD moved
-        // through; the ledger says which of those paths this line wrote.
-        let carried: Vec<PathBuf> = self
-            .ops
-            .carried_by_commit(
-                self.workspace.root(),
-                baseline.head(),
-                after.head(),
-                &self.own_tasks(),
-            )
-            .into_iter()
-            .filter(|path| !self.is_our_state(path))
-            .collect();
 
         // The output is a budget in bytes, and a byte is not a character:
         // cutting at 8000 landed inside a Chinese character and took the whole
@@ -678,17 +509,6 @@ impl ToolRegistry {
                 output.notice = Some(notice);
             }
         }
-        if output.notice.is_none() && !carried.is_empty() {
-            let names: Vec<String> = carried
-                .iter()
-                .map(|path| path.display().to_string())
-                .collect();
-            output.notice = Some(format!(
-                "this commit also carried {} -- not written by this line; \
-                 the commit has landed and cannot be undone",
-                names.join(", ")
-            ));
-        }
         output
     }
 
@@ -698,7 +518,7 @@ impl ToolRegistry {
     fn refusal_notice(&self, said: &str) -> String {
         let allows = match self.policy {
             Policy::ReadOnly => String::from("the policy is read-only"),
-            Policy::ScratchOnly => String::from("writes land only in this line's scratch"),
+            Policy::ScratchOnly => String::from("the policy is scratch-only"),
             _ => format!(
                 "writes land under {} and the scratch roots",
                 self.workspace.root().display()
@@ -722,11 +542,6 @@ impl ToolRegistry {
         )
     }
 
-    /// What other work changed in this workspace since `own` last did.
-    pub fn elsewhere(&self, own: &[String]) -> Option<String> {
-        self.ops.elsewhere(own)
-    }
-
     /// The paths this task wrote, as the report should name them. The ledger
     /// owns task attribution, so a line reading the trunk cannot be handed a
     /// path another line wrote while it was running.
@@ -739,18 +554,6 @@ impl ToolRegistry {
     /// that moved the tree and the work that moved history.
     pub fn commits_of(&self, task: &str) -> Option<u32> {
         self.ops.commits_of(task)
-    }
-
-    /// The ledger point to read forward from, and what other work wrote past
-    /// it on the last check. One line per write, once, so a long row hears
-    /// about a change in the round after it lands.
-    pub fn elsewhere_since(&self, own: &[String], after: u64) -> (u64, Option<String>) {
-        self.ops.elsewhere_since(own, after)
-    }
-
-    /// The ledger's newest op id, to start incremental reads from.
-    pub fn high_water(&self) -> u64 {
-        self.ops.high_water()
     }
 
     /// The ops that can still be taken back, oldest first, with what they were.
@@ -769,7 +572,8 @@ impl ToolRegistry {
         }
         // The scope belongs to this run, not to whichever ledger handle was
         // handed over: the surface keeps editing it while the runner works.
-        let scope = self.scope();
+        let scope = self.scope().clone();
+        self.home_scope = scope.clone();
         self.ops = ops.with_scope(scope);
         self
     }
@@ -816,8 +620,7 @@ impl ToolRegistry {
     }
 
     /// Run the command with its output captured to `path`. `_capture` is the
-    /// relative name used when the capture lives in the workspace root; a
-    /// scratch-only line passes an absolute `path` instead.
+    /// relative name used when the capture lives in the workspace root.
     async fn run_capturing(
         &self,
         command: &str,
@@ -857,10 +660,9 @@ impl ToolRegistry {
                     &[&script, path],
                 );
             }
-            // A scratch-only line keeps both files outside the workspace, so
-            // the command has to name them where they actually are rather
-            // than where its working directory is. Quoting is for the spaces
-            // a user's temp path may carry.
+            // A file outside the workspace is named where it actually is
+            // rather than where the working directory is. Quoting is for the
+            // spaces a user's temp path may carry.
             let named = |p: &std::path::Path| {
                 if p.parent() == Some(self.workspace.root()) {
                     p.file_name()
@@ -905,15 +707,8 @@ impl ToolRegistry {
         let (program, argv) = ("cmd", vec!["/C".to_string(), command.to_string()]);
         #[cfg(not(target_os = "windows"))]
         let (program, argv) = ("sh", vec!["-c".to_string(), command.to_string()]);
-        let spawned = sandbox::spawn_with_scratch(
-            program,
-            &argv,
-            policy,
-            self.net,
-            &root,
-            self.scratch.as_deref(),
-            sink,
-        );
+        let spawned =
+            sandbox::spawn_with_scratch(program, &argv, policy, self.net, &root, None, sink);
         let mut child = match spawned {
             Ok(c) => c,
             Err(e) => return ToolOutput::err(format!("could not spawn: {e}")),

@@ -1626,9 +1626,10 @@ fn given_a_row_written_by_a_human_when_the_screen_is_drawn_then_it_says_the_row_
 }
 
 #[rstest]
-fn given_three_rows_just_written_when_run_all_is_pressed_then_the_whole_batch_goes() {
-    // One row is `␠`; a list is `!`. Writing a list and then starting each row
-    // by hand would make composing one cost a keypress a row.
+fn given_three_rows_just_written_when_resume_is_pressed_then_the_held_diamonds_stay_put() {
+    // A written row waits for its own `␠`: `◇` is the human's unstarted work.
+    // `!` resumes work that had already stopped, and must not spend a whole
+    // batch of rows nobody asked to start.
     let mut app = App::new(Queue::new());
     for title in ["first", "second", "third"] {
         app.handle_key(key(KeyCode::Char('a')));
@@ -1647,9 +1648,41 @@ fn given_three_rows_just_written_when_run_all_is_pressed_then_the_whole_batch_go
     app.queue.focus_on(first).unwrap();
     app.handle_key(key(KeyCode::Char('!')));
 
-    assert_eq!(app.queue.next_queued(), Some(first));
+    assert_eq!(
+        app.queue.next_queued(),
+        None,
+        "resume started rows that had not begun"
+    );
     assert!(
-        app.queue.view().iter().all(|n| !n.held),
-        "run all left a written row behind"
+        app.queue.view().iter().all(|n| n.held),
+        "resume took a held row out of the human's hand"
+    );
+}
+
+#[rstest]
+fn given_a_row_whose_answer_has_a_chinese_next_block_when_the_cursor_moves_to_it_then_the_screen_draws_without_panicking()
+ {
+    let queue = Queue::new();
+    let (above, _) = queue.append("the row above");
+    queue.start(above).unwrap();
+    queue
+        .complete(
+            above,
+            "done\n\n```next\n工作区里还有未提交的修改\n1. fix: 提交\n```\n",
+        )
+        .unwrap();
+    let (below, _) = queue.append("the row below");
+    queue.start(below).unwrap();
+    queue.focus_on(below).unwrap();
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Up));
+
+    assert!(!app.quit, "moving up quit the surface");
+    assert_eq!(app.queue.focus(), Some(above));
+    let drawn = screen(&app, 100, 24);
+    assert!(
+        drawn.contains("the row above") || drawn.contains("the row"),
+        "the screen did not draw after the move:\n{drawn}"
     );
 }

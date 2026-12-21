@@ -17,7 +17,7 @@ claim nobody has built.
 | Crate | Layer | Responsibility |
 |-------|-------|----------------|
 | `pearl-context` | runtime | Context policy: tool-output folding, tail budget, token meter and cache-fall watch. |
-| `pearl-runtime` | runtime | Shared handles, line claims, the write lane, worker lifecycle and periodic watchers. |
+| `pearl-runtime` | runtime | Shared handles, line claims, worker lifecycle and periodic watchers. |
 | `pearl-core` | core | The task queue: tree data, node state machine, scheduler. The moat. |
 | `pearl-image` | core | Multimodal evidence: a row-held reference and a wire-ready picture part. |
 | `pearl-log` | log | Append-only JSONL log; fold as a projection. |
@@ -30,7 +30,7 @@ claim nobody has built.
 
 The policy that folds older tool outputs and watches a row's cache share lives
 in `pearl-context`, independent of the log schema and the loop. The shared
-handles, line claims, write lane and worker loops live in `pearl-runtime`;
+handles, line claims and worker loops live in `pearl-runtime`;
 `pearl-core` stays a synchronous state machine and reaches the runtime through
 two small traits (ADR 119).
 
@@ -388,7 +388,7 @@ how many times you pressed the last one.
 `VERBS` is the single table: **start** (a add, A make the row a topic), **look**
 (`1|2|3` panes, then `v` read, which help names and the row leaves out; the
 style's motions live on the windows themselves), **work** (i first, t take,
-r rewrite, s steer, n nest, ␠ pause, R retry, ! run all, c cancel, and the two readings
+r rewrite, s steer, n nest, ␠ pause, R retry, ! resume, c cancel, and the two readings
 the same key takes elsewhere -- `c dissolve` and `c drop`), **record** (f files,
 y copy, z undo), **ask** (/ btw, T reason), **set** (m/M model, e/E effort, w/W
 window, `\\` keyboard, S save, `:`, q quit). The table names the plain key;
@@ -820,23 +820,15 @@ not take back work that came after it (ADR 28). The sentence that answers `z`
 says how many paths came back and how many commits landed since, so the human
 can tell a file undo from the commit it does not touch (ADR 13).
 
-A commit is outside that reach, and two work lines share one trunk. The ground
-therefore tells a row to commit the paths it wrote with `git commit -- <paths>`
-and names `git commit -a`, `git commit -am` and `git add .` as the forms that
-sweep another line's work into the commit. When a shell command has moved HEAD
-anyway, the runner compares the two HEADs it captured around the command with
-the paths the ledger attributes to this line's rows and names each path it did
-not write on the report. A sibling row's file is this line's work, and Pearl's
-own log, lock and command output are not another line's either; both are left
-out so the one foreign path is readable. The warning comes after the fact
-because the fact cannot be taken back: a refusal would have to inspect the
-command before it ran, and a shell can commit through a script, an editor or a
-tool of its own.
-
-The same shared trunk puts two lines' files under one path. A file tool checks
-the ledger before writing and refuses a path another line has written; the
-report names the path. Rows of the same topic share the ledger, so one row's
-write is not a conflict for a sibling row.
+A commit is outside that reach. A topic's rows write in a git worktree of
+their own, so committing the tree whole carries nothing another line wrote:
+there is no shared index to dodge and no foreign file to name. When a topic
+row ends, whatever its worktree changed is committed there and a merge of its
+branch is queued for the main line; the main line drains queued merges when
+it is idle. Before a topic row opens, and before a merge runs, the tree syncs
+with the user's current branch. A conflict in either direction opens a resolve
+row of its own for the model, and the original work continues when it settles.
+The root line works on the user's current branch, serial with merges.
 
 Each op records the task it served, so `f` answers "what did this row touch?"
 from the same ledger the undo reads: the paths it is on the hook for, oldest
@@ -1583,9 +1575,11 @@ to lift, and nothing is spent until they press `␠` — which is also how a
 paused row goes on, so one key means "let this row work" and the row's own word
 says which reading applies. Composing a list is the one moment the human is not
 ready to pay for it, and a row that runs before the list around it is arranged
-is a row they cannot arrange. `!` lets a whole row and everything after it go,
-so a list written in one sitting starts in one keystroke; `␠` is for one row.
-Work the runner writes does not wait: a follow-up a settled row leaves, a part a
+is a row they cannot arrange. `!` resumes the work that had already begun -- a
+paused row, or a question left waiting -- and opens the place it sits in,
+without touching the held `⋄` rows the human wrote and has not started: those
+still wait for their own `␠`, so `!` spends nothing on a batch nobody asked to
+start. Work the runner writes does not wait: a follow-up a settled row leaves, a part a
 task is being divided into, are rows of work already under way, and a part
 holding for a keypress nobody is standing at would park the line it belongs to
 with nothing on the screen to say why (ADR 73).
@@ -1642,17 +1636,12 @@ claims a row whose line nobody holds, then keeps that line until the row
 settles, so two topics progress together while a topic's own parts and two
 loose root rows stay in their old order (ADR 89). The runners share the queue,
 log, ledger, gauge and an `Arc` of the provider; each has its own conversation
-state and scratch root. `serve_lanes` waits on a `watch` channel when no line
-has work, so an empty queue is a state and not the end of the process. A
+state and points its tools at the tree of the line it is carrying. A topic's
+rows write its own worktree, so lines never wait on a write lock; the root
+line is serial with merges. `serve_lanes` waits on a `watch` channel when no
+line has work, so an empty queue is a state and not the end of the process. A
 provider that refuses fails the node, not the log: the queue's other lines
 still run, and the failed badge is what the human retries.
-
-The tree has one writer at a time. An `edit`, a `write`, or a shell command
-whose words may write takes the write lane inside the tool call; a line that
-cannot have it yet shows `waiting for the write lane: <row> is writing` on its
-row, with a bound on the wait, and continues the same round when the writer
-lets go. A pause between rounds is not used for this: a pause makes the runner
-dispatch again and pay twice for the work already in the round. 
 ### Folding is a projection
 
 The log is the full append-only record. `view(entries)` hides what a later page
@@ -1712,10 +1701,25 @@ Every write lands as it happens and a row's writes are taken back together, so
 no step waits for a confirmation. `Runner::step` drains one queued row at a
 time; a topic is a work line whose parts stay serial, and two topics can run
 alongside each other. Every write is recorded as one revertible op with its
-before-snapshot, so one undo puts the trunk back. A line that is not writing
-works in its own scratch; a call that needs the shared trunk takes the write
-lane inside its round and reports the wait. The harness has one workspace root:
-there are no copied child workspaces and no per-topic worktrees.
+before-snapshot, so one undo puts the row's tree back.
+
+Every topic owns a git worktree from its first row, cut from the user's
+current branch and kept under the repository's common git directory, so it
+never appears in `git status` or in a tree a `ci/` subtree check walks. A topic
+row writes there with no write lock and no scratch-only policy; the root line
+writes the launch directory on the user's current branch. Before a topic row
+starts, the worktree reads the current branch and merges it in if it moved; a
+conflict opens a resolve row at the front of the topic and the row waits for
+it. When a row ends, committed or failed, any change is committed on the
+topic's branch and a merge is queued for the main line. When the main line has
+no root row to run, it takes the oldest queued merge, merges the branch, and
+runs a resolve row at the root when the merge conflicts. Dropping a finished
+topic is a final check: a clean worktree whose branch is already merged leaves
+at once, a dirty one is refused with the uncommitted work named, and an
+unmerged one stays marked `merging to drop` until its last merge lands and the
+check passes. The launch requires its root to be a git repository top level; a
+plain directory or a subdirectory of another repository is refused before
+anything runs.
 
 ### An aside is not work
 
@@ -1726,13 +1730,11 @@ outside the tree until dismissed (ADR 14).
 
 ### The sandbox is the OS's own primitive
 
-`Policy` is `ReadOnly`, `ScratchOnly`, `WorkspaceWrite`, or `Full`. A line in
-a shared launch starts scratch-only: it reads anything and writes only in its
-own scratch directory, where its capture, its scripts and its build output go.
-Only a call that has taken the write lane is handed `WorkspaceWrite` for that
-one call (ADR 90). The shell command whitelist is an optimistic fast path for
-skipping that wait, not a boundary: a command guessed to read that writes is
-refused by the OS, and the model reads why. macOS uses Seatbelt
+`Policy` is `ReadOnly`, `ScratchOnly`, `WorkspaceWrite`, or `Full`. A topic
+row runs `WorkspaceWrite` in its own worktree, and the root line runs it in the
+launch directory: there is no shared tree for two lines to contend over, so
+nothing waits for a write lane and no line is reduced to scratch-only. macOS
+uses Seatbelt
 (`sandbox-exec`); Linux uses Landlock; Windows uses an AppContainer profile inside
 a Job Object with kill-on-close (ADR 5). The boundary is a copy, not a cage.
 Where a command may connect is a second axis beside the policy, `Network`, and

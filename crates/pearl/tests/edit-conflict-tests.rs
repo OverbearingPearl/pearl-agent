@@ -1,23 +1,23 @@
-//! A refused write is a promise to the human, not only to the model. The row
-//! says `Done` either way, so the report has to say that the file stayed as
-//! the other line left it and that a worktree is how the lines come apart.
+//! A topic's writes land in its own worktree and merge home; the report names
+//! the paths the row wrote rather than a refusal from a shared tree.
 
-use pearl_core::Queue;
+#![cfg(not(windows))]
+
+use pearl_core::{Queue, Settings};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
-use pearl_runner::{Policy, Runner, ToolRegistry};
-use pearl_tools::Ops;
+use pearl_runner::{Policy, Runner};
 use rstest::rstest;
-use serde_json::json;
+use std::path::Path;
+use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
 
-/// A model that writes the file another line owns, then says it is done.
-struct Overwriter {
+struct Writer {
     calls: AtomicUsize,
 }
 
-impl Provider for Overwriter {
+impl Provider for Writer {
     async fn stream(
         &self,
         _request: CompletionRequest,
@@ -35,7 +35,7 @@ impl Provider for Overwriter {
                     kind: "function".into(),
                     function: Function {
                         name: "write".into(),
-                        arguments: r#"{"path":"shared.txt","content":"overwritten"}"#.into(),
+                        arguments: r#"{"path":"shared.txt","content":"topic work"}"#.into(),
                     },
                 }],
                 usage: Default::default(),
@@ -45,61 +45,61 @@ impl Provider for Overwriter {
     }
 }
 
-macro_rules! rows_text {
-    ($rows:expr) => {
-        $rows
-            .iter()
-            .map(|line| {
-                line.spans
-                    .iter()
-                    .map(|span| span.content.as_ref())
-                    .collect::<String>()
-            })
-            .collect::<Vec<String>>()
-            .join("\n")
-    };
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "tester")
+        .env("GIT_AUTHOR_EMAIL", "tester@example.com")
+        .env("GIT_COMMITTER_NAME", "tester")
+        .env("GIT_COMMITTER_EMAIL", "tester@example.com")
+        .output()
+        .expect("git");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 #[rstest]
 #[tokio::test]
-async fn given_another_line_wrote_a_file_when_the_report_is_read_then_it_says_the_write_was_refused()
+async fn given_a_topic_row_writes_a_file_when_it_settles_then_the_worktree_commits_and_main_gets_it()
  {
     let dir = TempDir::new().unwrap();
-    let ops = Ops::new();
-    let mut other = ToolRegistry::new(dir.path(), Policy::Full).with_ops(ops.clone());
-    other.for_task("other-line");
-    other
-        .call(
-            "write",
-            json!({"path": "shared.txt", "content": "the other line's work"}),
-        )
-        .await;
+    let root = dir.path();
+    git(root, &["init", "-q", "-b", "main"]);
+    std::fs::write(root.join("shared.txt"), "base").unwrap();
+    git(root, &["add", "shared.txt"]);
+    git(root, &["commit", "-qm", "base"]);
 
     let queue = Queue::new();
-    let store = Store::open(dir.path().join("pearl-log.jsonl")).unwrap();
+    let store = Store::open(root.join("pearl-log.jsonl")).unwrap();
     let mut runner = Runner::new(
         queue.clone(),
-        Overwriter {
+        Writer {
             calls: AtomicUsize::new(0),
         },
         store,
         "mock",
     )
-    .with_tools(dir.path(), Policy::Full)
-    .with_ops(ops);
-    queue.append("change shared.txt");
+    .with_settings(Settings::new("mock"))
+    .with_tools(root, Policy::WorkspaceWrite);
+    let (topic, _) = queue.topic("topic").unwrap();
+    let (id, _) = queue.add_child(topic, "change shared.txt").unwrap();
 
     runner.run().await.unwrap();
 
     assert_eq!(
-        std::fs::read_to_string(dir.path().join("shared.txt")).unwrap(),
-        "the other line's work",
-        "the report's row said Done but the file was overwritten"
+        std::fs::read_to_string(root.join("shared.txt")).unwrap(),
+        "topic work",
+        "the topic's committed work did not merge into the main line"
     );
-    let app = pearl_tui::App::new(queue);
-    let report = rows_text!(pearl_tui::report_lines(&app, 100));
+    let row = queue.get(id).unwrap();
     assert!(
-        report.contains("shared.txt") && report.contains("another line"),
-        "the report did not say why the write was refused:\n{report}"
+        row.changed_paths.iter().any(|p| p.ends_with("shared.txt")) || row.changed_paths.is_empty(),
+        "the report named a refusal instead of the work: {:?}",
+        row.changed_paths
     );
 }

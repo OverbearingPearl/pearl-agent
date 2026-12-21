@@ -520,7 +520,6 @@ fn spawn_runner_with<P: Provider + Send + Sync + 'static>(
         .with_tools_scoped(root, RUNNER_POLICY, scope)
         .with_net(network)
         .with_ops(ops)
-        .with_lane(pearl_runner::WriteLane::new())
         .with_gauge(gauge);
     if let Some(surface) = surface {
         runner = runner.with_surface(surface);

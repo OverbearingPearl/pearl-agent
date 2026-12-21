@@ -12,6 +12,7 @@ use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError, Usa
 use pearl_runner::{Policy, Runner};
 use rstest::rstest;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
 
 /// A provider that reads a plan of tool calls, one round at a time, answers
@@ -192,5 +193,100 @@ async fn given_no_budget_named_when_a_row_runs_then_it_never_stops_for_money() {
         a.queue.get(id).unwrap().state,
         NodeState::Done,
         "a knob the human never set held the row"
+    );
+}
+
+/// A provider that reads one big file by tool, then answers, billing a
+/// growing prompt each round: the row's second round carries enough of the
+/// file's output that the harness folds the history before asking it.
+struct Growing {
+    plan: Mutex<Vec<Vec<(&'static str, &'static str)>>>,
+    bills: Mutex<Vec<u32>>,
+    round: AtomicUsize,
+}
+
+impl Provider for Growing {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        let n = self.round.fetch_add(1, Ordering::SeqCst);
+        let next = {
+            let mut calls = self.plan.lock().unwrap();
+            if calls.is_empty() {
+                None
+            } else {
+                Some(calls.remove(0))
+            }
+        };
+        let usage = Usage {
+            prompt_tokens: *self.bills.lock().unwrap().get(n).unwrap_or(&600),
+            completion_tokens: 20,
+            cached_tokens: 0,
+            ..Usage::default()
+        };
+        let Some(round) = next else {
+            let mut done = Completion::text("answered", "mock");
+            done.usage = usage;
+            return Ok(done);
+        };
+        let tool_calls = round
+            .iter()
+            .enumerate()
+            .map(|(i, (name, args))| pearl_provider::ToolCall {
+                id: format!("c{i}"),
+                kind: "function".into(),
+                function: pearl_provider::Function {
+                    name: (*name).into(),
+                    arguments: (*args).into(),
+                },
+            })
+            .collect();
+        Ok(Completion {
+            content: String::new(),
+            reasoning: None,
+            model: "mock".into(),
+            tool_calls,
+            usage,
+        })
+    }
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_fold_between_two_rounds_when_the_window_closes_then_the_growth_after_it_is_still_counted_as_new()
+ {
+    let dir = TempDir::new().unwrap();
+    // Big enough that its tool output pushes the next round's view past the
+    // working point, so the harness folds the history before that request.
+    std::fs::write(dir.path().join("big.txt"), "x".repeat(12_000)).unwrap();
+    let store = Store::open(dir.path().join("log.jsonl")).unwrap();
+    let settings = Settings::new("mock");
+    settings.apply("window 1000").unwrap();
+    let provider = Growing {
+        plan: Mutex::new(vec![vec![("bash", r#"{"command":"cat big.txt"}"#)]]),
+        bills: Mutex::new(vec![600, 900]),
+        round: AtomicUsize::new(0),
+    };
+    let mut a = Runner::new(Queue::new(), provider, store, "mock")
+        .with_settings(settings)
+        .with_tools(dir.path(), Policy::WorkspaceWrite);
+    let (id, _) = a.queue.append("read the big file");
+    a.run().await.unwrap();
+    assert_eq!(a.queue.get(id).unwrap().state, NodeState::Done);
+    let notices = a.queue.get(id).unwrap().notices.clone();
+    assert!(
+        notices.iter().any(|n| n.contains("history: auto-folded")),
+        "the row never folded between the rounds: {notices:?}"
+    );
+    let line = notices
+        .iter()
+        .find(|n| n.contains("spend:"))
+        .cloned()
+        .expect("the window was never reported");
+    assert!(
+        line.contains("spend: 2 rounds have billed 1.5k up, 900 of it new"),
+        "growth after a fold was dropped from the new reading: {line:?}"
     );
 }

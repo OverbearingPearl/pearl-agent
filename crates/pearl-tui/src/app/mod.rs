@@ -493,10 +493,10 @@ const VERBS: &[Verb] = &[
     Verb {
         group: "work",
         keys: "!",
-        row: Some("! run all"),
+        row: Some("! resume"),
         tail: false,
-        en: "let every stopped row go on at once: everything a resume held, a pause stopped or a question left waiting, in every topic -- each line of work still runs one round at a time",
-        zh: "把所有停住的行一次放行：resume 按住的、暂停的、等回答的，每个 topic 里的都算；每条工作线仍是一次只跑一轮",
+        en: "resume every paused row or question left waiting, in every topic -- the held `⋄` rows that have not begun stay where they are; each line of work still runs one round at a time",
+        zh: "恢复所有已暂停或等待回答的行（每个 topic 里的都算）；尚未开始的 held `⋄` 行保持不动；每条工作线仍是一次只跑一轮",
     },
     Verb {
         group: "work",
@@ -1154,6 +1154,7 @@ fn price_usage(cost: &pearl_core::Cost) -> pearl_price::Usage {
 
 impl App {
     pub fn new(queue: Queue) -> Self {
+        crate::view::prime_worktree_labels(&queue);
         let report_of = queue.focus();
         Self {
             queue,

@@ -11,6 +11,24 @@ use pearl_gwt::gwt;
 use pearl_log::Store;
 use pearl_sandbox::Network;
 
+/// Make the story's directory its own repository, the ground a launch accepts.
+fn init_repo(root: &std::path::Path) {
+    let out = std::process::Command::new("git")
+        .args(["init", "-q", "-b", "main"])
+        .arg(root)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_COMMON_DIR")
+        .output()
+        .expect("git init");
+    assert!(
+        out.status.success(),
+        "git init failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 gwt! {
     given "a log that holds one row"
     when "a fresh start keeps the file before writing its mark"
@@ -134,6 +152,7 @@ gwt! {
     when "a one-shot names a log that is not there"
     then "it stops and says no log is at that path, and `--fresh` is the way to start one" {
         let dir = story.dir().to_path_buf();
+        init_repo(&dir);
         let log = dir.join("named.jsonl");
         story.env("PEARL_CONFIG", dir.join("config"));
         // A refusal must not reach the network: if the launch goes on, it goes

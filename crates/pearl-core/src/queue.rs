@@ -30,7 +30,7 @@ const KEPT_CHANGED_PATHS: usize = 8;
 /// human reads back, so the tail is enough and the whole night is not.
 const KEPT_STEERS: usize = 8;
 
-use pearl_runtime::{LaneQueue, LineQueue, Shared};
+use pearl_runtime::{LineQueue, Shared};
 
 use serde::de::Deserializer;
 use serde::ser::Serializer;
@@ -39,7 +39,9 @@ use thiserror::Error;
 
 use crate::event::Event;
 use crate::id::NodeId;
-use crate::node::{Form, Frame, Node, NodeState, Position, Request, Steering};
+use crate::node::{
+    Form, Frame, MergeRequest, Node, NodeState, Position, Request, Steering, Worktree,
+};
 use crate::verb::Verb;
 
 /// An illegal transition or a reference to a node that is not there.
@@ -69,7 +71,7 @@ pub enum QueueError {
 
 type Result<T> = std::result::Result<T, QueueError>;
 
-/// What one `run all` did.
+/// What one `! resume` did.
 ///
 /// The surface says how many rows will run, so the queue counts them and does
 /// not leave the surface to count events: a topic opens for its parts and runs
@@ -77,7 +79,7 @@ type Result<T> = std::result::Result<T, QueueError>;
 /// row, and a row that was already free raises no event at all. Events are not
 /// rows, so the number the human reads has to come from here.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Started {
+pub struct Resumed {
     /// Task rows that are dispatchable now: queued, not held, and not a topic.
     pub rows: usize,
     /// Rows whose question to the human was dropped on the way, because a
@@ -126,6 +128,13 @@ struct Tree {
     /// the move half made; this covers the one already made.
     #[serde(skip)]
     moved: Option<Restore>,
+    /// Merges topics asked the main line to carry in, in the order asked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    merges: Vec<MergeRequest>,
+    /// The last merge id handed out, so a taken request cannot collide with
+    /// one queued later.
+    #[serde(default)]
+    merge_serial: u64,
 }
 
 /// The level the human's words land on.
@@ -856,6 +865,18 @@ impl Queue {
         self.tree().notice_at(id, when, round, text)
     }
 
+    /// Record news on a topic even after it settled. A drop refusal or a
+    /// merge note is about the place, not a round it ran, and the human must
+    /// still read why the topic stayed on the list.
+    pub fn notice_topic(
+        &self,
+        id: NodeId,
+        round: usize,
+        text: impl Into<String>,
+    ) -> Result<Vec<Event>> {
+        self.tree().notice_topic(id, round, text)
+    }
+
     /// Keep what the model worked out before answering. Presentation, like a
     /// note: a cancelled node refuses it and the work goes on.
     pub fn thought(&self, id: NodeId, text: impl Into<String>) -> Result<Vec<Event>> {
@@ -932,15 +953,15 @@ impl Queue {
     /// back, not the tail of one level. What runs after that is still one
     /// round per line of work at a time, which is the runner's rule and not
     /// the key's.
-    pub fn start_all(&self) -> Started {
-        self.tree().start_all()
+    pub fn resume_stopped(&self) -> Resumed {
+        self.tree().resume_stopped()
     }
 
     /// Whether `!` would let anything run: at least one unsettled row is held,
     /// paused or waiting on a question. The surface asks this so a key that
     /// would free nothing is not on the row.
-    pub fn can_start_all(&self) -> bool {
-        self.tree().can_start_all()
+    pub fn can_resume_stopped(&self) -> bool {
+        self.tree().can_resume_stopped()
     }
 
     /// Cancel a task and, recursively, its unfinished children.
@@ -1111,6 +1132,134 @@ impl Queue {
         self.tree().next_queued()
     }
 
+    /// Bind a topic to the worktree its runner cut for it.
+    pub fn bind_worktree(&self, id: NodeId, worktree: Worktree) -> Result<()> {
+        self.tree().node_mut(id)?.worktree = Some(Box::new(worktree));
+        Ok(())
+    }
+
+    /// The worktree bound to a node, if the runner has cut one.
+    pub fn worktree_of(&self, id: NodeId) -> Option<Worktree> {
+        self.get(id).and_then(|n| n.worktree.map(|w| *w))
+    }
+
+    /// Every topic with a bound worktree, so a fresh runner can recover work
+    /// a previous process committed but did not get to merge.
+    pub fn worktree_topics(&self) -> Vec<(NodeId, Worktree)> {
+        let tree = self.tree();
+        tree.nodes
+            .iter()
+            .filter_map(|(id, node)| node.worktree.as_deref().map(|wt| (*id, wt.clone())))
+            .collect()
+    }
+
+    /// Every topic worktree with the paths its rows changed, so a fresh
+    /// surface can name the repositories a restored topic worked in without
+    /// running git or copying every node.
+    pub fn worktree_changes(&self) -> Vec<(Worktree, Vec<String>)> {
+        let tree = self.tree();
+        let mut out = Vec::new();
+        for node in tree.nodes.values() {
+            let Some(wt) = node.worktree.as_deref() else {
+                continue;
+            };
+            let mut paths = Vec::new();
+            let mut stack = vec![node.id];
+            while let Some(id) = stack.pop() {
+                if let Some(current) = tree.nodes.get(&id) {
+                    paths.extend(current.changed_paths.iter().cloned());
+                    stack.extend(current.children.iter().copied());
+                }
+            }
+            out.push((wt.clone(), paths));
+        }
+        out
+    }
+
+    /// A row opened to resolve a conflict, at the front of its topic's parts
+    /// so it runs before the row that met the conflict.
+    pub fn add_resolve_child(
+        &self,
+        parent: NodeId,
+        title: impl Into<String>,
+    ) -> Result<(NodeId, Vec<Event>)> {
+        self.tree().add_resolve_child(parent, title)
+    }
+
+    /// Queue a merge of a topic's branch into the main line. One pending
+    /// request per topic and repository: a newer tip replaces the older one.
+    pub fn request_merge(
+        &self,
+        topic: NodeId,
+        branch: impl Into<String>,
+        worktree: impl Into<String>,
+        commit: Option<String>,
+    ) -> MergeRequest {
+        self.tree()
+            .request_merge(String::new(), topic, branch, worktree, commit, false)
+    }
+
+    /// Queue a merge of a topic's branch into a named repository's main line.
+    /// A topic that changes several submodules has one request per repository.
+    pub fn request_merge_in(
+        &self,
+        repo: impl Into<String>,
+        topic: NodeId,
+        branch: impl Into<String>,
+        worktree: impl Into<String>,
+        commit: Option<String>,
+    ) -> MergeRequest {
+        self.tree()
+            .request_merge(repo.into(), topic, branch, worktree, commit, false)
+    }
+
+    /// Remove a topic from the queue after its final merge landed.
+    pub fn finish_drop(&self, topic: NodeId) -> Result<()> {
+        self.tree().finish_drop(topic)
+    }
+
+    /// The final merge failed: the topic stays on the list and can be dropped
+    /// again once its merge can land.
+    pub fn clear_drop(&self, topic: NodeId) {
+        if let Ok(node) = self.tree().node_mut(topic) {
+            node.dropping = false;
+        }
+    }
+
+    /// A row opened at the root to resolve a merge conflict on the main line.
+    pub fn add_resolve_root(&self, title: impl Into<String>) -> Result<(NodeId, Vec<Event>)> {
+        self.tree().add_resolve_root(title)
+    }
+
+    /// The oldest merge still waiting for the main line.
+    pub fn next_merge(&self) -> Option<MergeRequest> {
+        self.tree().merges.first().cloned()
+    }
+
+    /// Take the oldest merger off the queue, so a later request for the same
+    /// topic can queue behind the one being carried out.
+    pub fn take_merge(&self) -> Option<MergeRequest> {
+        let mut tree = self.tree();
+        if tree.merges.is_empty() {
+            None
+        } else {
+            Some(tree.merges.remove(0))
+        }
+    }
+
+    /// Put a merge back at the front of the queue when it could not run.
+    pub fn requeue_merge(&self, request: MergeRequest) {
+        let mut tree = self.tree();
+        if !tree.merges.iter().any(|m| m.id == request.id) {
+            tree.merges.insert(0, request);
+        }
+    }
+
+    /// Whether any merge is waiting on the main line.
+    pub fn has_merges(&self) -> bool {
+        !self.tree().merges.is_empty()
+    }
+
     /// The line this row runs on. A topic is a line of its own, and every
     /// bare row under the root shares the default line, which is what makes
     /// two loose rows serial without making two topics wait on each other.
@@ -1137,21 +1286,6 @@ impl LineQueue for Queue {
 
     fn line_of(&self, id: NodeId) -> Option<NodeId> {
         Queue::line_of(self, id)
-    }
-}
-
-/// The runtime's view of the queue for the write lane.
-impl LaneQueue for Queue {
-    type Id = NodeId;
-
-    fn note_waiting(&self, id: NodeId, by: &str) {
-        let _ = self.note(id, format!("waiting for the write lane: {by} is writing"));
-    }
-
-    fn is_running(&self, id: NodeId) -> bool {
-        self.with_task(id, |node| {
-            matches!(node.map(|n| n.state), Some(NodeState::Running))
-        })
     }
 }
 
@@ -1846,6 +1980,89 @@ impl Tree {
         Ok((id, vec![Event::Appended { id, title }]))
     }
 
+    fn add_resolve_root(&mut self, title: impl Into<String>) -> Result<(NodeId, Vec<Event>)> {
+        let title = title.into();
+        if title.trim().is_empty() {
+            return Err(QueueError::Empty);
+        }
+        let id = NodeId::new();
+        let mut node = Node::with_form(id, None, title.clone(), Form::Task);
+        node.resolve = true;
+        node.serial = self.stamped();
+        self.nodes.insert(id, node);
+        self.roots.insert(0, id);
+        if self.focus.is_none() {
+            self.focus = Some(id);
+        }
+        Ok((id, vec![Event::Appended { id, title }]))
+    }
+
+    fn add_resolve_child(
+        &mut self,
+        parent: NodeId,
+        title: impl Into<String>,
+    ) -> Result<(NodeId, Vec<Event>)> {
+        let title = title.into();
+        if title.trim().is_empty() {
+            return Err(QueueError::Empty);
+        }
+        self.node(parent)?;
+        self.open_host(parent)?;
+        let id = NodeId::new();
+        let mut node = Node::with_form(id, Some(parent), title.clone(), Form::Task);
+        node.resolve = true;
+        node.serial = self.stamped();
+        self.nodes.insert(id, node);
+        self.node_mut(parent)?.children.insert(0, id);
+        Ok((id, vec![Event::Appended { id, title }]))
+    }
+
+    fn request_merge(
+        &mut self,
+        repo: impl Into<String>,
+        topic: NodeId,
+        branch: impl Into<String>,
+        worktree: impl Into<String>,
+        commit: Option<String>,
+        drop: bool,
+    ) -> MergeRequest {
+        let repo = repo.into();
+        let branch = branch.into();
+        let worktree = worktree.into();
+        if let Some(existing) = self
+            .merges
+            .iter_mut()
+            .find(|m| m.topic == topic && m.repo == repo)
+        {
+            existing.branch = branch;
+            existing.worktree = worktree;
+            existing.commit = commit;
+            existing.drop |= drop;
+            return existing.clone();
+        }
+        self.merge_serial += 1;
+        let request = MergeRequest {
+            id: self.merge_serial,
+            topic,
+            repo,
+            branch,
+            worktree,
+            commit,
+            attempts: 0,
+            drop,
+        };
+        self.merges.push(request.clone());
+        request
+    }
+
+    fn finish_drop(&mut self, topic: NodeId) -> Result<()> {
+        self.merges.retain(|m| m.topic != topic);
+        if !self.nodes.contains_key(&topic) {
+            return Ok(());
+        }
+        self.remove_subtree(topic)
+    }
+
     fn steer(&mut self, id: NodeId, text: impl Into<String>) -> Result<Vec<Event>> {
         let state = self.node(id)?.state;
         // A task waiting on an answer can still be steered: the human may want
@@ -2049,6 +2266,30 @@ impl Tree {
         Ok(vec![])
     }
 
+    fn notice_topic(
+        &mut self,
+        id: NodeId,
+        round: usize,
+        text: impl Into<String>,
+    ) -> Result<Vec<Event>> {
+        let text = text.into();
+        let line = if round == 0 {
+            text.clone()
+        } else {
+            format!("round {round}: {text}")
+        };
+        if self
+            .node(id)?
+            .notices
+            .iter()
+            .any(|said| said.ends_with(&text))
+        {
+            return Ok(vec![]);
+        }
+        self.node_mut(id)?.notices.push(line);
+        Ok(vec![])
+    }
+
     fn thought(&mut self, id: NodeId, text: impl Into<String>) -> Result<Vec<Event>> {
         self.expect(id, NodeState::Running, "running")?;
         self.node_mut(id)?.reasoning = Some(text.into());
@@ -2136,61 +2377,72 @@ impl Tree {
     /// two topics waiting has two places to start -- one key for both.
     /// Nothing here starts a round; that is the runner's job, and it still
     /// runs one line of work at a time.
-    fn start_all(&mut self) -> Started {
-        let mut started = Started::default();
+    fn resume_stopped(&mut self) -> Resumed {
+        let mut resumed = Resumed::default();
         let mut rows = Vec::new();
         for root in self.roots.clone() {
-            self.collect_levers(root, &mut rows);
+            self.collect_resumables(root, &mut rows);
+        }
+        // A paused or waiting row inside a held place cannot run until the
+        // place opens: clear the held flags on the ancestors of every row we
+        // are about to resume, and leave the held rows that have not started
+        // alone. A `◇` row is the human's unstarted work and is never started
+        // by this key.
+        let mut opened = std::collections::HashSet::new();
+        for row in &rows {
+            let mut at = self.nodes.get(row).and_then(|n| n.parent);
+            while let Some(id) = at {
+                if !opened.insert(id) {
+                    break;
+                }
+                if let Some(node) = self.nodes.get_mut(&id) {
+                    node.held = false;
+                }
+                at = self.nodes.get(&id).and_then(|n| n.parent);
+            }
         }
         for row in rows {
             let Ok(before) = self.node(row) else { continue };
-            let freed =
-                before.held || matches!(before.state, NodeState::Paused | NodeState::AwaitingInput);
-            if !freed {
-                continue;
-            }
             if before.state == NodeState::AwaitingInput {
                 // The question went with the earlier process: there is no loop
                 // on this side waiting for the answer. Counted so the surface
                 // can say so instead of dropping a question in silence.
-                started.dropped_questions += 1;
+                resumed.dropped_questions += 1;
             }
             if let Ok(events) = self.release(row) {
-                started.events.extend(events);
+                resumed.events.extend(events);
             }
             // A row runs when it is a task, queued and free. A topic opens for
             // its parts and runs nothing itself, which is why the count is
             // read off the nodes and never off the events.
             if let Ok(after) = self.node(row) {
                 if after.form != Form::Topic && after.state == NodeState::Queued && !after.held {
-                    started.rows += 1;
+                    resumed.rows += 1;
                 }
             }
         }
-        started
+        resumed
     }
 
-    fn can_start_all(&mut self) -> bool {
+    fn can_resume_stopped(&mut self) -> bool {
         self.nodes.values().any(|n| {
-            !n.is_settled()
-                && (n.held || matches!(n.state, NodeState::Paused | NodeState::AwaitingInput))
+            !n.is_settled() && matches!(n.state, NodeState::Paused | NodeState::AwaitingInput)
         })
     }
 
-    /// Every row `run all` would free, in the order the list reads: a held,
-    /// paused or waiting row anywhere, and its children with it. One list, so
-    /// the key that is offered and the key that acts cannot answer differently.
-    fn collect_levers(&self, id: NodeId, into: &mut Vec<NodeId>) {
+    /// Every row `! resume` would resume, in the order the list reads: a row
+    /// that was paused or left waiting on a question. A queued held row -- the
+    /// `◇` badge -- has not begun and is not this key's work.
+    fn collect_resumables(&self, id: NodeId, into: &mut Vec<NodeId>) {
         let Some(node) = self.nodes.get(&id) else {
             return;
         };
-        if !node.is_settled()
-            && (node.held || matches!(node.state, NodeState::Paused | NodeState::AwaitingInput))
+        if !node.is_settled() && matches!(node.state, NodeState::Paused | NodeState::AwaitingInput)
         {
             into.push(id);
         }
         for child in &node.children {
-            self.collect_levers(*child, into);
+            self.collect_resumables(*child, into);
         }
     }
 
@@ -2427,6 +2679,36 @@ impl Tree {
         if !node.is_settled() {
             return Err(Verb::Drop.wrong_state(id, node.state));
         }
+        // A topic with a worktree may still have work on its branch. Dropping
+        // it is a final check: the topic stays on the list, marked as dropping,
+        // and queues one last merge into the user's current branch. The runner
+        // removes it only when that merge succeeds.
+        if node.form == Form::Topic {
+            if let Some(wt) = node.worktree.as_ref() {
+                if node.dropping {
+                    return Ok(vec![]);
+                }
+                self.request_merge(
+                    wt.repo.clone(),
+                    id,
+                    wt.branch.clone(),
+                    wt.path.clone(),
+                    None,
+                    true,
+                );
+                self.node_mut(id)?.dropping = true;
+                return Ok(vec![]);
+            }
+        }
+        self.remove_subtree(id)?;
+        Ok(vec![])
+    }
+
+    /// Take a settled row and everything inside it off the list. The caller
+    /// has already decided that nothing is owed for the row: a task's own
+    /// state, or a topic's final merge.
+    fn remove_subtree(&mut self, id: NodeId) -> Result<()> {
+        let node = self.node(id)?.clone();
         // Where the row stood, read before it goes: the row that takes its
         // place is what the cursor should be looking at afterwards, and a row
         // lifted out of this one needs somewhere to go back to.
@@ -2458,7 +2740,7 @@ impl Tree {
             self.focus = self.cursor_after(node.parent, at.unwrap_or(0));
         }
         self.rehome_places(id, node.parent, at.unwrap_or(0));
-        Ok(vec![])
+        Ok(())
     }
 
     fn cancel(&mut self, id: NodeId) -> Result<Vec<Event>> {

@@ -4,9 +4,10 @@
 use pearl_core::{Queue, Settings};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError};
-use pearl_runner::{Runner, WriteLane};
-use pearl_sandbox::Policy;
+use pearl_runner::{Policy, Runner};
 use rstest::rstest;
+use std::path::Path;
+use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -34,18 +35,44 @@ impl Provider for Slow {
     }
 }
 
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "tester")
+        .env("GIT_AUTHOR_EMAIL", "tester@example.com")
+        .env("GIT_COMMITTER_NAME", "tester")
+        .env("GIT_COMMITTER_EMAIL", "tester@example.com")
+        .output()
+        .expect("git");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn repo() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    git(dir.path(), &["init", "-q", "-b", "main"]);
+    std::fs::write(dir.path().join("a.txt"), "base").unwrap();
+    git(dir.path(), &["add", "a.txt"]);
+    git(dir.path(), &["commit", "-qm", "base"]);
+    dir
+}
+
 fn runner(dir: &TempDir, slow: Slow) -> Runner<Arc<Slow>> {
     let store = Store::open(dir.path().join("lanes.jsonl")).unwrap();
     Runner::new(Queue::new(), Arc::new(slow), store, "mock")
         .with_settings(Settings::new("mock"))
-        .with_lane(WriteLane::new())
         .with_tools(dir.path(), Policy::WorkspaceWrite)
 }
 
 #[rstest]
 #[tokio::test]
 async fn given_two_topics_when_the_lines_are_driven_then_their_parts_run_together() {
-    let dir = TempDir::new().unwrap();
+    let dir = repo();
     let slow = Slow::default();
     let mut runner = runner(&dir, slow.clone());
     let (a, _) = runner.queue.topic("topic a").unwrap();
@@ -60,12 +87,21 @@ async fn given_two_topics_when_the_lines_are_driven_then_their_parts_run_togethe
         slow.most.load(Ordering::SeqCst) >= 2,
         "two topics were answered one after another"
     );
+    let wa = runner
+        .queue
+        .worktree_of(a)
+        .expect("topic a has no worktree");
+    let wb = runner
+        .queue
+        .worktree_of(b)
+        .expect("topic b has no worktree");
+    assert_ne!(wa.path, wb.path, "two topics shared one worktree");
 }
 
 #[rstest]
 #[tokio::test]
 async fn given_two_loose_rows_when_the_lines_are_driven_then_they_run_one_after_another() {
-    let dir = TempDir::new().unwrap();
+    let dir = repo();
     let slow = Slow::default();
     let mut runner = runner(&dir, slow.clone());
     runner.queue.append("first loose row");
@@ -84,7 +120,7 @@ async fn given_two_loose_rows_when_the_lines_are_driven_then_they_run_one_after_
 #[rstest]
 #[tokio::test]
 async fn given_two_topics_and_one_lane_when_the_lines_are_driven_then_they_run_one_after_another() {
-    let dir = TempDir::new().unwrap();
+    let dir = repo();
     let slow = Slow::default();
     let mut runner = runner(&dir, slow.clone());
     let (a, _) = runner.queue.topic("topic a").unwrap();

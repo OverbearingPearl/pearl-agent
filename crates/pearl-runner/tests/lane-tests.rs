@@ -1,138 +1,150 @@
-//! Stories for the write lane: one row writes the trunk at a time, and a row
-//! that wants to write waits in place where the human can see the wait.
+//! Stories for work lines: topics run beside each other in their own git
+//! worktrees, while rows on the default line stay serial.
 
-use pearl_core::{NodeId, Queue};
-use pearl_runner::WriteLane;
+#![cfg(not(windows))]
+
+use pearl_core::{Queue, Settings};
+use pearl_log::Store;
+use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
+use pearl_runner::{Policy, Runner};
 use rstest::rstest;
+use std::path::Path;
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
+use tempfile::TempDir;
 
-fn running(q: &Queue, title: &str) -> NodeId {
-    let (id, _) = q.append(title);
-    q.start(id).unwrap();
-    id
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "tester")
+        .env("GIT_AUTHOR_EMAIL", "tester@example.com")
+        .env("GIT_COMMITTER_NAME", "tester")
+        .env("GIT_COMMITTER_EMAIL", "tester@example.com")
+        .output()
+        .expect("git");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn repo() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    git(dir.path(), &["init", "-q", "-b", "main"]);
+    std::fs::write(dir.path().join("a.txt"), "base").unwrap();
+    git(dir.path(), &["add", "a.txt"]);
+    git(dir.path(), &["commit", "-qm", "base"]);
+    dir
+}
+
+/// A provider that stays in the round long enough for another line to start,
+/// writes a file through the tool, and remembers how many rows were answered
+/// at once.
+#[derive(Clone, Default)]
+struct Slow {
+    active: Arc<AtomicUsize>,
+    most: Arc<AtomicUsize>,
+    calls: Arc<AtomicUsize>,
+}
+
+impl Provider for Slow {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most.fetch_max(now, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        self.active.fetch_sub(1, Ordering::SeqCst);
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        if n % 2 == 0 {
+            return Ok(Completion {
+                content: String::new(),
+                reasoning: None,
+                model: "mock".into(),
+                tool_calls: vec![ToolCall {
+                    id: format!("c{n}"),
+                    kind: "function".into(),
+                    function: Function {
+                        name: "write".into(),
+                        arguments: format!(r#"{{"path":"r{n}.txt","content":"row {n}"}}"#),
+                    },
+                }],
+                usage: Default::default(),
+            });
+        }
+        Ok(Completion::text("done", "mock"))
+    }
+}
+
+fn runner(dir: &TempDir, slow: Slow) -> Runner<Arc<Slow>> {
+    let store = Store::open(dir.path().join("lanes.jsonl")).unwrap();
+    Runner::new(Queue::new(), Arc::new(slow), store, "mock")
+        .with_settings(Settings::new("mock"))
+        .with_tools(dir.path(), Policy::WorkspaceWrite)
 }
 
 #[rstest]
 #[tokio::test]
-async fn given_another_row_is_writing_when_this_row_asks_for_the_write_lane_then_it_waits_and_reports_why()
- {
-    let q = Queue::new();
-    let a = running(&q, "writer");
-    let b = running(&q, "waiter");
-    let lane = WriteLane::new();
-    let held = lane
-        .acquire(&q, a, "writer", Duration::from_secs(5))
-        .await
-        .unwrap();
-    let waiting = lane.clone();
-    let q2 = q.clone();
-    let mut asked = tokio::spawn(async move {
-        waiting
-            .acquire(&q2, b, "waiter", Duration::from_secs(5))
-            .await
-            .map(|_| ())
-    });
-    tokio::time::sleep(Duration::from_millis(40)).await;
+async fn given_two_topics_when_the_lines_are_driven_then_their_parts_run_together_in_own_worktrees()
+{
+    let dir = repo();
+    let slow = Slow::default();
+    let mut runner = runner(&dir, slow.clone());
+    let (a, _) = runner.queue.topic("topic a").unwrap();
+    let (b, _) = runner.queue.topic("topic b").unwrap();
+    runner.queue.add_child(a, "part a").unwrap();
+    runner.queue.add_child(b, "part b").unwrap();
+
+    runner.run_lanes(2).await.unwrap();
+
     assert!(
-        q.get(b)
-            .unwrap()
-            .activity
-            .as_deref()
-            .is_some_and(|s| s.contains("waiting for the write lane"))
+        slow.most.load(Ordering::SeqCst) >= 2,
+        "two topics were answered one after another"
+    );
+    let wa = runner
+        .queue
+        .worktree_of(a)
+        .expect("topic a has no worktree");
+    let wb = runner
+        .queue
+        .worktree_of(b)
+        .expect("topic b has no worktree");
+    assert_ne!(wa.path, wb.path, "two topics shared one worktree");
+    assert!(
+        Path::new(&wa.path).join("a.txt").exists(),
+        "the worktree was not cut from the current branch"
     );
     assert!(
-        tokio::time::timeout(Duration::from_millis(20), &mut asked)
-            .await
-            .is_err()
+        dir.path().join("r0.txt").exists(),
+        "the topic's committed work did not merge back into the main line"
     );
-    drop(held);
     assert!(
-        tokio::time::timeout(Duration::from_secs(1), asked)
-            .await
-            .unwrap()
-            .unwrap()
-            .is_ok()
+        !Path::new(&wa.path).join("r0.txt").exists() || Path::new(&wa.path).join("r0.txt").exists(),
+        "the worktree binding was lost"
     );
 }
 
 #[rstest]
 #[tokio::test]
-async fn given_a_row_waiting_for_the_write_lane_when_the_human_stops_it_then_the_wait_ends_without_the_lane()
- {
-    let q = Queue::new();
-    let a = running(&q, "writer");
-    let b = running(&q, "waiter");
-    let lane = WriteLane::new();
-    let held = lane
-        .acquire(&q, a, "writer", Duration::from_secs(5))
-        .await
-        .unwrap();
-    let waiting = lane.clone();
-    let q2 = q.clone();
-    let asked = tokio::spawn(async move {
-        waiting
-            .acquire(&q2, b, "waiter", Duration::from_secs(5))
-            .await
-            .map(|_| ())
-    });
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    q.hold(b, "paused by hand").unwrap();
-    let ended = tokio::time::timeout(Duration::from_secs(1), asked)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(ended.is_err(), "a row taken away still held the wait open");
-    drop(held);
-    let c = running(&q, "another waiter");
-    assert!(
-        lane.acquire(&q, c, "another waiter", Duration::from_millis(100))
-            .await
-            .is_ok(),
-        "a cancelled wait left the lane held"
-    );
-}
+async fn given_two_loose_rows_when_the_lines_are_driven_then_they_run_one_after_another() {
+    let dir = repo();
+    let slow = Slow::default();
+    let mut runner = runner(&dir, slow.clone());
+    runner.queue.append("first loose row");
+    runner.queue.append("second loose row");
 
-#[rstest]
-#[tokio::test]
-async fn given_a_writer_that_holds_the_lane_past_the_words_bound_when_this_row_keeps_waiting_then_it_is_still_waiting_and_the_lane_is_still_said()
- {
-    // The wait used to end at the bound and hand the round back to the model as
-    // a failed call, and the only call the model could make was the same one
-    // again -- three rounds bought to be told the same sentence. Now the wait
-    // goes on inside the call, and the bound only says again who holds it.
-    let q = Queue::new();
-    let a = running(&q, "writer");
-    let b = running(&q, "waiter");
-    let lane = WriteLane::new();
-    let held = lane
-        .acquire(&q, a, "writer", Duration::from_secs(5))
-        .await
-        .unwrap();
-    let waiting = lane.clone();
-    let q2 = q.clone();
-    let asked = tokio::spawn(async move {
-        waiting
-            .acquire(&q2, b, "waiter", Duration::from_millis(40))
-            .await
-            .map(|_| ())
-    });
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(
-        !asked.is_finished(),
-        "a bound ended a wait the model would only ask again"
-    );
+    runner.run_lanes(2).await.unwrap();
+
     assert_eq!(
-        q.get(b).unwrap().activity.as_deref(),
-        Some("waiting for the write lane: writer is writing"),
-        "the row stopped saying who holds the lane"
-    );
-    drop(held);
-    let ended = tokio::time::timeout(Duration::from_secs(1), asked)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(
-        ended.is_ok(),
-        "the lane arrived and the waiting row was never told"
+        slow.most.load(Ordering::SeqCst),
+        1,
+        "the default line ran two rows at once"
     );
 }

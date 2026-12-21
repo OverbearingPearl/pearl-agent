@@ -111,6 +111,47 @@ impl Request {
 /// The tree a topic works in, when it has been moved out of the launch root.
 ///
 /// This is not a form: the row is still a topic and its parts still run in
+/// The git worktree a topic owns: where it stands, which repository it came
+/// from, and the branch its rows commit to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Worktree {
+    /// The repository top level the worktree was cut from.
+    pub repo: String,
+    /// The worktree's directory, its repository top level.
+    pub path: String,
+    /// The branch checked out in the worktree.
+    pub branch: String,
+}
+
+/// A merge a topic asked the main line to carry in. The queue keeps one per
+/// topic: a later row updates the branch tip instead of piling up requests.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeRequest {
+    /// Stable id within the queue, so a merge can be taken and finished.
+    pub id: u64,
+    /// The topic whose work is coming home.
+    pub topic: NodeId,
+    /// The branch to merge into the main line.
+    pub branch: String,
+    /// The main repository root this branch merges into. Empty on a request
+    /// from a log that predates per-repository targets, which falls back to
+    /// the launch root.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub repo: String,
+    /// The worktree the branch belongs to.
+    pub worktree: String,
+    /// The tip asked for, when one was known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    /// How many times the merge was tried without landing. Bounded so a
+    /// blocked merge does not spin the main line forever.
+    #[serde(default)]
+    pub attempts: u32,
+    /// Whether the topic asked to leave the queue once this merge lands.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub drop: bool,
+}
+
 /// The observable state of a task. The running state is composite in the
 /// scheduler (executing, draining steering at a boundary, waiting on children)
 /// but a reader of the queue sees one `Running`; the sub-phase is not a state
@@ -153,6 +194,10 @@ pub struct Report {
     pub result: Option<String>,
     pub reasoning: Option<String>,
     pub bills: Vec<crate::Bill>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// One entry in the queue tree: a task with work of its own, or a topic that
@@ -287,6 +332,19 @@ pub struct Node {
     /// A row that works and then ends with nothing changed is asked to prove
     /// it once -- the change, or the sentence saying none was needed -- and a
     /// row that says it twice is believed, because a loop that doubts forever
+    /// The worktree this topic owns, once the runner has cut it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<Box<Worktree>>,
+    /// A row PEARL opened to resolve a git conflict. It runs in the same tree
+    /// as the row it stands in for and is exempt from opening another resolve
+    /// row for itself.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub resolve: bool,
+    /// A topic the human asked to drop whose work has not finished merging
+    /// into the user's current branch yet. It leaves the queue only when the
+    /// final merge succeeds.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub dropping: bool,
     /// A queued task the human has held; the scheduler skips it until resumed.
     pub held: bool,
 }
@@ -335,6 +393,9 @@ impl Node {
             commits: None,
             handover: None,
             opened_after: None,
+            worktree: None,
+            resolve: false,
+            dropping: false,
             held: false,
         }
     }

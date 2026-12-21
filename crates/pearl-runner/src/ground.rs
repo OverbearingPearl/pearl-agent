@@ -13,9 +13,9 @@ use std::path::Path;
 pub fn words(root: &Path, policy: Policy, network: Network) -> String {
     let allows = match policy {
         Policy::Full => String::from("This launch may write anywhere."),
-        Policy::ScratchOnly => String::from(
-            "This line may write only in its own scratch; ask for the write lane before changing the tree.",
-        ),
+        Policy::ScratchOnly => {
+            String::from("This line may write only in its own scratch directory.")
+        }
         Policy::ReadOnly => {
             String::from("This launch does not write files: treat everything as read-only.")
         }
@@ -48,9 +48,9 @@ pub fn words(root: &Path, policy: Policy, network: Network) -> String {
         "label when you need the pixels again. If pixels are needed and the row carries ",
         "none, call `request_image` with the reason. Never capture the screen; `surface` ",
         "reads PEARL's own frame and report.\n\n",
-        "When you commit, name the paths you wrote with `git commit -- <paths>`; never use ",
-        "`git commit -a` or `git add .`, which would carry another line's uncommitted files ",
-        "into your commit.\n\n",
+        "A topic works in its own git worktree and branch: its changes are committed ",
+        "when a row ends and merged back into the main line when the main line is free. ",
+        "The root line works on your current branch.\n\n",
         "Near the start of the work, include one short ```plan block for the whole row -- ",
         "three lines: rounds: N, tokens: N, minutes: N -- as an estimate to compare with ",
         "what it spends. It is not a gate and never pauses the work.\n\n",

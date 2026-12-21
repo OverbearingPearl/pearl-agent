@@ -5,7 +5,6 @@
 //! these are only the hands it moves.
 
 pub mod baseline;
-pub mod commit;
 pub mod footprint;
 pub mod fs;
 pub mod ops;
@@ -14,6 +13,7 @@ pub mod scope;
 pub mod search;
 pub mod snapshots;
 pub mod tool;
+pub mod worktree;
 
 pub use baseline::{Baseline, Own, Seen};
 pub use fs::{Window, Workspace};

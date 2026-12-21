@@ -19,10 +19,11 @@ systems, with nothing for you to install:
   the path, whether a write or a command made it. The bytes wait on disk under
   content-derived names, so a long run keeps one copy of each unchanged file
   instead of one per command, and pearl's own log is never part of an undo.
-- **One writer of the tree**: a line that is not writing works in its own
-  scratch, where the operating system lets it build and test but not touch the
-  tree. A call that needs the tree takes the write lane inside its round; the
-  row says it is waiting, then carries on without being re-asked (ADR 90).
+- **One tree per topic**: every topic owns a git worktree cut from the user's
+  current branch, so its rows write, commit and test there with no lock and
+  nothing another line wrote beside them. The main line drains queued merges
+  when idle, and a conflict opens a resolve row instead of overwriting work
+  (ADR 132).
 - **Visibility**: the status row shows the window's fill and its fold count
   while work runs, so a fold is never a silent forgetting.
 - **Reach**: `z` takes the focused row's writes back from the keyboard and says

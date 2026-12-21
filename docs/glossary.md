@@ -155,12 +155,13 @@ hold plus an urgent node pushed ahead. A row that has just been written is
 already held, so on it the same key is the run: nothing a human writes begins
 until they say so.
 
-The other half is the human's answer to a held list, `!`: on the focused row
-it lets that row and the ones after it go, opens the place it sits in, and
-leaves earlier rows held. It starts no round itself; it only says which rows
-the runner may pick up. A paused row returns to line with its frame, and
-a row left waiting on a question from a process that ended returns with
-the answer still on it.
+The other half is the human's answer to work that was stopped, `!`: it resumes
+every paused row and every question left waiting, in every topic, and opens
+the places they sit in. It never starts a held `⋄` row that has not begun:
+those are the human's unstarted work and still wait for their own `␠`. It
+starts no round itself; it only says which rows the runner may pick up. A
+paused row returns to line with its frame, and a row left waiting on a
+question from a process that ended returns with the answer still on it.
 
 ### Preempt
 
@@ -343,18 +344,23 @@ A serial conversation the runner hands out one row at a time. A topic is a
 work line of its own; all bare rows under the root share the default line.
 A launch runs several work lines at once; the rows on one line stay serial.
 
-### Write lane
+### Worktree
 
-The one permission to write the [trunk](#trunk) in a launch. A tool call takes
-it inside its round, holds it for that write, and hands it on when the write
-is done. A line that waits stays `Running` and says so on its row; it does not
-pause and re-run the round (ADR 89). A line without the lane works in its own
-scratch, where its writes cannot reach another line (ADR 90).
+The git worktree a topic owns from its first row, cut from the user's current
+branch under the repository's common git directory. Its rows write there
+without a write lock; a settled row commits there and queues a merge for the
+main line.
+
+### Merge queue
+
+The merges topics have asked the main line to carry in, in order. The main
+line takes the oldest when it is idle; a conflict opens a resolve row at the
+root (ADR 132).
 
 ### Trunk
 
-The tree the human's own directory is, and the only place a [lane](#lane)'s
-work can arrive: what a landing puts back, and what a conflict there refuses.
+The tree the human's own directory is, on the branch they have checked out.
+The root line works there and queued topic merges land there.
 
 ### Thinking
 

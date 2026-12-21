@@ -86,7 +86,7 @@
 | 0087 | [Why a launch may reach the network](0087-why-a-launch-may-reach-the-network.md) | Accepted. Amends [55](0055-why-a-run-may-bind-a-loopback-port.md). |
 | 0088 | [Why a shell undo restores only the paths the command changed](0088-why-a-shell-undo-restores-only-the-paths-the-command-changed.md) | Accepted. Amends [13](0013-why-shell-revert-is-a-workspace-baseline.md), |
 | 0089 | [Why a topic is a work line](0089-why-a-topic-is-a-work-line.md) | Accepted |
-| 0090 | [Why a line may write only its own scratch](0090-why-a-line-may-write-only-its-own-scratch.md) | Accepted |
+| 0090 | [Why a line may write only its own scratch](0090-why-a-line-may-write-only-its-own-scratch.md) | Superseded by [132](0132-why-every-topic-owns-a-git-worktree.md). |
 | 0091 | [Why the next row gets a price anchor](0091-why-the-next-row-gets-a-price-anchor.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0092 | [Why an unpriced answer is asked again](0092-why-an-unpriced-answer-is-asked-again.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0093 | [Why the next row also hears the clock](0093-why-the-next-row-also-hears-the-clock.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
@@ -117,7 +117,7 @@
 | 0118 | [The terminal lease is shared and the loop waits on events](0118-the-terminal-lease-is-shared-and-the-loop-waits-on-events.md) | Accepted. Extends [27](0027-why-the-editors-are-crates-of-their-own.md) in |
 | 0119 | [Why context policy and runtime coordination are crates of their own](0119-why-context-policy-and-runtime-coordination-are-crates-of-their-own.md) | Accepted |
 | 0120 | [Why a worktree landing remembers what crossed](0120-why-a-worktree-landing-remembers-what-crossed.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
-| 0121 | [Why the prompt is short and the workspace is single](0121-why-the-prompt-is-short-and-the-workspace-single.md) | Accepted. Supersedes [15](0015-why-a-fan-out-copies-the-workspace.md), |
+| 0121 | [Why the prompt is short and the workspace is single](0121-why-the-prompt-is-short-and-the-workspace-single.md) | Accepted. Amended by [132](0132-why-every-topic-owns-a-git-worktree.md). Supersedes [15](0015-why-a-fan-out-copies-the-workspace.md), |
 | 0122 | [Why the embedding face is a crate in this workspace](0122-why-the-embedding-face-is-a-crate-in-this-workspace.md) | Accepted |
 | 0123 | [Why the working budget, safe folds and retries are runtime guarantees](0123-why-the-working-budget-safe-folds-and-retries-are-runtime-guarantees.md) | Accepted. Amends [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). Amended by [124](0124-why-a-row-states-a-price-without-a-gate.md). |
 | 0124 | [Why a row states a price without a gate](0124-why-a-row-states-a-price-without-a-gate.md) | Accepted. Amends [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
@@ -126,5 +126,7 @@
 | 0127 | [A task reads the live surface and a new build replays it](0127-a-task-reads-the-live-surface-and-a-new-build-replays-it.md) | Accepted |
 | 0128 | [Why a commit hook's own caches are inside the write root and a sandbox is never nested](0128-why-a-commit-hook-s-own-caches-are-inside-the-write-root-and-a-sandbox-is-never-nested.md) | Accepted |
 | 0129 | [Why the round limit opens the row the answer named, and why PEARL's own rows are drawn dim](0129-why-the-round-limit-opens-the-row-the-answer-named-and-why-pearl-s-own-rows-are-drawn-dim.md) | Accepted |
-| 0130 | [Why a wait on the write lane is ended by the human and not by a clock](0130-why-a-wait-on-the-write-lane-is-ended-by-the-human-and-not-by-a-clock.md) | Accepted |
-| 0131 | [Why a next block names its gap, and each move wears a kind](0131-why-a-next-block-names-its-gap-and-each-move-wears-a-kind.md) | Accepted. Amends [129](0129-why-the-round-limit-opens-the-row-the-answer-named-and-why-pearl-s-own-rows-are-drawn-dim.md). |
+| 0130 | [Why a wait on the write lane is ended by the human and not by a clock](0130-why-a-wait-on-the-write-lane-is-ended-by-the-human-and-not-by-a-clock.md) | Superseded by [132](0132-why-every-topic-owns-a-git-worktree.md). |
+| 0131 | [Why a next block has to name its gap, and why each move wears a kind](0131-why-a-next-block-names-its-gap-and-each-move-wears-a-kind.md) | Accepted. Amends |
+| 0132 | [Why every topic owns a git worktree](0132-why-every-topic-owns-a-git-worktree.md) | Accepted. Supersedes [90](0090-why-a-line-may-write-only-its-own-scratch.md) |
+

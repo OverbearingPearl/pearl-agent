@@ -42,6 +42,9 @@ impl App {
     /// key that dissolves: written twice, the two answers drifted into a line
     /// that promised to stop a topic it went on to take apart.
     pub(super) fn c_verb(&self, id: NodeId) -> Option<pearl_core::Verb> {
+        if self.queue.get(id).is_some_and(|n| n.dropping) {
+            return None;
+        }
         [
             pearl_core::Verb::Dissolve,
             pearl_core::Verb::Cancel,
@@ -126,7 +129,7 @@ impl App {
                 // `!` is about the whole list, so it does not need a row under
                 // the cursor: an empty cursor over a resumed list is the most
                 // likely place to want every line let go.
-                "!" => self.queue.can_start_all().then(|| spell(row)),
+                "!" => self.queue.can_resume_stopped().then(|| spell(row)),
                 "Z" => self.queue.can_undo_move().then(|| spell(row)),
                 // `u` leaves a level and `⏎` needs a row to go into; the pair
                 // is one label, so it is shown only while the step out is a
@@ -183,7 +186,7 @@ impl App {
             "R" => self.queue.can(id, Act::Retry).then_some(row),
             // `!` is about the whole list, not the row under the cursor: it is
             // offered whenever any row anywhere is held, paused or waiting.
-            "!" => self.queue.can_start_all().then_some(row),
+            "!" => self.queue.can_resume_stopped().then_some(row),
             // A row is only offered the key that takes a move back when there
             // is a move to take back: the row is a keyboard, and a key it
             // would refuse is not on it.

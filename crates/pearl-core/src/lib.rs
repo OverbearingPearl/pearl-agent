@@ -39,9 +39,11 @@ pub use dialect::Dialect;
 pub use event::Event;
 pub use gauge::{Charge, Gauge};
 pub use id::NodeId;
-pub use node::{Form, Frame, Node, NodeState, Position, Report, Request, Steering};
+pub use node::{
+    Form, Frame, MergeRequest, Node, NodeState, Position, Report, Request, Steering, Worktree,
+};
 pub use plan::Plan;
-pub use queue::{Queue, QueueError, Started};
+pub use queue::{Queue, QueueError, Resumed};
 pub use scheduler::Scheduler;
 pub use settings::{Effort, Keys, Settings};
 pub use verb::Verb;

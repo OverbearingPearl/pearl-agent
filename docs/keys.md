@@ -80,9 +80,10 @@ on another project without the shell standing in it.
 a conversation — a name is a promise the file is there, and a typo or wrong tree
 is said out loud rather than answered with a new conversation in a place you
 were not looking — and only `--fresh` begins one at that path. A launch carries
-on with what the directory left: unfinished tasks stay held. Put the cursor on
-the row where you want to pick up and press `!`: that row and the rows after it
-go on, the earlier ones stay held.
+on with what the directory left: unfinished tasks stay held. `!` resumes the
+work that had already begun -- paused rows and questions left waiting, in every
+topic -- while the `⋄` rows you wrote and never started stay held until their
+own `␠`.
 
 A `--log` on a file named by a fresh start opens the run that start left behind;
 the file before the mark is kept beside it, named after it, and the launch says

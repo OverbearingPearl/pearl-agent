@@ -368,7 +368,7 @@ fn given_a_topic_taken_and_put_down_when_the_screen_is_read_then_each_part_keeps
     );
     let screen = pearl_tui::screen(&app, 100, 20);
     assert!(
-        screen.contains("‖ ↳ the lexer") && screen.contains("✓ ↳ the ast"),
+        screen.contains("¦ ↳ the lexer") && screen.contains("✓ ↳ the ast"),
         "the parts do not wear the states they kept:\n{screen}"
     );
     assert!(

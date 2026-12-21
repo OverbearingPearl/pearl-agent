@@ -65,6 +65,7 @@ fn absolute_root(root: PathBuf) -> Result<PathBuf> {
     if !path.is_dir() {
         anyhow::bail!("--root {} is not a directory", root.display());
     }
+    pearl_tools::worktree::require(&path).map_err(anyhow::Error::new)?;
     Ok(path)
 }
 
@@ -380,6 +381,7 @@ fn surface(
             Ok(_) => {}
             Err(e) => app.notice = Some(format!("the last queue could not be read: {e}")),
         }
+        pearl_tui::prime_worktree_labels(&queue);
     }
     pearl_agent::watch_queue(queue.clone(), store.clone());
     // The aside reads the log; it never appends, so a clone of the store is a

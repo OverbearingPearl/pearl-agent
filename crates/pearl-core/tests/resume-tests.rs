@@ -1,34 +1,38 @@
-//! Stories for letting every stopped row go on at once.
+//! Stories for resuming the work that had stopped, in every topic at once.
 //!
 //! A resume puts every unfinished row back held, so the list is a record of
-//! the work and not a run that begins by itself. The key that starts it again
-//! is about the whole list: a resumed list often has more than one topic
-//! waiting, and one press has to reach all of them.
+//! the work and not a run that begins by itself. `! resume` brings back the
+//! rows that had already begun -- paused, or waiting on a question -- while the
+//! held `⋄` rows that never began stay for their own key.
 
 use pearl_core::{NodeState, Queue};
 use pearl_gwt::gwt;
 
-/// Two topics, each with one waiting task, read back the way a launch reads it.
+/// Two topics, each with one paused task, read back the way a launch reads it.
 fn resumed_two_topics() -> (Queue, Vec<pearl_core::NodeId>, Vec<pearl_core::NodeId>) {
     let source = Queue::new();
     let (alpha, _) = source.topic("alpha").unwrap();
     let (a1, _) = source.add_child(alpha, "alpha work").unwrap();
     let (beta, _) = source.topic("beta").unwrap();
     let (b1, _) = source.add_child(beta, "beta work").unwrap();
+    for part in [a1, b1] {
+        source.start(part).unwrap();
+        source.hold(part, "stopped mid-row").unwrap();
+    }
     let q = Queue::new();
     q.restore(&source.snapshot()).unwrap();
     (q, vec![alpha, a1], vec![beta, b1])
 }
 
 gwt! {
-    given "a resumed list with two topics that each have work waiting"
-    when "the human runs all"
-    then "both lines go on, and each still runs one round at a time" {
+    given "a resumed list with two topics that each have paused work"
+    when "the human resumes stopped work"
+    then "both paused lines go on, and each still runs one round at a time" {
         let (q, alpha, beta) = resumed_two_topics();
 
-        let started = q.start_all();
+        let resumed = q.resume_stopped();
 
-        assert_eq!(started.rows, 2, "not every waiting task ran: {started:?}");
+        assert_eq!(resumed.rows, 2, "not every paused task ran: {resumed:?}");
         assert!(!q.get(alpha[0]).unwrap().held, "the first topic stayed shut");
         assert!(!q.get(alpha[1]).unwrap().held, "the first topic's work stayed held");
         assert!(!q.get(beta[0]).unwrap().held, "the second topic stayed shut");
@@ -43,9 +47,9 @@ gwt! {
 }
 
 gwt! {
-    given "a resumed list with every unfinished row held"
-    when "the human runs all"
-    then "every row goes, not only the tail of one level" {
+    given "a resumed list whose rows were only held before they ever began"
+    when "the human resumes stopped work"
+    then "none of the diamonds starts, and the key is not offered" {
         let source = Queue::new();
         let (a, _) = source.append("earlier work");
         let (b, _) = source.append("chosen work");
@@ -53,19 +57,23 @@ gwt! {
         let q = Queue::new();
         q.restore(&source.snapshot()).unwrap();
 
-        let started = q.start_all();
+        assert!(
+            !q.can_resume_stopped(),
+            "the key was offered over rows that have not begun"
+        );
+        let resumed = q.resume_stopped();
 
-        assert_eq!(started.rows, 3, "a row was left behind: {started:?}");
+        assert_eq!(resumed.rows, 0, "a held row was started: {resumed:?}");
         for id in [a, b, c] {
-            assert!(!q.get(id).unwrap().held, "a row stayed held");
+            assert!(q.get(id).unwrap().held, "a held row left the human's hand");
         }
-        assert_eq!(q.next_queued(), Some(a), "the list did not start at its head");
+        assert_eq!(q.next_queued(), None, "a held row became work again");
     }
 }
 
 gwt! {
     given "a restored list where a waiting row is both held and paused, inside a held topic"
-    when "the human runs all"
+    when "the human resumes stopped work"
     then "the count is of rows that will run: no topic and no row counted twice" {
         let source = Queue::new();
         let (topic, _) = source.topic("console").unwrap();
@@ -77,25 +85,28 @@ gwt! {
         let q = Queue::new();
         q.restore(&source.snapshot()).unwrap();
 
-        let started = q.start_all();
+        let resumed = q.resume_stopped();
 
-        assert_eq!(started.rows, 2, "the count is not of rows: {started:?}");
-        assert!(!q.get(topic).unwrap().held, "the place still holds its parts");
+        assert_eq!(resumed.rows, 1, "the count is not of rows: {resumed:?}");
+        assert!(!q.get(topic).unwrap().held, "the place still holds its paused part");
         assert_eq!(q.get(second).unwrap().state, NodeState::Queued);
         assert!(!q.get(second).unwrap().held);
-        assert!(!q.get(first).unwrap().held);
-        let resumes = started
+        assert!(
+            q.get(first).unwrap().held,
+            "a held row that never began was started"
+        );
+        let resumes = resumed
             .events
             .iter()
             .filter(|e| matches!(e, pearl_core::Event::Resumed { id } if *id == second))
             .count();
-        assert_eq!(resumes, 1, "one row was resumed twice: {started:?}");
+        assert_eq!(resumes, 1, "one row was resumed twice: {resumed:?}");
     }
 }
 
 gwt! {
     given "a restored row left waiting on a question"
-    when "the human runs all"
+    when "the human resumes stopped work"
     then "the surface is told that a question went with the row" {
         let source = Queue::new();
         let (id, _) = source.append("which file?");
@@ -105,10 +116,10 @@ gwt! {
         let q = Queue::new();
         q.restore(&source.snapshot()).unwrap();
 
-        let started = q.start_all();
+        let resumed = q.resume_stopped();
 
-        assert_eq!(started.dropped_questions, 1, "a question went silently: {started:?}");
-        assert_eq!(started.rows, 1);
+        assert_eq!(resumed.dropped_questions, 1, "a question went silently: {resumed:?}");
+        assert_eq!(resumed.rows, 1);
         assert_eq!(q.get(id).unwrap().state, NodeState::Queued);
         assert_eq!(q.get(id).unwrap().question, None);
         assert_eq!(q.get(id).unwrap().steering.len(), 1, "the answer was lost");
@@ -117,7 +128,7 @@ gwt! {
 
 gwt! {
     given "a resume that left a paused row"
-    when "the human runs all"
+    when "the human resumes stopped work"
     then "the paused row is back in the line" {
         let source = Queue::new();
         let (id, _) = source.append("write the parser");
@@ -127,7 +138,7 @@ gwt! {
         q.restore(&source.snapshot()).unwrap();
 
         assert_eq!(q.get(id).unwrap().state, NodeState::Paused);
-        q.start_all();
+        q.resume_stopped();
 
         assert_eq!(q.get(id).unwrap().state, NodeState::Queued);
         assert!(!q.get(id).unwrap().held);
@@ -137,7 +148,7 @@ gwt! {
 
 gwt! {
     given "a row that has already finished"
-    when "the human runs all"
+    when "the human resumes stopped work"
     then "it is not work again and the count leaves it out" {
         let source = Queue::new();
         let (id, _) = source.append("already answered");
@@ -146,34 +157,38 @@ gwt! {
         let q = Queue::new();
         q.restore(&source.snapshot()).unwrap();
 
-        let started = q.start_all();
+        let resumed = q.resume_stopped();
 
-        assert_eq!(started.rows, 0, "a finished row was counted as work: {started:?}");
-        assert!(started.events.is_empty(), "a settled row raised events: {started:?}");
+        assert_eq!(resumed.rows, 0, "a finished row was counted as work: {resumed:?}");
+        assert!(resumed.events.is_empty(), "a settled row raised events: {resumed:?}");
         assert_eq!(q.get(id).unwrap().state, NodeState::Done);
         assert!(q.next_queued().is_none(), "an answer became work again");
     }
 }
 
 gwt! {
-    given "a resumed list whose rows were all let go"
-    when "the human runs all again"
+    given "a resumed list whose paused rows were all let go"
+    when "the human resumes again"
     then "nothing is left to start, and the key is no longer offered" {
         let source = Queue::new();
-        source.append("first");
-        source.append("second");
+        let (first, _) = source.append("first");
+        let (second, _) = source.append("second");
+        for id in [first, second] {
+            source.start(id).unwrap();
+            source.hold(id, "stopped mid-row").unwrap();
+        }
         let q = Queue::new();
         q.restore(&source.snapshot()).unwrap();
 
-        assert!(q.can_start_all(), "the key was not offered over a held list");
-        let started = q.start_all();
-        assert_eq!(started.rows, 2);
+        assert!(q.can_resume_stopped(), "the key was not offered over paused rows");
+        let resumed = q.resume_stopped();
+        assert_eq!(resumed.rows, 2);
 
         assert!(
-            !q.can_start_all(),
-            "the key is still offered with nothing left to free"
+            !q.can_resume_stopped(),
+            "the key is still offered with nothing left to resume"
         );
-        let again = q.start_all();
+        let again = q.resume_stopped();
         assert_eq!(again.rows, 0, "an empty press claimed rows would run: {again:?}");
         assert!(again.events.is_empty(), "an empty press raised events: {again:?}");
     }

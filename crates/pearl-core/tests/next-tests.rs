@@ -158,3 +158,14 @@ gwt! {
         assert_eq!(offer.moves[0].said, "run the tests");
     }
 }
+
+gwt! {
+    given "a block whose first line is a Chinese sentence rather than left:"
+    when "the answer is read"
+    then "it is no offer and reading it does not panic on a character boundary" {
+        let answer = "done\n\n```next\n工作区里还有未提交的修改\n1. fix: 提交\n```\n";
+        let (body, offer) = split(answer);
+        assert_eq!(body, answer);
+        assert!(offer.is_empty());
+    }
+}
