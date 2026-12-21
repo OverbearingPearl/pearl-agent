@@ -455,6 +455,10 @@ fn styled_header(text: &str) -> Line<'static> {
         // title, which is the row that names what is running.
         let base = if i == 0 {
             style::cursor()
+        } else if item.starts_with("bal !") || item.starts_with("bal ~!") {
+            // A balance under the built-in floor reads as a warning without
+            // any setting for the human to remember.
+            style::failed()
         } else if i == 1
             || item.starts_with('↑')
             || item.starts_with("mem ")

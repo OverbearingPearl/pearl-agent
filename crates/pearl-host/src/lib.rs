@@ -278,7 +278,13 @@ fn reports_in(entries: &[Entry]) -> std::collections::HashMap<String, pearl_core
             Role::Assistant if entry.calls.is_none() => {
                 report.result = Some(entry.content.clone());
             }
-            Role::Reasoning => report.reasoning = Some(entry.content.clone()),
+            Role::Reasoning => match &mut report.reasoning {
+                Some(earlier) if !earlier.is_empty() => {
+                    earlier.push_str("\n\n");
+                    earlier.push_str(&entry.content);
+                }
+                _ => report.reasoning = Some(entry.content.clone()),
+            },
             Role::Bill => {
                 if let Ok(bill) = serde_json::from_str::<pearl_cost::Bill>(&entry.content) {
                     report.bills.push(bill);

@@ -87,3 +87,25 @@ gwt! {
         assert!(pearl_balance::supports(&house));
     }
 }
+
+gwt! {
+    given "a balance under the built-in floor"
+    when "the status line is read"
+    then "the item carries the warning mark before the amount" {
+        let app = App::new(Queue::new()).with_balance(
+            "deepseek",
+            BalanceState::Ready(pearl_balance::Balance::new("deepseek", "3.50", "CNY")),
+            NOW - 120_000,
+        );
+        let line = app.balance_item_at(NOW).expect("no balance was shown");
+        assert!(line.starts_with("bal !¥"), "no warning mark on a low balance: {line}");
+        let stale = App::new(Queue::new()).with_balance(
+            "deepseek",
+            BalanceState::Stale(pearl_balance::Balance::new("deepseek", "3.50", "CNY")),
+            NOW - 420_000,
+        )
+        .balance_item_at(NOW)
+        .expect("no stale balance");
+        assert!(stale.starts_with("bal ~!¥"), "no warning mark on a low stale balance: {stale}");
+    }
+}

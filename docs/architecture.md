@@ -196,9 +196,11 @@ An endpoint that thinks sends the thinking beside the answer
 the node, and it is excluded from both the next request and the transcript a
 fold reads: thinking is not a message the model had, an endpoint that returns it
 rejects it as input, and folding it forward would carry the scratch work into
-every later context at full price. On screen it is folded away by default —
-the answer is what the human came for — and `T` opens it, dimmer than the
-answer and labelled, reading before it.
+every later context at full price. On the node the thinking accumulates
+across rounds, so `T` shows the whole trail rather than only the last round's
+thought. On screen it is folded away by default — the answer is what the human
+came for — and `T` opens it, dimmer than the answer and labelled, reading
+before it.
 
 ### The log is replayed as the conversation it recorded
 

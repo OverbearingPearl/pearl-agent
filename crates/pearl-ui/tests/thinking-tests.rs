@@ -42,3 +42,24 @@ fn given_a_folded_thought_when_the_report_is_shown_then_it_says_there_is_one() {
     );
 }
 
+
+#[rstest]
+fn given_a_task_that_thought_in_two_rounds_when_thinking_is_shown_then_both_rounds_are_there() {
+    let queue = Queue::new();
+    let (id, _) = queue.append("a question");
+    queue.start(id).unwrap();
+    queue.thought(id, "FIRST-ROUND-THOUGHT").unwrap();
+    queue.thought(id, "SECOND-ROUND-THOUGHT").unwrap();
+    queue.complete(id, "THE-ANSWER").unwrap();
+    let mut app = App::new(queue);
+    app.handle_key(key(KeyCode::Char('T')));
+    let screen = screen(&app, 100, 30);
+    assert!(
+        screen.contains("FIRST-ROUND-THOUGHT"),
+        "the first round's thinking was lost:\n{screen}"
+    );
+    assert!(
+        screen.contains("SECOND-ROUND-THOUGHT"),
+        "the second round's thinking was lost:\n{screen}"
+    );
+}

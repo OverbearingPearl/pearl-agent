@@ -321,16 +321,11 @@ fn lay_round(number: usize, note: &str, cost: &str, width: usize) -> RoundBox {
 /// no hue left still shows the heavier glyph. A round that worked says
 /// nothing, so the page stays as quiet as it was.
 fn bill_line(number: usize, paid: &Bill, width: usize) -> Line<'static> {
-    let reading = match paid.estimate {
-        Some(est) => format!(
-            "{} [est ↑{} ↓{} {:.1}s]",
-            paid.bill(),
-            pearl_cost::tokens(est.up),
-            pearl_cost::tokens(est.down),
-            est.ms as f64 / 1000.0
-        ),
-        None => paid.bill(),
-    };
+    // An estimate shown beside a bill that has already landed is a
+    // prediction read after the answer: it cannot change a decision. The
+    // bill is the reading; estimates live before the work, in the row's
+    // promised plan and the live round.
+    let reading = paid.bill();
     let mark = paid.outcome.as_ref().map(|outcome| outcome.mark());
     let note = match (&mark, paid.note.is_empty()) {
         (Some(mark), false) => format!("{}  {mark}", paid.note),

@@ -165,6 +165,9 @@ flowchart TB
     subgraph core_layer["core"]
         direction LR
         core("pearl-core")
+        cost("pearl-cost")
+        gauge("pearl-gauge")
+        settings("pearl-settings")
         image("pearl-image")
     end
 
@@ -202,7 +205,7 @@ flowchart TB
     style core_layer fill:transparent,stroke-width:1.2px
     style runtime_layer fill:transparent,stroke-width:1.2px
 
-    class agent,context,core,host,image,log,runner,runtime,sandbox,tools,ui crate;
+    class agent,context,core,cost,gauge,host,image,log,runner,runtime,sandbox,settings,tools,ui crate;
     class anthropic_messages,balance,chat,clipboard,emacs,gemini_generate_content,gwt,gwt_macros,input,jira,keys_playground,money,openai_chat_completions,openai_responses,price,protocols,provider,terminal,text,tui,vim external;
 
     agent --> adapters_layer
@@ -221,9 +224,15 @@ flowchart TB
     chat --> price
     chat --> protocols
     chat --> provider
+    core --> cost
     core --> image
     core --> provider
     core --> runtime
+    gauge --> core
+    gauge --> cost
+    gauge --> runtime
+    settings --> provider
+    settings --> runtime
     emacs --> text
     gemini_generate_content --> provider
     gwt --> gwt_macros

@@ -1263,6 +1263,16 @@ impl App {
     }
 
     fn balance_line(&self, state: &BalanceState, at: i64, now: i64) -> String {
+        // A reading below this many units is marked as low. There is no knob:
+        // a warning that requires configuration is a warning nobody sees.
+        const LOW_BALANCE: f64 = 10.0;
+        let warn = |value: &str| -> bool {
+            value
+                .trim()
+                .replace(',', "")
+                .parse::<f64>()
+                .is_ok_and(|v| v < LOW_BALANCE)
+        };
         let when = || -> String {
             let left = pearl_balance::TTL_MS - now.saturating_sub(at);
             if left > 0 {
@@ -1276,12 +1286,14 @@ impl App {
             BalanceState::Pending => String::from("bal …"),
             BalanceState::Failed => String::from("bal ?"),
             BalanceState::Ready(balance) => format!(
-                "bal {} {}",
+                "bal {}{} {}",
+                if warn(&balance.value) { "!" } else { "" },
                 pearl_price::money(&balance.value, &balance.unit),
                 when()
             ),
             BalanceState::Stale(balance) => format!(
-                "bal ~{} {}",
+                "bal ~{}{} {}",
+                if warn(&balance.value) { "!" } else { "" },
                 pearl_price::money(&balance.value, &balance.unit),
                 when()
             ),

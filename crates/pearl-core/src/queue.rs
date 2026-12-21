@@ -1253,7 +1253,20 @@ impl Tree {
 
     fn thought(&mut self, id: NodeId, text: impl Into<String>) -> Result<Vec<Event>> {
         self.expect(id, NodeState::Running, "running")?;
-        self.node_mut(id)?.reasoning = Some(text.into());
+        let text = text.into();
+        let node = self.node_mut(id)?;
+        match &mut node.reasoning {
+            Some(earlier) if !earlier.is_empty() && !text.is_empty() => {
+                earlier.push_str("\n\n");
+                earlier.push_str(&text);
+            }
+            Some(earlier) if earlier.is_empty() && !text.is_empty() => *earlier = text,
+            slot => {
+                if !text.is_empty() {
+                    *slot = Some(text);
+                }
+            }
+        }
         Ok(vec![])
     }
 
