@@ -2397,7 +2397,12 @@ impl<P: Provider + Sync> Runner<P> {
             // on at once; the block comes out of the answer, so this row
             // offers no key for work that is already a row the human can read,
             // steer, or stop.
-            if base_rounds.saturating_add(rounds) >= ROUND_HARD {
+            // A row PEARL opened is the same shape at any round: nothing typed
+            // it, so handing its gaps back on keys is handing back what the
+            // row was opened to carry on. It goes on until the block it ends
+            // with names nothing left to do.
+            let ours = self.queue.get(id).is_some_and(|n| n.opened_after.is_some());
+            if base_rounds.saturating_add(rounds) >= ROUND_HARD || ours {
                 // Only a block that names what is still left opens a row: the
                 // gap is what makes the move work rather than padding, and a
                 // block without one is not an offer at all.
