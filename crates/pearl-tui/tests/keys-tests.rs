@@ -1627,7 +1627,7 @@ fn given_a_row_written_by_a_human_when_the_screen_is_drawn_then_it_says_the_row_
 
 #[rstest]
 fn given_three_rows_just_written_when_resume_is_pressed_then_the_held_diamonds_stay_put() {
-    // A written row waits for its own `␠`: `◇` is the human's unstarted work.
+    // A written row waits for its own `␠`: `⋄` is the human's unstarted work.
     // `!` resumes work that had already stopped, and must not spend a whole
     // batch of rows nobody asked to start.
     let mut app = App::new(Queue::new());

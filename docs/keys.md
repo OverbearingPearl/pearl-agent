@@ -22,7 +22,7 @@ a flat list you edit by keyboard.
 - `a` appends a task; `t` takes one into the hand keeping what it is doing.
 - `a`/`i` places it after this row or at the front of its level; `r` rewrites a
   live objective; `s` steers the running one; `n` nests a part.
-- `␠` pauses or starts a row. A just-written row waits in `◇` until released.
+- `␠` pauses or starts a row. A just-written row waits in `⋄` until released.
   On a topic it starts or stops the parts inside it without touching what is
   already running.
 - `!` releases the focused row and every row after it; `c` cancels; `/` asks

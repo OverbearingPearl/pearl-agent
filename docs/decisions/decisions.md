@@ -129,4 +129,5 @@
 | 0130 | [Why a wait on the write lane is ended by the human and not by a clock](0130-why-a-wait-on-the-write-lane-is-ended-by-the-human-and-not-by-a-clock.md) | Superseded by [132](0132-why-every-topic-owns-a-git-worktree.md). |
 | 0131 | [Why a next block has to name its gap, and why each move wears a kind](0131-why-a-next-block-names-its-gap-and-each-move-wears-a-kind.md) | Accepted. Amends |
 | 0132 | [Why every topic owns a git worktree](0132-why-every-topic-owns-a-git-worktree.md) | Accepted. Supersedes [90](0090-why-a-line-may-write-only-its-own-scratch.md) |
+| 0133 | [Why every badge is a glyph an ambiguous-width terminal cannot widen](0133-why-every-badge-is-a-glyph-an-ambiguous-width-terminal-cannot-widen.md) | Accepted. Amends [24](0024-why-the-surface-owns-weight-not-colours.md) |
 

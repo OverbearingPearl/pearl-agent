@@ -156,7 +156,7 @@ enum Aim {
 ///
 /// Words a human types land `Held`. They composed a row; a row that costs a
 /// round the instant it is written is a row they cannot arrange, and the list
-/// is the thing they are arranging. It wears `◇`, the badge that already means
+/// is the thing they are arranging. It wears `⋄`, the badge that already means
 /// "waits for the human", and `␠` is the word it waits for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Landing {
@@ -2532,7 +2532,7 @@ impl Tree {
         // A paused or waiting row inside a held place cannot run until the
         // place opens: clear the held flags on the ancestors of every row we
         // are about to resume, and leave the held rows that have not started
-        // alone. A `◇` row is the human's unstarted work and is never started
+        // alone. A `⋄` row is the human's unstarted work and is never started
         // by this key.
         let mut opened = std::collections::HashSet::new();
         for row in &rows {
@@ -2578,7 +2578,7 @@ impl Tree {
 
     /// Every row `! resume` would resume, in the order the list reads: a row
     /// that was paused or left waiting on a question. A queued held row -- the
-    /// `◇` badge -- has not begun and is not this key's work.
+    /// `⋄` badge -- has not begun and is not this key's work.
     fn collect_resumables(&self, id: NodeId, into: &mut Vec<NodeId>) {
         let Some(node) = self.nodes.get(&id) else {
             return;
@@ -3188,7 +3188,7 @@ impl Tree {
                     let (mark, words) = match node.state {
                         NodeState::Done => ("✓", node.result.as_deref()),
                         NodeState::Failed => ("✗", node.error.as_deref()),
-                        NodeState::Cancelled => ("×", None),
+                        NodeState::Cancelled => ("⊘", None),
                         _ => ("·", None),
                     };
                     let said = words
