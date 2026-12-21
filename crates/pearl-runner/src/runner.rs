@@ -1378,7 +1378,7 @@ impl<P: Provider + Sync> Runner<P> {
                     )));
                 }
                 let title = sync_conflict_prompt(&paths);
-                let (resolve_id, _) = self.queue.add_resolve_child(topic, title)?;
+                let (resolve_id, _) = self.queue.add_resolve_before(id, title)?;
                 Ok(Prepared::Resolve(resolve_id))
             }
             Err(e) => Ok(Prepared::Failed(e.to_string())),
@@ -1465,7 +1465,7 @@ impl<P: Provider + Sync> Runner<P> {
                     let title = format!(
                         "The repository's commit hook refused the automatic commit ({short}). The changes are staged in this worktree: inspect the hook or its message rules, commit the staged work with a message the repository accepts, then answer briefly."
                     );
-                    let _ = self.queue.add_resolve_child(topic, title);
+                    let _ = self.queue.add_resolve_after(id, title);
                 }
             }
         }
@@ -1600,6 +1600,28 @@ impl<P: Provider + Sync> Runner<P> {
     /// one was reading, and the reader would be told it changed things it never
     /// touched. Both facts belong to the row whether it answered or failed: a
     /// row that committed and then lost its endpoint still committed.
+    /// Tell the surface which submodule this row's topic is working in, from
+    /// the paths the row's ledger says it has written so far. Reads the cached
+    /// `.gitmodules` list and never spawns git, so it is cheap beside a
+    /// round's tools.
+    fn name_topic_work(&self, id: NodeId) {
+        let Some(topic) = self.queue.topic_of(id) else {
+            return;
+        };
+        let Some(bound) = self.queue.worktree_of(topic) else {
+            return;
+        };
+        let Some(tools) = self.tools.as_ref() else {
+            return;
+        };
+        let paths = tools.paths_of(&id.to_string());
+        pearl_tools::worktree::remember_worktree_label_from_paths(
+            Path::new(&bound.path),
+            Path::new(&bound.repo),
+            &paths,
+        );
+    }
+
     fn keep_facts(&mut self, id: NodeId) -> Result<(), RunnerError> {
         let changed = self
             .tools
@@ -2316,6 +2338,11 @@ impl<P: Provider + Sync> Runner<P> {
                         // and the tools it asked for.
                         self.queue
                             .add_time(id, tools_began.elapsed().as_millis() as u64);
+                        // Name the repository this row's work is in while the
+                        // row is still running, not only after it commits: the
+                        // topic row read `rust` for the whole first row even
+                        // while its writes landed in `pearl-agent`.
+                        self.name_topic_work(id);
                     }
                 }
                 // A page written on this round stands in for the rounds before

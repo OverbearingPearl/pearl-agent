@@ -79,15 +79,17 @@ pub const COMMITTED: &str = "⏏";
 /// the row itself, `␠` is a word about its parts, and a badge there was a
 /// state the human had to learn to ignore. What it does say is how far it has
 /// got, in the count at its margin.
-pub fn badge_of(queue: &Queue, node: &pearl_core::Node) -> &'static str {
+pub fn badge_of(node: &pearl_core::Node, guarded: bool) -> &'static str {
     if node.form == pearl_core::Form::Topic {
         return "";
     }
     // The hold that counts is the whole way down to the root: a shut topic
     // keeps everything inside it waiting, so a row under one is no more
     // runnable than a held row, and the screen must not offer `◌` for a row
-    // the runner never picks up.
-    match (node.state, queue.guarded(node.id)) {
+    // the runner never picks up. The answer is handed in rather than asked
+    // of the queue: a reader holding the tree already cannot take its lock
+    // again, and this glyph is drawn beside both readers.
+    match (node.state, guarded) {
         (NodeState::Queued, true) => HELD,
         (NodeState::Done | NodeState::Failed, _) if node.commits.unwrap_or(0) > 0 => COMMITTED,
         (NodeState::Done | NodeState::Failed, _) if node.changed.unwrap_or(0) > 0 => CHANGED,
@@ -103,8 +105,8 @@ pub fn badge_of(queue: &Queue, node: &pearl_core::Node) -> &'static str {
 /// A held queued row is drawn dim, like a paused one: both are rows the human
 /// has stopped, and a row that asks for nothing should not carry the weight of
 /// one the runner is about to lift.
-fn badge_style(queue: &Queue, node: &pearl_core::Node) -> Style {
-    if let (NodeState::Queued, true) = (node.state, queue.guarded(node.id)) {
+fn badge_style(node: &pearl_core::Node, guarded: bool) -> Style {
+    if let (NodeState::Queued, true) = (node.state, guarded) {
         return style::dim();
     }
     match node.state {
@@ -671,7 +673,7 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
     // that has run twenty rounds carries every note, the answer and the
     // thinking, and the window asks for it ten times a second to draw the same
     // words.
-    queue.with_task(queue.focus().unwrap_or_default(), |node| {
+    queue.with_task_guarded(queue.focus().unwrap_or_default(), |node, guarded| {
         let mut digest = 0xcbf2_9ce4_8422_2325;
         digest = fold(digest, &width.to_le_bytes());
         digest = fold(digest, &[u8::from(app.show_thinking)]);
@@ -684,10 +686,10 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
         );
         if let Some(n) = node {
             digest = fold(digest, n.title.as_bytes());
-            digest = fold(digest, badge_of(queue, n).as_bytes());
+            digest = fold(digest, badge_of(n, guarded).as_bytes());
             // A shut place above the row changes its badge, so the walk to
             // the root is part of what the report is made of.
-            digest = fold(digest, &[u8::from(queue.guarded(n.id))]);
+            digest = fold(digest, &[u8::from(guarded)]);
             // The badge reads the two facts below, so a change to either has
             // to reach the digest even when the glyph itself stays put.
             digest = fold(digest, &n.changed.unwrap_or(0).to_le_bytes());
@@ -1232,12 +1234,13 @@ fn list_digest(view: &[pearl_core::Node], queue: &Queue, width: usize) -> u64 {
         digest = fold_id(digest, n.id);
         // The badge reads the state, the form, the held flag and the two
         // counts, and the weight the state and the hand that opened the row.
-        digest = fold(digest, badge_of(queue, n).as_bytes());
+        let guarded = queue.guarded(n.id);
+        digest = fold(digest, badge_of(n, guarded).as_bytes());
         digest = fold(
             digest,
             &[
                 state_tag(n.state),
-                u8::from(queue.guarded(n.id)),
+                u8::from(guarded),
                 u8::from(n.held),
                 u8::from(n.opened_after.is_some()),
                 u8::from(n.form == Form::Topic),
@@ -1490,7 +1493,7 @@ fn row_view(
     // with the row moves under the hand from one row to the next, and the eye
     // looking for it has to hunt a column that changes with the depth. At
     // column 0 it is one place through the whole list.
-    let badge = badge_of(queue, node);
+    let badge = badge_of(node, queue.guarded(node.id));
     let head_of_row = if badge.is_empty() {
         format!("{cursor}{indent}{step}")
     } else {
@@ -1755,7 +1758,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         let badge = if mine {
             style::dim()
         } else {
-            badge_style(&app.queue, node)
+            badge_style(node, app.queue.guarded(node.id))
         };
         let base = if mine { style::dim() } else { base };
         let spans = row_spans(&row, Some(badge));

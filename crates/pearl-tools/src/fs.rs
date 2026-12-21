@@ -13,6 +13,51 @@ use std::sync::Arc;
 use crate::snapshots::{Kept, SnapshotStore};
 use crate::tool::ToolError;
 
+/// Resolve a name to a path inside `root`, refusing escapes.
+///
+/// One rule for every tool that takes a path: `search` asks the same question
+/// `read` and `write` ask, so a path that one of them accepts is a path the
+/// others accept. A name is taken from the workspace root, and a name from the
+/// root of the filesystem is read as the same file when it points inside -- the
+/// model reads those out of `pwd` and out of every compiler error it is handed,
+/// and a boundary that refuses the human's own tree by its real name is a false
+/// positive wearing the sandbox's words. What it names outside the root is
+/// refused, and the refusal names the root so the next round can correct it.
+pub(crate) fn confine(root: &Path, rel: &str) -> Result<PathBuf, ToolError> {
+    let name = Path::new(rel);
+    let inside = if name.has_root() {
+        match name.strip_prefix(root) {
+            Ok(inside) => inside,
+            Err(_) => {
+                return Err(ToolError::Rejected(format!(
+                    "path escapes the root: {rel} (workspace root is {})",
+                    root.display()
+                )));
+            }
+        }
+    } else {
+        name
+    };
+    // Reject any component that climbs out of the root.
+    let mut depth: i32 = 0;
+    for comp in inside.components() {
+        match comp {
+            std::path::Component::ParentDir => {
+                depth -= 1;
+                if depth < 0 {
+                    return Err(ToolError::Rejected(format!(
+                        "path escapes the root: {rel} (workspace root is {})",
+                        root.display()
+                    )));
+                }
+            }
+            std::path::Component::Normal(_) => depth += 1,
+            _ => {}
+        }
+    }
+    Ok(root.join(inside))
+}
+
 /// A workspace rooted at a directory, keeping snapshots for revert.
 #[derive(Debug, Clone)]
 pub struct Workspace {
@@ -81,38 +126,7 @@ impl Workspace {
     /// false positive wearing the sandbox's words. What it names outside the
     /// root is refused, and what comes back is always the path from the root.
     fn resolve(&self, rel: &str) -> Result<PathBuf, ToolError> {
-        let name = Path::new(rel);
-        let inside = if name.has_root() {
-            match name.strip_prefix(&self.root) {
-                Ok(inside) => inside,
-                Err(_) => {
-                    return Err(ToolError::Rejected(format!(
-                        "path escapes the root: {rel} (workspace root is {})",
-                        self.root.display()
-                    )));
-                }
-            }
-        } else {
-            name
-        };
-        // Reject any component that climbs out of the root.
-        let mut depth: i32 = 0;
-        for comp in inside.components() {
-            match comp {
-                std::path::Component::ParentDir => {
-                    depth -= 1;
-                    if depth < 0 {
-                        return Err(ToolError::Rejected(format!(
-                            "path escapes the root: {rel} (workspace root is {})",
-                            self.root.display()
-                        )));
-                    }
-                }
-                std::path::Component::Normal(_) => depth += 1,
-                _ => {}
-            }
-        }
-        Ok(self.root.join(inside))
+        confine(&self.root, rel)
     }
 
     /// The name a file is recorded under: the path from the workspace root,

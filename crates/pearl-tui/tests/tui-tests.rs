@@ -4,7 +4,7 @@
 //! queue and a report, so a fixture that small tests the layout, not the view.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use pearl_core::{NodeState, Queue};
+use pearl_core::{NodeState, Position, Queue, Request};
 use pearl_tui::{App, CHANGED, COMMITTED, HELD, badge, badge_of, render_to_string, screen};
 use rstest::rstest;
 
@@ -22,7 +22,7 @@ fn given_a_settled_row_when_it_changed_the_tree_then_its_badge_says_so() {
     queue.complete(id, "done").unwrap();
     let node = queue.get(id).unwrap();
     assert_eq!(node.state, NodeState::Done);
-    assert_eq!(badge_of(&queue, &node), CHANGED);
+    assert_eq!(badge_of(&node, queue.guarded(id)), CHANGED);
     assert_ne!(CHANGED, badge(NodeState::Done));
 
     let quiet = Queue::new();
@@ -30,7 +30,7 @@ fn given_a_settled_row_when_it_changed_the_tree_then_its_badge_says_so() {
     quiet.start(id).unwrap();
     quiet.complete(id, "done").unwrap();
     let node = quiet.get(id).unwrap();
-    assert_eq!(badge_of(&quiet, &node), badge(NodeState::Done));
+    assert_eq!(badge_of(&node, quiet.guarded(id)), badge(NodeState::Done));
 }
 
 /// A commit outranks a changed path: a row that committed necessarily moved
@@ -46,7 +46,7 @@ fn given_a_settled_row_when_it_committed_then_the_commit_glyph_wins() {
     queue.commits_to(id, Some(2)).unwrap();
     queue.complete(id, "done").unwrap();
     let node = queue.get(id).unwrap();
-    assert_eq!(badge_of(&queue, &node), COMMITTED);
+    assert_eq!(badge_of(&node, queue.guarded(id)), COMMITTED);
     assert_ne!(COMMITTED, CHANGED);
 }
 
@@ -110,11 +110,14 @@ fn given_a_queued_row_when_held_then_its_badge_is_not_the_runnable_one() {
     let queue = Queue::new();
     let (id, _) = queue.append("write the parser");
     let plain = queue.get(id).expect("the task left the queue");
-    assert_eq!(badge_of(&queue, &plain), badge(NodeState::Queued));
+    assert_eq!(
+        badge_of(&plain, queue.guarded(id)),
+        badge(NodeState::Queued)
+    );
     queue.hold(id, "").expect("a queued row can be held");
     let held = queue.get(id).expect("the task left the queue");
     assert_eq!(held.state, NodeState::Queued);
-    assert_eq!(badge_of(&queue, &held), HELD);
+    assert_eq!(badge_of(&held, queue.guarded(id)), HELD);
     assert_ne!(HELD, badge(NodeState::Queued));
 }
 
@@ -216,5 +219,33 @@ fn given_an_empty_topic_entered_when_rendered_then_the_header_still_names_it() {
     assert!(
         screen.contains("in \"parent\""),
         "the header named no level: {screen}"
+    );
+}
+
+/// A focused row under a shut topic stopped the surface before the first
+/// glyph reached the glass: the report held the queue while it asked the
+/// queue again whether a place above the row was held. The row's hold is
+/// read in the same look as the row, so the draw returns.
+#[rstest]
+fn given_a_focused_row_under_a_held_topic_when_drawn_then_the_surface_comes_back() {
+    let queue = Queue::new();
+    let (topic, _) = queue.topic("shut topic").unwrap();
+    let (row, _) = queue.add_child(topic, "the waiting row").unwrap();
+    // A launch brings every row it left unfinished back held, topic and
+    // row alike.
+    let snapshot = queue.snapshot();
+    let restored = Queue::new();
+    restored.restore(&snapshot).unwrap();
+    restored.focus_on(row).unwrap();
+
+    let app = App::new(restored);
+    let drawn = screen(&app, 80, 24);
+    assert!(
+        drawn.contains("the waiting row"),
+        "the held row never reached the screen: {drawn}"
+    );
+    assert!(
+        drawn.contains(HELD),
+        "the row under the held topic did not wear the held glyph: {drawn}"
     );
 }

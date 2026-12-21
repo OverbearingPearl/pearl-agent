@@ -344,7 +344,7 @@ impl ToolRegistry {
             ),
             ToolSpec::new(
                 "search",
-                "Find literal text across the workspace as path:line:text; optional `path`, `glob`, `ignore_case`.",
+                "Find literal text across the workspace as path:line:text; optional `path` (from the workspace root, or an absolute path inside it), `glob`, `ignore_case`.",
                 json!({"type":"object","properties":{"text":{"type":"string"},"path":{"type":"string"},"glob":{"type":"string"},"ignore_case":{"type":"boolean"}},"required":["text"]}),
             ),
         ];
@@ -356,7 +356,7 @@ impl ToolRegistry {
             ));
             specs.push(ToolSpec::new(
                 "write",
-                "Write a whole file at a path relative to the workspace root.",
+                "Write a whole file at a path from the workspace root (a relative name, or an absolute path inside the root).",
                 json!({"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}),
             ));
         }

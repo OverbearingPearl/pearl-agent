@@ -4,7 +4,7 @@
 use pearl_tools::worktree::{
     CommitOutcome, DropCheck, MergeOutcome, SyncOutcome, TopicCommits, active_repos,
     cached_worktree_label, check_drop, commit_topic, commit_worktree, ensure_worktree, head_sha,
-    merge_into_main, remove_worktree, require, sync_from_main,
+    merge_into_main, remember_worktree_label_from_paths, remove_worktree, require, sync_from_main,
 };
 use rstest::rstest;
 use std::path::Path;
@@ -842,5 +842,65 @@ fn given_a_checkout_whose_git_dir_lives_outside_the_tree_when_required_then_work
     assert!(
         String::from_utf8_lossy(&status.stdout).trim().is_empty(),
         "the worktree appeared inside the working tree"
+    );
+}
+
+#[rstest]
+fn given_a_submodule_holding_only_a_pearl_run_when_a_worktree_is_cut_then_no_base_commit_carries_it()
+ {
+    let (main, _agent) = super_with_submodule();
+    let sub = main.path().join("agent");
+    let head = head_sha(&sub).unwrap();
+    std::fs::write(sub.join("pearl-log.jsonl"), "{}\n").unwrap();
+    std::fs::write(sub.join("pearl-log.lock"), "1\n").unwrap();
+    std::fs::create_dir_all(sub.join(".pearl-children/one")).unwrap();
+    std::fs::write(sub.join(".pearl-children/one/x"), "x").unwrap();
+
+    let repo = require(main.path()).unwrap();
+    let wt = ensure_worktree(&repo, "topic-run", repo.current_head().as_deref()).unwrap();
+    let topic_sub = wt.root.join("agent");
+
+    assert_eq!(
+        head_sha(&topic_sub).as_deref(),
+        Some(head.as_str()),
+        "a Pearl run file became the topic's base commit"
+    );
+    assert!(
+        !topic_sub.join("pearl-log.jsonl").exists(),
+        "Pearl's own log was carried into the topic worktree"
+    );
+    assert!(
+        porcelain(&sub).contains("pearl-log.jsonl"),
+        "the human's run files were taken from the main checkout: {}",
+        porcelain(&sub)
+    );
+}
+
+#[rstest]
+fn given_a_running_row_wrote_in_a_submodule_when_its_paths_are_named_then_the_topic_names_it() {
+    let (main, _agent) = super_with_submodule();
+    let repo = require(main.path()).unwrap();
+    let wt = ensure_worktree(&repo, "topic-paths", repo.current_head().as_deref()).unwrap();
+    let fallback = Path::new(main.path())
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(cached_worktree_label(&wt.root, &repo.root), fallback);
+
+    let named =
+        remember_worktree_label_from_paths(&wt.root, &repo.root, &[String::from("agent/a.txt")]);
+    assert_eq!(named.as_deref(), Some("agent"));
+    assert_eq!(cached_worktree_label(&wt.root, &repo.root), "agent");
+
+    assert_eq!(
+        remember_worktree_label_from_paths(&wt.root, &repo.root, &[String::from("root.txt")]),
+        None,
+        "a path outside the submodules renamed the topic"
+    );
+    assert_eq!(
+        cached_worktree_label(&wt.root, &repo.root),
+        "agent",
+        "a later path outside the submodules lost the name"
     );
 }

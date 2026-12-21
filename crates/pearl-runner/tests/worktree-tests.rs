@@ -284,6 +284,11 @@ async fn given_the_main_line_moved_and_conflicts_when_a_topic_row_starts_then_a_
         .copied()
         .find(|id| runner.queue.get(*id).unwrap().resolve)
         .expect("no resolve row was opened in the topic");
+    assert_eq!(
+        children,
+        vec![one, resolve, two],
+        "the resolve row did not stand just before the row that met the conflict"
+    );
     assert_eq!(runner.queue.get(resolve).unwrap().state, NodeState::Done);
     let wt = runner.queue.worktree_of(topic).unwrap();
     assert_eq!(
@@ -740,6 +745,11 @@ async fn given_a_repository_hook_rejects_the_commit_message_when_a_topic_settles
         .copied()
         .find(|id| runner.queue.get(*id).unwrap().resolve)
         .expect("a rejected commit message did not open a correcting row");
+    assert_eq!(
+        runner.queue.get(topic).unwrap().children,
+        vec![part, resolve],
+        "the correcting row stood at the front instead of after the row it followed"
+    );
     assert_eq!(runner.queue.get(resolve).unwrap().state, NodeState::Queued);
 
     runner.step().await.unwrap();

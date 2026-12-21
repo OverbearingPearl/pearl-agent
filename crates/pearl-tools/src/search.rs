@@ -132,14 +132,11 @@ pub fn lines_with_scope(
         text.to_string()
     };
     let start = match within {
-        Some(rel) => {
-            if Path::new(rel).is_absolute() || rel.split('/').any(|c| c == "..") {
-                return Err(ToolError::Rejected(format!(
-                    "search stays inside the workspace: {rel}"
-                )));
-            }
-            root.join(rel)
-        }
+        // The same boundary `read` and `write` keep: a name that points inside
+        // the root is the file the model means, however it spelled it, and a
+        // name that points outside is refused with the root in the refusal so
+        // the next round can correct it rather than guess.
+        Some(rel) => crate::fs::confine(root, rel)?,
         None => root.to_path_buf(),
     };
     let mut found = Found::default();

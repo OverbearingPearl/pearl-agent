@@ -250,6 +250,23 @@ impl Queue {
         read(self.tree().nodes.get(&id))
     }
 
+    /// Read a node together with whether it or a place above it is held,
+    /// under one lock.
+    ///
+    /// A reader already holding the tree through `with_task` cannot ask
+    /// `guarded`: that takes the same lock again and the reader waits on
+    /// itself forever. Both facts come from the one tree, so they are read
+    /// here together.
+    pub fn with_task_guarded<R>(
+        &self,
+        id: NodeId,
+        read: impl FnOnce(Option<&Node>, bool) -> R,
+    ) -> R {
+        let tree = self.tree();
+        let guarded = tree.guarded(id);
+        read(tree.nodes.get(&id), guarded)
+    }
+
     /// Attach pictures to a row. The whole set is refused when it would
     /// overrun the row's allowance; a half-attached row is worse than a
     /// refused one, because the report would show only part of what the
@@ -1210,14 +1227,27 @@ impl Queue {
         out
     }
 
-    /// A row opened to resolve a conflict, at the front of its topic's parts
-    /// so it runs before the row that met the conflict.
-    pub fn add_resolve_child(
+    /// A row opened to resolve a sync conflict: it stands as the sibling just
+    /// before the row that met the conflict, so that row waits for it and the
+    /// rows already settled above keep the order they had.
+    pub fn add_resolve_before(
         &self,
-        parent: NodeId,
+        row: NodeId,
         title: impl Into<String>,
     ) -> Result<(NodeId, Vec<Event>)> {
-        self.tree().add_resolve_child(parent, title)
+        self.tree().add_resolve_before(row, title)
+    }
+
+    /// A row opened to settle what the row it follows left behind -- a commit
+    /// the repository hook refused. It stands as the sibling just after that
+    /// row, so it runs next without reading as older than the work that asked
+    /// for it.
+    pub fn add_resolve_after(
+        &self,
+        row: NodeId,
+        title: impl Into<String>,
+    ) -> Result<(NodeId, Vec<Event>)> {
+        self.tree().add_resolve_after(row, title)
     }
 
     /// Queue a merge of a topic's branch into the main line. One pending
@@ -2075,23 +2105,52 @@ impl Tree {
         Ok((id, vec![Event::Appended { id, title }]))
     }
 
-    fn add_resolve_child(
+    fn add_resolve_before(
         &mut self,
-        parent: NodeId,
+        row: NodeId,
         title: impl Into<String>,
+    ) -> Result<(NodeId, Vec<Event>)> {
+        self.add_resolve_beside(row, title, false)
+    }
+
+    fn add_resolve_after(
+        &mut self,
+        row: NodeId,
+        title: impl Into<String>,
+    ) -> Result<(NodeId, Vec<Event>)> {
+        self.add_resolve_beside(row, title, true)
+    }
+
+    /// Open a resolve row beside `row` on the same level: before it when the
+    /// row waits for the resolve to finish, after it when the resolve follows
+    /// a row that already settled.
+    fn add_resolve_beside(
+        &mut self,
+        row: NodeId,
+        title: impl Into<String>,
+        after: bool,
     ) -> Result<(NodeId, Vec<Event>)> {
         let title = title.into();
         if title.trim().is_empty() {
             return Err(QueueError::Empty);
         }
-        self.node(parent)?;
-        self.open_host(parent)?;
+        let parent = self.node(row)?.parent;
+        if let Some(parent) = parent {
+            self.open_host(parent)?;
+        }
         let id = NodeId::new();
-        let mut node = Node::with_form(id, Some(parent), title.clone(), Form::Task);
+        let mut node = Node::with_form(id, parent, title.clone(), Form::Task);
         node.resolve = true;
+        node.opened_after = Some(row);
         node.serial = self.stamped();
         self.nodes.insert(id, node);
-        self.node_mut(parent)?.children.insert(0, id);
+        let side = self.side(parent)?;
+        let at = side
+            .iter()
+            .position(|r| *r == row)
+            .map(|i| if after { i + 1 } else { i })
+            .unwrap_or(side.len());
+        side.insert(at, id);
         Ok((id, vec![Event::Appended { id, title }]))
     }
 

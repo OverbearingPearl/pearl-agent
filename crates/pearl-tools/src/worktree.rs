@@ -288,6 +288,24 @@ fn base_ref(topic: &str) -> String {
     format!("refs/pearl/base/{topic}")
 }
 
+/// Whether a base commit is a snapshot of uncommitted work: a `BASE_MESSAGE`
+/// commit whose tree differs from the commit it was cut from. A snapshot of a
+/// clean checkout is the parent itself and says nothing.
+fn base_carried_work(main_sub: &Path, base: &str) -> bool {
+    let Ok(msg) = git(main_sub, &["show", "-s", "--format=%B", base]) else {
+        return false;
+    };
+    if !msg.status.success() || text(&msg).trim() != BASE_MESSAGE {
+        return false;
+    }
+    let Some(parent) = rev_parse(main_sub, &format!("{base}^")) else {
+        return false;
+    };
+    let tree = rev_parse(main_sub, &format!("{base}^{{tree}}"));
+    let parent_tree = rev_parse(main_sub, &format!("{parent}^{{tree}}"));
+    matches!((tree, parent_tree), (Some(a), Some(b)) if a != b)
+}
+
 fn git_owned(dir: &Path, args: &[String]) -> io::Result<Output> {
     let mut command = crate::git_command();
     command
@@ -343,6 +361,20 @@ fn apply_patch(dir: &Path, patch: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether a path is one of the files a Pearl run leaves in the directory it
+/// was launched from: the conversation log, the claim beside it, and the
+/// scratch shelves. Those are a run and not source, so a topic cut from a
+/// submodule must not carry them into its base commit.
+fn is_pearl_run_file(rel: &str) -> bool {
+    let first = rel.split('/').next().unwrap_or(rel);
+    first == "pearl-log.jsonl"
+        || first == "pearl-log.lock"
+        || first.starts_with(".pearl-out-")
+        || first == ".pearl-children"
+        || first == ".pearl-verify-target"
+        || first == ".cargo-check-target"
+}
+
 fn copy_untracked(main_sub: &Path, sub: &Path, exclude: &[String]) -> io::Result<()> {
     let out = git(
         main_sub,
@@ -359,6 +391,12 @@ fn copy_untracked(main_sub: &Path, sub: &Path, exclude: &[String]) -> io::Result
             .iter()
             .any(|dir| rel == dir || rel.starts_with(&format!("{dir}/")))
         {
+            continue;
+        }
+        // Pearl's own run files are not the human's uncommitted work; a launch
+        // inside a submodule leaves its log in that checkout, and snapshotting
+        // it into the base commit carried a conversation log into the branch.
+        if is_pearl_run_file(rel) {
             continue;
         }
         let src = main_sub.join(rel);
@@ -551,9 +589,20 @@ fn ensure_submodules_at(tree: &Path, main: &Path, topic: &str, depth: usize) -> 
 /// map rather than spawning git: a cursor move redraws the list, and probing
 /// every submodule of every topic on that path costs hundreds of processes
 /// (and seconds on a machine where process start is expensive).
-fn worktree_labels() -> &'static Mutex<HashMap<PathBuf, String>> {
-    static LABELS: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
+fn worktree_labels() -> &'static Mutex<HashMap<PathBuf, Vec<String>>> {
+    static LABELS: OnceLock<Mutex<HashMap<PathBuf, Vec<String>>>> = OnceLock::new();
     LABELS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The reading a topic row wears for the submodules its work is in.
+fn worktree_label(active: &[String], main_root: &Path) -> String {
+    if active.is_empty() {
+        repo_name(main_root)
+    } else if active.len() == 1 {
+        active[0].clone()
+    } else {
+        format!("{} +{}", active[0], active.len() - 1)
+    }
 }
 
 fn repo_name(root: &Path) -> String {
@@ -603,17 +652,47 @@ pub fn remember_worktree_label(
     active: &[String],
     main_root: &Path,
 ) -> String {
-    let label = if active.is_empty() {
-        repo_name(main_root)
-    } else if active.len() == 1 {
-        active[0].clone()
-    } else {
-        format!("{} +{}", active[0], active.len() - 1)
-    };
+    let label = worktree_label(active, main_root);
     if let Ok(mut labels) = worktree_labels().lock() {
-        labels.insert(worktree_root.to_path_buf(), label.clone());
+        labels.insert(worktree_root.to_path_buf(), active.to_vec());
     }
     label
+}
+
+/// Remember the submodules a topic is working in, read off the paths one of
+/// its rows has written. The paths are relative to the topic worktree, the
+/// form the row's ledger keeps them in. No git is run: the submodule list
+/// comes from `.gitmodules`, which is cached. A submodule already named stays
+/// beside a newly named one, so a later row does not erase an earlier row's
+/// work. `None` when the paths name no submodule.
+pub fn remember_worktree_label_from_paths(
+    worktree_root: &Path,
+    main_root: &Path,
+    paths: &[String],
+) -> Option<String> {
+    let subs = submodule_paths(main_root);
+    let mut found: Vec<String> = Vec::new();
+    for path in paths {
+        for sub in &subs {
+            if path == sub || path.starts_with(&format!("{sub}/")) {
+                if !found.contains(sub) {
+                    found.push(sub.clone());
+                }
+                break;
+            }
+        }
+    }
+    if found.is_empty() {
+        return None;
+    }
+    let mut labels = worktree_labels().lock().ok()?;
+    let active = labels.entry(worktree_root.to_path_buf()).or_default();
+    for sub in found {
+        if !active.contains(&sub) {
+            active.push(sub);
+        }
+    }
+    Some(worktree_label(active, main_root))
 }
 
 /// Record the row's readable worktree label for a topic tree and return it.
@@ -627,9 +706,9 @@ pub fn refresh_worktree_label(worktree_root: &Path, main_root: &Path, topic: &st
 /// name without touching git.
 pub fn cached_worktree_label(worktree_root: &Path, main_root: &Path) -> String {
     if let Ok(labels) = worktree_labels().lock()
-        && let Some(label) = labels.get(worktree_root)
+        && let Some(active) = labels.get(worktree_root)
     {
-        return label.clone();
+        return worktree_label(active, main_root);
     }
     repo_name(main_root)
 }
@@ -682,7 +761,16 @@ fn collect_active_submodules(
             (Some(head), Some(base)) => head != base,
             _ => false,
         };
-        if dirty || ahead {
+        // A base commit cut from a dirty main checkout is the human's work
+        // carried into this topic: the worktree is clean and its head is the
+        // base itself, so neither probe above can see it. The snapshot's own
+        // tree differing from its parent's says the topic is already holding
+        // that work, and a row born to finish it is working in this submodule
+        // from its first round.
+        let carried = base
+            .as_deref()
+            .is_some_and(|base| base_carried_work(&main_sub, base));
+        if dirty || ahead || carried {
             found.push(label.clone());
         }
         let child = if label.is_empty() {

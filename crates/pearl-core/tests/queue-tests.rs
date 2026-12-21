@@ -1578,3 +1578,40 @@ fn given_a_row_that_changed_many_paths_when_it_is_snapshotted_then_the_path_list
     assert_eq!(back.changed, Some(1000));
     assert_eq!(back.changed_paths.len(), node.changed_paths.len());
 }
+
+#[rstest]
+fn given_a_topic_with_later_parts_when_a_resolve_row_is_opened_then_it_stands_beside_the_row_it_settles()
+ {
+    let queue = Queue::new();
+    let (topic, _) = queue.topic("parser").unwrap();
+    let (first, _) = queue.add_child(topic, "first").unwrap();
+    let (second, _) = queue.add_child(topic, "second").unwrap();
+    let (third, _) = queue.add_child(topic, "third").unwrap();
+
+    let (after, _) = queue
+        .add_resolve_after(second, "settle the refused commit")
+        .unwrap();
+    let (before, _) = queue
+        .add_resolve_before(third, "settle the sync conflict")
+        .unwrap();
+
+    assert_eq!(
+        queue.get(topic).unwrap().children,
+        vec![first, second, after, before, third],
+        "a resolve row did not stand beside the row it settles"
+    );
+    let followed = queue.get(after).unwrap();
+    assert!(followed.resolve, "the follow-up is not a resolve row");
+    assert_eq!(
+        followed.opened_after,
+        Some(second),
+        "the follow-up does not name the row it followed"
+    );
+    let awaited = queue.get(before).unwrap();
+    assert!(awaited.resolve, "the conflict row is not a resolve row");
+    assert_eq!(
+        awaited.opened_after,
+        Some(third),
+        "the conflict row does not name the row that met it"
+    );
+}
