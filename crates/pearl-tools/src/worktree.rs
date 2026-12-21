@@ -71,17 +71,61 @@ pub enum CommitOutcome {
     Conflicts(Vec<String>),
 }
 
-fn git(dir: &Path, args: &[&str]) -> io::Result<Output> {
+/// pearl's placeholder author, used only where a repository names nobody.
+const PLACEHOLDER_NAME: &str = "pearl";
+const PLACEHOLDER_EMAIL: &str = "pearl@localhost";
+
+/// What a repository signs its own commits with.
+///
+/// A commit pearl makes on the human's behalf carries the human's name, so
+/// the repository's own `user.name` and `user.email` are read first and the
+/// placeholder is kept only for a repository that configures nobody.
+fn identity(dir: &Path) -> (String, String) {
+    let read = |key: &str| -> Option<String> {
+        let out = crate::git_command()
+            .arg("-C")
+            .arg(dir)
+            .args(["config", "--get", key])
+            .output()
+            .ok()?;
+        let said = text(&out);
+        if said.is_empty() { None } else { Some(said) }
+    };
+    (
+        read("user.name").unwrap_or_else(|| PLACEHOLDER_NAME.to_string()),
+        read("user.email").unwrap_or_else(|| PLACEHOLDER_EMAIL.to_string()),
+    )
+}
+
+/// A git command on `dir`, signing with the repository's own identity.
+fn git_in(dir: &Path) -> std::process::Command {
+    let (name, email) = identity(dir);
     let mut command = crate::git_command();
     command
         .arg("-c")
-        .arg("user.name=pearl")
+        .arg(format!("user.name={name}"))
         .arg("-c")
-        .arg("user.email=pearl@localhost")
+        .arg(format!("user.email={email}"))
         .arg("-C")
-        .arg(dir)
-        .args(args);
-    command.output()
+        .arg(dir);
+    command
+}
+
+fn git(dir: &Path, args: &[&str]) -> io::Result<Output> {
+    git_in(dir).args(args).output()
+}
+
+/// Sign a command with the repository's own identity, so a commit pearl makes
+/// on the human's behalf carries the human's name rather than a placeholder
+/// nobody configured.
+fn authored(mut command: std::process::Command, dir: &Path) -> std::process::Command {
+    let (name, email) = identity(dir);
+    command
+        .env("GIT_AUTHOR_NAME", &name)
+        .env("GIT_AUTHOR_EMAIL", &email)
+        .env("GIT_COMMITTER_NAME", &name)
+        .env("GIT_COMMITTER_EMAIL", &email);
+    command
 }
 
 fn text(out: &Output) -> String {
@@ -307,16 +351,7 @@ fn base_carried_work(main_sub: &Path, base: &str) -> bool {
 }
 
 fn git_owned(dir: &Path, args: &[String]) -> io::Result<Output> {
-    let mut command = crate::git_command();
-    command
-        .arg("-c")
-        .arg("user.name=pearl")
-        .arg("-c")
-        .arg("user.email=pearl@localhost")
-        .arg("-C")
-        .arg(dir)
-        .args(args);
-    command.output()
+    git_in(dir).args(args).output()
 }
 
 /// The tracked changes of a submodule's main checkout, excluding its own
@@ -424,18 +459,8 @@ fn copy_untracked(main_sub: &Path, sub: &Path, exclude: &[String]) -> io::Result
 }
 
 fn commit_snapshot(dir: &Path, tree: &str, parent: &str) -> io::Result<String> {
-    let out = crate::git_command()
-        .arg("-c")
-        .arg("user.name=pearl")
-        .arg("-c")
-        .arg("user.email=pearl@localhost")
-        .arg("-C")
-        .arg(dir)
+    let out = authored(git_in(dir), dir)
         .args(["commit-tree", tree, "-p", parent, "-m", BASE_MESSAGE])
-        .env("GIT_AUTHOR_NAME", "pearl")
-        .env("GIT_AUTHOR_EMAIL", "pearl@localhost")
-        .env("GIT_COMMITTER_NAME", "pearl")
-        .env("GIT_COMMITTER_EMAIL", "pearl@localhost")
         .env("GIT_AUTHOR_DATE", "2000-01-01T00:00:00Z")
         .env("GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z")
         .output()?;
@@ -1239,22 +1264,15 @@ fn normalize_baseline(main_sub: &Path, sub: &Path, topic: &str) -> io::Result<Op
         if !body.status.success() {
             return Err(failed("cannot read the topic commit's message", &body));
         }
-        let mut command = crate::git_command();
-        command
-            .arg("-c")
-            .arg("user.name=pearl")
-            .arg("-c")
-            .arg("user.email=pearl@localhost")
-            .arg("-C")
-            .arg(main_sub)
-            .args([
-                "commit-tree",
-                &tree,
-                "-p",
-                &new_parent,
-                "-m",
-                text(&body).trim_end(),
-            ]);
+        let mut command = git_in(main_sub);
+        command.args([
+            "commit-tree",
+            &tree,
+            "-p",
+            &new_parent,
+            "-m",
+            text(&body).trim_end(),
+        ]);
         if fields.len() >= 6 {
             command
                 .env("GIT_AUTHOR_NAME", fields[0])
@@ -1470,17 +1488,7 @@ fn temp_index() -> TempIndex {
 }
 
 fn git_with_index(dir: &Path, args: &[&str], index: &Path) -> io::Result<Output> {
-    let mut command = crate::git_command();
-    command
-        .arg("-c")
-        .arg("user.name=pearl")
-        .arg("-c")
-        .arg("user.email=pearl@localhost")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .env("GIT_INDEX_FILE", index);
-    command.output()
+    git_in(dir).args(args).env("GIT_INDEX_FILE", index).output()
 }
 
 /// Snapshot a checkout's current working tree, including untracked files,
@@ -1498,13 +1506,7 @@ fn snapshot_worktree(dir: &Path, parent: &str) -> io::Result<(String, String)> {
         return Err(failed("cannot write the main checkout's tree", &out));
     }
     let tree = text(&out);
-    let out = crate::git_command()
-        .arg("-c")
-        .arg("user.name=pearl")
-        .arg("-c")
-        .arg("user.email=pearl@localhost")
-        .arg("-C")
-        .arg(dir)
+    let out = authored(git_in(dir), dir)
         .args([
             "commit-tree",
             &tree,
@@ -1513,12 +1515,6 @@ fn snapshot_worktree(dir: &Path, parent: &str) -> io::Result<(String, String)> {
             "-m",
             "pearl: main checkout snapshot",
         ])
-        .env("GIT_AUTHOR_NAME", "pearl")
-        .env("GIT_AUTHOR_EMAIL", "pearl@localhost")
-        .env("GIT_COMMITTER_NAME", "pearl")
-        .env("GIT_COMMITTER_EMAIL", "pearl@localhost")
-        .env("GIT_AUTHOR_DATE", "2000-01-01T00:00:00Z")
-        .env("GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z")
         .output()?;
     if !out.status.success() {
         return Err(failed("cannot record the main checkout snapshot", &out));
@@ -1641,13 +1637,7 @@ fn merge_dirty_topic(
             return Err(failed("cannot settle the main line after merging", &out));
         }
     } else {
-        let out = crate::git_command()
-            .arg("-c")
-            .arg("user.name=pearl")
-            .arg("-c")
-            .arg("user.email=pearl@localhost")
-            .arg("-C")
-            .arg(main_root)
+        let out = authored(git_in(main_root), main_root)
             .args([
                 "commit-tree",
                 &merged_tree,
@@ -1658,10 +1648,6 @@ fn merge_dirty_topic(
                 "-m",
                 &merge_message(main_root, branch_head, branch),
             ])
-            .env("GIT_AUTHOR_NAME", "pearl")
-            .env("GIT_AUTHOR_EMAIL", "pearl@localhost")
-            .env("GIT_COMMITTER_NAME", "pearl")
-            .env("GIT_COMMITTER_EMAIL", "pearl@localhost")
             .output()?;
         if !out.status.success() {
             return Err(failed("cannot commit the merged main tree", &out));
