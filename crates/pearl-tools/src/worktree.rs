@@ -1460,6 +1460,23 @@ fn merge_tree_conflicts(out: &Output) -> Vec<String> {
     paths
 }
 
+/// A message for a merge commit that was not made through `git commit`:
+/// reuse the topic tip's message, which the repository's own hook already
+/// accepted when that commit was made.
+fn merge_message(main_root: &Path, branch_head: &str, branch: &str) -> String {
+    let said = git(main_root, &["show", "-s", "--format=%B", branch_head])
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| text(&out))
+        .unwrap_or_default();
+    let said = said.trim();
+    if said.is_empty() {
+        format!("Merge topic branch {branch}")
+    } else {
+        said.to_string()
+    }
+}
+
 /// Merge a topic branch into a dirty main checkout without discarding the
 /// human's changes: the current tree is snapshotted, a three-way merge is
 /// computed against the base the topic started from, and the working tree is
@@ -1551,7 +1568,7 @@ fn merge_dirty_topic(
                 "-p",
                 branch_head,
                 "-m",
-                &format!("Merge topic branch {branch}"),
+                &merge_message(main_root, branch_head, branch),
             ])
             .env("GIT_AUTHOR_NAME", "pearl")
             .env("GIT_AUTHOR_EMAIL", "pearl@localhost")
