@@ -75,6 +75,65 @@ fn given_an_empty_topic_when_the_pulse_advances_then_nothing_shimmers() {
 }
 
 #[test]
+fn given_only_a_queued_task_when_the_pulse_advances_then_the_title_does_not_flow() {
+    // `app.busy()` counts a queued row, a row waiting for the human's answer
+    // and a side question. None of them is a task running -- the surface draws
+    // no `◉` for any of them -- so the light must rest over them: a title that
+    // flows says work is going when nothing is.
+    let queue = Queue::new();
+    queue.append("waiting its turn");
+    let app = App::new(queue);
+    assert!(!app.queue.running(), "a queued row is not a running one");
+
+    let drawn = screen(&app, 90, 22);
+    let title_row = drawn
+        .lines()
+        .position(|line| line.contains("queue 1-1 of 1"))
+        .expect("the queue's title is not on the screen") as u16;
+    let weights = |phase: u64| -> Vec<ratatui::style::Modifier> {
+        app.pulse.set(phase);
+        (2u16..12)
+            .map(|x| cell_style(&app, 90, 22, (x, title_row)).1)
+            .collect()
+    };
+    assert_eq!(
+        weights(2),
+        weights(8),
+        "a queued row drew a light that moved over it"
+    );
+}
+
+#[test]
+fn given_a_task_waiting_on_the_human_when_the_pulse_advances_then_the_title_does_not_flow() {
+    let queue = Queue::new();
+    let (id, _) = queue.append("asks a question");
+    queue.start(id).unwrap();
+    queue.ask(id, "which branch?").unwrap();
+    assert!(
+        !queue.running(),
+        "a task that stopped for an answer is not a task running"
+    );
+    let app = App::new(queue);
+
+    let drawn = screen(&app, 90, 22);
+    let title_row = drawn
+        .lines()
+        .position(|line| line.contains("queue 1-1 of 1"))
+        .expect("the queue's title is not on the screen") as u16;
+    let weights = |phase: u64| -> Vec<ratatui::style::Modifier> {
+        app.pulse.set(phase);
+        (2u16..12)
+            .map(|x| cell_style(&app, 90, 22, (x, title_row)).1)
+            .collect()
+    };
+    assert_eq!(
+        weights(2),
+        weights(8),
+        "a task waiting on the human drew a light that moved over it"
+    );
+}
+
+#[test]
 fn given_the_help_is_open_when_it_is_drawn_then_it_has_cards_and_a_fixed_footer() {
     let mut app = App::new(Queue::new());
     app.handle_key(key(KeyCode::Char('?')));

@@ -113,10 +113,12 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
             .sum::<usize>()
         + pearl_tui_wordmark_len();
     if let Some(path) = place.first_mut() {
-        // The path is budgeted against the glass, then `header_row` fits the
-        // whole row again inside the surface's content. The extra two cells
-        // are slack for that second fit, not two columns the path may print.
-        let room = (area.width as usize).saturating_sub(others).max(10);
+        // The path is budgeted against the columns the row actually has --
+        // the surface's content, not the glass: the two cells the edges keep
+        // are not the path's to spend. Budgeting against the glass let a deep
+        // worktree path run two columns past the row and pushed `net:on` off
+        // the end of it, so a launch that may reach the network said nothing.
+        let room = (inner as usize).saturating_sub(others).max(10);
         // Keep the policy's word: `write:` is what makes the directory
         // a boundary rather than just a location.
         if let Some(rest) = path.strip_prefix("write:").map(String::from) {
