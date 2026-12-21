@@ -111,7 +111,7 @@ gwt! {
         let launch = "https://api.deepseek.com";
         let houses = pearl_provider::Houses::new(launch, String::new);
         let address = houses.endpoint();
-        let house = pearl_core::catalog::house_of(&address)
+        let house = pearl_settings::catalog::house_of(&address)
             .unwrap_or_else(|| String::from("local"));
         assert_eq!(address, launch);
         assert_eq!(house, "deepseek");

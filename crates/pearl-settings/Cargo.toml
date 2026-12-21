@@ -1,0 +1,19 @@
+[package]
+name = "pearl-settings"
+description = "The knobs the human may set while the work runs."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["settings", "config", "models"]
+categories = ["development-tools"]
+
+[dependencies]
+pearl-runtime.workspace = true
+pearl-provider.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+rstest.workspace = true

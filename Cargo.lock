@@ -1694,6 +1694,8 @@ dependencies = [
  "pearl-balance",
  "pearl-clipboard",
  "pearl-core",
+ "pearl-cost",
+ "pearl-gauge",
  "pearl-gwt",
  "pearl-host",
  "pearl-log",
@@ -1703,6 +1705,7 @@ dependencies = [
  "pearl-runner",
  "pearl-runtime",
  "pearl-sandbox",
+ "pearl-settings",
  "pearl-tools",
  "pearl-tui",
  "rstest",
@@ -1748,10 +1751,12 @@ dependencies = [
 name = "pearl-core"
 version = "0.13.0"
 dependencies = [
+ "pearl-cost",
+ "pearl-gauge",
  "pearl-gwt",
  "pearl-image",
- "pearl-provider",
  "pearl-runtime",
+ "pearl-settings",
  "rstest",
  "serde",
  "serde_json",
@@ -1761,12 +1766,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "pearl-cost"
+version = "0.13.0"
+dependencies = [
+ "pearl-core",
+ "pearl-gauge",
+ "rstest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pearl-emacs"
 version = "0.2.7"
 source = "git+https://github.com/OverbearingPearl/pearl-emacs.git?rev=503a22bc4e7afbc828deef93f621cd81243feb05#503a22bc4e7afbc828deef93f621cd81243feb05"
 dependencies = [
  "pearl-text",
  "unicode-width",
+]
+
+[[package]]
+name = "pearl-gauge"
+version = "0.13.0"
+dependencies = [
+ "pearl-core",
+ "pearl-cost",
+ "pearl-runtime",
+ "rstest",
 ]
 
 [[package]]
@@ -1802,9 +1828,11 @@ name = "pearl-host"
 version = "0.13.0"
 dependencies = [
  "pearl-core",
+ "pearl-cost",
  "pearl-log",
  "pearl-provider",
  "pearl-runner",
+ "pearl-settings",
  "serde",
  "serde_json",
  "tempfile",
@@ -1897,12 +1925,15 @@ dependencies = [
  "jiff",
  "pearl-context",
  "pearl-core",
+ "pearl-cost",
+ "pearl-gauge",
  "pearl-gwt",
  "pearl-image",
  "pearl-log",
  "pearl-provider",
  "pearl-runtime",
  "pearl-sandbox",
+ "pearl-settings",
  "pearl-tools",
  "rstest",
  "serde_json",
@@ -1927,6 +1958,16 @@ dependencies = [
  "rstest",
  "tempfile",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "pearl-settings"
+version = "0.13.0"
+dependencies = [
+ "pearl-provider",
+ "pearl-runtime",
+ "rstest",
+ "tempfile",
 ]
 
 [[package]]
@@ -1965,11 +2006,14 @@ dependencies = [
  "pearl-balance",
  "pearl-clipboard",
  "pearl-core",
+ "pearl-cost",
  "pearl-emacs",
+ "pearl-gauge",
  "pearl-gwt",
  "pearl-image",
  "pearl-price",
  "pearl-sandbox",
+ "pearl-settings",
  "pearl-terminal",
  "pearl-text",
  "pearl-tools",

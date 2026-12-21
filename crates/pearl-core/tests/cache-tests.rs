@@ -1,6 +1,6 @@
 //! Stories for the cache reading on the gauge.
 
-use pearl_core::Gauge;
+use pearl_gauge::Gauge;
 use rstest::rstest;
 
 #[rstest]

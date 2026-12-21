@@ -6,7 +6,8 @@
 //! the human has to test before every press.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use pearl_core::{Queue, Settings};
+use pearl_core::{Queue};
+use pearl_settings::{Settings};
 use pearl_tui::{App, Mode, endpoint_example_lines, screen};
 use ratatui::style::Modifier;
 use rstest::rstest;
@@ -165,7 +166,7 @@ fn given_a_house_with_no_word_for_thinking_when_the_rung_list_opens_then_the_sta
     let rows = app.picker_rows();
     assert_eq!(
         rows.len(),
-        1 + pearl_core::Effort::ladder().len(),
+        1 + pearl_settings::Effort::ladder().len(),
         "the ladder is not whole: {rows:?}"
     );
     assert!(
@@ -511,7 +512,7 @@ fn given_the_last_row_of_the_model_list_when_d_is_pressed_then_the_surface_does_
 fn given_a_rung_this_endpoint_refused_when_the_list_opens_then_the_row_still_exists_and_says_why() {
     let mut app = app_with(1);
     app.settings.apply("dialect openai").unwrap();
-    app.settings.refuse(pearl_core::Effort::High);
+    app.settings.refuse(pearl_settings::Effort::High);
 
     app.handle_key(key(KeyCode::Char('E')));
     let rows = app.picker_rows();
@@ -522,7 +523,7 @@ fn given_a_rung_this_endpoint_refused_when_the_list_opens_then_the_row_still_exi
     );
     assert_eq!(
         rows.len(),
-        1 + pearl_core::Effort::ladder().len(),
+        1 + pearl_settings::Effort::ladder().len(),
         "the ladder is not whole: {rows:?}"
     );
 }
@@ -531,7 +532,7 @@ fn given_a_rung_this_endpoint_refused_when_the_list_opens_then_the_row_still_exi
 fn given_a_marked_row_when_it_is_chosen_then_the_line_is_what_enters_the_notice() {
     let mut app = app_with(1);
     app.settings.apply("dialect openai").unwrap();
-    app.settings.refuse(pearl_core::Effort::High);
+    app.settings.refuse(pearl_settings::Effort::High);
 
     app.handle_key(key(KeyCode::Char('E')));
     let at = app
@@ -677,7 +678,7 @@ fn given_the_address_list_when_it_opens_then_the_addresses_the_major_houses_publ
     app.handle_key(key(KeyCode::Char('M')));
     app.handle_key(key(KeyCode::Char('a')));
     let rows = app.picker_rows();
-    for address in pearl_core::catalog::WELL_KNOWN {
+    for address in pearl_settings::catalog::WELL_KNOWN {
         assert!(
             rows.iter().any(|r| r.contains(address)),
             "{address} is not on offer: {rows:?}"

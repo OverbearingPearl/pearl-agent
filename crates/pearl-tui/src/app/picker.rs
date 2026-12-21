@@ -92,7 +92,7 @@ impl App {
         // The launch endpoint answers to the first row: offering the address it
         // sends to a second time, under its URL, would be two rows for one
         // place -- and the eye would have no way to know they are the same.
-        let launch = pearl_core::catalog::normalize_endpoint(&self.launch);
+        let launch = pearl_settings::catalog::normalize_endpoint(&self.launch);
         // The machines a key already exists for come before the houses the
         // human has not paid: the list is a list of places they can go, and
         // these are the ones they have already been to.
@@ -101,7 +101,7 @@ impl App {
                 rows.push(address.clone());
             }
         }
-        for address in pearl_core::catalog::WELL_KNOWN {
+        for address in pearl_settings::catalog::WELL_KNOWN {
             let address = address.to_string();
             if !rows.contains(&address) && address != launch {
                 rows.push(address);
@@ -118,14 +118,14 @@ impl App {
     /// lookup use; a host that belongs to no company is this machine.
     pub(super) fn endpoint_row(&self, endpoint: &str) -> (String, String, Option<&'static str>) {
         if endpoint.is_empty() {
-            let launch = pearl_core::catalog::normalize_endpoint(&self.launch);
+            let launch = pearl_settings::catalog::normalize_endpoint(&self.launch);
             // Which address the launch endpoint is, when this surface was
             // told: a row that says only "the launch" makes the human guess.
             return match launch.is_empty() {
                 true => (String::from("-"), String::from("the launch endpoint"), None),
                 false => (
                     self.house(&launch),
-                    pearl_core::catalog::wire_url(&launch),
+                    pearl_settings::catalog::wire_url(&launch),
                     Some("the launch endpoint"),
                 ),
             };
@@ -136,7 +136,7 @@ impl App {
         // trust.
         (
             self.house(endpoint),
-            pearl_core::catalog::wire_url(endpoint),
+            pearl_settings::catalog::wire_url(endpoint),
             None,
         )
     }
@@ -144,7 +144,7 @@ impl App {
     /// The house an address belongs to, as one word the human already meets in
     /// the header and in the name of the key: `api.deepseek.com` is `deepseek`.
     pub(super) fn house(&self, endpoint: &str) -> String {
-        pearl_core::catalog::house_of(endpoint).unwrap_or_else(|| String::from("local"))
+        pearl_settings::catalog::house_of(endpoint).unwrap_or_else(|| String::from("local"))
     }
 
     /// Where the open list starts: on the value in force, so choosing nothing
@@ -306,7 +306,7 @@ impl App {
         let where_ = if endpoint.is_empty() {
             "the launch endpoint"
         } else {
-            wire = pearl_core::catalog::wire_url(&endpoint);
+            wire = pearl_settings::catalog::wire_url(&endpoint);
             wire.as_str()
         };
         self.notice = Some(match row {
@@ -569,12 +569,12 @@ impl App {
                 // missing scheme, or another API's path all name a base, and
                 // the human is told what it became. Only an address pearl
                 // cannot speak to at all sends them back to the list.
-                match pearl_core::catalog::complete_endpoint(text.trim()) {
+                match pearl_settings::catalog::complete_endpoint(text.trim()) {
                     Err(why) => {
                         self.notice = Some(why);
                         self.open_picker(Pick::Endpoint(row));
                     }
-                    Ok(done) => match pearl_core::catalog::protocol_complaint(&done.endpoint) {
+                    Ok(done) => match pearl_settings::catalog::protocol_complaint(&done.endpoint) {
                         Some(why) => {
                             self.notice = Some(why);
                             self.open_picker(Pick::Endpoint(row));

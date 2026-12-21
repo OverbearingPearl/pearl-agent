@@ -44,7 +44,7 @@ fn reading_app() -> App {
                 .unwrap();
         }
     }
-    let settings = pearl_core::Settings::new("m");
+    let settings = pearl_settings::Settings::new("m");
     settings.apply("keys plain").unwrap();
     App::new(queue).with_settings(settings)
 }

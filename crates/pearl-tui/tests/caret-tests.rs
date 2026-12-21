@@ -8,7 +8,8 @@
 
 use crossterm::cursor::SetCursorStyle;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use pearl_core::{Keys, Queue, Settings};
+use pearl_core::{Queue};
+use pearl_settings::{Keys, Settings};
 use pearl_gwt::gwt;
 use pearl_tui::{App, caret, columns, cursor_style, screen};
 

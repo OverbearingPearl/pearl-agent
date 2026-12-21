@@ -13,7 +13,7 @@ fn given_a_kept_config_when_a_run_builds_its_knobs_then_the_stated_dialect_and_r
     std::fs::write(&path, "dialect openai\neffort high\nwindow 200000\n").unwrap();
     let settings = pearl_agent::knobs_at("m", "openai", &path);
 
-    assert_eq!(settings.dialect(), pearl_core::Dialect::OpenAi);
+    assert_eq!(settings.dialect(), pearl_settings::Dialect::OpenAi);
     assert_eq!(settings.effort().map(|e| e.as_str()), Some("high"));
     assert_eq!(
         settings.window(),

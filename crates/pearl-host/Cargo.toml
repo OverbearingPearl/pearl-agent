@@ -12,6 +12,8 @@ keywords = ["agent", "embedding", "host", "harness", "pearl"]
 categories = ["command-line-utilities"]
 
 [dependencies]
+pearl-cost.workspace = true
+pearl-settings.workspace = true
 pearl-core.workspace = true
 pearl-log.workspace = true
 pearl-provider.workspace = true

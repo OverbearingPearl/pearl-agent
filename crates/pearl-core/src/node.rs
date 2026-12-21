@@ -193,7 +193,7 @@ pub struct Frame {
 pub struct Report {
     pub result: Option<String>,
     pub reasoning: Option<String>,
-    pub bills: Vec<crate::Bill>,
+    pub bills: Vec<pearl_cost::Bill>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -281,11 +281,11 @@ pub struct Node {
     /// What this task's own rounds cost. A child's cost is its own: the parent
     /// is not charged twice for work it delegated.
     #[serde(default)]
-    pub cost: crate::Cost,
+    pub cost: pearl_cost::Cost,
     /// Each round's own bill, in order. Bounded by the loop's round limit, so
     /// the report can itemise them without the node growing without end.
     #[serde(default, skip_serializing)]
-    pub bills: Vec<crate::Bill>,
+    pub bills: Vec<pearl_cost::Bill>,
     /// What the environment did to this task that the human must read: the
     /// sandbox refusing a write, history folded into a summary. The activity
     /// line is replaced by the answer; these are not, because an answer shaped
@@ -392,7 +392,7 @@ impl Node {
             round_first: None,
             activity: None,
             reasoning: None,
-            cost: crate::Cost::default(),
+            cost: pearl_cost::Cost::default(),
             bills: Vec::new(),
             notices: Vec::new(),
             changed: None,

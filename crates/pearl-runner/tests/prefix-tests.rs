@@ -2,7 +2,8 @@
 //! bounded once so the next request shares the bytes of the last one.
 
 use pearl_context::OUTPUT_LIMIT;
-use pearl_core::{NodeState, Queue, Settings};
+use pearl_core::{NodeState, Queue};
+use pearl_settings::{Settings};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
 use pearl_runner::{Policy, Runner, ground};

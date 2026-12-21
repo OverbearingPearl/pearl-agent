@@ -13,7 +13,9 @@ use crate::facts;
 use crate::tools::ToolRegistry;
 use pearl_context::fold::{Fold, KEEP_RESULTS, RESULT_STEP, fold_results};
 use pearl_context::{CacheWatch, Meter, estimate_text, truncate_output};
-use pearl_core::{Event, Gauge, NodeId, NodeState, Queue, Scheduler, Settings};
+use pearl_core::{Event, NodeId, NodeState, Queue, Scheduler};
+use pearl_gauge::{Gauge};
+use pearl_settings::{Settings};
 use pearl_log::{Entry, Role as EntryRole, Store, StoreError};
 use pearl_provider::ImagePart;
 use pearl_provider::{
@@ -271,7 +273,7 @@ pub struct Runner<P: Provider> {
     /// named once in the report rather than every round.
     last_fold: usize,
     /// The prediction for the request in flight, written onto its bill.
-    pending_estimate: Option<pearl_core::Estimate>,
+    pending_estimate: Option<pearl_cost::Estimate>,
     /// How many resolve rows a topic sync has opened without settling, so a
     /// conflict that cannot be resolved stops instead of spinning.
     sync_tries: std::collections::HashMap<NodeId, u32>,
@@ -718,8 +720,8 @@ impl<P: Provider + Sync> Runner<P> {
             format!(
                 "history: folded {} rounds into a page, {tail}, {} -> {}, to fit the window",
                 round.saturating_sub(1),
-                pearl_core::tokens(was),
-                pearl_core::tokens(self.read_view),
+                pearl_cost::tokens(was),
+                pearl_cost::tokens(self.read_view),
             ),
         );
         Ok(true)
@@ -790,8 +792,8 @@ impl<P: Provider + Sync> Runner<P> {
             format!(
                 "history: auto-folded {} older entries into a page, kept the last {kept} entries readable, {} -> {}",
                 named,
-                pearl_core::tokens(replaced),
-                pearl_core::tokens(paid)
+                pearl_cost::tokens(replaced),
+                pearl_cost::tokens(paid)
             ),
         );
         Ok(true)
@@ -931,7 +933,7 @@ impl<P: Provider + Sync> Runner<P> {
         let billed = usage.prompt_tokens;
         self.gauge.spent_with_cache(billed, usage.cached_tokens);
         let mut cost =
-            pearl_core::Cost::round_with_images(billed, usage.completion_tokens, images, ms);
+            pearl_cost::Cost::round_with_images(billed, usage.completion_tokens, images, ms);
         if let Some(timing) = timing {
             cost.ttft_ms = Some(timing.ttft_ms);
             cost.gen_ms = Some(timing.gen_ms);
@@ -950,8 +952,8 @@ impl<P: Provider + Sync> Runner<P> {
         // stamp, house and model.
         let house = self.provider.house();
         let mut bill = match added {
-            Some(added) => pearl_core::Bill::reading(cost, added, note).at(at),
-            None => pearl_core::Bill::doing(cost, note).at(at),
+            Some(added) => pearl_cost::Bill::reading(cost, added, note).at(at),
+            None => pearl_cost::Bill::doing(cost, note).at(at),
         };
         bill.estimate = self.pending_estimate.take();
         let mut bill = bill.model(asked_model);
@@ -1060,8 +1062,8 @@ impl<P: Provider + Sync> Runner<P> {
                 "spend: {rounds} rounds have billed {} up, {} of it new -- the \
                  rest was this conversation re-sent every round; if the row holds \
                  more than one acceptance, split it into rows",
-                pearl_core::tokens(node.cost.up),
-                pearl_core::tokens(new as u32),
+                pearl_cost::tokens(node.cost.up),
+                pearl_cost::tokens(new as u32),
             ),
         );
     }
@@ -1090,7 +1092,7 @@ impl<P: Provider + Sync> Runner<P> {
             format!(
                 "cache: {pct}% of {} was served from cache -- the rest was full \
                  price; the prefix was rewritten or the endpoint's cache let it go",
-                pearl_core::tokens(up),
+                pearl_cost::tokens(up),
             ),
         );
     }
@@ -1913,7 +1915,7 @@ impl<P: Provider + Sync> Runner<P> {
                     format!(
                         "history: folded {} older tool outputs to stubs to hold the working context at {}",
                         folded_count,
-                        pearl_core::tokens(point)
+                        pearl_cost::tokens(point)
                     ),
                 );
             }
@@ -2641,15 +2643,15 @@ fn static_prefix_tokens(messages: &[ChatMessage], specs: &[pearl_provider::ToolS
 }
 
 fn predict_estimate(
-    bills: &[pearl_core::Bill],
+    bills: &[pearl_cost::Bill],
     view: u32,
     previous_view: u32,
     cache_reset: bool,
     closing: bool,
     static_prefix: u32,
-) -> pearl_core::Estimate {
+) -> pearl_cost::Estimate {
     let Some(previous) = bills.last() else {
-        return pearl_core::Estimate {
+        return pearl_cost::Estimate {
             up: view,
             down: 300,
             ms: 2_000,
@@ -2667,7 +2669,7 @@ fn predict_estimate(
     } else {
         previous.cost.up.min(up)
     };
-    let recent: Vec<&pearl_core::Bill> = bills.iter().rev().take(5).collect();
+    let recent: Vec<&pearl_cost::Bill> = bills.iter().rev().take(5).collect();
     let mut downs: Vec<u32> = recent.iter().map(|b| b.cost.down).collect();
     let mut times: Vec<u64> = recent.iter().map(|b| b.cost.ms).collect();
     downs.sort_unstable();
@@ -2688,7 +2690,7 @@ fn predict_estimate(
     } else {
         (median_down, median_ms)
     };
-    pearl_core::Estimate {
+    pearl_cost::Estimate {
         up,
         cached,
         down,
@@ -2836,16 +2838,16 @@ fn work(completion: &Completion, root: Option<&Path>) -> String {
 /// this launch does not write files`. Both are the same kind of news as far as
 /// a reader of the record is concerned, and both ride on the round's own bill.
 /// A round that worked says nothing.
-fn outcome_of(tool: &str, output: &pearl_tools::ToolOutput) -> Option<pearl_core::RoundOutcome> {
+fn outcome_of(tool: &str, output: &pearl_tools::ToolOutput) -> Option<pearl_cost::RoundOutcome> {
     if !output.is_error {
         return None;
     }
     if tool == "bash"
         && let Some(code) = exit_code_of(&output.content)
     {
-        return Some(pearl_core::RoundOutcome::Exit(code));
+        return Some(pearl_cost::RoundOutcome::Exit(code));
     }
-    Some(pearl_core::RoundOutcome::Refused(output.content.clone()))
+    Some(pearl_cost::RoundOutcome::Refused(output.content.clone()))
 }
 
 /// The number the shell printed as its own answer: `exit 101`, or `exit 127:

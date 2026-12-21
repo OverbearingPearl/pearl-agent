@@ -18,7 +18,10 @@ claim nobody has built.
 |-------|-------|----------------|
 | `pearl-context` | runtime | Context policy: tool-output folding, tail budget, token meter and cache-fall watch. |
 | `pearl-runtime` | runtime | Shared handles, line claims, worker lifecycle and periodic watchers. |
-| `pearl-core` | core | The task queue: tree data, node state machine, scheduler. The moat. |
+| `pearl-core` | core | The task queue: node data, the state machine, the scheduler. The moat. |
+| `pearl-cost` | core | What work took in tokens and time: per-round bills and the running cost. |
+| `pearl-gauge` | core | What the window is holding: prompt fill, folds and spend, read by the surface. |
+| `pearl-settings` | core | The knobs, the candidate catalog and the dialect ladder: everything the human may set. |
 | `pearl-image` | core | Multimodal evidence: a row-held reference and a wire-ready picture part. |
 | `pearl-log` | log | Append-only JSONL log; fold as a projection. |
 | `pearl-sandbox` | adapters | Per-OS confinement for the shell: policy, spawning, Seatbelt/Landlock/AppContainer, and the refusal vocabulary. |
@@ -1222,7 +1225,8 @@ different host from the chat endpoint, and a price carries conditions that
 change with the hour. Neither is part of the queue's state machine, so
 `pearl-price` and `pearl-balance` hold them in the separate money workspace.
 They depend on no agent crate; the queue knows nothing about money. A dialect
-is a setting the queue must validate, so it stays in `pearl-core` (ADR 100).
+is a knob the human may set, so it lives in `pearl-settings` with the rest of them
+(ADR 100).
 
 ### The footprint is the kernel's figure
 

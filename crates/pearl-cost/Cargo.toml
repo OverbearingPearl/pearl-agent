@@ -1,0 +1,20 @@
+[package]
+name = "pearl-cost"
+description = "What a piece of work took, in tokens and in time."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["cost", "tokens", "ledger"]
+categories = ["development-tools"]
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+pearl-core.workspace = true
+pearl-gauge.workspace = true
+rstest.workspace = true

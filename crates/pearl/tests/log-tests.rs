@@ -406,7 +406,8 @@ impl pearl_provider::Provider for Spender {
 #[tokio::test]
 async fn given_a_task_that_answered_and_spent_when_the_window_is_reopened_then_the_report_comes_back()
  {
-    use pearl_core::{Queue, Settings};
+    use pearl_core::{Queue};
+    use pearl_settings::{Settings};
 
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("night.jsonl");
@@ -498,7 +499,7 @@ async fn given_a_task_asking_the_model_over_and_over_when_the_list_is_watched_th
         queue
             .note(id, format!("asking the model, pass {round}"))
             .unwrap();
-        queue.charge(id, pearl_core::Cost::round(900, 40, 300));
+        queue.charge(id, pearl_cost::Cost::round(900, 40, 300));
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
     queue.complete(id, "the tree is read").unwrap();

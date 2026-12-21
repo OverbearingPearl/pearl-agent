@@ -262,13 +262,13 @@ fn surface(
             // balance the launch base can answer.
             let endpoint = houses.endpoint();
             let house =
-                pearl_core::catalog::house_of(&endpoint).unwrap_or_else(|| String::from("local"));
+                pearl_settings::catalog::house_of(&endpoint).unwrap_or_else(|| String::from("local"));
             let key = houses.credential().map(|c| c.key);
             (house, key)
         }),
     );
     pearl_balance::spawn_driver(fetcher);
-    let gauge = pearl_core::Gauge::new();
+    let gauge = pearl_gauge::Gauge::new();
     let scope = Scope::new(&root);
     // The live reading a task can ask for: the loop publishes each frame,
     // and the runner's `surface` tool reads the last one.
@@ -332,7 +332,7 @@ fn surface(
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0);
-        let bills: Vec<pearl_core::Bill> = store
+        let bills: Vec<pearl_cost::Bill> = store
             .contents_of(pearl_log::Role::Bill)
             .unwrap_or_default()
             .into_iter()
@@ -447,7 +447,7 @@ fn surface(
 /// another OpenAI-compatible one, and whichever endpoint the chosen candidate
 /// names once the human chooses one: the endpoint is part of the choice, so it
 /// is read per request rather than fixed at launch.
-fn houses(settings: &pearl_core::Settings) -> Client<impl Fn() -> String + use<>> {
+fn houses(settings: &pearl_settings::Settings) -> Client<impl Fn() -> String + use<>> {
     let live = settings.clone();
     Client::new(Protocol::OpenAiChatCompletions, base_url(), move || {
         live.endpoint()
@@ -463,7 +463,7 @@ fn suggested_endpoints() -> Vec<String> {
     };
     pearl_provider::auth::machines(&path)
         .iter()
-        .filter_map(|host| pearl_core::catalog::base_for_host(host))
+        .filter_map(|host| pearl_settings::catalog::base_for_host(host))
         .collect()
 }
 

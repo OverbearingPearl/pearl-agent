@@ -415,9 +415,9 @@ pub fn spawn_runner<P: Provider + Send + Sync + 'static>(
     queue: Queue,
     provider: P,
     store: Store,
-    settings: pearl_core::Settings,
+    settings: pearl_settings::Settings,
     ops: pearl_tools::Ops,
-    gauge: pearl_core::Gauge,
+    gauge: pearl_gauge::Gauge,
     network: Network,
 ) -> (
     tokio::sync::watch::Sender<bool>,
@@ -444,9 +444,9 @@ pub fn spawn_runner_with_scope<P: Provider + Send + Sync + 'static>(
     queue: Queue,
     provider: P,
     store: Store,
-    settings: pearl_core::Settings,
+    settings: pearl_settings::Settings,
     ops: pearl_tools::Ops,
-    gauge: pearl_core::Gauge,
+    gauge: pearl_gauge::Gauge,
     scope: Scope,
     network: Network,
 ) -> (
@@ -467,9 +467,9 @@ pub fn spawn_runner_with_surface<P: Provider + Send + Sync + 'static>(
     queue: Queue,
     provider: P,
     store: Store,
-    settings: pearl_core::Settings,
+    settings: pearl_settings::Settings,
     ops: pearl_tools::Ops,
-    gauge: pearl_core::Gauge,
+    gauge: pearl_gauge::Gauge,
     scope: Scope,
     network: Network,
     surface: pearl_runner::SurfaceRead,
@@ -497,9 +497,9 @@ fn spawn_runner_with<P: Provider + Send + Sync + 'static>(
     queue: Queue,
     provider: P,
     store: Store,
-    settings: pearl_core::Settings,
+    settings: pearl_settings::Settings,
     ops: pearl_tools::Ops,
-    gauge: pearl_core::Gauge,
+    gauge: pearl_gauge::Gauge,
     scope: Scope,
     network: Network,
     surface: Option<pearl_runner::SurfaceRead>,
@@ -536,14 +536,14 @@ pub fn config_path() -> PathBuf {
 /// kept file read over them. Both the surface and a one-shot run build them
 /// here, because a run that ignored the file would answer a different question
 /// from the one the human configured.
-pub fn knobs(model: &str, house: &str) -> pearl_core::Settings {
+pub fn knobs(model: &str, house: &str) -> pearl_settings::Settings {
     knobs_at(model, house, &config_path())
 }
 
 /// The same, from a named file. The path is a parameter so a story can state
 /// one without setting a process-wide variable other stories are reading.
-pub fn knobs_at(model: &str, house: &str, path: &std::path::Path) -> pearl_core::Settings {
-    let settings = pearl_core::Settings::new(model);
+pub fn knobs_at(model: &str, house: &str, path: &std::path::Path) -> pearl_settings::Settings {
+    let settings = pearl_settings::Settings::new(model);
     settings.set_launch_house(house);
     settings.set_models(pearl_provider::auth::models_for(house));
     if let Err(e) = settings.load(path) {

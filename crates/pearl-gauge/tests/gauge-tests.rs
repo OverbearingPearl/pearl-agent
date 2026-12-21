@@ -4,7 +4,9 @@
 //! The human is owed the fill of the window and the fact that history folded,
 //! while they are looking at the queue rather than after they quit.
 
-use pearl_core::{Gauge, NodeId};
+
+use pearl_gauge::Gauge;
+use pearl_core::NodeId;
 use rstest::rstest;
 
 #[rstest]
@@ -72,12 +74,12 @@ fn given_a_bill_older_than_a_day_when_the_ledger_is_read_then_the_session_keeps_
     let gauge = Gauge::new();
     let now = 2_000_000_000_000i64;
     gauge.charge_at(
-        pearl_core::Cost {
+        pearl_cost::Cost {
             up: 2_000,
             down: 100,
             rounds: 1,
             ms: 500,
-            ..pearl_core::Cost::default()
+            ..pearl_cost::Cost::default()
         },
         now - 25 * 3_600_000,
     );

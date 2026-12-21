@@ -3,7 +3,9 @@
 //! The same ledger read as a round, a task and the directory: the readings
 //! have to add up, or they are three opinions rather than one measurement.
 
-use pearl_core::{Bill, Cost, Gauge, Queue};
+use pearl_cost::{Bill, Cost};
+use pearl_core::Queue;
+use pearl_gauge::Gauge;
 use rstest::rstest;
 
 #[rstest]

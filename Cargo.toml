@@ -12,6 +12,9 @@ authors = ["OverbearingPearl"]
 
 [workspace.dependencies]
 pearl-core = { path = "crates/pearl-core", version = "0.13.0" }
+pearl-cost = { path = "crates/pearl-cost", version = "0.13.0" }
+pearl-gauge = { path = "crates/pearl-gauge", version = "0.13.0" }
+pearl-settings = { path = "crates/pearl-settings", version = "0.13.0" }
 pearl-context = { path = "crates/pearl-context", version = "0.13.0" }
 pearl-runtime = { path = "crates/pearl-runtime", version = "0.13.0" }
 pearl-log = { path = "crates/pearl-log", version = "0.13.0" }

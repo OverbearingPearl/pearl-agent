@@ -13,8 +13,8 @@ categories = ["development-tools"]
 
 [dependencies]
 pearl-runtime.workspace = true
-pearl-provider.workspace = true
 pearl-image.workspace = true
+pearl-cost.workspace = true
 serde.workspace = true
 uuid.workspace = true
 thiserror.workspace = true
@@ -22,6 +22,9 @@ thiserror.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+pearl-gauge.workspace = true
+pearl-settings.workspace = true
+serde_json.workspace = true
 pearl-gwt.workspace = true
 rstest.workspace = true
 tempfile.workspace = true

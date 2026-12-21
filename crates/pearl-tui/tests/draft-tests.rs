@@ -21,7 +21,7 @@ fn with(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
 }
 
 fn emacs_app() -> App {
-    let settings = pearl_core::Settings::new("m");
+    let settings = pearl_settings::Settings::new("m");
     settings.apply("keys emacs").unwrap();
     App::new(Queue::new()).with_settings(settings)
 }

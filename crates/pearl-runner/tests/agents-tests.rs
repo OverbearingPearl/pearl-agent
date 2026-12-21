@@ -2,7 +2,8 @@
 //! the root's AGENTS.md and .agents/skills/ without carrying their text into
 //! the system prefix.
 
-use pearl_core::{NodeState, Queue, Settings};
+use pearl_core::{NodeState, Queue};
+use pearl_settings::{Settings};
 use pearl_gwt::gwt;
 use pearl_log::{Role as EntryRole, Store};
 use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError, ToolCall};

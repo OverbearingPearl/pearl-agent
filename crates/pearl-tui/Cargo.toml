@@ -12,6 +12,9 @@ keywords = ["cli", "tui", "editor"]
 categories = ["development-tools"]
 
 [dependencies]
+pearl-cost.workspace = true
+pearl-gauge.workspace = true
+pearl-settings.workspace = true
 pearl-image.workspace = true
 pearl-clipboard.workspace = true
 pearl-terminal.workspace = true

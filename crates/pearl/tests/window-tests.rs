@@ -2,7 +2,9 @@
 //! screen says nothing about how long it took to accumulate; these windows
 //! name their own span and count only the bills that fell inside it.
 
-use pearl_core::{Cost, Gauge, Queue};
+use pearl_core::{Queue};
+use pearl_cost::{Cost};
+use pearl_gauge::{Gauge};
 use pearl_gwt::gwt;
 use pearl_price::{Card, Rate};
 use pearl_tui::App;
@@ -107,7 +109,7 @@ fn cny_card() -> Card {
 
 /// A config with two rows, one on each house, is what `m` cycles. The launch
 /// endpoint is DeepSeek's so the empty-endpoint first row names `deepseek`.
-fn two_house_settings() -> pearl_core::Settings {
+fn two_house_settings() -> pearl_settings::Settings {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config");
     std::fs::write(
@@ -115,7 +117,7 @@ fn two_house_settings() -> pearl_core::Settings {
         "candidate - deepseek-flash\ncandidate https://openrouter.ai/api/v1 deepseek-flash\nchoose 1\n",
     )
     .unwrap();
-    let s = pearl_core::Settings::new("deepseek-flash");
+    let s = pearl_settings::Settings::new("deepseek-flash");
     s.load(&path).unwrap();
     // The tempdir must outlive load only; load copies every line into knobs.
     s
@@ -238,7 +240,7 @@ gwt! {
 }
 
 /// Two rows on one house (DeepSeek), models only. `m` moves between them.
-fn two_model_settings() -> pearl_core::Settings {
+fn two_model_settings() -> pearl_settings::Settings {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config");
     std::fs::write(
@@ -246,7 +248,7 @@ fn two_model_settings() -> pearl_core::Settings {
         "candidate - deepseek-flash\ncandidate - deepseek-reasoner\nchoose 1\n",
     )
     .unwrap();
-    let s = pearl_core::Settings::new("deepseek-flash");
+    let s = pearl_settings::Settings::new("deepseek-flash");
     s.load(&path).unwrap();
     s
 }
@@ -295,7 +297,7 @@ gwt! {
     when "the model row is switched to reasoner and the windows are read"
     then "the restored bill still carries flash's price" {
         let gauge = Gauge::new();
-        let bill = pearl_core::Bill::doing(bill(1_000, 100), "answer")
+        let bill = pearl_cost::Bill::doing(bill(1_000, 100), "answer")
             .at(NOW - MINUTE)
             .house("deepseek")
             .model("deepseek-flash");

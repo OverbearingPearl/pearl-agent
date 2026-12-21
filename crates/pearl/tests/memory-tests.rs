@@ -185,7 +185,8 @@ impl pearl_provider::Provider for Answerer {
 async fn given_a_night_of_list_snapshots_when_the_next_question_is_asked_then_the_window_does_not_hold_the_list()
  {
     let _log = alone();
-    use pearl_core::{Queue, Settings};
+    use pearl_core::{Queue};
+    use pearl_settings::{Settings};
     use pearl_log::Role;
 
     let dir = TempDir::new().unwrap();
@@ -300,7 +301,8 @@ impl pearl_provider::Provider for Note {
 #[tokio::test]
 async fn given_a_folded_night_when_the_next_question_is_asked_then_the_window_does_not_hold_it() {
     let _log = alone();
-    use pearl_core::{Queue, Settings};
+    use pearl_core::{Queue};
+    use pearl_settings::{Settings};
 
     let dir = TempDir::new().unwrap();
     let store = a_folded_night(&dir.path().join("night.jsonl"), &"x".repeat(8 * 1024));
@@ -376,7 +378,8 @@ async fn given_a_large_file_when_it_is_rewritten_many_times_then_the_process_hol
 async fn given_a_night_of_tool_results_when_the_window_comes_back_then_the_list_comes_back_without_the_night()
  {
     let _log = alone();
-    use pearl_core::{Bill, Cost, Queue};
+    use pearl_core::{Queue};
+    use pearl_cost::{Bill, Cost};
     use pearl_log::Role;
 
     let dir = TempDir::new().unwrap();
@@ -561,7 +564,7 @@ async fn given_a_list_of_work_when_it_all_runs_then_the_window_grows_with_the_ro
         store,
         "mock",
     )
-    .with_settings(pearl_core::Settings::new("mock"))
+    .with_settings(pearl_settings::Settings::new("mock"))
     .with_tools(dir.path(), Policy::WorkspaceWrite);
     for i in 0..40 {
         queue.append(format!("task {i}"));

@@ -61,7 +61,7 @@ fn given_emacs_keys_at_eighty_columns_when_the_frame_is_drawn_then_the_report_ru
     // paging keys has a window that appears not to move.
     let queue = Queue::new();
     queue.append("a task");
-    let settings = pearl_core::Settings::new("m");
+    let settings = pearl_settings::Settings::new("m");
     settings.apply("keys emacs").unwrap();
     let mut app = App::new(queue).with_settings(settings);
     app.keys_capable = true;
@@ -537,7 +537,7 @@ fn given_a_narrow_queue_when_a_row_is_read_then_the_bill_stays_and_the_title_adm
     let queue = Queue::new();
     let (id, _) = queue.append("fix the parser");
     queue.start(id).unwrap();
-    queue.charge(id, pearl_core::Cost::round(1234, 340, 2400));
+    queue.charge(id, pearl_cost::Cost::round(1234, 340, 2400));
     let app = App::new(queue);
     let screen = screen(&app, 36, 12);
     let row = screen.lines().find(|l| l.contains('◉')).unwrap_or_default();
@@ -2138,7 +2138,7 @@ fn given_a_task_at_work_when_the_list_is_drawn_then_its_last_reading_is_the_time
     app.queue.start(id).unwrap();
     app.queue.charge(
         id,
-        pearl_core::Bill::doing(pearl_core::Cost::round(1200, 40, 0), "bash"),
+        pearl_cost::Bill::doing(pearl_cost::Cost::round(1200, 40, 0), "bash"),
     );
     {
         let tree = app.queue.get(id).unwrap();
@@ -2172,7 +2172,7 @@ fn given_rows_of_different_lengths_when_the_list_is_drawn_then_their_bills_end_a
         queue.start(id).unwrap();
         queue.charge(
             id,
-            pearl_core::Bill::doing(pearl_core::Cost::round(1200, 340, 2400), "bash"),
+            pearl_cost::Bill::doing(pearl_cost::Cost::round(1200, 340, 2400), "bash"),
         );
         queue.complete(id, "done").unwrap();
     }
@@ -2224,7 +2224,7 @@ fn given_a_window_dragged_narrow_when_the_list_is_drawn_then_no_width_overflows(
     queue.start(id).unwrap();
     queue.charge(
         id,
-        pearl_core::Bill::doing(pearl_core::Cost::round(84_600, 334, 2500), "bash ls"),
+        pearl_cost::Bill::doing(pearl_cost::Cost::round(84_600, 334, 2500), "bash ls"),
     );
     let app = App::new(queue);
     for width in 1..=40 {
@@ -2438,8 +2438,8 @@ fn given_a_finished_task_with_a_long_answer_when_the_report_opens_then_it_starts
     for step in 1..=6 {
         queue.charge(
             id,
-            pearl_core::Bill::doing(
-                pearl_core::Cost::round(1200, 40, 0),
+            pearl_cost::Bill::doing(
+                pearl_cost::Cost::round(1200, 40, 0),
                 format!("bash step {step}"),
             ),
         );
@@ -2468,8 +2468,8 @@ fn given_a_task_still_running_when_the_report_is_read_then_the_window_follows_th
     for step in 1..=30 {
         queue.charge(
             id,
-            pearl_core::Bill::doing(
-                pearl_core::Cost::round(1200, 40, 0),
+            pearl_cost::Bill::doing(
+                pearl_cost::Cost::round(1200, 40, 0),
                 format!("bash step {step}"),
             ),
         );

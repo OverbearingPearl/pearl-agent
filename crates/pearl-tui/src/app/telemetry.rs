@@ -9,7 +9,9 @@
 
 use super::*;
 use crate::style;
-use pearl_core::{Charge, Cost, Node, NodeState};
+use pearl_core::{Node, NodeState};
+use pearl_cost::{Cost};
+use pearl_gauge::{Charge};
 use ratatui::text::{Line, Span};
 use std::collections::BTreeSet;
 
@@ -784,7 +786,7 @@ impl App {
         let peak_text = |label: &str, values: &[f64]| -> String {
             let peak = values.iter().copied().fold(0.0f64, f64::max);
             let said = match label {
-                "tokens" => pearl_core::tokens(peak.round().min(f64::from(u32::MAX)) as u32),
+                "tokens" => pearl_cost::tokens(peak.round().min(f64::from(u32::MAX)) as u32),
                 "latency" => duration_label(peak),
                 "ttft" | "tpot" if peak <= 0.0 => String::from("—"),
                 "ttft" | "tpot" => duration_label(peak),
@@ -893,8 +895,8 @@ impl App {
         let cached = match self.gauge.cache_rate() {
             Some(rate) => format!(
                 "{rate}%  ({} of {})",
-                pearl_core::tokens(cache_hit.min(u64::from(u32::MAX)) as u32),
-                pearl_core::tokens(prompt_total.min(u64::from(u32::MAX)) as u32),
+                pearl_cost::tokens(cache_hit.min(u64::from(u32::MAX)) as u32),
+                pearl_cost::tokens(prompt_total.min(u64::from(u32::MAX)) as u32),
             ),
             None => String::from("—"),
         };
@@ -1129,8 +1131,8 @@ impl App {
             .map(|c| {
                 format!(
                     "↑{} ↓{}",
-                    pearl_core::tokens(c.cost.up),
-                    pearl_core::tokens(c.cost.down)
+                    pearl_cost::tokens(c.cost.up),
+                    pearl_cost::tokens(c.cost.down)
                 )
             })
             .collect();

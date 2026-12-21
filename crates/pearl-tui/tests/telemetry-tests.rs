@@ -5,7 +5,10 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use pearl_core::{Cost, Gauge, Keys, Queue};
+use pearl_core::{Queue};
+use pearl_cost::{Cost};
+use pearl_gauge::{Gauge};
+use pearl_settings::{Keys};
 use pearl_price::{Card, Rate};
 use pearl_tui::{App, screen};
 use rstest::rstest;

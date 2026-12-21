@@ -4,7 +4,8 @@
 //! calls this crate for one PEARL run and reads the structured outcome; no
 //! terminal is opened and nothing here depends on the TUI.
 
-use pearl_core::{Event, NodeId, NodeState, Position, Queue, QueueError, Request, Settings};
+use pearl_core::{Event, NodeId, NodeState, Position, Queue, QueueError, Request};
+use pearl_settings::{Settings};
 use pearl_log::{Entry, Role, StateLog, Store, StoreError};
 use pearl_provider::Provider;
 pub use pearl_runner::{Network, Policy};
@@ -279,7 +280,7 @@ fn reports_in(entries: &[Entry]) -> std::collections::HashMap<String, pearl_core
             }
             Role::Reasoning => report.reasoning = Some(entry.content.clone()),
             Role::Bill => {
-                if let Ok(bill) = serde_json::from_str::<pearl_core::Bill>(&entry.content) {
+                if let Ok(bill) = serde_json::from_str::<pearl_cost::Bill>(&entry.content) {
                     report.bills.push(bill);
                 }
             }

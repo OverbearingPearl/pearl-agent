@@ -7,7 +7,8 @@
 //! and the workspace baseline -- each crate's own stories were green while an
 //! undo ate the conversation.
 
-use pearl_core::{Queue, Settings};
+use pearl_core::{Queue};
+use pearl_settings::{Settings};
 use pearl_log::{Role, Store};
 use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
 use pearl_runner::Runner;

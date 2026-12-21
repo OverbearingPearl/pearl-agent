@@ -357,7 +357,7 @@ async fn given_a_row_that_answered_a_question_when_its_history_folds_then_the_re
         "mock",
     )
     .with_settings({
-        let settings = pearl_core::Settings::new("mock");
+        let settings = pearl_settings::Settings::new("mock");
         settings.apply("window 1000").unwrap();
         settings
     });

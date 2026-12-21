@@ -4,7 +4,8 @@
 //! changes, and the screen says what is now in force -- no restart, no file.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use pearl_core::{Queue, Settings};
+use pearl_core::{Queue};
+use pearl_settings::{Settings};
 use pearl_tui::{App, screen};
 use rstest::rstest;
 
@@ -81,7 +82,7 @@ fn given_a_write_behind_you_when_z_is_pressed_then_nothing_asks_to_take_it_back(
 #[rstest]
 fn given_a_window_partly_full_when_the_screen_is_drawn_then_the_fill_the_ceiling_and_the_share_are_on_it()
  {
-    let gauge = pearl_core::Gauge::new();
+    let gauge = pearl_gauge::Gauge::new();
     let queue = Queue::new();
     let (id, _) = queue.append("work");
     gauge.spent(24_000);
@@ -105,7 +106,7 @@ fn given_a_log_that_folded_and_hit_cache_when_the_header_is_read_then_the_window
     // key ended up after them: `w/W` was printed beside `cache 87%`, which it
     // does not change. The window is what the key moves, so the window is what
     // the key is beside.
-    let gauge = pearl_core::Gauge::new();
+    let gauge = pearl_gauge::Gauge::new();
     let queue = Queue::new();
     let (id, _) = queue.append("work");
     gauge.spent_with_cache(22_000, 19_000);
@@ -139,18 +140,18 @@ fn given_a_log_that_folded_and_hit_cache_when_the_header_is_read_then_the_window
 #[rstest]
 fn given_a_log_that_folded_and_hit_cache_when_the_status_row_is_read_then_the_money_is_named_once()
 {
-    let gauge = pearl_core::Gauge::new();
+    let gauge = pearl_gauge::Gauge::new();
     let queue = Queue::new();
     let (id, _) = queue.append("work");
     gauge.spent_with_cache(22_000, 19_000);
     gauge.folded(id);
-    gauge.charge(pearl_core::Cost {
+    gauge.charge(pearl_cost::Cost {
         up: 601_157,
         down: 17_702,
         ms: 150_000,
         rounds: 22,
         cached: 540_000,
-        ..pearl_core::Cost::default()
+        ..pearl_cost::Cost::default()
     });
     let app = App::new(queue).with_gauge(gauge);
     let items = app.settings_items();
@@ -182,12 +183,12 @@ fn given_a_log_that_folded_and_hit_cache_when_the_status_row_is_read_then_the_mo
 // joins the header and a lone `bal ?` never gets a row of its own.
 #[rstest]
 fn given_a_bill_and_a_balance_when_the_header_is_drawn_then_both_readings_are_on_it() {
-    let gauge = pearl_core::Gauge::new();
-    gauge.charge(pearl_core::Cost {
+    let gauge = pearl_gauge::Gauge::new();
+    gauge.charge(pearl_cost::Cost {
         up: 1_000,
         down: 400,
         rounds: 2,
-        ..pearl_core::Cost::default()
+        ..pearl_cost::Cost::default()
     });
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -262,14 +263,14 @@ fn given_only_a_balance_when_the_header_is_drawn_then_no_meter_row_appears() {
 // bill its place. The money is drawn last and does not yield to a path.
 #[rstest]
 fn given_a_launch_that_was_billed_when_a_wide_header_is_drawn_then_the_money_closes_the_row() {
-    let gauge = pearl_core::Gauge::new();
-    gauge.charge(pearl_core::Cost {
+    let gauge = pearl_gauge::Gauge::new();
+    gauge.charge(pearl_cost::Cost {
         up: 601_157,
         down: 17_702,
         ms: 150_000,
         rounds: 22,
         cached: 540_000,
-        ..pearl_core::Cost::default()
+        ..pearl_cost::Cost::default()
     });
     let mut app = App::new(Queue::new()).with_gauge(gauge);
     app.place = Some(String::from(
@@ -289,14 +290,14 @@ fn given_a_launch_that_was_billed_when_a_wide_header_is_drawn_then_the_money_clo
 // room than that.
 #[rstest]
 fn given_a_row_with_no_room_for_both_when_the_header_is_drawn_then_the_window_keeps_its_key() {
-    let gauge = pearl_core::Gauge::new();
-    gauge.charge(pearl_core::Cost {
+    let gauge = pearl_gauge::Gauge::new();
+    gauge.charge(pearl_cost::Cost {
         up: 601_157,
         down: 17_702,
         ms: 150_000,
         rounds: 22,
         cached: 540_000,
-        ..pearl_core::Cost::default()
+        ..pearl_cost::Cost::default()
     });
     let app = App::new(Queue::new()).with_gauge(gauge);
     let drawn = screen(&app, 86, 20);
@@ -323,7 +324,7 @@ fn given_a_row_with_no_room_for_both_when_the_header_is_drawn_then_the_window_ke
 #[rstest]
 fn given_a_fold_point_inside_the_window_when_the_status_is_read_then_the_share_it_folds_at_is_named()
  {
-    let settings = pearl_core::Settings::new("deepseek-chat");
+    let settings = pearl_settings::Settings::new("deepseek-chat");
     let app = App::new(Queue::new()).with_settings(settings.clone());
     let line = app.settings_line();
     assert!(
@@ -441,20 +442,20 @@ fn given_a_dialect_that_was_stated_when_the_header_is_drawn_then_it_names_it() {
 /// the bill -- and the keys it must not drop stay.
 #[rstest]
 fn given_a_bill_that_will_not_fit_when_the_row_is_narrow_then_the_fold_count_rides_alone() {
-    let gauge = pearl_core::Gauge::new();
+    let gauge = pearl_gauge::Gauge::new();
     let queue = Queue::new();
     let (id, _) = queue.append("work");
     gauge.spent_with_cache(22_000, 19_000);
     for _ in 0..12 {
         gauge.folded(id);
     }
-    gauge.charge(pearl_core::Cost {
+    gauge.charge(pearl_cost::Cost {
         up: 601_157,
         down: 17_702,
         ms: 150_000,
         rounds: 22,
         cached: 540_000,
-        ..pearl_core::Cost::default()
+        ..pearl_cost::Cost::default()
     });
     let app = App::new(queue).with_gauge(gauge);
     let drawn = pearl_tui::screen(&app, 96, 24);
@@ -477,7 +478,7 @@ fn given_a_bill_that_will_not_fit_when_the_row_is_narrow_then_the_fold_count_rid
 /// that runs out of width drops the footprint first, and keeps the count.
 #[rstest]
 fn given_a_tight_header_when_a_log_has_folded_then_the_count_is_still_on_the_row() {
-    let gauge = pearl_core::Gauge::new();
+    let gauge = pearl_gauge::Gauge::new();
     let queue = Queue::new();
     let (id, _) = queue.append("work");
     gauge.spent_with_cache(22_000, 19_000);

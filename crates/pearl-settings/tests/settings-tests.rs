@@ -4,7 +4,7 @@
 //! model is wrong mid-task, and restarting throws the log away. The surface
 //! and the runner hold the same settings, so an edit is felt by the next round.
 
-use pearl_core::{Effort, Settings};
+use pearl_settings::{Effort, Settings};
 use rstest::rstest;
 
 #[rstest]
@@ -161,7 +161,7 @@ fn given_a_saved_config_when_it_is_read_as_text_then_it_is_the_same_language_as_
 
 #[rstest]
 fn given_the_default_keyboard_when_the_style_is_cycled_then_it_goes_plain_vim_emacs() {
-    use pearl_core::Keys;
+    use pearl_settings::Keys;
     let s = Settings::new("m");
     assert_eq!(s.keys(), Keys::Plain);
     s.cycle_keys();
@@ -174,7 +174,7 @@ fn given_the_default_keyboard_when_the_style_is_cycled_then_it_goes_plain_vim_em
 
 #[rstest]
 fn given_a_chosen_keyboard_when_the_defaults_are_saved_and_loaded_then_it_returns() {
-    use pearl_core::Keys;
+    use pearl_settings::Keys;
     let dir = tempfile::TempDir::new().unwrap();
     let path = dir.path().join("config");
     let s = Settings::new("m");

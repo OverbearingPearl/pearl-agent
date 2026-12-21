@@ -3,7 +3,8 @@
 //! The human notices mid-task that the model is wrong or the thinking is too
 //! shallow. Turning a knob must reach the next request, not the next process.
 
-use pearl_core::{Dialect, Effort, Queue, Settings};
+use pearl_core::{Queue};
+use pearl_settings::{Dialect, Effort, Settings};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError, RefusalKind};
 use pearl_runner::Runner;

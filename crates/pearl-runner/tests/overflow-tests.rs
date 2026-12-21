@@ -9,7 +9,8 @@
 //! then has to run again. The retry must therefore fold first, and drop only
 //! what folding could not bring under.
 
-use pearl_core::{NodeState, Queue, Settings};
+use pearl_core::{NodeState, Queue};
+use pearl_settings::{Settings};
 use pearl_log::Store;
 use pearl_provider::{
     Completion, CompletionRequest, Function, Provider, ProviderError, RefusalKind, ToolCall,

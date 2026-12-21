@@ -5,8 +5,8 @@
 //! the first is a field that will disagree with it. The key is not here at
 //! all: it belongs to whoever runs the machine, and pearl only looks for it.
 
-use pearl_core::catalog::{complete_endpoint, normalize_endpoint, protocol_complaint, wire_url};
-use pearl_core::{Candidate, Settings};
+use pearl_settings::catalog::{complete_endpoint, normalize_endpoint, protocol_complaint, wire_url};
+use pearl_settings::{Candidate, Settings};
 use rstest::rstest;
 
 #[rstest]
@@ -196,7 +196,7 @@ fn given_another_apis_path_when_it_is_read_then_the_complaint_names_the_address_
     #[case] typed: &str,
     #[case] named: &str,
 ) {
-    let why = pearl_core::catalog::protocol_complaint(typed)
+    let why = pearl_settings::catalog::protocol_complaint(typed)
         .unwrap_or_else(|| panic!("{typed} was taken for a compatible base"));
     assert!(
         why.contains(named),
@@ -212,7 +212,7 @@ fn given_another_apis_path_when_it_is_read_then_the_complaint_names_the_address_
 fn given_a_compatible_base_when_it_is_read_then_there_is_nothing_to_complain_about(
     #[case] typed: &str,
 ) {
-    assert_eq!(pearl_core::catalog::protocol_complaint(typed), None);
+    assert_eq!(pearl_settings::catalog::protocol_complaint(typed), None);
 }
 
 #[rstest]
@@ -278,13 +278,13 @@ fn given_an_address_whose_first_label_is_not_the_house_when_its_house_is_read_th
         ),
     ] {
         assert_eq!(
-            pearl_core::catalog::house_of(address).as_deref(),
+            pearl_settings::catalog::house_of(address).as_deref(),
             Some(house),
             "the house of {address} was read as something else"
         );
     }
     assert_eq!(
-        pearl_core::catalog::house_of("http://127.0.0.1:8955/v1"),
+        pearl_settings::catalog::house_of("http://127.0.0.1:8955/v1"),
         None
     );
 }
@@ -316,7 +316,7 @@ fn given_a_model_gateway_whose_first_label_is_a_deployment_when_its_house_is_rea
         ),
     ] {
         assert_eq!(
-            pearl_core::catalog::house_of(address).as_deref(),
+            pearl_settings::catalog::house_of(address).as_deref(),
             Some(house),
             "the house of {address} was read as something else"
         );
@@ -325,11 +325,11 @@ fn given_a_model_gateway_whose_first_label_is_a_deployment_when_its_house_is_rea
     // host that merely shares the letters is somebody else, and a storage
     // bucket is not a model gateway.
     assert_eq!(
-        pearl_core::catalog::house_of("https://notmaas.aliyuncs.com/v1").as_deref(),
+        pearl_settings::catalog::house_of("https://notmaas.aliyuncs.com/v1").as_deref(),
         Some("notmaas")
     );
     assert_eq!(
-        pearl_core::catalog::house_of("https://oss-cn-beijing.aliyuncs.com").as_deref(),
+        pearl_settings::catalog::house_of("https://oss-cn-beijing.aliyuncs.com").as_deref(),
         Some("oss-cn-beijing")
     );
 }
@@ -342,7 +342,7 @@ fn given_the_published_bases_when_they_are_read_then_each_is_normalised_unique_a
     // duplicate under another spelling, or an address `protocol_complaint`
     // would refuse when the human typed it.
     let mut seen: Vec<String> = Vec::new();
-    for base in pearl_core::catalog::WELL_KNOWN {
+    for base in pearl_settings::catalog::WELL_KNOWN {
         assert_eq!(*base, normalize_endpoint(base), "{base} is not normalised");
         assert!(!base.is_empty(), "an empty base is on the list");
         assert!(
@@ -369,25 +369,25 @@ fn given_a_host_the_user_already_holds_a_key_for_when_its_base_is_asked_for_then
     // user's to remember. A deployment under a vendor domain gets that
     // vendor's documented path; a host under no known house gets no guess.
     assert_eq!(
-        pearl_core::catalog::base_for_host("llm-l5plvn5p70xoh8n5.cn-beijing.maas.aliyuncs.com")
+        pearl_settings::catalog::base_for_host("llm-l5plvn5p70xoh8n5.cn-beijing.maas.aliyuncs.com")
             .as_deref(),
         Some("https://llm-l5plvn5p70xoh8n5.cn-beijing.maas.aliyuncs.com/compatible-mode/v1")
     );
     assert_eq!(
-        pearl_core::catalog::base_for_host("dashscope.aliyuncs.com").as_deref(),
+        pearl_settings::catalog::base_for_host("dashscope.aliyuncs.com").as_deref(),
         Some("https://dashscope.aliyuncs.com/compatible-mode/v1")
     );
     assert_eq!(
-        pearl_core::catalog::base_for_host("api.deepseek.com").as_deref(),
+        pearl_settings::catalog::base_for_host("api.deepseek.com").as_deref(),
         Some("https://api.deepseek.com")
     );
     assert_eq!(
-        pearl_core::catalog::base_for_host("oss-cn-beijing.aliyuncs.com"),
+        pearl_settings::catalog::base_for_host("oss-cn-beijing.aliyuncs.com"),
         None,
         "a file store was offered as a model endpoint"
     );
     assert_eq!(
-        pearl_core::catalog::base_for_host("example.com"),
+        pearl_settings::catalog::base_for_host("example.com"),
         None,
         "an address nobody published was completed by guesswork"
     );

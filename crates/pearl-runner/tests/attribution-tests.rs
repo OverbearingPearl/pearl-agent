@@ -3,7 +3,8 @@
 //! another line is reading, the reader's report must not claim that write.
 //! The ledger knows which task made each write; the tree does not.
 
-use pearl_core::{NodeState, Queue, Settings};
+use pearl_core::{NodeState, Queue};
+use pearl_settings::{Settings};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
 use pearl_runner::{Policy, Runner};

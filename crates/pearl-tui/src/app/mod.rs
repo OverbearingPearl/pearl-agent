@@ -13,9 +13,9 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKi
 use ratatui::layout::Rect;
 
 use crate::draft;
-use pearl_core::{
-    Effort, Form, Gauge, Keys, NodeId, NodeState, Position, Queue, QueueError, Request, Settings,
-};
+use pearl_core::{Form, NodeId, NodeState, Position, Queue, QueueError, Request};
+use pearl_gauge::{Gauge};
+use pearl_settings::{Effort, Keys, Settings};
 use pearl_price::Card;
 use pearl_text::{Buffer, Code, Command, Encoding, Key, KeyMap, Outcome, Plain};
 use pearl_tools::Scope;
@@ -1116,7 +1116,7 @@ pub fn wordmark() -> &'static str {
     "\u{1d5e3}\u{1d5d8}\u{1d5d4}\u{1d5e5}\u{1d5df}"
 }
 
-fn price_usage(cost: &pearl_core::Cost) -> pearl_price::Usage {
+fn price_usage(cost: &pearl_cost::Cost) -> pearl_price::Usage {
     pearl_price::Usage {
         prompt_tokens: cost.up,
         completion_tokens: cost.down,
@@ -1277,7 +1277,7 @@ impl App {
     fn house_for_selection(&self) -> String {
         let endpoint = self.settings.endpoint();
         let endpoint = if endpoint.trim().is_empty() {
-            pearl_core::catalog::normalize_endpoint(&self.launch)
+            pearl_settings::catalog::normalize_endpoint(&self.launch)
         } else {
             endpoint
         };

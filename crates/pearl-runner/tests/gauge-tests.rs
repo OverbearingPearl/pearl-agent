@@ -1,6 +1,8 @@
 //! Stories for the runner reporting what the window holds.
 
-use pearl_core::{Gauge, Queue, Settings};
+use pearl_core::{Queue};
+use pearl_gauge::{Gauge};
+use pearl_settings::{Settings};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError, Usage};
 use pearl_runner::Runner;
@@ -172,7 +174,7 @@ async fn given_a_prompt_served_from_cache_when_it_returns_then_the_gauge_shows_t
 async fn given_a_task_that_ran_when_its_cost_is_read_then_the_bill_is_on_the_task_and_the_log() {
     let dir = TempDir::new().unwrap();
     let store = Store::open(dir.path().join("s.jsonl")).unwrap();
-    let gauge = pearl_core::Gauge::new();
+    let gauge = pearl_gauge::Gauge::new();
     let mut a = Runner::new(Queue::new(), Costly::new(), store, "mock")
         .with_settings(Settings::new("mock"))
         .with_gauge(gauge.clone());

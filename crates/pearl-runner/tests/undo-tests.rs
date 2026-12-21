@@ -4,7 +4,8 @@
 //! human cannot reach from the product is not kept: the op id was printed in a
 //! tool result and nothing could act on it.
 
-use pearl_core::{Queue, Settings};
+use pearl_core::{Queue};
+use pearl_settings::{Settings};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
 use pearl_runner::Runner;

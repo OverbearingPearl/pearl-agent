@@ -196,7 +196,7 @@ impl fmt::Display for Plan {
             f,
             "~{} rounds, ~{} tokens, ~{} min",
             self.rounds,
-            crate::tokens(self.tokens),
+            pearl_cost::tokens(self.tokens),
             self.minutes
         )
     }

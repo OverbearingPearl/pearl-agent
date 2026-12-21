@@ -363,7 +363,7 @@ impl Queue {
         String,
         Option<&'static str>,
         Option<crate::Plan>,
-        crate::Cost,
+        pearl_cost::Cost,
     )> {
         let tree = self.tree();
         let mut rows: Vec<(
@@ -371,7 +371,7 @@ impl Queue {
             String,
             Option<&'static str>,
             Option<crate::Plan>,
-            crate::Cost,
+            pearl_cost::Cost,
         )> = tree
             .nodes
             .values()
@@ -737,7 +737,7 @@ impl Queue {
     /// The rounds of a task the caller has not seen yet, in order. A reader
     /// keeping its own count asks for the tail rather than the whole history,
     /// so writing the log does not copy every round on every round.
-    pub fn bills_since(&self, id: NodeId, seen: usize) -> Vec<crate::Bill> {
+    pub fn bills_since(&self, id: NodeId, seen: usize) -> Vec<pearl_cost::Bill> {
         self.tree()
             .nodes
             .get(&id)
@@ -745,7 +745,7 @@ impl Queue {
             .unwrap_or_default()
     }
 
-    pub fn charge(&self, id: NodeId, bill: impl Into<crate::Bill>) {
+    pub fn charge(&self, id: NodeId, bill: impl Into<pearl_cost::Bill>) {
         let bill = bill.into();
         if let Some(node) = self.tree().nodes.get_mut(&id) {
             node.cost.add(bill.cost);
@@ -760,7 +760,7 @@ impl Queue {
     /// one: the money and the failure are the same round's, and a reader
     /// asking which round of a row went wrong reads both off one line. A row
     /// with no bill yet is ignored, as a missing id is.
-    pub fn mark_round(&self, id: NodeId, outcome: crate::RoundOutcome) {
+    pub fn mark_round(&self, id: NodeId, outcome: pearl_cost::RoundOutcome) {
         if let Some(node) = self.tree().nodes.get_mut(&id)
             && let Some(bill) = node.bills.last_mut()
         {

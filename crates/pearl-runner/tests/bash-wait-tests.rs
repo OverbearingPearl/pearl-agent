@@ -6,7 +6,8 @@
 //! and nowhere else. So a `cargo test` blocked on a lock held the run for as
 //! long as the lock lived, and pressing on the row did nothing at all.
 
-use pearl_core::{Queue, Settings};
+use pearl_core::{Queue};
+use pearl_settings::{Settings};
 use pearl_runner::ToolRegistry;
 use pearl_sandbox::Policy;
 use rstest::rstest;

@@ -111,8 +111,8 @@ fn given_a_turn_whose_work_is_longer_than_the_window_when_the_report_is_read_the
     queue.start(id).unwrap();
     queue.charge(
         id,
-        pearl_core::Bill::doing(
-            pearl_core::Cost::round(26_700, 89, 1_300),
+        pearl_cost::Bill::doing(
+            pearl_cost::Cost::round(26_700, 89, 1_300),
             "bash cargo test -p pearl-core --test queue-tests 2>&1 | grep -A12",
         ),
     );
@@ -369,9 +369,9 @@ fn given_a_report_longer_than_the_pane_when_the_oldest_line_is_asked_for_then_th
 
 /// A round of a running task, with the round's number in its note so a row on
 /// the glass can be named: the work a note describes is what a bill is for.
-fn round(i: usize) -> pearl_core::Bill {
-    pearl_core::Bill::doing(
-        pearl_core::Cost::round(1_200, 40, 300),
+fn round(i: usize) -> pearl_cost::Bill {
+    pearl_cost::Bill::doing(
+        pearl_cost::Cost::round(1_200, 40, 300),
         format!("bash cargo test --test round{i:04}"),
     )
 }
@@ -913,7 +913,7 @@ fn three_rounds() -> Queue {
     ] {
         queue.charge(
             id,
-            pearl_core::Bill::doing(pearl_core::Cost::round(5_000, 906, 11_000), note),
+            pearl_cost::Bill::doing(pearl_cost::Cost::round(5_000, 906, 11_000), note),
         );
     }
     queue.complete(id, "done").unwrap();
@@ -1004,8 +1004,8 @@ fn given_a_round_cut_short_when_it_is_drawn_then_the_cut_keeps_whole_words() {
     queue.start(id).unwrap();
     queue.charge(
         id,
-        pearl_core::Bill::doing(
-            pearl_core::Cost::round(1_000, 20, 2_000),
+        pearl_cost::Bill::doing(
+            pearl_cost::Cost::round(1_000, 20, 2_000),
             String::from("bash cargo test --all --quiet --tests -- --exact goes_on_and_on"),
         ),
     );
@@ -1152,7 +1152,7 @@ fn given_a_round_whose_command_came_apart_when_the_report_is_read_then_the_exit_
     let (id, _) = queue.append("write the parser");
     queue.start(id).unwrap();
     queue.charge(id, round(1));
-    queue.mark_round(id, pearl_core::RoundOutcome::Exit(101));
+    queue.mark_round(id, pearl_cost::RoundOutcome::Exit(101));
 
     let lines = pearl_tui::report_lines(&App::new(queue.clone()), 80);
     let line = lines
@@ -1220,7 +1220,7 @@ fn given_a_round_refused_in_its_own_words_when_the_report_is_read_then_the_words
     queue.charge(id, round(1));
     queue.mark_round(
         id,
-        pearl_core::RoundOutcome::Refused("read-only: no dir".into()),
+        pearl_cost::RoundOutcome::Refused("read-only: no dir".into()),
     );
 
     let said: Vec<String> = pearl_tui::report_lines(&App::new(queue), 80)

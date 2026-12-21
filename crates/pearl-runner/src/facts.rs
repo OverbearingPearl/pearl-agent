@@ -5,7 +5,8 @@
 //! compact status line appended to each request. Everything is rebuilt from
 //! the row and kept short, so it never turns into a second prompt.
 
-use pearl_core::{Node, tokens};
+use pearl_core::{Node};
+use pearl_cost::{tokens};
 
 /// The page a round wrote to stand in for the rounds before it.
 pub fn carry(said: &str) -> Option<String> {
@@ -63,7 +64,7 @@ pub fn status(
     carried: u32,
     budget: u32,
     point: u32,
-    spent: pearl_core::Cost,
+    spent: pearl_cost::Cost,
     anchor: Option<&str>,
 ) -> String {
     let mut line = format!(
@@ -113,7 +114,7 @@ pub fn price_anchor(
         String,
         Option<&'static str>,
         Option<pearl_core::Plan>,
-        pearl_core::Cost,
+        pearl_cost::Cost,
     )],
 ) -> Option<String> {
     let rows: Vec<_> = rows.iter().filter(|r| r.3.rounds > 0).collect();

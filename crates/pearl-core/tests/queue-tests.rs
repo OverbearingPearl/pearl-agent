@@ -1056,7 +1056,7 @@ fn given_a_charged_round_when_time_is_added_then_the_line_carries_both() {
     q.start(id).unwrap();
     q.charge(
         id,
-        pearl_core::Bill::doing(pearl_core::Cost::round(10, 2, 1500), "bash"),
+        pearl_cost::Bill::doing(pearl_cost::Cost::round(10, 2, 1500), "bash"),
     );
     q.add_time(id, 2500);
 

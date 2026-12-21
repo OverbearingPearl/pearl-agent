@@ -4,7 +4,7 @@
 //! endpoint cannot express is not offered: a setting that is silently ignored
 //! is worse than one that is refused, because the human believes it took.
 
-use pearl_core::{Dialect, Effort, Settings};
+use pearl_settings::{Dialect, Effort, Settings};
 use rstest::rstest;
 
 #[rstest]
@@ -93,13 +93,13 @@ fn given_a_qwen_dialect_when_the_effort_key_walks_then_it_reaches_the_rungs_qwen
         .unwrap();
     s.apply("choose 2").unwrap();
     let mut seen = vec![];
-    for _ in 0..pearl_core::settings::Effort::ladder().len() {
+    for _ in 0..pearl_settings::Effort::ladder().len() {
         s.cycle_effort();
         seen.push(s.effort().map(|e| e.as_str()));
     }
     // A budget house takes a number for every rung, so the key walks the whole
     // ladder here: the same seven words as everywhere else.
-    for rung in pearl_core::settings::Effort::ladder() {
+    for rung in pearl_settings::Effort::ladder() {
         assert!(
             seen.contains(&Some(rung.as_str())),
             "qwen cannot reach {}: {seen:?}",

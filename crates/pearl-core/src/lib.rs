@@ -7,21 +7,38 @@
 //!
 //! The queue's vocabulary lives here too: nodes, verbs, settings, the ledger
 //! of tokens a round spent. A number a vendor publishes about money is not
-//! part of that vocabulary; rate cards live in `pearl-price` and
-//! balances in `pearl-balance`.
+//! part of that vocabulary: costs and bills live in `pearl-cost`, the window
+//! gauge in `pearl-gauge`, and the human's knobs in `pearl-settings`.
+//!
+//! `one_line` is the one text helper this crate keeps: the queue's notes are
+//! one line by contract, whichever crate renders them.
 
-pub mod catalog;
-pub mod cost;
-pub mod dialect;
+/// One note, on one line. Every run of whitespace becomes one space, which
+/// keeps the words apart without claiming any the text did not have.
+pub fn one_line(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut space = false;
+    for c in text.chars() {
+        if c.is_whitespace() {
+            space = !out.is_empty();
+            continue;
+        }
+        if space {
+            out.push(' ');
+            space = false;
+        }
+        out.push(c);
+    }
+    out
+}
+
 pub mod event;
-pub mod gauge;
 pub mod id;
 pub mod next;
 pub mod node;
 pub mod plan;
 pub mod queue;
 pub mod scheduler;
-pub mod settings;
 pub mod verb;
 
 /// The one mark that separates fields on every line the surface draws, from
@@ -33,11 +50,7 @@ pub mod verb;
 /// true to the glass. One constant because one meaning must have one spelling.
 pub const FIELD_SEP: &str = "\u{22ee} ";
 
-pub use catalog::Candidate;
-pub use cost::{Bill, Cost, Estimate, RoundOutcome, one_line, tokens};
-pub use dialect::Dialect;
 pub use event::Event;
-pub use gauge::{Charge, Gauge};
 pub use id::NodeId;
 pub use node::{
     Form, Frame, MergeRequest, Node, NodeState, Position, Report, Request, Steering, Worktree,
@@ -45,5 +58,4 @@ pub use node::{
 pub use plan::Plan;
 pub use queue::{ViewRows, Queue, QueueError, Resumed};
 pub use scheduler::Scheduler;
-pub use settings::{Effort, Keys, Settings};
 pub use verb::Verb;

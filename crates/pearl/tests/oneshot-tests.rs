@@ -7,7 +7,8 @@
 //! "answer"}` in the place the answer belonged. The human paid for the question
 //! and was handed the price.
 
-use pearl_core::{Queue, Settings};
+use pearl_core::{Queue};
+use pearl_settings::{Settings};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError, RefusalKind, Usage};
 use pearl_runner::{Policy, Runner};

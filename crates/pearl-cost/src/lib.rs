@@ -6,6 +6,13 @@
 
 use serde::{Deserialize, Serialize};
 
+/// The one mark that separates fields on every line the surface draws.
+const FIELD_SEP: &str = "\u{22ee} ";
+
+fn pearls_one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Tokens up, tokens down, and how long the waiting was.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cost {
@@ -187,7 +194,7 @@ impl Cost {
         if parts.is_empty() {
             None
         } else {
-            Some(parts.join(crate::FIELD_SEP))
+            Some(parts.join(FIELD_SEP))
         }
     }
 
@@ -257,32 +264,6 @@ impl Cost {
     }
 }
 
-/// One note, on one line.
-///
-/// A note is "in the width of a line" -- that is the promise the row it is
-/// drawn on is laid out against. A command that carries its own newlines (a
-/// heredoc, a script, a file being written) is a note that broke the promise:
-/// a break counts as no column but is still drawn as a break, so the row came
-/// out shorter than its neighbours and the bill at the end of it did not line
-/// up down the column of rounds. Every run of whitespace becomes one space,
-/// which keeps the words apart without claiming any the text did not have.
-pub fn one_line(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut space = false;
-    for c in text.chars() {
-        if c.is_whitespace() {
-            space = !out.is_empty();
-            continue;
-        }
-        if space {
-            out.push(' ');
-            space = false;
-        }
-        out.push(c);
-    }
-    out
-}
-
 /// What the loop expected the next request to cost, before it was sent.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Estimate {
@@ -319,7 +300,7 @@ impl RoundOutcome {
     pub fn mark(&self) -> String {
         match self {
             Self::Exit(code) => format!("✗ {code}"),
-            Self::Refused(why) => format!("✗ {}", one_line(why)),
+            Self::Refused(why) => format!("✗ {}", pearls_one_line(why)),
         }
     }
 }

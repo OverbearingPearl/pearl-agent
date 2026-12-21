@@ -1,7 +1,8 @@
 //! Stories for the working-context budget and the wire-only fold.
 
 use pearl_context::estimate_text;
-use pearl_core::{NodeState, Queue, Settings};
+use pearl_core::{NodeState, Queue};
+use pearl_settings::{Settings};
 use pearl_log::{Role as LogRole, Store};
 use pearl_provider::{
     Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall, Usage,

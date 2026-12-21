@@ -567,7 +567,7 @@ impl App {
                     .balance_house
                     .clone()
                     .unwrap_or_else(|| self.settings.endpoint());
-                let house = pearl_core::catalog::house_of(&house).unwrap_or(house);
+                let house = pearl_settings::catalog::house_of(&house).unwrap_or(house);
                 if pearl_balance::supports(&house) {
                     if let Some(signal) = &self.balance_signal {
                         signal.request();

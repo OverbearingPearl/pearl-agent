@@ -3,7 +3,8 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pearl_clipboard::Clipboard;
 use pearl_clipboard::ClipboardMime;
-use pearl_core::{Keys, Queue, Settings};
+use pearl_core::{Queue};
+use pearl_settings::{Keys, Settings};
 use pearl_tui::{App, ClipboardPicture, Input, InputKind, Mode};
 use std::sync::Mutex;
 

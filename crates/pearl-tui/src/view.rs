@@ -7,7 +7,9 @@
 use crate::app::{App, Panes};
 use crate::frame::{Insets, Region, Surface};
 use crate::style;
-use pearl_core::{Bill, Form, Keys, NodeState, Queue, ViewRows};
+use pearl_core::{Form, NodeState, Queue, ViewRows};
+use pearl_cost::{Bill};
+use pearl_settings::{Keys};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -332,8 +334,8 @@ fn bill_line(number: usize, paid: &Bill, width: usize) -> Line<'static> {
         Some(est) => format!(
             "{} [est ↑{} ↓{} {:.1}s]",
             paid.bill(),
-            pearl_core::tokens(est.up),
-            pearl_core::tokens(est.down),
+            pearl_cost::tokens(est.up),
+            pearl_cost::tokens(est.down),
             est.ms as f64 / 1000.0
         ),
         None => paid.bill(),
@@ -653,7 +655,7 @@ fn state_tag(state: NodeState) -> u8 {
 /// Every figure a row's readings are drawn from: the ledger is printed from
 /// the cost's own counts, and a cost that grew while the digest stood still is
 /// a row that keeps saying it never folded.
-fn fold_cost(hash: u64, cost: &pearl_core::Cost) -> u64 {
+fn fold_cost(hash: u64, cost: &pearl_cost::Cost) -> u64 {
     let mut h = fold_u32(hash, cost.rounds);
     h = fold_u32(h, cost.up);
     h = fold_u32(h, cost.down);

@@ -16,6 +16,9 @@ name = "pearl"
 path = "src/main.rs"
 
 [dependencies]
+pearl-cost.workspace = true
+pearl-gauge.workspace = true
+pearl-settings.workspace = true
 pearl-runtime.workspace = true
 serde_json.workspace = true
 pearl-core.workspace = true

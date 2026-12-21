@@ -40,7 +40,7 @@ async fn given_a_finished_one_shot_run_when_the_surface_opens_the_tree_then_the_
     let queue = Queue::new();
     let store = Store::open(&path).unwrap();
     let mut runner = Runner::new(queue.clone(), Sayer, store.clone(), "mock")
-        .with_settings(pearl_core::Settings::new("mock"))
+        .with_settings(pearl_settings::Settings::new("mock"))
         .with_tools(dir.path(), Policy::WorkspaceWrite);
     let (id, _) = queue.append("say what work.txt is");
 

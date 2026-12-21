@@ -8,9 +8,12 @@
 use std::collections::HashMap;
 use std::sync::MutexGuard;
 
+const FIELD_SEP: &str = "\u{22ee} ";
+
 use pearl_runtime::Shared;
 
-use crate::NodeId;
+use pearl_core::NodeId;
+use pearl_cost::{Bill, Cost};
 
 #[derive(Debug, Default)]
 struct Reading {
@@ -20,7 +23,7 @@ struct Reading {
     /// was looking at and never folded, and said nothing about which line
     /// gave its history up.
     folds: HashMap<NodeId, u32>,
-    cost: crate::Cost,
+    cost: Cost,
     /// Cumulative, because a per-request rate jumps with every round and the
     /// figure worth watching is what the log has saved so far.
     prompt_total: u64,
@@ -40,7 +43,7 @@ pub struct Charge {
     pub at: i64,
     pub house: Option<String>,
     pub model: Option<String>,
-    pub cost: crate::Cost,
+    pub cost: Cost,
 }
 
 /// The live cost of the conversation, shared by the runner and the surface.
@@ -97,21 +100,21 @@ impl Gauge {
     }
 
     /// Add one round's cost to the running total.
-    pub fn charge(&self, cost: crate::Cost) {
+    pub fn charge(&self, cost: Cost) {
         self.charge_at(cost, now_millis());
     }
 
     /// Add one round's cost at the moment the endpoint answered, without a
     /// house name. Kept for callers that have no house to give; such a bill
     /// can be counted in tokens but has no price of its own.
-    pub fn charge_at(&self, cost: crate::Cost, at: i64) {
+    pub fn charge_at(&self, cost: Cost, at: i64) {
         self.push(cost, at, None, None);
     }
 
     /// Add one round's cost for the house that billed it. Kept for callers
     /// that know the payer but not the model; such a bill falls back to the
     /// selected row's model at draw time.
-    pub fn charge_for(&self, cost: crate::Cost, at: i64, house: impl Into<String>) {
+    pub fn charge_for(&self, cost: Cost, at: i64, house: impl Into<String>) {
         self.push(cost, at, Some(house.into()), None);
     }
 
@@ -122,7 +125,7 @@ impl Gauge {
     /// read back from the log name the same work and the same price.
     pub fn charge_for_model(
         &self,
-        cost: crate::Cost,
+        cost: Cost,
         at: i64,
         house: impl Into<String>,
         model: impl Into<String>,
@@ -134,7 +137,7 @@ impl Gauge {
     /// stamped bill is kept, however old: the windows filter by time when
     /// they are read, while the session readings (tokens, rounds, means and
     /// the by-model price) describe the whole log rather than the last day.
-    pub fn seed_bills(&self, bills: &[crate::Bill], _now: i64) {
+    pub fn seed_bills(&self, bills: &[Bill], _now: i64) {
         for bill in bills {
             if let Some(at) = bill.at {
                 self.push(bill.cost, at, bill.house.clone(), bill.model.clone());
@@ -142,7 +145,7 @@ impl Gauge {
         }
     }
 
-    fn push(&self, cost: crate::Cost, at: i64, house: Option<String>, model: Option<String>) {
+    fn push(&self, cost: Cost, at: i64, house: Option<String>, model: Option<String>) {
         let mut r = self.reading();
         r.bills.push(Charge {
             at,
@@ -157,9 +160,9 @@ impl Gauge {
     /// half-open at the near end: a bill from the future is not a bill spent
     /// yet. Older bills stay in the ledger for the session readings and are
     /// simply outside every window.
-    pub fn windows(&self, now: i64) -> [crate::Cost; 3] {
+    pub fn windows(&self, now: i64) -> [Cost; 3] {
         let r = self.reading();
-        let mut out = [crate::Cost::default(); 3];
+        let mut out = [Cost::default(); 3];
         for (window, span) in [WINDOWS[0], WINDOWS[1], WINDOWS[2]].into_iter().enumerate() {
             for charge in &r.bills {
                 if charge.at <= now && now - charge.at < span {
@@ -187,7 +190,7 @@ impl Gauge {
     }
 
     /// What the whole directory has cost so far.
-    pub fn cost(&self) -> crate::Cost {
+    pub fn cost(&self) -> Cost {
         self.reading().cost
     }
 
@@ -273,7 +276,7 @@ impl Gauge {
     pub fn describe(&self, window: u32, id: Option<NodeId>) -> String {
         let mut line = self.fill(window);
         for part in self.beside(id) {
-            line = format!("{line}{}{part}", crate::FIELD_SEP);
+            line = format!("{line}{}{part}", FIELD_SEP);
         }
         line
     }

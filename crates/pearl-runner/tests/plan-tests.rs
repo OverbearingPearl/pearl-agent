@@ -1,7 +1,8 @@
 //! Stories for the lightweight row estimate: parsed once when a row says it,
 //! never a gate, and visible above the bills without leaking into the answer.
 
-use pearl_core::{NodeState, Plan, Queue, Settings};
+use pearl_core::{NodeState, Plan, Queue};
+use pearl_settings::{Settings};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
 use pearl_runner::{Policy, Runner};

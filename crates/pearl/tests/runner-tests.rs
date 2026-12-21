@@ -58,9 +58,9 @@ async fn given_a_runner_started_over_the_queue_when_a_task_is_placed_then_that_q
             round: AtomicUsize::new(0),
         },
         store(&dir),
-        pearl_core::Settings::new("mock"),
+        pearl_settings::Settings::new("mock"),
         pearl_tools::Ops::new(),
-        pearl_core::Gauge::new(),
+        pearl_gauge::Gauge::new(),
         Network::Loopback,
     );
 
@@ -87,9 +87,9 @@ async fn given_a_runner_when_halted_then_a_task_placed_afterwards_stays_queued()
             round: AtomicUsize::new(0),
         },
         store(&dir),
-        pearl_core::Settings::new("mock"),
+        pearl_settings::Settings::new("mock"),
         pearl_tools::Ops::new(),
-        pearl_core::Gauge::new(),
+        pearl_gauge::Gauge::new(),
         Network::Loopback,
     );
 
@@ -158,10 +158,10 @@ async fn given_a_runner_over_a_named_tree_when_its_row_runs_a_command_then_the_t
         store(&dir),
         "mock",
     )
-    .with_settings(pearl_core::Settings::new("mock"))
+    .with_settings(pearl_settings::Settings::new("mock"))
     .with_tools(dir.path().to_path_buf(), pearl_sandbox::Policy::Full)
     .with_ops(pearl_tools::Ops::new())
-    .with_gauge(pearl_core::Gauge::new());
+    .with_gauge(pearl_gauge::Gauge::new());
     let (halt, stop) = tokio::sync::watch::channel(false);
     let handle = tokio::spawn(async move { runner.serve(stop).await });
 

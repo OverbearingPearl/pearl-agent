@@ -6,7 +6,8 @@
 //! 361 rounds, and nothing on the screen ever said the total had crossed the
 //! line a person could have acted on at round twenty.
 
-use pearl_core::{NodeState, Queue, Settings};
+use pearl_core::{NodeState, Queue};
+use pearl_settings::{Settings};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError, Usage};
 use pearl_runner::{Policy, Runner};

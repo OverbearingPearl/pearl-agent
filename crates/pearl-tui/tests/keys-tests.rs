@@ -5,7 +5,8 @@
 //! decorations -- and none of them may need a key a laptop does not have.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use pearl_core::{Keys, Queue};
+use pearl_core::{Queue};
+use pearl_settings::{Keys};
 use pearl_tui::{App, Panes, screen};
 use rstest::rstest;
 
@@ -38,7 +39,7 @@ fn reading_app(style: Keys) -> App {
             (0..200).map(|i| format!("line {i}\n")).collect::<String>(),
         )
         .unwrap();
-    let settings = pearl_core::Settings::new("m");
+    let settings = pearl_settings::Settings::new("m");
     settings.apply(&format!("keys {}", style.as_str())).unwrap();
     App::new(queue).with_settings(settings)
 }
@@ -61,7 +62,7 @@ fn app_with(tasks: usize, style: Keys) -> App {
             let _ = queue.add_child(id, "a part");
         }
     }
-    let settings = pearl_core::Settings::new("m");
+    let settings = pearl_settings::Settings::new("m");
     settings.apply(&format!("keys {}", style.as_str())).unwrap();
     App::new(queue).with_settings(settings)
 }
@@ -441,7 +442,7 @@ fn given_a_task_that_cost_something_when_the_queue_is_read_then_its_bill_is_on_i
     let queue = Queue::new();
     let (id, _) = queue.append("work");
     queue.start(id).unwrap();
-    queue.charge(id, pearl_core::Cost::round(1234, 340, 2400));
+    queue.charge(id, pearl_cost::Cost::round(1234, 340, 2400));
     let app = App::new(queue);
     let screen = screen(&app, 110, 22);
     assert!(
@@ -464,8 +465,8 @@ fn given_a_task_that_never_ran_when_the_queue_is_read_then_no_bill_is_claimed() 
 
 #[rstest]
 fn given_a_log_that_cost_something_when_the_status_is_read_then_the_total_is_there() {
-    let gauge = pearl_core::Gauge::new();
-    gauge.charge(pearl_core::Cost::round(2000, 400, 3000));
+    let gauge = pearl_gauge::Gauge::new();
+    gauge.charge(pearl_cost::Cost::round(2000, 400, 3000));
     let app = App::new(Queue::new()).with_gauge(gauge);
     let screen = screen(&app, 130, 22);
     assert!(
@@ -479,8 +480,8 @@ fn given_a_task_of_two_rounds_when_its_report_is_read_then_each_round_is_costed(
     let queue = Queue::new();
     let (id, _) = queue.append("work");
     queue.start(id).unwrap();
-    queue.charge(id, pearl_core::Cost::round(1000, 100, 500));
-    queue.charge(id, pearl_core::Cost::round(500, 50, 250));
+    queue.charge(id, pearl_cost::Cost::round(1000, 100, 500));
+    queue.charge(id, pearl_cost::Cost::round(500, 50, 250));
     queue.complete(id, "the answer").unwrap();
     let app = App::new(queue);
     let screen = screen(&app, 110, 24);
@@ -505,11 +506,11 @@ fn given_a_task_of_two_rounds_when_its_report_is_read_then_each_round_names_its_
     queue.start(id).unwrap();
     queue.charge(
         id,
-        pearl_core::Bill::doing(pearl_core::Cost::round(1000, 100, 500), "read crates/x.rs"),
+        pearl_cost::Bill::doing(pearl_cost::Cost::round(1000, 100, 500), "read crates/x.rs"),
     );
     queue.charge(
         id,
-        pearl_core::Bill::doing(pearl_core::Cost::round(500, 50, 250), "answer"),
+        pearl_cost::Bill::doing(pearl_cost::Cost::round(500, 50, 250), "answer"),
     );
     queue.complete(id, "the answer").unwrap();
     let app = App::new(queue);
@@ -609,9 +610,9 @@ fn given_a_place_and_a_bill_when_the_header_is_read_then_both_are_on_the_first_l
     let queue = Queue::new();
     let (id, _) = queue.append("work");
     queue.start(id).unwrap();
-    queue.charge(id, pearl_core::Cost::round(2000, 400, 3000));
-    let gauge = pearl_core::Gauge::new();
-    gauge.charge(pearl_core::Cost::round(2000, 400, 3000));
+    queue.charge(id, pearl_cost::Cost::round(2000, 400, 3000));
+    let gauge = pearl_gauge::Gauge::new();
+    gauge.charge(pearl_cost::Cost::round(2000, 400, 3000));
     let mut app = App::new(queue).with_gauge(gauge);
     app.place = Some(String::from("write:~/proj  git:trunk*2"));
     app.footprint = Some(String::from("16M"));
@@ -1470,7 +1471,7 @@ fn given_the_verbs_when_the_keys_are_offered_then_the_moves_are_offered_under_th
     // `pearl --usage` reads the log, and the log counts `M-1`; the help screen
     // writes `Alt+1` for the same key. One table, both spellings, so a key can
     // never be offered in one and missing from the other.
-    let offered = pearl_tui::offered_keys(pearl_core::Keys::Plain, true);
+    let offered = pearl_tui::offered_keys(pearl_settings::Keys::Plain, true);
     for name in ["M-1", "M-2", "M-3"] {
         assert!(
             offered

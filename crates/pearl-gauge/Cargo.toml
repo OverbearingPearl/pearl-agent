@@ -1,0 +1,19 @@
+[package]
+name = "pearl-gauge"
+description = "What the window is holding, where the human can see it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["gauge", "meter", "tokens"]
+categories = ["development-tools"]
+
+[dependencies]
+pearl-core.workspace = true
+pearl-cost.workspace = true
+pearl-runtime.workspace = true
+
+[dev-dependencies]
+rstest.workspace = true

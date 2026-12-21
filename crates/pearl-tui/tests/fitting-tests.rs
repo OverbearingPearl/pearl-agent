@@ -76,7 +76,7 @@ fn given_a_title_longer_than_its_row_when_the_queue_is_read_then_the_bill_is_sti
     let queue = Queue::new();
     let (id, _) = queue.append("a title long enough to run past any narrow window the human opens");
     queue.start(id).unwrap();
-    queue.charge(id, pearl_core::Cost::round(1234, 340, 2400));
+    queue.charge(id, pearl_cost::Cost::round(1234, 340, 2400));
     queue.complete(id, "done").unwrap();
     let _ = NodeState::Done;
     let app = App::new(queue);

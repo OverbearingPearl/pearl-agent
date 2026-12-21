@@ -474,7 +474,7 @@ impl App {
     /// they keep a bar. A draft that is not open has no shape to name -- the
     /// surface hides the cursor and parks it instead.
     pub fn caret_shape(&self) -> pearl_vim::CursorShape {
-        if self.settings.keys() == pearl_core::Keys::Vim {
+        if self.settings.keys() == pearl_settings::Keys::Vim {
             self.vim.cursor_shape()
         } else {
             pearl_vim::CursorShape::Bar

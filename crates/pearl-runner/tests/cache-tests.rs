@@ -6,7 +6,8 @@
 //! mid-task and paid 462k tokens at full price -- a sixth of all full-price
 //! spend -- and no line ever said the fall had happened.
 
-use pearl_core::{NodeState, Queue, Settings};
+use pearl_core::{NodeState, Queue};
+use pearl_settings::{Settings};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError, Usage};
 use pearl_runner::{Policy, Runner};

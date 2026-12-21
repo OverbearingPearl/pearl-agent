@@ -7,7 +7,8 @@
 //! human reading it as "this round used ten thousand tokens" is reading a bill
 //! that does not say that. The bill says both: what it added, and what it read.
 
-use pearl_core::{Queue, Settings};
+use pearl_core::{Queue};
+use pearl_settings::{Settings};
 use pearl_gwt::gwt;
 use pearl_log::Store;
 use pearl_provider::{
@@ -248,8 +249,8 @@ fn given_a_turn_whose_row_is_narrow_when_the_report_is_read_then_the_note_keeps_
     queue.start(id).unwrap();
     queue.charge(
         id,
-        pearl_core::Bill::doing(
-            pearl_core::Cost::round(1_000, 20, 2_000),
+        pearl_cost::Bill::doing(
+            pearl_cost::Cost::round(1_000, 20, 2_000),
             String::from("bash cargo test --all --quiet --tests -- --exact goes_on_and_on"),
         ),
     );
@@ -279,8 +280,8 @@ fn given_a_read_of_a_range_when_the_report_is_read_then_the_row_says_which_range
     queue.start(id).unwrap();
     queue.charge(
         id,
-        pearl_core::Bill::doing(
-            pearl_core::Cost::round(1_000, 20, 300),
+        pearl_cost::Bill::doing(
+            pearl_cost::Cost::round(1_000, 20, 300),
             String::from("read crates/pearl-tui/src/app.rs:1200-1399"),
         ),
     );
