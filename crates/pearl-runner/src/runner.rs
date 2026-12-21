@@ -365,23 +365,6 @@ impl<P: Provider + Sync> Runner<P> {
         self
     }
 
-    /// Take a row's writes back, restoring the workspace to how it was before
-    /// the row began. The row is the unit (ADR 66); `None` when this runner
-    /// works without tools and has nothing to take back.
-    pub fn take_back(&mut self, id: NodeId) -> Result<Option<String>, RunnerError> {
-        let Some(tools) = &mut self.tools else {
-            return Ok(None);
-        };
-        tools.for_task(id.to_string());
-        let undone = tools
-            .take_back()
-            .map_err(|e| RunnerError::Workspace(e.to_string()))?;
-        Ok(Some(format!(
-            "taken back: {} path(s) restored{}",
-            undone.paths,
-            undone.note()
-        )))
-    }
 
     /// The live configuration this runner reads.
     pub fn settings(&self) -> Settings {
@@ -422,12 +405,6 @@ impl<P: Provider + Sync> Runner<P> {
             .with_net(self.net)
             .with_scope(scope)
             .with_limit(Some(std::time::Duration::from_secs(COMMAND_LIMIT)));
-        // The log is a file in the workspace more often than not, and it grows
-        // while a command runs. Naming it here is what keeps an undo of that
-        // command from rewriting the conversation that recorded it.
-        let log = self.store.path().to_path_buf();
-        tools.own().add(&log);
-        tools.own().add(log.with_extension("lock"));
         self.tools = Some(tools);
         self
     }
@@ -509,11 +486,6 @@ impl<P: Provider + Sync> Runner<P> {
         self
     }
 
-    /// Share the ledger of takeable writes with the surface.
-    pub fn with_ops(mut self, ops: pearl_tools::Ops) -> Self {
-        self.tools = self.tools.take().map(|t| t.with_ops(ops));
-        self
-    }
 
     /// The log the loop records into.
     pub fn log(&self) -> &Store {

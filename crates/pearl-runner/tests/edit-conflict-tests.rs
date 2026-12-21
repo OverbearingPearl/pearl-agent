@@ -84,5 +84,4 @@ async fn given_two_topic_worktrees_when_each_writes_the_same_path_then_both_writ
         "base",
         "a topic wrote the main line directly"
     );
-    assert!(a.ledger().list().len() == 1 && b.ledger().list().len() == 1);
 }

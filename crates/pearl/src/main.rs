@@ -382,15 +382,12 @@ fn surface(
         pearl_tui::prime_worktree_labels(&queue);
     }
     pearl_agent::watch_queue(queue.clone(), store.clone());
-    // One ledger of takeable writes: the runner records, the keyboard undoes.
-    let ops = pearl_tools::Ops::new();
     let (halter, runner_handle) = pearl_agent::spawn_runner_with_surface(
         root.clone(),
         queue.clone(),
         houses(&settings),
         store.clone(),
         settings.clone(),
-        ops.clone(),
         gauge.clone(),
         scope,
         network,
@@ -403,11 +400,34 @@ fn surface(
             .map(|()| pearl_agent::config_path().display().to_string())
             .map_err(|e| e.to_string())
     };
-    let file_ops = ops.clone();
+    let listed = queue.clone();
     let files = move |tasks: &[String]| -> Result<String, String> {
-        Ok(file_ops
-            .report(tasks)
-            .unwrap_or_else(|| String::from("nothing yet: this task has not touched a file")))
+        let mut out = String::new();
+        for task in tasks {
+            let Ok(id) = task.parse::<pearl_core::NodeId>() else {
+                continue;
+            };
+            let Some(node) = listed.get(id) else {
+                continue;
+            };
+            if node.changed_paths.is_empty() && node.commits.unwrap_or(0) == 0 {
+                continue;
+            }
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&format!("{}: {:?}\n", node.title, node.state));
+            for path in &node.changed_paths {
+                out.push_str(&format!("  {path}\n"));
+            }
+            if let Some(commits) = node.commits.filter(|n| *n > 0) {
+                out.push_str(&format!("  {commits} commit(s)\n"));
+            }
+        }
+        if out.is_empty() {
+            out.push_str("nothing yet: this task has not touched a file");
+        }
+        Ok(out)
     };
     let mut usage_store = store.clone();
     let saved_queue = queue.clone();

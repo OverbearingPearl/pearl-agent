@@ -367,7 +367,7 @@ async fn given_a_command_the_shell_cannot_read_when_it_runs_then_its_complaint_i
 
 #[rstest]
 #[tokio::test]
-async fn given_a_file_edit_when_reverted_then_the_original_returns() {
+async fn given_a_file_edit_when_the_row_answers_then_the_edit_lands() {
     let dir = TempDir::new().unwrap();
     std::fs::write(dir.path().join("a.txt"), "original").unwrap();
     let store = Store::open(dir.path().join("s.jsonl")).unwrap();

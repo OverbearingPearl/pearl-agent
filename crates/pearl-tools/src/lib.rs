@@ -1,25 +1,19 @@
 //! pearl-tools --- the agent's hands: read, edit, write, and a confined shell.
 //!
-//! Edits are anchored by text, revertible by snapshot; the shell runs under a
+//! Edits are anchored by text and undo is git's; the shell runs under a
 //! policy that is native where the OS offers it. The queue decides what runs;
 //! these are only the hands it moves.
 
-pub mod baseline;
 pub mod footprint;
 pub mod fs;
-pub mod ops;
 pub mod place;
 pub mod scope;
 pub mod search;
-pub mod snapshots;
 pub mod tool;
 pub mod worktree;
 
-pub use baseline::{Baseline, Own, Seen};
 pub use fs::{Window, Workspace};
-pub use ops::Ops;
 pub use scope::Scope;
-pub use snapshots::{FileSnapshot, SnapshotStore};
 pub use tool::{Tool, ToolError, ToolOutput};
 
 use serde_json::Value;
@@ -217,7 +211,7 @@ impl Tool for EditTool<'_> {
         "edit"
     }
     fn description(&self) -> &str {
-        "Replace one or more unique anchors in a file; revertible."
+        "Replace one or more unique anchors in a file."
     }
     async fn call(&mut self, args: Value) -> Result<ToolOutput, ToolError> {
         let path = arg_str(&args, "path")?;
@@ -320,7 +314,7 @@ impl Tool for WriteTool<'_> {
         "write"
     }
     fn description(&self) -> &str {
-        "Write a whole file inside the workspace root; revertible."
+        "Write a whole file inside the workspace root."
     }
     async fn call(&mut self, args: Value) -> Result<ToolOutput, ToolError> {
         let path = arg_str(&args, "path")?;

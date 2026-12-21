@@ -1,4 +1,4 @@
-//! Stories for the agent's hands: edits you can take back, paths that stay put.
+//! Stories for the agent's hands: text-anchored edits and paths that stay put.
 
 use pearl_tools::{ToolError, Workspace};
 use rstest::rstest;
@@ -19,27 +19,6 @@ fn given_a_unique_anchor_when_edited_then_only_that_text_changes() {
     let mut ws = Workspace::new(dir.path());
     ws.edit("a.txt", "bar", "QUX").unwrap();
     assert_eq!(ws.read("a.txt").unwrap(), "foo QUX baz");
-}
-
-#[rstest]
-fn given_an_edit_when_reverted_then_the_original_returns() {
-    let dir = TempDir::new().unwrap();
-    std::fs::write(dir.path().join("a.txt"), "original").unwrap();
-    let mut ws = Workspace::new(dir.path());
-    ws.edit("a.txt", "original", "changed").unwrap();
-    assert_eq!(ws.read("a.txt").unwrap(), "changed");
-    ws.revert("a.txt").unwrap();
-    assert_eq!(ws.read("a.txt").unwrap(), "original");
-}
-
-#[rstest]
-fn given_a_new_file_when_written_and_reverted_then_it_is_removed() {
-    let dir = TempDir::new().unwrap();
-    let mut ws = Workspace::new(dir.path());
-    ws.write("new.txt", "fresh").unwrap();
-    assert!(dir.path().join("new.txt").exists());
-    ws.revert("new.txt").unwrap();
-    assert!(!dir.path().join("new.txt").exists());
 }
 
 #[rstest]
@@ -115,20 +94,6 @@ fn given_a_batch_whose_second_anchor_appears_only_after_the_first_edit_then_it_s
 }
 
 #[rstest]
-fn given_a_batch_when_reverted_then_the_whole_batch_returns() {
-    let dir = TempDir::new().unwrap();
-    std::fs::write(dir.path().join("a.txt"), "fee fie foe fum").unwrap();
-    let mut ws = Workspace::new(dir.path());
-    ws.edit_many(
-        "a.txt",
-        &[("fee".into(), "FEA".into()), ("fum".into(), "FUM".into())],
-    )
-    .unwrap();
-    ws.revert("a.txt").unwrap();
-    assert_eq!(ws.read("a.txt").unwrap(), "fee fie foe fum");
-}
-
-#[rstest]
 fn given_a_climbing_path_when_read_then_rejected() {
     let dir = TempDir::new().unwrap();
     let ws = Workspace::new(dir.path());
@@ -136,19 +101,6 @@ fn given_a_climbing_path_when_read_then_rejected() {
         ws.read("../escape.txt"),
         Err(ToolError::Rejected(_))
     ));
-}
-
-#[rstest]
-fn given_several_edits_when_revert_all_then_every_file_restored() {
-    let dir = TempDir::new().unwrap();
-    std::fs::write(dir.path().join("a.txt"), "one").unwrap();
-    std::fs::write(dir.path().join("b.txt"), "two").unwrap();
-    let mut ws = Workspace::new(dir.path());
-    ws.edit("a.txt", "one", "1").unwrap();
-    ws.edit("b.txt", "two", "2").unwrap();
-    ws.revert_all().unwrap();
-    assert_eq!(ws.read("a.txt").unwrap(), "one");
-    assert_eq!(ws.read("b.txt").unwrap(), "two");
 }
 
 #[rstest]

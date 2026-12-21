@@ -1,17 +1,17 @@
 //! tools --- the agent's hands: read, edit, write, bash, under one policy.
 //!
-//! A registry binds a workspace root (so file edits are revertible from the
-//! log) and a sandbox policy (so bash is confined). A topic's registry is
-//! rooted in its own git worktree, so its writes never contend with another
-//! line's. The loop calls `call` with a tool name and JSON arguments; the
-//! result is text the model reads on the next round.
+//! A registry binds a workspace root and a sandbox policy (so bash is
+//! confined). A line's registry is rooted in its own git worktree, so its
+//! writes never contend with another line's. The loop calls `call` with a tool
+//! name and JSON arguments; the result is text the model reads on the next
+//! round. What a row touched is read from git, never from a private ledger.
 
 use pearl_core::{NodeId, NodeState, Queue};
 use pearl_provider::ToolSpec;
 use pearl_sandbox as sandbox;
 use pearl_sandbox::{ConfinedChild, Network, Policy};
 use pearl_tools::{
-    EditTool, Ops, Own, ReadTool, Scope, SearchTool, Tool, ToolOutput, Workspace, WriteTool,
+    EditTool, ReadTool, Scope, SearchTool, Tool, ToolOutput, Workspace, WriteTool,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -40,17 +40,14 @@ pub struct ToolRegistry {
     /// Where the shell may reach. The human's flag for this launch, never a
     /// setting and never the model's to ask for.
     net: Network,
-    /// The writes that can be taken back. Shared with the surface, so the
-    /// human's undo does not wait on the loop or ask the model.
-    ops: Ops,
     /// The task whose calls these are, so a file report can be per row. Empty
     /// when the caller does not say, which is every caller that is not the
     /// runner.
     task: String,
-    /// Pearl's own state inside the workspace: the log and its claim.
-    /// A baseline leaves these alone, so an undo of a command cannot rewind
-    /// the conversation that recorded it.
-    own: Own,
+    /// Paths this row wrote, gathered from git as the row goes.
+    touched: Vec<String>,
+    /// Commits this row made through the commit tool.
+    commits: u32,
     /// The row whose calls these are, when a row is running them. A shell
     /// command is the one thing in a round that cannot be walked away from
     /// between calls, so the wait asks the row whether it is still wanted.
@@ -67,19 +64,14 @@ pub struct ToolRegistry {
 impl ToolRegistry {
     pub fn new(root: impl AsRef<std::path::Path>, policy: Policy) -> Self {
         let root = root.as_ref();
-        let ops = Ops::new();
         let home_scope = Scope::new(root);
-        let ops = ops.with_scope(home_scope.clone());
-        // One store for both halves of an undo: a shell op's before-snapshot
-        // and a write's are the same bytes, so they wait in the same place.
-        let workspace = Workspace::with_store(root, ops.snapshots());
         Self {
-            workspace,
+            workspace: Workspace::new(root),
             policy,
             net: Network::Loopback,
-            ops,
             task: String::new(),
-            own: Own::new(),
+            touched: Vec::new(),
+            commits: 0,
             row: None,
             limit: None,
             home: root.to_path_buf(),
@@ -89,8 +81,7 @@ impl ToolRegistry {
 
     /// Point this registry at another tree: the launch root for the default
     /// line, or the directory a topic's worktree maps the launch root to.
-    /// The ledger and its undo snapshots stay shared; the workspace, its
-    /// discovery scope and its baseline root follow the line.
+    /// The workspace and its discovery scope follow the line.
     pub fn for_root(&mut self, root: impl AsRef<Path>) {
         let root = root.as_ref();
         let scope = if root == self.home {
@@ -102,20 +93,21 @@ impl ToolRegistry {
             }
             scope
         };
-        self.ops = self.ops.clone().with_scope(scope);
-        self.workspace = Workspace::with_store(root, self.ops.snapshots());
+        self.home_scope = scope;
+        self.workspace = Workspace::new(root);
+        self.touched.clear();
     }
 
-    /// A second registry for another line, sharing the workspace root, the
-    /// ledger and the policy. Its task, row and activity are its own.
+    /// A second registry for another line, sharing the workspace root and the
+    /// policy. Its task, row and activity are its own.
     pub fn fork(&self) -> Self {
         Self {
             workspace: self.workspace.clone(),
             policy: self.policy.clone(),
             net: self.net,
-            ops: self.ops.clone(),
             task: String::new(),
-            own: self.own.clone(),
+            touched: Vec::new(),
+            commits: 0,
             row: None,
             limit: self.limit,
             home: self.home.clone(),
@@ -133,8 +125,7 @@ impl ToolRegistry {
     /// Share one discovery scope with the surface. Every tool that walks
     /// the tree reads the same object the human edits with a key.
     pub fn with_scope(mut self, scope: Scope) -> Self {
-        self.home_scope = scope.clone();
-        self.ops = self.ops.with_scope(scope);
+        self.home_scope = scope;
         self
     }
 
@@ -182,6 +173,10 @@ impl ToolRegistry {
                 ToolOutput::ok(String::from("nothing to commit: the tree matches HEAD"))
             }
             Ok(pearl_tools::worktree::CommitOutcome::Committed { head, paths }) => {
+                self.commits += 1;
+                for path in &paths {
+                    self.touch(path.clone());
+                }
                 ToolOutput::ok(format!(
                     "committed {} path(s) as {}: {}",
                     paths.len(),
@@ -212,9 +207,24 @@ impl ToolRegistry {
         }
     }
 
-    /// The workspace the file tools act on, for revert and snapshots.
+    /// The workspace the file tools act on.
     pub fn workspace(&self) -> &Workspace {
         &self.workspace
+    }
+
+    /// Name a path this row touched once.
+    fn touch(&mut self, path: String) {
+        if !path.is_empty() && !self.touched.contains(&path) {
+            self.touched.push(path);
+        }
+    }
+
+    /// Everything git reports as changed under the registry's root.
+    fn touch_dirty(&mut self) {
+        let root = self.workspace.root().to_path_buf();
+        for path in pearl_tools::worktree::dirty_paths(&root) {
+            self.touch(path);
+        }
     }
 
     /// An edit or a write, with the file's two sides recorded so `z` reaches
@@ -238,8 +248,6 @@ impl ToolRegistry {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let path = self.workspace.root().join(&rel);
-        let before = std::fs::read(&path).ok();
         let output = match name {
             "edit" => EditTool {
                 workspace: &mut self.workspace,
@@ -280,16 +288,8 @@ impl ToolRegistry {
             }
         }
         if !output.is_error {
-            let after = std::fs::read(&path).unwrap_or_default();
-            let op = self.ops.next_op();
-            self.ops.record_file(
-                op,
-                self.task.clone(),
-                format!("{name} {}", self.workspace.label(&rel)),
-                path,
-                before,
-                after,
-            );
+            let label = self.workspace.label(&rel);
+            self.touch(label);
         }
         output
     }
@@ -299,16 +299,9 @@ impl ToolRegistry {
         self.workspace.root()
     }
 
-    /// The paths that are pearl's own rather than the human's work. Shared,
-    /// so a child's log is named once and every baseline afterwards leaves it
-    /// alone -- including the parent's, which shares the directory.
-    pub fn own(&self) -> &Own {
-        &self.own
-    }
-
     /// The discovery scope shared with the surface.
     pub fn scope(&self) -> Scope {
-        self.ops.scope().clone()
+        self.home_scope.clone()
     }
 
     /// The sandbox policy its bash calls run under.
@@ -321,10 +314,15 @@ impl ToolRegistry {
         self.net
     }
 
-    /// Say which task the next calls belong to, so the ledger can report what
+    /// Say which task the next calls belong to, so the file report names what
     /// one row touched rather than everything the run did.
     pub fn for_task(&mut self, task: impl Into<String>) {
-        self.task = task.into();
+        let task = task.into();
+        if task != self.task {
+            self.task = task;
+            self.touched.clear();
+            self.commits = 0;
+        }
     }
 
     /// The tool specs offered to the model: read, search, and the writers
@@ -367,13 +365,8 @@ impl ToolRegistry {
         ));
         if self.policy != Policy::ReadOnly {
             specs.push(ToolSpec::new(
-                "revert",
-                "Take this row's writes back.",
-                json!({"type":"object","properties":{}}),
-            ));
-            specs.push(ToolSpec::new(
                 "commit",
-                "Commit exactly what this line of work wrote, and nothing else in the tree. The commit is built from the ledger's paths through an index of its own, so another line's staged or dirty file cannot ride along; a line that has nothing new reports that instead of failing. Optional `message`.",
+                "Commit everything this line's worktree changed. A line's worktree belongs to that line alone, so the whole tree is committed; a line with nothing new reports that instead of failing. Optional `message`.",
                 json!({"type":"object","properties":{"message":{"type":"string"}}}),
             ));
         }
@@ -391,27 +384,15 @@ impl ToolRegistry {
                 let policy = self.policy;
                 self.file_tool(&name, args, policy).await
             }
-            "bash" => self.bash_revertible(args).await,
+            "bash" => self.bash(args).await,
             "commit" => self.commit_own(args).await,
-            "revert" => match self.take_back() {
-                Ok(undone) if undone.paths == 0 => {
-                    ToolOutput::err(String::from("this row has nothing to restore"))
-                }
-                Ok(undone) => ToolOutput::ok(format!(
-                    "this row taken back: {} path(s) restored{}",
-                    undone.paths,
-                    undone.note()
-                )),
-                Err(e) => ToolOutput::err(format!("this row could not be taken back: {e}")),
-            },
             other => ToolOutput::err(format!("unknown tool: {other}")),
         }
     }
 
-    /// Run a shell command confined by the policy, capturing the tree on both
-    /// sides so the op records only the paths it changed, and its output so
-    /// the model can read it. The op id is reported so the human can revert.
-    async fn bash_revertible(&mut self, args: Value) -> ToolOutput {
+    /// Run a shell command confined by the policy, capturing its output so the
+    /// model can read it. What changed is asked of git afterwards.
+    async fn bash(&mut self, args: Value) -> ToolOutput {
         let Some(command) = args.get("command").and_then(|v| v.as_str()) else {
             return ToolOutput::err("bash needs a command");
         };
@@ -426,42 +407,22 @@ impl ToolRegistry {
             .map(|s| s.clamp(1, BASH_MAX_SECS))
             .unwrap_or(BASH_DEFAULT_SECS);
         let limit = Some(Duration::from_secs(seconds).min(cap));
-        // This line's own tree is the boundary: a topic's worktree belongs to
-        // its topic, and the default line is serial with every merge.
+        // This line's own tree is the boundary: a line's worktree belongs to
+        // its line alone.
         let policy = self.policy;
-        let baseline = match self.ops.capture(self.workspace.root(), &self.own) {
-            Ok(b) => b,
-            Err(e) => return ToolOutput::err(format!("cannot snapshot workspace: {e}")),
-        };
-        let op = self.ops.next_op();
 
-        // Redirect the command's output to a per-op file in this line's tree.
-        // It is named relative to the sandbox's working directory, so it needs
-        // no quoting, and it is read and removed here; it never reaches the
-        // baseline or the model.
-        let capture_name = format!(".pearl-out-{op}");
+        // Redirect the command's output to a scratch file in this line's tree,
+        // named relative to the sandbox's working directory so it needs no
+        // quoting. It is read and removed here and never reaches the model.
+        let capture_name = CAPTURE_FILE.to_string();
         let capture = self.workspace.root().join(&capture_name);
         let mut output = self
             .run_capturing(command, &capture_name, &capture, policy, limit)
             .await;
         let text = std::fs::read_to_string(&capture).unwrap_or_default();
         let _ = std::fs::remove_file(&capture);
-        let after = match self.ops.capture(self.workspace.root(), &self.own) {
-            Ok(after) => after,
-            // The command already ran. Refuse to promise an undo built from
-            // half a footprint rather than record an op that cannot be taken
-            // back.
-            Err(e) => {
-                return ToolOutput::err(format!(
-                    "cannot snapshot workspace after the command: {e}"
-                ));
-            }
-        };
-        if let Err(e) = self
-            .ops
-            .record_shell(op, self.task.clone(), command, &baseline, &after)
-        {
-            return ToolOutput::err(format!("cannot record what the command changed: {e}"));
+        if !output.is_error {
+            self.touch_dirty();
         }
 
         // The output is a budget in bytes, and a byte is not a character:
@@ -490,9 +451,9 @@ impl ToolRegistry {
             text
         };
         output.content = if text.trim().is_empty() {
-            format!("[op {op}] {}", output.content)
+            output.content
         } else {
-            format!("[op {op}] {}\n{}", output.content, text.trim_end())
+            format!("{}\n{}", output.content, text.trim_end())
         };
         // The OS's refusal is in the output the model reads; the human reading
         // the report needs it named, and named with the ground it was measured
@@ -542,54 +503,19 @@ impl ToolRegistry {
         )
     }
 
-    /// The paths this task wrote, as the report should name them. The ledger
-    /// owns task attribution, so a line reading the trunk cannot be handed a
-    /// path another line wrote while it was running.
+    /// The paths this task wrote, as git reported them. Named by task, so a
+    /// report for an older row never picks up a later row's work.
     pub fn paths_of(&self, task: &str) -> Vec<String> {
-        self.ops.paths_of(task, self.workspace.root())
-    }
-
-    /// How many commits this task's commands left, when any could be
-    /// counted. The row's badge says so, because a `✓` hides both the work
-    /// that moved the tree and the work that moved history.
-    pub fn commits_of(&self, task: &str) -> Option<u32> {
-        self.ops.commits_of(task)
-    }
-
-    /// The ops that can still be taken back, oldest first, with what they were.
-    pub fn ops(&self) -> Vec<(u64, String)> {
-        self.ops.list()
-    }
-
-    /// Share the ledger with the surface, so an undo at the keyboard restores
-    /// the same before-snapshots the runner recorded.
-    pub fn with_ops(mut self, ops: Ops) -> Self {
-        // The workspace's snapshots follow the ledger, so an undo of either
-        // half reads the store the other half writes.
-        if let Some(snapshots) = ops.snapshots() {
-            let root = self.workspace.root().to_path_buf();
-            self.workspace = Workspace::with_store(&root, Some(snapshots));
+        if task == self.task {
+            self.touched.clone()
+        } else {
+            Vec::new()
         }
-        // The scope belongs to this run, not to whichever ledger handle was
-        // handed over: the surface keeps editing it while the runner works.
-        let scope = self.scope().clone();
-        self.home_scope = scope.clone();
-        self.ops = ops.with_scope(scope);
-        self
     }
 
-    /// The ledger this registry records into.
-    pub fn ledger(&self) -> Ops {
-        self.ops.clone()
-    }
-
-    /// Take this row's writes back, restoring the workspace to how it was
-    /// before the row began. The row is the unit (ADR 66): the ops of one row
-    /// write over each other, so undoing one at a time leaves the file holding
-    /// the write before it.
-    pub fn take_back(&mut self) -> std::io::Result<pearl_tools::ops::Undone> {
-        let task = self.task.clone();
-        self.ops.take_back(&task)
+    /// How many commits this task made through the commit tool, when any.
+    pub fn commits_of(&self, task: &str) -> Option<u32> {
+        (task == self.task && self.commits > 0).then_some(self.commits)
     }
 
     /// Call a tool that only reads, taking the registry by shared reference so
@@ -609,7 +535,7 @@ impl ToolRegistry {
             "search" => Some(
                 SearchTool {
                     workspace: &self.workspace,
-                    scope: self.ops.scope().clone(),
+                    scope: self.home_scope.clone(),
                 }
                 .call(args)
                 .await
@@ -816,6 +742,10 @@ impl ToolRegistry {
 /// Default and hard per-command bounds.
 const BASH_DEFAULT_SECS: u64 = 120;
 const BASH_MAX_SECS: u64 = 600;
+
+/// The scratch file a shell command's output lands in before it is read into
+/// the answer. `.pearl*` paths are ignored by git.
+const CAPTURE_FILE: &str = ".pearl-out";
 
 /// What the shell tool tells the model about the shell it is talking to.
 ///

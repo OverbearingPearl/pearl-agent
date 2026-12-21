@@ -111,12 +111,12 @@ async fn given_a_large_work_file_when_many_shell_ops_run_then_the_process_holds_
     let _log = alone();
     let dir = TempDir::new().unwrap();
     // A workspace with one substantial file in it: an asset, a fixture, a data
-    // file. Nothing here is build output, so a baseline keeps every byte.
+    // file, and a shell command that writes a line beside it.
     fs::write(dir.path().join("big.bin"), vec![b'x'; 8 * MIB as usize]).unwrap();
     fs::write(dir.path().join("work.txt"), "original").unwrap();
-    // This measures what the ledger holds, not what the sandbox allows. A
-    // host that refuses `sandbox_apply` fails every shell before the test can
-    // count a byte, so the ledger is given a plain shell to work with.
+    // This measures what the tool registry holds, not what the sandbox allows.
+    // A host that refuses `sandbox_apply` fails every shell before the test
+    // can count a byte, so the registry is given a plain shell to work with.
     let mut tools = ToolRegistry::new(dir.path(), Policy::Full);
 
     let before = held();
@@ -131,17 +131,14 @@ async fn given_a_large_work_file_when_many_shell_ops_run_then_the_process_holds_
     // Twelve ops over an 8 MiB file is 96 MiB if each keeps its own copy.
     assert!(
         after < 32 * MIB,
-        "the ledger is holding a copy per op: mem grew {} MiB over 12 commands",
+        "something is holding a copy per op: mem grew {} MiB over 12 commands",
         after / MIB
     );
-
-    // And the promise the memory was paying for still holds: the FIRST op
-    // goes back to the bytes the human had, twelve commands later.
-    let touched = tools.take_back().unwrap();
-    assert!(touched.paths >= 1, "the oldest op could not be taken back");
-    assert_eq!(
-        fs::read_to_string(dir.path().join("work.txt")).unwrap(),
-        "original"
+    assert!(
+        fs::read_to_string(dir.path().join("work.txt"))
+            .unwrap()
+            .starts_with("original"),
+        "the commands did not land"
     );
     assert_eq!(
         fs::metadata(dir.path().join("big.bin")).unwrap().len(),
@@ -356,21 +353,15 @@ async fn given_a_large_file_when_it_is_rewritten_many_times_then_the_process_hol
         assert!(!out.is_error, "the write did not run: {}", out.content);
     }
     let after = grew(before);
-    // Twenty writes of a two megabyte file is 40 MiB of before-snapshots and
-    // 40 MiB of after-snapshots if each keeps both.
+    // Twenty writes of a two megabyte file is 40 MiB if each keeps a copy of
+    // what it replaced.
     assert!(
         after < 24 * MIB,
-        "the ledger is holding a copy per write: mem grew {} MiB",
+        "something is holding a copy per write: mem grew {} MiB",
         after / MIB
     );
-
-    // And the row is one undo: every write of it comes back, byte for byte,
-    // to the file the row found.
-    tools.take_back().expect("the row could not be taken back");
-    // One undo for the row, and the last write of it is not in the file: the
-    // bytes that come back are the row's own start, not a copy per write.
     let now = fs::read_to_string(dir.path().join("big.txt")).unwrap();
-    assert_eq!(now, body, "the row was not taken back to where it began");
+    assert!(now.ends_with("edit 19\n"), "the last write did not land");
 }
 
 #[rstest]
@@ -481,9 +472,9 @@ async fn given_a_night_of_tool_results_when_the_window_opens_then_the_ground_is_
 
 #[rstest]
 fn given_a_large_file_when_it_is_written_then_the_process_keeps_no_copy_of_it() {
-    // A tool that writes has to read what it replaces, and an undo has to be
-    // able to put it back. Both of those can hold one file for a moment. The
-    // window holding it for the rest of the run is what this refuses.
+    // A tool that writes has to read what it replaces for a moment. The
+    // window holding it for the rest of the run is what this refuses; undo is
+    // git's job, not a copy kept in memory.
     let _log = alone();
     let dir = TempDir::new().unwrap();
     let old = "old line\n".repeat(800_000);
@@ -497,11 +488,9 @@ fn given_a_large_file_when_it_is_written_then_the_process_keeps_no_copy_of_it() 
         kept < 2 * MIB,
         "writing kept a copy of the file it replaced: held {kept} bytes after"
     );
-    ws.revert("big.txt").unwrap();
     assert_eq!(
         std::fs::read_to_string(dir.path().join("big.txt")).unwrap(),
-        old,
-        "the undo came back with something other than what was there"
+        new
     );
 }
 

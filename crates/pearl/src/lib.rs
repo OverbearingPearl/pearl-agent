@@ -416,7 +416,6 @@ pub fn spawn_runner<P: Provider + Send + Sync + 'static>(
     provider: P,
     store: Store,
     settings: pearl_settings::Settings,
-    ops: pearl_tools::Ops,
     gauge: pearl_gauge::Gauge,
     network: Network,
 ) -> (
@@ -429,7 +428,6 @@ pub fn spawn_runner<P: Provider + Send + Sync + 'static>(
         provider,
         store,
         settings,
-        ops,
         gauge,
         Scope::default(),
         network,
@@ -445,7 +443,6 @@ pub fn spawn_runner_with_scope<P: Provider + Send + Sync + 'static>(
     provider: P,
     store: Store,
     settings: pearl_settings::Settings,
-    ops: pearl_tools::Ops,
     gauge: pearl_gauge::Gauge,
     scope: Scope,
     network: Network,
@@ -454,7 +451,7 @@ pub fn spawn_runner_with_scope<P: Provider + Send + Sync + 'static>(
     tokio::task::JoinHandle<Result<usize, RunnerError>>,
 ) {
     spawn_runner_with(
-        root, queue, provider, store, settings, ops, gauge, scope, network, None,
+        root, queue, provider, store, settings, gauge, scope, network, None,
     )
 }
 
@@ -468,7 +465,6 @@ pub fn spawn_runner_with_surface<P: Provider + Send + Sync + 'static>(
     provider: P,
     store: Store,
     settings: pearl_settings::Settings,
-    ops: pearl_tools::Ops,
     gauge: pearl_gauge::Gauge,
     scope: Scope,
     network: Network,
@@ -483,7 +479,6 @@ pub fn spawn_runner_with_surface<P: Provider + Send + Sync + 'static>(
         provider,
         store,
         settings,
-        ops,
         gauge,
         scope,
         network,
@@ -498,7 +493,6 @@ fn spawn_runner_with<P: Provider + Send + Sync + 'static>(
     provider: P,
     store: Store,
     settings: pearl_settings::Settings,
-    ops: pearl_tools::Ops,
     gauge: pearl_gauge::Gauge,
     scope: Scope,
     network: Network,
@@ -512,7 +506,6 @@ fn spawn_runner_with<P: Provider + Send + Sync + 'static>(
         .with_settings(settings)
         .with_tools_scoped(root, RUNNER_POLICY, scope)
         .with_net(network)
-        .with_ops(ops)
         .with_gauge(gauge);
     if let Some(surface) = surface {
         runner = runner.with_surface(surface);

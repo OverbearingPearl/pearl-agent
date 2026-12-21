@@ -281,16 +281,6 @@ children without root. The Linux sandbox.
 
 The macOS sandbox, driven by `sandbox-exec` with a profile. The macOS sandbox.
 
-### Baseline
-
-A snapshot of every work file in the workspace, taken on each side of a shell
-command. The two are diffed to name the paths the command changed; taking the
-op back puts those paths as they were: changed files go back, created files are
-removed, deleted files return. Pearl's own state is not work and is left out
-(ADR 31); the bytes wait on disk under content-derived names, so a run keeps
-one copy of each unchanged file rather than one per command (ADR 32). The
-shell's revert (ADR 13, ADR 88).
-
 ### Window of lines
 
 What one `read` shows: numbered lines from `offset`, at most 2000 of them and
@@ -325,12 +315,6 @@ in silence (ADR 35).
 `y`, handing the focused task to the terminal as an OSC 52 clipboard write: its
 words, its notices and its answer, without the bills the report adds. A
 terminal that refuses gets the text in a file whose path the notice names.
-
-### Op id
-
-The number an op reports, naming its entry in the ledger. The surface has no
-undo key; the model's `revert` takes a row's writes back through the ledger
-(ADRs 66, 136). Each op keeps its own paths, independent of every other's.
 
 ### Lane
 
@@ -447,10 +431,10 @@ written.
 The resident memory the OS reports for this process, shown as `mem 14M`. The
 kernel's figure, not an estimate. What it holds is the list and the request in
 flight, never the night behind them: a request reads the conversation it will
-send and drops it, a shell op's before-image and a write's snapshot wait on
-disk, and a log a night long is streamed rather than read into memory. `FileSnapshot`
-is the code name for those bytes; an old `before-image` in these pages and the
-ADRs means the same thing, never a multimodal picture. So the
+send and drops it, a log a night long is streamed rather than read into memory,
+and undo is git's rather than a copy of every file in memory. An old
+`before-image` or `FileSnapshot` in these pages and the ADRs is history: those
+bytes are gone. So the
 figure is a floor of a few megabytes plus the list's own text -- a couple of
 kilobytes a row, measured by holding two forty-row lists and comparing. It
 climbing means the list got longer, which is the work the human asked to see,
@@ -476,12 +460,6 @@ and how many times each line's history has folded, shared by the runner and the
 surface. The fold count is kept per task and read only for the focused one,
 because a fold is a fact about one line's log; with no task under the cursor
 there is no count to show.
-
-### Ops ledger
-
-The writes that can still be taken back: each shell op's before-snapshot and the
-command that produced it, shared by the runner and the surface. Taking one back
-consumes it, so a second attempt says there is nothing there.
 
 ### Settings
 

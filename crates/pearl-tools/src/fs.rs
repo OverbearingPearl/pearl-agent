@@ -1,16 +1,13 @@
-//! fs --- read, edit, and write inside a root, with edits you can take back.
+//! fs --- read, edit, and write inside a root.
 //!
-//! Every write is proved only where a snapshot can take it back: the first edit
-//! to a file saves its original bytes, and `revert` restores them. Edits are
-//! anchored by text, not line numbers, so they survive the file shifting under
-//! them. Paths are confined to the root; the boundary is a copy, not a cage.
+//! Edits are anchored by text, not line numbers, so they survive the file
+//! shifting under them. Paths are confined to the root; the boundary is a
+//! copy, not a cage. Undoing a write is git's job: the line's worktree holds
+//! every change until it is committed.
 
-use std::collections::HashMap;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use crate::snapshots::{Kept, SnapshotStore};
 use crate::tool::ToolError;
 
 /// Resolve a name to a path inside `root`, refusing escapes.
@@ -58,16 +55,10 @@ pub(crate) fn confine(root: &Path, rel: &str) -> Result<PathBuf, ToolError> {
     Ok(root.join(inside))
 }
 
-/// A workspace rooted at a directory, keeping snapshots for revert.
+/// A workspace rooted at a directory.
 #[derive(Debug, Clone)]
 pub struct Workspace {
     root: PathBuf,
-    /// What was there before the first change to each file, or that it did not
-    /// exist. Kept as an id when there is a store to wait in: a run that
-    /// writes a large file does not keep a copy of it to the end.
-    snapshots: HashMap<PathBuf, Kept>,
-    /// Where a snapshot waits instead of in memory, when the caller has one.
-    snapshot_store: Option<Arc<SnapshotStore>>,
 }
 
 /// A run of lines from one file, and what was left behind.
@@ -90,26 +81,9 @@ const READ_BYTES: usize = 16 * 1024;
 
 impl Workspace {
     pub fn new(root: impl AsRef<Path>) -> Self {
-        // An undo of a write is the same promise as an undo of a command,
-        // so out of the box it waits on disk too. A store that cannot be
-        // opened falls back to holding the bytes, which still undoes.
-        Self::with_store(root, SnapshotStore::open().ok().map(Arc::new))
-    }
-
-    /// A workspace that waits in the store its caller already holds. No store
-    /// is opened, so a registry sharing a ledger shares its one store too.
-    pub fn with_store(root: impl AsRef<Path>, snapshot_store: Option<Arc<SnapshotStore>>) -> Self {
         Self {
             root: root.as_ref().to_path_buf(),
-            snapshots: HashMap::new(),
-            snapshot_store,
         }
-    }
-
-    /// Keep the snapshots on disk instead of in memory, in this store.
-    pub fn with_snapshots(mut self, store: Arc<SnapshotStore>) -> Self {
-        self.snapshot_store = Some(store);
-        self
     }
 
     pub fn root(&self) -> &Path {
@@ -142,20 +116,6 @@ impl Workspace {
         rel.to_string()
     }
 
-    fn snapshot(&mut self, path: &Path) -> Result<(), ToolError> {
-        if !self.snapshots.contains_key(path) {
-            // Bytes, not text: a file that is not readable as UTF-8 is still a
-            // file the human may have written, and an undo of it must work.
-            let original = if path.exists() {
-                Some(std::fs::read(path)?)
-            } else {
-                None
-            };
-            let kept = Kept::save(self.snapshot_store.as_deref(), original);
-            self.snapshots.insert(path.to_path_buf(), kept);
-        }
-        Ok(())
-    }
 
     /// Read a file inside the root.
     pub fn read(&self, rel: &str) -> Result<String, ToolError> {
@@ -209,7 +169,7 @@ impl Workspace {
         })
     }
 
-    /// Replace a unique anchor text with new text, snapshotting for revert.
+    /// Replace a unique anchor text with new text.
     pub fn edit(&mut self, rel: &str, anchor: &str, replacement: &str) -> Result<(), ToolError> {
         let path = self.resolve(rel)?;
         let content = std::fs::read_to_string(&path)?;
@@ -220,7 +180,6 @@ impl Workspace {
         if count > 1 {
             return Err(ToolError::AnchorAmbiguous);
         }
-        self.snapshot(&path)?;
         let updated = content.replacen(anchor, replacement, 1);
         std::fs::write(&path, updated)?;
         Ok(())
@@ -245,7 +204,6 @@ impl Workspace {
             }
             probe = probe.replacen(anchor.as_str(), replacement, 1);
         }
-        self.snapshot(&path)?;
         for (anchor, replacement) in edits {
             content = content.replacen(anchor.as_str(), replacement, 1);
         }
@@ -253,34 +211,14 @@ impl Workspace {
         Ok(())
     }
 
-    /// Write a whole file, snapshotting its prior state for revert.
+    /// Write a whole file.
     pub fn write(&mut self, rel: &str, content: &str) -> Result<(), ToolError> {
         let path = self.resolve(rel)?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        self.snapshot(&path)?;
         std::fs::write(&path, content)?;
         Ok(())
     }
 
-    /// Restore one file to its pre-edit state.
-    pub fn revert(&mut self, rel: &str) -> Result<(), ToolError> {
-        let path = self.resolve(rel)?;
-        if let Some(kept) = self.snapshots.remove(&path) {
-            kept.restore(&path, self.snapshot_store.as_deref())?;
-        }
-        Ok(())
-    }
-
-    /// Restore every touched file.
-    pub fn revert_all(&mut self) -> Result<(), ToolError> {
-        let paths: Vec<PathBuf> = self.snapshots.keys().cloned().collect();
-        for path in paths {
-            if let Some(kept) = self.snapshots.remove(&path) {
-                kept.restore(&path, self.snapshot_store.as_deref())?;
-            }
-        }
-        Ok(())
-    }
 }

@@ -25,7 +25,7 @@ claim nobody has built.
 | `pearl-image` | core | Multimodal evidence: a row-held reference and a wire-ready picture part. |
 | `pearl-log` | log | Append-only JSONL log; fold as a projection. |
 | `pearl-sandbox` | adapters | Per-OS confinement for the shell: policy, spawning, Seatbelt/Landlock/AppContainer, and the refusal vocabulary. |
-| `pearl-tools` | adapters | Read, anchored revertible edit, write; the workspace baseline and the discovery scope. |
+| `pearl-tools` | adapters | Read, anchored edit, write; the discovery scope, confined shell helpers and the git worktree helpers. |
 | `pearl-runner` | product | The loop: dispatch, call, drain steering, persist. |
 | `pearl-host` | product | The embedding face: open a log, ground it, place one keyed task, run it, return a structured outcome. |
 | `pearl-tui` | product | The single-focus flat view: badges for awareness, a cursor for attention, the focused task's report below it, naming the act while it runs. |
@@ -809,10 +809,10 @@ thing the tool owned that nobody read.
 `c drop` on a finished row with a worktree never merges anything. It checks the
 tree first: uncommitted changes or commits not in the main line are refused with
 a sentence naming what to do in git; a clean, merged worktree is removed after
-a second `c`, because deleting it deletes its branch. The model's own `revert`
-tool and the ledger of paths a row touched remain: `f` answers "what did this
-row touch?" from the same record, and a shell command's paths come from its own
-before-and-after capture rather than a whole-tree guess.
+a second `c`, because deleting it deletes its branch. The model has no `revert`
+tool and pearl keeps no before-image ledger: `f` answers "what did this row
+touch?" from what the runner read out of git -- the paths its writes named, the
+`git status` of its shell commands and the paths its commits carried.
 
 ### A question is news, never a modal
 
@@ -989,13 +989,10 @@ paths it wrote and the count is how many there were. The report draws both
 above the answer -- `nothing in the tree changed`, `one path changed: made.txt`,
 `3 paths changed: a.rs, b.rs, c.rs` -- because `Done` is a state and a person
 needs to read what the answer changed, not take its word for it. The names come
-from the undo ledger, which records the task behind every write: a named write,
-a shell command's before-and-after difference and a child's landing all leave
-paths that row can own. That attribution matters once two work lines share one
-trunk -- a whole-tree comparison taken across a row would add paths another
-line wrote while this one was reading, and the reader would be told it had
-changed files it never touched. The same paths feed `f` and the undo, so the
-screen and the take-back answer one question (ADR 88). A row restored from an
+from git as the row goes -- each write names its path, a shell command asks
+`git status`, and a commit carries its own paths -- and belong to the row's
+task, never to the whole tree: two work lines can write at once without one
+row claiming the other's files. The same paths feed `f`. A row restored from an
 older log keeps its count and has no names; the count still reads true. A row
 that promised more rounds than it spent adds its two numbers to that line --
 `nothing in the tree changed; promised ~3 rounds, spent 1` -- because a row that
@@ -1635,7 +1632,7 @@ line, and the bare rows under the root share the default line. Each runner
 claims a row whose line nobody holds, then keeps that line until the row
 settles, so two topics progress together while a topic's own parts and two
 loose root rows stay in their old order (ADR 89). The runners share the queue,
-log, ledger, gauge and an `Arc` of the provider; each has its own conversation
+log, gauge and an `Arc` of the provider; each has its own conversation
 state and points its tools at the tree of the line it is carrying. A topic's
 rows write its own worktree, so lines never wait on a write lock; the root
 line is serial with merges. `serve_lanes` waits on a `watch` channel when no
@@ -1661,11 +1658,10 @@ the request, one at a time; the log keeps them, and the row is told once how
 many were left out. A fold is counted on the row and in the gauge, so the
 report says `folded once` when a page actually replaced history.
 
-### Edits are anchored and revertible
+### Edits are anchored
 
-`Workspace::edit` requires a unique text anchor, snapshots the file before the
-first change, and `revert` restores the prior state. Paths are confined to the
-root (ADR 8). Several changes to one file are one call: `edit` also takes
+`Workspace::edit` requires a unique text anchor; undoing a write is git's, on
+the line's worktree. Paths are confined to the root (ADR 8). Several changes to one file are one call: `edit` also takes
 `edits`, an array of `{anchor, replacement}`, applied in order and all or
 nothing -- every anchor is checked against the file the edits before it will
 have left, and one that is missing or ambiguous names itself and leaves the
@@ -1673,36 +1669,28 @@ file exactly as it was. A round per change re-sends the whole conversation to
 learn what one read of the file already knew; the log this was read from held a
 run of four edits to one file that took four rounds.
 
-### Shell ops are revertible by baseline
+### Shell commands are confined and run as they are
 
-Every `bash` op captures a `Baseline` of the workspace before it runs and
-reports its op id -- the id is a handle in the log and in `[op N]` on the tool's
-answer, not something a human has to name; the model's no-argument `revert`
-takes the row back through the ledger (ADRs 66, 136) -- the surface itself has
-no undo key, because the row's commit is git's. The bytes wait in a
-content-addressed store in the system's temporary directory, shared by the whole
-ledger, so an unchanged file is written once for the run and each op keeps a name
-and a length per path (ADR 32). A file that has not changed since it was last
-read is recognised by its modification time and length rather than read again,
-and a mark stamped
-inside the current second is never trusted: 90 ms cold, 1.9 ms warm for the 275
-files of this repository (ADR 35). Pearl's own state -- the log, its claim, a child's log, the
-per-op scratch -- is named where it is opened and left out of every capture and
-every copy, so an undo cannot rewind the conversation that recorded it (ADR 31).
-The shell is the platform's own -- `sh -c` on Unix,
-`cmd /C` on Windows, with the command carried in a batch file where cmd's own
-quoting rules make argv unusable (ADR 19). The command's output is captured
-through a per-op file and reaches the model, so the compiler is the feedback
-channel (ADR 13). A long output is cut at the last whole character its byte
-budget affords, never inside one.
+A `bash` call runs the platform's own shell -- `sh -c` on Unix, `cmd /C` on
+Windows, with the command carried in a batch file where cmd's own quoting rules
+make argv unusable (ADR 19) -- under the OS confinement policy. Its output is
+captured through a scratch file (`.pearl-out`, ignored by git) and reaches the
+model, so the compiler is the feedback channel (ADR 13). A long output is cut
+at the last whole character its byte budget affords, never inside one. What a
+command changed is asked of `git status` afterwards; nothing keeps a copy of
+the tree on either side, and there is no private ledger to pay for, grow or
+disagree with git. A command the human stops is stopped the same way: the wait
+asks the row whether it is still wanted between polls, so no key waits for the
+loop.
 
 ### Work lands as it happens
 
-Every write lands as it happens and a row's writes are taken back together, so
-no step waits for a confirmation. `Runner::step` drains one queued row at a
-time; a topic is a work line whose parts stay serial, and two topics can run
-alongside each other. Every write is recorded as one revertible op with its
-before-snapshot, so one undo puts the row's tree back.
+Every write lands as it happens, so no step waits for a confirmation. The
+framework is git: a line's worktree holds the changes until the row's commit,
+and taking anything back is `git reset`, `git revert` or `git restore` on the
+branch the human is reading. `Runner::step` drains one queued row at a time; a
+topic is a work line whose parts stay serial, and two topics can run alongside
+each other.
 
 Every topic owns a git worktree from its first row, cut from the user's
 current branch and kept under the repository's common git directory, so it

@@ -223,6 +223,41 @@ pub fn head_sha(dir: &Path) -> Option<String> {
     (!sha.is_empty()).then_some(sha)
 }
 
+/// Paths a checkout has changed relative to its index and HEAD: staged,
+/// unstaged and untracked, excluding `.pearl*` scratch files. Read from git,
+/// so nothing private has to remember what a row wrote.
+pub fn dirty_paths(dir: &Path) -> Vec<String> {
+    let Ok(out) = git(dir, &["status", "--porcelain", "-z"]) else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let mut parts = raw.split('\0');
+    let mut paths = Vec::new();
+    while let Some(entry) = parts.next() {
+        if entry.len() < 4 {
+            continue;
+        }
+        let code = &entry[..2];
+        let name = &entry[3..];
+        if !is_pearl_scratch(name) {
+            paths.push(name.to_string());
+        }
+        if code.contains('R') || code.contains('C') {
+            let _ = parts.next();
+        }
+    }
+    paths
+}
+
+/// Whether a path is pearl's own scratch rather than the human's work.
+fn is_pearl_scratch(name: &str) -> bool {
+    name.split('/')
+        .any(|part| part.starts_with(".pearl"))
+}
+
 /// Cut or reopen the worktree a topic owns. The first call cuts it from the
 /// main line's current commit; later calls reuse the tree and its branch, so
 /// a restored queue finds the work it left.

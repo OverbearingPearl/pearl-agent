@@ -1,6 +1,5 @@
-//! Stories for pointing a tool registry at a topic's own worktree. The
-//! ledger stays shared so the human's undo still sees every row, while the
-//! workspace root follows the line.
+//! Stories for pointing a tool registry at a topic's own worktree: the
+//! workspace root follows the line, and each line reports its own paths.
 
 use pearl_runner::{Policy, ToolRegistry};
 use rstest::rstest;
@@ -9,19 +8,17 @@ use tempfile::TempDir;
 
 #[rstest]
 #[tokio::test]
-async fn given_a_fork_of_one_registry_when_the_fork_writes_then_the_parent_ledger_sees_the_op() {
+async fn given_a_fork_of_one_registry_when_the_fork_writes_then_its_paths_are_its_own() {
     let dir = TempDir::new().unwrap();
     let parent = ToolRegistry::new(dir.path(), Policy::Full);
     let mut forked = parent.fork();
+    forked.for_task("row-a");
     let out = forked
         .call("write", json!({"path":"a.txt","content":"hello"}))
         .await;
     assert!(!out.is_error, "the fork could not write: {}", out.content);
-    assert_eq!(
-        parent.ledger().list().len(),
-        1,
-        "the fork kept its own ledger instead of sharing the launch's"
-    );
+    assert_eq!(forked.paths_of("row-a"), vec![String::from("a.txt")]);
+    assert!(parent.paths_of("row-a").is_empty());
 }
 
 #[rstest]
