@@ -72,7 +72,8 @@ pub fn words(root: &Path, policy: Policy, network: Network) -> String {
         "the human reads what taking it costs before pressing the key. Each move is a plain ",
         "statement of what the next action is -- never a question, a permission request, or ",
         "an offer (\"shall I ...\", \"we could ...\"): write \"fix: commit these two ",
-        "files\", not \"shall I commit these two files?\".\n\n",
+        "files\", not \"shall I commit these two files?\". A row PEARL opened itself goes ",
+        "on until its block names nothing left, and then ends with no block.\n\n",
         "End the task with a reply that calls no tool; that reply is the answer the human reads."
     );
     body.replace("{root}", &root.display().to_string())
