@@ -1123,6 +1123,11 @@ pub struct App {
     /// it moved; the same rows are handed back until one of the fields they
     /// were made of moves.
     pub(crate) list: std::cell::RefCell<Option<crate::view::Listed>>,
+    /// The draft's key table, as the style and vim's mode last built it.
+    /// Building it means asking the editor for its whole table and binding the
+    /// host's three keys over it; doing that once per typed character charged
+    /// every key press for a table nothing had changed.
+    pub(crate) draft_keys: std::cell::RefCell<Option<(Keys, pearl_vim::Mode, std::rc::Rc<KeyMap>)>>,
     pub keys_capable: bool,
     /// The task the cursor was on, and the state it was in, as of the last
     /// frame. A task that settles has to be noticed once: noticed twice it
@@ -1223,6 +1228,7 @@ impl App {
             show_thinking: false,
             report: std::cell::RefCell::new(None),
             list: std::cell::RefCell::new(None),
+            draft_keys: std::cell::RefCell::new(None),
             gauge: Gauge::new(),
             balance_slot: None,
             balance_signal: None,
@@ -1796,17 +1802,10 @@ impl App {
 
     /// Move the focus by `delta` within the flat view, clamped to the ends.
     fn move_focus(&mut self, delta: isize) {
-        let ids: Vec<NodeId> = self.queue.view_ids();
-        if ids.is_empty() {
-            return;
-        }
-        let current = self
-            .queue
-            .focus()
-            .and_then(|f| ids.iter().position(|i| *i == f))
-            .unwrap_or(0);
-        let next = (current as isize + delta).clamp(0, ids.len() as isize - 1) as usize;
-        let _ = self.queue.focus_on(ids[next]);
+        // The walk and the move happen under the queue's one lock: a key that
+        // copied every id out of the lock to find its neighbour charged the
+        // human for the length of the whole list on every press.
+        self.queue.focus_step(delta);
     }
 
     /// Where the attention goes when the task in front of you settles: away

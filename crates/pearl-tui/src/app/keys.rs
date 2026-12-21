@@ -954,9 +954,23 @@ impl App {
     /// hands the task in and `⇧⏎` breaks the line -- that rebinding is the
     /// whole reason the tables belong to the host. Vim's Normal mode gets no
     /// break: a newline is not something a mode that only moves can type.
-    pub(super) fn draft_map(&self) -> KeyMap {
+    pub(super) fn draft_map(&self) -> std::rc::Rc<KeyMap> {
         let style = self.settings.keys();
         let vim = self.vim.mode();
+        if let Some((was, mode, map)) = self.draft_keys.borrow().as_ref()
+            && *was == style
+            && *mode == vim
+        {
+            return std::rc::Rc::clone(map);
+        }
+        let map = std::rc::Rc::new(self.draft_map_of(style, vim));
+        *self.draft_keys.borrow_mut() = Some((style, vim, std::rc::Rc::clone(&map)));
+        map
+    }
+
+    /// The table itself: built once per style and vim mode, and kept by
+    /// `draft_map` so a key press does not rebuild it.
+    fn draft_map_of(&self, style: Keys, vim: pearl_vim::Mode) -> KeyMap {
         let map = match style {
             Keys::Plain => pearl_text::plain(),
             Keys::Emacs => pearl_emacs::map(),
