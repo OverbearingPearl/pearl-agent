@@ -1062,6 +1062,19 @@ impl Queue {
         self.tree().view_ids()
     }
 
+    /// How many rows the flat list holds, without building it: a pane that
+    /// only divides the screen asks for a count, and a count is not a walk
+    /// that copies every node out of the lock.
+    pub fn view_len(&self) -> usize {
+        self.tree().visible_count()
+    }
+
+    /// Move the cursor `delta` rows down the level in view, clamped to its
+    /// ends: one motion, one lock, no list copied out of it.
+    pub fn focus_step(&mut self, delta: isize) -> Option<NodeId> {
+        self.tree().focus_step(delta)
+    }
+
     /// Whether a node is on the level the surface is showing.
     pub fn shows(&self, id: NodeId) -> bool {
         self.tree().shows(id)
@@ -3060,19 +3073,56 @@ impl Tree {
         // topic holds work, and a part the human cannot see is a part they
         // cannot move, stop or read. The parts are drawn stepped in, so the
         // shape of the line of work is the shape of the rows.
-        let mut out = Vec::new();
-        let mut at = 0;
-        let mut rows: Vec<NodeId> = ids.to_vec();
-        while at < rows.len() {
-            let id = rows[at];
-            at += 1;
+        // The walk carries its own stack instead of splicing the parts into the
+        // row list: a splice per node moves every row after it, which made one
+        // walk cost the square of the list -- under the lock the runner waits
+        // on. Here every row is visited once and written once.
+        let mut out: Vec<NodeId> = Vec::with_capacity(ids.len());
+        let mut stack: Vec<NodeId> = ids.iter().rev().copied().collect();
+        while let Some(id) = stack.pop() {
             let Some(node) = self.nodes.get(&id) else {
                 continue;
             };
             out.push(id);
-            rows.splice(at..at, node.children.iter().copied());
+            stack.extend(node.children.iter().rev().copied());
         }
         out
+    }
+
+    /// How many rows the level in view holds, without building the list: a
+    /// count is all a division of the screen needs.
+    fn visible_count(&self) -> usize {
+        let ids: &[NodeId] = match self.scope {
+            None => &self.roots,
+            Some(id) => self.node(id).map(|n| n.children.as_slice()).unwrap_or(&[]),
+        };
+        let mut count = 0;
+        let mut stack: Vec<NodeId> = ids.iter().rev().copied().collect();
+        while let Some(id) = stack.pop() {
+            let Some(node) = self.nodes.get(&id) else {
+                continue;
+            };
+            count += 1;
+            stack.extend(node.children.iter().rev().copied());
+        }
+        count
+    }
+
+    /// Move the cursor `delta` rows down the level in view, clamped to its
+    /// ends, under the one lock and leaving no copy of the list behind.
+    fn focus_step(&mut self, delta: isize) -> Option<NodeId> {
+        let rows = self.visible_ids();
+        if rows.is_empty() {
+            return None;
+        }
+        let current = self
+            .focus
+            .and_then(|f| rows.iter().position(|id| *id == f))
+            .unwrap_or(0);
+        let next = (current as isize + delta).clamp(0, rows.len() as isize - 1) as usize;
+        let id = rows[next];
+        self.focus_on(id).ok()?;
+        Some(id)
     }
 
     fn view_ids(&self) -> Vec<NodeId> {

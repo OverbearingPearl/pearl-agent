@@ -397,7 +397,10 @@ fn live_line(number: usize, ms: u64, first: Option<u64>, width: usize) -> String
 /// jumps a different number of rows than the window shows is a page key that
 /// lies about what a page is.
 pub fn pane_rows(app: &App, height: u16) -> (u16, u16) {
-    let count = app.queue.view_ids().len();
+    // A count, not the list: the panes are decided every frame, and the ids
+    // were being walked and copied out of the queue just to be dropped the
+    // line after. The count is the same walk without the allocation.
+    let count = app.queue.view_len();
     // A hole is a row the list draws, so the list is sized with it: a pane that
     // counted only the queue's own rows would clip the hole it draws whenever
     // the list filled the pane exactly -- and the hole is the way back.
