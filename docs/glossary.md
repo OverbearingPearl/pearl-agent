@@ -31,9 +31,8 @@ fold's page are the log's, not the model's (ADR 36).
 
 ### Queue
 
-The node tree the human edits while the runner works. A tree in data, a
-single-focus flat list in view. Persisted outside the model context so fold
-cannot drop it. The core mechanism (ADR 2).
+The flat list of rows the human edits while the runner works. Persisted outside
+the model context so fold cannot drop it. The core mechanism (ADR 2).
 
 ### Runner
 
@@ -44,21 +43,19 @@ tree (ADR 17).
 
 ### Node
 
-One entry in the queue tree, with an id (`NodeId`), a form, a state, a steering
-log, an optional frame, an optional question, and children. A node is not
-necessarily a task: a topic is a node that runs none of its own work. A parent
-finishes only when its children settle.
+One entry in the queue, with an id (`NodeId`), a state, a steering log, an
+optional frame, an optional question, and the fixed line it belongs to
+(`line`). Every node is a task now: there is no parent or child.
 
 ### Task
 
-A node whose form is `Task`: it runs, is priced, and settles. `a` and
-`Request::task` make one. A topic is not a task, because it runs nothing
-itself; a row is not always a task, because a topic wears a row too.
+A node that runs, is priced, and settles. `a` and `Request::task` make one;
+every node in the flat queue is a task.
 
 ### Row
 
-The line the surface draws for one node, task or topic: what the human moves,
-focuses, and reads a badge on. A row is the view of a node, not a second kind
+The line the surface draws for one node: what the human moves, focuses, and
+reads a badge on. A row is the view of a node, not a second kind
 of work. The screen's words say row because the screen is what the human sees;
 `task` is kept for the thing that runs, and `node` for the tree. "Add a task at
 the cursor's row" is two true words: the new entry is a task, and the place it
@@ -83,39 +80,25 @@ A new node at the end of the queue, so the list reads in the order the human
 typed it. Distinct from steering, which annotates an existing node, and from
 placing a taken request after the focus, which is a deliberate reorder.
 
-### Take and place
+### Place and edit
 
-The editing model: `take(id)` lifts an unexecuted node into the hand as a
-`Request`, the human edits it, and `place(request, position)` puts it back at a
-new position or as steering. Append, insert and reorder are one move; a
-rewrite changes a live task's objective without taking it out of the list.
+The editing model: `Request` is a task not yet placed, `Position` says where it
+lands (`After` the focus, `Last` at the end, `Now` at the front), and `place`
+puts it on the list. `a` appends, `i` inserts after the focus, `r` rewrites a
+live objective in place, and `s` steers or answers. There is no lifted hand and
+no level to aim at: the list is flat.
 
 Placing is not starting. Words a human writes are placed **held** -- the row
-stands where they aimed it and the runner passes over it -- because composing a
+stands where they put it and the runner passes over it -- because composing a
 list is the one moment they are not ready to pay for it. `␠` lets one row go,
-`!` lets that row and every row after it go. Work the runner writes is placed
-free: a part of a task being divided is work already under way, and a part that
-waited would park the line with nothing on the screen to say why.
+`!` lets every paused row and waiting question go.
 
-### Hand
+### Fixed line
 
-The lifted node: `t` takes a row off the list and keeps it whole, parts and all.
-`a` puts it back where the cursor is, `i` at the front, `r` renames it, and
-`␛` gives it back the place it came from -- a lift is a move half made, not a
-discard. A lift changes a place and nothing else: a row at work goes on working
-while it is carried, a stopped row lands stopped, and `t`, `a` and `␛` never
-start or stop anything, so the hand needs no refusal and offers the row's own
-badge as the whole answer (ADR 80).
-
-### Topic
-
-A root node that holds work and runs none of it: `A` starts one, its parts run in
-their own time, holding it holds them all, and it is done when they are. `c` is
-three readings of one key on a place: `c dissolve` takes it apart while none of
-its parts has run, `c cancel` stops the whole line once one has, and `c drop`
-takes a finished one off the list -- with the parts it held, which were the
-place's. Dropping one topic on another merges them: the parts move in and the
-empty topic goes.
+A work line that stands on a git worktree, a branch and a base commit. Every
+row belongs to one (`Line` is first-class); the default line is the launch
+directory on its current branch. Rows on one line run serially, lines run in
+parallel, and a row's end commits on its line's branch.
 
 ### Draft
 
@@ -318,42 +301,32 @@ terminal that refuses gets the text in a file whose path the notice names.
 
 ### Lane
 
-The serial unit a runner claims: one topic's work line, or the shared default
-line. Rows on one lane run one at a time; lanes run alongside each other.
+The serial unit a runner claims: one fixed work line. Rows on one lane run one
+at a time; lanes run alongside each other.
 
 ### Work line
 
-A serial conversation the runner hands out one row at a time. A topic is a
-work line of its own; all bare rows under the root share the default line.
-A launch runs several work lines at once; the rows on one line stay serial.
+A fixed line (git worktree, branch, base commit) the runner hands out one row
+at a time. A launch runs several work lines at once; the rows on one line stay
+serial.
 
 ### Worktree
 
-The git worktree a topic owns from its first row, cut from the user's current
-branch under the repository's common git directory. Its rows write there
-without a write lock; a settled row commits there and queues a merge for the
-main line.
-
-### Merge queue
-
-The merges topics have asked the main line to carry in, in order. The main
-line takes the oldest when it is idle; a conflict opens a resolve row at the
-root (ADR 132).
+The git worktree a fixed line owns: created with `git worktree add` (or adopted
+from an existing checkout), on its own branch from a base commit. Its rows write
+there without a write lock; a settled row commits there. Pearl never merges,
+syncs or removes worktrees behind the human's back — those are plain git.
 
 ### Trunk
 
-The tree the human's own directory is, on the branch they have checked out.
-The root line works there and queued topic merges land there.
+The tree the human's own directory is, on the branch they have checked out. The
+default line works there; other lines are worktrees of their own and merge with
+git.
 
 ### Thinking
 
 What the model worked out before answering, when the endpoint sends it. Kept in
 the log and on the node, folded on screen, never replayed as input.
-
-### Nesting
-
-Putting a part under a task (`n`). The parts run first, depth-first, and the
-whole reads what they found; a held part holds its subtree.
 
 ### Page
 

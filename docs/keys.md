@@ -17,29 +17,29 @@ DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
 ## The surface
 
 `pearl` with no argument opens the surface, because the surface is the program:
-a flat list you edit by keyboard.
+a flat list you edit by keyboard. Every row belongs to a fixed **work line** —
+a git worktree, a branch and a base commit. Rows on one line run one at a time;
+two lines run beside each other. The default line is the launch directory on
+its current branch. A row's end commits its changes on its line's branch;
+merging, rebasing or removing a worktree is plain git.
 
-- `a` appends a task; `t` takes one into the hand keeping what it is doing.
-- `a`/`i` places it after this row or at the front of its level; `r` rewrites a
-  live objective; `s` steers the running one; `n` nests a part.
+- `a` appends a task; `i` inserts one just after the focused row; `r` rewrites
+  a live objective; `s` steers a queued or running row, or answers a waiting
+  question.
 - `␠` pauses or starts a row. A just-written row waits in `⋄` until released.
-  On a topic it starts or stops the parts inside it without touching what is
-  already running.
-- `!` lets every stopped row go on: paused rows and waiting questions resume
-  and the hold a launch put on unfinished rows is lifted, while a row that is
-  already running and a `⋄` row you wrote and never started stay where they
-  are. `c` cancels a live row; on a finished row it drops it from the list; on
-  a topic none of whose parts has run it dissolves the place. Dropping a row
-  that owns a worktree is checked against git first: uncommitted changes or
-  commits not in the main line are refused with a sentence, and a clean,
-  merged worktree is removed only after a second `c`, because the branch goes
-  with it. Nothing is merged for you. `/` asks beside the work; `q` leaves at
-  once when nothing is running, starts a graceful stop while a row is in
-  flight, and a second `q` forces the exit.
+- `!` lets every stopped row go on: paused rows and waiting questions resume,
+  while `⋄` rows you wrote and never started stay where they are.
+- `c` cancels a live row; on a finished row it withdraws it from the list. The
+  line's branch and worktree are untouched: no branch is deleted and nothing is
+  merged for you. `q` leaves at once when nothing is running, starts a graceful
+  stop while a row is in flight, and a second `q` forces the exit.
 - `⇧⏎` breaks a paragraph (`M-⏎`, `C-j` in emacs); `Tab` gives the keys back to
   the queue while the words wait; `Esc` puts a draft down.
 - `y` copies the focused task — words, notices, answer — to the clipboard.
-- Paste the path of a saved picture into `s`/`n`/`r` to stage it for that row;
+- `v` reads the focused task's whole request; `T` shows its reasoning; `f`
+  shows the files git says the row touched; `1|2|3` chooses the panes; `d`
+  opens telemetry; `?` lists the keys.
+- Paste the path of a saved picture into `s`/`r` to stage it for that row;
   the draft says how many are attached, and `␛` drops them with the words.
   A model without image input refuses the picture. When a row says it needs a
   picture, `s` and a pasted path are the answer — words are optional. The
@@ -85,7 +85,8 @@ git commit, and reverting a move, a row or its files is git (`reset`,
 ## The command line
 
 `pearl run` is the one task you fire and forget; `pearl queue` is the same
-surface as the default, kept as a name. `-C`/`--root` names the tree the tools
+surface as the default, kept as a hidden alias. `pearl render` prints the
+current surface (`--part all|screen|report|list`). `-C`/`--root` names the tree the tools
 read and write in, and a relative `--log` lands there: `pearl -C ../other` works
 on another project without the shell standing in it.
 

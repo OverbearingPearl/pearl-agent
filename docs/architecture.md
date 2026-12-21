@@ -28,7 +28,7 @@ claim nobody has built.
 | `pearl-tools` | adapters | Read, anchored edit, write; the discovery scope, confined shell helpers and the git worktree helpers. |
 | `pearl-runner` | product | The loop: dispatch, call, drain steering, persist. |
 | `pearl-host` | product | The embedding face: open a log, ground it, place one keyed task, run it, return a structured outcome. |
-| `pearl-tui` | product | The single-focus flat view: badges for awareness, a cursor for attention, the focused task's report below it, naming the act while it runs. |
+| `pearl-tui` | product | The single-focus flat view: badges for awareness, a cursor for attention, the focused task's report below it, naming the act while it runs. A line is a fixed git worktree/branch; rows are flat. |
 | `pearl` | product | The command line: shape a queue, run it, watch it flow. |
 
 The policy that folds older tool outputs and watches a row's cache share lives
@@ -139,32 +139,28 @@ flowchart TD
 
 ## Mechanisms
 
-### The queue is a tree in data, a flat list in view
+### Rows are flat, and a fixed line is their git worktree
 
-The data is a tree: a task can hold nested tasks. The
-view is always a single-focus flat list at the current level — narrow to a
-subtree, drill in and out. Parallelism is shown as status badges you scan;
-attention is the one cursor. The human edits a flat list and navigates, never the
-tree directly (ADR 11).
+The queue is a flat list of rows. There is no root/topic hierarchy, no
+narrowing and no lifted hand: a row is either in the list or gone. What a row
+belongs to is a **Line**, a first-class fixed work line that stands on a git
+worktree, a branch and a base commit. Every row has a line (`Line` is the
+unit the runner locks: two rows on one line run one after another, two lines
+run beside each other), and the default line is the launch directory on the
+branch it is already on. A new line is added with its own worktree and branch;
+removing a line or merging its work is plain git, not a Pearl operation
+(ADRs 138, 139).
 
-Nesting is a decomposition, so the scheduler is depth-first: a node's unsettled
-children run before the node itself, and the node's first request carries what
-each settled child found (`<title>: <result>`, a failure included). A held child
-holds itself and what is under it, not the row beside it: the human paused that
-work, and a detail of it is still that work. The parent waits while any part is
-held, but a ready sibling can go. A failed child does not hold the parent: the
-parent reads the failure and decides, rather than being stranded by a part that
-could not be done. `n` nests a part under the focused task.
-
-Below the list is the report of the focused task: its reply, or its failure
-reason, or — while it runs — the act it is on, or `no report yet` if it has not
-started. The loop calls `queue.note(id, act)` before it asks the model and before
-each tool call, naming the tool and the path or command it touches; a note is
-presentation, so a node that has been cancelled refuses it and the work goes on. The list takes the rows its tasks need up to half the
-surface and the report takes the rest, showing the tail so the newest line is the
-one in front of the eye. Reading is not a mode you enter — the queue is what the
-attention rests on while the agent generates, and the report is what it reads
-while shaping the next task.
+Below the list is the report of the focused row: its answer, failure reason,
+bills, the line it stands on, or — while it runs — the act it is on, or
+`no report yet` if it has not started. The loop calls `queue.note(id, act)`
+before it asks the model and before each tool call, naming the tool and the
+path or command it touches; a note is presentation, so a row that has been
+cancelled refuses it and the work goes on. The list takes the rows its tasks
+need up to half the surface and the report takes the rest, showing the tail so
+the newest line is one in front of the eye. Reading is not a mode you enter —
+the queue is what the attention rests on while the agent generates, and the
+report is what it reads while shaping the next task.
 
 The wheel is an input like a key, not a second focus. A wheel event carries a
 cell but no window, so the view leaves the queue and report rectangles where it
@@ -180,9 +176,8 @@ A key that does not apply is refused by the queue, and the surface shows the
 reason on a line above the keys: `pause: this task is done, needs queued or
 running`. The message speaks of the state, not the id — the id is a handle
 for the program, while the state is what the badge on the screen already says.
-A refused placement puts the request back in the hand, so a rejected move never
-swallows what the human typed. The notice clears on the next action that works,
-or on `␛`.
+A refused move leaves the request exactly as the human typed it. The notice
+clears on the next action that works, or on `␛`.
 
 ### Thinking is kept, not replayed
 
@@ -387,19 +382,19 @@ how many times you pressed the last one.
 
 ### One table of keys, one order for help, the row's own order
 
-`VERBS` is the single table: **start** (a add, A make the row a topic), **look**
+`VERBS` is the single table: **start** (a add, i first), **look**
 (`1|2|3` panes, then `v` read, which help names and the row leaves out; the
-style's motions live on the windows themselves), **work** (i first, t take,
-r rewrite, s steer, n nest, ␠ pause, R retry, ! resume, c cancel, and the two readings
-the same key takes elsewhere -- `c dissolve` and `c drop`), **record** (f files,
+style's motions live on the windows themselves), **work** (r rewrite, s steer,
+␠ pause, R retry, ! resume, c cancel, and the reading the same key takes on a
+settled row -- `c drop`), **record** (f files,
 y copy), **look** (T reason), **set** (m/M model, e/E effort, w/W
 window, `\\` keyboard, S save, `:`, q quit). The table names the plain key;
 `styled_key()` gives vim its own spelling where a bare letter is already a
 motion, so files is `F` there and `f|b` still page. `key_groups()` and
 `help_groups()` both read it, so the row and `?` are one membership and one set
 of words: a key named in one and missing from the other was a bug the two
-tables made possible. A row may be help-only --
-`v`, `n`, `X` and the knobs carry no words for the row.
+tables made possible. A row may be help-only -- `v` and `X` carry no words for
+the row.
 
 The order is two orders, and the difference is how each is read. Help keeps the
 table's, because there a group is a page and pages are found by scrolling to
@@ -426,50 +421,29 @@ never changes, so an eye that learned the row keeps its place as the words move.
 Help carries every verb with both words, since it is the list a human reads when
 the row has already gone quiet.
 
-`c` is the one key that carries three verbs, and the row and the key read the
-same question to choose among them: `c dissolve` on a place nobody has touched,
-whose parts then stand where it stood; `c cancel` on a line under way, which
-stops whole the way a task does; `c drop` on a settled row, which takes it off
-the list -- and a settled place takes its parts and their messages with it, because
-what a place held is the place's. Where two readings would both be taken, the
-one that keeps the work wins: a topic with nothing in it is dissolvable and
-cancellable at once, and dissolving leaves the parts on the list.
-
-Answering that question honestly took a fact the state cannot carry. A topic
-has no lifecycle of its own -- it runs no round, so a part in flight leaves it
-`Queued` while the line is plainly under way -- and a table reading the node's
-own state offered to take apart lines that had already spoken, which the queue
-then refused. So the tree reads the state of the work inside a place
-(`parts_started`, `state_read`) before it asks the table, and the refusal that
-takes a topic apart reads the same fact from the same place: the row, the key
-and the sentence the refusal says are one answer, not three.
+`c` carries two verbs on a row, and the row and the key read the same question
+to choose between them: `c cancel` on a line under way stops whole the way a
+task does, and `c drop` on a settled row takes it off the list. Dropping a row
+touches no branch and no worktree: the commit stays on the line's branch and
+git decides what happens to it. There is no dissolve and no lift, so a key
+never has to ask whether a place has been touched.
 
 That is the whole rule, and it also decides which keys the row leaves out:
-A key that asks for words refuses at the key when the focused task cannot take
+a key that asks for words refuses at the key when the focused task cannot take
 them: `s` on a finished task says what the task is instead of opening a line the
 queue would empty-handed refuse on Enter, and words already being typed when a
 task finishes are kept -- put down, with the refusal on the notice -- because a
-sentence typed once should not have to be typed twice. `v` reads a task's request, the knobs change a number the header already prints
-beside the key, and `a`/`i` are dead unless something is in the hand. `y` is in
-the row because it acts on the focused task like every other row key and its
-outcome is a line in the notice, not a finger on a dial. A key the
+sentence typed once should not have to be typed twice. `v` reads a task's
+request, the knobs change a number the header already prints beside the key,
+and `y` is in the row because it acts on the focused task like every other row
+key and its outcome is a line in the notice, not a finger on a dial. A key the
 row never prints is one the human meets in help, which is why help carries all
 of them even when the header repeats the knob's name: the header answers "what
 is it now", help answers "what can I press".
 
-While a task is in the hand the row says what is held -- `in hand: <title>` --
-and how to give it back: `a` and `i` place it, and `␛` returns it to the place
-it was taken from, because a lift is a move half made and a mis-tapped `t` must
-not cost a row. The list keeps the hole: a dim `· <title> (in hand)` stands in
-the place the row will go back into, so the move is visible while it is half
-made.
-and stops there. It is one line about one body of work, not a second key list
-to keep in step with the first; the keys that act on it are in help with every
-other key. Pause is one key, `␠` (the space bar), because hold and run are
-the same question asked of two states; two letters made the human read the node
-before choosing. `r` rewrites the objective in place, running or queued: moving
-a task through the hand would lose both its place and the work already done on
-it.
+`r` rewrites the objective where it stands, queued or running: the node keeps
+its place and its completed work, and a running loop is told to re-plan around
+the new objective at its next boundary.
 
 The keys that move a window are written on that window's own rule, right-
 aligned: the name of what the window shows stays at the left, and the keys that
@@ -535,7 +509,7 @@ carries its sentence in both languages. The row has room for a name; a name with
 nobody presses. The look group is a line per window rather than a line per
 motion kind -- `queue  ⇧⇩ one task⋮ PgUp|PgDn one screen⋮ Home|End the first
 task and the last` -- because the keys are what the eye is scanning for, and a
-topic per motion made a three-fact list nine lines long. The two look keys no
+hint per motion made a three-fact list nine lines long. The two look keys no
 window owns follow those lines: the panes key, which moves the whole surface,
 and `v`, which reads a request in full. Help is where the hint's short words
 get their sentence: the rule says `task`, `screen`, `ends`, and these rows say
@@ -608,11 +582,10 @@ stale the moment that table changes -- which is exactly how a human came to ask
 whether `C-k` existed at all. `KeyMap::unreachable` still reports what the
 terminal folds, so a host that prints an editor row can print it truthfully.
 
-A message names the task it was spoken for, and a topic is read off that task's
-row, so lifting a finished task onto another topic carries its messages with it
-(the stamp written when the message was recorded is only the fallback for a task
-that has left the list). Joining refuses one thing: work in flight, whose next
-round is already being written.
+A message names the task it was spoken for, so a row that stays on the list
+keeps its messages through every edit (the stamp written when the message was
+recorded is only the fallback for a task that has left the list). Joining
+refuses one thing: work in flight, whose next round is already being written.
 
 Four rules keep that from overflowing:
 
@@ -620,9 +593,7 @@ Four rules keep that from overflowing:
   report is already on disk and the queue is written down. It grows one row
   per line, to `clamp(height/3, 1, 8)` and never past what the window can
   spare, then scrolls with the caret.
-- **A topic's row is a topic: `✚ parser  1/2` says how many of its parts have
-settled, so the human can see the line of work closing without opening it. A
-row is one line tall.** A task holding a paragraph shows its first line,
+- **A row is one line tall.** A task holding a paragraph shows its first line,
   `…`, and `(v shows it all)`; the whole of it is behind `v`.
 - **`Tab` is one stop, not a ring.** It takes the keys to the queue and brings
   them back to the words, so reading the report while writing costs one
@@ -674,16 +645,15 @@ drew.
 ### The answer is drawn through its own marks
 
 A model answers in markdown, and the report used to print the syntax of it: a
-topic arrived as `### 一句话`, a list as dashes in the first column, a code
+heading arrived as `### 一句话`, a list as dashes in the first column, a code
 block as three backticks and a gap under them. The console owns presentation and
 the log owns none (ADR 26), so the marks are read once, in
 `crates/pearl-tui/src/marks.rs`, on the way to the glass: the log still holds
 the model's answer and only its drawing knows the answer was written in
-markdown. A topic is drawn bold and, in the first two levels, underlined with
+markdown. A heading is drawn bold and, in the first two levels, underlined with
 a rule; bullets and numbers keep a hanging indent so a second row lines up under
-the words; a part steps in at its own depth, badge and bill included, behind a
-`↳`; inline code is underlined, `**strong**` is the weight and a third
-level of topic is weight plus italic; a fence
+the words; inline code is underlined, `**strong**` is the weight and a third
+level heading is weight plus italic; a fence
 becomes a left edge with its language named; `>` becomes an edge too; a line of
 nothing but rule characters is a rule.
 
@@ -708,73 +678,30 @@ without a kind leaves the column blank rather than guessing one; a word before a
 colon that is not one of the four is part of the sentence. The rounds' own
 hard-limit continuation opens a row only from a block that named its gap.
 
-### A level is a place, and the topic names it
+### A row is flat, and a line is a git worktree
 
-`narrow` moves the view into a task's parts and `unnarrow` comes back out; `⏎`
-goes in and `u`/`⌫` come out in every style, with `⇨`/`⇦` beside them in plain,
-`l`/`h` in vim and `^` in emacs. The topic reads `queue 1-2 of 2 in "fix the
-parser"`, because "(narrowed)" said that you moved without saying where to, and
-the way back was a key you had to trust.
+The list has one level: every row is drawn at the same indent, and no key
+steps into or out of anything. A row belongs to a fixed **Line**, and the line
+is the only work boundary: the runner locks a line while one of its rows runs,
+so two rows on one line stay serial while two lines progress together. The
+report names the line a row stands on (`line  name · path · branch`); the list
+shows a `⑂ name` mark only when more than one line exists, since a single
+default line needs no mark on every row.
 
-The level is not only what the cursor is standing on. A row that holds work --
-a topic, or a task with steps of its own -- is a place words can go into, so
-standing on a topic means the words land inside it: `i` on a topic puts the new
-task first among its parts, and a topic that had finished is reopened for the
-work it is given -- Queued again, so the runner reads it, and still stopped, so
-the new part waits with the rest until `␠` (ADR 81). That reading alone has a hole in it. A root that holds nothing but
-topics has no row to put a root task beside, so no new root task can be written
-at all, and a part lifted out of a topic has nowhere to land that is not
-another topic. The level therefore has to be a thing that can be said as well as
-read: `u` steps the words out of the row the cursor stands on, and the answer
-holds until the cursor moves.
-
-In the queue that is one field. `place_level` answers where a typed task lands,
-and the answer is either the cursor's reading or a level named outright -- `Aim`
-in `queue.rs`. Any move of the cursor, a step into a topic, a narrow and an
-unnarrow all put it back to the cursor's reading, because a level said about one
-row is not a claim about the next; a lift pins it to the level the lifted row
-came from, so the hand is not re-read through a topic it was handed. The prompt
-says which level it is while the words are typed (`append in "parser": `,
-`append at the root: `), and the row that lands says where it went. Nothing
-about a landing spends anything: a row a human types lands stopped in every
-place, inside an empty topic, a stopped one and one that is at work, so the same
-key costs the same at every moment (ADR 81). A landing that carries a row
-already finished says so, because a settled answer filed into a line is a thing
-the human meant and the line would otherwise look like work.
-
-The rule answers two questions and used to answer them with one phrase. The list
-is a level: `in "parser"` while the view is inside it. The words are aimed at a
-level, which is the cursor's reading and can be a topic the list is not inside.
-So the rule names the view, and adds the aim only when the two are different:
-`queue 1-1 of 1 → in "parser"` on a list of roots says `a` goes in there, where
-`in "parser"` alone would have claimed the rows themselves were parser's. The
-hand's row says the same place while a row is carried, in the same words: `in
-hand: one⋮ → at the root⋮ a place⋮ ␛ put back …`, or `→ into "parser"` when
-the drop is a merge.
-
-A move has no undo key: `a` is the landing and moving the row again is how a
-wrong landing is repaired. A merge is not undoable because it spends a title,
-so dropping a topic on a topic asks twice and the second press is the one that
-does it.
-
-A move is a place change. The hand carries a row and asks it nothing: `a` and
-`␛` write no state, so a row at work goes on working while it is carried and
-a stopped row lands stopped (ADR 80). Nothing is refused -- a row with a part at
-work can be lifted, because a round's entries name the task and not the level
-the row stood on -- and the row's own badge is what tells the human whether the
-lift is free. A part that settles while its topic is in the hand is reported to
-the place when the row lands, so a line whose last part finished in the hand
-reads as finished rather than staying open on a part that is over.
+A line is created as a git worktree on its own branch from a base commit (or
+adopted from an existing worktree). Nothing merges, syncs or removes worktrees
+behind the human's back: merging a line's branch, rebasing it, and deleting a
+worktree after its work has landed are plain git commands. A row's end commits
+its changes in its own line's worktree, and a drop only takes the row off the
+list; the branch keeps the commit until git is told otherwise (ADRs 136-139).
 
 ### The screen goes where the attention is
 
 Two panes, a rule under each rather than a box around each: the sides of the
 screen hold text. The list windows around the cursor and says where the window
 sits in the whole (`queue 33-40 of 40`), so a long queue never hides the task
-being worked. It names the view when the view is a topic (`in "parser"`), and
-points at the level the words are aimed at when that is somewhere else
-(`→ in "parser"`): a part drawn at the root is inside its topic, and a header
-that said only "queue" would name a place nothing lands in. The report follows the newest line, and `PgUp`/`PgDn` hold it back
+being worked. It names the line count when more than one line exists, and the
+report names the focused row's line. The report follows the newest line, and `PgUp`/`PgDn` hold it back
 to read; moving the cursor resumes following, because a new task's answer should
 not arrive behind a scroll offset from the last one. The cursor is the
 attention, so the queue moves it and never the other way round: `a` and `i` put
@@ -799,20 +726,19 @@ window's edge and which the terminal still does better.
 ### History is git's, not a second ledger's
 
 The surface has no undo key. `z` and `Z` were removed with the before-image
-ledger and the move-undo stack they drove: a line that finishes is a git commit,
-a topic's line lives in a worktree of its own, and undoing a landing, a row or
-its files is git -- `reset`, `revert`, `restore` -- on the branch the human is
-already looking at. Two histories of the same tree disagreed the moment either
-one moved, and a second copy of every written byte on disk was the largest
-thing the tool owned that nobody read.
+ledger and the move-undo stack they drove: a row that finishes is a git commit
+on its line's branch, and undoing a row or its files is git -- `reset`,
+`revert`, `restore` -- on the branch the human is already looking at. Two
+histories of the same tree disagreed the moment either one moved, and a second
+copy of every written byte on disk was the largest thing the tool owned that
+nobody read.
 
-`c drop` on a finished row with a worktree never merges anything. It checks the
-tree first: uncommitted changes or commits not in the main line are refused with
-a sentence naming what to do in git; a clean, merged worktree is removed after
-a second `c`, because deleting it deletes its branch. The model has no `revert`
-tool and pearl keeps no before-image ledger: `f` answers "what did this row
-touch?" from what the runner read out of git -- the paths its writes named, the
-`git status` of its shell commands and the paths its commits carried.
+`c` on a finished row only withdraws it from the list: no branch is deleted, no
+worktree is removed and nothing is merged. A line's worktree and branch are the
+human's git objects; merging or cleaning them up is plain git. The model has no
+`revert` tool and Pearl keeps no before-image ledger: `f` answers "what did this
+row touch?" from what the runner read out of git -- the paths its writes named,
+the `git status` of its shell commands and the paths its commits carried.
 
 ### A question is news, never a modal
 
@@ -840,34 +766,25 @@ wait ends the moment the state is `Running` again. If the human takes the row aw
 task ends while the question stands, the wait ends with a tool result that says
 so instead of hanging: a question nobody can answer is not a reason to spin.
 
-### The list is a projection of the log
+### The list has a journal beside the log
 
-The queue is written into the same log file as the conversation: a `Queue`
-entry carries the serialized tree whenever the list changes, and a launch puts
-the newest one *of its own conversation* back -- the newest before its launch
-mark belongs to a run `--fresh` put behind it -- with every unfinished task
-held, so coming back to a directory shows the work that was left and spends
-nothing until the human says which row goes on (ADR 29). `!` is that saying:
-with the cursor on a row it lets that row and the ones after it on the same
-level go, opens the topic the row sits in, and leaves earlier rows held. A
-paused row goes back into line with its frame — and with one press, because the
-press that goes on from a paused row is also the word that lifts the launch's
-hold on it; a row left waiting on a question
-from the process that ended goes back with the answer the human already gave
-still on it. The surface names how many rows it let go, and the runner -- not
-the key -- starts the round. A held part holds itself and what is under it, not
-the row beside it, so one row of a resumed line can be picked up without first
-releasing every row above it. No request ever reads those entries -- `replay()`
-and `view()` drop them before budgeting -- so the list costs the model nothing.
-
-The snapshot carries the list and not the transcript: a row's answer, its
-thinking and its rounds are the entries written when they happened, and a
-resume reads them back from there, stamped with the task that spoke them
-(ADR 33). A child's report is read from the child's own log beside this one.
-The list is not a projection of the conversation log any more: it lives in
+The queue is not a projection of the conversation log any more: it lives in
 `pearl-state.jsonl` beside the log (or `<log>.state` for another log name), one
 checkpoint plus one small delta per change, compacted when the deltas outgrow
-the base. The watcher samples the queue's write revision instead of serializing
+the base (ADR 134). A launch puts the newest state back -- the newest before its
+launch mark when the log was started fresh -- with every unfinished task held,
+so coming back to a directory shows the work that was left and spends nothing
+until the human says which row goes on (ADR 29). `!` is that saying: it lets
+every paused row and every waiting question go back into line, while the held
+`⋄` rows the human wrote and has not started stay held. A paused row goes back
+with its frame; a row left waiting on a question from the process that ended
+goes back with the answer the human already gave still on it. The surface names
+how many rows it let go, and the runner -- not the key -- starts the round.
+No request ever reads state entries, so the list costs the model nothing.
+
+The state carries the list and not the transcript: a row's answer, its thinking
+and its rounds are the entries written when they happened, and a resume reads
+them back from there, stamped with the task that spoke them (ADR 33). The watcher samples the queue's write revision instead of serializing
 the whole tree every tick, and writes only the nodes and top-level fields that
 moved. A workspace written by an older version still restores from the newest
 queue snapshot in its log; the journal is read first, and the log is the
@@ -875,7 +792,7 @@ fallback. The `pearl-log.jsonl` a long night used to grow -- hundreds of
 megabytes of full list snapshots -- now carries only the conversation.
 
 Large conversation logs keep their line index on disk beside the log
-(`pearl-log.jsonl.idx`): offsets, role, sequence, task and topic for every
+(`pearl-log.jsonl.idx`): offsets, role, sequence and task for every
 record, plus the launch mark. A fresh process loads the index, checks that it
 still names the same file at no greater length, and walks only the bytes
 appended since it was saved; the tail since the last save is at most a quarter
@@ -909,8 +826,8 @@ The fold count is the focused line's own, not the directory's. A fold is one
 task's log written down, so a count of every fold in the launch, printed beside
 the row under the cursor, said "this row folded" about a row that had not and
 said nothing about which row gave its history up. `folded 1x` therefore appears
-only while the cursor is on a task whose own history folded; a cursor on a topic,
-or on a row that never folded, shows no count at all -- the row says nothing
+only while the cursor is on a task whose own history folded; a row that never
+folded shows no count at all -- the row says nothing
 rather than a total that belongs to no line on the screen. The count is also only
 what this launch saw: it is not rebuilt from the log on resume, and the
 per-task notice is what survives a quit.
@@ -1540,105 +1457,61 @@ The stop that used to exist here bought one more round to say what it was for
 and then ended a row that was still working; what is left is the human's key
 and the line the row writes when it settles.
 
-### Editing the queue: take and place
+### Editing the queue
 
-An unexecuted node is not edited in place. It is **taken** into the hand as a
-`Request` (`take(id)`), the human edits that value, and **places** it back
-(`place(request, position)`). One model covers append, insert and reorder: a
-`Request` is a task not yet placed, carrying a `Form` (`Task` or
-`Steering`) and an optional target; a `Position` says where on a level it lands
-— `After` the focus (the deliberate move a taken request is placed with),
-`Last` at the end (what append means), `Now` before everything on it — and which
-level that is comes from the aim rather than from the variant. Two variants do
-name a level of their own: `Into(id)` for a part inside that parent, and `Root`
-for a row or a topic that belongs at the root whatever the aim says. `a` and `i`
-read one place from its two ends — the back and the front of the aimed level —
-so on a topic they land among its parts, after the cursor's part and at the
-first place, and at the root they land beside the cursor's row; `u` steps the
-aim out to the level above, which is what puts either of them beside the topic
-instead. Placing looks at what was placed: `a` and `i` move the cursor to the new
-task, `n` leaves it on the whole the part belongs to. Placing also refuses a
-title with nothing in it (`QueueError::Empty`), because a row with no text costs
-a request with no question in it and reads as nothing on the next run: Enter
-on an empty prompt keeps the queue as it was and says what is missing. There is
-no separate draft type; the request is the disassembled node. The hand holds one
-request at a time, so attention stays single-thread (ADR 11). `t` takes, `Enter`
-steps into a topic, `a`/`i` place it, and a wrong landing is repaired by moving
-the row again.
+A task is written with `a` (append at the end of the list) or `i` (insert
+just after the focused row); `r` rewrites a live objective in place and `s`
+steers a queued or running row or answers a waiting question. There is no
+lifted hand and no separate draft type: `Request` is a new task not yet
+placed, and `Position` is simply `After` the focus, `Last` at the end, or
+`Now` at the front. Placing refuses a title with nothing in it
+(`QueueError::Empty`), because a row with no text costs a request with no
+question in it: Enter on an empty prompt keeps the queue as it was and says
+what is missing.
 
 Placing is not starting. Words a human writes land **held**: the row stands
-where they aimed it, wears `⋄` rather than the `◌` of a row the runner is about
-to lift, and nothing is spent until they press `␠` — which is also how a
-paused row goes on, so one key means "let this row work" and the row's own word
-says which reading applies. Composing a list is the one moment the human is not
-ready to pay for it, and a row that runs before the list around it is arranged
-is a row they cannot arrange. `!` resumes the work that had already begun -- a
-paused row, or a question left waiting -- and opens the place it sits in,
-without touching the held `⋄` rows the human wrote and has not started: those
-still wait for their own `␠`, so `!` spends nothing on a batch nobody asked to
-start. Work the runner writes does not wait: a follow-up a settled row leaves, a part a
-task is being divided into, are rows of work already under way, and a part
-holding for a keypress nobody is standing at would park the line it belongs to
-with nothing on the screen to say why (ADR 73).
-
-A topic that receives a row opens for it — a held place hides everything inside
-it, and a place that says "done" is not looked at at all — but opening is not
-running, so the line says nothing about a run it is not making.
-
-A lift changes a place and nothing else (ADR 80). A row at work goes on
-working while it is carried and after it lands, because a round's entries name
-the task and not the level it stood on; a stopped row lands stopped; `t`, `a`
-and `␛` never start or stop anything. Nothing is refused, so a lift cannot
-leave the queue half changed, and a row a human wrote stays held wherever it is
-put down — moving a list is not releasing it.
-
-Moving a task is not the only way to change its words. `r` rewrites the
-objective where it stands, queued or running: the node keeps its place in the
-list and its completed work, and a running loop is told to re-plan around the
-new objective at its next boundary. Taking it into the hand instead would move
-it and throw away what it had already done, which is the wrong price for a
-change of words.
+where they placed it, wears `⋄` rather than the `◌` of a row the runner is
+about to lift, and nothing is spent until they press `␠` -- which is also how a
+paused row goes on, so one key means "let this row work". `!` resumes the work
+that had already begun -- paused rows and questions left waiting -- without
+touching held `⋄` rows the human wrote and has not started: work the runner
+writes does not wait, because a follow-up a settled row leaves is work already
+under way.
 
 ### The runtime operations
 
 - **Follow-up** appends a new node; **steering** annotates a queued or running
   node and drains at the round boundary (ADR 10).
-- **Preempt** pushes an urgent node, saving the running node's frame and pausing
-  it. **Hold** pauses without an urgent successor; **run** puts a paused node
-  back in line (`Queued`, frame kept), or lets go of a row that has just been
-  written and is still held — only the runner dispatches, so a row marked
-  `Running` by anyone else is one the runner never looks at again. **Start from
-  here** (`!`) is the same door for a row and every row after it, which is how a
-  list composed in one sitting begins.
-- **Take** changes only where a row stands (ADR 80): a row at work is lifted
-  and goes on working, a held row stays held, and nothing is refused, so a
-  refused lift cannot leave a queue half changed. A written row is already
-  waiting, so a list still being composed is moved without spending anything.
+- **Hold** pauses without an urgent successor; **run** puts a paused node back
+  in line (`Queued`, frame kept), or lets go of a row just written and still
+  held -- only the runner dispatches, so a row marked `Running` by anyone else
+  is one the runner never looks at again. **Resume stopped** (`!`) is the same
+  door for every paused row and waiting question, leaving held `⋄` rows alone.
 - **Rewrite** retitles a node in place -- a queued node's words are the whole
   objective, a live one is also steered; **cancel** stops one, and on a settled
-  one it forgets the row; **retry** queues a finished one again.
+  one `c drop` forgets the row leaving git untouched; **retry** queues a
+  finished one again.
 - A sentence whose row settled while it was being typed is refused by the row
-  and kept by the surface as a task one `Tab` and one `Enter` away: the aim is
-  gone, and retyping is the human paying for a race they did not run.
-- An agent confirmation is a state (`AwaitingInput`), not a new task, so it never
-  swallows queued work.
+  and kept by the surface as a task one `Tab` and one `Enter` away: retyping
+  is the human paying for a race they did not run.
+- An agent confirmation is a state (`AwaitingInput`), not a new task, so it
+  never swallows queued work; a background question never steals the caret.
 
 ### One queue, several holders
 
 The surface and the runners are the same log. `Queue` is a handle over one
 tree behind a mutex, so the surface edits what the runners drain and neither
-holds a copy (ADR 17). A launch forks one runner per work line: a topic is a
-line, and the bare rows under the root share the default line. Each runner
+holds a copy (ADR 17). A launch forks one runner per work line, and each runner
 claims a row whose line nobody holds, then keeps that line until the row
-settles, so two topics progress together while a topic's own parts and two
-loose root rows stay in their old order (ADR 89). The runners share the queue,
-log, gauge and an `Arc` of the provider; each has its own conversation
-state and points its tools at the tree of the line it is carrying. A topic's
-rows write its own worktree, so lines never wait on a write lock; the root
-line is serial with merges. `serve_lanes` waits on a `watch` channel when no
-line has work, so an empty queue is a state and not the end of the process. A
-provider that refuses fails the node, not the log: the queue's other lines
-still run, and the failed badge is what the human retries.
+settles: two lines progress together while rows on one line stay serial. The
+runners share the queue, log, gauge and an `Arc` of the provider; each has its
+own conversation state and points its tools at its line's worktree. Each line
+writes its own worktree, so lines never wait on a write lock. `serve_lanes`
+waits on a `watch` channel when no line has work, so an empty queue is a state
+and not the end of the process. A provider that refuses fails the node, not the
+log: the queue's other lines still run, and the failed badge is what the human
+retries.
+
 ### Folding is a projection
 
 The log is the full append-only record. `view(entries)` hides what a later page
@@ -1688,33 +1561,24 @@ loop.
 Every write lands as it happens, so no step waits for a confirmation. The
 framework is git: a line's worktree holds the changes until the row's commit,
 and taking anything back is `git reset`, `git revert` or `git restore` on the
-branch the human is reading. `Runner::step` drains one queued row at a time; a
-topic is a work line whose parts stay serial, and two topics can run alongside
-each other.
+branch the human is reading. When a row ends -- committed or failed -- the
+runner commits whatever its line's worktree holds on the line's branch with a
+message naming the line and the row. Nothing is merged: a line's branch stays
+where the row left it until the human merges it with git. There is no merge
+queue, no resolve row, no sync step and no worktree removal on drop. A plain
+directory outside git still runs rows; it simply has no commit to make.
 
-Every topic owns a git worktree from its first row, cut from the user's
-current branch and kept under the repository's common git directory, so it
-never appears in `git status` or in a tree a `ci/` subtree check walks. A topic
-row writes there with no write lock and no scratch-only policy; the root line
-writes the launch directory on the user's current branch. Before a topic row
-starts, the worktree reads the current branch and merges it in if it moved; a
-conflict opens a resolve row at the front of the topic and the row waits for
-it. When a row ends, committed or failed, any change is committed on the
-topic's branch and a merge is queued for the main line. When the main line has
-no root row to run, it takes the oldest queued merge, merges the branch, and
-runs a resolve row at the root when the merge conflicts. Dropping a finished
-topic is a final check: a clean worktree whose branch is already merged leaves
-at once, a dirty one is refused with the uncommitted work named, and an
-unmerged one stays marked `merging to drop` until its last merge lands and the
-check passes. The launch requires its root to be a git repository top level; a
-plain directory or a subdirectory of another repository is refused before
-anything runs.
+A fixed line's worktree is created outside Pearl by `git worktree add` (or
+adopted from an existing checkout) and recorded as a `Line` with its path,
+branch and base commit. The default line is the launch directory on its current
+branch; a launch does not require git, so scratch directories work for single
+rows while repository top levels get commits per row.
 
 ### The sandbox is the OS's own primitive
 
-`Policy` is `ReadOnly`, `ScratchOnly`, `WorkspaceWrite`, or `Full`. A topic
-row runs `WorkspaceWrite` in its own worktree, and the root line runs it in the
-launch directory: there is no shared tree for two lines to contend over, so
+`Policy` is `ReadOnly`, `ScratchOnly`, `WorkspaceWrite`, or `Full`. Every
+row runs `WorkspaceWrite` in its line's worktree (the default line being the
+launch directory): there is no shared tree for two lines to contend over, so
 nothing waits for a write lane and no line is reduced to scratch-only. macOS
 uses Seatbelt
 (`sandbox-exec`); Linux uses Landlock; Windows uses an AppContainer profile inside

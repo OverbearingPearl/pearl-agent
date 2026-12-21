@@ -10,23 +10,23 @@ systems, with nothing for you to install:
 - **Confinement** is the OS's own primitive: Seatbelt on macOS, Landlock on
   Linux, an AppContainer inside a kill-on-close Job Object on Windows. No VM,
   no FUSE, no kernel extension.
-- **History is git's**: a row that ends is committed on its line's branch, a
-  topic owns a git worktree of its own, and reverting a landing, a row or its
+- **History is git's**: a row that ends is committed on its fixed line's branch,
+  each line stands on a git worktree of its own, and reverting a row or its
   files is `git reset`, `git revert` or `git restore` on the branch the human
   is reading. There is no second undo key, no before-image ledger and no
   second history to fall out of step with git; the model has no `revert` tool
   for the same reason — `git restore`/`git reset` on the line's worktree does
   it, and `f` reads what the row touched from git.
-- **One tree per topic**: every topic owns a git worktree cut from the user's
-  current branch, so its rows write, commit and test there with no lock and
-  nothing another line wrote beside them. The main line drains queued merges
-  when idle, and a conflict opens a resolve row instead of overwriting work
-  (ADR 132).
+- **One worktree per line**: every fixed line stands on a git worktree created
+  with `git worktree add` (or adopted from a checkout), so its rows write,
+  commit and test there with no lock and nothing another line wrote beside
+  them. Pearl never merges or removes worktrees; merging, rebasing and
+  `git worktree remove` are the human's git commands (ADRs 138, 139).
 - **Visibility**: the status row shows the window's fill and its fold count
   while work runs, so a fold is never a silent forgetting.
-- **Reach**: git already holds the commit, the branch and the worktree, and
-  `c drop` refuses a tree that is dirty or a branch the main line does not hold
-  rather than merging or discarding silently.
+- **Reach**: git already holds the commit, the branch and the worktree. `c` on
+  a finished row only withdraws it from the list; the branch and worktree stay
+  until git says otherwise, so nothing is merged or discarded silently.
 - **Independence**: each line writes its own worktree, so what one line changes
   another line's git never mixes in, and what a row reports touching is read
   from git for that row's task alone.

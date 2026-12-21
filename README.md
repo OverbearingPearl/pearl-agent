@@ -61,13 +61,14 @@ pearl-chat "summarize this repo"
 
 ## What it promises
 
-- A visible task queue that is a tree in data and a single-focus flat list in
-  view, editable while the runner works, with a fixed viewport that scrolls
-  only when the cursor walks past an edge.
+- A visible flat task queue editable while the runner works, with a fixed
+  viewport that scrolls only when the cursor walks past an edge. Every row
+  belongs to a fixed work line: a git worktree, a branch and a base commit.
+  Rows on one line run serially; lines run in parallel.
 - Every operation class — edit, write, shell — confined by the host OS on
-  macOS, Linux and Windows; a finished line is a git commit and history is
-  reverted with git, so a worktree never has to be merged or rolled back by a
-  second mechanism.
+  macOS, Linux and Windows; a row's end commits on its line's branch, and
+  history, merging and worktree cleanup are git's own (`reset`, `revert`,
+  `restore`, `merge`, `worktree remove`).
 - A protocol-neutral provider contract with OpenAI-compatible chat completions,
   OpenAI Responses, Anthropic Messages, and native Gemini `generateContent`
   wires: DeepSeek first, any compatible endpoint by URL.
@@ -88,7 +89,10 @@ repositories of their own so a host can take only what it needs.
 | Crate | Role | Repository |
 |-------|------|------------|
 | `pearl-agent` | product: queue, surface, runner | [repo](https://github.com/OverbearingPearl/pearl-agent) |
-| `pearl-core` | the task queue | this workspace |
+| `pearl-core` | the flat task queue, fixed work lines and state machine | this workspace |
+| `pearl-cost` | per-round bills and running cost | this workspace |
+| `pearl-gauge` | prompt fill, folds and spend read by the surface | this workspace |
+| `pearl-settings` | knobs, candidate catalog and dialect ladder | this workspace |
 | `pearl-context` | context compression and prefix-cache policy | this workspace |
 | `pearl-runtime` | shared handles, lane coordination, worker lifecycle | this workspace |
 | `pearl-image` | image evidence and wire-ready picture parts | this workspace |
