@@ -665,7 +665,13 @@ pub fn submodule_paths(repo_root: &Path) -> Vec<String> {
             }
         }
     }
-    if let Ok(mut paths) = cache.lock() {
+    // An empty reading is not remembered: a repository whose `.gitmodules` is
+    // not there yet (a worktree cut a moment ago) would otherwise be answered
+    // from that first miss for the rest of the process, and every later label
+    // would be told the superproject has no submodules.
+    if !found.is_empty()
+        && let Ok(mut paths) = cache.lock()
+    {
         paths.insert(key, found.clone());
     }
     found
@@ -677,11 +683,22 @@ pub fn remember_worktree_label(
     active: &[String],
     main_root: &Path,
 ) -> String {
-    let label = worktree_label(active, main_root);
     if let Ok(mut labels) = worktree_labels().lock() {
-        labels.insert(worktree_root.to_path_buf(), active.to_vec());
+        let entry = labels.entry(worktree_root.to_path_buf()).or_default();
+        // A label already naming a submodule is never taken back by a probe
+        // that saw nothing: `ensure_submodules` runs at every prepare, and a
+        // topic that committed its work has a clean tree and a head level with
+        // its base, so its probe comes back empty. Letting that empty answer
+        // overwrite the name is how a row that lives in `pearl-agent` kept
+        // wearing the superproject's name again after every restart.
+        for sub in active {
+            if !entry.contains(sub) {
+                entry.push(sub.clone());
+            }
+        }
+        return worktree_label(entry, main_root);
     }
-    label
+    worktree_label(active, main_root)
 }
 
 /// Remember the submodules a topic is working in, read off the paths one of

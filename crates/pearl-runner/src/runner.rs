@@ -1320,7 +1320,20 @@ impl<P: Provider + Sync> Runner<P> {
                         &topic_name,
                         repo.current_head().as_deref(),
                     ) {
-                        Ok(wt) => wt,
+                        // The recorded path is gone and a new worktree was cut
+                        // at a fresh place. Bind it again: every later label
+                        // write, every draw, looks the topic up by `wt.path`,
+                        // and a stale one hides the row's real repository for
+                        // the rest of the session.
+                        Ok(wt) => {
+                            let bound = pearl_core::Worktree {
+                                repo: repo.root.to_string_lossy().into_owned(),
+                                path: wt.root.to_string_lossy().into_owned(),
+                                branch: wt.branch.clone(),
+                            };
+                            self.queue.bind_worktree(topic, bound)?;
+                            wt
+                        }
                         Err(e) => return Ok(Prepared::Failed(e.to_string())),
                     }
                 }

@@ -904,3 +904,30 @@ fn given_a_running_row_wrote_in_a_submodule_when_its_paths_are_named_then_the_to
         "a later path outside the submodules lost the name"
     );
 }
+
+#[rstest]
+fn given_a_topic_named_a_submodule_when_a_probe_sees_nothing_then_the_name_stays() {
+    let (main, _agent) = super_with_submodule();
+    let repo = require(main.path()).unwrap();
+    let wt = ensure_worktree(&repo, "topic-sticky", repo.current_head().as_deref()).unwrap();
+
+    remember_worktree_label_from_paths(&wt.root, &repo.root, &[String::from("agent/a.txt")]);
+    assert_eq!(cached_worktree_label(&wt.root, &repo.root), "agent");
+
+    // Every prepare re-probes the worktree, and a topic whose work is already
+    // committed has a clean tree with its head level with its base: the probe
+    // answers with nothing. That answer must not take the name back -- the
+    // row would wear the superproject's name again.
+    pearl_tools::worktree::remember_worktree_label(&wt.root, &[], &repo.root);
+    assert_eq!(
+        cached_worktree_label(&wt.root, &repo.root),
+        "agent",
+        "an empty probe erased the submodule the topic was working in"
+    );
+    assert_eq!(
+        remember_worktree_label_from_paths(&wt.root, &repo.root, &[String::from("agent/b.txt")])
+            .as_deref(),
+        Some("agent"),
+        "the name was listed twice"
+    );
+}
