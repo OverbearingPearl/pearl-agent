@@ -127,7 +127,7 @@ struct Cli {
     // view starts after. It is not global: a report opens nothing, so a flag
     // that starts a conversation has nothing to say there. Writing it before
     // the report is refused for the same reason.
-    #[arg(long)]
+    #[arg(long, global = true)]
     fresh: bool,
     /// Let this launch's shell reach the network. It lasts for this launch
     /// and no longer -- nothing is kept, and no setting remembers it -- and
@@ -147,18 +147,11 @@ enum Command {
         /// The model to use for this request.
         #[arg(long, default_value = "deepseek-chat")]
         model: String,
-        /// Start a new conversation instead of carrying the last one on.
-        /// The file before the mark is kept beside it and named.
-        #[arg(long)]
-        fresh: bool,
     },
-    /// Open the queue as a live flow surface. This is what no subcommand means.
-    Queue {
-        /// Start a new conversation instead of carrying the last one on.
-        /// The file before the mark is kept beside it and named.
-        #[arg(long)]
-        fresh: bool,
-    },
+    /// Open the queue as a live flow surface. This is what no subcommand
+    /// means, so it is kept as a name and left out of the help.
+    #[command(hide = true)]
+    Queue {},
     /// Draw the log's list as the surface would, and leave. No terminal is
     /// opened and the log is read without its lease, so a build under test
     /// can see the state a running PEARL holds.
@@ -170,7 +163,7 @@ enum Command {
         #[arg(long, default_value_t = 30)]
         height: u16,
         /// What to print: all, screen, report, or list.
-        #[arg(long, default_value = "all")]
+        #[arg(long, default_value = "all", value_parser = ["all", "screen", "report", "list"])]
         part: String,
     },
     /// Say which keys this log shows a human pressing, and leave.
@@ -217,12 +210,12 @@ pub fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan, clap::Error>
     let named = cli.log.is_some();
     let log = log_in(&root, cli.log.unwrap_or_else(|| PathBuf::from(DEFAULT_LOG)));
     Ok(match cli.command {
-        Some(Command::Run { task, model, fresh }) => Plan::Run {
+        Some(Command::Run { task, model }) => Plan::Run {
             task,
             model,
             log,
             root,
-            resumed: !(cli.fresh || fresh),
+            resumed: !cli.fresh,
             named,
             network,
         },
@@ -239,10 +232,10 @@ pub fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan, clap::Error>
         },
         Some(Command::Usage {}) => Plan::Usage { log },
         Some(Command::Price {}) => Plan::Price {},
-        Some(Command::Queue { fresh }) => Plan::Surface {
+        Some(Command::Queue {}) => Plan::Surface {
             log,
             root,
-            resumed: !(cli.fresh || fresh),
+            resumed: !cli.fresh,
             named,
             network,
         },
@@ -610,14 +603,23 @@ pub fn spoken(queue: &Queue, id: pearl_core::NodeId) -> Option<String> {
 /// editing. The queue is the surface's state, so it is written whenever it
 /// changes -- not only when a task runs, or a list built at the keyboard and
 /// closed without a run would be lost.
-pub fn watch_queue(queue: Queue, mut store: Store) -> tokio::task::JoinHandle<()> {
+pub fn watch_queue(queue: Queue, store: Store) -> tokio::task::JoinHandle<()> {
     let live = queue.clone();
+    let state_path = store.state_path();
+    let started = queue.revision();
+    let mut journal: Option<pearl_log::StateLog> = None;
     pearl_runtime::watch(
         std::time::Duration::from_millis(250),
-        String::new(),
-        move || live.standing_snapshot(),
+        started,
+        move || live.revision(),
         move |_| {
-            let _ = store.append_queue(queue.snapshot());
+            let _store = &store;
+            if journal.is_none() {
+                journal = pearl_log::StateLog::open(&state_path).ok();
+            }
+            if let Some(journal) = journal.as_mut() {
+                let _ = journal.apply(&queue.log_snapshot());
+            }
         },
     )
 }

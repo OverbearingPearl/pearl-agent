@@ -230,8 +230,8 @@ there says so and points at `--fresh`, because a typo in a path is not a
 request for a new conversation. Only the flagless default may open in an empty
 directory -- that is how a first run starts. The log keeps every run either
 way, which is what makes the file the
-record of the directory rather than this process's scratch. A fold, an
-aside and the cost estimate all read that view, so they are in one conversation
+record of the directory rather than this process's scratch. A fold and
+the cost estimate all read that view, so they are in one conversation
 with the request. A log written before the mark existed has none, and is the
 conversation it holds (ADR 23).
 
@@ -252,8 +252,7 @@ draws says so; the other two say what they have. The legend names
 the keys that are bound, not the ones that would read nicely: vim's page is
 bare `f`/`b`, one name per motion, and `C-f`/`C-b` are not bound at all -- two
 names for one motion, one of which the row has no room to print, is how a
-legend stops being the truth. The aside moved to `/` to make room; a letter a
-style needs for a motion outranks a letter that names a question. The far end of the
+legend stops being the truth. The far end of the
 report is a place only the drawing can measure -- wrapping decides how many lines
 there are and the frame decides how tall the pane is -- so the jump asks for the
 far end and the view clamps it to the top of the first full screen. Clamped as a
@@ -390,7 +389,7 @@ how many times you pressed the last one.
 style's motions live on the windows themselves), **work** (i first, t take,
 r rewrite, s steer, n nest, ␠ pause, R retry, ! resume, c cancel, and the two readings
 the same key takes elsewhere -- `c dissolve` and `c drop`), **record** (f files,
-y copy, z undo), **ask** (/ btw, T reason), **set** (m/M model, e/E effort, w/W
+y copy), **look** (T reason), **set** (m/M model, e/E effort, w/W
 window, `\\` keyboard, S save, `:`, q quit). The table names the plain key;
 `styled_key()` gives vim its own spelling where a bare letter is already a
 motion, so files is `F` there and `f|b` still page. `key_groups()` and
@@ -449,8 +448,8 @@ queue would empty-handed refuse on Enter, and words already being typed when a
 task finishes are kept -- put down, with the refusal on the notice -- because a
 sentence typed once should not have to be typed twice. `v` reads a task's request, the knobs change a number the header already prints
 beside the key, and `a`/`i` are dead unless something is in the hand. `y` is in
-the row beside `z`, because it acts on the focused task like every other row key
-and its outcome is a line in the notice, not a finger on a dial. A key the
+the row because it acts on the focused task like every other row key and its
+outcome is a line in the notice, not a finger on a dial. A key the
 row never prints is one the human meets in help, which is why help carries all
 of them even when the header repeats the knob's name: the header answers "what
 is it now", help answers "what can I press".
@@ -485,7 +484,7 @@ a `Region` nests margin, border, padding and content the way Textual does,
 with border-box sizing; an `Offset` moves a placed row or a caret without
 resizing it. `Surface` is the glass with one column of margin at each side:
 air before the words, and an empty last column so nothing arms the terminal's
-pending wrap. Every line -- header, rules, queue rows, report, aside, notice,
+pending wrap. Every line -- header, rules, queue rows, report, notice,
 prompt, and the picker, reader and help screens -- is rendered into a
 rectangle the surface gave it. Top and bottom are docked furniture rows,
 not air; the queue's cursor is content and keeps the report's left margin.
@@ -750,14 +749,13 @@ hand's row says the same place while a row is carried, in the same words: `in
 hand: one⋮ → at the root⋮ a place⋮ ␛ put back …`, or `→ into "parser"` when
 the drop is a merge.
 
-A move is also a thing that can be taken back: `Z` puts the row just moved back
-where it came from, and the line that reports the move names the key, because
-the rule drops it on a narrow window. A merge is not, because it spends a
-title, so dropping a topic on a topic asks twice and the second press is the one
-that does it.
+A move has no undo key: `a` is the landing and moving the row again is how a
+wrong landing is repaired. A merge is not undoable because it spends a title,
+so dropping a topic on a topic asks twice and the second press is the one that
+does it.
 
-A move is a place change. The hand carries a row and asks it nothing: `a`, `␛`
-and `Z` write no state, so a row at work goes on working while it is carried and
+A move is a place change. The hand carries a row and asks it nothing: `a` and
+`␛` write no state, so a row at work goes on working while it is carried and
 a stopped row lands stopped (ADR 80). Nothing is refused -- a row with a part at
 work can be lifted, because a round's entries name the task and not the level
 the row stood on -- and the row's own badge is what tells the human whether the
@@ -795,47 +793,33 @@ run -- because that is what the terminal's screen holds; the alternative was
 claiming the left button and reimplementing selection, which stops at the
 window's edge and which the terminal still does better.
 
-### Taking a write back is the human's move
+### History is git's, not a second ledger's
 
-The ledger of takeable writes (`pearl_tools::Ops`) is a handle like the queue
-and the settings: the runner records which row each op served, and `z` at the
-keyboard takes the focused row's writes back without waiting for the loop or
-asking the model. Every kind of op records paths and their two sides: `edit`
-and `write` the one file, a shell op the difference between two captures of the
-tree taken around the command, a child's landing every path it left in the
-trunk as one op. The bytes wait on disk under content-derived names, so taking
-a row back writes each of its paths as it stood when the row began, and one
-undo takes a landing's paths all back. `Ops` owns the id counter, so two tasks
-on one ledger never share an op id.
+The surface has no undo key. `z` and `Z` were removed with the before-image
+ledger and the move-undo stack they drove: a line that finishes is a git commit,
+a topic's line lives in a worktree of its own, and undoing a landing, a row or
+its files is git -- `reset`, `revert`, `restore` -- on the branch the human is
+already looking at. Two histories of the same tree disagreed the moment either
+one moved, and a second copy of every written byte on disk was the largest
+thing the tool owned that nobody read.
 
-A row is the unit of undo, not an op: `z` takes back every write the row made,
-in reverse order, so the earliest before-snapshot lands last and the tree is how
-the row found it (ADR 66). Repeated writes share their bytes in the
-content-addressed store, so twenty rewrites of a two-megabyte file do not cost
-forty megabytes of before-snapshots. A row is undone only while every path it
-touched still holds the bytes the row left: the newest write's fingerprint is
-checked first, and a file written afterwards by the human or another row refuses
-the whole undo, naming the path and leaving every file as it is -- an undo may
-not take back work that came after it (ADR 28). The sentence that answers `z`
-says how many paths came back and how many commits landed since, so the human
-can tell a file undo from the commit it does not touch (ADR 13).
+`c drop` on a finished row with a worktree never merges anything. It checks the
+tree first: uncommitted changes or commits not in the main line are refused with
+a sentence naming what to do in git; a clean, merged worktree is removed after
+a second `c`, because deleting it deletes its branch. The model's own `revert`
+tool and the ledger of paths a row touched remain: `f` answers "what did this
+row touch?" from the same record, and a shell command's paths come from its own
+before-and-after capture rather than a whole-tree guess.
 
-A commit is outside that reach. A topic's rows write in a git worktree of
-their own, so committing the tree whole carries nothing another line wrote:
-there is no shared index to dodge and no foreign file to name. When a topic
-row ends, whatever its worktree changed is committed there and a merge of its
-branch is queued for the main line; the main line drains queued merges when
-it is idle. Before a topic row opens, and before a merge runs, the tree syncs
-with the user's current branch. A conflict in either direction opens a resolve
-row of its own for the model, and the original work continues when it settles.
-The root line works on the user's current branch, serial with merges.
+### A question is news, never a modal
 
-Each op records the task it served, so `f` answers "what did this row touch?"
-from the same ledger the undo reads: the paths it is on the hook for, oldest
-first, and the count of commands that ran among them. A command's paths come
-from its own before-and-after capture, so the list does not hide a write behind
-a whole-tree image. A row that touched nothing says that, which is also an
-answer.
+A task that stops to ask does not move the cursor and does not open the input
+line. The row carries its question, the notice names the row and the key that
+answers it (`s`), and the human answers when they choose to. Before, a question
+arriving in the background took the cursor off the row being read and replaced a
+half-typed draft; a human who looked away for one second came back to words
+they had not typed. The surface keeps a list of declined questions so the same
+one is not announced twice.
 
 ### A question stops the task and shows on its row
 
@@ -877,12 +861,23 @@ The snapshot carries the list and not the transcript: a row's answer, its
 thinking and its rounds are the entries written when they happened, and a
 resume reads them back from there, stamped with the task that spoke them
 (ADR 33). A child's report is read from the child's own log beside this one.
-What counts as a change is the list -- `Queue::standing`, the tree without an
-activity line or a running total -- so a night of asking the model writes a
-handful of snapshots rather than one per round. A snapshot from an older window
-still carries its answers, and what it carries wins.
-The ledger of takeable writes is not restored: after coming back, `z` has no
-before-snapshots and says so.
+The list is not a projection of the conversation log any more: it lives in
+`pearl-state.jsonl` beside the log (or `<log>.state` for another log name), one
+checkpoint plus one small delta per change, compacted when the deltas outgrow
+the base. The watcher samples the queue's write revision instead of serializing
+the whole tree every tick, and writes only the nodes and top-level fields that
+moved. A workspace written by an older version still restores from the newest
+queue snapshot in its log; the journal is read first, and the log is the
+fallback. The `pearl-log.jsonl` a long night used to grow -- hundreds of
+megabytes of full list snapshots -- now carries only the conversation.
+
+Large conversation logs keep their line index on disk beside the log
+(`pearl-log.jsonl.idx`): offsets, role, sequence, task and topic for every
+record, plus the launch mark. A fresh process loads the index, checks that it
+still names the same file at no greater length, and walks only the bytes
+appended since it was saved; the tail since the last save is at most a quarter
+of a megabyte. A log rewritten shorter, a different inode, or a changed file of
+the same length discards the index and rebuilds it.
 
 One window per directory is what makes that safe. The log file carries a
 claim beside it (`pearl-log.lock`), taken exclusively when the log opens and
@@ -1130,8 +1125,7 @@ read at three scopes, so the readings add up instead of being three opinions:
   numbers follow it;
 - a **task** carries its total on its queue row, and a child's rounds are charged
   to the child -- a parent is not billed twice for work it delegated;
-- the **directory** total sits on the status line, and includes asides: a side
-  question enters no task and no log, but it is still billed.
+- the **directory** total sits on the status line.
 
 A count climbs the units and stops at `m`: `900`, `12.4k`, `1.5m`. `1456.7k` is
 a million spelled the long way, and one decimal of a thousand that rounds to
@@ -1227,9 +1221,8 @@ Balances and rate cards are facts about a house: a balance URL may live on a
 different host from the chat endpoint, and a price carries conditions that
 change with the hour. Neither is part of the queue's state machine, so
 `pearl-price` and `pearl-balance` hold them in the separate money workspace.
-They depend on no agent crate; the queue knows nothing about money. An aside is a surface state, held in
-`pearl-tui`. A dialect is a setting the queue must validate, so it stays in
-`pearl-core` (ADR 100).
+They depend on no agent crate; the queue knows nothing about money. A dialect
+is a setting the queue must validate, so it stays in `pearl-core` (ADR 100).
 
 ### The footprint is the kernel's figure
 
@@ -1280,7 +1273,7 @@ house of the chosen candidate, not the house of the launch credential.
 ### Three keyboards, one product
 
 Motion is a style; action is the product. `\` cycles plain, vim and emacs, and
-only motion changes: `a`, `i`, `s`, `n`, `t`, `r`, `z`, `/`, `T`, `m`, `e`, `w`,
+only motion changes: `a`, `i`, `s`, `n`, `t`, `r`, `/`, `T`, `m`, `e`, `w`,
 `S`, space and `:` mean the same thing in all three, so learning a second style
 is learning four keys rather than a second tool.
 
@@ -1362,8 +1355,8 @@ knobs is how a file and a prompt disagree.
 
 ### Configuration is a live edit
 
-`Settings` is a handle like the queue: the surface, the runner and the aside
-hold the same one. `:` opens a line and `model`, `effort`, `window`, `trigger`,
+`Settings` is a handle like the queue: the surface and the runner hold the
+same one. `:` opens a line and `model`, `effort`, `window`, `trigger`,
 `keys`, `dialect`, `refused` or `tests` changes it; the next request reads the
 new values, so nothing is restarted and no file is edited. The models to choose between are the human's list, not a
 table in the code: `models` numbers it, `add <endpoint> <model>` appends a row,
@@ -1569,7 +1562,8 @@ a request with no question in it and reads as nothing on the next run: Enter
 on an empty prompt keeps the queue as it was and says what is missing. There is
 no separate draft type; the request is the disassembled node. The hand holds one
 request at a time, so attention stays single-thread (ADR 11). `t` takes, `Enter`
-steps into a topic, `a`/`i` place it, `Z` puts the last move back.
+steps into a topic, `a`/`i` place it, and a wrong landing is repaired by moving
+the row again.
 
 Placing is not starting. Words a human writes land **held**: the row stands
 where they aimed it, wears `⋄` rather than the `◌` of a row the runner is about
@@ -1592,8 +1586,8 @@ running, so the line says nothing about a run it is not making.
 
 A lift changes a place and nothing else (ADR 80). A row at work goes on
 working while it is carried and after it lands, because a round's entries name
-the task and not the level it stood on; a stopped row lands stopped; `t`, `a`,
-`␛` and `Z` never start or stop anything. Nothing is refused, so a lift cannot
+the task and not the level it stood on; a stopped row lands stopped; `t`, `a`
+and `␛` never start or stop anything. Nothing is refused, so a lift cannot
 leave the queue half changed, and a row a human wrote stays held wherever it is
 put down — moving a list is not releasing it.
 
@@ -1679,8 +1673,9 @@ run of four edits to one file that took four rounds.
 
 Every `bash` op captures a `Baseline` of the workspace before it runs and
 reports its op id -- the id is a handle in the log and in `[op N]` on the tool's
-answer, not something a human has to name; `z` and the model's no-argument
-`revert` take the row back instead (ADR 66). The bytes wait in a
+answer, not something a human has to name; the model's no-argument `revert`
+takes the row back through the ledger (ADRs 66, 136) -- the surface itself has
+no undo key, because the row's commit is git's. The bytes wait in a
 content-addressed store in the system's temporary directory, shared by the whole
 ledger, so an unchanged file is written once for the run and each op keeps a name
 and a length per path (ADR 32). A file that has not changed since it was last
@@ -1722,13 +1717,6 @@ unmerged one stays marked `merging to drop` until its last merge lands and the
 check passes. The launch requires its root to be a git repository top level; a
 plain directory or a subdirectory of another repository is refused before
 anything runs.
-
-### An aside is not work
-
-A side question (`b` on the surface, `Runner::btw` in the loop) is answered
-against the log read-only and returns to the surface without entering the
-queue or the log. It is a single loose node with a three-state life, held
-outside the tree until dismissed (ADR 14).
 
 ### The sandbox is the OS's own primitive
 

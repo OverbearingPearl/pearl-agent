@@ -61,36 +61,21 @@ fn given_a_surface_when_it_is_drawn_then_the_screen_names_what_is_in_force() {
 }
 
 #[rstest]
-fn given_a_write_behind_you_when_undo_is_pressed_then_the_surface_asks_for_it() {
+fn given_a_write_behind_you_when_z_is_pressed_then_nothing_asks_to_take_it_back() {
+    // Reverting a line is git's job now: the surface has no undo key, and
+    // pressing the old letters leaves the list and the line alone.
     let queue = Queue::new();
     queue.append("write the parser");
     let mut app = App::new(queue);
     app.handle_key(key(KeyCode::Char('z')));
+    app.handle_key(key(KeyCode::Char('Z')));
     assert!(
-        app.undo_requested.is_some(),
-        "the undo key did nothing at all"
+        app.notice.is_none(),
+        "the old undo key still changed the surface: {:?}",
+        app.notice
     );
-}
-
-#[rstest]
-fn given_an_undo_that_worked_when_it_settles_then_the_surface_says_what_went_back() {
-    let queue = Queue::new();
-    queue.append("write the parser");
-    let mut app = App::new(queue);
-    app.handle_key(key(KeyCode::Char('z')));
-    app.settle_undo(Ok(String::from("taken back: 1 path(s) restored")));
-    assert!(app.undo_requested.is_none());
-    let screen = pearl_tui::screen(&app, 90, 24);
-    assert!(screen.contains("taken back"), "{screen}");
-}
-
-#[rstest]
-fn given_nothing_to_undo_when_it_settles_then_the_surface_says_so() {
-    let mut app = App::new(Queue::new());
-    app.handle_key(key(KeyCode::Char('z')));
-    app.settle_undo(Ok(String::new()));
-    let notice = app.notice.clone().unwrap_or_default();
-    assert!(notice.contains("nothing"), "{notice}");
+    assert!(matches!(app.mode, pearl_tui::Mode::Normal));
+    assert_eq!(app.queue.len(), 1);
 }
 
 #[rstest]

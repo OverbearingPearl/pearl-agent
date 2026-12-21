@@ -12,7 +12,6 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 
-use crate::aside::{Aside, AsideState};
 use crate::draft;
 use pearl_core::{
     Effort, Form, Gauge, Keys, NodeId, NodeState, Position, Queue, QueueError, Request, Settings,
@@ -503,8 +502,8 @@ const VERBS: &[Verb] = &[
         keys: "c",
         row: Some("c cancel"),
         tail: false,
-        en: "the row names it for the row at hand: `c cancel` stops a live task and everything inside it, `c dissolve` takes a topic apart while none of its parts has run, `c drop` takes a finished row off the list",
-        zh: "底行按当前那一行换词：`c cancel` 停掉还在的任务（含子任务），`c dissolve` 把还没跑过任何一部分的话题拆开，`c drop` 把已结束的那一行从列表去掉",
+        en: "the row names it for the row at hand: `c cancel` stops a live task and everything inside it, `c dissolve` takes a topic apart while none of its parts has run, `c drop` takes a finished row off the list -- a row with a worktree is checked against git first (merge or revert there), and a clean, merged worktree is removed only on a second `c`",
+        zh: "底行按当前那一行换词：`c cancel` 停掉还在的任务（含子任务），`c dissolve` 把还没跑过任何一部分的话题拆开，`c drop` 把已结束的那一行从列表去掉——带 worktree 的行会先查 git（在 git 里合并或回退），干净且已合入的 worktree 要再按一次 `c` 才删除",
     },
     // The moves are the answer's, not the row's: the report prints each one on
     // its key directly under the words it belongs to, so the tail does not
@@ -519,43 +518,11 @@ const VERBS: &[Verb] = &[
     },
     Verb {
         group: "record",
-        keys: "z",
-        row: Some("z undo"),
-        tail: false,
-        en: "take this row's writes back, putting every file the row changed on disk back as it stood when the row began -- a row is one undo, because a command is not a thing anyone asked for",
-        zh: "撤回这一行写下的所有改动，把行开始时磁盘上的样子放回去：撤销的单位是行，不是某一条命令",
-    },
-    Verb {
-        group: "work",
-        keys: "Z",
-        row: Some("Z undo move"),
-        tail: false,
-        en: "put the row you just moved back where it came from: z takes back what a row wrote, Z takes back where a row went",
-        zh: "把刚挪走的那一行放回原处：z 撤回一行写下的内容，Z 撤回一行挪去的位置",
-    },
-    Verb {
-        group: "record",
         keys: "y",
         row: Some("y copy"),
         tail: false,
         en: "copy the focused task to the system clipboard: its words, what the environment noted about it, and the answer, without the bills the report adds or the block that offered the moves",
         zh: "把当前任务复制到系统剪贴板：任务内容、环境提示和答案，不含报告里那些计量，也不含给出下一步动作的那一块",
-    },
-    Verb {
-        group: "ask",
-        keys: "/",
-        row: Some("/ btw"),
-        tail: false,
-        en: "ask a quick question beside the work: the answer is shown, never put in the queue, and ␛ clears it",
-        zh: "顺手问一句，不占用队列：回答只看一眼，按 ␛ 收起来",
-    },
-    Verb {
-        group: "ask",
-        keys: "o",
-        row: Some("o open btw"),
-        tail: false,
-        en: "open the side question and its whole answer on a screen of their own, wrapped and scrollable; y there copies it",
-        zh: "把顺手问的那一问和完整回答单独打开，自动换行可滚动，按 y 复制",
     },
     Verb {
         group: "ask",
@@ -643,7 +610,7 @@ const VERBS: &[Verb] = &[
 /// is cut from its end, so whatever rides last is what a narrow terminal yields
 /// first. A hundred columns used to keep `1|2|3 panes` -- which decides which
 /// windows exist, and is pressed once a session -- and drop `␠ run`, the key a
-/// row that has just landed asks for, while `f files`, `z undo` and `y copy`
+/// row that has just landed asks for, while `f files` and `y copy`
 /// sat ahead of the keys that start and stop work.
 ///
 /// Help keeps the table's own order, because there a group is a page: pages
@@ -829,8 +796,6 @@ pub enum InputKind {
     Redirect(NodeId),
     /// Edit the title of the request in the hand.
     EditHand,
-    /// Ask a side question that enters neither the queue nor the log.
-    Aside,
     /// Bill a knob that takes effect on the next request.
     Config,
     /// The address side of a candidate row, typed by hand because the list
@@ -919,8 +884,11 @@ pub struct App {
     /// key that would do it says what it would do first, and the same key
     /// again does it. Any other key lets the question go.
     pub merge_asked: Option<(NodeId, NodeId)>,
+    /// The row whose worktree the last `c` proposed to remove. Removing a
+    /// worktree deletes its branch, so it is asked for twice like a merge.
+    /// Any other key lets the question go.
+    pub drop_asked: Option<NodeId>,
     /// A side question held outside the queue, until dismissed.
-    pub aside: Option<Aside>,
     /// Why the last key did nothing. A refused key that says nothing leaves the
     /// human guessing whether the tool is broken or they are.
     pub notice: Option<String>,
@@ -952,9 +920,6 @@ pub struct App {
     /// The discovery rule shared with the runner. The key `X` adds a path the
     /// human wants found; the header says how many stand.
     pub scope: Scope,
-    /// The human asked to take the last write back. The surface cannot restore
-    /// files itself -- the runner owns the workspace -- so it asks, and the
-    /// caller settles it through `settle_undo`.
     /// A half-typed chord: emacs `C-x`, vim `g`. The next key completes it.
     chord_x: bool,
     pending_g: Option<bool>,
@@ -986,6 +951,10 @@ pub struct App {
     /// back the height they were given, which is the only figure that matches
     /// the rows on the screen.
     pub queue_page: std::cell::Cell<usize>,
+    /// The first row the list window shows. Fixed until the cursor walks
+    /// past an edge, so stepping down a row does not scroll the list under
+    /// the eye.
+    pub list_top: std::cell::Cell<usize>,
     pub report_page: std::cell::Cell<usize>,
     pub help: bool,
     /// The telemetry dashboard, on a screen of its own. Read-only: the panes
@@ -1049,9 +1018,6 @@ pub struct App {
     /// two or fewer keep the old last-in-first-out undo (ADR 113).
     picture_picker: bool,
     suggested: Vec<String>,
-    /// The row whose writes the human asked to take back. A row and not an
-    /// op: one row's ops write over each other (ADR 66).
-    pub undo_requested: Option<NodeId>,
     /// The human asked to keep the knobs. One key saves all of them: a save
     /// per knob is a chore nobody performs, and the defaults then drift from
     /// what the screen says.
@@ -1171,7 +1137,7 @@ impl App {
             mode: Mode::Normal,
             hand: None,
             merge_asked: None,
-            aside: None,
+            drop_asked: None,
             notice: None,
             completion: None,
             launch: String::new(),
@@ -1202,6 +1168,7 @@ impl App {
             pending_copy: None,
             declined: Vec::new(),
             queue_page: std::cell::Cell::new(10),
+            list_top: std::cell::Cell::new(0),
             report_page: std::cell::Cell::new(10),
             help: false,
             telemetry: false,
@@ -1215,7 +1182,6 @@ impl App {
             read_text: None,
             read_title: None,
             files_requested: None,
-            undo_requested: None,
             save_requested: false,
             panes: Panes::Split,
             report_back: 0,
@@ -1244,11 +1210,11 @@ impl App {
         }
     }
 
-    /// Whether anything on the surface is alive on its own: queued work, a
-    /// running row, or a side question waiting to land. The flow of light on
-    /// the title follows this, and so does the event loop's tick.
+    /// Whether anything on the surface is alive on its own: queued work or a
+    /// running row. The flow of light on the title follows this, and so does
+    /// the event loop's tick.
     pub fn busy(&self) -> bool {
-        self.queue.moving() || self.aside.as_ref().is_some_and(|aside| aside.is_asking())
+        self.queue.moving()
     }
 
     /// Share the runner's reading of the window.
@@ -1723,15 +1689,6 @@ impl App {
         });
     }
 
-    /// Show what the undo did, or why there was nothing to do.
-    pub fn settle_undo(&mut self, outcome: Result<String, String>) {
-        self.undo_requested = None;
-        self.notice = Some(match outcome {
-            Ok(said) if said.is_empty() => String::from("undo: nothing to take back"),
-            Ok(said) => said,
-            Err(why) => format!("undo: {why}"),
-        });
-    }
 
     /// The focused id, or a notice saying there is nothing to act on.
     fn target(&mut self, verb: &str) -> Option<NodeId> {
@@ -2017,8 +1974,34 @@ fn short(line: &str, room: usize) -> String {
 /// the key itself and sets SHIFT instead. Every arm in this file spells the
 /// first way, because that is what the help offers and what a terminal without
 /// the encoding sends, so the second is read as the first before an arm can
-/// look at it. Without this, `Shift+/` opened an aside instead of the help and
+/// look at it. Without this, a shifted key went to the wrong arm and
 /// `Shift+G` started a `g` that was waiting for its second letter.
+/// Spell a letter the way a Chinese or Japanese input method hands it over in
+/// command mode: full-width punctuation and the ideographic space arrive as
+/// themselves, and a key that only knew the ASCII form did nothing. A focused
+/// draft is never passed through here, so text typed in a sentence keeps the
+/// punctuation the human chose.
+fn ime(key: KeyEvent) -> KeyEvent {
+    let KeyCode::Char(c) = key.code else {
+        return key;
+    };
+    let ascii = match c {
+        '\u{3000}' => Some(' '),
+        '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0),
+        _ => None,
+    };
+    match ascii {
+        Some(ascii) => KeyEvent {
+            code: KeyCode::Char(ascii),
+            // A full-width form arrives without the Shift a US layout would
+            // carry, and a shifted symbol would fail the bare-key checks.
+            modifiers: key.modifiers - KeyModifiers::SHIFT,
+            ..key
+        },
+        None => key,
+    }
+}
+
 fn spelled(key: KeyEvent) -> KeyEvent {
     if !key.modifiers.contains(KeyModifiers::SHIFT) {
         return key;
@@ -2102,7 +2085,6 @@ fn takes_a_move(kind: &InputKind) -> bool {
             | InputKind::Answer(_)
             | InputKind::Nest(_)
             | InputKind::Redirect(_)
-            | InputKind::Aside
     )
 }
 
@@ -2148,9 +2130,6 @@ impl App {
             QueueError::Unknown(_) => String::from("no such task"),
             QueueError::SteeringNeedsTarget => String::from("steering needs a task to aim at"),
             QueueError::Empty => String::from("a task needs a word"),
-            QueueError::NothingToPutBack => {
-                String::from("no row has been moved since the last one stayed")
-            }
             QueueError::TooManyImages => String::from("a row carries at most four pictures"),
             QueueError::ImageBytes => {
                 String::from("a row carries at most ten megabytes of pictures")

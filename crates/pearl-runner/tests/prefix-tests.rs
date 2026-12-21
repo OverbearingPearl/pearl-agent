@@ -54,11 +54,15 @@ fn given_a_runtime_statement_when_it_is_written_then_it_is_short_and_has_no_flow
     assert!(words.starts_with("You are a coding agent"));
     assert!(words.contains("/tmp/tree"));
     assert!(words.contains("calls no tool"));
-    // The statement now carries the plan and the next block's whole contract
-    // (the gap it names and the kinds a move can be), which grew it past the
-    // bound written when the block was one sentence. It is still a short
-    // system prompt, not a script, and this is the ceiling that says so.
-    assert!(pearl_context::estimate_text(&words) < 750);
+    // The statement now carries the plan, the next block's whole contract
+    // (the gap it names and the kinds a move can be) and the worktree rule,
+    // which grew it past the bound written when the block was one sentence.
+    // It is still a short system prompt, not a script, and this is the
+    // ceiling that says so: the statement is 859
+    // estimated tokens today, and the ceiling leaves room for a paragraph
+    // without becoming a second prompt.
+    let estimate = pearl_context::estimate_text(&words);
+    assert!(estimate < 900, "runtime statement estimate: {estimate}");
     assert!(words.contains("```plan"));
     for forbidden in ["subagent", "still owed"] {
         assert!(

@@ -244,18 +244,21 @@ fn given_only_whole_answers_when_the_dashboard_is_read_then_ttft_and_tpot_read_a
 }
 
 #[rstest]
-fn given_streamed_rounds_when_the_status_bar_is_read_then_the_session_means_are_beside_the_other_readings()
- {
+fn given_streamed_rounds_when_the_status_bar_is_read_then_timing_stays_on_the_round() {
+    // The session's mean ttft and tpot were two numbers with no task attached.
+    // The reading a person acts on is the round in front of them: its wait and
+    // its first-token time already sit on the round's own line, so the status
+    // bar says nothing about timing.
     let app = measured_app();
     let drawn = screen(&app, 260, 24);
     let header = drawn.lines().next().unwrap_or_default();
     assert!(
-        header.contains("ttft 1.0s"),
-        "the status bar does not name the mean first-token wait:\n{header}"
+        !header.contains("ttft") && !header.contains("tpot"),
+        "the status bar still prints session timing:\n{header}"
     );
     assert!(
-        header.contains("tpot 40ms"),
-        "the status bar does not name the per-token time:\n{header}"
+        drawn.contains("first"),
+        "the live round stopped naming its first token:\n{drawn}"
     );
 }
 

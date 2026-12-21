@@ -544,25 +544,6 @@ impl App {
                     self.did("edit", outcome);
                 }
             }
-            InputKind::Aside => {
-                // A question with no words is not a question: sending it would
-                // spend a provider round on nothing and answer a blank line.
-                if text.trim().is_empty() {
-                    self.notice = Some(String::from("btw: needs a question first"));
-                } else if self.aside.as_ref().is_some_and(|a| a.is_asking()) {
-                    // One aside at a time. A second slot for a question still
-                    // out would be a queue in disguise, and the aside is the
-                    // one move on this surface that promises it is never a
-                    // queue. Esc here closes the draft, not the wait, so the
-                    // notice names ending the wait the way it is really taken.
-                    self.notice = Some(String::from(
-                        "still waiting on the last one -- Esc on the empty line ends the wait",
-                    ));
-                    self.keep_draft(InputKind::Aside, text);
-                } else {
-                    self.aside = Some(Aside::new(text.trim().to_string()));
-                }
-            }
             InputKind::Config => match self.settings.apply(&text) {
                 Ok(said) => self.notice = Some(said),
                 Err(why) => self.notice = Some(why),
@@ -772,9 +753,6 @@ impl App {
                 let mut line = self.landed("placed", host, false);
                 if settled {
                     line.push_str("; the row had already finished");
-                }
-                if self.queue.can_undo_move() {
-                    line.push_str("; Z undoes the move");
                 }
                 self.notice = Some(line);
             }

@@ -510,26 +510,6 @@ fn given_a_paused_task_when_it_is_moved_then_it_stays_stopped(
     );
 }
 
-#[rstest]
-fn given_a_paused_task_when_the_move_is_taken_back_then_it_stays_stopped(
-    running: (Queue, pearl_core::NodeId),
-) {
-    // `Z` undoes a move, and the move stopped the row. Putting the row back on
-    // the level it came from does not undo the stop: the human still has to
-    // say `␠`, and a repair key that also starts work is two promises in one.
-    let (q, id) = running;
-    q.hold(id, "").unwrap();
-    q.take(id).unwrap();
-    q.place_node(id, Position::Last).unwrap();
-
-    q.undo_move().unwrap();
-
-    assert_eq!(
-        q.get(id).unwrap().state,
-        NodeState::Paused,
-        "undoing the move started the row"
-    );
-}
 
 #[rstest]
 fn given_a_running_task_when_the_environment_says_what_it_did_then_the_line_names_its_round_and_survives_the_answer(

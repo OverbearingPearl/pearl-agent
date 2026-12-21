@@ -51,7 +51,6 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
         draw_read(app, frame, area);
         return;
     }
-    let aside = app.aside_line_within(inner);
     // Two rows of furniture, one at each edge: the header says what and where,
     // the footer says how. Everything between them is the work.
     // The draft takes the rows it needs before the panes see any: what the
@@ -65,9 +64,6 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     let meter_items = app.meter_items();
     let mut constraints = vec![Constraint::Length(1)];
     constraints.push(Constraint::Min(2));
-    if aside.is_some() {
-        constraints.push(Constraint::Length(1));
-    }
     if app.notice.is_some() {
         constraints.push(Constraint::Length(1));
     }
@@ -137,9 +133,6 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     header.extend(scope);
     header.extend(s.iter().skip(4).cloned());
     header.extend(meter_items);
-    // The streaming readings are the first things a narrow header drops: a
-    // session can be read without them, and money and the meter cannot.
-    header.extend(app.timing_items());
     // The surface keeps the left column of air before the furniture and the
     // last column of every row empty: a character written into it arms the
     // terminal's pending wrap, and the next thing written, often the input
@@ -149,18 +142,6 @@ fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     let body = 1;
     render(app, frame, chunks[body]);
     let mut row = body + 1;
-    if let Some(line) = aside {
-        // The three states read differently at a glance: a wait is quiet, an
-        // answer is the thing the human asked for, a failure is marked red.
-        let aside_style = match app.aside.as_ref().map(|aside| aside.state) {
-            Some(AsideState::Asking) => style::dim(),
-            Some(AsideState::Failed) => style::failed(),
-            _ => ratatui::style::Style::default(),
-        };
-        let widget = Paragraph::new(line).style(aside_style);
-        frame.render_widget(widget, surface.row(chunks[row]));
-        row += 1;
-    }
     if let Some(line) = &app.notice {
         let widget = Paragraph::new(line.clone()).style(style::notice());
         frame.render_widget(widget, surface.row(chunks[row]));

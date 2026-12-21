@@ -520,7 +520,7 @@ fn given_a_task_waiting_on_a_question_when_the_row_is_read_then_the_question_is_
 }
 
 #[rstest]
-fn given_a_task_that_stops_to_ask_when_the_surface_takes_its_turn_then_the_line_is_open_for_the_answer()
+fn given_a_task_that_stops_to_ask_when_the_surface_takes_its_turn_then_the_row_is_named_without_taking_the_line()
  {
     let q = Queue::new();
     let (id, _) = q.append("write the parser");
@@ -530,14 +530,13 @@ fn given_a_task_that_stops_to_ask_when_the_surface_takes_its_turn_then_the_line_
 
     app.offer_question();
 
-    assert!(app.is_prompting(), "the line did not open");
-    assert!(
-        app.prompt_line().starts_with("answer: "),
-        "the line opened for something else: {}",
-        app.prompt_line()
-    );
-    // The question is where the eye is, not only on a row it has to find.
-    assert_eq!(app.notice.as_deref(), Some("which file?"));
+    // News, not a modal: the question never takes the cursor or the line.
+    assert!(!app.is_prompting(), "the line was taken from the human");
+    assert!(matches!(app.mode, Mode::Normal));
+    let said = app.notice.clone().unwrap_or_default();
+    assert!(said.contains("write the parser"), "{said}");
+    assert!(said.contains("which file?"), "{said}");
+    assert!(said.contains("s answers"), "{said}");
 }
 
 #[rstest]
@@ -563,7 +562,7 @@ fn given_a_draft_being_typed_when_a_task_asks_then_the_draft_is_not_taken_away()
 }
 
 #[rstest]
-fn given_a_question_put_down_when_the_frame_is_drawn_again_then_the_line_stays_put_down() {
+fn given_a_question_noticed_when_escape_is_pressed_then_the_row_still_waits_and_s_answers_it() {
     let q = Queue::new();
     let (id, _) = q.append("write the parser");
     q.start(id).unwrap();
@@ -574,46 +573,37 @@ fn given_a_question_put_down_when_the_frame_is_drawn_again_then_the_line_stays_p
 
     app.offer_question();
 
-    // Putting it down is not answering it: the words stay, and the line does
-    // not take the caret back from someone who just moved away from it.
+    let said = app.notice.clone().unwrap_or_default();
+    assert!(said.contains("which file?"), "the question was forgotten: {said}");
+    app.handle_key(key(KeyCode::Char('s')));
     assert!(
-        app.prompt_line().contains("answer: "),
-        "the line lost its question"
+        app.prompt_line().starts_with("answer: "),
+        "the answer key stopped working: {}",
+        app.prompt_line()
     );
-    app.handle_key(key(KeyCode::Tab));
-    assert!(app.is_prompting());
 }
 
 #[rstest]
-fn given_a_question_set_aside_before_a_word_is_typed_then_the_question_is_what_waits() {
-    // The answer line opens itself with nothing in it, and the human moves
-    // away before typing. What is held there is the question, not words, and
-    // the notice has to say so: a line with no words in it never claims words
-    // were kept.
+fn given_a_question_on_another_row_when_offered_then_the_cursor_stays_where_the_human_left_it() {
     let q = Queue::new();
-    let (id, _) = q.append("write the parser");
-    q.start(id).unwrap();
-    let _ = q.ask(id, "which file?");
+    let (first, _) = q.append("write the parser");
+    let (second, _) = q.append("write the printer");
+    q.start(first).unwrap();
+    let _ = q.ask(first, "which file?");
+    q.focus_on(second).unwrap();
     let mut app = App::new(q);
-    app.offer_question();
-    app.handle_key(key(KeyCode::Esc));
+    let before = app.queue.focus();
 
-    assert!(
-        app.is_prompting(),
-        "the question line closed on the first Esc"
+    app.offer_question();
+
+    assert_eq!(
+        app.queue.focus(),
+        before,
+        "a question on another row pulled the cursor to it"
     );
+    assert!(matches!(app.mode, Mode::Normal));
     let said = app.notice.clone().unwrap_or_default();
-    assert!(
-        said.starts_with("the question waits"),
-        "the notice claims words were kept in an empty line: {said}"
-    );
-    app.handle_key(key(KeyCode::Tab));
-    assert!(app.is_prompting(), "Tab did not bring the question back");
-    assert!(
-        app.prompt_line().starts_with("answer: "),
-        "the line came back as something else: {}",
-        app.prompt_line()
-    );
+    assert!(said.contains("which file?"), "{said}");
 }
 
 #[rstest]
@@ -644,7 +634,7 @@ fn given_a_question_dropped_when_the_frame_is_drawn_again_then_it_does_not_come_
 }
 
 #[rstest]
-fn given_two_tasks_waiting_when_the_first_is_answered_then_the_second_is_offered() {
+fn given_two_tasks_waiting_when_the_first_is_answered_then_the_second_is_named() {
     let q = Queue::new();
     let (first, _) = q.append("write the parser");
     let (second, _) = q.append("write the printer");
@@ -652,34 +642,31 @@ fn given_two_tasks_waiting_when_the_first_is_answered_then_the_second_is_offered
         q.start(id).unwrap();
         let _ = q.ask(id, format!("{id}?"));
     }
+    q.focus_on(first).unwrap();
     let mut app = App::new(q);
 
-    app.offer_question();
+    app.handle_key(key(KeyCode::Char('s')));
     for c in "one".chars() {
         app.handle_key(key(KeyCode::Char(c)));
     }
     app.handle_key(key(KeyCode::Enter));
     app.offer_question();
 
+    let said = app.notice.clone().unwrap_or_default();
     assert!(
-        app.prompt_line().starts_with("answer: "),
-        "the second question was never offered: {}",
-        app.prompt_line()
+        said.contains(&format!("{second}?")),
+        "the second question was never named: {said}"
     );
-    assert_eq!(app.notice.as_deref(), Some(format!("{second}?").as_str()));
+    assert!(matches!(app.mode, Mode::Normal));
 }
 
 #[rstest]
-fn given_a_task_answered_once_when_it_asks_again_then_the_line_opens_itself_again() {
+fn given_a_task_answered_once_when_it_asks_again_then_the_question_is_named_again() {
     let q = Queue::new();
     let (id, _) = q.append("write the parser");
     q.start(id).unwrap();
     let _ = q.ask(id, "which file?");
     let mut app = App::new(q);
-    // Put the first question down hard, then answer the task's next one.
-    app.offer_question();
-    app.handle_key(key(KeyCode::Esc));
-    app.handle_key(key(KeyCode::Esc));
     app.handle_key(key(KeyCode::Char('s')));
     for c in "src/lib.rs".chars() {
         app.handle_key(key(KeyCode::Char(c)));
@@ -689,12 +676,15 @@ fn given_a_task_answered_once_when_it_asks_again_then_the_line_opens_itself_agai
     let _ = app.queue.ask(id, "and the module?");
     app.offer_question();
 
+    assert!(matches!(app.mode, Mode::Normal));
+    let said = app.notice.clone().unwrap_or_default();
+    assert!(said.contains("and the module?"), "{said}");
+    app.handle_key(key(KeyCode::Char('s')));
     assert!(
         app.prompt_line().starts_with("answer: "),
-        "a second question never opened: {}",
+        "a second question could not be answered: {}",
         app.prompt_line()
     );
-    assert_eq!(app.notice.as_deref(), Some("and the module?"));
 }
 
 #[rstest]

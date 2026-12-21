@@ -18,7 +18,9 @@
 //! for more than the read or write they do.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::MutexGuard;
+use std::ops::{Deref, DerefMut};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, MutexGuard};
 
 /// How many changed paths a row keeps for its report. The true count stays in
 /// `changed`; the list only feeds "and N more", so a row that touched a whole
@@ -61,8 +63,6 @@ pub enum QueueError {
     SteeringNeedsTarget,
     #[error("a task needs a word: an empty title is not work")]
     Empty,
-    #[error("no row has been put down since the last one stayed")]
-    NothingToPutBack,
     #[error("a row carries at most four pictures")]
     TooManyImages,
     #[error("a row carries at most ten megabytes of pictures")]
@@ -96,6 +96,44 @@ pub struct Resumed {
 #[derive(Debug, Clone, Default)]
 pub struct Queue {
     tree: Shared<Tree>,
+    /// Bumped whenever the tree is handed out mutably. The surface reads it to
+    /// know its laid-out rows are still the rows the list holds, without
+    /// walking every node again on a frame nothing changed.
+    revision: Arc<AtomicU64>,
+}
+
+/// The tree under its one lock, counting a mutable borrow as an edit.
+///
+/// The surface wants to know whether anything moved since its last frame, and
+/// a list has many small edits spread over many methods. Counting the borrow
+/// is the one place they all pass through, so no edit can forget to say it
+/// happened.
+struct TreeGuard<'a> {
+    inner: MutexGuard<'a, Tree>,
+    revision: &'a AtomicU64,
+    wrote: bool,
+}
+
+impl Deref for TreeGuard<'_> {
+    type Target = Tree;
+    fn deref(&self) -> &Tree {
+        &self.inner
+    }
+}
+
+impl DerefMut for TreeGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Tree {
+        self.wrote = true;
+        &mut self.inner
+    }
+}
+
+impl Drop for TreeGuard<'_> {
+    fn drop(&mut self) {
+        if self.wrote {
+            self.revision.fetch_add(1, Ordering::Release);
+        }
+    }
 }
 
 /// The state a queue holds, behind its shared handle.
@@ -123,11 +161,6 @@ struct Tree {
     /// the place is not written to the log either.
     #[serde(skip)]
     restore: Option<Restore>,
-    /// Where the last placed row came from, so a move made to the wrong level
-    /// can be put back after the hand is empty. The hand's own escape covers
-    /// the move half made; this covers the one already made.
-    #[serde(skip)]
-    moved: Option<Restore>,
     /// Merges topics asked the main line to carry in, in the order asked.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     merges: Vec<MergeRequest>,
@@ -177,6 +210,93 @@ struct Restore {
     form: crate::node::Form,
 }
 
+/// The level in view, borrowed from the tree under its one lock.
+///
+/// The rows are read in the order the pane draws them, and every fact a row's
+/// layout needs -- its depth, whether a place above it is held, how many of a
+/// topic's parts have settled -- is answered from the same borrow. Nothing
+/// here copies a node, and nothing here may hold the borrow past the call.
+pub struct ViewRows<'a> {
+    tree: &'a Tree,
+    ids: Vec<NodeId>,
+}
+
+impl<'a> ViewRows<'a> {
+    pub fn len(&self) -> usize {
+        self.ids.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+
+    pub fn ids(&self) -> &[NodeId] {
+        &self.ids
+    }
+
+    pub fn node(&self, at: usize) -> Option<&'a Node> {
+        self.ids.get(at).and_then(|id| self.tree.nodes.get(id))
+    }
+
+    pub fn nodes(&self) -> impl DoubleEndedIterator<Item = &'a Node> + '_ {
+        self.ids.iter().filter_map(|id| self.tree.nodes.get(id))
+    }
+
+    pub fn get(&self, id: NodeId) -> Option<&'a Node> {
+        self.tree.nodes.get(&id)
+    }
+
+    pub fn focus(&self) -> Option<NodeId> {
+        self.tree.focus
+    }
+
+    pub fn scope(&self) -> Option<NodeId> {
+        self.tree.scope
+    }
+
+    pub fn lifted(&self) -> Option<(NodeId, Option<NodeId>, usize)> {
+        self.tree.restore.map(|r| (r.id, r.parent, r.index))
+    }
+
+    pub fn position(&self, id: NodeId) -> Option<usize> {
+        self.ids.iter().position(|row| *row == id)
+    }
+
+    pub fn guarded(&self, id: NodeId) -> bool {
+        self.tree.guarded(id)
+    }
+
+    pub fn shows(&self, id: NodeId) -> bool {
+        self.tree.shows(id)
+    }
+
+    /// How far in a row standing on this level stands: the number of topics
+    /// over it.
+    pub fn depth_of(&self, at: Option<NodeId>) -> usize {
+        let mut depth = 0;
+        let mut at = at;
+        while let Some(parent) = at {
+            depth += 1;
+            at = self.tree.nodes.get(&parent).and_then(|n| n.parent);
+        }
+        depth
+    }
+
+    /// How many of a topic's parts have settled, without copying the parts.
+    pub fn settled_children(&self, node: &Node) -> usize {
+        node.children
+            .iter()
+            .filter(|id| {
+                self.tree
+                    .nodes
+                    .get(id)
+                    .map(|n| n.is_settled())
+                    .unwrap_or(false)
+            })
+            .count()
+    }
+}
+
 impl Queue {
     pub fn new() -> Self {
         Self::default()
@@ -185,8 +305,48 @@ impl Queue {
     /// The one lock. A panic that poisoned the tree did it after this was
     /// called, so the state is still consistent: recover it rather than
     /// handing every later caller an error they cannot act on.
-    fn tree(&self) -> MutexGuard<'_, Tree> {
-        self.tree.lock()
+    fn tree(&self) -> TreeGuard<'_> {
+        TreeGuard {
+            inner: self.tree.lock(),
+            revision: &self.revision,
+            wrote: false,
+        }
+    }
+
+    /// A number that moves whenever the list changes, including its cursor
+    /// and its level. A reader that lays rows out once can ask this before
+    /// walking the tree at all.
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+
+    /// The tenths of a second the running rows have been at work, folded into
+    /// one number. A live row counts up in the reading it prints without any
+    /// edit to the tree; the surface folds this beside the revision so a
+    /// clock that prints a new tenth redraws its row and an unchanged frame
+    /// does not.
+    pub fn running_clock(&self) -> u64 {
+        let tree = self.tree();
+        let mut acc = 0u64;
+        for node in tree.nodes.values() {
+            if node.state == NodeState::Running {
+                acc = acc
+                    .wrapping_mul(0x0000_0100_0000_01b3)
+                    .wrapping_add(node.worked_ms().div_euclid(100));
+            }
+        }
+        acc
+    }
+
+    /// Read the rows of the level in view under the tree's one lock, without
+    /// copying the nodes out of it. The surface lays out and draws from this
+    /// borrowing view, so a frame that changes nothing clones no node and a
+    /// key that scrolls clones no node either.
+    pub fn with_view_rows<R>(&self, read: impl FnOnce(ViewRows<'_>) -> R) -> R {
+        let guard = self.tree();
+        let tree: &Tree = &guard;
+        let ids = tree.visible_ids();
+        read(ViewRows { tree, ids })
     }
 
     /// The last `last` settled rows that spent a round, priced or not.
@@ -442,24 +602,6 @@ impl Queue {
         self.tree().put_back(id)
     }
 
-    /// Put the last placed row back where it came from: the move that is over,
-    /// not the one in the hand. A row put down one level too deep is a
-    /// keystroke away from the place it left, and looking for it by hand is
-    /// the list asking the human to remember what it could have kept.
-    pub fn undo_move(&self) -> Result<Vec<Event>> {
-        self.tree().undo_move()
-    }
-
-    /// Whether a row has been put down somewhere it could be put back from.
-    ///
-    /// The row itself has to still be on the list: a move whose row has since
-    /// been dropped is not a move this key can take back, and a row that
-    /// offers the key would be promising something it cannot do.
-    pub fn can_undo_move(&self) -> bool {
-        let tree = self.tree();
-        tree.moved.is_some_and(|m| tree.nodes.contains_key(&m.id))
-    }
-
     // --- conveniences over place -------------------------------------------
 
     /// Append a new top-level task (follow-up). It enters `Queued`.
@@ -549,24 +691,13 @@ impl Queue {
         }
     }
 
-    /// The list as it stands, leaving out what the work is doing right now.
-    ///
-    /// A row's activity line and its climbing total change while a request is
-    /// in flight. Neither is an edit to the list the human shaped, and a
-    /// snapshot written for each of them is a night of asking written two
-    /// hundred times. The watcher compares this and writes the whole list
-    /// when it differs, so what lands in the log is still fresh (ADR 29).
-    pub fn standing(&self) -> String {
-        self.standing_snapshot()
-    }
-
-    /// The same snapshot in one pass: the watcher compares it and writes the
-    /// string it already built, instead of cloning and serializing twice.
-    pub fn standing_snapshot(&self) -> String {
+    /// The snapshot the watcher writes when the list changed: the list as it
+    /// stands, with each row's total and the cursor, without the line the work
+    /// is saying right now or the paths past what a report names.
+    pub fn log_snapshot(&self) -> String {
         let mut tree = (*self.tree()).clone();
         for node in tree.nodes.values_mut() {
             node.activity = None;
-            node.cost = crate::Cost::default();
             node.changed_paths.truncate(KEPT_CHANGED_PATHS);
         }
         serde_json::to_string(&tree).unwrap_or_default()
@@ -1126,6 +1257,23 @@ impl Queue {
             .any(|node| node.state == crate::NodeState::Running)
     }
 
+    /// How many rows are running and how many are waiting to run, anywhere
+    /// on the list. A topic is a place, not work, and a held row is waiting
+    /// for the human rather than for the runner, so neither is counted.
+    pub fn queue_counts(&self) -> (usize, usize) {
+        let tree = self.tree();
+        let mut running = 0;
+        let mut waiting = 0;
+        for node in tree.nodes.values() {
+            match node.state {
+                NodeState::Running => running += 1,
+                NodeState::Queued if node.form != crate::Form::Topic && !node.held => waiting += 1,
+                _ => {}
+            }
+        }
+        (running, waiting)
+    }
+
     /// How many rows are actually running anywhere in the tree.
     pub fn running_tasks(&self) -> usize {
         self.tree()
@@ -1385,6 +1533,7 @@ impl<'de> Deserialize<'de> for Queue {
         tree.heal();
         Ok(Self {
             tree: Shared::new(tree),
+            revision: Arc::new(AtomicU64::new(0)),
         })
     }
 }
@@ -1706,9 +1855,6 @@ impl Tree {
         // The hand reads its own place, not the row it was handed: the next row
         // on the level can be a topic, and a topic means inside it.
         self.aim = Aim::Level(level);
-        // A move already made stops being the last one the moment another
-        // begins: `Z` puts back the move that is over, not the one in hand.
-        self.moved = None;
         self.detach(id);
         let side = self.side(level)?;
         let at = was.unwrap_or(0).min(side.len().saturating_sub(1));
@@ -1873,10 +2019,8 @@ impl Tree {
         // The move is finished the moment the row lands: the hole it left was
         // only ever a way of seeing where it would go, and a hole that stays
         // after the landing is drawn on top of whatever took the place.
-        // The place it came from is kept for `Z`: a row put down on the wrong
-        // level is a move that is over, and the hand's own escape is for the
-        // one still in it.
-        let from = self.restore.filter(|r| r.id == id);
+        // What is left in the hand's place is that row's own; the row that
+        // just landed has no remembered place to go back to.
         self.restore = self.restore.take().filter(|r| r.id != id);
         let node = self.node(id)?.clone();
         // Where the node goes is the caller's to say: a place is read from the
@@ -1950,7 +2094,6 @@ impl Tree {
         // The level was said for the hand, and the hand is empty: the row that
         // landed answers for itself from here.
         self.aim = Aim::Cursor;
-        self.moved = from;
         self.focus = Some(id);
         // A row that settled while it was in the hand settled with no parent to
         // tell: the place it goes back into has to hear it now, or a line whose
@@ -2011,36 +2154,6 @@ impl Tree {
                 .unwrap_or_default(),
         }];
         Ok(events.into_iter().chain(self.notify_parent(id)).collect())
-    }
-
-    /// Put the last placed row back where it stood before it was moved.
-    ///
-    /// The row is on the list -- it is not in the hand -- so it is taken off
-    /// the level it landed on and put back where the lift found it. A row that
-    /// has since left the list in another way is not a row this key can help
-    /// with, and it says so rather than moving something else.
-    fn undo_move(&mut self) -> Result<Vec<Event>> {
-        let moved = self.moved.ok_or(QueueError::NothingToPutBack)?;
-        let title = self.node(moved.id)?.title.clone();
-        self.detach(moved.id);
-        if let Some(node) = self.nodes.get_mut(&moved.id) {
-            node.parent = moved.parent;
-        }
-        let at = {
-            let side = self.side(moved.parent)?;
-            moved.index.min(side.len())
-        };
-        self.side(moved.parent)?.insert(at, moved.id);
-        self.moved = None;
-        self.focus = Some(moved.id);
-        self.aim = Aim::Cursor;
-        let events = vec![Event::Appended {
-            id: moved.id,
-            title,
-        }];
-        // A move that is taken back leaves the row exactly as the lift found
-        // it: `Z` puts back the place, and the row keeps its state.
-        Ok(events)
     }
 
     fn append(&mut self, title: impl Into<String>) -> (NodeId, Vec<Event>) {
@@ -2806,13 +2919,12 @@ impl Tree {
     ///
     /// A place is a level and an index, and the level can go: dissolve takes a
     /// topic apart under it, drop takes the whole topic away. The hand's hole
-    /// and the move `Z` would put back are both such places. Each belongs
-    /// where the row that went stood, in its own order among the rows that
-    /// took its place -- not inside a node nothing answers to, which is an ␛
-    /// or a `Z` that fails. A place whose own row went with it is forgotten:
-    /// the key must not be offered for a row nobody can see.
+    /// is such a place: it belongs where the row that went stood, in its own
+    /// order among the rows that took its place -- not inside a node nothing
+    /// answers to, which is an ␛ that fails. A place whose own row went with
+    /// it is forgotten: the key must not be offered for a row nobody can see.
     fn rehome_places(&mut self, gone: NodeId, level: Option<NodeId>, at: usize) {
-        for slot in [&mut self.restore, &mut self.moved] {
+        for slot in [&mut self.restore] {
             let had = slot.take();
             *slot = match had {
                 Some(r) if r.id == gone || !self.nodes.contains_key(&r.id) => None,

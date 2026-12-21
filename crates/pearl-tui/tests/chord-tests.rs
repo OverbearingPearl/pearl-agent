@@ -48,10 +48,6 @@ fn given_the_keyboard_chosen_when_a_chord_arrives_wearing_a_letter_then_the_lett
         );
         assert!(!app.quit, "'{letter}' with {held:?} quit the surface");
         assert!(
-            app.undo_requested.is_none(),
-            "'{letter}' with {held:?} asked to undo"
-        );
-        assert!(
             !app.save_requested,
             "'{letter}' with {held:?} asked to save"
         );

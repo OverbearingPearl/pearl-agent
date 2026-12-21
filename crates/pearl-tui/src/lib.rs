@@ -7,7 +7,6 @@
 //! the queue, so a test backend can assert on it without a terminal.
 
 mod app;
-mod aside;
 pub mod completion;
 pub mod draft;
 mod fit;
@@ -34,7 +33,6 @@ pub use app::{
     App, BalanceSlot, BalanceState, HelpRow, Input, InputKind, Lang, Mode, Panes, Pick, key,
     offered_keys, steering, wordmark,
 };
-pub use aside::{Aside, AsideError, AsideState};
 pub use draft::Placed;
 /// How many columns a piece of text takes on the glass. A row that is fitted by
 /// counting characters runs past the glass as soon as a title is written in
@@ -43,7 +41,7 @@ pub use fit::width_of as columns;
 pub use picture::{ClipboardPicture, MAX_CLIPBOARD_BYTES};
 pub use snapshot::{Snapshot, SurfaceFeed, snapshot, snapshot_text};
 pub use view::{
-    CHANGED, COMMITTED, HELD, badge, badge_of, list_lines, list_offset, pane_rows,
+    CHANGED, COMMITTED, HELD, badge, badge_of, list_lines, pane_rows,
     prime_worktree_labels, render, report_lines, report_offset, worktree_mark,
 };
 
@@ -54,7 +52,6 @@ use std::time::Duration;
 use crossterm::cursor::SetCursorStyle;
 use crossterm::event::{Event, KeyModifiers};
 use crossterm::execute;
-use pearl_core::NodeId;
 use pearl_terminal::{Enter, Event as TerminalEvent, Runtime};
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -237,118 +234,28 @@ fn buffer_text(
 /// Run the live surface until the human quits. Owns the terminal lifecycle:
 /// raw mode and the alternate screen on entry, restored on exit even on error.
 pub fn run(app: App) -> io::Result<()> {
-    run_with_hooks(
-        app,
-        |_| Err(String::from("no answerer attached")),
-        |_| Err(String::from("no workspace attached")),
-    )
+    run_with_save(app, || Err(String::from("no config path attached")))
 }
 
-/// What came back from a side question: the words, and the bill.
-#[derive(Debug, Clone)]
-pub struct Answered {
-    /// The words the model answered with.
-    pub text: String,
-    /// What this one round was billed. Carried back because an aside is charged
-    /// like any other round and enters no record: the frame its answer lands on
-    /// is the only place that charge is ever visible.
-    pub cost: Option<pearl_core::Cost>,
-}
-
-/// A question that went out: the channel its answer will come back on, and the
-/// handle that takes the ask back.
-///
-/// The loop is handed this instead of a finished answer: a call that sits
-/// waiting for the model freezes every key, every frame and the aside's own
-/// countdown behind it, and an aside nobody can interrupt is indistinguishable
-/// from a hang. The wire is a plain channel because the loop polls it once a
-/// frame and never blocks on it.
-pub struct Reply {
-    /// Where the answer lands.
-    wire: std::sync::mpsc::Receiver<Result<Answered, String>>,
-    /// How to stop the ask. Boxed and never called by the surface, so that the
-    /// one act of giving up on a question -- dropping the reply, which is what
-    /// dismissing an aside already does -- is also the act that recalls it.
-    stop: Option<Box<dyn FnOnce() + Send + 'static>>,
-}
-
-impl Reply {
-    /// A reply that will land on `wire`, and that `stop` takes back.
-    pub fn new(
-        wire: std::sync::mpsc::Receiver<Result<Answered, String>>,
-        stop: impl FnOnce() + Send + 'static,
-    ) -> Self {
-        Self {
-            wire,
-            stop: Some(Box::new(stop)),
-        }
-    }
-
-    /// The answer, if it has landed. Never blocks: the loop asks once a frame.
-    pub fn try_recv(&self) -> Result<Result<Answered, String>, std::sync::mpsc::TryRecvError> {
-        self.wire.try_recv()
-    }
-}
-
-impl Drop for Reply {
-    /// Dropped is dismissed. Escape stops holding the reply, and this is what
-    /// turns that into a request the task stops making. Aborting a task that
-    /// has already answered does nothing, so the landing path is unchanged.
-    fn drop(&mut self) {
-        // Taken out of the `Option` first so the boxed callable is owned here
-        // and can be consumed: a `dyn FnOnce` cannot be called through a
-        // reference, because calling it by value is the whole of what it is.
-        if let Some(stop) = self.stop.take() {
-            stop();
-        }
-    }
-}
-
-/// Run the live surface with an answerer for side questions. When an aside is
-/// asking, the loop hands its question to `answer` and settles the aside with
-/// the result. The answerer is the caller's bridge to the model; the surface
-/// itself stays pure.
-pub fn run_with(app: App, answer: impl FnMut(&str) -> Result<Reply, String>) -> io::Result<()> {
-    run_with_hooks(app, answer, |_| Err(String::from("no workspace attached")))
-}
-
-/// Run the live surface with both bridges: an answerer for side questions and
-/// an undo for the row in hand. The surface asks; the caller, who owns the
-/// model and the workspace, acts and reports back what happened.
-pub fn run_with_hooks(
-    app: App,
-    answer: impl FnMut(&str) -> Result<Reply, String>,
-    undo: impl FnMut(NodeId) -> Result<String, String>,
-) -> io::Result<()> {
-    run_with_save(app, answer, undo, || {
-        Err(String::from("no config path attached"))
-    })
-}
-
-/// Run the live surface with all three bridges: an answerer for side
-/// questions, an undo for the last write, and a save for the knobs.
+/// Run the live surface with a save for the knobs.
 pub fn run_with_save(
     mut app: App,
-    mut answer: impl FnMut(&str) -> Result<Reply, String>,
-    mut undo: impl FnMut(NodeId) -> Result<String, String>,
     mut save: impl FnMut() -> Result<String, String>,
 ) -> io::Result<()> {
-    run_with_files(&mut app, &mut answer, &mut undo, &mut save, |_| {
+    run_with_files(&mut app, &mut save, |_| {
         Err(String::from("no ledger attached"))
     })
 }
 
-/// The whole surface, with every bridge it can ask through: an answerer for
-/// side questions, an undo, a save, and the ledger of what a task touched.
+/// The whole surface, with every bridge it can ask through: a save and the
+/// ledger of what a task touched.
 pub fn run_with_files(
     app: &mut App,
-    mut answer: impl FnMut(&str) -> Result<Reply, String>,
-    mut undo: impl FnMut(NodeId) -> Result<String, String>,
     mut save: impl FnMut() -> Result<String, String>,
     mut files: impl FnMut(&[String]) -> Result<String, String>,
 ) -> io::Result<()> {
     let nothing = |_: &App| {};
-    run_with_usage(app, &mut answer, &mut undo, &mut save, &mut files, nothing)
+    run_with_usage(app, &mut save, &mut files, nothing)
 }
 
 /// The same, with one more thing to say when the surface closes: what the
@@ -356,13 +263,11 @@ pub fn run_with_files(
 /// holds the app after the loop has finished.
 pub fn run_with_usage(
     app: &mut App,
-    answer: impl FnMut(&str) -> Result<Reply, String>,
-    undo: impl FnMut(NodeId) -> Result<String, String>,
     save: impl FnMut() -> Result<String, String>,
     files: impl FnMut(&[String]) -> Result<String, String>,
     done: impl FnMut(&App),
 ) -> io::Result<()> {
-    run_with_feed(app, answer, undo, save, files, done, SurfaceFeed::new())
+    run_with_feed(app, save, files, done, SurfaceFeed::new())
 }
 
 /// The same, with a feed the caller can read while the surface runs: every
@@ -370,14 +275,12 @@ pub fn run_with_usage(
 /// task (or a story) can read the surface the human is looking at.
 pub fn run_with_feed(
     app: &mut App,
-    answer: impl FnMut(&str) -> Result<Reply, String>,
-    undo: impl FnMut(NodeId) -> Result<String, String>,
     save: impl FnMut() -> Result<String, String>,
     files: impl FnMut(&[String]) -> Result<String, String>,
     done: impl FnMut(&App),
     feed: SurfaceFeed,
 ) -> io::Result<()> {
-    run_with_stop(app, answer, undo, save, files, done, feed, || {}, || true)
+    run_with_stop(app, save, files, done, feed, || {}, || true)
 }
 
 /// The same, with the runner's halt door and completion reading: the first
@@ -387,8 +290,6 @@ pub fn run_with_feed(
 #[allow(clippy::too_many_arguments)]
 pub fn run_with_stop(
     app: &mut App,
-    mut answer: impl FnMut(&str) -> Result<Reply, String>,
-    mut undo: impl FnMut(NodeId) -> Result<String, String>,
     mut save: impl FnMut() -> Result<String, String>,
     mut files: impl FnMut(&[String]) -> Result<String, String>,
     mut done: impl FnMut(&App),
@@ -412,8 +313,6 @@ pub fn run_with_stop(
         &mut terminal,
         app,
         &mut log,
-        &mut answer,
-        &mut undo,
         &mut save,
         &mut files,
         &feed,
@@ -655,11 +554,10 @@ impl<B: ratatui::backend::Backend> ratatui::backend::Backend for Quiet<B> {
 /// surface costs no frames and no wake-ups.
 const BUSY_TICK: Duration = Duration::from_millis(33);
 
-/// Whether anything on the screen is moving on its own: work in the queue, a
-/// side question waiting to land, or the aside's own countdown. Only then does
-/// the loop ask the runtime for a tick.
+/// Whether anything on the screen is moving on its own: work in the queue or
+/// a stopping surface. Only then does the loop ask the runtime for a tick.
 fn moving(app: &App) -> bool {
-    app.stopping || app.aside.as_ref().is_some_and(|aside| aside.is_asking()) || app.queue.moving()
+    app.stopping || app.queue.moving()
 }
 
 /// Write one terminal event to the event log, in the same words it was always
@@ -683,8 +581,6 @@ fn event_loop(
     terminal: &mut Terminal<Quiet<CrosstermBackend<Stdout>>>,
     app: &mut App,
     log: &mut Option<std::fs::File>,
-    answer: &mut impl FnMut(&str) -> Result<Reply, String>,
-    undo: &mut impl FnMut(NodeId) -> Result<String, String>,
     save: &mut impl FnMut() -> Result<String, String>,
     files: &mut impl FnMut(&[String]) -> Result<String, String>,
     feed: &SurfaceFeed,
@@ -692,7 +588,6 @@ fn event_loop(
     runner_done: &mut impl FnMut() -> bool,
 ) -> io::Result<()> {
     let mut runtime = Runtime::new();
-    let mut sent: Option<(String, Reply)> = None;
     let mut last_footprint = std::time::Instant::now() - Duration::from_secs(10);
     // The caret shape last handed to the terminal, so a frame that did not
     // change it writes nothing.
@@ -825,12 +720,6 @@ fn event_loop(
             app.settle_save(outcome);
             touched = true;
         }
-        // Take the row's writes back through the caller, who owns the files.
-        if let Some(row) = app.undo_requested {
-            let outcome = undo(row);
-            app.settle_undo(outcome);
-            touched = true;
-        }
         // Ask the caller what this task touched, and show its words on the
         // read screen: the ledger lives with the files, not with the surface.
         if let Some(id) = app.files_requested.take() {
@@ -847,76 +736,6 @@ fn event_loop(
             app.read_at = 0;
             touched = true;
         }
-        // A reply nobody is waiting on is dropped: Esc lets the question go,
-        // and an answer that arrives afterwards is for a question the surface
-        // has stopped showing. Dropping it is also what recalls the ask -- the
-        // reply's own Drop aborts the task -- so Escape ends the round trip
-        // rather than only ending the wait for it. What has already been
-        // billed by the endpoint stays billed; what it saves is the rest of
-        // the wait and the answer nobody will read.
-        if let Some((sent_question, _)) = &sent {
-            let still = app
-                .aside
-                .as_ref()
-                .is_some_and(|aside| aside.is_asking() && aside.question == *sent_question);
-            if !still {
-                sent = None;
-                touched = true;
-            }
-        }
-        // Hand the question out once, through the caller who owns the model.
-        // The frame above has already drawn `asking`, so the wait is visible
-        // from its first second instead of only from the answer's arrival.
-        if sent.is_none()
-            && let Some(question) = app
-                .aside
-                .as_ref()
-                .filter(|aside| aside.is_asking())
-                .map(|aside| aside.question.clone())
-        {
-            match answer(&question) {
-                Ok(reply) => sent = Some((question, reply)),
-                Err(why) => {
-                    if let Some(aside) = &mut app.aside {
-                        let _ = aside.fail(why);
-                    }
-                    touched = true;
-                }
-            }
-        }
-        // And settle it the frame it lands. A frame that finds nothing has
-        // spent nothing but the check.
-        if let Some((question, reply)) = sent.take() {
-            let landed = match reply.try_recv() {
-                Ok(outcome) => Some(outcome),
-                // Still out: put it back and look again next frame.
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    sent = Some((question, reply));
-                    None
-                }
-                // The task that held the sending end went away without a word.
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    Some(Err(String::from("the answerer went away")))
-                }
-            };
-            if let Some(outcome) = landed
-                && let Some(aside) = &mut app.aside
-                && aside.is_asking()
-            {
-                match outcome {
-                    Ok(answered) => {
-                        let _ = aside.answer(answered.text);
-                        // The bill rides with the words: this frame is the one
-                        // time a charge that entered no record is shown.
-                        aside.cost = answered.cost;
-                    }
-                    Err(why) => {
-                        let _ = aside.fail(why);
-                    }
-                }
-                touched = true;
-            }
-        }
         if touched {
             // Something settled outside a key: draw it before parking.
             continue;
@@ -925,7 +744,7 @@ fn event_loop(
         // Ask for ticks only while something on the screen is moving. At rest
         // the thread sleeps in the terminal's reader until a key, a paste, a
         // resize or the ground thread's wake arrives.
-        runtime.set_tick((moving(app) || sent.is_some()).then_some(BUSY_TICK));
+        runtime.set_tick(moving(app).then_some(BUSY_TICK));
         match runtime.next()? {
             TerminalEvent::Key(key) => {
                 log_terminal(log, &TerminalEvent::Key(key));

@@ -1451,8 +1451,8 @@ fn given_the_row_when_its_keys_are_offered_then_each_one_carries_the_group_the_s
         ("start", "a"),
         ("look", "1"),
         ("work", "Tab"),
-        ("record", "z"),
-        ("ask", "/"),
+        ("record", "y"),
+        ("ask", "T"),
         ("set", "C-c"),
     ] {
         assert!(

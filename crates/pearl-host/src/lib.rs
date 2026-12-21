@@ -5,7 +5,7 @@
 //! terminal is opened and nothing here depends on the TUI.
 
 use pearl_core::{Event, NodeId, NodeState, Position, Queue, QueueError, Request, Settings};
-use pearl_log::{Entry, Role, Store, StoreError};
+use pearl_log::{Entry, Role, StateLog, Store, StoreError};
 use pearl_provider::Provider;
 pub use pearl_runner::{Network, Policy};
 use pearl_runner::{Runner, RunnerError};
@@ -172,7 +172,7 @@ pub async fn run_once<P: Provider + Sync>(
         .with_tools(&request.root, request.policy)
         .with_net(request.network);
     runner.run().await?;
-    let _ = store.append_queue(queue.snapshot());
+    keep(&queue, store.clone());
     RunOutcome::from_queue(&queue, id).ok_or(HostError::Missing(id))
 }
 
@@ -211,14 +211,43 @@ pub fn ground_with(
 /// Put the last run's queue back on a fresh handle with everything unfinished
 /// held, rehydrating what each task answered.
 pub fn restore_queue(store: &Store, queue: &Queue) -> Result<Option<usize>, StoreError> {
-    restore_entries(&store.read_restore()?, queue)
+    restore_from(store.state_path(), queue, || store.read_restore_reports())
 }
 
 /// The same restore from a log path, read without a store and without its
 /// lease: a build under test can see the list a running PEARL is holding
 /// without opening a second writer on the file.
 pub fn restore_queue_at(path: &Path, queue: &Queue) -> Result<Option<usize>, StoreError> {
-    restore_entries(&Store::read_restore_at(path)?, queue)
+    restore_from(pearl_log::state::state_path(path), queue, || {
+        Store::read_restore_reports_at(path)
+    })
+}
+
+/// Put back the saved list: from its own journal when one exists, and from
+/// the conversation log's newest snapshot for a workspace written before the
+/// journal was split out of it. Either way the run's answers, thinking and
+/// bills are read back from the log beside it.
+fn restore_from(
+    state: PathBuf,
+    queue: &Queue,
+    entries: impl FnOnce() -> Result<Vec<Entry>, StoreError>,
+) -> Result<Option<usize>, StoreError> {
+    let saved = pearl_log::state::read(&state)?;
+    if let Some(snapshot) = saved.snapshot {
+        if let Some(held) = queue.restore(&snapshot) {
+            rehydrate(&entries()?, queue);
+            return Ok(Some(held));
+        }
+    }
+    restore_entries(&entries()?, queue)
+}
+
+fn rehydrate(entries: &[Entry], queue: &Queue) {
+    for (task, report) in reports_in(entries) {
+        if let Ok(id) = task.parse() {
+            queue.rehydrate(id, report);
+        }
+    }
 }
 
 fn restore_entries(entries: &[Entry], queue: &Queue) -> Result<Option<usize>, StoreError> {
@@ -232,11 +261,7 @@ fn restore_entries(entries: &[Entry], queue: &Queue) -> Result<Option<usize>, St
         return Ok(None);
     };
     let held = queue.restore(&snapshot.content);
-    for (task, report) in reports_in(run) {
-        if let Ok(id) = task.parse() {
-            queue.rehydrate(id, report);
-        }
-    }
+    rehydrate(run, queue);
     Ok(held)
 }
 
@@ -265,8 +290,16 @@ fn reports_in(entries: &[Entry]) -> std::collections::HashMap<String, pearl_core
 }
 
 /// Write the list down, so a run with no surface still leaves one.
-pub fn keep(queue: &Queue, mut store: Store) {
-    let _ = store.append_queue(queue.snapshot());
+pub fn keep(queue: &Queue, store: Store) {
+    let _ = save_state(queue, &store);
+}
+
+/// Write the list's journal beside the log: the delta from what was last
+/// saved, or nothing when the list did not move. Returns whether a line was
+/// appended.
+pub fn save_state(queue: &Queue, store: &Store) -> Result<bool, StoreError> {
+    let mut journal = StateLog::open(store.state_path())?;
+    journal.apply(&queue.log_snapshot())
 }
 
 /// What a settled row says: the answer, or why it failed.

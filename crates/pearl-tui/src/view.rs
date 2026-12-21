@@ -7,7 +7,7 @@
 use crate::app::{App, Panes};
 use crate::frame::{Insets, Region, Surface};
 use crate::style;
-use pearl_core::{Bill, Form, Keys, NodeState, Queue};
+use pearl_core::{Bill, Form, Keys, NodeState, Queue, ViewRows};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -407,7 +407,9 @@ pub fn pane_rows(app: &App, height: u16) -> (u16, u16) {
     let hole = app
         .queue
         .lifted()
-        .is_some_and(|(_, parent, _)| hole_has_a_row(&app.queue, parent));
+        .is_some_and(|(_, parent, _)| {
+            parent == app.queue.scope() || parent.is_some_and(|p| app.queue.shows(p))
+        });
     let content_needed = u16::try_from(count)
         .unwrap_or(u16::MAX)
         .saturating_add(u16::from(hole));
@@ -1147,174 +1149,274 @@ pub fn list_lines(queue: &Queue, width: usize) -> Vec<String> {
 /// of one keeps its hole where the hand found it. A root row lifted while the
 /// human looks inside a topic has no row of its level on the screen, and a hole
 /// at the bottom of someone else's topic would say it came from there.
-fn hole_has_a_row(queue: &Queue, parent: Option<pearl_core::NodeId>) -> bool {
-    parent == queue.scope() || parent.is_some_and(|p| queue.shows(p))
+fn hole_has_a_row(view: &ViewRows, parent: Option<pearl_core::NodeId>) -> bool {
+    parent == view.scope() || parent.is_some_and(|p| view.shows(p))
 }
 
 /// The rows the list draws, and the node each is for. A lifted row leaves a
 /// placeholder behind: the hole and its title stay on the screen, but no
 /// cursor can stand in it, because the row is in the hand.
 pub fn list_rows(queue: &Queue, width: usize) -> Vec<(Option<pearl_core::NodeId>, String)> {
-    let view = queue.view();
-    list_rows_in(&view, queue, width)
-        .into_iter()
-        .map(|(id, row)| (id, row.text))
-        .collect()
+    queue.with_view_rows(|view| {
+        list_rows_in(&view, width)
+            .into_iter()
+            .map(|(id, row)| (id, row.text))
+            .collect()
+    })
 }
 
-/// The same rows from a view the caller already took out of the queue, so a
-/// frame that draws the list once does not copy every node out of the lock
-/// again for the offset, the count and the hole.
-fn list_rows_in(
-    view: &[pearl_core::Node],
-    queue: &Queue,
-    width: usize,
-) -> Vec<(Option<pearl_core::NodeId>, RowView)> {
-    let focus = queue.focus();
+/// The same rows from the borrowed view, so a frame that draws the list once
+/// clones no node out of the tree for the offset, the count and the hole.
+fn list_rows_in(view: &ViewRows, width: usize) -> Vec<(Option<pearl_core::NodeId>, RowView)> {
+    let focus = view.focus();
     let mut rows: Vec<(Option<pearl_core::NodeId>, RowView)> = view
-        .iter()
-        .map(|node| (Some(node.id), row_view(queue, node, width, focus)))
+        .nodes()
+        .map(|node| (Some(node.id), row_view(view, node, width, focus)))
         .collect();
-    if let Some((at, row)) = hole_row(view, queue, width) {
+    if let Some((at, row)) = hole_row(view, width) {
         rows.insert(at.min(rows.len()), (None, row));
     }
     rows
 }
 
-/// The list's rows and the readings they were laid out from. A live round
-/// redraws ten times a second while the queue behind it has not moved, and
-/// fitting every row -- measured, cut, allocated -- to print the same words is
-/// the bill this stops.
+/// One drawn row, laid out and ready to paint.
 #[derive(Debug, Clone)]
-pub struct Listed {
-    digest: u64,
-    rows: std::sync::Arc<Vec<(Option<pearl_core::NodeId>, RowView)>>,
+struct DrawnRow {
+    id: Option<pearl_core::NodeId>,
+    row: RowView,
+    /// The weight the whole line wears: the cursor's, the dim of a place the
+    /// work opened, or none.
+    base: Style,
+    /// The badge's own weight, when the row has one.
+    badge: Option<Style>,
 }
 
-/// Everything a drawn row is made of, in one number: the view's ids in order,
-/// the width, the cursor, every field a row reads off its node, and the hand's
-/// lifted triple -- the hole is drawn from the row in hand, so a lift that
-/// moved it has to move the digest too.
-fn list_digest(view: &[pearl_core::Node], queue: &Queue, width: usize) -> u64 {
-    let mut digest = 0xcbf2_9ce4_8422_2325;
-    digest = fold_u64(digest, width as u64);
-    digest = fold_u64(
-        digest,
-        match queue.scope() {
-            Some(id) => 1 + fold_id(0, id),
-            None => 0,
+/// The list's rows and the readings they were laid out from.
+///
+/// A row is laid out once and kept until something it was made of moves. The
+/// keys are checked against the tree's write revision; a running row's clock
+/// moves its own key and nothing else's, so a live round re-lays one row
+/// instead of the whole list, and a frame that moved nothing hands back what
+/// it drew before without taking the tree's lock or walking a node. The flat
+/// text a task reads back is built on demand from the same rows.
+#[derive(Debug, Clone)]
+pub struct Listed {
+    revision: u64,
+    clock: u64,
+    width: usize,
+    ids: Vec<pearl_core::NodeId>,
+    keys: Vec<u64>,
+    node_rows: Vec<std::sync::Arc<DrawnRow>>,
+    rows: std::sync::Arc<Vec<std::sync::Arc<DrawnRow>>>,
+    text: std::cell::RefCell<Option<std::sync::Arc<String>>>,
+    nodes_len: usize,
+    focus_row: usize,
+}
+
+/// What a frame draws: the cached rows, where the cursor stands among them,
+/// and how many rows the level holds.
+struct Shown {
+    rows: std::sync::Arc<Vec<std::sync::Arc<DrawnRow>>>,
+    nodes_len: usize,
+    focus_row: usize,
+}
+
+/// Every field a drawn row is made of, as one number. Two rows with the same
+/// key lay out to the same cells and wear the same weights, so the drawn one
+/// is handed back without being built again.
+fn row_key(
+    view: &ViewRows,
+    node: &pearl_core::Node,
+    width: usize,
+    focus: Option<pearl_core::NodeId>,
+) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    hash = fold_u64(hash, width as u64);
+    hash = fold_id(hash, node.id);
+    let at_focus = Some(node.id) == focus;
+    let guarded = view.guarded(node.id);
+    hash = fold(hash, badge_of(node, guarded).as_bytes());
+    hash = fold(
+        hash,
+        &[
+            state_tag(node.state),
+            u8::from(at_focus),
+            u8::from(guarded),
+            u8::from(node.held),
+            u8::from(node.opened_after.is_some()),
+            u8::from(node.form == Form::Topic),
+            u8::from(node.dropping),
+        ],
+    );
+    hash = fold(hash, node.title.as_bytes());
+    hash = fold(
+        hash,
+        node.worktree
+            .as_deref()
+            .map(worktree_mark)
+            .unwrap_or_default()
+            .as_bytes(),
+    );
+    hash = fold_u64(hash, view.depth_of(node.parent) as u64);
+    hash = fold_u64(hash, view.settled_children(node) as u64);
+    hash = fold_u64(hash, node.children.len() as u64);
+    hash = fold_u32(hash, node.changed.unwrap_or(0));
+    hash = fold_u32(hash, node.commits.unwrap_or(0));
+    hash = fold_u32(hash, node.steering.len() as u32);
+    hash = fold(hash, node.question.as_deref().unwrap_or("").as_bytes());
+    hash = fold_cost(hash, &node.cost);
+    // A running row's wait is printed to the tenth of a second; its own key
+    // carries the tick, and no other row's does.
+    hash = fold_u64(
+        hash,
+        if node.state == NodeState::Running {
+            node.worked_ms().div_euclid(100)
+        } else {
+            0
         },
     );
-    digest = fold_u64(
-        digest,
-        match queue.focus() {
-            Some(id) => 1 + fold_id(0, id),
-            None => 0,
-        },
-    );
-    match queue.lifted() {
-        Some((id, parent, index)) => {
-            digest = fold(digest, &[1]);
-            digest = fold_id(digest, id);
-            digest = fold_u64(
-                digest,
-                match parent {
-                    Some(p) => 1 + fold_id(0, p),
-                    None => 0,
-                },
-            );
-            digest = fold_u64(digest, index as u64);
-            // The hole wears the lifted row's title and form, and the row is in
-            // the hand rather than in the view: nothing else here reads it.
-            if let Some(held) = queue.get(id) {
-                digest = fold(digest, held.title.as_bytes());
-                digest = fold(digest, &[u8::from(held.form == Form::Topic)]);
-            }
-        }
-        None => digest = fold(digest, &[0]),
+    hash = fold_u64(hash, node.bills.len() as u64);
+    for bill in &node.bills {
+        hash = fold_cost(hash, &bill.cost);
+        hash = fold(hash, bill.note.as_bytes());
     }
-    for n in view {
-        digest = fold_id(digest, n.id);
-        // The badge reads the state, the form, the held flag and the two
-        // counts, and the weight the state and the hand that opened the row.
-        let guarded = queue.guarded(n.id);
-        digest = fold(digest, badge_of(n, guarded).as_bytes());
-        digest = fold(
-            digest,
-            &[
-                state_tag(n.state),
-                u8::from(guarded),
-                u8::from(n.held),
-                u8::from(n.opened_after.is_some()),
-                u8::from(n.form == Form::Topic),
-                u8::from(n.dropping),
-            ],
-        );
-        digest = fold(digest, n.title.as_bytes());
-        digest = fold(
-            digest,
-            n.worktree
-                .as_deref()
-                .map(worktree_mark)
-                .unwrap_or_default()
-                .as_bytes(),
-        );
-        digest = fold_u64(digest, n.children.len() as u64);
-        for child in &n.children {
-            digest = fold_id(digest, *child);
-        }
-        digest = fold_u32(digest, n.changed.unwrap_or(0));
-        digest = fold_u32(digest, n.commits.unwrap_or(0));
-        digest = fold_u32(digest, n.steering.len() as u32);
-        digest = fold(digest, n.question.as_deref().unwrap_or("").as_bytes());
-        digest = fold_cost(digest, &n.cost);
-        // A running row counts its wait up in the reading it was billed in. Its
-        // clock is folded by the tenth of a second the reading prints: the pane
-        // asks for the same rows ten times a second, and a finer tick would lay
-        // an unchanged row out again to print the same number.
-        digest = fold_u64(
-            digest,
-            if n.state == NodeState::Running {
-                n.worked_ms().div_euclid(100)
-            } else {
-                0
-            },
-        );
-        digest = fold_u64(digest, n.bills.len() as u64);
-        for bill in &n.bills {
-            digest = fold_cost(digest, &bill.cost);
-            digest = fold(digest, bill.note.as_bytes());
-        }
-    }
-    digest
+    hash
 }
 
 /// The rows as the list draws them, handed back as they were while nothing
 /// they were made of moved.
-fn listed(
-    app: &App,
-    view: &[pearl_core::Node],
-    width: usize,
-) -> std::sync::Arc<Vec<(Option<pearl_core::NodeId>, RowView)>> {
-    let digest = list_digest(view, &app.queue, width);
+fn shown(app: &App, width: usize) -> Shown {
+    let queue = &app.queue;
+    let revision = queue.revision();
+    let clock = queue.running_clock();
     if let Some(listed) = app.list.borrow().as_ref()
-        && listed.digest == digest
+        && listed.revision == revision
+        && listed.clock == clock
+        && listed.width == width
     {
-        return std::sync::Arc::clone(&listed.rows);
+        return Shown {
+            rows: std::sync::Arc::clone(&listed.rows),
+            nodes_len: listed.nodes_len,
+            focus_row: listed.focus_row,
+        };
     }
-    let rows = std::sync::Arc::new(list_rows_in(view, &app.queue, width));
-    *app.list.borrow_mut() = Some(Listed {
-        digest,
-        rows: std::sync::Arc::clone(&rows),
+    let previous = app.list.borrow().clone();
+    let reusable = previous.as_ref().filter(|listed| listed.width == width);
+    let (ids, keys, node_rows, rows, nodes_len, focus_row) = queue.with_view_rows(|view| {
+        let focus = view.focus();
+        let nodes_len = view.len();
+        let focus_row = focus.and_then(|id| view.position(id)).unwrap_or(0);
+        let mut ids = Vec::with_capacity(nodes_len);
+        let mut keys = Vec::with_capacity(nodes_len);
+        let mut node_rows = Vec::with_capacity(nodes_len);
+        for (at, node) in view.nodes().enumerate() {
+            let key = row_key(&view, node, width, focus);
+            let kept = reusable.and_then(|listed| {
+                (listed.keys.get(at) == Some(&key) && listed.ids.get(at) == Some(&node.id))
+                    .then(|| std::sync::Arc::clone(&listed.node_rows[at]))
+            });
+            ids.push(node.id);
+            keys.push(key);
+            node_rows.push(kept.unwrap_or_else(|| std::sync::Arc::new(drawn_row(&view, node, width, focus))));
+        }
+        let mut rows: Vec<std::sync::Arc<DrawnRow>> = node_rows.clone();
+        if let Some((at, row)) = hole_row(&view, width) {
+            rows.insert(
+                at.min(rows.len()),
+                std::sync::Arc::new(DrawnRow {
+                    id: None,
+                    row,
+                    base: crate::style::dim(),
+                    badge: None,
+                }),
+            );
+        }
+        (ids, keys, node_rows, rows, nodes_len, focus_row)
     });
-    rows
+    let rows = std::sync::Arc::new(rows);
+    *app.list.borrow_mut() = Some(Listed {
+        revision,
+        clock,
+        width,
+        ids,
+        keys,
+        node_rows,
+        rows: std::sync::Arc::clone(&rows),
+        text: std::cell::RefCell::new(None),
+        nodes_len,
+        focus_row,
+    });
+    Shown {
+        rows,
+        nodes_len,
+        focus_row,
+    }
+}
+
+/// The list as text, from the same rows the pane draws, flattened once per
+/// change.
+pub(crate) fn cached_list_text(app: &App, width: usize) -> std::sync::Arc<String> {
+    let shown = shown(app, width);
+    if let Some(listed) = app.list.borrow().as_ref()
+        && let Some(text) = listed.text.borrow().as_ref()
+    {
+        return std::sync::Arc::clone(text);
+    }
+    let text = std::sync::Arc::new(
+        shown
+            .rows
+            .iter()
+            .map(|drawn| drawn.row.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+    if let Some(listed) = app.list.borrow().as_ref() {
+        *listed.text.borrow_mut() = Some(std::sync::Arc::clone(&text));
+    }
+    text
+}
+
+/// One row's words and weights. The cursor and the dim of a row the work
+/// opened are decided here, where the node is already in hand, so the frame
+/// that draws the row needs no second read of the tree.
+fn drawn_row(
+    view: &ViewRows,
+    node: &pearl_core::Node,
+    width: usize,
+    focus: Option<pearl_core::NodeId>,
+) -> DrawnRow {
+    let row = row_view(view, node, width, focus);
+    let at_focus = Some(node.id) == focus;
+    let base = if at_focus {
+        crate::style::cursor()
+    } else {
+        Style::default()
+    };
+    let mine = node.opened_after.is_some()
+        && !matches!(
+            node.state,
+            NodeState::Running | NodeState::Failed | NodeState::AwaitingInput
+        )
+        && !at_focus;
+    let badge = if mine {
+        style::dim()
+    } else {
+        badge_style(node, view.guarded(node.id))
+    };
+    let base = if mine { style::dim() } else { base };
+    DrawnRow {
+        id: Some(node.id),
+        row,
+        base,
+        badge: Some(badge),
+    }
 }
 
 /// The placeholder a row in hand leaves, where it lands among the level's
 /// rows, or nothing when the hand is empty or its level is not on screen.
-fn hole_row(view: &[pearl_core::Node], queue: &Queue, width: usize) -> Option<(usize, RowView)> {
-    let (id, parent, index) = queue.lifted()?;
-    let node = queue.get(id)?;
+fn hole_row(view: &ViewRows, width: usize) -> Option<(usize, RowView)> {
+    let (id, parent, index) = view.lifted()?;
+    let node = view.get(id)?;
     let title = node.title.lines().next().unwrap_or_default().to_string();
     // A hole is a row standing where its row stood, so it wears what the row
     // wears in the first cell: the cross for a place, the state's mark for a
@@ -1327,11 +1429,11 @@ fn hole_row(view: &[pearl_core::Node], queue: &Queue, width: usize) -> Option<(u
     };
     // The level's own rows in drawing order, so the placeholder lands where
     // the row will go back rather than after its neighbours' children.
-    if !hole_has_a_row(queue, parent) {
+    if !hole_has_a_row(view, parent) {
         return None;
     }
     let at = view
-        .iter()
+        .nodes()
         .enumerate()
         .filter(|(_, n)| n.parent == parent)
         .nth(index)
@@ -1345,9 +1447,19 @@ fn hole_row(view: &[pearl_core::Node], queue: &Queue, width: usize) -> Option<(u
             // draws its parts beneath itself, so the hole of a row taken from
             // after that topic belongs after the parts too. Landing between
             // the topic and its first part said the row came from inside it.
-            view.iter()
-                .rposition(|n| n.parent == parent)
-                .or_else(|| parent.and_then(|p| view.iter().position(|n| n.id == p)))
+            (0..view.len())
+                .rev()
+                .find(|position| {
+                    view.node(*position)
+                        .is_some_and(|n| n.parent == parent)
+                })
+                .or_else(|| {
+                    parent.and_then(|p| {
+                        view.nodes()
+                            .enumerate()
+                            .position(|(_, n)| n.id == p)
+                    })
+                })
                 .map_or(view.len(), |position| past_subtree(view, position))
         });
     // The hole is drawn where the row stood, so it steps in under its topic the
@@ -1356,7 +1468,7 @@ fn hole_row(view: &[pearl_core::Node], queue: &Queue, width: usize) -> Option<(u
     // The hole keeps the cursor's column empty, as it did while the row that
     // lived there wore the cursor: the badge of a hole stands where the badges
     // of the rows around it stand.
-    let indent = "  ".repeat(depth_of(queue, parent));
+    let indent = "  ".repeat(view.depth_of(parent));
     let line = format!(
         "  {indent}{mark} {} (in hand)",
         crate::fit::head(&title, width.saturating_sub(16 + indent.len()))
@@ -1378,9 +1490,9 @@ fn hole_row(view: &[pearl_core::Node], queue: &Queue, width: usize) -> Option<(u
 /// wants to stand after a topic has to step over them: an insert at the
 /// topic's own row plus one lands between the topic and its first part, which
 /// reads as a row taken out of that topic rather than one taken from below it.
-fn past_subtree(view: &[pearl_core::Node], at: usize) -> usize {
+fn past_subtree(view: &ViewRows, at: usize) -> usize {
     let mut end = at + 1;
-    let Some(held) = view.get(at) else {
+    let Some(held) = view.node(at) else {
         return end;
     };
     // Within the topic's own subtree every ancestor is in the view, because a
@@ -1390,27 +1502,14 @@ fn past_subtree(view: &[pearl_core::Node], at: usize) -> usize {
             if parent == held.id {
                 return true;
             }
-            node = view.iter().find(|n| n.id == parent).and_then(|n| n.parent);
+            node = view.get(parent).and_then(|n| n.parent);
         }
         false
     };
-    while view.get(end).is_some_and(|n| under(n.parent)) {
+    while view.node(end).is_some_and(|n| under(n.parent)) {
         end += 1;
     }
     end
-}
-
-/// How far in a row standing on this level stands: the number of topics over
-/// it. The list indents by this, and the hand's hole indents by the same, so
-/// the hole of a part sits level with the parts around it.
-fn depth_of(queue: &Queue, at: Option<pearl_core::NodeId>) -> usize {
-    let mut depth = 0;
-    let mut at = at;
-    while let Some(parent) = at {
-        depth += 1;
-        at = queue.get(parent).and_then(|n| n.parent);
-    }
-    depth
 }
 
 /// One drawn row and the cells the surface paints differently: the state
@@ -1474,7 +1573,7 @@ pub fn worktree_mark(wt: &pearl_core::Worktree) -> String {
 }
 
 fn row_view(
-    queue: &Queue,
+    view: &ViewRows,
     node: &pearl_core::Node,
     width: usize,
     focus: Option<pearl_core::NodeId>,
@@ -1489,14 +1588,14 @@ fn row_view(
     // the whole row -- badge, words and bill -- moves right together. An
     // indent on the words alone left the badge straight under the topic's,
     // which reads as a sibling.
-    let depth = depth_of(queue, node.parent);
+    let depth = view.depth_of(node.parent);
     let step = if depth == 0 { "" } else { "↳ " };
     let indent = "  ".repeat(depth);
     // The cursor stands before the indent, not after it: a mark that steps in
     // with the row moves under the hand from one row to the next, and the eye
     // looking for it has to hunt a column that changes with the depth. At
     // column 0 it is one place through the whole list.
-    let badge = badge_of(node, queue.guarded(node.id));
+    let badge = badge_of(node, view.guarded(node.id));
     let head_of_row = if badge.is_empty() {
         format!("{cursor}{indent}{step}")
     } else {
@@ -1515,11 +1614,7 @@ fn row_view(
     // with no reading is a folder, and the human cannot see whether the
     // line of work is finished without opening it.
     if node.form == pearl_core::Form::Topic {
-        let done = node
-            .children
-            .iter()
-            .filter(|id| queue.get(**id).map(|n| n.is_settled()).unwrap_or(false))
-            .count();
+        let done = view.settled_children(node);
         tail.push_str(&format!("  {done}/{}", node.children.len()));
         if let Some(wt) = node.worktree.as_deref() {
             tail.push_str("  ");
@@ -1670,28 +1765,8 @@ fn row_spans(row: &RowView, badge: Option<Style>) -> Vec<Span<'static>> {
     spans
 }
 
-/// Where the queue's window starts, in document rows: the cursor's place,
-/// held near the middle of the list it sits in.
-pub fn list_offset(queue: &Queue, height: usize) -> usize {
-    let nodes = queue.view();
-    list_offset_in(&nodes, queue.focus(), height)
-}
-
-/// The same offset from a view the caller already holds.
-fn list_offset_in(
-    nodes: &[pearl_core::Node],
-    focus: Option<pearl_core::NodeId>,
-    height: usize,
-) -> usize {
-    let rows = height;
-    let at = nodes.iter().position(|n| Some(n.id) == focus).unwrap_or(0);
-    at.saturating_sub(rows / 2)
-        .min(nodes.len().saturating_sub(rows))
-}
-
 fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     let queue = &app.queue;
-    let focus = queue.focus();
     let measuring = queue_block(String::new(), None, 0);
     let inner = measuring.inner(area);
     let rows = inner.height as usize;
@@ -1706,66 +1781,39 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     // The page is the drawn height here too: a page key that moved by any
     // other number would not land a screen away from where the eye was.
     app.queue_page.set(rows.max(1));
-    let nodes = queue.view();
     let width = content.width as usize;
-    let drawn = listed(app, &nodes, width);
+    let laid = shown(app, width);
+    let drawn = &laid.rows;
     // The hole is the one row with no node behind it, and it stands where the
     // lifted row stood, so a row after it is one place earlier in the view.
-    let hole_at = drawn.iter().position(|(id, _)| id.is_none());
+    let hole_at = drawn.iter().position(|row| row.id.is_none());
     let total = drawn.len();
-    let start = list_offset_in(&nodes, focus, rows);
+    // The window is fixed: it sits where the human left it and moves only
+    // when the cursor walks past an edge. Centering the cursor on every step
+    // scrolled the whole list under the eye while the human was reading it.
+    let height = rows.max(1);
+    let focus_at = match hole_at {
+        Some(hole) if laid.focus_row >= hole => laid.focus_row + 1,
+        _ => laid.focus_row,
+    };
+    let mut start = app.list_top.get().min(total.saturating_sub(height));
+    if focus_at < start {
+        start = focus_at;
+    } else if focus_at >= start + height {
+        start = focus_at + 1 - height;
+    }
+    start = start.min(total.saturating_sub(height));
+    app.list_top.set(start);
     let end = start.saturating_add(rows).min(total);
     let mut items: Vec<ListItem> = Vec::with_capacity(end.saturating_sub(start));
-    for at in start..end {
-        let Some((id, row)) = drawn.get(at) else {
-            continue;
-        };
-        if id.is_none() {
+    for row in drawn.iter().take(end).skip(start) {
+        if row.id.is_none() {
             // The placeholder is a hole, not a row: no badge, no weight.
-            items.push(ListItem::new(Line::raw(row.text.clone())).style(crate::style::dim()));
+            items.push(ListItem::new(Line::raw(row.row.text.clone())).style(row.base));
             continue;
         }
-        let n = at - usize::from(hole_at.is_some_and(|hole_at| hole_at < at));
-        let Some(node) = nodes.get(n) else {
-            continue;
-        };
-        let base = if Some(node.id) == focus {
-            // Exactly one row is the cursor, and it is the only row drawn
-            // heavy. A topic is a row like every other row of the list and
-            // wears no weight at all: drawn heavy it was the weight of the
-            // cursor's row, and a slant made it the one row of the list
-            // that carried a mark the hand could not account for. What says
-            // a row is a topic is the `✚` it opens with. No row is
-            // underlined or reversed to say where the hand is.
-            crate::style::cursor()
-        } else {
-            Style::default()
-        };
-        // The badge keeps its colour, the hint and the right-hand readings
-        // recede: the title stays the row's voice and the numbers stand in a
-        // quiet column down the pane. The row's text is untouched, so a copy
-        // of it still reads like the screen.
-        // A row PEARL opened by itself out of an answer's `next` block is drawn
-        // dim, the way furniture is, and the rows the human typed stay bright:
-        // the list then says at a glance which lines the human asked for and
-        // which ones the work asked for. No glyph says it -- a badge column
-        // reads the states, and a second meaning in that column would cost the
-        // first (ADR 129). A running or failed row keeps its weight whatever
-        // opened it: work still going is news.
-        let mine = node.opened_after.is_some()
-            && !matches!(
-                node.state,
-                NodeState::Running | NodeState::Failed | NodeState::AwaitingInput
-            )
-            && Some(node.id) != focus;
-        let badge = if mine {
-            style::dim()
-        } else {
-            badge_style(node, app.queue.guarded(node.id))
-        };
-        let base = if mine { style::dim() } else { base };
-        let spans = row_spans(&row, Some(badge));
-        items.push(ListItem::new(Line::from(spans)).style(base));
+        let spans = row_spans(&row.row, row.badge);
+        items.push(ListItem::new(Line::from(spans)).style(row.base));
     }
     // Where the window sits in the whole, so a long queue is not a mystery.
     // The count is of rows the cursor can stand on: a placeholder left by a
@@ -1776,19 +1824,36 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     let in_window = (end - start).saturating_sub(usize::from(
         hole_at.is_some_and(|hole_at| (start..end).contains(&hole_at)),
     ));
-    let shown = if nodes.is_empty() {
+    let shown = if laid.nodes_len == 0 {
         format!("{RULE_STUB}queue ")
     } else {
         if in_window == 0 {
-            format!("{RULE_STUB}queue 0 of {} ", nodes.len())
+            format!("{RULE_STUB}queue 0 of {} ", laid.nodes_len)
         } else {
             format!(
                 "{RULE_STUB}queue {}-{} of {} ",
                 before + 1,
                 before + in_window,
-                nodes.len()
+                laid.nodes_len
             )
         }
+    };
+    // What the list is doing right now, beside where the eye is: how many
+    // rows the runner is carrying and how many are waiting for it. A row off
+    // the visible window still counts -- the question is about the whole
+    // list, not the ten rows on the glass -- and a still list says nothing.
+    let (running, waiting) = queue.queue_counts();
+    let shown = if running == 0 && waiting == 0 {
+        shown
+    } else {
+        let mut doing = Vec::new();
+        if running > 0 {
+            doing.push(format!("{running} running"));
+        }
+        if waiting > 0 {
+            doing.push(format!("{waiting} waiting"));
+        }
+        format!("{shown}· {} ", doing.join(" · "))
     };
     // Two questions, and the header used to answer one with the other: the
     // list is a level (`in "parser"` while it is narrowed into one), and the
@@ -1798,16 +1863,17 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     // roots says `a` goes in there, which `in "parser"` alone would have said
     // about the rows themselves.
     let view = queue.scope();
-    let shown = match view.and_then(|id| queue.get(id)) {
-        Some(parent) => format!("{shown}in \"{}\" ", parent.title),
+    let title_of = |id| queue.with_task(id, |node| node.map(|n| n.title.clone()));
+    let shown = match view.and_then(title_of) {
+        Some(title) => format!("{shown}in \"{title}\" "),
         None => shown,
     };
     let aim = queue.place_level();
     let shown = if aim == view {
         shown
     } else {
-        match aim.and_then(|id| queue.get(id)) {
-            Some(parent) => format!("{shown}→ in \"{}\" ", parent.title),
+        match aim.and_then(title_of) {
+            Some(title) => format!("{shown}→ in \"{title}\" "),
             None => format!("{shown}→ at the root "),
         }
     };

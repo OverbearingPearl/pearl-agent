@@ -25,12 +25,14 @@ impl App {
     /// quit -- ends at `handle_key`, which is where the page learns whether the
     /// task under it is still the same task.
     pub(super) fn answer_key(&mut self, key: KeyEvent) {
-        let key = spelled(key);
+        let mut key = spelled(key);
         // A key while the draft has the keyboard is a character in a sentence,
         // not a binding: `pearl-emacs` and `pearl-vim` are the ones reading it,
         // and counting `e` because a word contained one would make the report
-        // a census of the alphabet.
+        // a census of the alphabet. It is also the one place a full-width
+        // character is text rather than a command.
         if !matches!(&self.mode, Mode::Input(input) if input.focused) {
+            key = super::ime(key);
             let counted = named(key);
             *self.usage.entry(counted).or_insert(0) += 1;
         }
@@ -310,9 +312,7 @@ impl App {
                     self.report_end();
                 }
                 KeyCode::Char('g') if ctrl => {
-                    let was_asking = self.aside.as_ref().is_some_and(|a| a.is_asking());
-                    self.aside = None;
-                    self.notice = was_asking.then(|| String::from("not waiting any more"));
+                    self.notice = None;
                 }
                 KeyCode::Char('^') => self.step_out(),
                 KeyCode::Char('x') if ctrl => {
@@ -417,6 +417,58 @@ impl App {
         }
     }
 
+    /// `c` on a finished row: take it off the list. A row with a worktree is
+    /// the one drop that could lose work, so the tree is checked first: a
+    /// dirty tree or a branch the main line does not hold is refused, and the
+    /// human commits, merges or reverts with git, where the work already
+    /// lives. A clean, merged worktree is removed after a second `c`, because
+    /// removing it deletes its branch.
+    pub(super) fn drop_settled(&mut self, id: NodeId) {
+        let title = self.title_of(id);
+        let worktree = self.queue.get(id).and_then(|n| n.worktree);
+        let Some(wt) = worktree else {
+            let outcome = self.queue.withdraw(id);
+            self.did("drop", outcome);
+            return;
+        };
+        let path = std::path::PathBuf::from(&wt.path);
+        let Ok(repo) = pearl_tools::worktree::require(std::path::Path::new(&wt.repo)) else {
+            self.notice = Some(format!(
+                "drop: \"{title}\" has a worktree that cannot be read; remove it with git"
+            ));
+            return;
+        };
+        match pearl_tools::worktree::check_drop(&repo, &path, &wt.branch) {
+            pearl_tools::worktree::DropCheck::Dirty => {
+                self.notice = Some(format!(
+                    "drop: \"{title}\" has uncommitted changes; commit or revert them with git first"
+                ));
+                return;
+            }
+            pearl_tools::worktree::DropCheck::Unmerged => {
+                self.notice = Some(format!(
+                    "drop: \"{title}\" has commits not in the main line; merge or revert with git first"
+                ));
+                return;
+            }
+            pearl_tools::worktree::DropCheck::Ready => {}
+        }
+        if self.drop_asked != Some(id) {
+            self.drop_asked = Some(id);
+            self.notice = Some(format!(
+                "drop \"{title}\" and its worktree ({}): its branch is deleted; c again",
+                wt.branch
+            ));
+            return;
+        }
+        self.drop_asked = None;
+        pearl_tools::worktree::remove_worktree(&repo, &path, &wt.branch);
+        let outcome = self.queue.finish_drop(id);
+        if self.did("drop", outcome).is_some() {
+            self.notice = Some(format!("dropped \"{title}\""));
+        }
+    }
+
     pub(super) fn handle_normal_key(&mut self, key: KeyEvent) {
         // A remark is the answer to the last act, so the next key ends it. A
         // line that waits for a particular key to clear it says the wrong
@@ -438,6 +490,9 @@ impl App {
         };
         if !answers_merge {
             self.merge_asked = None;
+        }
+        if key.code != KeyCode::Char('c') {
+            self.drop_asked = None;
         }
         let finishing = matches!(
             key.code,
@@ -497,44 +552,11 @@ impl App {
                 }
                 self.request_quit();
             }
-            KeyCode::Char('/') => self.prompt(InputKind::Aside),
-            // The one-line aside is a shortening of a whole answer: this is
-            // where the rest of it lives, wrapped and scrollable, and `y`
-            // there copies it.
-            KeyCode::Char('o') => {
-                let state = self.aside.as_ref().map(|aside| aside.state);
-                match (state, self.aside.as_ref()) {
-                    (Some(AsideState::Asking), _) => {
-                        self.notice = Some(String::from("btw: still asking -- Esc ends the wait"));
-                    }
-                    (Some(_), Some(aside)) => {
-                        self.read_text = Some(aside.document());
-                        self.read_title = Some(String::from("btw"));
-                        self.read_at = 0;
-                        self.read = true;
-                    }
-                    _ => {}
-                }
-            }
             KeyCode::Char('X') => {
                 self.notice = Some(String::from(
                     "scope: name a path to take back from git's ignore rules",
                 ));
                 self.prompt(InputKind::Scope);
-            }
-            KeyCode::Char('z') => self.undo_requested = self.focused(),
-            // `z` takes back what a row wrote; `Z` takes back where a row went.
-            // Two undoings, two keys, and the row says which is which.
-            KeyCode::Char('Z') => {
-                if self.hand.is_some() {
-                    self.notice = Some(String::from(
-                        "put back: a row is in your hand; ␛ gives it back where it was",
-                    ));
-                    return;
-                }
-                if self.did("put back", self.queue.undo_move()).is_some() {
-                    self.notice = Some(String::from("the row is back where it was"));
-                }
             }
             KeyCode::Char('S') => self.save_requested = true,
             // `B` asks the house of the selected row for its balance again,
@@ -599,17 +621,10 @@ impl App {
                 // queued, so nothing is thrown away. It comes before the
                 // draft's meaning, but not while words are being typed, where
                 // Escape is already the key that lets a sentence go.
-                if matches!(self.mode, Mode::Normal)
-                    && self.aside.as_ref().is_some_and(|a| a.is_asking())
-                {
-                    self.aside = None;
-                    self.notice = Some(String::from("not waiting any more"));
-                } else if matches!(self.mode, Mode::Input(_)) {
+                if matches!(self.mode, Mode::Input(_)) {
                     // A draft that lost the caret is still the human's words,
                     // so Escape is how they are let go; nothing else on the
-                    // surface throws them away. A side question is not a
-                    // draft: dropping a sentence must not silently recall a
-                    // question the human is still waiting on.
+                    // surface throws them away.
                     self.mode = Mode::Normal;
                     self.notice = Some(String::from("the draft was dropped"));
                 } else if self.hand.is_some() {
@@ -625,7 +640,6 @@ impl App {
                         }
                     }
                 } else {
-                    self.aside = None;
                     self.notice = None;
                 }
             }
@@ -863,55 +877,19 @@ impl App {
                 if let Some(id) = self.target("cancel") {
                     if self.queue.get(id).is_some_and(|n| n.dropping) {
                         self.notice = Some(String::from(
-                            "drop: this topic waits for its final merge before it leaves the list",
+                            "drop: this row is already leaving the list",
                         ));
                         return;
                     }
+                    // A place is not a piece of work: `c` on a topic takes the
+                    // place apart while nothing in it has run, and once work
+                    // has run there the row leaves only as a finished line.
                     match self.c_verb(id) {
                         Some(pearl_core::Verb::Dissolve) => {
                             let outcome = self.queue.dissolve(id);
                             self.did("dissolve", outcome);
                         }
-                        Some(pearl_core::Verb::Drop) => {
-                            let title = self.title_of(id);
-                            let worktree = self.queue.get(id).and_then(|n| n.worktree);
-                            if let Some(wt) = worktree {
-                                let path = std::path::PathBuf::from(&wt.path);
-                                match pearl_tools::worktree::require(std::path::Path::new(&wt.repo))
-                                {
-                                    Ok(repo) => match pearl_tools::worktree::check_drop(
-                                        &repo, &path, &wt.branch,
-                                    ) {
-                                        pearl_tools::worktree::DropCheck::Dirty => {
-                                            self.notice = Some(format!(
-                                                "drop: \"{title}\" has uncommitted changes in its worktree; commit or undo them first"
-                                            ));
-                                            return;
-                                        }
-                                        pearl_tools::worktree::DropCheck::Ready => {
-                                            pearl_tools::worktree::remove_worktree(
-                                                &repo, &path, &wt.branch,
-                                            );
-                                            let outcome = self.queue.finish_drop(id);
-                                            if self.did("drop", outcome).is_some() {
-                                                self.notice = Some(format!("dropped \"{title}\""));
-                                            }
-                                            return;
-                                        }
-                                        pearl_tools::worktree::DropCheck::Unmerged => {}
-                                    },
-                                    Err(_) => {}
-                                }
-                            }
-                            let outcome = self.queue.withdraw(id);
-                            if self.did("drop", outcome).is_some()
-                                && self.queue.get(id).is_some_and(|n| n.dropping)
-                            {
-                                self.notice = Some(format!(
-                                    "drop: \"{title}\" is merging its work before leaving the list"
-                                ));
-                            }
-                        }
+                        Some(pearl_core::Verb::Drop) => self.drop_settled(id),
                         Some(_) => {
                             let outcome = self.queue.cancel(id);
                             self.did("cancel", outcome);
@@ -1207,9 +1185,13 @@ impl App {
         let Some((id, question)) = waiting else {
             return;
         };
-        let _ = self.queue.focus_on(id);
-        self.mode = Mode::Input(Input::new(InputKind::Answer(id), String::new()));
-        self.notice = Some(question);
+        // News, not a modal: a row that stops to ask never moves the cursor or
+        // takes the keyboard from what the human is doing. The row already
+        // carries its question; the notice names it once and `s` answers it.
+        if self.notice.is_none() {
+            let first = question.lines().next().unwrap_or_default();
+            self.notice = Some(format!("{} asks: {first} (s answers)", self.title_of(id)));
+        }
     }
 
     /// Leaves the caret where it is and lets the work have the keys. The draft
@@ -1524,7 +1506,6 @@ impl App {
                     | InputKind::Nest(_)
                     | InputKind::Redirect(_)
                     | InputKind::EditHand
-                    | InputKind::Aside
             )
         {
             return None;

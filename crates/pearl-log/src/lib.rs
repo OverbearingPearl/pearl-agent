@@ -10,9 +10,11 @@
 
 pub mod entry;
 pub mod fold;
+pub mod state;
 pub mod store;
 
 pub use entry::{Coverage, Entry, Role};
 pub use fold::{Covered, view, view_in, view_in_owned, view_in_owned_scoped};
 pub use pearl_context::{Meter, estimate_text};
-pub use store::{Store, StoreError};
+pub use state::{State, StateLog, state_path};
+pub use store::{Store, StoreError, forget_index};

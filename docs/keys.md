@@ -25,9 +25,17 @@ a flat list you edit by keyboard.
 - `␠` pauses or starts a row. A just-written row waits in `⋄` until released.
   On a topic it starts or stops the parts inside it without touching what is
   already running.
-- `!` releases the focused row and every row after it; `c` cancels; `/` asks
-  beside the work; `q` leaves at once when nothing is running, starts a
-  graceful stop while a row is in flight, and a second `q` forces the exit.
+- `!` lets every stopped row go on: paused rows and waiting questions resume
+  and the hold a launch put on unfinished rows is lifted, while a row that is
+  already running and a `⋄` row you wrote and never started stay where they
+  are. `c` cancels a live row; on a finished row it drops it from the list; on
+  a topic none of whose parts has run it dissolves the place. Dropping a row
+  that owns a worktree is checked against git first: uncommitted changes or
+  commits not in the main line are refused with a sentence, and a clean,
+  merged worktree is removed only after a second `c`, because the branch goes
+  with it. Nothing is merged for you. `/` asks beside the work; `q` leaves at
+  once when nothing is running, starts a graceful stop while a row is in
+  flight, and a second `q` forces the exit.
 - `⇧⏎` breaks a paragraph (`M-⏎`, `C-j` in emacs); `Tab` gives the keys back to
   the queue while the words wait; `Esc` puts a draft down.
 - `y` copies the focused task — words, notices, answer — to the clipboard.
@@ -66,9 +74,13 @@ is a fallback on most terminals once mouse capture is on, and may need a
 modifier such as Option or Shift. A plain click does nothing: focus moves only
 by keyboard or wheel.
 
-Keys are ASCII. With an input method in full-width punctuation `:` arrives as
-`：` and is not a key: make it half-width, as for every terminal program. PEARL
-does not guess an input method's state, and adds no full-width aliases.
+Full-width punctuation from an input method is read as the command it looks
+like when no draft is focused: `！` is `!`, `？` is `?`, `：` is `:`, `／` is
+`/`, and the ideographic space `　` is the space bar. Inside a focused draft
+the same characters are text and stay exactly as typed, so a Chinese sentence
+keeps its full-width punctuation. There is no undo key: a finished line is a
+git commit, and reverting a move, a row or its files is git (`reset`,
+`revert`, `restore`).
 
 ## The command line
 
@@ -89,6 +101,12 @@ own `␠`.
 A `--log` on a file named by a fresh start opens the run that start left behind;
 the file before the mark is kept beside it, named after it, and the launch says
 where by absolute path.
+
+The queue is kept beside the log, not inside it: `pearl-state.jsonl` (or
+`<log>.state` for a log with another name) holds one checkpoint and one small
+delta per change, compacted when the deltas outgrow the base. A large
+conversation log keeps its index in `<log>.idx`. Both are runtime files and are
+ignored by git.
 
 ## The network flag
 

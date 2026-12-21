@@ -242,11 +242,10 @@ fn given_a_restored_topic_whose_rows_changed_a_submodule_when_the_surface_starts
 }
 
 #[rstest]
-fn given_a_finished_topic_with_unmerged_work_when_drop_is_pressed_then_it_stays_marked_until_the_merge_lands()
- {
+fn given_a_finished_topic_with_unmerged_work_when_drop_is_pressed_then_it_is_refused_and_names_git() {
     let dir = repo();
     let root = dir.path();
-    let (queue, topic, worktree, branch) =
+    let (queue, topic, worktree, _branch) =
         finished_topic_with_worktree(root, "parser", Some("topic work"));
     let mut app =
         pearl_tui::App::new(queue.clone()).with_place(root.to_path_buf(), Policy::WorkspaceWrite);
@@ -255,26 +254,24 @@ fn given_a_finished_topic_with_unmerged_work_when_drop_is_pressed_then_it_stays_
 
     assert!(
         queue.get(topic).is_some(),
-        "the topic vanished before merging"
+        "the topic vanished before its work was merged"
     );
-    assert!(queue.get(topic).unwrap().dropping);
+    assert!(!queue.get(topic).unwrap().dropping);
     assert!(
-        app.notice
-            .as_deref()
-            .is_some_and(|said| said.contains("merging its work before leaving")),
-        "the surface did not say why the topic stayed: {:?}",
+        app.notice.as_deref().is_some_and(|said| {
+            said.contains("not in the main line") && said.contains("git")
+        }),
+        "the surface did not send the human to git: {:?}",
         app.notice
     );
-    let screen = pearl_tui::screen(&app, 100, 20);
     assert!(
-        screen.contains("merging to drop"),
-        "the topic row does not show that it is waiting for its merge:\n{screen}"
+        Path::new(&worktree).exists(),
+        "the refused drop removed the worktree"
     );
-    let _ = (worktree, branch);
 }
 
 #[rstest]
-fn given_a_finished_topic_already_merged_when_drop_is_pressed_then_it_leaves_at_once() {
+fn given_a_finished_topic_already_merged_when_drop_is_pressed_twice_then_it_leaves() {
     let dir = repo();
     let root = dir.path();
     let (queue, topic, worktree, branch) =
@@ -286,9 +283,21 @@ fn given_a_finished_topic_already_merged_when_drop_is_pressed_then_it_leaves_at_
     app.queue.focus_on(topic).unwrap();
     app.handle_key(key(crossterm::event::KeyCode::Char('c')));
 
+    // The first `c` asks: removing the worktree deletes its branch.
+    assert!(queue.get(topic).is_some(), "one press removed the worktree");
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|said| said.contains("c again")),
+        "the first press did not say it needed a second: {:?}",
+        app.notice
+    );
+
+    app.handle_key(key(crossterm::event::KeyCode::Char('c')));
+
     assert!(
         queue.get(topic).is_none(),
-        "a fully merged topic stayed on the list"
+        "the confirmed drop left the topic on the list"
     );
     assert!(
         !Path::new(&worktree).exists(),

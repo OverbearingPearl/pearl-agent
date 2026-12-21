@@ -313,58 +313,7 @@ fn given_a_topic_in_the_hand_over_another_topic_when_a_is_pressed_once_then_noth
     assert_eq!(parts(&app, parser), ["the lexer", "lay out pages"]);
 }
 
-#[rstest]
-fn given_a_row_put_down_on_the_wrong_side_when_the_human_presses_shift_z_then_it_is_back_where_it_was()
- {
-    let queue = Queue::new();
-    let (first, _) = queue.append("first");
-    queue.append("second");
-    let mut app = App::new(queue);
-    app.queue.focus_on(first).unwrap();
-    app.handle_key(key(KeyCode::Char('t')));
-    app.handle_key(key(KeyCode::Char('a')));
-    let moved: Vec<_> = app.queue.view().iter().map(|n| n.title.clone()).collect();
-    assert_eq!(moved, ["second", "first"], "the row did not move");
 
-    app.handle_key(key(KeyCode::Char('Z')));
-
-    let back: Vec<_> = app.queue.view().iter().map(|n| n.title.clone()).collect();
-    assert_eq!(back, ["first", "second"], "the move was not put back");
-    assert!(
-        app.notice
-            .as_deref()
-            .is_some_and(|said| said.contains("back where it was")),
-        "the key worked in silence: {:?}",
-        app.notice
-    );
-}
-
-#[rstest]
-fn given_a_row_just_moved_when_the_legend_is_read_then_it_offers_the_key_that_takes_the_move_back()
-{
-    // The row is a keyboard, so a key that would be refused is not on it --
-    // and a key that takes a move back is not on it either until there is a
-    // move to take back.
-    let queue = Queue::new();
-    let (first, _) = queue.append("first");
-    queue.append("second");
-    let mut app = App::new(queue);
-    app.queue.focus_on(first).unwrap();
-    let before = legend(&app);
-    assert!(
-        !before.contains("Z undo move"),
-        "the row offered a key with no move to take back: {before}"
-    );
-
-    app.handle_key(key(KeyCode::Char('t')));
-    app.handle_key(key(KeyCode::Char('a')));
-
-    let after = legend(&app);
-    assert!(
-        after.contains("Z undo move"),
-        "the row kept the key that undoes the move off itself: {after}"
-    );
-}
 
 #[rstest]
 fn given_words_put_at_the_root_when_the_key_returns_then_the_surface_says_so() {
@@ -382,28 +331,9 @@ fn given_words_put_at_the_root_when_the_key_returns_then_the_surface_says_so() {
     );
 }
 
-#[rstest]
-fn given_nothing_moved_when_the_human_presses_shift_z_then_the_key_says_so_rather_than_nothing() {
-    // The row hides the key until there is a move to undo, but a human who
-    // learned it will press it anyway, and a key that answers with silence is
-    // a key they will press twice.
-    let queue = Queue::new();
-    queue.append("first");
-    let mut app = App::new(queue);
-
-    app.handle_key(key(KeyCode::Char('Z')));
-
-    assert!(
-        app.notice
-            .as_deref()
-            .is_some_and(|said| said.contains("moved")),
-        "the key said nothing: {:?}",
-        app.notice
-    );
-}
 
 #[rstest]
-fn given_a_row_moved_when_it_lands_then_the_line_says_where_it_went_and_how_to_take_that_back() {
+fn given_a_row_moved_when_it_lands_then_the_line_says_where_it_went() {
     // The rule drops the key on a narrow window, so the line that reports the
     // move is the one place a human is told there is an undo at all.
     let queue = Queue::new();
@@ -417,8 +347,8 @@ fn given_a_row_moved_when_it_lands_then_the_line_says_where_it_went_and_how_to_t
 
     let said = app.notice.clone().unwrap_or_default();
     assert!(
-        said.contains("at the root") && said.contains("Z undoes the move"),
-        "the line did not say where the row went or how to undo it: {said:?}"
+        said.contains("at the root"),
+        "the line did not say where the row went: {said:?}"
     );
 }
 
@@ -552,10 +482,3 @@ fn given_a_merge_asked_and_then_another_key_when_a_is_pressed_again_then_it_asks
     );
 }
 
-fn legend(app: &App) -> String {
-    app.key_groups()
-        .into_iter()
-        .flat_map(|(_, items)| items)
-        .collect::<Vec<_>>()
-        .join("⋮ ")
-}

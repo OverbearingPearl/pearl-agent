@@ -103,7 +103,7 @@ The lifted node: `t` takes a row off the list and keeps it whole, parts and all.
 `a` puts it back where the cursor is, `i` at the front, `r` renames it, and
 `␛` gives it back the place it came from -- a lift is a move half made, not a
 discard. A lift changes a place and nothing else: a row at work goes on working
-while it is carried, a stopped row lands stopped, and `t`, `a`, `␛` and `Z` never
+while it is carried, a stopped row lands stopped, and `t`, `a` and `␛` never
 start or stop anything, so the hand needs no refusal and offers the row's own
 badge as the whole answer (ADR 80).
 
@@ -328,10 +328,9 @@ terminal that refuses gets the text in a file whose path the notice names.
 
 ### Op id
 
-The number an op reports, naming its entry in the ledger. Nothing on the
-surface takes an op: `z` takes back the focused row, and the model's `revert`
-does the same (ADR 66). Each op keeps its own paths, independent of every
-other's.
+The number an op reports, naming its entry in the ledger. The surface has no
+undo key; the model's `revert` takes a row's writes back through the ledger
+(ADRs 66, 136). Each op keeps its own paths, independent of every other's.
 
 ### Lane
 
@@ -533,9 +532,3 @@ handle is read by `search`, by a baseline and by the copy given to a child, so
 what is out of reach is also not captured or copied (ADR 59). A path named
 explicitly can still be read or edited -- the scope governs finding, not what
 a person or the model asked for by name.
-
-### Aside
-
-A side question held outside the queue: asked against the log read-only,
-answered without entering the log, shown on the surface until dismissed. The
-`/btw` move. Not work, so the scheduler never sees it (ADR 14).

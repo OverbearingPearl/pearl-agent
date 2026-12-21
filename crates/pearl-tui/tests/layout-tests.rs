@@ -7,7 +7,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pearl_core::Queue;
 use pearl_tui::{
-    App, Aside, AsideState, Panes, cell_style, key, report_lines, report_offset, row_style, screen,
+    App, Panes, cell_style, key, report_lines, report_offset, row_style, screen,
 };
 use rstest::rstest;
 
@@ -228,7 +228,7 @@ fn given_the_keys_the_surface_answers_when_help_is_opened_then_each_is_named() {
     // the key it names.
     let screen = whole_help(&mut app, 140, 40);
     for named in [
-        "take this row's writes back",
+        "copy the focused task",
         "⇧⇩ one task",
         "close whatever is open",
         "Alt+⇧⇩ one line",
@@ -622,9 +622,7 @@ fn given_one_key_row_when_it_is_read_then_every_action_is_named() {
         "s steer",
         "␠ pause",
         "c cancel",
-        "z undo",
         "y copy",
-        "/ btw",
         "T reason",
         "? keys",
         "q quit",
@@ -634,6 +632,10 @@ fn given_one_key_row_when_it_is_read_then_every_action_is_named() {
             "the row spent itself before {named}: {row}"
         );
     }
+    assert!(
+        !row.contains("z undo") && !row.contains("Z undo move"),
+        "the row still offers a removed undo key: {row}"
+    );
     for moved in ["queue ", "report ", "level "] {
         assert!(!row.contains(moved), "the row still names {moved}: {row}");
     }
@@ -771,47 +773,6 @@ fn given_a_notice_when_the_frame_is_read_then_it_keeps_one_column_of_air() {
     assert!(
         row.starts_with(" restored"),
         "the notice hugs the left edge: {row:?}"
-    );
-}
-
-#[rstest]
-fn given_an_aside_when_the_frame_is_read_then_it_keeps_one_column_of_air() {
-    // The aside shares the notice's row, so it keeps the notice's margin: a
-    // page with two one-line messages, one inset and one not, reads as two
-    // different surfaces laid over each other.
-    let mut app = app_with(2);
-    let mut aside = Aside::new("why does it borrow?");
-    aside.answer = Some(String::from("because the loan ends with the round"));
-    aside.state = AsideState::Answered;
-    app.aside = Some(aside);
-    let frame = screen(&app, 100, 24);
-    let row = frame
-        .lines()
-        .find(|l| l.contains("because the loan ends"))
-        .unwrap_or_default()
-        .to_string();
-    assert!(
-        row.starts_with(" btw:"),
-        "the aside hugs the left edge: {row:?}"
-    );
-}
-
-#[rstest]
-fn given_a_long_btw_question_on_a_narrow_screen_when_the_frame_is_read_then_the_answer_is_drawn() {
-    // The question comes first in the line, but the answer is what the human
-    // asked to see: at sixty columns a long question must yield, not push the
-    // answer past the right edge where it is silently clipped.
-    let mut app = app_with(2);
-    let mut aside = Aside::new(
-        "why does the borrow checker complain about this value being moved into the closure here",
-    );
-    aside.answer = Some(String::from("THE ANSWER"));
-    aside.state = AsideState::Answered;
-    app.aside = Some(aside);
-    let frame = screen(&app, 60, 24);
-    assert!(
-        frame.contains("THE ANSWER"),
-        "the answer was clipped off the narrow frame: {frame}"
     );
 }
 

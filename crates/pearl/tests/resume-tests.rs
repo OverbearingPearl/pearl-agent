@@ -156,7 +156,7 @@ gwt! {
 gwt! {
     given "a row that has just been moved"
     when "the row is read"
-    then "its way back says it undoes the move, not that it puts a row back" {
+    then "no undo key is offered: history belongs to git" {
         let queue = Queue::new();
         let (first, _) = queue.append("first");
         queue.append("second");
@@ -168,12 +168,13 @@ gwt! {
 
         let frame = screen(&app, 180, 20);
         assert!(
-            frame.contains("Z undo move"),
-            "the way back did not say what it undoes:\n{frame}"
+            !frame.contains("Z undo") && !frame.contains("Z put back"),
+            "the row still offers a removed undo key:\n{frame}"
         );
         assert!(
-            !frame.contains("Z put back"),
-            "two different undoings still share one pair of words:\n{frame}"
+            app.notice.as_deref().is_some_and(|said| said.contains("at the root")),
+            "the move went unannounced: {:?}",
+            app.notice
         );
     }
 }

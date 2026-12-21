@@ -48,9 +48,13 @@ DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
 
 - `a`：在光标这一行后面加一条新任务。
 - `␠`（空格）：开始或暂停光标这一条任务。
-- `!`：把光标这一条以及它下面的所有任务一起放出去执行。新写好的任务默认
-  停着不动，等这一下才开始跑。
-- `z`：撤销最近一次改动。
+- `!`：让所有停下来的行继续：暂停的行和等待回答的行恢复，并解除本次启动
+  给未完成行加的保持；正在跑的行和你新写还没开始的 `⋄` 行不受影响。
+- `c`：取消正在跑的行；已结束的行按 `c` 从列表移除；还没跑过任何部分的
+  话题按 `c` 拆开。带 worktree 的行先查 git：有未提交改动或有提交不在主线
+  会被拒绝并说明，干净且已合入的 worktree 需要再按一次 `c` 才删除（分支也
+  一起删），不会替你自动合并。
+- 没有撤销键：结束的行就是一次 git commit，回退用 git 的 `reset` / `revert`。
 
 完整的按键表和所有启动参数见 [docs/keys.md](docs/keys.md)。
 
@@ -66,8 +70,9 @@ pearl-chat "summarize this repo"
 
 - 一个看得见的任务队列：数据上是一棵树，视图上却是单焦点的扁平列表，
   并且能在 runner 干活的同时随时编辑。
-- 编辑、写入、shell 这三类操作，统统被宿主操作系统的沙箱限制在允许的范围内，
-  并且在 macOS、Linux 和 Windows 上都能整批撤销。
+- 编辑、写入、shell 这三类操作，统统被宿主操作系统的沙箱限制在允许的范围内；
+  在 macOS、Linux 和 Windows 上，结束的行都会落成 git commit，历史回退统一交给
+  git，不再维护第二套撤销账本。
 - 一套协议无关的 provider 契约，加上 OpenAI 兼容 chat completions、OpenAI
   Responses、Anthropic Messages 和原生 Gemini `generateContent` 协议实现：
   默认接 DeepSeek，任何兼容的端点填上 URL 就能接入。

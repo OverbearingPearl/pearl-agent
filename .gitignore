@@ -43,3 +43,10 @@ children/
 # A cargo target directory named inside the workspace: verification writes it
 # here and none of it is work, so a build must not show up as untracked.
 /.cargo-check-target/
+
+# Pearl runtime state and scratch output
+.pearl*
+pearl-state.jsonl
+pearl-log.jsonl.idx
+*.jsonl.state
+*.jsonl.idx

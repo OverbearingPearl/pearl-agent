@@ -227,9 +227,7 @@ async fn price_refresh() -> Result<()> {
 /// Open the live surface: the default entry point.
 ///
 /// One runner serves the queue on a background task; the surface keeps the
-/// terminal and the same queue. The aside answerer is a second handle on the
-/// log -- a reader, never a writer -- because a side question must not
-/// wait behind the task in flight.
+/// terminal and the same queue.
 fn surface(
     path: PathBuf,
     root: PathBuf,
@@ -240,7 +238,7 @@ fn surface(
     let root = absolute_root(root)?;
     announce_large_log(&path);
     let queue = Queue::new();
-    // One set of knobs for the surface, the runner and the aside: a change at
+    // One set of knobs for the surface and the runner: a change at
     // the keyboard is in force for the next request, not the next process.
     let house = pearl_provider::auth::provider_name(&pearl_provider::auth::host_of(&base_url()));
     let settings = pearl_agent::knobs("deepseek-chat", &house);
@@ -384,19 +382,6 @@ fn surface(
         pearl_tui::prime_worktree_labels(&queue);
     }
     pearl_agent::watch_queue(queue.clone(), store.clone());
-    // The aside reads the log; it never appends, so a clone of the store is a
-    // second reader rather than a second writer.
-    let aside = Runner::new(
-        queue.clone(),
-        houses(&settings),
-        store.clone(),
-        settings.model(),
-    )
-    .with_settings(settings.clone())
-    // The aside is billed like any other round: it has to charge the same
-    // gauge the surface reads, or the directory total excludes a charge the
-    // aside line still shows.
-    .with_gauge(gauge.clone());
     // One ledger of takeable writes: the runner records, the keyboard undoes.
     let ops = pearl_tools::Ops::new();
     let (halter, runner_handle) = pearl_agent::spawn_runner_with_surface(
@@ -411,53 +396,6 @@ fn surface(
         network,
         reading,
     );
-    let undo_ops = ops.clone();
-    // The row is the unit: a surface has a row in hand, not an op id, and the
-    // ops of one row write over each other (ADR 66).
-    let undo = move |row: pearl_core::NodeId| {
-        undo_ops
-            .take_back(&row.to_string())
-            .map(|undone| {
-                format!(
-                    "taken back: {} path(s) restored{}",
-                    undone.paths,
-                    undone.note()
-                )
-            })
-            .map_err(|e| e.to_string())
-    };
-    // The aside waits off the loop. Called here, `btw` held every key and
-    // every frame behind one round trip, which is the freeze a side question is
-    // meant not to cause; called from a task, the loop keeps drawing the
-    // countdown and Esc keeps meaning something. The channel is the contract --
-    // the asker hands back where the answer will land, and the loop polls it
-    // once a frame -- and the task's own handle is the rest of it: dropping the
-    // reply aborts the task, so Escape recalls the ask instead of only ending
-    // the wait.
-    //
-    // Shared rather than moved, because the runner is the same reader between
-    // questions; a lock is enough since the surface allows one aside at a time.
-    // An aborted task drops its guard where it stood, so the next question
-    // never waits on a lock held by a task that is gone.
-    let aside = std::sync::Arc::new(tokio::sync::Mutex::new(aside));
-    let answer = move |question: &str| -> Result<pearl_tui::Reply, String> {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let aside = aside.clone();
-        let question = question.to_string();
-        let task = tokio::spawn(async move {
-            let asked = {
-                let mut aside = aside.lock().await;
-                aside.btw(&question).await.map_err(|e| e.to_string())
-            };
-            // A closed receiver is Escape: nobody is waiting, and the answer is
-            // thrown away rather than shown against a question that is gone.
-            let _ = tx.send(asked.map(|(text, cost)| pearl_tui::Answered {
-                text,
-                cost: Some(cost),
-            }));
-        });
-        Ok(pearl_tui::Reply::new(rx, move || task.abort()))
-    };
     let saved = settings.clone();
     let save = move || {
         saved
@@ -476,8 +414,10 @@ fn surface(
     let done = move |app: &pearl_tui::App| {
         let _ = usage_store.append(pearl_log::Role::Usage, app.usage_json());
         // The list is written before the terminal is handed back, so a quit
-        // never loses the last key edit or a pending merge request.
-        let _ = usage_store.append_queue(saved_queue.snapshot());
+        // never loses the last key edit.
+        if let Ok(mut journal) = pearl_log::StateLog::open(usage_store.state_path()) {
+            let _ = journal.apply(&saved_queue.log_snapshot());
+        }
     };
     let halt = {
         let halter = halter.clone();
@@ -491,8 +431,6 @@ fn surface(
     };
     let ran = pearl_tui::run_with_stop(
         &mut app,
-        answer,
-        undo,
         save,
         files,
         done,

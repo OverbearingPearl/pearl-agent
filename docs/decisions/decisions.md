@@ -131,3 +131,6 @@
 | 0132 | [Why every topic owns a git worktree](0132-why-every-topic-owns-a-git-worktree.md) | Accepted. Supersedes [90](0090-why-a-line-may-write-only-its-own-scratch.md) |
 | 0133 | [Why every badge is a glyph an ambiguous-width terminal cannot widen](0133-why-every-badge-is-a-glyph-an-ambiguous-width-terminal-cannot-widen.md) | Accepted. Amends [24](0024-why-the-surface-owns-weight-not-colours.md) |
 
+| 0134 | [Why the queue keeps a journal of its own](0134-why-the-queue-keeps-a-journal-of-its-own.md) | Accepted. Amends [29](0029-why-the-queue-is-a-projection-of-the-log.md) and [33](0033-why-a-snapshot-carries-the-list-and-not-the-work.md) |
+| 0135 | [Why the list window is fixed and rows are cached one at a time](0135-why-the-list-window-is-fixed-and-rows-are-cached-one-at-a-time.md) | Accepted. Amends [37](0037-why-the-fold-point-is-three-eighths-of-the-window.md) |
+| 0136 | [Why undo is git's job and a question never takes the line](0136-why-undo-is-git-s-job-and-a-question-never-takes-the-line.md) | Accepted. Supersedes [66](0066-why-the-row-is-the-unit-of-undo.md); amends [28](0028-why-undo-replays-one-operation-instead-of-a-tree.md) |

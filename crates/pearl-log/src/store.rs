@@ -9,7 +9,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
 
@@ -275,7 +275,7 @@ impl Lines {
 const INDEX_MIN_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Where one record sits in the log and who spoke it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct LineMeta {
     line: usize,
     seq: u64,
@@ -294,6 +294,9 @@ struct LineMeta {
 /// few lines the conversation holds.
 #[derive(Debug, Default)]
 struct LogIndex {
+    /// Bytes already covered by the on-disk index, so a fresh read only
+    /// re-walks the tail since the last save.
+    persisted: u64,
     len: u64,
     id: (u64, u64),
     mtime: Option<SystemTime>,
@@ -304,6 +307,110 @@ struct LogIndex {
     /// Byte just past the most recent launch mark; the view starts after it.
     start: u64,
     lines: Vec<LineMeta>,
+}
+
+/// The index a log keeps beside it, so the next process seeks straight to
+/// the records it wants instead of walking the file from the start.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct DiskIndex {
+    v: u32,
+    dev: u64,
+    ino: u64,
+    len: u64,
+    mtime: Option<(u64, u32)>,
+    scanned: u64,
+    line_no: usize,
+    start: u64,
+    lines: Vec<LineMeta>,
+}
+
+const DISK_INDEX_VERSION: u32 = 1;
+/// How many new bytes may go unindexed on disk before the index is saved
+/// again. The tail past the saved index is re-walked on the next open.
+const INDEX_SAVE_EVERY: u64 = 256 * 1024;
+
+fn index_path(log: &Path) -> PathBuf {
+    let name = log
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "pearl-log.jsonl".into());
+    log.with_file_name(format!("{name}.idx"))
+}
+
+fn mtime_parts(time: Option<SystemTime>) -> Option<(u64, u32)> {
+    let since = time?.duration_since(UNIX_EPOCH).ok()?;
+    Some((since.as_secs(), since.subsec_nanos()))
+}
+
+fn mtime_time(parts: Option<(u64, u32)>) -> Option<SystemTime> {
+    let (secs, nanos) = parts?;
+    Some(UNIX_EPOCH + Duration::new(secs, nanos))
+}
+
+/// Read the index saved beside `path`, keeping it only when it still
+/// describes the file in front of us: same file, not shorter, and unchanged
+/// if its length is the one the index was written at.
+fn load_index(path: &Path, meta: &std::fs::Metadata) -> Option<LogIndex> {
+    let bytes = std::fs::read(index_path(path)).ok()?;
+    let disk: DiskIndex = serde_json::from_slice(&bytes).ok()?;
+    if disk.v != DISK_INDEX_VERSION {
+        return None;
+    }
+    let id = file_identity(meta);
+    let len = meta.len();
+    let mtime = meta.modified().ok();
+    if len < disk.len || (disk.scanned > 0 && len < disk.scanned) {
+        return None;
+    }
+    if id != (0, 0) && (id.0 != disk.dev || id.1 != disk.ino) {
+        return None;
+    }
+    if len == disk.len && mtime_parts(mtime) != disk.mtime {
+        return None;
+    }
+    Some(LogIndex {
+        persisted: disk.scanned,
+        len: disk.len,
+        id,
+        mtime: mtime_time(disk.mtime),
+        scanned: disk.scanned,
+        line_no: disk.line_no,
+        start: disk.start,
+        lines: disk.lines,
+    })
+}
+
+/// Save the index beside its log, atomically through a temporary file.
+fn save_index(path: &Path, index: &LogIndex) -> std::io::Result<()> {
+    let idx = index_path(path);
+    let mtime = mtime_parts(index.mtime);
+    let disk = DiskIndex {
+        v: DISK_INDEX_VERSION,
+        dev: index.id.0,
+        ino: index.id.1,
+        len: index.len,
+        mtime,
+        scanned: index.scanned,
+        line_no: index.line_no,
+        start: index.start,
+        lines: index.lines.clone(),
+    };
+    let bytes = serde_json::to_vec(&disk).map_err(std::io::Error::other)?;
+    let name = idx
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "index".into());
+    let tmp = idx.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, &bytes)?;
+    if std::fs::rename(&tmp, &idx).is_ok() {
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(&idx);
+    let result = std::fs::rename(&tmp, &idx);
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 static LOG_INDEXES: OnceLock<Mutex<HashMap<PathBuf, LogIndex>>> = OnceLock::new();
@@ -406,12 +513,49 @@ fn is_harness_elsewhere(content: &str) -> bool {
 }
 
 /// Run `f` against the cached index for `path`, advancing it to the file end.
-fn with_index<T>(path: &Path, f: impl FnOnce(&LogIndex) -> Result<T>) -> Result<T> {
+/// Drop the in-memory index cached for `path`, so the next indexed read
+/// loads the saved one from disk again. A test uses this to stand in for a
+/// fresh process; a tool can use it after rewriting a log behind the store.
+pub fn forget_index(path: &Path) {
     let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    log_indexes()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&key);
+}
+
+fn with_index<T>(path: &Path, f: impl FnOnce(&LogIndex) -> Result<T>) -> Result<T> {
     let mut registry = log_indexes().lock().unwrap_or_else(|e| e.into_inner());
-    let index = registry.entry(key).or_default();
-    refresh_index(path, index)?;
+    let index = ensure_index(&mut registry, path)?;
     f(index)
+}
+
+/// The cached index for `path`, loaded from disk when this process has not
+/// held one yet, advanced to the file end, and saved when enough new bytes
+/// have been covered.
+fn ensure_index<'a>(
+    registry: &'a mut HashMap<PathBuf, LogIndex>,
+    path: &Path,
+) -> Result<&'a mut LogIndex> {
+    let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let index = registry.entry(key).or_default();
+    if index.scanned == 0 && index.lines.is_empty() {
+        if let Ok(meta) = std::fs::metadata(path) {
+            if let Some(loaded) = load_index(path, &meta) {
+                *index = loaded;
+            }
+        }
+    }
+    refresh_index(path, index)?;
+    if index.scanned > 0
+        && (index.persisted == 0
+            || index.scanned.saturating_sub(index.persisted) >= INDEX_SAVE_EVERY)
+    {
+        if save_index(path, index).is_ok() {
+            index.persisted = index.scanned;
+        }
+    }
+    Ok(index)
 }
 
 /// Materialize the selected records by their byte ranges, in the order given.
@@ -907,13 +1051,11 @@ impl Store {
         owners: &HashMap<String, String>,
         allowed: Option<&HashSet<String>>,
     ) -> Result<(Vec<Entry>, Vec<Entry>)> {
-        let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let picked: Vec<LineMeta>;
         let gone: crate::fold::Covered;
         {
             let mut registry = log_indexes().lock().unwrap_or_else(|e| e.into_inner());
-            let index = registry.entry(key).or_default();
-            refresh_index(path, index)?;
+            let index = ensure_index(&mut registry, path)?;
             let folds: Vec<(u64, Coverage)> = index
                 .lines
                 .iter()
@@ -1082,6 +1224,32 @@ impl Store {
     /// The same reading, from a log this store does not own: a child's report
     /// is read where the child wrote it.
     pub fn read_restore_at(path: &Path) -> Result<Vec<Entry>> {
+        Self::read_restore_where_at(path, |role, _| {
+            !matches!(role, Role::Tool | Role::Queue)
+        })
+    }
+
+    /// What restoring the list needs from the conversation: the newest queue
+    /// snapshot, and each row's answer, thinking and bills. The human's
+    /// notes, the harness's workspace-change messages and every other record
+    /// are skipped, so a night whose notes run to megabytes does not
+    /// materialize them just to put back a list.
+    pub fn read_restore_reports(&self) -> Result<Vec<Entry>> {
+        Self::read_restore_reports_at(&self.path)
+    }
+
+    /// The same reading, from a log this store does not own.
+    pub fn read_restore_reports_at(path: &Path) -> Result<Vec<Entry>> {
+        Self::read_restore_where_at(path, |role, task| {
+            task.is_some()
+                && matches!(role, Role::Assistant | Role::Reasoning | Role::Bill)
+        })
+    }
+
+    fn read_restore_where_at(
+        path: &Path,
+        keep: impl Fn(Role, Option<&str>) -> bool,
+    ) -> Result<Vec<Entry>> {
         if !path.exists() {
             return Ok(vec![]);
         }
@@ -1092,19 +1260,20 @@ impl Store {
             while let Some((n, _, line)) = lines.next()? {
                 let malformed = |e| Lines::malformed(n, e);
                 let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
-                match skimp.role {
-                    // A snapshot is the list, and the newest one is the list as
-                    // it stood. The older ones are the same list earlier.
-                    Role::Queue => list = Some(serde_json::from_slice(line).map_err(malformed)?),
-                    // A tool result is work the model already read. A restore
-                    // shows the human what came of it, not the reading.
-                    Role::Tool => {}
-                    _ => out.push(serde_json::from_slice(line).map_err(malformed)?),
-                }
                 // The run begins again here: what came before is another run's.
                 if skimp.role == Role::Launch {
                     out.clear();
                     list = None;
+                    continue;
+                }
+                match skimp.role {
+                    // A snapshot is the list, and the newest one is the list as
+                    // it stood. The older ones are the same list earlier.
+                    Role::Queue => list = Some(serde_json::from_slice(line).map_err(malformed)?),
+                    role if keep(role, skimp.task.as_deref()) => {
+                        out.push(serde_json::from_slice(line).map_err(malformed)?);
+                    }
+                    _ => {}
                 }
             }
             if let Some(list) = list {
@@ -1117,7 +1286,7 @@ impl Store {
             let metas: Vec<LineMeta> = index
                 .lines
                 .iter()
-                .filter(|m| m.offset >= start && !matches!(m.role, Role::Tool | Role::Queue))
+                .filter(|m| m.offset >= start && keep(m.role, m.task.as_deref()))
                 .cloned()
                 .collect();
             let latest = index
@@ -1256,6 +1425,11 @@ impl Store {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// The queue journal kept beside this log.
+    pub fn state_path(&self) -> PathBuf {
+        crate::state::state_path(&self.path)
     }
 
     /// The directory holding this log; derived logs live beside it.

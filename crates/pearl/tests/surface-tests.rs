@@ -104,7 +104,6 @@ async fn given_an_empty_surface_when_a_task_is_typed_and_placed_then_it_runs_to_
     assert_eq!(queue.get(id).unwrap().title, "ship the thing");
     until(&queue, id, NodeState::Done).await;
     assert_eq!(queue.get(id).unwrap().result.as_deref(), Some("answer 0"));
-    assert!(app.aside.is_none());
     drop(serving);
 }
 

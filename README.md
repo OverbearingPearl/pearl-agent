@@ -44,9 +44,11 @@ DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
 ```
 
 `pearl` with no argument opens the surface: a flat list you edit by keyboard.
-`a` appends, `␠` starts or pauses, `!` releases the focused row and the rows
-after it, `z` takes the last writes back. The full key list and every launch
-flag live in [docs/keys.md](docs/keys.md).
+`a` appends, `␠` starts or pauses, `!` resumes every stopped row (paused rows
+and waiting questions), `c` cancels a live row or drops a finished one.
+Reverting is git's job: there is no undo key, because a finished line is a git
+commit. The full key list and every launch flag live in
+[docs/keys.md](docs/keys.md).
 
 For a single non-interactive request,
 [`pearl-chat`](https://github.com/OverbearingPearl/pearl-chat) uses the same
@@ -60,9 +62,12 @@ pearl-chat "summarize this repo"
 ## What it promises
 
 - A visible task queue that is a tree in data and a single-focus flat list in
-  view, editable while the runner works.
-- Every operation class — edit, write, shell — confined by the host OS and
-  revertible as one undo on macOS, Linux and Windows.
+  view, editable while the runner works, with a fixed viewport that scrolls
+  only when the cursor walks past an edge.
+- Every operation class — edit, write, shell — confined by the host OS on
+  macOS, Linux and Windows; a finished line is a git commit and history is
+  reverted with git, so a worktree never has to be merged or rolled back by a
+  second mechanism.
 - A protocol-neutral provider contract with OpenAI-compatible chat completions,
   OpenAI Responses, Anthropic Messages, and native Gemini `generateContent`
   wires: DeepSeek first, any compatible endpoint by URL.
