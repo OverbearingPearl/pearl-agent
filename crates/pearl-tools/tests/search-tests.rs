@@ -15,6 +15,61 @@ fn tree(root: &Path) {
     fs::write(root.join("src/lib.rs"), "// melpa does not belong here\n").unwrap();
 }
 
+// The name a model reads out of `pwd` or a compiler error is an absolute path,
+// and `read` has always taken it when it points inside the root. A search that
+// refused it was the tool sending the model back to the shell for a name it had
+// just been handed, so the one boundary now answers for both tools.
+#[test]
+fn given_a_root_inside_absolute_name_when_the_search_runs_then_it_is_the_same_tree_and_finds_the_hit()
+ {
+    let dir = tempfile::TempDir::new().unwrap();
+    tree(dir.path());
+    let inside = dir.path().join("ci");
+    let spelled = inside.to_str().unwrap();
+
+    let found = search::lines_with_scope(
+        dir.path(),
+        Some(spelled),
+        "melpa",
+        false,
+        Some("*.yml"),
+        &Scope::new(dir.path()),
+    )
+    .unwrap();
+
+    assert_eq!(found.hits, vec!["ci/release.yml:1:name: melpa".to_string()]);
+    assert_eq!(
+        found.files, 1,
+        "the narrowing is the whole of `ci` and not the tree above it"
+    );
+}
+
+// A name that points outside is still refused, and the refusal has to carry the
+// root: the model that spelled the wrong tree cannot guess its way back in a
+// round it never gets to spend.
+#[test]
+fn given_a_name_outside_the_root_when_the_search_runs_then_it_is_refused_with_the_root_in_the_words()
+ {
+    let dir = tempfile::TempDir::new().unwrap();
+    tree(dir.path());
+    let elsewhere = tempfile::TempDir::new().unwrap();
+    fs::write(elsewhere.path().join("lib.rs"), "// melpa\n").unwrap();
+
+    let refused = search::lines(
+        dir.path(),
+        Some(elsewhere.path().to_str().unwrap()),
+        "melpa",
+        false,
+    )
+    .unwrap_err();
+
+    let said = refused.to_string();
+    assert!(
+        said.contains("workspace root is ") && said.contains(dir.path().to_str().unwrap()),
+        "the refusal has to name the root it measured against, and said: {said}"
+    );
+}
+
 // The log this search was written from has a command asking for "melpa" in
 // five kinds of file (`grep -rn --include=*.yml --include=*.md`), and it is
 // the shape that sends a model back to the shell: the narrowing is the part
