@@ -1303,9 +1303,15 @@ impl Queue {
         }
     }
 
-    /// A row opened at the root to resolve a merge conflict on the main line.
-    pub fn add_resolve_root(&self, title: impl Into<String>) -> Result<(NodeId, Vec<Event>)> {
-        self.tree().add_resolve_root(title)
+    /// A row opened at the root to resolve a merge conflict on the main line,
+    /// in the main checkout of `repo` -- the repository whose merge conflicted,
+    /// which is a submodule's when the merge came from one.
+    pub fn add_resolve_root(
+        &self,
+        repo: impl Into<String>,
+        title: impl Into<String>,
+    ) -> Result<(NodeId, Vec<Event>)> {
+        self.tree().add_resolve_root(repo, title)
     }
 
     /// The oldest merge still waiting for the main line.
@@ -2101,14 +2107,22 @@ impl Tree {
         Ok((id, vec![Event::Appended { id, title }]))
     }
 
-    fn add_resolve_root(&mut self, title: impl Into<String>) -> Result<(NodeId, Vec<Event>)> {
+    fn add_resolve_root(
+        &mut self,
+        repo: impl Into<String>,
+        title: impl Into<String>,
+    ) -> Result<(NodeId, Vec<Event>)> {
         let title = title.into();
         if title.trim().is_empty() {
             return Err(QueueError::Empty);
         }
+        let repo = repo.into();
         let id = NodeId::new();
         let mut node = Node::with_form(id, None, title.clone(), Form::Task);
         node.resolve = true;
+        if !repo.is_empty() {
+            node.resolve_repo = Some(repo);
+        }
         node.serial = self.stamped();
         self.nodes.insert(id, node);
         self.roots.insert(0, id);

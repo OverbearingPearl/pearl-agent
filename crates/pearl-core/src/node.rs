@@ -340,6 +340,13 @@ pub struct Node {
     /// row for itself.
     #[serde(default, skip_serializing_if = "is_false")]
     pub resolve: bool,
+    /// The repository top level a resolve row opened at the root works in: the
+    /// main checkout of the repository whose merge conflicted. Without it the
+    /// row would fall back to the launch root, which is the superproject when
+    /// the merge is a submodule's, and it would resolve the conflict in a tree
+    /// that never had one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolve_repo: Option<String>,
     /// A topic the human asked to drop whose work has not finished merging
     /// into the user's current branch yet. It leaves the queue only when the
     /// final merge succeeds.
@@ -395,6 +402,7 @@ impl Node {
             opened_after: None,
             worktree: None,
             resolve: false,
+            resolve_repo: None,
             dropping: false,
             held: false,
         }

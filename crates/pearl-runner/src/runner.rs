@@ -1511,9 +1511,12 @@ impl<P: Provider + Sync> Runner<P> {
                 return Ok(Some(topic));
             }
         };
+        // The merge lands in the repository it was asked for: a submodule's
+        // merge lands in the submodule's main checkout, not in the
+        // superproject the launch root names.
         if let Some(tools) = self.tools.take() {
             let mut tools = tools;
-            tools.for_root(&launch_root);
+            tools.for_root(&repo.root);
             self.tools = Some(tools);
         }
         match pearl_tools::worktree::merge_into_main_reporting(&repo.root, &request.branch) {
@@ -1585,7 +1588,9 @@ impl<P: Provider + Sync> Runner<P> {
                     );
                 }
                 let title = merge_conflict_prompt(&request.branch, &paths);
-                let (resolve_id, _) = self.queue.add_resolve_root(title)?;
+                let (resolve_id, _) = self
+                    .queue
+                    .add_resolve_root(repo.root.to_string_lossy().into_owned(), title)?;
                 self.queue.requeue_merge(request);
                 Ok(Some(resolve_id))
             }
@@ -1722,8 +1727,19 @@ impl<P: Provider + Sync> Runner<P> {
                     });
                 }
             }
-        } else if let (Some(tools), Some(root)) = (self.tools.as_mut(), self.root.as_ref()) {
-            tools.for_root(root);
+        } else if let Some(tools) = self.tools.as_mut() {
+            // A row with no topic runs in the repository it was opened for: a
+            // resolve row opened at the root says which one, and everything
+            // else works in the launch root.
+            let root = self
+                .queue
+                .get(id)
+                .and_then(|node| node.resolve_repo.clone())
+                .map(PathBuf::from)
+                .or_else(|| self.root.clone());
+            if let Some(root) = root {
+                tools.for_root(root);
+            }
         }
         // The rounds already on the row are the rounds the log has seen: a
         // bill is written when a stretch ends, and a row comes back from the
