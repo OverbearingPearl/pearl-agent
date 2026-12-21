@@ -58,8 +58,8 @@
   prints a screen of the restored log without opening a terminal or taking the
   log's lease. Build and run it to see a change against the log a running
   PEARL is writing.
-- `pearl_tui::snapshot(app, width, height)` and `snapshot_text` render the same
-  reading in memory; `pearl_tui::SurfaceFeed` is what the live `surface` host
+- `pearl_ui::snapshot(app, width, height)` and `snapshot_text` render the same
+  reading in memory; `pearl_ui::SurfaceFeed` is what the live `surface` host
   tool reads after each drawn frame.
 
 ## Commands

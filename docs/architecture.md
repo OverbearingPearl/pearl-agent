@@ -117,12 +117,13 @@ A `use` may point only downward; `config/ci.toml` declares the order and the
 
 ```mermaid
 flowchart TD
-    gwt["their own repositories:<br/>pearl-gwt, pearl-gwt-macros"] --> core[core: pearl-core, pearl-image]
+    gwt["their own repositories:<br/>pearl-gwt, pearl-gwt-macros"] --> core[core: pearl-core, pearl-cost, pearl-gauge, pearl-settings, pearl-image]
     runtime[runtime: pearl-context, pearl-runtime] --> core
     core --> log[log: pearl-log]
     log --> adapters[adapters: pearl-sandbox, pearl-tools]
-    adapters --> product[product: pearl-runner, pearl-tui, pearl]
+    adapters --> product[product: pearl-runner, pearl-ui, pearl]
     editors["their own repositories:<br/>pearl-text, pearl-emacs, pearl-vim"] --> product
+    tui["pearl-tui repository:<br/>pearl-tui, pearl-input"] --> product
 
     provider["pearl-provider<br/>external contract"]
     openai["protocol crates:<br/>chat-completions · responses<br/>anthropic-messages · gemini"]
@@ -464,7 +465,8 @@ into the corner reads as a rule that was severed rather than one that ends. The
 gap is two cells and not one because a rule's own glyph bleeds into the cell
 beside it in most monospace fonts, so `─ ⇧⇩` is a gap the eye cannot see.
 
-The columns that frame all of this belong to `pearl-tui::frame`, not to the
+The columns that frame all of this belong to `pearl_tui::frame` (re-exported as
+`pearl_ui::frame`), not to the
 strings drawn into them (ADR 103). An `Insets` counts four edges clockwise;
 a `Region` nests margin, border, padding and content the way Textual does,
 with border-box sizing; an `Offset` moves a placed row or a caret without
@@ -657,7 +659,7 @@ A model answers in markdown, and the report used to print the syntax of it: a
 heading arrived as `### 一句话`, a list as dashes in the first column, a code
 block as three backticks and a gap under them. The console owns presentation and
 the log owns none (ADR 26), so the marks are read once, in
-`crates/pearl-tui/src/marks.rs`, on the way to the glass: the log still holds
+`pearl-tui`'s `crates/pearl-tui/src/marks.rs`, on the way to the glass: the log still holds
 the model's answer and only its drawing knows the answer was written in
 markdown. A heading is drawn bold and, in the first two levels, underlined with
 a rule; bullets and numbers keep a hanging indent so a second row lines up under
