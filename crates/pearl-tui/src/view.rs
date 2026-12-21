@@ -1798,7 +1798,11 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         }
     };
     let (motions, _) = app.motion_hints();
-    let phase = if app.busy() && !app.is_prompting() {
+    // The light, and only this: the title flows while a row is actually
+    // running (`◉`). A queued row, a row waiting for the human's answer and a
+    // side question are waiting, not working, and a light that flows over them
+    // says work is going when nothing is.
+    let phase = if queue.running() && !app.is_prompting() {
         app.pulse.get()
     } else {
         0

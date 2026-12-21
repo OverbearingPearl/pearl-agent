@@ -1075,6 +1075,18 @@ impl Queue {
         })
     }
 
+    /// Whether a row is actually running: the `◉` the surface draws. The
+    /// title's flowing light follows this and only this -- a queued row, a
+    /// row waiting for the human's answer and a side question are all waiting,
+    /// not working, and a light that flows over them says work is going when
+    /// nothing is.
+    pub fn running(&self) -> bool {
+        self.tree()
+            .nodes
+            .values()
+            .any(|node| node.state == crate::NodeState::Running)
+    }
+
     /// The next dispatchable queued task at the top level, in order. A held
     /// task is skipped until resumed.
     /// The queue as words, so a log can carry it to a run that has not
