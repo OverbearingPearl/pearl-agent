@@ -13,7 +13,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKi
 use ratatui::layout::Rect;
 
 use crate::draft;
-use pearl_core::{Form, NodeId, NodeState, Position, Queue, QueueError, Request};
+use pearl_core::{NodeId, NodeState, Position, Queue, QueueError, Request};
 use pearl_gauge::{Gauge};
 use pearl_settings::{Effort, Keys, Settings};
 use pearl_price::Card;
@@ -355,16 +355,8 @@ const VERBS: &[Verb] = &[
         keys: "a",
         row: Some("a add"),
         tail: false,
-        en: "add a task at the cursor's row: on a topic it goes inside at the end, on a task it goes right after it, on the level itself at the end; the row waits wherever it lands, and ␠ starts it",
-        zh: "在光标所在行加一个任务：光标在话题上就进话题末尾，在任务上就紧跟在它后面，在层级本身上就加在末尾；新行落在哪里都等着，按 ␠ 才开始",
-    },
-    Verb {
-        group: "start",
-        keys: "A",
-        row: Some("A topic"),
-        tail: false,
-        en: "start a line of work: name a new topic, or make the row in your hand a topic",
-        zh: "开一条线：给新标题起名，或把手里的那一行变成话题",
+        en: "add a task after the focused row; the row waits for ␠ to start it",
+        zh: "在光标所在行之后加一个任务；新行等着，按 ␠ 才开始",
     },
     // The way out of a move is the way back to where it started, so it sits
     // with the keys that make a move and not with the settings: the row after
@@ -374,8 +366,8 @@ const VERBS: &[Verb] = &[
         keys: "␛",
         row: Some("␛ put back"),
         tail: false,
-        en: "close whatever is open -- a prompt, a list, a screen, or the answer beside the work; with a row in your hand, it puts it back",
-        zh: "关掉当前打开的东西：输入行、清单、整屏，或者旁边那个回答；手上有任务时，它把任务丢掉",
+        en: "close whatever is open -- a prompt, a list, a screen, or the answer beside the work",
+        zh: "关掉当前打开的东西：输入行、清单、整屏，或者旁边那个回答",
     },
     Verb {
         group: "look",
@@ -427,27 +419,11 @@ const VERBS: &[Verb] = &[
     },
     Verb {
         group: "work",
-        keys: "⏎|u",
-        row: Some("⏎ in⋮ u out"),
-        tail: false,
-        en: "the level: ⏎ puts the words inside the row you are on, u puts them back beside it; the rule over the list names the level in force, so a step out is visible",
-        zh: "层级：⏎ 让内容进到光标这一行里面，u 退回到它旁边；列表上方的标题会写明内容落在哪一层，退出也看得见",
-    },
-    Verb {
-        group: "work",
         keys: "i",
         row: Some("i first"),
         tail: false,
-        en: "put a task at the front of the cursor's row: on a topic it goes first inside it, on a task it goes ahead of everything waiting on that level; the topic opens for it and the new row waits for ␠",
-        zh: "把任务放到光标所在行的最前面：光标在话题上就进话题最前，在任务上就排在那层所有还在等的任务前面；话题会为它打开，新行等 ␠ 才跑",
-    },
-    Verb {
-        group: "work",
-        keys: "t",
-        row: Some("t take"),
-        tail: false,
-        en: "pick a row up so you can put it back somewhere else: the row keeps whatever it is doing, so a move never starts or stops work; r retypes it in your hand while ␛ gives it back",
-        zh: "把一行取到手上，好放回别的层级：取起时这一行和它里面的都停住，放下后仍然停着，按 ␠ 才重新开始；正在跑的行不允许取，拿在手上时按 r 改写它，按 ␛ 原样放回",
+        en: "put a task at the front of the list; the new row waits for ␠",
+        zh: "把任务放到列表最前面；新行等 ␠ 才跑",
     },
     Verb {
         group: "work",
@@ -467,19 +443,11 @@ const VERBS: &[Verb] = &[
     },
     Verb {
         group: "work",
-        keys: "n",
-        row: None,
-        tail: false,
-        en: "split the focused task: add a smaller task inside it, for work that has its own steps",
-        zh: "拆分当前任务：在它里面加一个更小的任务，用来装可以单独做完的一步",
-    },
-    Verb {
-        group: "work",
         keys: "␠",
         row: Some("␠ pause"),
         tail: false,
-        en: "one key for both ways: the row says which one this task takes -- `␠ pause` stops it where it is, `␠ run` lets a stopped one go on or starts one just written; on a topic it says one word for all its parts, and a part in flight is stopped on the part itself",
-        zh: "两个方向一个键，底行会按当前任务写明是哪个：`␠ pause` 就地停住，`␠ run` 让停下的接着跑，也让刚写好还没开始的那一行开始；在话题上它替里面所有任务说同一个词，正在跑的部件只能在它自身上停",
+        en: "one key for both ways: the row says which one this task takes -- `␠ pause` stops it where it is, `␠ run` lets a stopped one go on or starts one just written",
+        zh: "两个方向一个键，底行会按当前任务写明是哪个：`␠ pause` 就地停住，`␠ run` 让停下的接着跑，也让刚写好还没开始的那一行开始",
     },
     Verb {
         group: "work",
@@ -494,16 +462,16 @@ const VERBS: &[Verb] = &[
         keys: "!",
         row: Some("! resume"),
         tail: false,
-        en: "resume every paused row or question left waiting, in every topic -- the held `⋄` rows that have not begun stay where they are; each line of work still runs one round at a time",
-        zh: "恢复所有已暂停或等待回答的行（每个 topic 里的都算）；尚未开始的 held `⋄` 行保持不动；每条工作线仍是一次只跑一轮",
+        en: "resume every paused row or question left waiting -- the held `⋄` rows that have not begun stay where they are; each line of work still runs one round at a time",
+        zh: "恢复所有已暂停或等待回答的行；尚未开始的 held `⋄` 行保持不动；每条工作线仍是一次只跑一轮",
     },
     Verb {
         group: "work",
         keys: "c",
         row: Some("c cancel"),
         tail: false,
-        en: "the row names it for the row at hand: `c cancel` stops a live task and everything inside it, `c dissolve` takes a topic apart while none of its parts has run, `c drop` takes a finished row off the list -- a row with a worktree is checked against git first (merge or revert there), and a clean, merged worktree is removed only on a second `c`",
-        zh: "底行按当前那一行换词：`c cancel` 停掉还在的任务（含子任务），`c dissolve` 把还没跑过任何一部分的话题拆开，`c drop` 把已结束的那一行从列表去掉——带 worktree 的行会先查 git（在 git 里合并或回退），干净且已合入的 worktree 要再按一次 `c` 才删除",
+        en: "the row names it for the row at hand: `c cancel` stops a live task, `c drop` takes a finished row off the list; the work stays in git",
+        zh: "底行按当前那一行换词：`c cancel` 停掉还在的任务，`c drop` 把已结束的那一行从列表去掉；工作都在 git 里",
     },
     // The moves are the answer's, not the row's: the report prints each one on
     // its key directly under the words it belongs to, so the tail does not
@@ -784,18 +752,12 @@ pub enum InputKind {
     Append,
     /// Place a new task at the front.
     InsertNow,
-    /// Start a topic at the end of the roots: a topic for a line of work.
-    Topic,
     /// Annotate a task with steering.
     Steer(NodeId),
     /// Answer the question a task is waiting on.
     Answer(NodeId),
-    /// Nest a part under a task: the parts run first, then the whole.
-    Nest(NodeId),
     /// Replace a task's objective.
     Redirect(NodeId),
-    /// Edit the title of the request in the hand.
-    EditHand,
     /// Bill a knob that takes effect on the next request.
     Config,
     /// The address side of a candidate row, typed by hand because the list
@@ -817,7 +779,7 @@ impl InputKind {
     /// into `a` would have nowhere to belong when the words landed.
     pub fn aim(&self) -> Option<NodeId> {
         match self {
-            Self::Steer(id) | Self::Answer(id) | Self::Nest(id) | Self::Redirect(id) => Some(*id),
+            Self::Steer(id) | Self::Answer(id) | Self::Redirect(id) => Some(*id),
             _ => None,
         }
     }
@@ -875,19 +837,6 @@ pub struct App {
     /// nobody knew about look the same without it.
     pub usage: std::collections::BTreeMap<String, u64>,
     pub mode: Mode,
-    /// A taken request awaiting placement -- the loose part, made visible.
-    /// The lifted node: a task or a topic, kept whole. The hand is an id, not
-    /// a request, because a topic taken off the list must keep its parts.
-    pub hand: Option<NodeId>,
-    /// The merge the last `a` proposed, and the two rows it would join. A
-    /// merge takes a name off the list and there is no undo for a name, so the
-    /// key that would do it says what it would do first, and the same key
-    /// again does it. Any other key lets the question go.
-    pub merge_asked: Option<(NodeId, NodeId)>,
-    /// The row whose worktree the last `c` proposed to remove. Removing a
-    /// worktree deletes its branch, so it is asked for twice like a merge.
-    /// Any other key lets the question go.
-    pub drop_asked: Option<NodeId>,
     /// A side question held outside the queue, until dismissed.
     /// Why the last key did nothing. A refused key that says nothing leaves the
     /// human guessing whether the tool is broken or they are.
@@ -1135,9 +1084,6 @@ impl App {
             queue,
             usage: std::collections::BTreeMap::new(),
             mode: Mode::Normal,
-            hand: None,
-            merge_asked: None,
-            drop_asked: None,
             notice: None,
             completion: None,
             launch: String::new(),
@@ -1708,27 +1654,17 @@ impl App {
     /// `place` reads: a label written from a second copy of the answer is a
     /// label that can promise a level the row will not land on.
     fn level_said(&self) -> String {
-        match self.queue.level().and_then(|id| self.queue.get(id)) {
-            Some(node) => format!("in \"{}\"", node.title),
-            None => String::from("at the root"),
-        }
+        String::from("at the root")
     }
 
     /// The line a landing leaves behind: where the row went, and the one key
-    /// it is owed when it is stopped. A move starts and stops nothing, so the
-    /// sentence never promises a run the human did not ask for.
-    fn landed(&self, said: &str, level: Option<NodeId>, waits: bool) -> String {
-        let mut line = format!(
-            "{said} {}",
-            match level {
-                Some(id) => format!("in \"{}\"", self.title_of(id)),
-                None => String::from("at the root"),
-            }
-        );
+    /// it is owed when it is stopped.
+    fn landed(&self, said: &str, _level: Option<NodeId>, waits: bool) -> String {
         if waits {
-            line.push_str("; ␠ runs it");
+            format!("{said}; ␠ runs it")
+        } else {
+            said.to_string()
         }
-        line
     }
 
     fn title_of(&self, id: NodeId) -> String {
@@ -1736,19 +1672,6 @@ impl App {
             .get(id)
             .map(|n| n.title.clone())
             .unwrap_or_else(|| String::from("that row"))
-    }
-
-    /// Step the words out of the row the cursor stands on, and say where they
-    /// went: this is the one level the screen cannot show by itself.
-    fn step_out(&mut self) {
-        self.queue.step_out();
-        self.notice = Some(format!("level: {}", self.level_said()));
-    }
-
-    /// The focused node's id and form, when the focus is on a node in view.
-    fn focused_form(&self) -> Option<(NodeId, Form)> {
-        let focus = self.focused()?;
-        self.queue.get(focus).map(|n| (n.id, n.form))
     }
 
     /// The focused node's id, if the focus is on a node in the current view.
@@ -1819,15 +1742,6 @@ impl App {
             );
             if over || (node.held && !waited) {
                 return None;
-            }
-            if node.form == Form::Topic {
-                if node.held {
-                    return None;
-                }
-                return node
-                    .children
-                    .iter()
-                    .find_map(|c| first_below(queue, *c, waited));
             }
             Some(id)
         }
@@ -2080,10 +1994,8 @@ fn takes_a_move(kind: &InputKind) -> bool {
         kind,
         InputKind::Append
             | InputKind::InsertNow
-            | InputKind::Topic
             | InputKind::Steer(_)
             | InputKind::Answer(_)
-            | InputKind::Nest(_)
             | InputKind::Redirect(_)
     )
 }
@@ -2104,12 +2016,7 @@ pub fn key(code: KeyCode) -> KeyEvent {
 
 /// The form a steering request takes (re-exported for the surface's callers).
 pub fn steering(title: impl Into<String>, target: NodeId) -> Request {
-    Request {
-        title: title.into(),
-        form: Form::Steering,
-        target: Some(target),
-        key: None,
-    }
+    Request::steering(title, target)
 }
 
 /// The refusal in the words the human uses. An id is a handle for the program;

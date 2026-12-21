@@ -79,30 +79,6 @@ fn given_a_focused_node_when_rendered_then_the_cursor_marks_it() {
     assert!(screen.contains("the focused task"));
 }
 
-#[rstest]
-fn given_children_when_rendered_then_a_count_badge_shows() {
-    let queue = Queue::new();
-    let (parent, _) = queue.append("parent task");
-    queue.add_child(parent, "child one").unwrap();
-    queue.add_child(parent, "child two").unwrap();
-    let screen = render_to_string(&queue, 80, 24);
-    assert!(screen.contains("[2]"));
-}
-
-#[rstest]
-fn given_a_narrowed_scope_when_rendered_then_the_title_says_so() {
-    let queue = Queue::new();
-    let (parent, _) = queue.append("parent");
-    queue.add_child(parent, "child").unwrap();
-    queue.narrow(parent).unwrap();
-    let screen = render_to_string(&queue, 80, 24);
-    assert!(
-        screen.contains("in \"parent\""),
-        "the topic did not name the place: {screen}"
-    );
-    assert!(screen.contains("child"));
-}
-
 /// A queued row the human has held is still `Queued`: nothing in the data moves
 /// but the human's intent, so the glyph is the only place the press can land.
 #[rstest]
@@ -146,54 +122,10 @@ fn given_the_held_glyph_when_compared_then_no_state_wears_it() {
 
 /// The press has to reach the eye, not only the queue: before the held glyph a
 /// stopped row was drawn character for character like a row about to be lifted.
-#[rstest]
-fn given_a_queued_task_when_space_is_pressed_then_the_row_is_drawn_differently() {
-    let queue = Queue::new();
-    queue.append("write the parser");
-    let (task, _) = queue.append("ship the release");
-    let mut app = App::new(queue);
-    app.queue.focus_on(task).expect("no such task");
-    let row = |app: &App| {
-        screen(app, 80, 24)
-            .lines()
-            .find(|line| line.contains("ship the release"))
-            .map(str::to_string)
-            .expect("the task left the view")
-    };
-    let before = row(&app);
-    app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
-    let after = row(&app);
-    assert!(
-        app.queue.get(task).expect("the task left the queue").held,
-        "space did not hold the focused task"
-    );
-    assert_ne!(before, after, "the press left the row looking untouched");
-    assert!(
-        !before.contains(HELD),
-        "a row no one held already looked held: {before:?}"
-    );
-    assert!(
-        after.contains(HELD),
-        "the row the human stopped does not say so: {after:?}"
-    );
-}
 
 /// The level a row stands on is the level its words land on, so the header
 /// names that level -- a part drawn at the root is inside its topic, and a
 /// header that said only "queue" would name a place nothing lands in.
-#[rstest]
-fn given_a_cursor_on_a_part_drawn_at_the_root_when_rendered_then_the_header_names_the_level_it_stands_on()
- {
-    let queue = Queue::new();
-    let (parent, _) = queue.topic("parent").unwrap();
-    let (child, _) = queue.add_child(parent, "child").unwrap();
-    queue.focus_on(child).unwrap();
-    let screen = render_to_string(&queue, 80, 24);
-    assert!(
-        screen.contains("in \"parent\""),
-        "the header named no level: {screen}"
-    );
-}
 
 #[rstest]
 fn given_a_cursor_on_a_root_task_when_rendered_then_the_header_names_no_level() {
@@ -205,47 +137,5 @@ fn given_a_cursor_on_a_root_task_when_rendered_then_the_header_names_no_level() 
     assert!(
         !screen.contains("in \""),
         "the header named a level the cursor does not stand on: {screen}"
-    );
-}
-
-/// A topic entered before it has any parts has no row for the cursor to stand
-/// on, and the header still names it: the words typed there land inside it.
-#[rstest]
-fn given_an_empty_topic_entered_when_rendered_then_the_header_still_names_it() {
-    let queue = Queue::new();
-    let (parent, _) = queue.topic("parent").unwrap();
-    queue.narrow(parent).unwrap();
-    let screen = render_to_string(&queue, 80, 24);
-    assert!(
-        screen.contains("in \"parent\""),
-        "the header named no level: {screen}"
-    );
-}
-
-/// A focused row under a shut topic stopped the surface before the first
-/// glyph reached the glass: the report held the queue while it asked the
-/// queue again whether a place above the row was held. The row's hold is
-/// read in the same look as the row, so the draw returns.
-#[rstest]
-fn given_a_focused_row_under_a_held_topic_when_drawn_then_the_surface_comes_back() {
-    let queue = Queue::new();
-    let (topic, _) = queue.topic("shut topic").unwrap();
-    let (row, _) = queue.add_child(topic, "the waiting row").unwrap();
-    // A launch brings every row it left unfinished back held, topic and
-    // row alike.
-    let snapshot = queue.snapshot();
-    let restored = Queue::new();
-    restored.restore(&snapshot).unwrap();
-    restored.focus_on(row).unwrap();
-
-    let app = App::new(restored);
-    let drawn = screen(&app, 80, 24);
-    assert!(
-        drawn.contains("the waiting row"),
-        "the held row never reached the screen: {drawn}"
-    );
-    assert!(
-        drawn.contains(HELD),
-        "the row under the held topic did not wear the held glyph: {drawn}"
     );
 }

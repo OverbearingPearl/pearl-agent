@@ -723,10 +723,7 @@ fn event_loop(
         // Ask the caller what this task touched, and show its words on the
         // read screen: the ledger lives with the files, not with the surface.
         if let Some(id) = app.files_requested.take() {
-            // The whole line, not just the row that was pressed: a topic's
-            // files are written by its parts, each under its own task id.
-            let mut line = vec![id.to_string()];
-            line.extend(app.queue.tasks_under(id));
+            let line = vec![id.to_string()];
             app.read_text = Some(match files(&line) {
                 Ok(text) => text,
                 Err(why) => why,

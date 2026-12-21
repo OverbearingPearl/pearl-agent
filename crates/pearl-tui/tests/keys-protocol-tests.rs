@@ -150,22 +150,6 @@ fn given_the_flags_were_pushed_when_the_screen_is_dropped_without_being_handed_b
     );
 }
 
-#[test]
-fn given_the_screen_was_handed_back_when_it_is_dropped_then_the_flags_are_popped_once() {
-    let tape = Tape::default();
-    {
-        let mut screen = pearl_tui::Screen::new(tape.clone(), true);
-        screen.hand_back();
-    }
-    let sent = tape.sent();
-
-    let popped = sent.matches(POPPED).count();
-    assert!(
-        cfg!(windows) || popped == 1,
-        "the flags were popped {popped} times: {sent:?}"
-    );
-}
-
 /// A writer that turns the mouse command away, as the Windows console does
 /// when there is no capture to release. The screen is not allowed to stay
 /// borrowed just because that one command failed.

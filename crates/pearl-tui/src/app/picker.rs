@@ -342,7 +342,6 @@ impl App {
             return;
         }
         let buffer = match &kind {
-            InputKind::EditHand => self.hand_title().unwrap_or_default(),
             // Rewriting starts from what the task says now: an edit of one
             // clause is not worth an empty line.
             InputKind::Redirect(id) => self
@@ -468,12 +467,6 @@ impl App {
             text = format!("here is the picture: {names}");
         }
         match input.kind {
-            InputKind::Topic => {
-                // A line of work starts at the root, whatever level the words
-                // beside it would land on: `A` is not another way to add a
-                // part, it is the key that starts a new one.
-                self.place_in_view("topic", Request::topic(text), Position::Root);
-            }
             InputKind::Append => {
                 // The row under the cursor is the place: this is the row after
                 // that one, standing on the level that row stands on. Inside a
@@ -520,28 +513,10 @@ impl App {
                     }
                 }
             }
-            InputKind::Nest(id) => {
-                let outcome = self
-                    .queue
-                    .add_child(id, text.clone())
-                    .map(|(_, events)| events);
-                if self.did("nest", outcome).is_none() {
-                    self.keep_draft(InputKind::Nest(id), text);
-                }
-            }
             InputKind::Redirect(id) => {
                 let outcome = self.queue.redirect(id, text.clone());
                 if self.did("rewrite", outcome).is_none() {
                     self.keep_aimed_draft(InputKind::Redirect(id), id, text);
-                }
-            }
-            InputKind::EditHand => {
-                // The node is in the tree while it is in the hand, so editing
-                // its words is renaming it -- which is also what `r` does to a
-                // topic: a topic is a label, and naming it is the edit.
-                if let Some(id) = self.hand {
-                    let outcome = self.queue.retitle(id, text);
-                    self.did("edit", outcome);
                 }
             }
             InputKind::Config => match self.settings.apply(&text) {
@@ -649,23 +624,9 @@ impl App {
     /// says and the cursor goes with it. Leaving the cursor behind meant the
     /// report beside the list described the task before the one just typed.
     pub(super) fn place_in_view(&mut self, verb: &str, request: Request, position: Position) {
-        // Read before the row lands: `place` clears what the level was said
-        // for, and the sentence below is about the place it landed in.
-        let level = match position {
-            Position::Root => None,
-            _ => self.queue.level(),
-        };
-        // Words typed here are the human's to start. A task lands waiting, so a
-        // list can be composed before any of it is paid for; a topic is a place
-        // and has no round to start, so it lands like a place.
-        let outcome = if request.form == Form::Task {
-            self.queue.place_held(request, position)
-        } else {
-            self.queue.place(request, position)
-        };
-        // Whether the row waits is the tree's answer, not the form's: a task
-        // typed anywhere waits for `␠`, and a topic is a place with no round
-        // to start.
+        // Words typed here are the human's to start: the row lands waiting so
+        // a list can be composed before any of it is paid for.
+        let outcome = self.queue.place_held(request, position);
         let landed = outcome.as_ref().ok().map(|(id, _)| *id);
         if let Some(id) = landed {
             let _ = self.queue.focus_on(id);
@@ -678,98 +639,11 @@ impl App {
         let said = match verb {
             "append" => "added",
             "insert" => "inserted",
-            "topic" => "started",
             other => other,
         };
         if self.did(verb, outcome).is_some() {
-            self.notice = Some(self.landed(said, level, waits));
+            self.notice = Some(self.landed(said, None, waits));
         }
-    }
-
-    /// `a`/`i` with a task in the hand: put it where the level says.
-    ///
-    /// The level is the one the row would be typed on -- the row under the
-    /// cursor, or the one a step out named -- and the act is the end of it or
-    /// its front. A topic in the hand over a topic is not a place but a merge,
-    /// and a merge takes a name off the list, so it is asked for twice.
-    pub(super) fn place_hand(&mut self, position: Position) {
-        let Some(id) = self.hand.take() else {
-            self.notice = Some(String::from("place: the hand is empty; take a task first"));
-            return;
-        };
-        let held = self.queue.get(id).map(|n| n.form);
-        let empty = self.queue.get(id).is_some_and(|n| n.children.is_empty());
-        let host = self.queue.level();
-        // A topic is a root: beside the work of another topic it would be a
-        // topic inside a topic, which is not a place. Only a topic is a place
-        // two topics can be dropped onto as a merge; every other level is a
-        // list the hand can land on, and the key that fixes it is the one that
-        // says the level, with the hand kept where it is.
-        let host_topic = host.filter(|h| self.queue.get(*h).is_some_and(|n| n.form == Form::Topic));
-        if let (Some(Form::Topic), Some(host)) = (held, host_topic) {
-            if empty {
-                self.notice = Some(String::from(
-                    "a topic is a root: u steps out of it, then a puts it beside the work",
-                ));
-                self.hand = Some(id);
-                return;
-            }
-            if self.merge_asked != Some((id, host)) {
-                self.merge_asked = Some((id, host));
-                self.notice = Some(format!(
-                    "a here merges \"{}\" into \"{}\": {} part(s) move in and its name goes; a again",
-                    self.title_of(id),
-                    self.title_of(host),
-                    self.queue.get(id).map(|n| n.children.len()).unwrap_or(0)
-                ));
-                self.hand = Some(id);
-                return;
-            }
-            let held_title = self.title_of(id);
-            let outcome = self.queue.place_node(id, Position::Into(host));
-            if self.did("merge", outcome).is_some() {
-                self.merge_asked = None;
-                self.notice = Some(format!(
-                    "merged \"{held_title}\" into \"{}\"",
-                    self.title_of(host)
-                ));
-            } else {
-                self.hand = Some(id);
-            }
-            return;
-        }
-        // Read before the move: a settled row dropped into a line is an
-        // answer the human is filing, and the line says so.
-        let settled = self.queue.get(id).is_some_and(|n| n.is_settled());
-        let outcome = self.queue.place_node(id, position);
-        match self.did("place", outcome) {
-            // A refused placement must not swallow the hand: the node stays
-            // lifted, and it is still theirs to put somewhere else.
-            None => self.hand = Some(id),
-            Some(_) => {
-                // A move is a place change: the row keeps whatever it was
-                // doing, so the line says where it went and nothing about
-                // starting or stopping it.
-                let mut line = self.landed("placed", host, false);
-                if settled {
-                    line.push_str("; the row had already finished");
-                }
-                self.notice = Some(line);
-            }
-        }
-    }
-
-    /// The words of the thing in the hand, read from the tree: the hand holds
-    /// a node, so the footer always shows what the node says now.
-    /// The form of the row in the hand, or nothing when the hand is empty.
-    pub fn hand_form(&self) -> Option<Form> {
-        self.hand.and_then(|id| self.queue.get(id)).map(|n| n.form)
-    }
-
-    pub fn hand_title(&self) -> Option<String> {
-        self.hand
-            .and_then(|id| self.queue.get(id))
-            .map(|n| n.title.clone())
     }
 
     /// How many rows a runner is working in this instant: a row in flight,

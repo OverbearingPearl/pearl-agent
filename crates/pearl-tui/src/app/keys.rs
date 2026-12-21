@@ -232,11 +232,7 @@ impl App {
             _ => {}
         }
         match style {
-            Keys::Plain => match key.code {
-                KeyCode::Right => self.drill(),
-                KeyCode::Left => self.step_out(),
-                _ => return false,
-            },
+            Keys::Plain => return false,
             Keys::Vim => match key.code {
                 KeyCode::Char('j') if !alt => return self.queue_line(1),
                 KeyCode::Char('k') if !alt => return self.queue_line(-1),
@@ -250,8 +246,6 @@ impl App {
                     self.report_end();
                     return true;
                 }
-                KeyCode::Char('h') => self.step_out(),
-                KeyCode::Char('l') => self.drill(),
                 // vim scrolls the window that holds the cursor, and the cursor
                 // is carried with it -- which is what queue_line does.
                 KeyCode::Char('d') if ctrl && !alt => return self.queue_line(qpage / 2),
@@ -314,7 +308,6 @@ impl App {
                 KeyCode::Char('g') if ctrl => {
                     self.notice = None;
                 }
-                KeyCode::Char('^') => self.step_out(),
                 KeyCode::Char('x') if ctrl => {
                     self.chord_x = true;
                     return true;
@@ -404,66 +397,10 @@ impl App {
         }
     }
 
-    /// Enter the focused task's level, saying so when it has none.
-    ///
-    /// The view narrows to the row and the words follow it there: one key, one
-    /// meaning, and the rule above the list repeats which level is in force.
-    pub(super) fn drill(&mut self) {
-        if let Some(id) = self.target("drill in") {
-            let outcome = self.queue.narrow(id);
-            if self.did("drill in", outcome).is_some() {
-                self.notice = Some(format!("level: {}", self.level_said()));
-            }
-        }
-    }
-
-    /// `c` on a finished row: take it off the list. A row with a worktree is
-    /// the one drop that could lose work, so the tree is checked first: a
-    /// dirty tree or a branch the main line does not hold is refused, and the
-    /// human commits, merges or reverts with git, where the work already
-    /// lives. A clean, merged worktree is removed after a second `c`, because
-    /// removing it deletes its branch.
+    /// `c` on a finished row: take it off the list. The work is in git.
     pub(super) fn drop_settled(&mut self, id: NodeId) {
         let title = self.title_of(id);
-        let worktree = self.queue.get(id).and_then(|n| n.worktree);
-        let Some(wt) = worktree else {
-            let outcome = self.queue.withdraw(id);
-            self.did("drop", outcome);
-            return;
-        };
-        let path = std::path::PathBuf::from(&wt.path);
-        let Ok(repo) = pearl_tools::worktree::require(std::path::Path::new(&wt.repo)) else {
-            self.notice = Some(format!(
-                "drop: \"{title}\" has a worktree that cannot be read; remove it with git"
-            ));
-            return;
-        };
-        match pearl_tools::worktree::check_drop(&repo, &path, &wt.branch) {
-            pearl_tools::worktree::DropCheck::Dirty => {
-                self.notice = Some(format!(
-                    "drop: \"{title}\" has uncommitted changes; commit or revert them with git first"
-                ));
-                return;
-            }
-            pearl_tools::worktree::DropCheck::Unmerged => {
-                self.notice = Some(format!(
-                    "drop: \"{title}\" has commits not in the main line; merge or revert with git first"
-                ));
-                return;
-            }
-            pearl_tools::worktree::DropCheck::Ready => {}
-        }
-        if self.drop_asked != Some(id) {
-            self.drop_asked = Some(id);
-            self.notice = Some(format!(
-                "drop \"{title}\" and its worktree ({}): its branch is deleted; c again",
-                wt.branch
-            ));
-            return;
-        }
-        self.drop_asked = None;
-        pearl_tools::worktree::remove_worktree(&repo, &path, &wt.branch);
-        let outcome = self.queue.finish_drop(id);
+        let outcome = self.queue.withdraw(id);
         if self.did("drop", outcome).is_some() {
             self.notice = Some(format!("dropped \"{title}\""));
         }
@@ -473,60 +410,6 @@ impl App {
         // A remark is the answer to the last act, so the next key ends it. A
         // line that waits for a particular key to clear it says the wrong
         // thing about everything that happened in between.
-        // A task in the hand is a mode, but the cursor still moves: a place is
-        // chosen on screen, so refusing motion would leave the task with
-        // exactly one destination -- wherever it already stood. Motion answers
-        // first; every other key is refused with the four roads that finish or
-        // undo the move.
-        // A merge is a question the last `a` asked, and any key that is not the
-        // answer ends it -- in the hand as well as out of it, because the
-        // question is drawn on the same line either way. A question whose words
-        // have been wiped by another key but whose answer still counts is a
-        // merge nobody confirmed.
-        let answers_merge = match key.code {
-            KeyCode::Char('a') => true,
-            KeyCode::Char('i') => self.hand.is_some(),
-            _ => false,
-        };
-        if !answers_merge {
-            self.merge_asked = None;
-        }
-        if key.code != KeyCode::Char('c') {
-            self.drop_asked = None;
-        }
-        let finishing = matches!(
-            key.code,
-            KeyCode::Char('a')
-                | KeyCode::Char('i')
-                | KeyCode::Char('r')
-                | KeyCode::Char('A')
-                | KeyCode::Esc
-                | KeyCode::Char('?')
-                | KeyCode::Char('q')
-        );
-        if self.hand.is_some() && !finishing {
-            if self.handle_motion(key) {
-                return;
-            }
-            // A lift is a move, and a move may have to go inside a topic
-            // before it lands. `⏎` and the way out are the level keys, so they
-            // keep the meaning they have everywhere else.
-            match key.code {
-                KeyCode::Enter => {
-                    self.drill();
-                    return;
-                }
-                KeyCode::Char('u') | KeyCode::Backspace => {
-                    self.step_out();
-                    return;
-                }
-                _ => {}
-            }
-            self.notice = Some(String::from(
-                "in hand: ⏎ goes in, u comes out, a places it, i puts it first, A makes it a topic, ␛ puts it back",
-            ));
-            return;
-        }
         self.notice = None;
         if self.handle_motion(key) {
             return;
@@ -544,12 +427,6 @@ impl App {
         }
         match key.code {
             KeyCode::Char('q') => {
-                if self.hand.is_some() {
-                    self.notice = Some(String::from(
-                        "quit: a row is in your hand; a places it, ␛ puts it back where it was",
-                    ));
-                    return;
-                }
                 self.request_quit();
             }
             KeyCode::Char('X') => {
@@ -627,18 +504,6 @@ impl App {
                     // surface throws them away.
                     self.mode = Mode::Normal;
                     self.notice = Some(String::from("the draft was dropped"));
-                } else if self.hand.is_some() {
-                    // A lift is a move half made, and a mis-pressed `t` must
-                    // not cost a row: Escape gives it back where it came from.
-                    // Taking a row out of the list is `c` on it, once it is
-                    // back -- one key for one act, and no key that costs work
-                    // by being the neighbour of one that does not.
-                    if let Some(id) = self.hand.take() {
-                        let outcome = self.queue.put_back(id);
-                        if self.did("put back", outcome).is_some() {
-                            self.notice = Some(String::from("the row is back where it was"));
-                        }
-                    }
                 } else {
                     self.notice = None;
                 }
@@ -646,93 +511,18 @@ impl App {
             // One pair of keys for one act: putting words in a place. With a
             // task in the hand the words are the task; without one they are a
             // line typed now.
-            KeyCode::Char('a') => match self.hand {
-                Some(_) => self.place_hand(Position::After),
-                None => self.prompt(InputKind::Append),
-            },
-            KeyCode::Char('A') => {
-                // Two ways in, told apart by what is in the hand rather than by
-                // what the cursor happens to be on: `A` alone names a new line
-                // of work, and `t` then `A` makes a row into one. The second
-                // step is deliberate, because a topic changes what the row
-                // means, and the first step is the one every list has.
-                match self.hand {
-                    Some(id) => {
-                        let title = self.hand_title().unwrap_or_default();
-                        let outcome = self.queue.promote(id);
-                        if self.did("topic", outcome).is_some() {
-                            self.notice = Some(format!(
-                                "topic: \"{title}\" is a topic now; a places it, i puts it first, ␛ puts it back where it was"
-                            ));
-                        }
-                    }
-                    None => {
-                        // A topic is a root by nature, and the key never had a
-                        // reason to refuse: the new topic lands at the end of
-                        // the roots wherever the cursor stands, so a human
-                        // reading inside a topic (or narrowed into one) who
-                        // wants a line of work of their own gets one without
-                        // stepping out first. `A` starts a new root; `t` then
-                        // `A` is what turns the row under the cursor into a
-                        // topic, and the two are told apart by the hand, not
-                        // by the level on screen.
-                        self.prompt(InputKind::Topic);
-                    }
-                }
-            }
-            // With a task in the hand `i` puts it in front of the row under
-            // the cursor -- the whole level, not inside a topic, because a
-            // topic is a row the human is pointing at like any other.
-            KeyCode::Char('i') => match self.hand {
-                Some(_) => self.place_hand(Position::Now),
-                None => self.prompt(InputKind::InsertNow),
-            },
+            KeyCode::Char('a') => self.prompt(InputKind::Append),
+            KeyCode::Char('i') => self.prompt(InputKind::InsertNow),
             KeyCode::Char('s') => {
-                // A task waiting on a question gets an answer, not steering:
-                // the same key, because the human's move is the same -- say
-                // something to this row from the keyboard.
                 if let Some(id) = self.target("steer") {
-                    // The line opens only for a task that can take words: a
-                    // line that accepted typing and refused it on Enter spent
-                    // the human's sentence to learn what the key already knew.
-                    if self.focused_form().map(|(_, form)| form) == Some(Form::Topic) {
-                        self.notice = Some(String::from(
-                            "nest: a topic does not run, so it cannot own a step; press a on it to add work",
-                        ));
-                    } else {
-                        match self.queue.get(id).map(|n| n.state) {
-                            Some(NodeState::AwaitingInput) => self.prompt(InputKind::Answer(id)),
-                            Some(NodeState::Queued) | Some(NodeState::Running) => {
-                                self.prompt(InputKind::Steer(id))
-                            }
-                            Some(found) => {
-                                self.refused("steer", pearl_core::Verb::Steer, id, found)
-                            }
-                            None => {}
-                        }
-                    }
-                }
-            }
-            KeyCode::Char('n') => {
-                if let Some(id) = self.target("nest") {
-                    // A topic does not run, so it has no step to own. Both
-                    // ways of adding work open it -- `a` at the end, `i` at the
-                    // front -- and `a` is named because appending is the one
-                    // that leaves the topic's own order alone. Saying this at
-                    // the key is cheaper than a line that refuses on Return.
-                    if self.focused_form().map(|(_, form)| form) == Some(Form::Topic) {
-                        self.notice = Some(String::from(
-                            "nest: a topic does not run; press a on it to add work",
-                        ));
-                        return;
-                    }
-                    // A settled task cannot grow work, and the words would be
-                    // typed for nothing: the refusal belongs at the key.
                     match self.queue.get(id).map(|n| n.state) {
-                        Some(NodeState::Queued)
-                        | Some(NodeState::Running)
-                        | Some(NodeState::Paused) => self.prompt(InputKind::Nest(id)),
-                        Some(found) => self.refused("nest", pearl_core::Verb::Nest, id, found),
+                        Some(NodeState::AwaitingInput) => self.prompt(InputKind::Answer(id)),
+                        Some(NodeState::Queued) | Some(NodeState::Running) => {
+                            self.prompt(InputKind::Steer(id))
+                        }
+                        Some(found) => {
+                            self.refused("steer", pearl_core::Verb::Steer, id, found)
+                        }
                         None => {}
                     }
                 }
@@ -759,15 +549,6 @@ impl App {
             // With a task in hand `r` renames it. The rename used to sit on
             // `⏎`, which the queue's own level group already means "go inside
             // this task" -- one key cannot be two promises.
-            KeyCode::Char('r') if self.hand.is_some() => {
-                if self.hand_renameable() {
-                    self.prompt(InputKind::EditHand);
-                } else {
-                    self.notice = Some(String::from(
-                        "rename: a task in flight keeps its words until it stops",
-                    ));
-                }
-            }
             KeyCode::Char('r') => {
                 if let Some(id) = self.target("rewrite") {
                     // A settled task has nothing to rewrite: the line would
@@ -781,26 +562,6 @@ impl App {
                             self.refused("rewrite", pearl_core::Verb::Rewrite, id, found)
                         }
                         None => {}
-                    }
-                }
-            }
-            KeyCode::Char('t') => {
-                // A second take would overwrite the first, and the first has
-                // already left the queue: the words would be gone from both.
-                if self.hand.is_some() {
-                    self.notice = Some(String::from(
-                        "take: a row is already in your hand; a places it, ␛ puts it back",
-                    ));
-                    return;
-                }
-                if let Some(id) = self.target("take") {
-                    // A lift changes where a row stands and nothing else: a
-                    // row at work goes on working in the hand, and one that
-                    // was stopped lands stopped. Both `␠` and the row's work
-                    // are the same before and after the move.
-                    let outcome = self.queue.take(id);
-                    if let Some((lifted, _)) = self.did("take", outcome) {
-                        self.hand = Some(lifted);
                     }
                 }
             }
@@ -833,27 +594,6 @@ impl App {
             // and made the human read the row to know which one applied.
             KeyCode::Char(' ') => {
                 if let Some(id) = self.target("pause") {
-                    // A place has no state of its own: the key asks the work
-                    // inside it, and says one word for all of it. Work in
-                    // flight is not in that word -- a running part is stopped
-                    // on the part itself.
-                    if self.queue.get(id).is_some_and(|n| n.form == Form::Topic) {
-                        let run = self.queue.parts_can_run(id);
-                        let pause = self.queue.parts_can_pause(id);
-                        if !run && !pause {
-                            self.notice = Some(format!(
-                                "pause: nothing in \"{}\" is waiting for this key; ␠ on a running part stops it",
-                                self.title_of(id)
-                            ));
-                        } else if self.did("pause", self.queue.toggle_parts(id)).is_some() {
-                            self.notice = Some(if run {
-                                format!("\"{}\" runs its parts", self.title_of(id))
-                            } else {
-                                format!("\"{}\" stops its parts where they are", self.title_of(id))
-                            });
-                        }
-                        return;
-                    }
                     let stopped = matches!(
                         self.queue.get(id).map(|n| (n.state, n.held)),
                         Some((NodeState::Paused, _)) | Some((NodeState::Queued, true))
@@ -875,20 +615,7 @@ impl App {
             // took the row apart while the row said `cancel`.
             KeyCode::Char('c') => {
                 if let Some(id) = self.target("cancel") {
-                    if self.queue.get(id).is_some_and(|n| n.dropping) {
-                        self.notice = Some(String::from(
-                            "drop: this row is already leaving the list",
-                        ));
-                        return;
-                    }
-                    // A place is not a piece of work: `c` on a topic takes the
-                    // place apart while nothing in it has run, and once work
-                    // has run there the row leaves only as a finished line.
                     match self.c_verb(id) {
-                        Some(pearl_core::Verb::Dissolve) => {
-                            let outcome = self.queue.dissolve(id);
-                            self.did("dissolve", outcome);
-                        }
                         Some(pearl_core::Verb::Drop) => self.drop_settled(id),
                         Some(_) => {
                             let outcome = self.queue.cancel(id);
@@ -908,21 +635,9 @@ impl App {
                 // No row is chosen: the key is about every line, resuming the
                 // paused work and waiting questions in all of them while the
                 // held `⋄` rows that have not begun stay where they are.
-                if self.hand.is_none() {
-                    let resumed = self.queue.resume_stopped();
-                    self.notice = Some(resume_said(&resumed));
-                }
+                let resumed = self.queue.resume_stopped();
+                self.notice = Some(resume_said(&resumed));
             }
-            KeyCode::Enter => {
-                // `⏎` belongs to the queue's level group -- "go inside this
-                // task" -- and a lift does not borrow it: the hand renames
-                // with `r` so that one key means one thing in both windows.
-                if let Some(id) = self.target("drill in") {
-                    let outcome = self.queue.narrow(id);
-                    self.did("drill in", outcome);
-                }
-            }
-            KeyCode::Char('u') | KeyCode::Backspace => self.step_out(),
             _ => {}
         }
     }
@@ -1173,12 +888,6 @@ impl App {
     /// hand, or a question already refused keeps the line where it is.
     pub fn offer_question(&mut self) {
         if !matches!(self.mode, Mode::Normal) {
-            return;
-        }
-        // A request in hand is a move half made: the line that carries it is
-        // the one the human is looking at, and taking it away would undo a
-        // placement they were in the middle of.
-        if self.hand.is_some() {
             return;
         }
         let waiting = self.queue.awaiting_question(&self.declined);
@@ -1485,14 +1194,6 @@ impl App {
             }
             Keys::Plain => {}
         }
-        // A held task is a move half made: the ways to finish or undo it sit
-        // on the line, because the row is behind the draft while it is open.
-        if matches!(input.kind, InputKind::EditHand) && self.hand.is_some() {
-            return Some(String::from("⏎ keep⋮ a place here⋮ i place first⋮ ␛ drop"));
-        }
-        // vim's Normal mode has no caret sign of its own, so the words being
-        // readable would be the only way to tell it from Insert: the hint says
-        // which one the keys are in.
         if self.vim_normal() {
             return Some(String::from("i insert"));
         }
@@ -1501,11 +1202,8 @@ impl App {
                 input.kind,
                 InputKind::Append
                     | InputKind::InsertNow
-                    | InputKind::Topic
                     | InputKind::Steer(_)
-                    | InputKind::Nest(_)
                     | InputKind::Redirect(_)
-                    | InputKind::EditHand
             )
         {
             return None;

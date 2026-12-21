@@ -41,11 +41,7 @@ impl App {
     /// key that dissolves: written twice, the two answers drifted into a line
     /// that promised to stop a topic it went on to take apart.
     pub(super) fn c_verb(&self, id: NodeId) -> Option<pearl_core::Verb> {
-        if self.queue.get(id).is_some_and(|n| n.dropping) {
-            return None;
-        }
         [
-            pearl_core::Verb::Dissolve,
             pearl_core::Verb::Cancel,
             pearl_core::Verb::Drop,
         ]
@@ -75,78 +71,16 @@ impl App {
                 said.replacen(verb.keys, key, 1)
             }
         };
-        // A row in the hand is a different keyboard. Every key below is
-        // refused while the move is half made, so the row offers the ones that
-        // finish it -- and calls them what they do to the held row, because `r`
-        // retypes the row in the hand and not the row under the cursor.
-        if self.hand.is_some() {
-            let held_topic = self.hand_form() == Some(Form::Topic);
-            let over_topic = self
-                .queue
-                .level()
-                .is_some_and(|id| self.queue.get(id).is_some_and(|n| n.form == Form::Topic));
-            return match verb.keys {
-                // A topic over a topic is a merge only when it has parts to
-                // merge; an empty one has no place here and the row says so
-                // with the words it prints for `a`.
-                "a" if held_topic && over_topic => None,
-                "a" => Some(String::from("a place")),
-                // A topic cannot stand inside a topic, so a first part is not
-                // an answer over one either.
-                "i" if held_topic && over_topic => None,
-                "i" => Some(String::from("i first")),
-                // `A` turns the held row into a topic. The queue says whether
-                // that row can take it: a topic already is one, and work in
-                // flight has to settle first. Both the key and this row ask
-                // the same question, so the row cannot promise a refusal.
-                "A" => self.hand.and_then(|id| {
-                    self.queue
-                        .can_promote(id)
-                        .then_some(String::from("A topic"))
-                }),
-                "r" if self.hand_renameable() => Some(String::from("r rename")),
-                "r" => None,
-                "␛" => Some(String::from("␛ put back")),
-                // Over a topic there is nothing to step into: the key that
-                // answers is the step out.
-                "⏎|u" if held_topic && over_topic => Some(String::from("u steps out")),
-                "⏎|u" => Some(String::from(row)),
-                _ => None,
-            };
-        }
         let Some(id) = self.focused() else {
-            // Nothing is under the cursor, so the row is the keys that need no
-            // row: the two that make one, the one that puts it first, the way
-            // out of a level, and the ones that change the screen or the
-            // settings. Every other word would answer "nothing is focused",
-            // and a row is a keyboard, not a preview of one.
             return match verb.keys {
                 "a" | "i" | "d" | "/" | "T" | "S" | ":" | "1|2|3" => Some(spell(row)),
-                // `A` makes a new root wherever the cursor stands, so with
-                // nothing focused it is still a key the human can press.
-                "A" => Some(spell(row)),
-                // `!` is about the whole list, so it does not need a row under
-                // the cursor: an empty cursor over a resumed list is the most
-                // likely place to want every line let go.
                 "!" => self.queue.can_resume_stopped().then(|| spell(row)),
-                // `u` leaves a level and `⏎` needs a row to go into; the pair
-                // is one label, so it is shown only while the step out is a
-                // real move.
-                "⏎|u" if self.queue.scope().is_some() => Some(String::from("u out")),
                 _ => None,
             };
         };
         let found = self.queue.get(id);
-        let is_topic = found.as_ref().is_some_and(|n| n.form == Form::Topic);
         let label = match verb.keys {
-            // The hand's own key: with nothing in it, `␛` closes something and
-            // is not one of the row's words.
             "␛" => None,
-            // `A` on a row (no hand) makes a new root topic, and it does so
-            // from inside a topic too: the landing place is the root's end,
-            // not the row under the cursor, so the key is always offered.
-            "A" => Some(row),
-            "t" => self.queue.can(id, Act::Take).then_some(row),
             "s" => match found.map(|n| n.state) {
                 Some(NodeState::AwaitingInput) => Some("s answer"),
                 _ if self.queue.can(id, Act::Steer) => Some("s steer"),
@@ -154,25 +88,11 @@ impl App {
             },
             "r" => self.queue.can(id, Act::Rewrite).then_some("r rewrite"),
             "c" => match self.c_verb(id) {
-                Some(Act::Dissolve) => Some("c dissolve"),
                 Some(Act::Drop) => Some("c drop"),
                 Some(_) => Some("c cancel"),
                 None => None,
             },
-            "␠" if is_topic => {
-                // A place has no state of its own: the word is about its
-                // parts, and the same key says it for all of them.
-                if self.queue.parts_can_run(id) {
-                    Some("␠ run")
-                } else if self.queue.parts_can_pause(id) {
-                    Some("␠ pause")
-                } else {
-                    None
-                }
-            }
             "␠" => {
-                // Run first: a stopped task is one key from going on, and a
-                // held queued task is stopped too -- hold would be a no-op.
                 if self.queue.can(id, Act::Run) {
                     Some("␠ run")
                 } else if self.queue.can(id, Act::Hold) {
@@ -182,12 +102,7 @@ impl App {
                 }
             }
             "R" => self.queue.can(id, Act::Retry).then_some(row),
-            // `!` is about the whole list, not the row under the cursor: it is
-            // offered whenever any row anywhere is held, paused or waiting.
             "!" => self.queue.can_resume_stopped().then_some(row),
-            // The level keys are the row's only while a move is half made:
-            // the rest of the time the prompt says where the words land, and
-            // two more words on the row would be furniture.
             "⏎|u" => None,
             _ => Some(row),
         };
@@ -231,7 +146,7 @@ impl App {
         // lost -- and quitting over a runner that is still working is refused
         // too, so the row offers `q` only when the key would be taken: a row
         // that shows a quit it will turn down is a row that lies.
-        if self.hand.is_none() && self.running_tasks() == 0 {
+        if self.running_tasks() == 0 {
             items.extend(
                 VERBS
                     .iter()
@@ -864,82 +779,10 @@ impl App {
 
     /// The single line of keys: the groups flattened in their own order.
     pub fn key_items(&self) -> Vec<String> {
-        // A request in hand is a move half made: the row stops being the
-        // queue's keyboard and becomes the hand's, because the one thing the
-        // human needs to know is how to put it down again. It keeps the same
-        // order as every other row -- the groups, then the table's order
-        // within them -- so the hand's keys are read where the plain row
-        // taught them, and the held row's name and aim stand in front.
-        if let Some(title) = self.hand_title() {
-            // A topic in the hand says so with the mark the list uses for
-            // one, because `A` changed what the row means and a screen that
-            // looked the same is a key with no answer.
-            let mark = match self.hand_form() {
-                Some(Form::Topic) => "◈ ",
-                _ => "",
-            };
-            // The held row's words are the human's, and can be a paragraph:
-            // the row names them in a fixed span so the keys that finish the
-            // move are never pushed off the screen.
-            // The held row and where it would land are one sentence, so they
-            // are one field. `⋮` marks the start of another key; putting one
-            // before the arrow made `→` read as something the human could
-            // press.
-            let held = format!("in hand: {mark}{}", short(&title, 20));
-            let level = self.queue.level();
-            // A topic with nothing in it has nothing to merge, and a topic
-            // cannot stand inside a topic: the only level that is left is the
-            // root, and the aim says so instead of naming a place `a` refuses.
-            let empty_topic = self.hand.is_some_and(|id| {
-                self.queue
-                    .get(id)
-                    .is_some_and(|n| n.form == Form::Topic && n.children.is_empty())
-            });
-            let host_topic =
-                level.filter(|id| self.queue.get(*id).is_some_and(|n| n.form == Form::Topic));
-            let aim = if host_topic.is_some() && empty_topic {
-                format!("{held}, a topic is a root")
-            } else {
-                // Where it is going, in the words the prompt uses, because a
-                // lift is a move half made and the half that is missing is the
-                // place. A topic dropped on a topic is a merge rather than a
-                // level, and the row says which of the two `a` will be.
-                let where_to = match level {
-                    Some(id) => {
-                        let arrow = if self.hand_form() == Some(Form::Topic) {
-                            "→ into"
-                        } else {
-                            "→ in"
-                        };
-                        format!("{arrow} \"{}\"", short(&self.title_of(id), 16))
-                    }
-                    None => String::from("→ at the root"),
-                };
-                format!("{held} {where_to}")
-            };
-            let mut items = vec![aim];
-            items.extend(self.key_groups().into_iter().flat_map(|(_, items)| items));
-            return items;
-        }
         self.key_groups()
             .into_iter()
             .flat_map(|(_, items)| items)
             .collect()
-    }
-
-    /// Whether the held row can still be renamed: a task that is running or
-    /// waiting for an answer is being written to, so its words are not the
-    /// human's to change.
-    pub(super) fn hand_renameable(&self) -> bool {
-        self.hand
-            .and_then(|id| self.queue.get(id))
-            .map(|n| {
-                !matches!(
-                    n.state,
-                    pearl_core::NodeState::Running | pearl_core::NodeState::AwaitingInput
-                )
-            })
-            .unwrap_or(false)
     }
 
     /// The model as the header names it. A candidate that names its own
@@ -1181,32 +1024,11 @@ impl App {
                     // names it. Read now rather than when the line opened: the
                     // same reading `place` will use, so the label cannot
                     // promise a level the row will not land on.
-                    InputKind::Append => format!("append {}: ", self.level_said()),
-                    InputKind::InsertNow => format!("insert first {}: ", self.level_said()),
-                    InputKind::Topic => String::from("new topic: "),
+                    InputKind::Append => String::from("append: "),
+                    InputKind::InsertNow => String::from("insert first: "),
                     InputKind::Steer(_) => String::from("steer: "),
                     InputKind::Answer(_) => String::from("answer: "),
-                    InputKind::Nest(id) => {
-                        let parent = self.queue.get(*id);
-                        let title = parent
-                            .as_ref()
-                            .map(|n| n.title.clone())
-                            .unwrap_or_else(|| String::from("this task"));
-                        // Say what nesting does, not just where it goes: under
-                        // a task the part runs first and the whole reads what
-                        // it found; under a topic there is nothing to run
-                        // first, the part simply joins the line of work.
-                        let topic = parent
-                            .map(|n| n.form == pearl_core::Form::Topic)
-                            .unwrap_or(false);
-                        if topic {
-                            format!("part of \"{title}\": ")
-                        } else {
-                            format!("part of \"{title}\" (runs before it): ")
-                        }
-                    }
                     InputKind::Redirect(_) => String::from("rewrite: "),
-                    InputKind::EditHand => String::from("in hand: "),
                     InputKind::Config => String::from("set: "),
                     InputKind::Scope => String::from("scope: "),
                     InputKind::Endpoint(None) => {

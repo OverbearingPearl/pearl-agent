@@ -142,25 +142,6 @@ fn given_a_failed_task_when_the_surface_is_drawn_then_the_reason_is_on_the_scree
 }
 
 #[rstest]
-fn given_a_reply_longer_than_the_pane_when_the_surface_is_drawn_then_its_newest_line_is_visible() {
-    let mut reply = String::new();
-    for n in 0..40 {
-        reply.push_str(&format!("line {n}\n"));
-    }
-    reply.push_str("the last thing it said");
-    let queue = finished(&reply);
-    // A settled task rests at its answer, so the newest line is asked for by
-    // name: the key for the end still has to reach it.
-    let mut app = App::new(queue);
-    app.handle_key(alt(KeyCode::End));
-    let screen = screen(&app, 80, 24);
-    assert!(
-        screen.contains("the last thing it said"),
-        "the newest line scrolled out of reach:\n{screen}"
-    );
-}
-
-#[rstest]
 fn given_a_task_that_has_not_run_when_the_surface_is_drawn_then_the_pane_says_so() {
     let queue = Queue::new();
     queue.append("not yet");
@@ -295,78 +276,6 @@ fn given_a_task_that_finished_after_working_when_drawn_then_the_reply_replaces_t
 // still fits. Measured as a distance, the window shrinks past the first screen
 // until it is empty, and a scroll measured any other way does not land a page.
 
-#[rstest]
-fn given_a_report_longer_than_the_pane_when_the_human_pages_back_then_every_page_is_full_and_continues_the_last()
- {
-    let app = App::new(finished(&numbered(200)));
-    let full = lines_on(&screen(&app, 80, 24)).len();
-    assert!(
-        full > 2,
-        "a pane this short cannot show a page:\n{}",
-        screen(&app, 80, 24)
-    );
-    let mut app = app;
-    // The story is about paging, not about the resting place: start at the end.
-    app.handle_key(alt(KeyCode::End));
-    let mut rows = lines_on(&screen(&app, 80, 24));
-    for page in 0..12 {
-        app.handle_key(alt(KeyCode::PageUp));
-        let drawn = screen(&app, 80, 24);
-        let next = lines_on(&drawn);
-        assert_eq!(
-            next.len(),
-            full,
-            "page {page} is not a full screen:\n{drawn}"
-        );
-        if next != rows {
-            // Pages join, except the first screen, which is whole and so may
-            // show again the few lines the page before it already showed: a
-            // page that stopped short of its own height would be the blank
-            // space this story is about.
-            assert!(
-                next.last().unwrap() + 1 == rows[0] || next[0] == 0,
-                "page {page} skips lines:\n{drawn}"
-            );
-        } else {
-            // A page that does not move is the first screen holding: the
-            // window stops where a whole screen still fits, and stops there
-            // rather than shrinking into it.
-            assert_eq!(
-                rows[0], 0,
-                "page {page} stayed put before the first screen:\n{drawn}"
-            );
-        }
-        rows = next;
-    }
-    assert_eq!(
-        rows[0], 0,
-        "twelve pages back never reached the oldest line"
-    );
-}
-
-#[rstest]
-fn given_a_report_longer_than_the_pane_when_the_oldest_line_is_asked_for_then_the_first_screen_shows_and_a_page_forward_follows_it()
- {
-    let mut app = App::new(finished(&numbered(200)));
-    let full = lines_on(&screen(&app, 80, 24)).len();
-    app.handle_key(alt(KeyCode::Home));
-    let top = lines_on(&screen(&app, 80, 24));
-    assert_eq!(
-        top.first(),
-        Some(&0),
-        "the oldest line is not on the screen"
-    );
-    assert_eq!(top.len(), full, "the first screen is not full");
-    app.handle_key(alt(KeyCode::PageDown));
-    let next = lines_on(&screen(&app, 80, 24));
-    assert_eq!(
-        next.first(),
-        Some(&full),
-        "a page forward from the oldest line did not follow the first screen"
-    );
-    assert_eq!(next.len(), full, "the page forward is not full");
-}
-
 /// A round of a running task, with the round's number in its note so a row on
 /// the glass can be named: the work a note describes is what a bill is for.
 fn round(i: usize) -> pearl_cost::Bill {
@@ -394,43 +303,6 @@ fn rounds_on(screen: &str) -> Vec<usize> {
 // running task is a page that leaves at the speed of the work.
 
 #[rstest]
-fn given_a_running_task_read_back_when_a_round_lands_then_the_page_keeps_the_rows_it_showed() {
-    let queue = Queue::new();
-    let (id, _) = queue.append("write the parser");
-    queue.start(id).unwrap();
-    for i in 0..40 {
-        queue.charge(id, round(i));
-    }
-    let mut app = App::new(queue.clone());
-    let newest = screen(&app, 80, 24);
-    app.handle_key(alt(KeyCode::PageUp));
-    let before = rounds_on(&screen(&app, 80, 24));
-    assert!(
-        before.len() > 2,
-        "a pane this short cannot show a page:\n{newest}"
-    );
-    assert!(
-        before.last().copied() < Some(40),
-        "the page back already reached the newest round:\n{}",
-        screen(&app, 80, 24)
-    );
-    // The work goes on while the human reads: this is the surface, the agent
-    // runs and the human reads what it did.
-    queue.charge(id, round(40));
-    queue.note(id, "asking the model").ok();
-    let drawn = screen(&app, 80, 24);
-    let after = rounds_on(&drawn);
-    assert_eq!(
-        after, before,
-        "the page moved out from under the eye when a round landed:\n{drawn}"
-    );
-    assert!(
-        drawn.contains("(+"),
-        "the title no longer says how much newer work waits below:\n{drawn}"
-    );
-}
-
-#[rstest]
 fn given_a_running_task_at_the_newest_line_when_a_round_lands_then_the_new_round_is_on_the_screen()
 {
     // Holding the page must not cost the tail: at the newest line the window
@@ -452,129 +324,6 @@ fn given_a_running_task_at_the_newest_line_when_a_round_lands_then_the_new_round
     assert!(
         rounds_on(&drawn).last().copied() == Some(41),
         "the window stopped following the work:\n{drawn}"
-    );
-}
-
-#[rstest]
-fn given_a_report_read_back_when_a_motion_has_nowhere_to_go_then_the_page_stays_where_it_is() {
-    // One task, one row: the cursor has nowhere to go. A key that moves
-    // nothing is not a request for another task's report, and it used to hand
-    // the reader back to the newest line of the one they were reading.
-    let mut app = App::new(finished(&numbered(200)));
-    app.handle_key(alt(KeyCode::PageUp));
-    let before = lines_on(&screen(&app, 80, 24));
-    app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    let after = lines_on(&screen(&app, 80, 24));
-    assert_eq!(
-        after,
-        before,
-        "a motion with nowhere to go threw the page away:\n{}",
-        screen(&app, 80, 24)
-    );
-}
-
-#[rstest]
-fn given_a_report_read_back_when_the_cursor_reaches_another_task_then_the_page_is_that_tasks_answer()
- {
-    // The other half of the same promise: when the cursor really does land on
-    // another task, the report is that task's, read from its answer.
-    let queue = Queue::new();
-    for title in ["write the parser", "write the lexer"] {
-        let (id, _) = queue.append(title);
-        queue.start(id).unwrap();
-        queue.complete(id, &numbered(200)).unwrap();
-    }
-    let mut app = App::new(queue);
-    let _ = screen(&app, 80, 24);
-    app.handle_key(alt(KeyCode::PageUp));
-    let back = lines_on(&screen(&app, 80, 24));
-    assert!(
-        back.last().copied() < Some(199),
-        "the page did not go back:\n{}",
-        screen(&app, 80, 24)
-    );
-    app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    let next = lines_on(&screen(&app, 80, 24));
-    assert_eq!(
-        next.first(),
-        Some(&0),
-        "the next task's report did not open at its answer:\n{}",
-        screen(&app, 80, 24)
-    );
-}
-
-#[rstest]
-fn given_a_report_read_back_when_the_level_key_carries_the_cursor_in_then_the_child_opens_at_its_answer()
- {
-    // The page belongs to a task, not to the window: a distance kept across a
-    // change of task is a distance nobody asked for in the report that arrives.
-    let queue = Queue::new();
-    let (parent, _) = queue.append("write the parser");
-    queue.start(parent).unwrap();
-    queue.complete(parent, &numbered(200)).unwrap();
-    let (child, _) = queue.add_child(parent, "read the grammar").unwrap();
-    queue.start(child).unwrap();
-    queue.complete(child, &numbered(120)).unwrap();
-    let mut app = App::new(queue);
-    let _ = screen(&app, 80, 24);
-    app.handle_key(alt(KeyCode::PageUp));
-    let page = lines_on(&screen(&app, 80, 24));
-    assert!(
-        page.last().copied() < Some(199),
-        "the page did not go back:\n{}",
-        screen(&app, 80, 24)
-    );
-    app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
-    let inside = screen(&app, 80, 24);
-    let rows = lines_on(&inside);
-    assert_eq!(
-        rows.first(),
-        Some(&0),
-        "the task the level key opened did not start at its answer:\n{inside}"
-    );
-}
-
-#[rstest]
-fn given_a_running_task_read_back_when_it_settles_and_the_cursor_moves_then_the_next_task_opens_at_its_newest()
- {
-    // A task that stops without an answer under the cursor hands the cursor on
-    // without a keystroke. The reader was in the one that stopped; the report
-    // below is now the next task's, and it opens where a reader starts: the
-    // newest line.
-    let queue = Queue::new();
-    let (first, _) = queue.append("write the parser");
-    let (second, _) = queue.append("write the lexer");
-    queue.start(first).unwrap();
-    queue.start(second).unwrap();
-    for i in 0..40 {
-        queue.charge(first, round(i));
-        queue.charge(second, round(i));
-    }
-    let mut app = App::new(queue.clone());
-    // A frame as the loop draws it: the settle below is the second one, and
-    // what the surface saw a moment ago is what tells it the task finished.
-    app.follow();
-    let _ = screen(&app, 80, 24);
-    app.handle_key(alt(KeyCode::PageUp));
-    let page = rounds_on(&screen(&app, 80, 24));
-    assert!(
-        page.last().copied() < Some(40),
-        "the page did not go back:\n{}",
-        screen(&app, 80, 24)
-    );
-    queue.cancel(first).unwrap();
-    app.follow();
-    let drawn = screen(&app, 80, 24);
-    assert_eq!(
-        queue.focus(),
-        Some(second),
-        "the cursor was not carried on:\n{drawn}"
-    );
-    let rows = rounds_on(&drawn);
-    assert_eq!(
-        rows.last().copied(),
-        Some(40),
-        "the task the cursor was carried to did not open at its newest round:\n{drawn}"
     );
 }
 

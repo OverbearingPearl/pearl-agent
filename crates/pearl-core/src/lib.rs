@@ -1,9 +1,8 @@
 //! pearl-core --- the task queue at the heart of PEARL.
 //!
-//! A persistent, editable tree of work the agent drives and the human shapes.
-//! The queue lives outside the model's context, so a task the human asked for
-//! survives fold and resume; the single-focus flat view keeps the human's
-//! attention single-threaded while the tree executes in parallel underneath.
+//! A persistent, editable flat list of work the agent drives and the human
+//! shapes. Rows belong to fixed work lines; the queue lives outside the
+//! model's context, so a task the human asked for survives fold and resume.
 //!
 //! The queue's vocabulary lives here too: nodes, verbs, settings, the ledger
 //! of tokens a round spent. A number a vendor publishes about money is not
@@ -52,9 +51,7 @@ pub const FIELD_SEP: &str = "\u{22ee} ";
 
 pub use event::Event;
 pub use id::NodeId;
-pub use node::{
-    Form, Frame, MergeRequest, Node, NodeState, Position, Report, Request, Steering, Worktree,
-};
+pub use node::{Frame, Line, Node, NodeState, Position, Report, Request, Steering};
 pub use plan::Plan;
 pub use queue::{ViewRows, Queue, QueueError, Resumed};
 pub use scheduler::Scheduler;

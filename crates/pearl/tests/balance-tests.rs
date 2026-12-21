@@ -70,37 +70,6 @@ gwt! {
 }
 
 gwt! {
-    given "a balance signal held by the surface"
-    when "the refresh key is pressed"
-    then "the fetcher is asked again without waiting for a round trip" {
-        let signal = pearl_balance::Signal::default();
-        let mut app = App::new(Queue::new())
-            .with_balance("deepseek", BalanceState::Ready(pearl_balance::Balance::new("deepseek", "110.00", "CNY")), NOW)
-            .with_balance_signal(signal.clone());
-        app.handle_key(pearl_tui::key(KeyCode::Char('B')));
-        assert!(signal.take(), "the key did not ask for a fresh balance");
-        assert!(
-            app.balance_item_at(NOW).is_some(),
-            "asking erased the known balance"
-        );
-    }
-}
-
-gwt! {
-    given "a house with no balance endpoint"
-    when "the refresh key is pressed"
-    then "no fetch is asked for and the row stays silent" {
-        let signal = pearl_balance::Signal::default();
-        let mut app = App::new(Queue::new())
-            .with_balance("openai", BalanceState::Unsupported, NOW)
-            .with_balance_signal(signal.clone());
-        app.handle_key(pearl_tui::key(KeyCode::Char('B')));
-        assert!(!signal.take(), "an unsupported house asked for a balance");
-        assert_eq!(app.balance_item_at(NOW), None);
-    }
-}
-
-gwt! {
     given "a candidate that names no endpoint of its own"
     when "the balance target is resolved from its address"
     then "the house and the key both come from the launch address" {

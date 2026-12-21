@@ -72,35 +72,6 @@ fn runner(dir: &TempDir, slow: Slow) -> Runner<Arc<Slow>> {
 
 #[rstest]
 #[tokio::test]
-async fn given_two_topics_when_the_lines_are_driven_then_their_parts_run_together() {
-    let dir = repo();
-    let slow = Slow::default();
-    let mut runner = runner(&dir, slow.clone());
-    let (a, _) = runner.queue.topic("topic a").unwrap();
-    let (b, _) = runner.queue.topic("topic b").unwrap();
-    runner.queue.add_child(a, "part a").unwrap();
-    runner.queue.add_child(b, "part b").unwrap();
-
-    let ran = runner.run_lanes(2).await.unwrap();
-
-    assert_eq!(ran, 2, "one of the two lines never ran");
-    assert!(
-        slow.most.load(Ordering::SeqCst) >= 2,
-        "two topics were answered one after another"
-    );
-    let wa = runner
-        .queue
-        .worktree_of(a)
-        .expect("topic a has no worktree");
-    let wb = runner
-        .queue
-        .worktree_of(b)
-        .expect("topic b has no worktree");
-    assert_ne!(wa.path, wb.path, "two topics shared one worktree");
-}
-
-#[rstest]
-#[tokio::test]
 async fn given_two_loose_rows_when_the_lines_are_driven_then_they_run_one_after_another() {
     let dir = repo();
     let slow = Slow::default();
@@ -118,23 +89,3 @@ async fn given_two_loose_rows_when_the_lines_are_driven_then_they_run_one_after_
     );
 }
 
-#[rstest]
-#[tokio::test]
-async fn given_two_topics_and_one_lane_when_the_lines_are_driven_then_they_run_one_after_another() {
-    let dir = repo();
-    let slow = Slow::default();
-    let mut runner = runner(&dir, slow.clone());
-    let (a, _) = runner.queue.topic("topic a").unwrap();
-    let (b, _) = runner.queue.topic("topic b").unwrap();
-    runner.queue.add_child(a, "part a").unwrap();
-    runner.queue.add_child(b, "part b").unwrap();
-
-    let ran = runner.run_lanes(1).await.unwrap();
-
-    assert_eq!(ran, 2);
-    assert_eq!(
-        slow.most.load(Ordering::SeqCst),
-        1,
-        "one lane let two topics run at once"
-    );
-}

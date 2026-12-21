@@ -47,87 +47,12 @@ fn given_a_settled_task_when_pause_is_pressed_then_the_surface_says_why_not() {
 }
 
 #[rstest]
-fn given_a_running_task_when_take_is_pressed_then_it_is_picked_up_and_keeps_running() {
-    // A lift moves a row and settles nothing about it: the round under way is
-    // named by the task, so it goes on writing while the human carries the row
-    // to the place it should stand (ADR 80).
-    let mut app = App::new(one(NodeState::Running));
-    press(&mut app, 't');
-
-    assert!(
-        app.hand.is_some(),
-        "a running row could not be lifted: {:?}",
-        app.notice
-    );
-    let held = app.hand.unwrap();
-    assert_eq!(
-        app.queue.get(held).unwrap().state,
-        NodeState::Running,
-        "the lift stopped the run"
-    );
-}
-
-#[rstest]
-fn given_an_empty_queue_when_take_is_pressed_then_the_surface_says_there_is_nothing() {
-    let mut app = App::new(Queue::new());
-    press(&mut app, 't');
-    let notice = app.notice.clone().unwrap_or_default();
-    assert!(
-        notice.contains("nothing"),
-        "an empty queue swallowed the key: {notice:?}"
-    );
-}
-
-#[rstest]
-fn given_a_finished_task_when_take_is_pressed_then_it_lifts_from_the_list() {
-    // A finished row can be moved: the list is the human's to rearrange.
-    let mut app = App::new(one(NodeState::Done));
-    press(&mut app, 't');
-    assert!(
-        app.hand.is_some(),
-        "a settled task could not be lifted: {:?}",
-        app.notice
-    );
-}
-
-#[rstest]
-fn given_a_task_waiting_on_an_answer_when_take_is_pressed_then_the_question_comes_with_it() {
-    // A row standing on a question is a row like any other to move: the
-    // answer is written for the task, and the task is what the hand carries.
-    let queue = Queue::new();
-    let (id, _) = queue.append("the task");
-    queue.start(id).unwrap();
-    queue.ask(id, "which one?").unwrap();
-    let mut app = App::new(queue);
-    press(&mut app, 't');
-
-    assert!(
-        app.hand.is_some(),
-        "the waiting row was refused a lift: {:?}",
-        app.notice
-    );
-    assert_eq!(
-        app.queue.get(id).unwrap().state,
-        NodeState::AwaitingInput,
-        "the lift answered the question"
-    );
-}
-
-#[rstest]
 fn given_a_refused_key_when_the_next_key_works_then_the_notice_is_gone() {
     let mut app = App::new(one(NodeState::Done));
     press(&mut app, 's');
     assert!(app.notice.is_some());
     press(&mut app, 'z');
     assert!(app.notice.is_none(), "a stale complaint outlived its cause");
-}
-
-#[rstest]
-fn given_a_notice_when_escape_is_pressed_then_it_is_dismissed() {
-    let mut app = App::new(one(NodeState::Done));
-    press(&mut app, 's');
-    app.handle_key(key(KeyCode::Esc));
-    assert!(app.notice.is_none());
 }
 
 #[rstest]

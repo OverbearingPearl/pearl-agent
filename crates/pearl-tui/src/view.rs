@@ -7,7 +7,7 @@
 use crate::app::{App, Panes};
 use crate::frame::{Insets, Region, Surface};
 use crate::style;
-use pearl_core::{Form, NodeState, Queue, ViewRows};
+use pearl_core::{NodeState, Queue, ViewRows};
 use pearl_cost::{Bill};
 use pearl_settings::{Keys};
 use ratatui::Frame;
@@ -82,15 +82,6 @@ pub const COMMITTED: &str = "⏏";
 /// state the human had to learn to ignore. What it does say is how far it has
 /// got, in the count at its margin.
 pub fn badge_of(node: &pearl_core::Node, guarded: bool) -> &'static str {
-    if node.form == pearl_core::Form::Topic {
-        return "";
-    }
-    // The hold that counts is the whole way down to the root: a shut topic
-    // keeps everything inside it waiting, so a row under one is no more
-    // runnable than a held row, and the screen must not offer `◌` for a row
-    // the runner never picks up. The answer is handed in rather than asked
-    // of the queue: a reader holding the tree already cannot take its lock
-    // again, and this glyph is drawn beside both readers.
     match (node.state, guarded) {
         (NodeState::Queued, true) => HELD,
         (NodeState::Done | NodeState::Failed, _) if node.commits.unwrap_or(0) > 0 => COMMITTED,
@@ -406,15 +397,7 @@ pub fn pane_rows(app: &App, height: u16) -> (u16, u16) {
     // A hole is a row the list draws, so the list is sized with it: a pane that
     // counted only the queue's own rows would clip the hole it draws whenever
     // the list filled the pane exactly -- and the hole is the way back.
-    let hole = app
-        .queue
-        .lifted()
-        .is_some_and(|(_, parent, _)| {
-            parent == app.queue.scope() || parent.is_some_and(|p| app.queue.shows(p))
-        });
-    let content_needed = u16::try_from(count)
-        .unwrap_or(u16::MAX)
-        .saturating_add(u16::from(hole));
+    let content_needed = u16::try_from(count).unwrap_or(u16::MAX);
     let half = (height / 2).max(2);
     let rows = match app.panes {
         // The box spends two rows on its borders; the content keeps the same
@@ -676,6 +659,10 @@ fn fold_cost(hash: u64, cost: &pearl_cost::Cost) -> u64 {
 /// laid out once and handed back until something they were made of moves.
 pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>>> {
     let queue = &app.queue;
+    // Read the lines once, before the queue lock is taken: the report is laid
+    // out while the node is borrowed, and asking the queue for a line under
+    // that borrow would take the same lock twice.
+    let known_lines = queue.lines();
     // The node is read through the lock rather than copied out of it: a row
     // that has run twenty rounds carries every note, the answer and the
     // thinking, and the window asks for it ten times a second to draw the same
@@ -760,10 +747,16 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
             for path in &n.changed_paths {
                 digest = fold(digest, path.as_bytes());
             }
-            if let Some(wt) = n.worktree.as_deref() {
-                digest = fold(digest, wt.repo.as_bytes());
-                digest = fold(digest, wt.path.as_bytes());
-                digest = fold(digest, wt.branch.as_bytes());
+            if let Some(line) = n.line {
+                digest = fold(digest, line.to_string().as_bytes());
+            }
+            if let Some(line) = n
+                .line
+                .and_then(|lid| known_lines.iter().find(|line| line.id == lid))
+            {
+                digest = fold(digest, line.name.as_bytes());
+                digest = fold(digest, line.path.as_bytes());
+                digest = fold(digest, line.branch.as_bytes());
             }
             // The words the human steered with are drawn from `said`, which
             // only moves when the boundary drains the steering -- so a second
@@ -783,7 +776,7 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
         {
             return std::sync::Arc::clone(&laid.lines);
         }
-        let (lines, answer) = lay_out(app, node, width);
+        let (lines, answer) = lay_out(app, node, &known_lines, width);
         let lines = std::sync::Arc::new(lines);
         drop(laid);
         *app.report.borrow_mut() = Some(Laid {
@@ -809,6 +802,7 @@ pub(crate) fn cached_report_lines(app: &App) -> Option<std::sync::Arc<Vec<Line<'
 fn lay_out(
     app: &App,
     node: Option<&pearl_core::Node>,
+    known_lines: &[pearl_core::Line],
     width: usize,
 ) -> (Vec<Line<'static>>, Option<usize>) {
     let thought = node.and_then(|n| n.reasoning.clone());
@@ -878,10 +872,16 @@ fn lay_out(
         // and "nothing" were one absence said two ways, and the top of the
         // report changed its words while the bills under it stood still, which
         // reads as an estimate that moved.
-        if let Some(wt) = n.worktree.as_deref() {
+        if let Some(line) = n
+            .line
+            .and_then(|lid| known_lines.iter().find(|line| line.id == lid))
+        {
             lines.push(Line::from(vec![
-                Span::styled("worktree", style::key()),
-                Span::styled(format!("  {} · {} · {}", wt.repo, wt.path, wt.branch), dim),
+                Span::styled("line", style::key()),
+                Span::styled(
+                    format!("  {} · {} · {}", line.name, line.path, line.branch),
+                    dim,
+                ),
             ]));
         }
         if let Some(plan) = n.plan {
@@ -1175,9 +1175,6 @@ fn list_rows_in(view: &ViewRows, width: usize) -> Vec<(Option<pearl_core::NodeId
         .nodes()
         .map(|node| (Some(node.id), row_view(view, node, width, focus)))
         .collect();
-    if let Some((at, row)) = hole_row(view, width) {
-        rows.insert(at.min(rows.len()), (None, row));
-    }
     rows
 }
 
@@ -1246,22 +1243,18 @@ fn row_key(
             u8::from(guarded),
             u8::from(node.held),
             u8::from(node.opened_after.is_some()),
-            u8::from(node.form == Form::Topic),
-            u8::from(node.dropping),
         ],
     );
     hash = fold(hash, node.title.as_bytes());
     hash = fold(
         hash,
-        node.worktree
-            .as_deref()
-            .map(worktree_mark)
-            .unwrap_or_default()
-            .as_bytes(),
+        if view.marks_lines() {
+            view.line(node.id).map(worktree_mark).unwrap_or_default()
+        } else {
+            String::new()
+        }
+        .as_bytes(),
     );
-    hash = fold_u64(hash, view.depth_of(node.parent) as u64);
-    hash = fold_u64(hash, view.settled_children(node) as u64);
-    hash = fold_u64(hash, node.children.len() as u64);
     hash = fold_u32(hash, node.changed.unwrap_or(0));
     hash = fold_u32(hash, node.commits.unwrap_or(0));
     hash = fold_u32(hash, node.steering.len() as u32);
@@ -1321,18 +1314,7 @@ fn shown(app: &App, width: usize) -> Shown {
             keys.push(key);
             node_rows.push(kept.unwrap_or_else(|| std::sync::Arc::new(drawn_row(&view, node, width, focus))));
         }
-        let mut rows: Vec<std::sync::Arc<DrawnRow>> = node_rows.clone();
-        if let Some((at, row)) = hole_row(&view, width) {
-            rows.insert(
-                at.min(rows.len()),
-                std::sync::Arc::new(DrawnRow {
-                    id: None,
-                    row,
-                    base: crate::style::dim(),
-                    badge: None,
-                }),
-            );
-        }
+        let rows: Vec<std::sync::Arc<DrawnRow>> = node_rows.clone();
         (ids, keys, node_rows, rows, nodes_len, focus_row)
     });
     let rows = std::sync::Arc::new(rows);
@@ -1414,106 +1396,6 @@ fn drawn_row(
     }
 }
 
-/// The placeholder a row in hand leaves, where it lands among the level's
-/// rows, or nothing when the hand is empty or its level is not on screen.
-fn hole_row(view: &ViewRows, width: usize) -> Option<(usize, RowView)> {
-    let (id, parent, index) = view.lifted()?;
-    let node = view.get(id)?;
-    let title = node.title.lines().next().unwrap_or_default().to_string();
-    // A hole is a row standing where its row stood, so it wears what the row
-    // wears in the first cell: the cross for a place, the state's mark for a
-    // task. A place has no state, and a hole that wore `·` said the hand held
-    // a row the runner was about to lift -- which is the one thing a place
-    // never is.
-    let mark = match node.form {
-        Form::Topic => "◈",
-        _ => "◌",
-    };
-    // The level's own rows in drawing order, so the placeholder lands where
-    // the row will go back rather than after its neighbours' children.
-    if !hole_has_a_row(view, parent) {
-        return None;
-    }
-    let at = view
-        .nodes()
-        .enumerate()
-        .filter(|(_, n)| n.parent == parent)
-        .nth(index)
-        .map(|(position, _)| position)
-        .unwrap_or_else(|| {
-            // The node was the level's only row, so nothing of that level is
-            // left to stand after: the hole goes under the row that held it --
-            // a topic's own row, or the end of the roots.
-            //
-            // "Under" is the whole of that row, not its first line: a topic
-            // draws its parts beneath itself, so the hole of a row taken from
-            // after that topic belongs after the parts too. Landing between
-            // the topic and its first part said the row came from inside it.
-            (0..view.len())
-                .rev()
-                .find(|position| {
-                    view.node(*position)
-                        .is_some_and(|n| n.parent == parent)
-                })
-                .or_else(|| {
-                    parent.and_then(|p| {
-                        view.nodes()
-                            .enumerate()
-                            .position(|(_, n)| n.id == p)
-                    })
-                })
-                .map_or(view.len(), |position| past_subtree(view, position))
-        });
-    // The hole is drawn where the row stood, so it steps in under its topic the
-    // way the row does: an indent of its own is the only thing that says "this
-    // one lives inside that one" now that the row itself is off the list.
-    // The hole keeps the cursor's column empty, as it did while the row that
-    // lived there wore the cursor: the badge of a hole stands where the badges
-    // of the rows around it stand.
-    let indent = "  ".repeat(view.depth_of(parent));
-    let line = format!(
-        "  {indent}{mark} {} (in hand)",
-        crate::fit::head(&title, width.saturating_sub(16 + indent.len()))
-    );
-    Some((
-        at.min(view.len()),
-        RowView {
-            text: line,
-            badge_at: None,
-            hint: None,
-            tail_at: None,
-        },
-    ))
-}
-
-/// The row just past the last row of `at`'s subtree, in the list's order.
-///
-/// The view is depth first, so a topic's parts follow it directly. A hole that
-/// wants to stand after a topic has to step over them: an insert at the
-/// topic's own row plus one lands between the topic and its first part, which
-/// reads as a row taken out of that topic rather than one taken from below it.
-fn past_subtree(view: &ViewRows, at: usize) -> usize {
-    let mut end = at + 1;
-    let Some(held) = view.node(at) else {
-        return end;
-    };
-    // Within the topic's own subtree every ancestor is in the view, because a
-    // node is only drawn with the chain that reaches it.
-    let under = |mut node: Option<pearl_core::NodeId>| {
-        while let Some(parent) = node {
-            if parent == held.id {
-                return true;
-            }
-            node = view.get(parent).and_then(|n| n.parent);
-        }
-        false
-    };
-    while view.node(end).is_some_and(|n| under(n.parent)) {
-        end += 1;
-    }
-    end
-}
-
 /// One drawn row and the cells the surface paints differently: the state
 /// badge, the `(v shows it all)` hint, and the right-aligned readings. The
 /// string is exactly what `row_text` returns; the offsets are in characters,
@@ -1530,34 +1412,7 @@ struct RowView {
 /// paths. This runs once when the surface opens, reads only `.gitmodules`
 /// from disk, and never spawns git, so a restart names `pearl-agent` again
 /// without paying for a submodule walk on every cursor move.
-pub fn prime_worktree_labels(queue: &Queue) {
-    let mut shelves: std::collections::HashMap<std::path::PathBuf, Vec<String>> =
-        std::collections::HashMap::new();
-    for (wt, paths) in queue.worktree_changes() {
-        let repo = std::path::PathBuf::from(&wt.repo);
-        let subs = shelves
-            .entry(repo.clone())
-            .or_insert_with(|| pearl_tools::worktree::submodule_paths(&repo));
-        let mut targets: Vec<String> = Vec::new();
-        for path in &paths {
-            for sub in subs.iter() {
-                if path == sub || path.starts_with(&format!("{sub}/")) {
-                    if !targets.contains(sub) {
-                        targets.push(sub.clone());
-                    }
-                    break;
-                }
-            }
-        }
-        if !targets.is_empty() {
-            pearl_tools::worktree::remember_worktree_label(
-                std::path::Path::new(&wt.path),
-                &targets,
-                &repo,
-            );
-        }
-    }
-}
+pub fn prime_worktree_labels(_queue: &Queue) {}
 
 /// The reading a topic row wears once the runner has cut a worktree of its
 /// own: the fork mark and the repositories the topic is working in.
@@ -1566,10 +1421,13 @@ pub fn prime_worktree_labels(queue: &Queue) {
 /// a row; drawing reads that cached name and never runs git, so moving the
 /// cursor stays cheap even in a workspace with many submodules. The report
 /// beside the row spells out the repository, the directory and the branch.
-pub fn worktree_mark(wt: &pearl_core::Worktree) -> String {
+pub fn worktree_mark(line: &pearl_core::Line) -> String {
+    if !line.name.is_empty() {
+        return format!("⑂ {}", line.name);
+    }
     let name = pearl_tools::worktree::cached_worktree_label(
-        std::path::Path::new(&wt.path),
-        std::path::Path::new(&wt.repo),
+        std::path::Path::new(&line.path),
+        std::path::Path::new(&line.repo),
     );
     format!("⑂ {name}")
 }
@@ -1590,18 +1448,12 @@ fn row_view(
     // the whole row -- badge, words and bill -- moves right together. An
     // indent on the words alone left the badge straight under the topic's,
     // which reads as a sibling.
-    let depth = view.depth_of(node.parent);
-    let step = if depth == 0 { "" } else { "↳ " };
-    let indent = "  ".repeat(depth);
-    // The cursor stands before the indent, not after it: a mark that steps in
-    // with the row moves under the hand from one row to the next, and the eye
-    // looking for it has to hunt a column that changes with the depth. At
-    // column 0 it is one place through the whole list.
+    let indent = "";
     let badge = badge_of(node, view.guarded(node.id));
     let head_of_row = if badge.is_empty() {
-        format!("{cursor}{indent}{step}")
+        format!("{cursor}{indent}")
     } else {
-        format!("{cursor}{indent}{badge} {step}")
+        format!("{cursor}{indent}{badge} ")
     };
     // The readings stand at the right, one margin in from the edge: a column
     // of bills that floats after the words is read as part of the sentence,
@@ -1612,21 +1464,11 @@ fn row_view(
     // to make room for a title has hidden what the task cost. So the
     // title yields first, and yields with a mark that says it did.
     let mut tail = String::new();
-    // A topic always says how far it has got, even at 0/0: a topic
-    // with no reading is a folder, and the human cannot see whether the
-    // line of work is finished without opening it.
-    if node.form == pearl_core::Form::Topic {
-        let done = view.settled_children(node);
-        tail.push_str(&format!("  {done}/{}", node.children.len()));
-        if let Some(wt) = node.worktree.as_deref() {
-            tail.push_str("  ");
-            tail.push_str(&worktree_mark(wt));
-        }
-        if node.dropping {
-            tail.push_str("  merging to drop");
-        }
-    } else if !node.children.is_empty() {
-        tail.push_str(&format!("  [{}]", node.children.len()));
+    if view.marks_lines()
+        && let Some(line) = view.line(node.id)
+    {
+        tail.push_str("  ");
+        tail.push_str(&worktree_mark(line));
     }
     // What the human has said and the task has not read yet. A correction that
     // was taken but not yet read looks exactly like no correction at all on a
@@ -1666,10 +1508,7 @@ fn row_view(
     // paragraphs, and the row shows the sentence they open with. The
     // rest is in the report and behind `v` -- the row is a place in a
     // queue, not a page.
-    let mut first = node.title.lines().next().unwrap_or_default().to_string();
-    if node.form == pearl_core::Form::Topic {
-        first.insert_str(0, "◈ ");
-    }
+    let first = node.title.lines().next().unwrap_or_default().to_string();
     let shortened = node.title.lines().count() > 1;
     let title = if shortened {
         format!("{first}…")
@@ -1788,7 +1627,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     let drawn = &laid.rows;
     // The hole is the one row with no node behind it, and it stands where the
     // lifted row stood, so a row after it is one place earlier in the view.
-    let hole_at = drawn.iter().position(|row| row.id.is_none());
+    let hole_at: Option<usize> = None;
     let total = drawn.len();
     // The window is fixed: it sits where the human left it and moves only
     // when the cursor walks past an edge. Centering the cursor on every step

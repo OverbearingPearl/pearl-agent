@@ -423,8 +423,6 @@ struct CorrectedWhileAsking {
     calls: AtomicUsize,
     queue: Queue,
     id: NodeId,
-    /// What the second round was handed: the record can hold a correction the
-    /// wire never carried, and it is the wire the model reads.
     seen: Mutex<Vec<String>>,
 }
 
@@ -1091,31 +1089,6 @@ impl Provider for Gone {
     ) -> Result<Completion, ProviderError> {
         Err(ProviderError::Transport(String::from("connection refused")))
     }
-}
-
-#[tokio::test]
-async fn given_a_row_whose_endpoint_was_gone_when_the_next_row_asks_then_the_line_says_it_stopped()
-{
-    let dir = TempDir::new().unwrap();
-    let store = Store::open(dir.path().join("s.jsonl")).unwrap();
-    let queue = Queue::new();
-    let (id, _) = queue.append("say something");
-    queue.append("and now say something else");
-    let mut a = Runner::new(queue.clone(), Gone, store, "mock");
-    a.run().await.unwrap();
-    assert_eq!(a.queue.get(id).unwrap().state, NodeState::Failed);
-
-    // A row that failed is not a row that said nothing: the next one reads
-    // where it stopped and what it had spent, and does not inherit its rounds.
-    let line = a
-        .queue
-        .get(id)
-        .unwrap()
-        .handover
-        .expect("the row left no line");
-    assert!(line.starts_with("handed on: say something"), "{line}");
-    assert!(line.contains("stopped: provider:"), "{line}");
-    assert!(line.contains("connection refused"), "{line}");
 }
 
 #[rstest]

@@ -1015,11 +1015,7 @@ impl App {
         };
         let mut card = Card::new(format!("Queue · {} {nodes_word}", data.nodes.len()));
         let mut counts = [0usize; 7];
-        let mut topics = 0usize;
         for node in &data.nodes {
-            if node.form == Form::Topic {
-                topics += 1;
-            }
             counts[state_index(node.state)] += 1;
         }
         let order = [
@@ -1061,12 +1057,6 @@ impl App {
                 }
                 card.push(Line::from(spans));
             }
-        }
-        if topics > 0 {
-            card.dim(format!(
-                "{topics} topic{}",
-                if topics == 1 { "" } else { "s" }
-            ));
         }
         card.dim("top tasks · by tokens");
         let mut spenders: Vec<&Node> = data

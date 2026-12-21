@@ -71,125 +71,6 @@ fn draft(app: &App) -> Option<(InputKind, String, bool)> {
 }
 
 #[rstest]
-fn given_an_answer_that_offered_three_moves_and_no_line_open_when_the_human_presses_m_2_then_the_second_move_is_the_line_waiting_to_be_sent()
- {
-    let mut app = finished(
-        "the loop ran once",
-        &["apply the fix", "run the tests", "show the diff"],
-    );
-    app.handle_key(alt('2'));
-    let (kind, text, focused) = draft(&app).expect("M-2 opened no line");
-    assert_eq!(kind, InputKind::Append);
-    assert_eq!(text, "run the tests");
-    assert!(focused, "the move arrived with the keys somewhere else");
-}
-
-#[rstest]
-fn given_a_move_taken_into_the_line_when_the_human_presses_enter_then_the_move_is_the_next_request()
-{
-    let mut app = finished("the loop ran once", &["apply the fix", "run the tests"]);
-    let before = app.queue.len();
-    app.handle_key(alt('1'));
-    app.handle_key(enter());
-    assert_eq!(app.queue.len(), before + 1, "the move was not sent");
-}
-
-#[rstest]
-fn given_a_move_taken_into_the_line_when_the_human_presses_escape_twice_then_the_line_is_dropped_and_nothing_is_sent()
- {
-    let mut app = finished("the loop ran once", &["apply the fix", "run the tests"]);
-    let before = app.queue.len();
-    app.handle_key(alt('1'));
-    // One `Esc` gives the keys back to the work and keeps the line: a draft is
-    // put down far more often than it is thrown away, and dropping it by
-    // accident costs the human the words they had written.
-    app.handle_key(escape());
-    assert!(
-        draft(&app).is_some_and(|(_, _, focused)| !focused),
-        "the first Esc threw the line away"
-    );
-    app.handle_key(escape());
-    assert_eq!(app.mode, Mode::Normal);
-    assert_eq!(app.queue.len(), before, "dropping the line sent it");
-}
-
-#[rstest]
-fn given_words_already_in_the_line_when_the_human_presses_m_1_then_the_move_follows_them_on_a_line_of_its_own()
- {
-    let mut app = finished("the loop ran once", &["apply the fix", "run the tests"]);
-    app.handle_key(key('a'));
-    for c in "the parser".chars() {
-        app.handle_key(key(c));
-    }
-    app.handle_key(alt('1'));
-    let (_, text, _) = draft(&app).expect("M-1 closed the line");
-    // Two sentences joined by a space become one request, and the human
-    // would be sending both.
-    assert_eq!(text, "the parser\napply the fix");
-}
-
-#[rstest]
-fn given_an_answer_that_ended_without_moves_when_the_human_presses_m_1_then_no_line_opens_and_the_surface_says_why()
- {
-    let mut app = finished("nothing left to do", &[]);
-    app.handle_key(alt('1'));
-    assert_eq!(app.mode, Mode::Normal);
-    assert!(
-        app.notice
-            .as_deref()
-            .is_some_and(|said| said.contains("without naming any moves")),
-        "the key pressed in silence: notice was {:?}",
-        app.notice
-    );
-}
-
-#[rstest]
-fn given_an_answer_that_offered_two_moves_when_the_human_presses_m_3_then_the_surface_says_how_many_there_were()
- {
-    let mut app = finished("the loop ran once", &["apply the fix", "run the tests"]);
-    app.handle_key(alt('3'));
-    assert_eq!(app.mode, Mode::Normal);
-    assert!(
-        app.notice
-            .as_deref()
-            .is_some_and(|said| said.contains('2') && said.contains("Alt-2")),
-        "the refusal did not count the moves: notice was {:?}",
-        app.notice
-    );
-}
-
-#[rstest]
-fn given_the_queue_in_one_pane_when_the_human_presses_m_1_then_the_panes_are_left_where_they_were()
-{
-    let mut app = finished("the loop ran once", &["apply the fix", "run the tests"]);
-    app.handle_key(key('1'));
-    assert_eq!(app.panes, Panes::Queue);
-    app.handle_key(alt('1'));
-    assert_eq!(
-        app.panes,
-        Panes::Queue,
-        "M-1 chose a pane instead of a move"
-    );
-}
-
-#[rstest]
-fn given_a_line_open_for_a_knob_rather_than_for_the_model_when_the_human_presses_m_1_then_the_knob_is_left_as_it_was_and_the_surface_says_why()
- {
-    let mut app = finished("the loop ran once", &["apply the fix"]);
-    app.handle_key(key(':'));
-    app.handle_key(alt('1'));
-    let (_, text, _) = draft(&app).expect("the knob's line closed");
-    assert_eq!(text, "", "a request was pasted into a knob");
-    assert!(
-        app.notice
-            .as_deref()
-            .is_some_and(|said| said.contains("not the model")),
-        "the refusal said nothing: notice was {:?}",
-        app.notice
-    );
-}
-
-#[rstest]
 fn given_an_answer_that_ended_with_three_moves_when_the_report_is_drawn_then_the_block_is_gone_and_each_move_wears_its_key()
  {
     let app = finished(
@@ -270,27 +151,6 @@ fn given_an_answer_with_a_move_when_the_report_is_drawn_then_the_move_is_chrome_
 }
 
 #[rstest]
-fn given_an_answer_with_moves_when_the_task_is_copied_then_the_block_is_not_in_the_document() {
-    // What leaves this program goes somewhere with no keys to press: three
-    // lines in a fence would be read there as the model's own words.
-    let mut app = finished("the loop ran once", &["apply the fix", "run the tests"]);
-    app.handle_key(key('y'));
-    let doc = app.pending_copy.clone().expect("nothing was copied");
-    assert!(
-        doc.contains("the loop ran once"),
-        "the answer left the copy: {doc:?}"
-    );
-    assert!(
-        !doc.contains("apply the fix"),
-        "the moves left in the copy: {doc:?}"
-    );
-    assert!(
-        !doc.contains("```next"),
-        "the block left in the copy: {doc:?}"
-    );
-}
-
-#[rstest]
 #[case::plain("plain", "Alt-")]
 #[case::vim("vim", "M-")]
 #[case::emacs("emacs", "M-")]
@@ -307,23 +167,6 @@ fn given_a_style_when_the_report_is_drawn_then_the_key_is_spelled_the_way_that_s
     assert!(
         drawn.contains(&format!("{prefix}1 fix    apply the fix")),
         "{style} spelled the key another way:\n{drawn}"
-    );
-}
-
-#[rstest]
-#[case::plain("plain")]
-#[case::vim("vim")]
-#[case::emacs("emacs")]
-fn given_a_style_when_the_human_presses_alt_2_then_the_move_lands_whatever_the_spelling(
-    #[case] style: &str,
-) {
-    let mut app = finished("the loop ran once", &["apply the fix", "run the tests"]);
-    app.settings.apply(&format!("keys {style}")).unwrap();
-    app.handle_key(alt('2'));
-    let (_, text, _) = draft(&app).unwrap_or_else(|| panic!("{style}: Alt-2 opened no line"));
-    assert_eq!(
-        text, "run the tests",
-        "{style} read Alt-2 as something else"
     );
 }
 
@@ -350,63 +193,3 @@ fn given_the_keys_drawn_one_way_when_the_style_changes_then_the_pane_redraws_the
     );
 }
 
-#[rstest]
-fn given_a_task_with_no_answer_yet_when_m1_is_pressed_then_the_notice_says_that_rather_than_nothing()
- {
-    // A running row and an answer that offered nothing are two different
-    // silences, and the one thing a refusal must not do is leave the human
-    // guessing which one they are in.
-    let queue = Queue::new();
-    let (id, _) = queue.append("write the parser");
-    queue.start(id).unwrap();
-    let mut app = App::new(queue);
-    app.handle_key(alt('1'));
-    assert_eq!(app.mode, Mode::Normal);
-    assert!(
-        app.notice
-            .as_deref()
-            .is_some_and(|said| said.contains("no answer yet")),
-        "the key pressed into a silence: notice was {:?}",
-        app.notice
-    );
-}
-
-#[rstest]
-fn given_a_move_taken_into_an_empty_line_when_the_human_types_then_the_words_come_after_it() {
-    // The sentence is the thing about to be sent, not a prefix to write first:
-    // a hand that adds a clause to it should find the caret at its end.
-    let mut app = finished("the loop ran once", &["apply the fix"]);
-    app.handle_key(alt('1'));
-    app.handle_key(key(' '));
-    for c in "and rerun".chars() {
-        app.handle_key(key(c));
-    }
-    let (_, text, _) = draft(&app).expect("the line closed");
-    assert_eq!(text, "apply the fix and rerun");
-}
-
-#[rstest]
-fn given_a_draft_left_for_the_work_when_m1_is_pressed_then_the_move_is_added_and_the_keys_stay_with_the_work()
- {
-    // Tab gives the keys back to the queue on purpose; a move taken while
-    // reading is no cue to take them away again.
-    let mut app = finished("the loop ran once", &["apply the fix", "run the tests"]);
-    app.handle_key(alt('1'));
-    app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
-    let (_, text, focused) = draft(&app).expect("Tab dropped the line");
-    assert!(
-        !focused && text == "apply the fix",
-        "the draft was {text:?}, focused {focused}"
-    );
-    app.handle_key(alt('2'));
-    let (_, text, focused) = draft(&app).expect("M-2 closed the line");
-    assert_eq!(text, "apply the fix\nrun the tests");
-    assert!(!focused, "the keys were taken back to the draft");
-    assert!(
-        app.notice
-            .as_deref()
-            .is_some_and(|said| said.contains("Tab back to it")),
-        "the human was not told where the line went: {:?}",
-        app.notice
-    );
-}

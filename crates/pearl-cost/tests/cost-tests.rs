@@ -200,19 +200,6 @@ fn given_a_directory_of_two_tasks_when_the_gauge_is_read_then_it_holds_both() {
     );
 }
 
-#[rstest]
-fn given_a_child_task_when_it_is_charged_then_the_parent_is_not_charged_twice() {
-    let q = Queue::new();
-    let (parent, _) = q.append("the whole");
-    let (child, _) = q.add_child(parent, "a part").unwrap();
-    q.charge(child, Cost::round(100, 10, 50));
-    assert!(
-        q.get(parent).unwrap().cost.is_empty(),
-        "the parent was charged for its child's round"
-    );
-    assert_eq!(q.get(child).unwrap().cost.up, 100);
-}
-
 fn served(up: u32, cached: u32) -> Cost {
     let mut cost = Cost::round(up, 20, 2000);
     cost.cached = cached;

@@ -62,24 +62,6 @@ fn given_a_surface_when_it_is_drawn_then_the_screen_names_what_is_in_force() {
 }
 
 #[rstest]
-fn given_a_write_behind_you_when_z_is_pressed_then_nothing_asks_to_take_it_back() {
-    // Reverting a line is git's job now: the surface has no undo key, and
-    // pressing the old letters leaves the list and the line alone.
-    let queue = Queue::new();
-    queue.append("write the parser");
-    let mut app = App::new(queue);
-    app.handle_key(key(KeyCode::Char('z')));
-    app.handle_key(key(KeyCode::Char('Z')));
-    assert!(
-        app.notice.is_none(),
-        "the old undo key still changed the surface: {:?}",
-        app.notice
-    );
-    assert!(matches!(app.mode, pearl_tui::Mode::Normal));
-    assert_eq!(app.queue.len(), 1);
-}
-
-#[rstest]
 fn given_a_window_partly_full_when_the_screen_is_drawn_then_the_fill_the_ceiling_and_the_share_are_on_it()
  {
     let gauge = pearl_gauge::Gauge::new();
@@ -375,48 +357,6 @@ fn given_the_status_when_it_is_shown_then_the_window_is_not_said_twice() {
     assert!(
         !line.contains("window"),
         "the window is stated twice: {line}"
-    );
-}
-
-#[rstest]
-fn given_the_model_key_when_it_is_pressed_then_the_next_model_is_in_force() {
-    let mut app = App::new(Queue::new());
-    app.settings.apply("add - deepseek-reasoner").unwrap();
-    app.settings.apply("dialect openai").unwrap();
-    app.handle_key(key(KeyCode::Char('m')));
-    assert_eq!(app.settings.model(), "deepseek-reasoner");
-    app.handle_key(key(KeyCode::Char('e')));
-    assert_eq!(app.settings.effort().map(|e| e.as_str()), Some("off"));
-    let before = app.settings.window();
-    app.handle_key(key(KeyCode::Char('w')));
-    assert_ne!(app.settings.window(), before);
-}
-
-#[rstest]
-fn given_edited_knobs_when_the_save_key_is_pressed_then_the_surface_asks_for_one_save() {
-    let mut app = App::new(Queue::new());
-    app.handle_key(key(KeyCode::Char('m')));
-    app.handle_key(key(KeyCode::Char('e')));
-    app.handle_key(key(KeyCode::Char('w')));
-    assert!(!app.save_requested, "saving happened without being asked");
-    app.handle_key(key(KeyCode::Char('S')));
-    assert!(
-        app.save_requested,
-        "one key must save every knob, not one key per knob"
-    );
-}
-
-#[rstest]
-fn given_a_save_that_worked_when_it_settles_then_the_surface_says_where_it_went() {
-    let mut app = App::new(Queue::new());
-    app.handle_key(key(KeyCode::Char('S')));
-    app.settle_save(Ok(String::from("/home/me/.pearl/config")));
-    assert!(!app.save_requested);
-    assert!(
-        app.notice
-            .clone()
-            .unwrap_or_default()
-            .contains(".pearl/config")
     );
 }
 

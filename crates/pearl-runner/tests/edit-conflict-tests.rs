@@ -1,11 +1,10 @@
-//! Stories for two topics touching the same path. Each topic works in its own
-//! git worktree, so a write in one line does not refuse or overwrite the
-//! other line's file; the conflicts meet only when the work is merged home.
+//! Stories for two fixed lines touching the same path. Each line works in its
+//! own git worktree, so a write in one line does not refuse or overwrite the
+//! other line's file.
 
 #![cfg(not(windows))]
 
 use pearl_runner::{Policy, ToolRegistry};
-use pearl_tools::worktree::{ensure_worktree, require};
 use rstest::rstest;
 use serde_json::json;
 use std::path::Path;
@@ -30,6 +29,15 @@ fn git(dir: &Path, args: &[&str]) {
     );
 }
 
+fn worktree(dir: &Path, name: &str) -> std::path::PathBuf {
+    let path = dir.parent().unwrap().join(format!("{}-{name}", dir.file_name().unwrap().to_string_lossy()));
+    git(
+        dir,
+        &["worktree", "add", "-q", "-b", name, path.to_str().unwrap()],
+    );
+    path
+}
+
 fn repo() -> TempDir {
     let dir = TempDir::new().unwrap();
     git(dir.path(), &["init", "-q", "-b", "main"]);
@@ -43,11 +51,10 @@ fn repo() -> TempDir {
 #[tokio::test]
 async fn given_two_topic_worktrees_when_each_writes_the_same_path_then_both_writes_succeed() {
     let dir = repo();
-    let repo = require(dir.path()).unwrap();
-    let wt_a = ensure_worktree(&repo, "topic-a", repo.current_head().as_deref()).unwrap();
-    let wt_b = ensure_worktree(&repo, "topic-b", repo.current_head().as_deref()).unwrap();
+    let wt_a = worktree(dir.path(), "line-a");
+    let wt_b = worktree(dir.path(), "line-b");
 
-    let mut a = ToolRegistry::new(&wt_a.root, Policy::Full);
+    let mut a = ToolRegistry::new(&wt_a, Policy::Full);
     a.for_task("row-a");
     let first = a
         .call(
@@ -57,7 +64,7 @@ async fn given_two_topic_worktrees_when_each_writes_the_same_path_then_both_writ
         .await;
     assert!(!first.is_error, "topic a's write failed: {}", first.content);
 
-    let mut b = ToolRegistry::new(&wt_b.root, Policy::Full);
+    let mut b = ToolRegistry::new(&wt_b, Policy::Full);
     b.for_task("row-b");
     let second = b
         .call(
@@ -72,16 +79,16 @@ async fn given_two_topic_worktrees_when_each_writes_the_same_path_then_both_writ
     );
 
     assert_eq!(
-        std::fs::read_to_string(wt_a.root.join("shared.txt")).unwrap(),
+        std::fs::read_to_string(wt_a.join("shared.txt")).unwrap(),
         "topic a's work"
     );
     assert_eq!(
-        std::fs::read_to_string(wt_b.root.join("shared.txt")).unwrap(),
+        std::fs::read_to_string(wt_b.join("shared.txt")).unwrap(),
         "topic b's work"
     );
     assert_eq!(
         std::fs::read_to_string(dir.path().join("shared.txt")).unwrap(),
         "base",
-        "a topic wrote the main line directly"
+        "a line wrote the main checkout directly"
     );
 }

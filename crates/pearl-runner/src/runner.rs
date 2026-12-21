@@ -46,11 +46,6 @@ const SURFACE: &str = "surface";
 /// Reads the live surface by part: `all`, `screen`, `report`, or `list`.
 pub type SurfaceRead = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
 
-/// How many resolve rows one conflict may open before the runner gives up and
-/// names the paths to the human. A model that cannot settle the conflict once
-/// is not served by paying for the same round without end.
-const MAX_RESOLVE: u32 = 3;
-
 /// The branch a directory is on, for a commit message that names its work.
 pub fn branch_label(dir: &Path) -> Option<String> {
     pearl_tools::worktree::discover(dir).and_then(|repo| repo.current_branch())
@@ -274,49 +269,14 @@ pub struct Runner<P: Provider> {
     last_fold: usize,
     /// The prediction for the request in flight, written onto its bill.
     pending_estimate: Option<pearl_cost::Estimate>,
-    /// How many resolve rows a topic sync has opened without settling, so a
-    /// conflict that cannot be resolved stops instead of spinning.
-    sync_tries: std::collections::HashMap<NodeId, u32>,
-    /// Whether this runner has already queued merges for topic branches left
-    /// ahead of their main lines by a previous process.
-    recovered: bool,
-}
-
-/// What preparing a topic row's worktree decided.
-enum Prepared {
-    /// The row may run in the worktree the tools are now pointed at.
-    Ready,
-    /// The row cannot run; the reason is written onto it as its failure.
-    Failed(String),
-    /// A resolve row was opened at the front of the topic; it runs first.
-    Resolve(NodeId),
 }
 
 /// What one call to `step_task` did.
 enum RowStep {
     /// The row was carried and may be settled and measured.
     Ran(NodeId),
-    /// A resolve row opened before the row could start; it runs first, then
-    /// the original row is tried again.
-    Resolve {
-        resolve_id: NodeId,
-        original: NodeId,
-    },
 }
 
-fn sync_conflict_prompt(paths: &[String]) -> String {
-    format!(
-        "Resolve the git merge conflicts in this topic's worktree so the main line can be synced in. Conflicted paths: {}. Edit them to keep both sides' intended changes and remove every conflict marker, then answer with a short summary. The merge is committed automatically when the row ends.",
-        paths.join(", ")
-    )
-}
-
-fn merge_conflict_prompt(branch: &str, paths: &[String]) -> String {
-    format!(
-        "Resolve the git merge conflicts in the main worktree after merging {branch}. Conflicted paths: {}. Edit them to keep both sides' intended changes and remove every conflict marker, then answer with a short summary. The merge is committed automatically when the row ends.",
-        paths.join(", ")
-    )
-}
 
 impl<P: Provider + Sync> Runner<P> {
     pub fn new(queue: Queue, provider: P, store: Store, model: impl Into<String>) -> Self {
@@ -344,8 +304,6 @@ impl<P: Provider + Sync> Runner<P> {
             images_logged: std::collections::HashMap::new(),
             last_fold: 0,
             pending_estimate: None,
-            sync_tries: std::collections::HashMap::new(),
-            recovered: false,
             meter: Meter::new(),
         }
     }
@@ -400,7 +358,21 @@ impl<P: Provider + Sync> Runner<P> {
         policy: Policy,
         scope: Scope,
     ) -> Self {
-        self.root = Some(root.as_ref().to_path_buf());
+        let root = root.as_ref();
+        self.root = Some(root.to_path_buf());
+        // The launch root is the default fixed work line.
+        let path = root.to_string_lossy().into_owned();
+        let repo = pearl_tools::worktree::discover(root);
+        let repo_root = repo
+            .as_ref()
+            .map(|r| r.root.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.clone());
+        let branch = repo
+            .as_ref()
+            .and_then(|r| r.current_branch())
+            .unwrap_or_else(|| String::from("main"));
+        let base = pearl_tools::worktree::head_sha(root).unwrap_or_default();
+        self.queue.set_default_line(&repo_root, &path, &branch, &base);
         let tools = ToolRegistry::new(&root, policy)
             .with_net(self.net)
             .with_scope(scope)
@@ -423,32 +395,9 @@ impl<P: Provider + Sync> Runner<P> {
         Ok(())
     }
 
-    /// What this node's settled children found, one line each. A child that
-    /// failed reports its failure: the parent decides what to do about a part
-    /// that could not be done, rather than being stranded by it.
-    fn findings(&self, parent: NodeId) -> Vec<String> {
-        let Some(node) = self.queue.get(parent) else {
-            return Vec::new();
-        };
-        node.children
-            .iter()
-            .filter_map(|c| self.queue.get(*c))
-            .filter_map(|c| {
-                if let Some(said) = c.result.clone().or_else(|| c.error.clone()) {
-                    return Some(format!("{}: {said}", c.title));
-                }
-                // A child that stopped for want of rounds has answered
-                // nothing and failed nothing. Saying so is not the same as
-                // saying nothing: the parent decides with it or without it,
-                // and silence read as success is a decision made by accident.
-                (c.state == NodeState::Paused).then(|| {
-                    format!(
-                        "{}: paused without an answer -- the human can go on from its row",
-                        c.title
-                    )
-                })
-            })
-            .collect()
+    /// A flat list has no children: nothing runs before a row.
+    fn findings(&self, _parent: NodeId) -> Vec<String> {
+        Vec::new()
     }
 
     /// The tools this loop offers: the workspace's, plus the host tools.
@@ -1101,8 +1050,6 @@ impl<P: Provider + Sync> Runner<P> {
             images_logged: std::collections::HashMap::new(),
             last_fold: 0,
             pending_estimate: None,
-            sync_tries: self.sync_tries.clone(),
-            recovered: true,
         }
     }
 
@@ -1149,48 +1096,13 @@ impl<P: Provider + Sync> Runner<P> {
     /// calls and ask again, then finish. Returns the task id, or `None` when
     /// the queue has nothing dispatchable.
     pub async fn step(&mut self) -> Result<Option<NodeId>, RunnerError> {
-        self.recover_merges();
-        if self.queue.next_queued().is_none() && self.queue.has_merges() {
-            return self.run_merge().await;
-        }
         self.step_from(None).await
-    }
-
-    /// A topic branch that already carries commits but has no merge queued --
-    /// a row whose commit was made by hand, or a previous process that stopped
-    /// before merging -- is queued once when this runner starts. The queue
-    /// deduplicates by topic and repository, so repeated recovery is harmless.
-    fn recover_merges(&mut self) {
-        if self.recovered {
-            return;
-        }
-        self.recovered = true;
-        for (topic, wt) in self.queue.worktree_topics() {
-            let path = PathBuf::from(&wt.path);
-            if !path.is_dir() {
-                continue;
-            }
-            let main_root = PathBuf::from(&wt.repo);
-            for committed in
-                pearl_tools::worktree::pending_commits(&path, &main_root, &topic.to_string())
-            {
-                self.queue.request_merge_in(
-                    committed.repo.to_string_lossy().into_owned(),
-                    topic,
-                    committed.branch.clone(),
-                    wt.path.clone(),
-                    Some(committed.commit.clone()),
-                );
-            }
-        }
     }
 
     /// Step one claimed row. The line stays held until the row settles, so a
     /// second runner can work another line for the whole of this row without
-    /// either runner seeing the other's conversation. When no row can be
-    /// claimed and the default line is free, a queued merge uses that line.
+    /// either runner seeing the other's conversation.
     async fn step_claimed(&mut self) -> Result<Option<NodeId>, RunnerError> {
-        self.recover_merges();
         if let Some(id) = self
             .claims
             .as_ref()
@@ -1200,18 +1112,6 @@ impl<P: Provider + Sync> Runner<P> {
             let ran = self.step_from(Some(id)).await;
             if let Some(claims) = &self.claims {
                 claims.put(line);
-            }
-            return ran;
-        }
-        if self.queue.has_merges()
-            && self
-                .claims
-                .as_ref()
-                .is_some_and(|claims| claims.claim(None))
-        {
-            let ran = self.run_merge().await;
-            if let Some(claims) = &self.claims {
-                claims.put(None);
             }
             return ran;
         }
@@ -1227,163 +1127,42 @@ impl<P: Provider + Sync> Runner<P> {
         if let Some(last) = self.request.as_ref().map(|(id, _, _)| *id) {
             self.close_the_row(last)?;
         }
-        let mut next = chosen;
-        let mut retry: Vec<NodeId> = Vec::new();
-        loop {
-            let Some(id) = next.take().or_else(|| self.queue.next_queued()) else {
-                return Ok(None);
-            };
-            match self.step_task(id).await? {
-                RowStep::Resolve {
-                    resolve_id,
-                    original,
-                } => {
-                    retry.push(original);
-                    next = Some(resolve_id);
-                }
-                RowStep::Ran(id) => {
-                    // Every exit lands here, so a round is written whatever
-                    // ended the task: an answer, a refusal, a cancel, or the
-                    // round limit.
-                    self.log_bills(id)?;
-                    self.close_the_row(id)?;
-                    self.after_row(id)?;
-                    if let Some(again) = retry.pop() {
-                        next = Some(again);
-                    } else {
-                        return Ok(Some(id));
-                    }
-                }
+        let id = match chosen.or_else(|| self.queue.next_queued()) {
+            Some(id) => id,
+            None => return Ok(None),
+        };
+        match self.step_task(id).await? {
+            RowStep::Ran(id) => {
+                self.log_bills(id)?;
+                self.close_the_row(id)?;
+                self.after_row(id)?;
+                Ok(Some(id))
             }
         }
     }
 
-    /// Cut or reuse the topic's worktree, point the tools at it, and sync it
-    /// with the user's current branch before the row starts. A conflict opens
-    /// a resolve row at the front of the topic and hands it back to the
-    /// scheduler; the original row is tried again when that row settles.
-    async fn prepare_topic_row(
-        &mut self,
-        id: NodeId,
-        topic: NodeId,
-    ) -> Result<Prepared, RunnerError> {
-        let Some(launch_root) = self.root.clone() else {
-            return Ok(Prepared::Ready);
-        };
-        let repo = match pearl_tools::worktree::require(&launch_root) {
-            Ok(repo) => repo,
-            Err(e) => return Ok(Prepared::Failed(e.to_string())),
-        };
-        let topic_name = topic.to_string();
-        let worktree = match self.queue.worktree_of(topic) {
-            Some(bound) => {
-                let path = PathBuf::from(&bound.path);
-                if path.is_dir() {
-                    if let Err(e) =
-                        pearl_tools::worktree::ensure_submodules(&path, &repo.root, &topic_name)
-                    {
-                        return Ok(Prepared::Failed(e.to_string()));
-                    }
-                    pearl_tools::worktree::TopicWorktree {
-                        root: path,
-                        branch: bound.branch,
-                    }
-                } else {
-                    match pearl_tools::worktree::ensure_worktree(
-                        &repo,
-                        &topic_name,
-                        repo.current_head().as_deref(),
-                    ) {
-                        // The recorded path is gone and a new worktree was cut
-                        // at a fresh place. Bind it again: every later label
-                        // write, every draw, looks the topic up by `wt.path`,
-                        // and a stale one hides the row's real repository for
-                        // the rest of the session.
-                        Ok(wt) => {
-                            let bound = pearl_core::Worktree {
-                                repo: repo.root.to_string_lossy().into_owned(),
-                                path: wt.root.to_string_lossy().into_owned(),
-                                branch: wt.branch.clone(),
-                            };
-                            self.queue.bind_worktree(topic, bound)?;
-                            wt
-                        }
-                        Err(e) => return Ok(Prepared::Failed(e.to_string())),
-                    }
-                }
-            }
-            None => match pearl_tools::worktree::ensure_worktree(
-                &repo,
-                &topic_name,
-                repo.current_head().as_deref(),
-            ) {
-                Ok(wt) => {
-                    let bound = pearl_core::Worktree {
-                        repo: repo.root.to_string_lossy().into_owned(),
-                        path: wt.root.to_string_lossy().into_owned(),
-                        branch: wt.branch.clone(),
-                    };
-                    self.queue.bind_worktree(topic, bound)?;
-                    wt
-                }
-                Err(e) => return Ok(Prepared::Failed(e.to_string())),
-            },
-        };
-        if let Some(tools) = self.tools.take() {
-            let mut tools = tools;
-            tools.for_root(&worktree.root);
-            self.tools = Some(tools);
-        }
-        let resolve_row = self.queue.get(id).map(|node| node.resolve).unwrap_or(false);
-        if resolve_row {
-            return Ok(Prepared::Ready);
-        }
-        match pearl_tools::worktree::sync_from_main(&worktree.root, &repo.root) {
-            Ok(
-                pearl_tools::worktree::SyncOutcome::UpToDate
-                | pearl_tools::worktree::SyncOutcome::Merged,
-            ) => {
-                self.sync_tries.remove(&topic);
-                Ok(Prepared::Ready)
-            }
-            Ok(pearl_tools::worktree::SyncOutcome::Conflicts(paths)) => {
-                let tries = self.sync_tries.entry(topic).or_insert(0);
-                *tries += 1;
-                if *tries > MAX_RESOLVE {
-                    let _ = pearl_tools::worktree::abort_merge(&worktree.root);
-                    let _ = self.queue.notice_topic(
-                        topic,
-                        0,
-                        format!(
-                            "worktree: sync conflicts in {} could not be resolved automatically",
-                            paths.join(", ")
-                        ),
-                    );
-                    return Ok(Prepared::Failed(format!(
-                        "sync conflicts could not be resolved automatically: {}",
-                        paths.join(", ")
-                    )));
-                }
-                let title = sync_conflict_prompt(&paths);
-                let (resolve_id, _) = self.queue.add_resolve_before(id, title)?;
-                Ok(Prepared::Resolve(resolve_id))
-            }
-            Err(e) => Ok(Prepared::Failed(e.to_string())),
-        }
-    }
-
-    /// Commit what a topic's row changed in its worktree and queue a merge
-    /// for the main line. A row that failed or was stopped after writing is
-    /// committed too: the tree holds work, whichever way the row ended.
+    /// Commit what the row changed in its line's worktree. A row that failed
+    /// or was stopped after writing is committed too: the tree holds work,
+    /// whichever way the row ended. Nothing merges: the line's branch is the
+    /// human's to merge with git.
     fn after_row(&mut self, id: NodeId) -> Result<(), RunnerError> {
-        let Some(topic) = self.queue.topic_of(id) else {
+        let Some(line) = self
+            .queue
+            .line_of(id)
+            .and_then(|lid| self.queue.line(lid))
+        else {
             return Ok(());
         };
-        let Some(bound) = self.queue.worktree_of(topic) else {
+        if line.path.is_empty() {
             return Ok(());
-        };
-        let root = PathBuf::from(&bound.path);
+        }
+        let root = PathBuf::from(&line.path);
         if !root.is_dir() {
+            return Ok(());
+        }
+        // A scratch directory outside git has no line history to record the
+        // row on: nothing to commit, and nothing to complain about.
+        if pearl_tools::worktree::discover(&root).is_none() {
             return Ok(());
         }
         if let Some(tools) = self.tools.take() {
@@ -1396,211 +1175,60 @@ impl<P: Provider + Sync> Runner<P> {
             .get(id)
             .map(|n| n.title.lines().next().unwrap_or("row").to_string())
             .unwrap_or_else(|| String::from("row"));
-        let topic_title = self
-            .queue
-            .get(topic)
-            .map(|n| n.title.clone())
-            .unwrap_or_else(|| topic.to_string());
-        let message = format!("{}: {}", topic_title, title);
-        let main_root = PathBuf::from(&bound.repo);
-        match pearl_tools::worktree::commit_topic(&root, &main_root, &topic.to_string(), &message) {
-            Ok(pearl_tools::worktree::TopicCommits::Committed(commits)) => {
-                for committed in commits {
-                    self.queue.request_merge_in(
-                        committed.repo.to_string_lossy().into_owned(),
-                        topic,
-                        committed.branch.clone(),
-                        bound.path.clone(),
-                        Some(committed.commit.clone()),
-                    );
-                    let short: String = committed.commit.chars().take(7).collect();
-                    let name = committed
-                        .repo
-                        .file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| committed.repo.to_string_lossy().into_owned());
-                    let _ = self.queue.notice_topic(
-                        topic,
-                        0,
-                        format!(
-                            "worktree: committed {} path(s) in {name} as {short} on {} and queued a merge",
-                            committed.paths.len(),
-                            committed.branch
-                        ),
-                    );
-                }
-            }
-            Ok(pearl_tools::worktree::TopicCommits::Conflicts(paths)) => {
+        let message = format!("{}: {}", line.name, title);
+        match pearl_tools::worktree::commit_worktree(&root, &message) {
+            Ok(pearl_tools::worktree::CommitOutcome::Empty) => {}
+            Ok(pearl_tools::worktree::CommitOutcome::Committed { head, paths }) => {
+                let short: String = head.chars().take(7).collect();
                 let _ = self.queue.notice_topic(
-                    topic,
+                    id,
                     0,
-                    format!("worktree: merge conflicts remain in {}", paths.join(", ")),
+                    format!(
+                        "git: committed {} path(s) on {} as {short}",
+                        paths.len(),
+                        line.branch
+                    ),
+                );
+                let before = self
+                    .queue
+                    .get(id)
+                    .and_then(|n| n.commits)
+                    .unwrap_or(0);
+                let _ = self.queue.commits_to(id, Some(before + 1));
+                let mut all = self
+                    .queue
+                    .get(id)
+                    .map(|n| n.changed_paths.clone())
+                    .unwrap_or_default();
+                for path in paths {
+                    if !all.contains(&path) {
+                        all.push(path);
+                    }
+                }
+                let _ = self.queue.changed_to(id, all);
+            }
+            Ok(pearl_tools::worktree::CommitOutcome::Conflicts(paths)) => {
+                let _ = self.queue.notice_topic(
+                    id,
+                    0,
+                    format!("git: merge conflicts remain in {}", paths.join(", ")),
                 );
             }
             Err(e) => {
-                let said = format!("worktree: could not commit this row: {e}");
-                let _ = self.queue.notice_topic(topic, 0, said);
-                let already_resolving =
-                    self.queue.get(id).map(|node| node.resolve).unwrap_or(false);
-                if !already_resolving {
-                    let short: String = e
-                        .to_string()
-                        .replace(['\n', '\r'], " ")
-                        .chars()
-                        .take(500)
-                        .collect();
-                    let title = format!(
-                        "The repository's commit hook refused the automatic commit ({short}). The changes are staged in this worktree: inspect the hook or its message rules, commit the staged work with a message the repository accepts, then answer briefly."
-                    );
-                    let _ = self.queue.add_resolve_after(id, title);
-                }
+                let _ = self.queue.notice_topic(
+                    id,
+                    0,
+                    format!("git: could not commit this row: {e}"),
+                );
             }
         }
         Ok(())
     }
 
-    /// Carry the next queued merge into the main line while the main line is
-    /// idle. A conflict opens a resolve row at the root and requeues the
-    /// merge; the scheduler runs the resolve row first and the next pass
-    /// finishes the merge.
-    async fn run_merge(&mut self) -> Result<Option<NodeId>, RunnerError> {
-        let Some(mut request) = self.queue.take_merge() else {
-            return Ok(None);
-        };
-        let Some(launch_root) = self.root.clone() else {
-            self.queue.requeue_merge(request);
-            return Ok(None);
-        };
-        let target_root = if request.repo.is_empty() {
-            launch_root.clone()
-        } else {
-            PathBuf::from(&request.repo)
-        };
-        let repo = match pearl_tools::worktree::require(&target_root) {
-            Ok(repo) => repo,
-            Err(e) => {
-                let topic = request.topic;
-                let _ = self.queue.notice(topic, 0, format!("merge: {e}"));
-                self.queue.requeue_merge(request);
-                return Ok(Some(topic));
-            }
-        };
-        // The merge lands in the repository it was asked for: a submodule's
-        // merge lands in the submodule's main checkout, not in the
-        // superproject the launch root names.
-        if let Some(tools) = self.tools.take() {
-            let mut tools = tools;
-            tools.for_root(&repo.root);
-            self.tools = Some(tools);
-        }
-        match pearl_tools::worktree::merge_into_main_reporting(&repo.root, &request.branch) {
-            Ok((pearl_tools::worktree::MergeOutcome::Merged, warnings)) => {
-                for warning in warnings {
-                    let _ = self
-                        .queue
-                        .notice_topic(request.topic, 0, format!("merge: {warning}"));
-                }
-                let target = repo
-                    .current_branch()
-                    .unwrap_or_else(|| String::from("HEAD"));
-                if request.drop {
-                    let check = pearl_tools::worktree::check_drop(
-                        &repo,
-                        Path::new(&request.worktree),
-                        &request.branch,
-                    );
-                    match check {
-                        pearl_tools::worktree::DropCheck::Dirty => {
-                            self.queue.clear_drop(request.topic);
-                            let _ = self.queue.notice_topic(
-                                request.topic,
-                                0,
-                                String::from(
-                                    "drop: the merge landed, but the worktree has uncommitted changes; the topic stays on the list",
-                                ),
-                            );
-                        }
-                        pearl_tools::worktree::DropCheck::Unmerged => {
-                            self.queue.clear_drop(request.topic);
-                            let _ = self.queue.notice_topic(
-                                request.topic,
-                                0,
-                                String::from(
-                                    "drop: the merge landed, but the topic still has unmerged work; the topic stays on the list",
-                                ),
-                            );
-                        }
-                        pearl_tools::worktree::DropCheck::Ready => {
-                            pearl_tools::worktree::remove_worktree(
-                                &repo,
-                                Path::new(&request.worktree),
-                                &request.branch,
-                            );
-                            let _ = self.queue.finish_drop(request.topic);
-                        }
-                    }
-                } else {
-                    let _ = self.queue.notice_topic(
-                        request.topic,
-                        0,
-                        format!("merge: {} merged into {target}", request.branch),
-                    );
-                }
-                Ok(Some(request.topic))
-            }
-            Ok((pearl_tools::worktree::MergeOutcome::Conflicts(paths), _)) => {
-                request.attempts = request.attempts.saturating_add(1);
-                if request.attempts > MAX_RESOLVE {
-                    let _ = self.queue.notice_topic(
-                        request.topic,
-                        0,
-                        format!(
-                            "merge: conflicts in {} still need a model resolve row (attempt {})",
-                            paths.join(", "),
-                            request.attempts
-                        ),
-                    );
-                }
-                let title = merge_conflict_prompt(&request.branch, &paths);
-                let (resolve_id, _) = self
-                    .queue
-                    .add_resolve_root(repo.root.to_string_lossy().into_owned(), title)?;
-                self.queue.requeue_merge(request);
-                Ok(Some(resolve_id))
-            }
-            Err(e) => {
-                request.attempts = request.attempts.saturating_add(1);
-                let topic = request.topic;
-                let _ = self.queue.notice_topic(
-                    topic,
-                    0,
-                    format!("merge: {} waits for the main line: {e}", request.branch),
-                );
-                self.queue.requeue_merge(request);
-                Ok(Some(topic))
-            }
-        }
-    }
-
-    /// The rounds of a row that has settled, as one line.
-    ///
-    /// What this row wrote and what it committed, written onto the row before
-    /// it settles.
-    ///
-    /// The ledger names the task behind every write; a whole-tree comparison
-    /// taken across the row would also name paths another line wrote while this
-    /// one was reading, and the reader would be told it changed things it never
-    /// touched. Both facts belong to the row whether it answered or failed: a
-    /// row that committed and then lost its endpoint still committed.
-    /// Tell the surface which submodule this row's topic is working in, from
-    /// the paths the row's ledger says it has written so far. Reads the cached
-    /// `.gitmodules` list and never spawns git, so it is cheap beside a
-    /// round's tools.
+    /// Tell the surface which submodule this row's line is working in, from
+    /// the paths the row has written so far.
     fn name_topic_work(&self, id: NodeId) {
-        let Some(topic) = self.queue.topic_of(id) else {
-            return;
-        };
-        let Some(bound) = self.queue.worktree_of(topic) else {
+        let Some(line) = self.queue.line_of(id).and_then(|lid| self.queue.line(lid)) else {
             return;
         };
         let Some(tools) = self.tools.as_ref() else {
@@ -1608,8 +1236,8 @@ impl<P: Provider + Sync> Runner<P> {
         };
         let paths = tools.paths_of(&id.to_string());
         pearl_tools::worktree::remember_worktree_label_from_paths(
-            Path::new(&bound.path),
-            Path::new(&bound.repo),
+            Path::new(&line.path),
+            Path::new(&line.repo),
             &paths,
         );
     }
@@ -1684,32 +1312,13 @@ impl<P: Provider + Sync> Runner<P> {
     }
 
     async fn step_task(&mut self, id: NodeId) -> Result<RowStep, RunnerError> {
-        // A topic works in its own git worktree: cut or reuse it and sync it
-        // with the user's current branch before the row opens a round.
-        if let Some(topic) = self.queue.topic_of(id) {
-            match self.prepare_topic_row(id, topic).await? {
-                Prepared::Ready => {}
-                Prepared::Failed(reason) => {
-                    self.queue.start(id)?;
-                    self.queue.fail(id, reason)?;
-                    return Ok(RowStep::Ran(id));
-                }
-                Prepared::Resolve(resolve_id) => {
-                    return Ok(RowStep::Resolve {
-                        resolve_id,
-                        original: id,
-                    });
-                }
-            }
-        } else if let Some(tools) = self.tools.as_mut() {
-            // A row with no topic runs in the repository it was opened for: a
-            // resolve row opened at the root says which one, and everything
-            // else works in the launch root.
-            let root = self
-                .queue
-                .get(id)
-                .and_then(|node| node.resolve_repo.clone())
-                .map(PathBuf::from)
+        // The row works in its fixed line's worktree.
+        let line = self.queue.line_of(id).and_then(|lid| self.queue.line(lid));
+        if let Some(tools) = self.tools.as_mut() {
+            let root = line
+                .as_ref()
+                .map(|l| PathBuf::from(&l.path))
+                .filter(|p| !p.as_os_str().is_empty())
                 .or_else(|| self.root.clone());
             if let Some(root) = root {
                 tools.for_root(root);
@@ -1722,14 +1331,10 @@ impl<P: Provider + Sync> Runner<P> {
         // that went on cost twice what it cost.
         self.billed = self.queue.get(id).map(|n| n.bills.len()).unwrap_or(0);
         self.read = None;
-        // This task's work belongs to its topic, if it has one: the entries go
-        // into the log stamped with it, and the conversation this task reads
-        // is that topic's -- its own, plus the shared line.
-        //
-        // Which row is in hand is what the view is read against, so it is said
-        // before anything is measured: the room below is this row's request,
-        // and a reading taken under the row before it priced the wrong line.
-        let topic = self.queue.topic_of(id);
+        // This task's work belongs to its line: the entries go into the log
+        // stamped with it, and the conversation this task reads is that
+        // line's -- its own, plus the rows already settled on it.
+        let topic = self.queue.line_of(id);
         self.task = Some(id);
         self.topic = topic.map(|h| h.to_string());
         self.store.in_topic(self.topic.clone());
@@ -3274,10 +2879,8 @@ impl<P: Provider + Send + Sync + 'static> Worker for Runner<P> {
 
     fn ready(&self) -> bool {
         match &self.claims {
-            Some(claims) => {
-                claims.has_free(&self.queue) || (self.queue.has_merges() && !claims.is_held(None))
-            }
-            None => self.queue.next_queued().is_some() || self.queue.has_merges(),
+            Some(claims) => claims.has_free(&self.queue),
+            None => self.queue.next_queued().is_some(),
         }
     }
 

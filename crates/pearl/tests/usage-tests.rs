@@ -120,14 +120,13 @@ fn given_a_log_where_a_key_was_pressed_when_usage_reports_then_the_keys_it_never
         printed.contains("never pressed, among the keys the screen names"),
         "the report named no unpressed key:\n{printed}"
     );
-    // `a` shares the start group with `A`, and `A` is one of the keys never
-    // pressed there. The group's line is read as a group, because the hand's
-    // own key (`␛`) belongs to it too now.
+    // `a` was pressed and `T` was not: the report groups the unpressed keys
+    // by what they do, and `T` stands in the group that reads the reasoning.
     assert!(
         printed
             .lines()
-            .any(|line| line.starts_with("  start   ") && line.contains('A')),
-        "`A` was not the key the report called unpressed:\n{printed}"
+            .any(|line| line.starts_with("  ask     ") && line.contains('T')),
+        "`T` was not the key the report called unpressed:\n{printed}"
     );
 }
 
@@ -208,7 +207,7 @@ fn given_a_terminal_that_answers_nothing_when_the_report_is_asked_for_then_it_as
     assert!(
         printed
             .lines()
-            .any(|line| line.starts_with("  start   ") && line.contains('A')),
+            .any(|line| line.starts_with("  ask     ") && line.contains('T')),
         "the report came back without the keys nobody pressed:\n{printed}"
     );
 }
