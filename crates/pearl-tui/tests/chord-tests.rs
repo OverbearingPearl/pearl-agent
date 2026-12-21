@@ -129,10 +129,11 @@ fn given_a_running_task_when_control_c_arrives_then_the_surface_stays_and_says_w
     let mut app = App::new(queue);
     app.handle_key(chord(KeyCode::Char('c'), KeyModifiers::CONTROL));
     assert!(!app.quit, "C-c walked out while the runner was working");
+    assert!(app.stopping, "C-c did not begin a graceful stop");
     let said = app.notice.clone().unwrap_or_default();
     assert!(
-        said.contains("still running") && said.contains("c cancels"),
-        "the refusal did not say what to do instead: {said}"
+        said.contains("still running") && said.contains("press q again"),
+        "the graceful stop did not say what to do instead: {said}"
     );
 
     // Cancel the row by hand and the same chord leaves.

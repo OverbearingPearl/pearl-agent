@@ -370,12 +370,31 @@ pub fn run_with_usage(
 /// task (or a story) can read the surface the human is looking at.
 pub fn run_with_feed(
     app: &mut App,
+    answer: impl FnMut(&str) -> Result<Reply, String>,
+    undo: impl FnMut(NodeId) -> Result<String, String>,
+    save: impl FnMut() -> Result<String, String>,
+    files: impl FnMut(&[String]) -> Result<String, String>,
+    done: impl FnMut(&App),
+    feed: SurfaceFeed,
+) -> io::Result<()> {
+    run_with_stop(app, answer, undo, save, files, done, feed, || {}, || true)
+}
+
+/// The same, with the runner's halt door and completion reading: the first
+/// `q` on a busy surface halts dispatch, and the surface exits once the
+/// runner task has finished the row it was carrying. A second press leaves
+/// at once; the caller's exit hook still persists the queue.
+#[allow(clippy::too_many_arguments)]
+pub fn run_with_stop(
+    app: &mut App,
     mut answer: impl FnMut(&str) -> Result<Reply, String>,
     mut undo: impl FnMut(NodeId) -> Result<String, String>,
     mut save: impl FnMut() -> Result<String, String>,
     mut files: impl FnMut(&[String]) -> Result<String, String>,
     mut done: impl FnMut(&App),
     feed: SurfaceFeed,
+    mut halt: impl FnMut(),
+    mut runner_done: impl FnMut() -> bool,
 ) -> io::Result<()> {
     // The lease: raw mode, the alternate buffer, paste and the mouse. The
     // guard hands every one of them back on every way out, a panic included.
@@ -398,6 +417,8 @@ pub fn run_with_feed(
         &mut save,
         &mut files,
         &feed,
+        &mut halt,
+        &mut runner_done,
     );
     // The screen is handed back here rather than after the frame's own backend
     // has been dropped: a `?` anywhere above this line, in the drawing or in
@@ -638,7 +659,7 @@ const BUSY_TICK: Duration = Duration::from_millis(33);
 /// side question waiting to land, or the aside's own countdown. Only then does
 /// the loop ask the runtime for a tick.
 fn moving(app: &App) -> bool {
-    app.aside.as_ref().is_some_and(|aside| aside.is_asking()) || app.queue.moving()
+    app.stopping || app.aside.as_ref().is_some_and(|aside| aside.is_asking()) || app.queue.moving()
 }
 
 /// Write one terminal event to the event log, in the same words it was always
@@ -667,6 +688,8 @@ fn event_loop(
     save: &mut impl FnMut() -> Result<String, String>,
     files: &mut impl FnMut(&[String]) -> Result<String, String>,
     feed: &SurfaceFeed,
+    halt: &mut impl FnMut(),
+    runner_done: &mut impl FnMut() -> bool,
 ) -> io::Result<()> {
     let mut runtime = Runtime::new();
     let mut sent: Option<(String, Reply)> = None;
@@ -719,8 +742,20 @@ fn event_loop(
             })
             .ok()
     };
+    let mut halted = false;
     let outcome = loop {
+        if app.stopping && !halted {
+            halt();
+            halted = true;
+        }
         if app.quit {
+            if !halted {
+                halt();
+            }
+            break Ok(());
+        }
+        if app.stopping && runner_done() {
+            app.quit = true;
             break Ok(());
         }
         // One frame per event or settled side effect. Between events the

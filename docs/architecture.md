@@ -1317,10 +1317,12 @@ prompt nobody had asked for. So the action table answers nothing while Control
 or Alt is held -- `C-c` is the one chord the surface answers, and it is answered
 before any mode is consulted; inside a draft it puts the words down rather than
 deleting them, because a paragraph is not something a stray chord gets to
-throw away, and it quits only when nothing is open and no row is still running
--- a surface that leaves takes the runner with it, so the rows are the human's
-to cancel first, and the same refusal answers `q` -- and a prompt takes text
-only while neither is held. `C-M-v` in the emacs keyboard still pages the
+throw away, and with nothing open it asks to leave: an idle surface quits at
+once, while a running row starts a graceful stop that halts new dispatch and
+lets the row in flight settle before exiting; a second `q` or `C-c` leaves at
+once, and the queue snapshot is written before the terminal is handed back, so
+no edit or pending merge request is lost and the next launch recovers it. The
+same door answers `q`, and a prompt takes text only while neither is held. `C-M-v` in the emacs keyboard still pages the
 report: motion is asked first, and it is the layer that names its own chords.
 
 ### The status bar is the control panel

@@ -495,10 +495,7 @@ impl App {
                     ));
                     return;
                 }
-                if self.quit_refused() {
-                    return;
-                }
-                self.quit = true;
+                self.request_quit();
             }
             KeyCode::Char('/') => self.prompt(InputKind::Aside),
             // The one-line aside is a shortening of a whole answer: this is

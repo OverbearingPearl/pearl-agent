@@ -399,7 +399,7 @@ fn surface(
     .with_gauge(gauge.clone());
     // One ledger of takeable writes: the runner records, the keyboard undoes.
     let ops = pearl_tools::Ops::new();
-    let halter = pearl_agent::spawn_runner_with_surface(
+    let (halter, runner_handle) = pearl_agent::spawn_runner_with_surface(
         root.clone(),
         queue.clone(),
         houses(&settings),
@@ -410,8 +410,7 @@ fn surface(
         scope,
         network,
         reading,
-    )
-    .0;
+    );
     let undo_ops = ops.clone();
     // The row is the unit: a surface has a row in hand, not an op id, and the
     // ops of one row write over each other (ADR 66).
@@ -473,11 +472,35 @@ fn surface(
             .unwrap_or_else(|| String::from("nothing yet: this task has not touched a file")))
     };
     let mut usage_store = store.clone();
+    let saved_queue = queue.clone();
     let done = move |app: &pearl_tui::App| {
         let _ = usage_store.append(pearl_log::Role::Usage, app.usage_json());
+        // The list is written before the terminal is handed back, so a quit
+        // never loses the last key edit or a pending merge request.
+        let _ = usage_store.append_queue(saved_queue.snapshot());
     };
-    let ran = pearl_tui::run_with_feed(&mut app, answer, undo, save, files, done, feed)
-        .context("running the queue surface");
+    let halt = {
+        let halter = halter.clone();
+        move || {
+            let _ = halter.send(true);
+        }
+    };
+    let runner_done = {
+        let handle = runner_handle;
+        move || handle.is_finished()
+    };
+    let ran = pearl_tui::run_with_stop(
+        &mut app,
+        answer,
+        undo,
+        save,
+        files,
+        done,
+        feed,
+        halt,
+        runner_done,
+    )
+    .context("running the queue surface");
     let _ = halter.send(true);
     ran
 }

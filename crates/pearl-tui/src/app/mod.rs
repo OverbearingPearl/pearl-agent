@@ -1129,6 +1129,10 @@ pub struct App {
     /// would drag the cursor off the answer the human is reading.
     seen: Option<(NodeId, pearl_core::NodeState)>,
     pub quit: bool,
+    /// The human asked to leave while a row was still running: the runner
+    /// stops taking new work and this surface exits once the row in flight
+    /// has settled. A second `q` or `C-c` forces the exit at once.
+    pub stopping: bool,
 }
 
 /// The display name of the fetcher's state, re-exported so a story can say
@@ -1230,6 +1234,7 @@ impl App {
             keys_capable: false,
             seen: None,
             quit: false,
+            stopping: false,
         }
     }
 
@@ -1981,10 +1986,7 @@ impl App {
         // the runner with it, exactly as `q` does. The two doors are held by
         // one refusal, so a human who reaches for either is told the same
         // thing: the rows go first.
-        if self.quit_refused() {
-            return;
-        }
-        self.quit = true;
+        self.request_quit();
     }
 }
 

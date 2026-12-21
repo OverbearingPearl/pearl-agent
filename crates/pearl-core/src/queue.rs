@@ -1087,6 +1087,15 @@ impl Queue {
             .any(|node| node.state == crate::NodeState::Running)
     }
 
+    /// How many rows are actually running anywhere in the tree.
+    pub fn running_tasks(&self) -> usize {
+        self.tree()
+            .nodes
+            .values()
+            .filter(|node| node.state == NodeState::Running)
+            .count()
+    }
+
     /// The next dispatchable queued task at the top level, in order. A held
     /// task is skipped until resumed.
     /// The queue as words, so a log can carry it to a run that has not

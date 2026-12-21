@@ -810,23 +810,24 @@ impl App {
             .count()
     }
 
-    /// Refuse to leave while a runner is still working: a surface that quits
-    /// takes the runner with it, and the rows are the human's to cancel, not
-    /// the terminal's to abandon. The way out is one key per row, and then
-    /// `q` and `C-c` mean what they say.
-    ///
-    /// The sentence is written once. `q` and `C-c` are two doors into the same
-    /// refusal, and two copies of a sentence about the same state are two
-    /// sentences that drift apart. Answers whether it refused.
-    pub(super) fn quit_refused(&mut self) -> bool {
-        let live = self.running_tasks();
-        if live == 0 {
-            return false;
+    /// Leave now when nothing is in flight; otherwise the first press starts
+    /// a graceful stop and the second forces the exit. A queued merge is not
+    /// a reason to hold the terminal: its request is in the queue snapshot
+    /// and a fresh launch recovers it from the topic branch.
+    pub(super) fn request_quit(&mut self) {
+        if self.stopping {
+            self.quit = true;
+            return;
         }
-        self.notice = Some(format!(
-            "quit: {live} {} still running; c cancels the row under the cursor, and q or C-c quits once nothing is running",
-            if live == 1 { "task is" } else { "tasks are" }
-        ));
-        true
+        let live = self.queue.running_tasks();
+        if live > 0 {
+            self.stopping = true;
+            self.notice = Some(format!(
+                "stopping: {live} {} still running; letting the row settle, press q again to quit now",
+                if live == 1 { "task is" } else { "tasks are" }
+            ));
+            return;
+        }
+        self.quit = true;
     }
 }

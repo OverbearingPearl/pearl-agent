@@ -317,7 +317,7 @@ fn given_a_placed_row_no_runner_has_touched_when_quit_is_pressed_then_the_surfac
 }
 
 #[rstest]
-fn given_a_running_task_when_quit_is_pressed_then_the_surface_stays_and_says_why(
+fn given_a_running_task_when_quit_is_pressed_twice_then_the_first_stops_and_the_second_leaves(
     mut one_queued: App,
 ) {
     let id = one_queued.queue.view()[0].id;
@@ -327,6 +327,7 @@ fn given_a_running_task_when_quit_is_pressed_then_the_surface_stays_and_says_why
         !one_queued.quit,
         "quit walked out while the runner was working"
     );
+    assert!(one_queued.stopping, "the first q did not start a stop");
     assert_eq!(
         one_queued.queue.get(id).unwrap().state,
         NodeState::Running,
@@ -334,8 +335,28 @@ fn given_a_running_task_when_quit_is_pressed_then_the_surface_stays_and_says_why
     );
     let notice = one_queued.notice.clone().unwrap_or_default();
     assert!(
-        notice.contains("still running") && notice.contains("c cancels"),
-        "the refusal did not say what to do instead: {notice}"
+        notice.contains("still running") && notice.contains("press q again"),
+        "the graceful stop did not say what to do instead: {notice}"
+    );
+
+    one_queued.handle_key(key(KeyCode::Char('q')));
+    assert!(one_queued.quit, "the second q did not force the exit");
+}
+
+#[rstest]
+fn given_a_pending_merge_and_no_running_row_when_q_is_pressed_then_the_surface_leaves(
+    mut one_queued: App,
+) {
+    let topic = one_queued.queue.topic("topic").unwrap().0;
+    one_queued
+        .queue
+        .request_merge_in("/tmp/repo", topic, "pearl/topic/x", "/tmp/worktree", None);
+    assert!(one_queued.queue.has_merges());
+    one_queued.handle_key(key(KeyCode::Char('q')));
+    assert!(
+        one_queued.quit,
+        "a pending merge request held the terminal hostage: {:?}",
+        one_queued.notice
     );
 }
 

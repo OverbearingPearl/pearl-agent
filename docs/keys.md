@@ -26,7 +26,8 @@ a flat list you edit by keyboard.
   On a topic it starts or stops the parts inside it without touching what is
   already running.
 - `!` releases the focused row and every row after it; `c` cancels; `/` asks
-  beside the work; `q` leaves.
+  beside the work; `q` leaves at once when nothing is running, starts a
+  graceful stop while a row is in flight, and a second `q` forces the exit.
 - `⇧⏎` breaks a paragraph (`M-⏎`, `C-j` in emacs); `Tab` gives the keys back to
   the queue while the words wait; `Esc` puts a draft down.
 - `y` copies the focused task — words, notices, answer — to the clipboard.
