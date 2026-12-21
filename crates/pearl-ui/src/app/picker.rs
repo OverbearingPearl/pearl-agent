@@ -468,17 +468,13 @@ impl App {
         }
         match input.kind {
             InputKind::Append => {
-                // The row under the cursor is the place: this is the row after
-                // that one, standing on the level that row stands on. Inside a
-                // topic that is a part after the cursor's part; at the root it
-                // is a row after the cursor's row.
+                // `a` lands just after the row under the cursor (at the end
+                // when nothing is focused), on the default line.
                 self.place_in_view("append", Request::task(text), Position::After);
             }
             InputKind::InsertNow => {
-                // One place with two ends: `i` is the front of the level the
-                // cursor's row stands on, `a` the back of that same row -- so
-                // inside a topic both land among its parts, one at the front
-                // and one just after the part under the cursor.
+                // `i` puts the row at the front of the list, the place the
+                // next round will read first.
                 self.place_in_view("insert", Request::task(text), Position::Now);
             }
             InputKind::Steer(id) => {
@@ -647,8 +643,8 @@ impl App {
     }
 
     /// How many rows a runner is working in this instant: a row in flight,
-    /// and nothing else. A row that stopped on a question, was set aside by
-    /// the human, or settled is a row no runner is holding: quitting leaves
+    /// and nothing else. A row that stopped on a question, was paused by the
+    /// human, or settled is a row no runner is holding: quitting leaves
     /// the queue as it stands, and a row that is not moving is still there to
     /// be started or resumed next time. Only a call in flight would be walked
     /// out on, and that is what the refusal is for.
@@ -663,9 +659,9 @@ impl App {
     }
 
     /// Leave now when nothing is in flight; otherwise the first press starts
-    /// a graceful stop and the second forces the exit. A queued merge is not
-    /// a reason to hold the terminal: its request is in the queue snapshot
-    /// and a fresh launch recovers it from the topic branch.
+    /// a graceful stop and the second forces the exit. Nothing else holds the
+    /// terminal: the queue lives in its own journal and a fresh launch reads
+    /// it back.
     pub(super) fn request_quit(&mut self) {
         if self.stopping {
             self.quit = true;

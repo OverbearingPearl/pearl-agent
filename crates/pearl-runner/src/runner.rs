@@ -14,8 +14,7 @@ use crate::tools::ToolRegistry;
 use pearl_context::fold::{Fold, KEEP_RESULTS, RESULT_STEP, fold_results};
 use pearl_context::{CacheWatch, Meter, estimate_text, truncate_output};
 use pearl_core::{Event, NodeId, NodeState, Queue, Scheduler};
-use pearl_gauge::{Gauge};
-use pearl_settings::{Settings};
+use pearl_gauge::Gauge;
 use pearl_log::{Entry, Role as EntryRole, Store, StoreError};
 use pearl_provider::ImagePart;
 use pearl_provider::{
@@ -24,6 +23,7 @@ use pearl_provider::{
 };
 use pearl_runtime::{Worker, WorkerError};
 use pearl_sandbox::{Network, Policy};
+use pearl_settings::Settings;
 use pearl_tools::Scope;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -277,7 +277,6 @@ enum RowStep {
     Ran(NodeId),
 }
 
-
 impl<P: Provider + Sync> Runner<P> {
     pub fn new(queue: Queue, provider: P, store: Store, model: impl Into<String>) -> Self {
         Self {
@@ -322,7 +321,6 @@ impl<P: Provider + Sync> Runner<P> {
         self.surface = Some(surface);
         self
     }
-
 
     /// The live configuration this runner reads.
     pub fn settings(&self) -> Settings {
@@ -372,7 +370,8 @@ impl<P: Provider + Sync> Runner<P> {
             .and_then(|r| r.current_branch())
             .unwrap_or_else(|| String::from("main"));
         let base = pearl_tools::worktree::head_sha(root).unwrap_or_default();
-        self.queue.set_default_line(&repo_root, &path, &branch, &base);
+        self.queue
+            .set_default_line(&repo_root, &path, &branch, &base);
         let tools = ToolRegistry::new(&root, policy)
             .with_net(self.net)
             .with_scope(scope)
@@ -434,7 +433,6 @@ impl<P: Provider + Sync> Runner<P> {
         self.gauge = gauge;
         self
     }
-
 
     /// The log the loop records into.
     pub fn log(&self) -> &Store {
@@ -1146,11 +1144,7 @@ impl<P: Provider + Sync> Runner<P> {
     /// whichever way the row ended. Nothing merges: the line's branch is the
     /// human's to merge with git.
     fn after_row(&mut self, id: NodeId) -> Result<(), RunnerError> {
-        let Some(line) = self
-            .queue
-            .line_of(id)
-            .and_then(|lid| self.queue.line(lid))
-        else {
+        let Some(line) = self.queue.line_of(id).and_then(|lid| self.queue.line(lid)) else {
             return Ok(());
         };
         if line.path.is_empty() {
@@ -1189,11 +1183,7 @@ impl<P: Provider + Sync> Runner<P> {
                         line.branch
                     ),
                 );
-                let before = self
-                    .queue
-                    .get(id)
-                    .and_then(|n| n.commits)
-                    .unwrap_or(0);
+                let before = self.queue.get(id).and_then(|n| n.commits).unwrap_or(0);
                 let _ = self.queue.commits_to(id, Some(before + 1));
                 let mut all = self
                     .queue
@@ -1215,11 +1205,9 @@ impl<P: Provider + Sync> Runner<P> {
                 );
             }
             Err(e) => {
-                let _ = self.queue.notice_topic(
-                    id,
-                    0,
-                    format!("git: could not commit this row: {e}"),
-                );
+                let _ =
+                    self.queue
+                        .notice_topic(id, 0, format!("git: could not commit this row: {e}"));
             }
         }
         Ok(())

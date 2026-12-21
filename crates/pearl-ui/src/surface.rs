@@ -21,11 +21,7 @@ pub(crate) fn draw(app: &App, frame: &mut ratatui::Frame) {
 ///
 /// The frame names no caret on such a screen, so the backend's hide is what
 /// parks; this is the one place the cell is spelled out.
-pub(crate) fn park(area: Rect) -> (u16, u16) {
-    (area.x, area.y.saturating_add(area.height.saturating_sub(1)))
-}
-
-fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
+pub(crate) fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     let area = frame.area();
     // The surface owns the left and right edges. Nothing painted on it may
     // borrow a character from either column, and no line has to spell out
@@ -530,7 +526,7 @@ fn styled_legend(text: &str) -> Line<'static> {
 fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
     let rows = app.picker_rows();
     let motion = app.list_motion();
-    let topic = match app.pick_kind {
+    let heading = match app.pick_kind {
         Pick::Model => format!("models  ({motion} move  ⏎ choose  a add  e edit  d drop  ␛ close)"),
         Pick::Effort => format!(
             "effort  ({motion} move  ⏎ choose  ␛ close)  {}",
@@ -540,8 +536,8 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
             format!("window  ({motion} move  ⏎ choose  ␛ close)  tokens of prompt before a fold")
         }
         // The list is opened from a row, and that row is behind the list: the
-        // topic is the only thing that says which row is being sent
-        // somewhere new. Adding has no row yet, so the topic says what it
+        // heading is the only thing that says which row is being sent
+        // somewhere new. Adding has no row yet, so the heading says what it
         // will be.
         Pick::Endpoint(row) => match row.and_then(|n| app.settings.candidates().get(n).cloned()) {
             Some(c) => format!(
@@ -551,7 +547,7 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
             None => format!("address for a new row  ({motion} move  ⏎ choose  ␛ close)"),
         },
     };
-    let mut lines = vec![Line::styled(topic, style::strong())];
+    let mut lines = vec![Line::styled(heading, style::strong())];
     // The mark and the opening cursor are the same answer, so they are read
     // from the same place: a row marked one thing and opened on another makes
     // the first press a jump.

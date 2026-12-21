@@ -84,8 +84,12 @@ fn a_removed_node_travels_as_a_removal_and_replays_removed() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("pearl-state.jsonl");
     let mut log = StateLog::open(&path).unwrap();
-    log.apply(&snapshot(&[("a", "one"), ("b", "two")], &["a", "b"], Some("b")))
-        .unwrap();
+    log.apply(&snapshot(
+        &[("a", "one"), ("b", "two")],
+        &["a", "b"],
+        Some("b"),
+    ))
+    .unwrap();
     let after = snapshot(&[("a", "one")], &["a"], Some("a"));
     assert!(log.apply(&after).unwrap());
     let delta = std::fs::read_to_string(&path).unwrap();
@@ -101,17 +105,27 @@ fn a_torn_tail_is_dropped_and_the_last_whole_state_survives() {
     let good = snapshot(&[("a", "one")], &["a"], None);
     log.apply(&good).unwrap();
     log.apply(&snapshot(&[("a", "two")], &["a"], None)).unwrap();
-    let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap();
     file.write_all(br#"{"v":1,"kind":"delta","set":"#).unwrap();
     drop(file);
 
     let read = pearl_log::state::read(&path).unwrap();
-    assert_eq!(read.snapshot.as_deref().map(value), Some(value(&snapshot(&[("a", "two")], &["a"], None))));
+    assert_eq!(
+        read.snapshot.as_deref().map(value),
+        Some(value(&snapshot(&[("a", "two")], &["a"], None)))
+    );
 
     let mut reopened = StateLog::open(&path).unwrap();
     assert_eq!(reopened.rev(), 2);
     // The torn bytes were cut away, so the next delta is a whole line again.
-    assert!(reopened.apply(&snapshot(&[("a", "three")], &["a"], None)).unwrap());
+    assert!(
+        reopened
+            .apply(&snapshot(&[("a", "three")], &["a"], None))
+            .unwrap()
+    );
     assert_eq!(
         state_of(&path),
         Some(value(&snapshot(&[("a", "three")], &["a"], None)))
@@ -144,8 +158,16 @@ fn many_deltas_compact_into_one_checkpoint_without_changing_the_state() {
         log.apply(&owned(&nodes)).unwrap();
     }
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.lines().count() < 500, "deltas were not compacted: {} lines", text.lines().count());
-    assert!(text.len() < 40_000, "compacted journal still carries every delta: {} bytes", text.len());
+    assert!(
+        text.lines().count() < 500,
+        "deltas were not compacted: {} lines",
+        text.lines().count()
+    );
+    assert!(
+        text.len() < 40_000,
+        "compacted journal still carries every delta: {} bytes",
+        text.len()
+    );
     assert!(text.lines().next().unwrap().contains(r#""kind":"base""#));
     let got = state_of(&path).unwrap();
     assert_eq!(got["nodes"]["n0"]["title"], serde_json::json!(title));
@@ -166,9 +188,12 @@ fn a_stale_prefix_is_dropped_on_open() {
     let newest = snapshot(&[("a", "two")], &["a"], None);
     let mut base_line: serde_json::Value = serde_json::from_str(base.trim()).unwrap();
     base_line["rev"] = serde_json::json!(9);
-    let line = format!("{base_line}\n{}\n", serde_json::json!({
-        "v": 1, "rev": 10, "kind": "base", "state": serde_json::from_str::<serde_json::Value>(&newest).unwrap()
-    }));
+    let line = format!(
+        "{base_line}\n{}\n",
+        serde_json::json!({
+            "v": 1, "rev": 10, "kind": "base", "state": serde_json::from_str::<serde_json::Value>(&newest).unwrap()
+        })
+    );
     std::fs::write(&path, line).unwrap();
     let reopened = StateLog::open(&path).unwrap();
     assert_eq!(
@@ -185,5 +210,8 @@ fn the_default_log_keeps_its_state_beside_it_under_the_documented_name() {
     let other = state_path(std::path::Path::new("/work/pearl-log.jsonl"));
     assert_eq!(other.file_name().unwrap(), "pearl-state.jsonl");
     let child = state_path(std::path::Path::new("/work/children/x/pearl-log.jsonl"));
-    assert_eq!(child, std::path::PathBuf::from("/work/children/x/pearl-state.jsonl"));
+    assert_eq!(
+        child,
+        std::path::PathBuf::from("/work/children/x/pearl-state.jsonl")
+    );
 }

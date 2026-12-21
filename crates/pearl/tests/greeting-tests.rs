@@ -8,12 +8,12 @@
 
 use std::sync::Mutex;
 
-use pearl_core::{Queue};
-use pearl_settings::{Settings};
+use pearl_core::Queue;
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError};
 use pearl_runner::{Policy, Runner};
 use pearl_sandbox::Network;
+use pearl_settings::Settings;
 use rstest::rstest;
 use tempfile::TempDir;
 

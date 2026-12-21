@@ -1,11 +1,11 @@
-//! Stories for work lines at the product level: work in two topics runs
+//! Stories for work lines at the product level: work on two lines runs
 //! together, while rows on one line still go one at a time.
 
-use pearl_core::{Queue};
-use pearl_settings::{Settings};
+use pearl_core::{Position, Queue, Request};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError};
 use pearl_runner::{Policy, Runner};
+use pearl_settings::Settings;
 use rstest::rstest;
 use std::path::Path;
 use std::process::Command;
@@ -63,6 +63,18 @@ fn repo() -> TempDir {
     dir
 }
 
+fn worktree(dir: &TempDir, name: &str) -> std::path::PathBuf {
+    let path = dir.path().parent().unwrap().join(format!(
+        "{}-{name}",
+        dir.path().file_name().unwrap().to_string_lossy()
+    ));
+    git(
+        dir.path(),
+        &["worktree", "add", "-q", "-b", name, path.to_str().unwrap()],
+    );
+    path
+}
+
 fn runner(dir: &TempDir, slow: Slow) -> Runner<Arc<Slow>> {
     let store = Store::open(dir.path().join("lanes.jsonl")).unwrap();
     Runner::new(Queue::new(), Arc::new(slow), store, "mock")
@@ -89,3 +101,79 @@ async fn given_two_loose_rows_when_the_lines_are_driven_then_they_run_one_after_
     );
 }
 
+#[rstest]
+#[tokio::test]
+async fn given_two_fixed_lines_when_the_lines_are_driven_then_their_rows_run_together() {
+    let dir = repo();
+    let slow = Slow::default();
+    let mut runner = runner(&dir, slow.clone());
+    let path_b = worktree(&dir, "line-b");
+    let line_b = runner.queue.add_line(pearl_core::Line::new(
+        "line-b",
+        dir.path().to_string_lossy(),
+        path_b.to_string_lossy(),
+        "line-b",
+        &pearl_tools::worktree::head_sha(dir.path()).unwrap_or_default(),
+        true,
+    ));
+    let (a, _) = runner
+        .queue
+        .place(Request::task("first line work"), Position::Last)
+        .unwrap();
+    runner
+        .queue
+        .place(
+            Request::task("second line work").with_line(line_b),
+            Position::Last,
+        )
+        .unwrap();
+
+    let ran = runner.run_lanes(2).await.unwrap();
+
+    assert_eq!(ran, 2, "one of the two lines never ran");
+    assert!(
+        slow.most.load(Ordering::SeqCst) >= 2,
+        "two fixed lines were answered one after another"
+    );
+    assert_eq!(
+        runner.queue.get(a).map(|n| n.state),
+        Some(pearl_core::NodeState::Done)
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_two_fixed_lines_and_one_lane_when_driven_then_they_run_one_after_another() {
+    let dir = repo();
+    let slow = Slow::default();
+    let mut runner = runner(&dir, slow.clone());
+    let path_b = worktree(&dir, "line-b");
+    let line_b = runner.queue.add_line(pearl_core::Line::new(
+        "line-b",
+        dir.path().to_string_lossy(),
+        path_b.to_string_lossy(),
+        "line-b",
+        &pearl_tools::worktree::head_sha(dir.path()).unwrap_or_default(),
+        true,
+    ));
+    runner
+        .queue
+        .place(Request::task("first line work"), Position::Last)
+        .unwrap();
+    runner
+        .queue
+        .place(
+            Request::task("second line work").with_line(line_b),
+            Position::Last,
+        )
+        .unwrap();
+
+    let ran = runner.run_lanes(1).await.unwrap();
+
+    assert_eq!(ran, 2);
+    assert_eq!(
+        slow.most.load(Ordering::SeqCst),
+        1,
+        "one lane let two lines run at once"
+    );
+}

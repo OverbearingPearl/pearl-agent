@@ -116,7 +116,6 @@ impl Workspace {
         rel.to_string()
     }
 
-
     /// Read a file inside the root.
     pub fn read(&self, rel: &str) -> Result<String, ToolError> {
         let path = self.resolve(rel)?;
@@ -220,5 +219,4 @@ impl Workspace {
         std::fs::write(&path, content)?;
         Ok(())
     }
-
 }

@@ -10,8 +10,8 @@
 mod app;
 pub mod picture;
 pub mod snapshot;
-pub mod terminal_copy;
 mod surface;
+pub mod terminal_copy;
 mod view;
 
 pub use pearl_terminal::screen::{Screen, pop_key_flags, push_key_flags, restore};
@@ -46,8 +46,8 @@ pub use pearl_tui::columns;
 pub use picture::{ClipboardPicture, MAX_CLIPBOARD_BYTES};
 pub use snapshot::{Snapshot, SurfaceFeed, snapshot, snapshot_text};
 pub use view::{
-    CHANGED, COMMITTED, HELD, badge, badge_of, list_lines, pane_rows,
-    prime_worktree_labels, render, report_lines, report_offset, worktree_mark,
+    CHANGED, COMMITTED, HELD, badge, badge_of, list_lines, pane_rows, render, report_lines,
+    report_offset, worktree_mark,
 };
 
 use std::io;
@@ -213,7 +213,6 @@ pub fn cursor_style(shape: pearl_vim::CursorShape) -> SetCursorStyle {
     }
 }
 
-
 /// Run the live surface until the human quits. Owns the terminal lifecycle:
 /// raw mode and the alternate screen on entry, restored on exit even on error.
 pub fn run(app: App) -> io::Result<()> {
@@ -376,7 +375,8 @@ where
     }
 
     fn resized(&mut self, columns: u16, _rows: u16) {
-        self.app.set_draft_width((columns as usize).saturating_sub(2));
+        self.app
+            .set_draft_width((columns as usize).saturating_sub(2));
     }
 
     fn before_frame(&mut self) {
@@ -468,4 +468,3 @@ where
 pub fn draw_for_test(app: &App, frame: &mut ratatui::Frame) {
     draw(app, frame);
 }
-

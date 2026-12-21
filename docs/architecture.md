@@ -151,8 +151,8 @@ flowchart TD
 
 ### Rows are flat, and a fixed line is their git worktree
 
-The queue is a flat list of rows. There is no root/topic hierarchy, no
-narrowing and no lifted hand: a row is either in the list or gone. What a row
+The queue is a flat list of rows. There is no hierarchy and no narrowing: a
+row is either in the list or gone. What a row
 belongs to is a **Line**, a first-class fixed work line that stands on a git
 worktree, a branch and a base commit. Every row has a line (`Line` is the
 unit the runner locks: two rows on one line run one after another, two lines
@@ -384,7 +384,7 @@ another house's model, a window of 90000, or `trigger`, which has no ladder.
 
 There is no notion of which pane is active. The cursor keys always move the
 queue, the reading keys always scroll the report, and each window's rule says so
-in the style in use (`j|k task⋮ f|b screen⋮ h|l level` over the queue,
+in the style in use (`j|k task⋮ f|b screen` over the queue,
 `M-j|M-k line` over the report). Layout is a separate, direct choice --
 `1` queue, `2` report, `3` both, printed once in the row because it changes
 which windows exist rather than moving either one -- so no keypress has to be
@@ -437,8 +437,8 @@ the row has already gone quiet.
 to choose between them: `c cancel` on a line under way stops whole the way a
 task does, and `c drop` on a settled row takes it off the list. Dropping a row
 touches no branch and no worktree: the commit stays on the line's branch and
-git decides what happens to it. There is no dissolve and no lift, so a key
-never has to ask whether a place has been touched.
+git decides what happens to it. There is no hidden merge and no undo key, so a
+key never has to ask whether a place has been touched.
 
 That is the whole rule, and it also decides which keys the row leaves out:
 a key that asks for words refuses at the key when the focused task cannot take
@@ -460,7 +460,7 @@ the new objective at its next boundary.
 The keys that move a window are written on that window's own rule, right-
 aligned: the name of what the window shows stays at the left, and the keys that
 move it end the same line. ` ── queue 1-2 of 9 ────  ⇧⇩ task⋮ PgUp|PgDn screen⋮
-Home|End ends⋮ ⇦⇨ level ──`. A short rule and a space open the name; a space
+Home|End ends ──`. A short rule and a space open the name; a space
 ends it, two cells of air start the hint, and two characters of rule close the
 line after it: a hint that runs
 into the corner reads as a rule that was severed rather than one that ends. The
@@ -512,10 +512,9 @@ eighty-column terminal the report's rule drew no keys at all, and a reader
 without paging keys has a window that appears not to move. `C-l` is in `?` with
 its sentence, where the width is the window's, and off the rule, where the width
 is the terminal's.
-The level keys ride on the queue's rule because the levels are the queue's
-tree. The layout keys do not: they decide which windows exist, so they belong to
-the surface, and the surface's own line is the row. A rule that named them would
-say a key moves the queue when it moves everything.
+The layout keys do not ride on either rule: they decide which windows exist, so
+they belong to the surface, and the surface's own line is the row. A rule that
+named them would say a key moves the queue when it moves everything.
 
 `?` is `help_groups()`: the same words in the table's order, and every row
 carries its sentence in both languages. The row has room for a name; a name without its meaning is a key
@@ -536,7 +535,7 @@ than the row plus notes.
 `Tab` translates the screen, and neither language is the other's shadow: the
 English is written for someone who has never read this repository, the Chinese
 for someone who has never read it in English. A word the project invented --
-the hand, a level, steer, nest -- is explained where it is used, because a
+a line, steer, hold, settle -- is explained where it is used, because a
 glossary the reader has to open first is a key they never press. The two
 languages are one table, not two: a row
 that exists in English and not in Chinese is a key the Chinese reader never
@@ -693,7 +692,7 @@ hard-limit continuation opens a row only from a block that named its gap.
 
 ### A row is flat, and a line is a git worktree
 
-The list has one level: every row is drawn at the same indent, and no key
+The list is flat: every row is drawn at the same indent, and no key
 steps into or out of anything. A row belongs to a fixed **Line**, and the line
 is the only work boundary: the runner locks a line while one of its rows runs,
 so two rows on one line stay serial while two lines progress together. The
@@ -798,7 +797,7 @@ No request ever reads state entries, so the list costs the model nothing.
 The state carries the list and not the transcript: a row's answer, its thinking
 and its rounds are the entries written when they happened, and a resume reads
 them back from there, stamped with the task that spoke them (ADR 33). The watcher samples the queue's write revision instead of serializing
-the whole tree every tick, and writes only the nodes and top-level fields that
+the whole queue every tick, and writes only the nodes and top-level fields that
 moved. A workspace written by an older version still restores from the newest
 queue snapshot in its log; the journal is read first, and the log is the
 fallback. The `pearl-log.jsonl` a long night used to grow -- hundreds of
@@ -1053,8 +1052,8 @@ read at three scopes, so the readings add up instead of being three opinions:
   rather than running off the edge of the pane. A bill with no subject says a
   round was expensive and not what it bought, so the work comes first and the
   numbers follow it;
-- a **task** carries its total on its queue row, and a child's rounds are charged
-  to the child -- a parent is not billed twice for work it delegated;
+- a **task** carries its total on its queue row: every row pays for its own
+  rounds;
 - the **directory** total sits on the status line.
 
 A count climbs the units and stops at `m`: `900`, `12.4k`, `1.5m`. `1456.7k` is
@@ -1208,16 +1207,16 @@ only motion changes: `a`, `i`, `s`, `n`, `t`, `r`, `/`, `T`, `m`, `e`, `w`,
 `S`, space and `:` mean the same thing in all three, so learning a second style
 is learning four keys rather than a second tool.
 
-- **plain**: arrows move, Left/Right change level, Alt+Up/Down read back,
+- **plain**: arrows move, Alt+Up/Down read back,
   `PgUp`/`PgDn` and `Home`/`End` reach a screen and an end. Those two keys are
   fn-combinations on a MacBook, which is exactly why the other two styles never
   ask for them: the plain keyboard is the one that has a page key on it.
-- **vim**: `j`/`k`, `h`/`l` for levels, `f`/`b` and `C-d`/`C-u` to read,
-  `gg`/`G` for the ends. `h` is a level here, so pausing is `space` in every
-  style: a key that moves in one keyboard and pauses in another is the one
+- **vim**: `j`/`k`, `f`/`b` and `C-d`/`C-u` to read,
+  `gg`/`G` for the ends. `h` is not bound in the list, so pausing is `space` in
+  every style: a key that moves in one keyboard and pauses in another is the one
   collision the table cannot absorb.
 - **emacs**: `C-n`/`C-p`, `M-v`/`C-v` to read, `M-/`/`M-\` for the queue's
-  ends and `M-<`/`M->` for the report's, `^` up a level (dired's own key),
+  ends and `M-<`/`M->` for the report's,
   `C-x o` for the other window, `C-l` recentre, and `C-g` quits whatever is
   pending -- inside a draft it puts the words down, as `Esc` does.
 
@@ -1458,12 +1457,11 @@ than the row.
 ### The node state machine
 
 A node is `Queued`, `Running`, `AwaitingInput`, `Paused`, `Done`, `Failed`, or
-`Cancelled`. `Running` is composite: it executes, drains steering at a boundary,
-and waits on its children. Two hard guarantees: steering injects at a boundary,
-never mid-token; a paused node's frame and the queue are persisted outside the
-model context, so "do not forget" is a system guarantee. A parent finishes only
-when every child has settled or is paused waiting for the human: a child that
-spent its rounds is not work the parent is still doing (ADR 61).
+`Cancelled`. `Running` is one row's round loop: it executes, drains steering at a
+boundary, and settles on its own. Two hard guarantees: steering injects at a
+boundary, never mid-token; a paused node's frame and the queue are persisted
+outside the model context, so "do not forget" is a system guarantee. There are
+no parent rows to wait on: a row settles when its own work does (ADR 138).
 
 A row is not stopped by its round count, and a row that stops leaves a line.
 The stop that used to exist here bought one more round to say what it was for
@@ -1472,10 +1470,11 @@ and the line the row writes when it settles.
 
 ### Editing the queue
 
-A task is written with `a` (append at the end of the list) or `i` (insert
-just after the focused row); `r` rewrites a live objective in place and `s`
+A task is written with `a` (insert just after the focused row, or at the end
+when nothing is focused) or `i` (put it at the front of the list); `r`
+rewrites a live objective in place and `s`
 steers a queued or running row or answers a waiting question. There is no
-lifted hand and no separate draft type: `Request` is a new task not yet
+separate draft type: `Request` is a new task not yet
 placed, and `Position` is simply `After` the focus, `Last` at the end, or
 `Now` at the front. Placing refuses a title with nothing in it
 (`QueueError::Empty`), because a row with no text costs a request with no
@@ -1484,7 +1483,7 @@ what is missing.
 
 Placing is not starting. Words a human writes land **held**: the row stands
 where they placed it, wears `⋄` rather than the `◌` of a row the runner is
-about to lift, and nothing is spent until they press `␠` -- which is also how a
+about to pick up, and nothing is spent until they press `␠` -- which is also how a
 paused row goes on, so one key means "let this row work". `!` resumes the work
 that had already begun -- paused rows and questions left waiting -- without
 touching held `⋄` rows the human wrote and has not started: work the runner
@@ -1513,7 +1512,7 @@ under way.
 ### One queue, several holders
 
 The surface and the runners are the same log. `Queue` is a handle over one
-tree behind a mutex, so the surface edits what the runners drain and neither
+queue behind a mutex, so the surface edits what the runners drain and neither
 holds a copy (ADR 17). A launch forks one runner per work line, and each runner
 claims a row whose line nobody holds, then keeps that line until the row
 settles: two lines progress together while rows on one line stay serial. The

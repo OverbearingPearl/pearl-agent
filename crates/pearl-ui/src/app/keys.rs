@@ -21,8 +21,8 @@ impl App {
         self.settle_page();
     }
 
-    /// The key itself. Every path out of it -- a motion, a level, a take, a
-    /// quit -- ends at `handle_key`, which is where the page learns whether the
+    /// The key itself. Every path out of it -- a motion, a take, a quit --
+    /// ends at `handle_key`, which is where the page learns whether the
     /// task under it is still the same task.
     pub(super) fn answer_key(&mut self, key: KeyEvent) {
         let mut key = spelled(key);
@@ -520,9 +520,7 @@ impl App {
                         Some(NodeState::Queued) | Some(NodeState::Running) => {
                             self.prompt(InputKind::Steer(id))
                         }
-                        Some(found) => {
-                            self.refused("steer", pearl_core::Verb::Steer, id, found)
-                        }
+                        Some(found) => self.refused("steer", pearl_core::Verb::Steer, id, found),
                         None => {}
                     }
                 }
@@ -543,11 +541,9 @@ impl App {
                 self.read_text = None;
                 self.read_title = None;
             }
-            // Rewrite the focused task where it stands. Moving it through the
-            // hand would lose the two things this keeps: its place on the list
-            // and the work already done on it.
-            // With a task in hand `r` renames it. The rename used to sit on
-            // `⏎`, which the queue's own level group already means "go inside
+            // Rewrite the focused task where it stands: it keeps its place on
+            // the list and the work already done on it. The rename used to sit
+            // on `⏎`, which the queue's own group already means "go inside
             // this task" -- one key cannot be two promises.
             KeyCode::Char('r') => {
                 if let Some(id) = self.target("rewrite") {
@@ -611,7 +607,7 @@ impl App {
             // work: stopping it takes the row away instead of refusing, so the
             // list can be cleared without another key. The reading comes from
             // `c_verb`, the same question the row's own word is drawn from --
-            // this key used to go by the form alone, so on a finished topic it
+            // this key used to decide by state alone, so on a finished row it
             // took the row apart while the row said `cancel`.
             KeyCode::Char('c') => {
                 if let Some(id) = self.target("cancel") {
@@ -1303,8 +1299,8 @@ impl App {
 }
 
 /// What `! resume` says a press did. The count comes from the queue
-/// (`pearl_core::Resumed`), never from counting events: a topic opens for its
-/// parts and runs nothing, and a row a launch both held and paused is one row.
+/// (`pearl_core::Resumed`), never from counting events: a row a launch both
+/// held and paused is still one row.
 /// The sentence names what was given up, because a pressed question cannot be
 /// taken back.
 fn resume_said(resumed: &pearl_core::Resumed) -> String {

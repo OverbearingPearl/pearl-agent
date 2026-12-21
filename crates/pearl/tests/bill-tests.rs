@@ -7,8 +7,7 @@
 //! human reading it as "this round used ten thousand tokens" is reading a bill
 //! that does not say that. The bill says both: what it added, and what it read.
 
-use pearl_core::{Queue};
-use pearl_settings::{Settings};
+use pearl_core::Queue;
 use pearl_gwt::gwt;
 use pearl_log::Store;
 use pearl_provider::{
@@ -16,6 +15,7 @@ use pearl_provider::{
 };
 use pearl_runner::{Policy, Runner};
 use pearl_sandbox::Network;
+use pearl_settings::Settings;
 use rstest::rstest;
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -147,11 +147,7 @@ fn snapshot_of(app: &App, buffer: &Buffer, kept: &Arc<Mutex<Option<Flattened>>>)
     // The list text comes from the pane's own layout cache: the frame has
     // just been drawn, and laying the same rows out a second time to flatten
     // them to text was most of what a frame with work moving on it spent.
-    let list = (*crate::view::cached_list_text(
-        app,
-        area.width.saturating_sub(6) as usize,
-    ))
-    .clone();
+    let list = (*crate::view::cached_list_text(app, area.width.saturating_sub(6) as usize)).clone();
     Snapshot {
         width: area.width,
         height: area.height,

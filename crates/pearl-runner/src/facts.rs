@@ -5,8 +5,8 @@
 //! compact status line appended to each request. Everything is rebuilt from
 //! the row and kept short, so it never turns into a second prompt.
 
-use pearl_core::{Node};
-use pearl_cost::{tokens};
+use pearl_core::Node;
+use pearl_cost::tokens;
 
 /// The page a round wrote to stand in for the rounds before it.
 pub fn carry(said: &str) -> Option<String> {

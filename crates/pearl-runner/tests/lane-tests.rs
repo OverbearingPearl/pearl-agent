@@ -44,11 +44,10 @@ fn repo() -> TempDir {
 }
 
 fn worktree(dir: &TempDir, name: &str) -> std::path::PathBuf {
-    let path = dir
-        .path()
-        .parent()
-        .unwrap()
-        .join(format!("{}-{name}", dir.path().file_name().unwrap().to_string_lossy()));
+    let path = dir.path().parent().unwrap().join(format!(
+        "{}-{name}",
+        dir.path().file_name().unwrap().to_string_lossy()
+    ));
     git(
         dir.path(),
         &["worktree", "add", "-q", "-b", name, path.to_str().unwrap()],
@@ -118,7 +117,7 @@ fn runner(dir: &TempDir, slow: Slow) -> Runner<Arc<Slow>> {
 #[rstest]
 #[tokio::test]
 async fn given_two_fixed_lines_when_the_lines_are_driven_then_their_rows_run_together_in_own_worktrees()
-{
+ {
     let dir = repo();
     let slow = Slow::default();
     let mut runner = runner(&dir, slow.clone());
@@ -137,7 +136,10 @@ async fn given_two_fixed_lines_when_the_lines_are_driven_then_their_rows_run_tog
         .unwrap();
     runner
         .queue
-        .place(Request::task("second line work").with_line(line_b), Position::Last)
+        .place(
+            Request::task("second line work").with_line(line_b),
+            Position::Last,
+        )
         .unwrap();
 
     runner.run_lanes(2).await.unwrap();

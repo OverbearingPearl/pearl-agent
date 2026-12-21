@@ -18,8 +18,8 @@ impl Scheduler {
         Self
     }
 
-    /// Start the next queued top-level task, if any. Returns the task and the
-    /// events its dispatch produced.
+    /// Start the next queued task, if any. Returns the task and the events
+    /// its dispatch produced.
     pub fn dispatch_next(&self, queue: &mut Queue) -> Option<(NodeId, Vec<Event>)> {
         let id = queue.next_queued()?;
         let events = queue.start(id).ok()?;

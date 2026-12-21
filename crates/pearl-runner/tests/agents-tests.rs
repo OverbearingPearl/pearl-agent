@@ -3,11 +3,11 @@
 //! the system prefix.
 
 use pearl_core::{NodeState, Queue};
-use pearl_settings::{Settings};
 use pearl_gwt::gwt;
 use pearl_log::{Role as EntryRole, Store};
 use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError, ToolCall};
 use pearl_runner::{Network, Policy, Runner, ground};
+use pearl_settings::Settings;
 use std::sync::Mutex;
 use tempfile::TempDir;
 

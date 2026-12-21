@@ -4,11 +4,11 @@
 //! human's to read; it is not a message the model had, and an endpoint that
 //! returns it rejects it as input on the next request.
 
-use pearl_core::{Queue};
-use pearl_settings::{Settings};
+use pearl_core::Queue;
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError, Role};
 use pearl_runner::Runner;
+use pearl_settings::Settings;
 use rstest::rstest;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

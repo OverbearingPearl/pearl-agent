@@ -23,9 +23,9 @@ two lines run beside each other. The default line is the launch directory on
 its current branch. A row's end commits its changes on its line's branch;
 merging, rebasing or removing a worktree is plain git.
 
-- `a` appends a task; `i` inserts one just after the focused row; `r` rewrites
-  a live objective; `s` steers a queued or running row, or answers a waiting
-  question.
+- `a` adds a task just after the focused row (at the end when nothing is
+  focused); `i` puts one at the front of the list; `r` rewrites a live
+  objective; `s` steers a queued or running row, or answers a waiting question.
 - `␠` pauses or starts a row. A just-written row waits in `⋄` until released.
 - `!` lets every stopped row go on: paused rows and waiting questions resume,
   while `⋄` rows you wrote and never started stay where they are.
@@ -95,8 +95,8 @@ a conversation — a name is a promise the file is there, and a typo or wrong tr
 is said out loud rather than answered with a new conversation in a place you
 were not looking — and only `--fresh` begins one at that path. A launch carries
 on with what the directory left: unfinished tasks stay held. `!` resumes the
-work that had already begun -- paused rows and questions left waiting, in every
-topic -- while the `⋄` rows you wrote and never started stay held until their
+work that had already begun -- paused rows and questions left waiting in the
+queue -- while the `⋄` rows you wrote and never started stay held until their
 own `␠`.
 
 A `--log` on a file named by a fresh start opens the run that start left behind;

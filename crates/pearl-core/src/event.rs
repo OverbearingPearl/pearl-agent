@@ -20,13 +20,9 @@ pub enum Event {
     SteeringInjected { id: NodeId, text: String },
     /// A task was appended (follow-up).
     Appended { id: NodeId, title: String },
-    /// A task preempted another, saving its frame.
-    Preempted { paused: NodeId, urgent: NodeId },
     /// A paused task resumed, restoring its frame.
     Resumed { id: NodeId },
-    /// A child finished; the parent may now be able to finish.
-    ChildSettled { parent: NodeId, child: NodeId },
-    /// A placed-but-unstarted task was withdrawn back into a draft.
+    /// A placed-but-unstarted task was withdrawn from the list.
     Withdrawn { id: NodeId },
     /// A task was held: paused if running, or marked held if queued.
     Held { id: NodeId },

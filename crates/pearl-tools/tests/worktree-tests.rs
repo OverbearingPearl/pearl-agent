@@ -1,0 +1,228 @@
+//! Stories for the git facts a fixed work line stands on: reading a
+//! repository, seeing what changed, and committing a line's worktree without
+//! merging anything behind the human's back.
+
+#![cfg(not(windows))]
+
+use pearl_tools::worktree::{
+    CommitOutcome, commit_worktree, conflict_paths, dirty_paths, discover, head_sha, in_merge,
+    require,
+};
+use rstest::rstest;
+use std::path::Path;
+use std::process::Command;
+use tempfile::TempDir;
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .args(["-c", "protocol.file.allow=always"])
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "tester")
+        .env("GIT_AUTHOR_EMAIL", "tester@example.com")
+        .env("GIT_COMMITTER_NAME", "tester")
+        .env("GIT_COMMITTER_EMAIL", "tester@example.com")
+        .output()
+        .expect("git");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn repo() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    git(dir.path(), &["init", "-q", "-b", "main"]);
+    std::fs::write(dir.path().join("a.txt"), "base").unwrap();
+    git(dir.path(), &["add", "a.txt"]);
+    git(dir.path(), &["commit", "-qm", "base"]);
+    dir
+}
+
+fn commit_count(dir: &Path) -> usize {
+    let out = Command::new("git")
+        .args(["-c", "protocol.file.allow=always"])
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-list", "--count", "HEAD"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
+}
+
+#[rstest]
+fn given_a_plain_directory_when_it_is_required_then_it_is_refused() {
+    let dir = TempDir::new().unwrap();
+    let err = require(dir.path()).expect_err("a plain directory was taken as a repository");
+    assert!(err.to_string().contains("not a git repository"), "{err}");
+    assert!(discover(dir.path()).is_none());
+}
+
+#[rstest]
+fn given_a_subdirectory_of_a_repository_when_it_is_required_then_it_is_refused() {
+    let dir = repo();
+    let sub = dir.path().join("src");
+    std::fs::create_dir(&sub).unwrap();
+    let err = require(&sub).expect_err("a subdirectory was taken as the repository root");
+    assert!(err.to_string().contains("not a repository root"), "{err}");
+    assert!(discover(&sub).is_none());
+}
+
+#[rstest]
+fn given_a_repository_when_discovered_then_its_root_and_branch_are_read() {
+    let dir = repo();
+    let found = discover(dir.path()).expect("no repository found");
+    assert_eq!(
+        std::fs::canonicalize(&found.root).unwrap(),
+        std::fs::canonicalize(dir.path()).unwrap()
+    );
+    assert_eq!(found.current_branch().as_deref(), Some("main"));
+    assert_eq!(
+        found.current_head(),
+        head_sha(dir.path()),
+        "the branch's head and the commit disagree"
+    );
+    let sha = head_sha(dir.path()).unwrap();
+    assert_eq!(sha.len(), 40, "head is not a full commit id: {sha}");
+}
+
+#[rstest]
+fn given_a_detached_head_when_the_branch_is_named_then_the_short_commit_is_said() {
+    let dir = repo();
+    let sha = head_sha(dir.path()).unwrap();
+    git(dir.path(), &["checkout", "-q", "--detach"]);
+    let found = discover(dir.path()).unwrap();
+    assert_eq!(found.current_branch().as_deref(), Some(&sha[..7]));
+}
+
+#[rstest]
+fn given_staged_unstaged_and_untracked_changes_when_read_then_all_real_paths_are_named() {
+    let dir = repo();
+    std::fs::write(dir.path().join("a.txt"), "changed").unwrap();
+    std::fs::write(dir.path().join("new.txt"), "new").unwrap();
+    std::fs::write(dir.path().join("staged.txt"), "staged").unwrap();
+    git(dir.path(), &["add", "staged.txt"]);
+    std::fs::create_dir_all(dir.path().join(".pearl-out/x")).unwrap();
+    std::fs::write(dir.path().join(".pearl-out/x/scratch"), "scratch").unwrap();
+
+    let mut paths = dirty_paths(dir.path());
+    paths.sort();
+    assert_eq!(paths, ["a.txt", "new.txt", "staged.txt"]);
+}
+
+#[rstest]
+fn given_a_clean_worktree_when_committed_then_there_is_nothing_to_commit() {
+    let dir = repo();
+    assert_eq!(
+        commit_worktree(dir.path(), "line: row").unwrap(),
+        CommitOutcome::Empty
+    );
+    assert_eq!(commit_count(dir.path()), 1);
+}
+
+#[rstest]
+fn given_changes_when_a_line_commits_then_the_commit_holds_every_path() {
+    let dir = repo();
+    std::fs::write(dir.path().join("a.txt"), "changed").unwrap();
+    std::fs::write(dir.path().join("b.txt"), "new").unwrap();
+
+    let outcome = commit_worktree(dir.path(), "main: change the files").unwrap();
+
+    let (head, mut paths) = match outcome {
+        CommitOutcome::Committed { head, paths } => (head, paths),
+        other => panic!("expected a commit, got {other:?}"),
+    };
+    paths.sort();
+    assert_eq!(paths, ["a.txt", "b.txt"]);
+    assert_eq!(Some(head), head_sha(dir.path()));
+    assert_eq!(commit_count(dir.path()), 2);
+    let log = Command::new("git")
+        .arg("-C")
+        .arg(dir.path())
+        .args(["log", "-1", "--format=%s"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&log.stdout).trim(),
+        "main: change the files"
+    );
+}
+
+#[rstest]
+fn given_a_merge_conflict_when_committed_then_the_paths_are_named_and_nothing_lands() {
+    let dir = repo();
+    git(dir.path(), &["checkout", "-q", "-b", "other"]);
+    std::fs::write(dir.path().join("a.txt"), "other side").unwrap();
+    git(dir.path(), &["commit", "-qam", "other"]);
+    git(dir.path(), &["checkout", "-q", "main"]);
+    std::fs::write(dir.path().join("a.txt"), "main side").unwrap();
+    git(dir.path(), &["commit", "-qam", "main"]);
+    let merge = Command::new("git")
+        .arg("-C")
+        .arg(dir.path())
+        .args(["merge", "other"])
+        .output()
+        .unwrap();
+    assert!(!merge.status.success(), "the merge did not conflict");
+    assert!(in_merge(dir.path()));
+    assert_eq!(conflict_paths(dir.path()), ["a.txt"]);
+
+    let outcome = commit_worktree(dir.path(), "main: merged").unwrap();
+    assert_eq!(
+        outcome,
+        CommitOutcome::Conflicts(vec![String::from("a.txt")])
+    );
+    assert!(
+        in_merge(dir.path()),
+        "the conflicted merge was committed away"
+    );
+
+    std::fs::write(dir.path().join("a.txt"), "resolved").unwrap();
+    git(dir.path(), &["add", "a.txt"]);
+    assert!(conflict_paths(dir.path()).is_empty());
+    let outcome = commit_worktree(dir.path(), "main: merged").unwrap();
+    assert!(
+        matches!(outcome, CommitOutcome::Committed { .. }),
+        "the resolved merge did not commit: {outcome:?}"
+    );
+    assert!(!in_merge(dir.path()));
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("a.txt")).unwrap(),
+        "resolved"
+    );
+}
+
+#[rstest]
+fn given_submodules_when_paths_are_read_then_the_submodule_is_named() {
+    let dir = repo();
+    std::fs::create_dir_all(dir.path().join("sub")).unwrap();
+    git(dir.path(), &["init", "-q", "-b", "main", "sub"]);
+    git(
+        dir.path().join("sub").as_path(),
+        &["config", "user.name", "tester"],
+    );
+    git(
+        dir.path().join("sub").as_path(),
+        &["config", "user.email", "tester@example.com"],
+    );
+    std::fs::write(dir.path().join("sub/s.txt"), "sub").unwrap();
+    git(dir.path().join("sub").as_path(), &["add", "s.txt"]);
+    git(dir.path().join("sub").as_path(), &["commit", "-qm", "sub"]);
+    git(dir.path(), &["submodule", "add", "-q", "./sub", "deps/sub"]);
+    git(dir.path(), &["commit", "-qm", "add submodule"]);
+
+    let label = pearl_tools::worktree::remember_worktree_label_from_paths(
+        dir.path(),
+        dir.path(),
+        &[String::from("deps/sub/s.txt")],
+    );
+    assert_eq!(label.as_deref(), Some("deps/sub"));
+    let other = pearl_tools::worktree::remember_worktree_label_from_paths(
+        dir.path(),
+        dir.path(),
+        &[String::from("a.txt")],
+    );
+    assert_eq!(other, None, "a path outside every submodule named one");
+}

@@ -10,8 +10,8 @@
 use super::*;
 use crate::style;
 use pearl_core::{Node, NodeState};
-use pearl_cost::{Cost};
-use pearl_gauge::{Charge};
+use pearl_cost::Cost;
+use pearl_gauge::Charge;
 use ratatui::text::{Line, Span};
 use std::collections::BTreeSet;
 

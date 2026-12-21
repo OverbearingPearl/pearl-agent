@@ -1224,9 +1224,7 @@ impl Store {
     /// The same reading, from a log this store does not own: a child's report
     /// is read where the child wrote it.
     pub fn read_restore_at(path: &Path) -> Result<Vec<Entry>> {
-        Self::read_restore_where_at(path, |role, _| {
-            !matches!(role, Role::Tool | Role::Queue)
-        })
+        Self::read_restore_where_at(path, |role, _| !matches!(role, Role::Tool | Role::Queue))
     }
 
     /// What restoring the list needs from the conversation: the newest queue
@@ -1241,8 +1239,7 @@ impl Store {
     /// The same reading, from a log this store does not own.
     pub fn read_restore_reports_at(path: &Path) -> Result<Vec<Entry>> {
         Self::read_restore_where_at(path, |role, task| {
-            task.is_some()
-                && matches!(role, Role::Assistant | Role::Reasoning | Role::Bill)
+            task.is_some() && matches!(role, Role::Assistant | Role::Reasoning | Role::Bill)
         })
     }
 

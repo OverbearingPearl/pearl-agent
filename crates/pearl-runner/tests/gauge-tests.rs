@@ -1,13 +1,12 @@
 //! Stories for the runner reporting what the window holds.
 
-use pearl_core::{Queue};
-use pearl_gauge::{Gauge};
-use pearl_settings::{Settings};
+use pearl_core::Queue;
+use pearl_gauge::Gauge;
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError, Usage};
 use pearl_runner::Runner;
+use pearl_settings::Settings;
 use rstest::rstest;
-use std::sync::atomic::Ordering;
 use tempfile::TempDir;
 
 /// A row that reads one file and writes the page that replaces the round: a

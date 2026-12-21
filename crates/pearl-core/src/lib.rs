@@ -53,6 +53,6 @@ pub use event::Event;
 pub use id::NodeId;
 pub use node::{Frame, Line, Node, NodeState, Position, Report, Request, Steering};
 pub use plan::Plan;
-pub use queue::{ViewRows, Queue, QueueError, Resumed};
+pub use queue::{Queue, QueueError, Resumed, ViewRows};
 pub use scheduler::Scheduler;
 pub use verb::Verb;

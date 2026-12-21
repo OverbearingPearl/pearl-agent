@@ -35,7 +35,10 @@ fn reading_a_large_log_leaves_an_index_that_names_every_record() {
     let disk: serde_json::Value = serde_json::from_slice(&saved).unwrap();
     assert_eq!(disk["v"], 1);
     assert_eq!(disk["lines"].as_array().unwrap().len(), 9);
-    assert_eq!(disk["scanned"].as_u64().unwrap(), std::fs::metadata(&path).unwrap().len());
+    assert_eq!(
+        disk["scanned"].as_u64().unwrap(),
+        std::fs::metadata(&path).unwrap().len()
+    );
 }
 
 #[test]
@@ -109,7 +112,9 @@ fn restoring_a_list_skips_the_huge_notes_that_are_not_a_report() {
     store.append(Role::Assistant, "the answer").unwrap();
     store.append(Role::Reasoning, "the thinking").unwrap();
     store.in_task(None);
-    store.append(Role::User, "a note that is not a report").unwrap();
+    store
+        .append(Role::User, "a note that is not a report")
+        .unwrap();
 
     let reports = Store::read_restore_reports_at(&path).unwrap();
     assert!(

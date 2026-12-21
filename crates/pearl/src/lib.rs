@@ -405,8 +405,8 @@ pub fn keep_before_fresh(path: &std::path::Path) -> std::io::Result<Option<PathB
 /// names the same ground the runner is held to.
 pub const RUNNER_POLICY: Policy = Policy::WorkspaceWrite;
 
-/// How many work lines one launch may run at once. A topic is a line and the
-/// bare rows under the root share one more; rows inside a line stay serial.
+/// How many work lines one launch may run at once. Every row belongs to one
+/// line; rows on a line stay serial while lines run beside each other.
 pub const LINES: usize = 4;
 
 #[allow(clippy::too_many_arguments)]

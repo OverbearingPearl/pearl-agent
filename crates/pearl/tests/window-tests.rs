@@ -2,9 +2,9 @@
 //! screen says nothing about how long it took to accumulate; these windows
 //! name their own span and count only the bills that fell inside it.
 
-use pearl_core::{Queue};
-use pearl_cost::{Cost};
-use pearl_gauge::{Gauge};
+use pearl_core::Queue;
+use pearl_cost::Cost;
+use pearl_gauge::Gauge;
 use pearl_gwt::gwt;
 use pearl_price::{Card, Rate};
 use pearl_ui::App;

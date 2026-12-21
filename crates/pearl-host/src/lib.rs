@@ -5,11 +5,11 @@
 //! terminal is opened and nothing here depends on the TUI.
 
 use pearl_core::{Event, NodeId, NodeState, Position, Queue, QueueError, Request};
-use pearl_settings::{Settings};
 use pearl_log::{Entry, Role, StateLog, Store, StoreError};
 use pearl_provider::Provider;
 pub use pearl_runner::{Network, Policy};
 use pearl_runner::{Runner, RunnerError};
+use pearl_settings::Settings;
 use std::path::{Path, PathBuf};
 
 pub use pearl_runner::ground::words as ground_words;

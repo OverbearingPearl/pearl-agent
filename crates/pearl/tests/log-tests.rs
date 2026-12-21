@@ -406,8 +406,8 @@ impl pearl_provider::Provider for Spender {
 #[tokio::test]
 async fn given_a_task_that_answered_and_spent_when_the_window_is_reopened_then_the_report_comes_back()
  {
-    use pearl_core::{Queue};
-    use pearl_settings::{Settings};
+    use pearl_core::Queue;
+    use pearl_settings::Settings;
 
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("night.jsonl");

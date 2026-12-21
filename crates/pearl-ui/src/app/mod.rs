@@ -14,9 +14,9 @@ use ratatui::layout::Rect;
 
 use crate::draft;
 use pearl_core::{NodeId, NodeState, Position, Queue, QueueError, Request};
-use pearl_gauge::{Gauge};
-use pearl_settings::{Effort, Keys, Settings};
+use pearl_gauge::Gauge;
 use pearl_price::Card;
+use pearl_settings::{Effort, Keys, Settings};
 use pearl_text::{Buffer, Code, Command, Encoding, Key, KeyMap, Outcome, Plain};
 use pearl_tools::Scope;
 
@@ -100,8 +100,8 @@ fn motion(
     }
 }
 
-/// The three windows' rules in the style the human chose, in the order a hand
-/// uses them: a line, a page, the ends, the level. `capable` is the terminal's
+/// The two windows' rules in the style the human chose, in the order a hand
+/// uses them: a line, a page, the ends. `capable` is the terminal's
 /// own answer -- a legacy terminal cannot send `Ctrl+Shift+v`, so the emacs
 /// report names the key it can send instead.
 fn motions(style: Keys, capable: bool) -> Vec<Motion> {
@@ -125,18 +125,6 @@ fn motions(style: Keys, capable: bool) -> Vec<Motion> {
                 "the oldest line and back to the newest",
                 "最旧的一行和回到最新",
             ),
-            motion(
-                "level",
-                "⇦|u|⌫",
-                "out a level: the words go beside the row",
-                "退出一层：内容写在它旁边",
-            ),
-            motion(
-                "level",
-                "⇨|⏎",
-                "in a level: the words go inside the row",
-                "进到里面：内容写进这一行",
-            ),
         ],
         Keys::Vim => vec![
             motion("queue", "j|k", "one task", "上下一个任务"),
@@ -156,18 +144,6 @@ fn motions(style: Keys, capable: bool) -> Vec<Motion> {
                 "M-gg|M-G",
                 "the oldest line and back to the newest",
                 "最旧的一行和回到最新",
-            ),
-            motion(
-                "level",
-                "h|u|⌫",
-                "out a level: the words go beside the row",
-                "退出一层：内容写在它旁边",
-            ),
-            motion(
-                "level",
-                "l|⏎",
-                "in a level: the words go inside the row",
-                "进到里面：内容写进这一行",
             ),
         ],
         Keys::Emacs => vec![
@@ -204,18 +180,6 @@ fn motions(style: Keys, capable: bool) -> Vec<Motion> {
                 "in a draft, the caret's row mid, top and bottom",
                 "草稿里光标行居中、顶、底",
             ),
-            motion(
-                "level",
-                "^|u|⌫",
-                "out a level: the words go beside the row",
-                "退出一层：内容写在它旁边",
-            ),
-            motion(
-                "level",
-                "⏎",
-                "in a level: the words go inside the row",
-                "进到里面：内容写进这一行",
-            ),
         ],
     }
 }
@@ -224,8 +188,7 @@ fn motions(style: Keys, capable: bool) -> Vec<Motion> {
 fn window_names(window: &str) -> &'static str {
     match window {
         "queue" => "队列",
-        "report" => "报告",
-        _ => "层级",
+        _ => "报告",
     }
 }
 
@@ -1078,7 +1041,6 @@ fn price_usage(cost: &pearl_cost::Cost) -> pearl_price::Usage {
 
 impl App {
     pub fn new(queue: Queue) -> Self {
-        crate::view::prime_worktree_labels(&queue);
         let report_of = queue.focus();
         Self {
             queue,
@@ -1474,9 +1436,9 @@ impl App {
         match outcome {
             Ok(value) => {
                 self.notice = None;
-                // A verb that ends the row under the cursor -- `c cancel`, the
-                // last part of a topic, an answer that closes the whole line of
-                // work -- hands the cursor on in the same keystroke. The rule
+                // A verb that ends the row under the cursor -- `c cancel` or
+                // `c drop`, an answer that closes the row's work -- hands the
+                // cursor on in the same keystroke. The rule
                 // is the frame loop's `follow`, not a second one: a settle the
                 // human asked for is the same settle the runner makes, and
                 // leaving it to the next frame meant the page under the cursor
@@ -1647,7 +1609,6 @@ impl App {
         });
     }
 
-
     /// The focused id, or a notice saying there is nothing to act on.
     fn target(&mut self, verb: &str) -> Option<NodeId> {
         match self.focused() {
@@ -1658,17 +1619,6 @@ impl App {
             }
         }
     }
-
-    /// The level the human's words land on, in the words a line can carry:
-    /// `at the root`, or the name of the row that holds them.
-    ///
-    /// Asked of the queue rather than kept here, because the queue is what
-    /// `place` reads: a label written from a second copy of the answer is a
-    /// label that can promise a level the row will not land on.
-    fn level_said(&self) -> String {
-        String::from("at the root")
-    }
-
     /// The line a landing leaves behind: where the row went, and the one key
     /// it is owed when it is stopped.
     fn landed(&self, said: &str, _level: Option<NodeId>, waits: bool) -> String {
@@ -1718,8 +1668,8 @@ impl App {
     /// Where the cursor goes when the task under it settles, and where it goes
     /// when it is standing on no row at all.
     ///
-    /// Two jobs, because a cursor with no row of the level under it is the same
-    /// failure as a cursor left on a row that is over: every key that names a
+    /// Two jobs, because a cursor with no row under it is the same failure as
+    /// a cursor left on a row that is over: every key that names a
     /// row answers "nothing is focused", and the screen has no lit line. Both
     /// are settled here, once a frame, so no path that moves the cursor has to
     /// remember to repair it.
@@ -1739,13 +1689,6 @@ impl App {
         // where everything waits for the human still has a first row, and
         // that is where the cursor belongs.
         //
-        // A topic is never a place to park: it names a line of work and runs
-        // none of it, so standing on one reads an empty page, and it leaves
-        // the cursor behind when a part settles -- a topic's own state turns
-        // once, when its last part is done, so the parts finishing under a
-        // parked cursor move nothing. What the cursor wants is the first row
-        // inside it that does move. A held place hides everything inside it,
-        // because the scheduler does not go in either.
         fn first_below(queue: &Queue, id: NodeId, waited: bool) -> Option<NodeId> {
             let node = queue.get(id)?;
             let over = matches!(
@@ -1811,13 +1754,11 @@ impl App {
                 .and_then(|id| self.queue.get(id).map(|n| (id, n.state)));
             return;
         }
-        // The cursor is on no row of this level: it stepped out of a topic
-        // and back onto a level that does not draw the row it stood on, or
-        // a row was taken while the level changed under it. Nothing on the
-        // screen can be acted on until it stands somewhere, so it takes
-        // the nearest row that still has work, else the first row there
-        // is. A level with no rows leaves it as it is: there is nothing to
-        // stand on, and the next key that adds a row puts the cursor on it.
+        // The cursor is on no row: the row it stood on was taken away.
+        // Nothing on the screen can be acted on until it stands somewhere, so
+        // it takes the nearest row that still has work, else the first row
+        // there is. An empty list leaves it as it is, and the next key that
+        // adds a row puts the cursor on it.
         let ids = self.queue.view_ids();
         if let Some(next) = ids
             .iter()
@@ -1876,17 +1817,6 @@ mod keys;
 mod picker;
 mod status;
 pub(crate) mod telemetry;
-
-/// The first `room` cells of a line, with `…` when there is more.
-fn short(line: &str, room: usize) -> String {
-    if line.chars().count() <= room {
-        return line.to_string();
-    }
-    let mut out: String = line.chars().take(room.saturating_sub(1)).collect();
-    out.push('…');
-    out
-}
-
 /// Meta is a modifier, not a key. A terminal that speaks the enhanced
 /// encoding sends Command as `SUPER` and Option as `ALT`, and the row calls
 /// both of them Meta: `M-` is the name, and either key answers it. A terminal

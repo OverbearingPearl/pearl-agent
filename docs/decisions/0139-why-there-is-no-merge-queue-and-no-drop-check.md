@@ -17,6 +17,18 @@ control system with its own queue, its own failure states and its own keys.
 Merge conflicts, rebases and worktree removal are git's job; a human reading
 the repository already has git.
 
+## Options considered
+
+- **Keep the merge queue, resolve row and drop check.** They were a second
+  version-control system with their own queue, failure states and keys;
+  rejected.
+- **Merge and sync quietly on the human's behalf.** Automatic rebases and
+  conflict rows surprised the human and duplicated git's own conflict work;
+  rejected.
+- **Let a row end in a commit on its line and leave merges, rebases and
+  worktree removal to plain git.** Chosen.
+
+
 ## Decision
 
 1. `MergeRequest`, `merges`, `request_merge*`, `take_merge`, `requeue_merge`,
@@ -29,3 +41,15 @@ the repository already has git.
    repository, read the current branch/head and dirty paths, and
    `commit_worktree` (add all, refuse unmerged paths, commit). Creating or
    removing a worktree is the human's `git worktree`.
+
+## Consequences
+
+- The queue has no merge request, resolve row or drop check to recover or
+  explain; `c drop` only takes a settled row off the list.
+- `pearl-tools::worktree` keeps only discovery, branch/head/dirty facts and
+  `commit_worktree`; creating or removing a worktree is the human's command.
+- A line's branch keeps every commit even after its row is dropped, so nothing
+  is lost when the list forgets a row.
+
+Cost: landing a line is a human step with git; Pearl never merges or cleans up a
+branch for them.

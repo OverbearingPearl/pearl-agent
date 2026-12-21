@@ -19,8 +19,8 @@ written is put right when the log opens (ADR 46). Projected by folding, never ed
 ### Entry
 
 One line of the log: a seq, a role, its words, and the `covers` range it stands
-in for if it is a fold. An entry names the task it was spoken for, so a topic
-reads the entries whose task sits under it. A tool call and its result are two
+in for if it is a fold. An entry names the task it was spoken for, so a row's
+report reads the entries spoken for it. A tool call and its result are two
 entries.
 
 ### Message
@@ -39,7 +39,7 @@ the model context so fold cannot drop it. The core mechanism (ADR 2).
 The loop, as a background task over the queue: it runs whatever is placed
 and waits when nothing is, so the surface never has to start work itself. It
 holds the same queue the surface holds, because a queue is a handle over one
-tree (ADR 17).
+queue (ADR 17).
 
 ### Node
 
@@ -57,7 +57,8 @@ every node in the flat queue is a task.
 The line the surface draws for one node: what the human moves, focuses, and
 reads a badge on. A row is the view of a node, not a second kind
 of work. The screen's words say row because the screen is what the human sees;
-`task` is kept for the thing that runs, and `node` for the tree. "Add a task at
+`task` is kept for the thing that runs, and `node` for the entry the queue
+holds. "Add a task at
 the cursor's row" is two true words: the new entry is a task, and the place it
 lands is a row.
 
@@ -84,9 +85,9 @@ placing a taken request after the focus, which is a deliberate reorder.
 
 The editing model: `Request` is a task not yet placed, `Position` says where it
 lands (`After` the focus, `Last` at the end, `Now` at the front), and `place`
-puts it on the list. `a` appends, `i` inserts after the focus, `r` rewrites a
-live objective in place, and `s` steers or answers. There is no lifted hand and
-no level to aim at: the list is flat.
+puts it on the list. `a` inserts after the focus, `i` puts the row first, `r` rewrites a
+live objective in place, and `s` steers or answers. There is no hierarchy to aim at:
+the list is flat.
 
 Placing is not starting. Words a human writes are placed **held** -- the row
 stands where they put it and the runner passes over it -- because composing a
@@ -126,30 +127,26 @@ costs a notice, not a broken key.
 
 ### Request
 
-A node not yet placed: a title, a `Form` (`Task`, `Steering` or `Topic`), and an
-optional target. The disassembled form of a node; there is no separate draft type.
+A node not yet placed: a title, an optional target (a steering request names
+the row it attaches to), an optional key for idempotent placement, and an
+optional fixed line (`None` takes the queue's default line). There is no
+separate draft type.
 
 ### Hold and run
 
 Hold pauses a running node and saves its frame without an urgent successor;
 running restores the frame. One key toggles between them, because which of the
-two a press means is the node's state, not the human's to remember. Preempt is
-hold plus an urgent node pushed ahead. A row that has just been written is
-already held, so on it the same key is the run: nothing a human writes begins
-until they say so.
+two a press means is the node's state, not the human's to remember. A row that
+has just been written is already held, so on it the same key is the run: nothing
+a human writes begins until they say so.
 
 The other half is the human's answer to work that was stopped, `!`: it resumes
-every paused row and every question left waiting, in every topic, and opens
-the places they sit in. It never starts a held `⋄` row that has not begun:
+every paused row and every question left waiting in the queue. It never starts
+a held `⋄` row that has not begun:
 those are the human's unstarted work and still wait for their own `␠`. It
 starts no round itself; it only says which rows the runner may pick up. A
 paused row returns to line with its frame, and a row left waiting on a
 question from a process that ended returns with the answer still on it.
-
-### Preempt
-
-Pushing an urgent node ahead of the running one, saving the running node's frame
-and pausing it. Resume restores the frame when the urgent node settles.
 
 ### Frame
 
@@ -235,9 +232,7 @@ moving the cursor there. A settled task's badge says it settled; the report says
 what came of it.
 
 `⋄` is the badge of the third thing a row can be: neither the runner's `·` nor
-a pause the human asked for, but a row waiting for the hand that wrote it.
-A place wears none: a topic has no state of its own, only the `✚` that says
-what it is and the `done/total` its parts make true.
+a pause the human asked for, but a row waiting for the human who wrote it.
 
 ### ADE
 
@@ -319,9 +314,8 @@ syncs or removes worktrees behind the human's back — those are plain git.
 
 ### Trunk
 
-The tree the human's own directory is, on the branch they have checked out. The
-default line works there; other lines are worktrees of their own and merge with
-git.
+The launch directory on the branch the human has checked out. The default line
+works there; other lines are worktrees of their own and merge with git.
 
 ### Thinking
 

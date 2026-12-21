@@ -261,8 +261,8 @@ fn surface(
             // house from the empty string would name it `local` and hide a
             // balance the launch base can answer.
             let endpoint = houses.endpoint();
-            let house =
-                pearl_settings::catalog::house_of(&endpoint).unwrap_or_else(|| String::from("local"));
+            let house = pearl_settings::catalog::house_of(&endpoint)
+                .unwrap_or_else(|| String::from("local"));
             let key = houses.credential().map(|c| c.key);
             (house, key)
         }),
@@ -379,7 +379,6 @@ fn surface(
             Ok(_) => {}
             Err(e) => app.notice = Some(format!("the last queue could not be read: {e}")),
         }
-        pearl_ui::prime_worktree_labels(&queue);
     }
     pearl_agent::watch_queue(queue.clone(), store.clone());
     let (halter, runner_handle) = pearl_agent::spawn_runner_with_surface(
@@ -449,16 +448,8 @@ fn surface(
         let handle = runner_handle;
         move || handle.is_finished()
     };
-    let ran = pearl_ui::run_with_stop(
-        &mut app,
-        save,
-        files,
-        done,
-        feed,
-        halt,
-        runner_done,
-    )
-    .context("running the queue surface");
+    let ran = pearl_ui::run_with_stop(&mut app, save, files, done, feed, halt, runner_done)
+        .context("running the queue surface");
     let _ = halter.send(true);
     ran
 }

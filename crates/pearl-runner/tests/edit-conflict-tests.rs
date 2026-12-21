@@ -30,7 +30,10 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 fn worktree(dir: &Path, name: &str) -> std::path::PathBuf {
-    let path = dir.parent().unwrap().join(format!("{}-{name}", dir.file_name().unwrap().to_string_lossy()));
+    let path = dir.parent().unwrap().join(format!(
+        "{}-{name}",
+        dir.file_name().unwrap().to_string_lossy()
+    ));
     git(
         dir,
         &["worktree", "add", "-q", "-b", name, path.to_str().unwrap()],

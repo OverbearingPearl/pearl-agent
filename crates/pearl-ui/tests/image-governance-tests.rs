@@ -158,3 +158,70 @@ fn given_a_picture_already_on_the_draft_when_it_is_pasted_again_then_it_is_not_d
     );
 }
 
+#[test]
+fn given_a_picture_attached_to_an_earlier_row_when_it_lands_on_another_then_the_notice_says_so() {
+    let (mut app, first) = vision_app();
+    let second = app.queue.append("another row").0;
+    app.queue.start(first).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("same.png");
+    std::fs::write(&path, b"picture bytes").unwrap();
+
+    app.mode = Mode::Input(Input::new(InputKind::Steer(first), "look"));
+    app.paste(path.to_str().unwrap());
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.mode = Mode::Input(Input::new(InputKind::Steer(second), "look"));
+    app.paste(path.to_str().unwrap());
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("earlier row")),
+        "a repeated picture should be named as a repeat: {:?}",
+        app.notice
+    );
+}
+
+#[test]
+fn given_three_staged_pictures_when_a_middle_label_is_chosen_then_that_one_goes() {
+    let (mut app, id) = vision_app();
+    app.queue.start(id).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let names = ["first", "second", "third"];
+    app.mode = Mode::Input(Input::new(InputKind::Steer(id), "look"));
+    for name in names {
+        let path = dir.path().join(format!("{name}.png"));
+        std::fs::write(&path, format!("{name} bytes").as_bytes()).unwrap();
+        app.paste(path.to_str().unwrap());
+    }
+
+    app.handle_key(KeyEvent::new(
+        KeyCode::Char('k'),
+        KeyModifiers::CONTROL | KeyModifiers::ALT,
+    ));
+    app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+
+    let Mode::Input(input) = &app.mode else {
+        panic!("draft")
+    };
+    let labels = input
+        .pictures
+        .iter()
+        .map(|p| p.reference.label.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        labels,
+        ["1", "2"],
+        "the remaining labels should close the gap"
+    );
+    assert_eq!(input.pictures[0].bytes, b"first bytes");
+    assert_eq!(
+        input.pictures[1].bytes, b"third bytes",
+        "choosing 2 must drop the middle picture, not the last one"
+    );
+    assert!(
+        !input.draft.text().contains('2'),
+        "the number chooses a picture and must not land in the draft"
+    );
+}

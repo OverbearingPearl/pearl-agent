@@ -59,6 +59,49 @@ fn given_a_vision_model_when_a_picture_is_pasted_into_a_steer_then_the_draft_sho
 }
 
 #[test]
+fn given_a_steered_picture_when_enter_is_pressed_then_the_row_carries_it() {
+    let (mut app, id) = vision_app();
+    app.queue.start(id).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shot.png");
+    std::fs::write(&path, png()).unwrap();
+    app.mode = Mode::Input(Input::new(InputKind::Steer(id), "why 图1?"));
+    app.paste(path.to_str().unwrap());
+
+    app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+    let images = app.queue.images(id);
+    assert_eq!(images.len(), 1);
+    assert!(std::fs::read(&images[0].path).is_ok());
+    let text = report_lines(&app, 80)
+        .iter()
+        .map(|l| {
+            l.spans
+                .iter()
+                .map(|s| s.content.as_ref())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains("📎 1"), "{text}");
+}
+
+#[test]
+fn given_a_staged_picture_when_escape_is_pressed_then_the_row_has_none() {
+    let (mut app, id) = vision_app();
+    app.queue.start(id).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shot.png");
+    std::fs::write(&path, png()).unwrap();
+    app.mode = Mode::Input(Input::new(InputKind::Steer(id), "why 图1?"));
+    app.paste(path.to_str().unwrap());
+
+    app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+
+    assert!(app.queue.images(id).is_empty());
+}
+
+#[test]
 fn given_a_text_only_model_when_a_picture_is_pasted_then_the_draft_stays_clean() {
     let (mut app, id) = vision_app();
     app.rate.as_mut().unwrap().vision = false;

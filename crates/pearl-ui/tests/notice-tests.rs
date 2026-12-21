@@ -45,7 +45,6 @@ fn given_a_settled_task_when_pause_is_pressed_then_the_surface_says_why_not() {
         "pause did nothing and said nothing: {notice:?}"
     );
 }
-
 #[rstest]
 fn given_a_refused_key_when_the_next_key_works_then_the_notice_is_gone() {
     let mut app = App::new(one(NodeState::Done));
@@ -53,6 +52,14 @@ fn given_a_refused_key_when_the_next_key_works_then_the_notice_is_gone() {
     assert!(app.notice.is_some());
     press(&mut app, 'z');
     assert!(app.notice.is_none(), "a stale complaint outlived its cause");
+}
+
+#[rstest]
+fn given_a_notice_when_escape_is_pressed_then_it_is_dismissed() {
+    let mut app = App::new(one(NodeState::Done));
+    press(&mut app, 's');
+    app.handle_key(key(KeyCode::Esc));
+    assert!(app.notice.is_none());
 }
 
 #[rstest]

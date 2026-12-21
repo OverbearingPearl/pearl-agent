@@ -4,11 +4,9 @@
 //! list that grows past its pane simply loses its tail -- including the task
 //! the cursor is on. The space belongs to what the human is looking at.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyCode;
 use pearl_core::Queue;
-use pearl_ui::{
-    App, Panes, cell_style, key, report_lines, report_offset, row_style, screen,
-};
+use pearl_ui::{App, Panes, cell_style, key, report_lines, report_offset, screen};
 use rstest::rstest;
 
 /// The rendered text without whitespace: a wide character takes two cells and
@@ -28,7 +26,6 @@ fn app_with(tasks: usize) -> App {
     }
     app
 }
-
 /// The row text inside the queue's rounded frame, with the frame's border
 /// and its one cell of air removed. Stories about what a row says read here;
 /// stories about the frame itself read the whole line.
@@ -201,6 +198,43 @@ fn given_a_split_surface_when_the_queue_is_expanded_then_more_tasks_are_visible(
 }
 
 #[rstest]
+fn given_a_split_surface_when_a_layout_key_is_pressed_then_that_window_is_taken() {
+    let mut app = app_with(3);
+    assert_eq!(app.panes, Panes::Split);
+    app.handle_key(key(KeyCode::Char('2')));
+    assert_eq!(app.panes, Panes::Report);
+    app.handle_key(key(KeyCode::Char('1')));
+    assert_eq!(app.panes, Panes::Queue);
+    app.handle_key(key(KeyCode::Char('3')));
+    assert_eq!(app.panes, Panes::Split);
+}
+
+#[rstest]
+fn given_the_keys_the_surface_answers_when_help_is_opened_then_each_is_named() {
+    let mut app = app_with(2);
+    app.handle_key(key(KeyCode::Char('?')));
+    // Wide enough that a long sentence is not wrapped through the middle of
+    // the key it names.
+    let screen = whole_help(&mut app, 140, 40);
+    for named in [
+        "copy the focused task",
+        "⇧⇩ one task",
+        "close whatever is open",
+        "Alt+⇧⇩ one line",
+        "name a setting directly",
+        "beside the work",
+        "save these settings",
+        "reasoning",
+        "1|2|3",
+    ] {
+        assert!(
+            screen.contains(named),
+            "a key nobody can find is a key nobody presses: {named}"
+        );
+    }
+}
+
+#[rstest]
 fn given_the_bottom_row_when_help_is_opened_then_every_action_on_it_has_a_row() {
     let app = app_with(2);
     let help: Vec<String> = app
@@ -227,6 +261,27 @@ fn given_the_bottom_row_when_help_is_opened_then_every_action_on_it_has_a_row() 
         }
     }
 }
+#[rstest]
+fn given_a_key_the_row_has_no_room_for_when_help_is_read_then_it_is_taught_anyway() {
+    // The row drops these on purpose: a knob's reading is in the header, and
+    // the place keys are dead without a hand. Help is the list of every key, so
+    // it is the one screen a human can read to find what the row never says.
+    let mut app = app_with(2);
+    app.handle_key(key(KeyCode::Char('?')));
+    let help = whole_help(&mut app, 140, 45);
+    for named in ["m|M", "e|E", "w|W", "\\", "v", "p|P"] {
+        assert!(help.contains(named), "help does not teach {named}:\n{help}");
+    }
+    // And the knob keys are still beside their readings in the header, so the
+    // two screens agree about which key changes which number.
+    let header = screen(&app_with(2), 140, 12);
+    for named in ["(m|M)", "(e|E)", "(w|W)", "(\\)"] {
+        assert!(
+            header.contains(named),
+            "the header stopped naming {named}:\n{header}"
+        );
+    }
+}
 
 #[rstest]
 fn given_any_width_when_the_action_row_is_read_then_help_and_quit_survive() {
@@ -242,6 +297,16 @@ fn given_any_width_when_the_action_row_is_read_then_help_and_quit_survive() {
             "at {width} there was no way to leave"
         );
     }
+}
+
+#[rstest]
+fn given_a_window_with_no_columns_when_the_row_is_drawn_then_the_surface_stays_up() {
+    // A pty that has not been sized yet reports zero columns. The caret was
+    // computed as `width - 1`, so the first frame panicked before drawing
+    // anything; a window with nowhere to write is still a window to survive.
+    let mut app = app_with(2);
+    app.handle_key(key(KeyCode::Char('a')));
+    let _ = screen(&app, 0, 12);
 }
 
 #[rstest]
@@ -279,6 +344,14 @@ fn given_a_short_window_when_the_surface_is_drawn_then_the_answer_keeps_its_rows
 }
 
 #[rstest]
+fn given_help_is_open_when_any_key_is_pressed_then_it_closes() {
+    let mut app = app_with(2);
+    app.handle_key(key(KeyCode::Char('?')));
+    assert!(app.help);
+    app.handle_key(key(KeyCode::Char('j')));
+    assert!(!app.help, "help swallowed the next key as well");
+}
+#[rstest]
 fn given_a_narrow_queue_when_a_row_is_read_then_the_bill_stays_and_the_title_admits_the_cut() {
     let queue = Queue::new();
     let (id, _) = queue.append("fix the parser");
@@ -298,7 +371,6 @@ fn given_a_narrow_queue_when_a_row_is_read_then_the_bill_stays_and_the_title_adm
         "the title was cut without saying so: {row}"
     );
 }
-
 #[rstest]
 fn given_a_plain_legend_when_it_is_read_then_it_offers_no_vim_letters() {
     let app = app_with(2);
@@ -555,8 +627,8 @@ fn given_the_arrows_when_the_row_and_the_rules_are_read_then_they_go_up_then_dow
         "the report lost its up-then-down pair: {report_hint}"
     );
     assert!(
-        queue_hint.contains("⇦⇨ level"),
-        "the level lost its left-then-right pair: {queue_hint}"
+        !queue_hint.contains("level"),
+        "the queue rule still names a removed level pair: {queue_hint}"
     );
 }
 
@@ -606,6 +678,21 @@ fn given_a_window_too_narrow_for_its_keys_when_the_rule_is_read_then_the_hint_is
     );
 }
 
+#[rstest]
+fn given_an_open_prompt_when_the_bottom_row_is_read_then_it_is_the_prompt_not_the_legend() {
+    let mut app = app_with(2);
+    app.handle_key(key(KeyCode::Char('a')));
+    let screen = screen(&app, 70, 20);
+    assert!(
+        screen.contains("append:"),
+        "the legend ate the input:\n{screen}"
+    );
+    assert!(
+        !screen.contains("? keys"),
+        "the legend is still competing with the prompt"
+    );
+}
+
 /// Every line the key screen can show, gathered by scrolling it. Help is
 /// taller than a terminal now that each key carries its sentence, so a story
 /// about what it names has to read all of it rather than the first page.
@@ -630,35 +717,62 @@ fn given_the_look_group_when_help_is_read_then_a_style_costs_three_lines_and_the
         .find(|(en, _, _)| *en == "look")
         .map(|(_, _, rows)| rows)
         .expect("help has no look group");
-    // Three facts, three lines: the queue, the report, the level. A list per
-    // motion kind said "page" twice and spent the screen on topics. Then the
-    // keys the row cannot carry: the panes key moves the whole screen, so no
-    // window's rule owns it; `d` opens the telemetry dashboard; `v` reads a
-    // request in full; and `X` puts a git-ignored path back into discovery,
-    // which is also not a row's act. The draft's keys are not here: they live
-    // in the editor's own crate and its own help; `f`, `y` and `z` act on the
-    // focused row and are in `record`.
+    // Two facts, two lines: the queue and the report. A list per motion kind
+    // said "page" twice and spent the screen on topics. Then the keys the row
+    // cannot carry: the panes key moves the whole screen, so no window's rule
+    // owns it; `d` opens the telemetry dashboard; `v` reads a request in full;
+    // and `X` puts a git-ignored path back into discovery, which is also not a
+    // row's act. The draft's keys are not here: they live in the editor's own
+    // crate and its own help; `f`, `y` and `z` act on the focused row and are
+    // in `record`.
     assert_eq!(
         look.len(),
-        7,
-        "the look group is {} lines, not seven",
+        6,
+        "the look group is {} lines, not six",
         look.len()
     );
     assert!(
-        !look[2].en.contains("1|2|3"),
-        "the level line still carries the panes keys: {}",
-        look[2].en
+        !look[1].en.contains("1|2|3"),
+        "the report line still carries the panes keys: {}",
+        look[1].en
     );
     assert_eq!(
-        look[3].keys, "1|2|3",
-        "the panes keys are not the fourth look line"
+        look[2].keys, "1|2|3",
+        "the panes keys are not the third look line"
     );
     assert_eq!(
-        look[4].keys, "d",
-        "the telemetry key is not the fifth look line"
+        look[3].keys, "d",
+        "the telemetry key is not the fourth look line"
     );
-    assert_eq!(look[5].keys, "v", "the read key is not the sixth look line");
-    assert_eq!(look[6].keys, "X", "the scope key is not the last look line");
+    assert_eq!(look[4].keys, "v", "the read key is not the fifth look line");
+    assert_eq!(look[5].keys, "X", "the scope key is not the last look line");
+}
+
+#[rstest]
+fn given_help_in_english_when_tab_is_pressed_then_the_screen_speaks_chinese() {
+    let mut app = app_with(2);
+    app.handle_key(key(KeyCode::Char('?')));
+    let en = screen(&app, 100, 40);
+    assert!(
+        en.contains("Tab Eng|中"),
+        "the header does not name the toggle:\n{en}"
+    );
+    app.handle_key(key(KeyCode::Tab));
+    // A wide character occupies two cells and the buffer keeps the second
+    // empty, so the rendered text reads with gaps; the words are what matter.
+    let zh = squash(&screen(&app, 100, 60));
+    assert!(app.help, "Tab closed the screen instead of translating it");
+    assert!(zh.contains("按键"), "the header stayed English:\n{zh}");
+    assert!(zh.contains("队列"), "the rows stayed English:\n{zh}");
+    assert!(
+        !zh.contains("add a task after the focused row"),
+        "an English sentence survived the switch:\n{zh}"
+    );
+    app.handle_key(key(KeyCode::Tab));
+    assert!(
+        screen(&app, 100, 40).contains("add a task after the focused row"),
+        "Tab did not translate back"
+    );
 }
 
 #[rstest]
@@ -687,12 +801,137 @@ fn given_the_help_table_when_it_is_read_then_no_row_exists_in_one_language_only(
 }
 
 #[rstest]
+fn given_help_when_it_is_read_then_the_keys_are_grouped_in_the_rows_order() {
+    let mut app = app_with(2);
+    app.handle_key(key(KeyCode::Char('?')));
+    let screen = whole_help(&mut app, 60, 40);
+    for group in ["start", "look", "work", "record", "ask", "set"] {
+        assert!(
+            screen.contains(group),
+            "help is an unlabelled pile: missing {group}"
+        );
+    }
+    assert!(
+        !screen.contains("readings"),
+        "help repeats the header's readings on a second list:\n{screen}"
+    );
+    let row = app.key_items();
+    let start = screen
+        .find("add a task after the focused row")
+        .unwrap_or(usize::MAX);
+    let look = screen.find("⇧⇩ one task").unwrap_or(0);
+    let work = screen
+        .find("put a task at the front of the list")
+        .unwrap_or(0);
+    assert!(
+        start < look && look < work,
+        "help orders the keys differently from the row"
+    );
+    assert_eq!(row.first().map(String::as_str), Some("a add"));
+}
+
+#[rstest]
 fn given_the_header_names_the_knobs_when_the_key_row_is_read_then_they_are_not_repeated() {
     let app = app_with(2);
     assert!(
         !app.key_items().iter().any(|i| i.contains("M/E/W")),
         "the row repeats what the header already says beside each reading"
     );
+}
+
+#[rstest]
+fn given_a_window_too_short_for_help_when_it_is_opened_then_it_says_how_much_it_hides() {
+    let mut app = app_with(2);
+    app.handle_key(key(KeyCode::Char('?')));
+    let screen = screen(&app, 46, 12);
+    assert!(
+        screen.contains("⇧⇩ more"),
+        "help cut groups off silently:\n{screen}"
+    );
+    // And the rest is reachable: a screen that hides work it will not give
+    // back is worse than one that never offered it.
+    let rest = whole_help(&mut app, 46, 12);
+    assert!(
+        rest.contains("name a setting"),
+        "the hidden groups cannot be scrolled to:\n{rest}"
+    );
+}
+
+#[rstest]
+fn given_the_help_screen_when_it_is_read_then_the_main_legends_tail_is_not_drawn_on_it() {
+    // The help screen has a header that says a key closes it and a footer that
+    // says which slice of the table is showing. `? keys  q quit` is the main
+    // screen's tail, and carried here it is a third voice saying the second
+    // one's sentence on a line the table needed.
+    let mut app = app_with(2);
+    app.handle_key(key(KeyCode::Char('?')));
+    // Tall enough that the whole table is on screen: on a short window the
+    // table scrolls and the tail is cut off, which would pass this story
+    // without the line ever being absent.
+    let drawn = screen(&app, 100, 60);
+    assert!(
+        drawn.contains("keys"),
+        "the help screen did not open:\n{drawn}"
+    );
+    assert!(
+        !drawn.contains("? keys  q quit"),
+        "the main screen's legend is in help:\n{drawn}"
+    );
+}
+
+#[rstest]
+fn given_every_screen_when_it_is_drawn_then_no_cell_carries_a_colour_of_ours() {
+    // PEARL runs in a terminal it cannot see the palette of. `Cyan` on a theme
+    // whose background is cyan, a red that means "link" on another: a colour we
+    // pick is a guess. Weight, dimness and reverse are not guesses -- the
+    // terminal makes them from its own two colours -- so nothing drawn may name
+    // one of its own.
+    use crossterm::event::{KeyModifiers, MouseButton};
+    use ratatui::style::Color;
+    let queue = Queue::new();
+    let (running, _) = queue.append("running");
+    queue.start(running).unwrap();
+    queue
+        .notice(
+            running,
+            2,
+            "sandbox: a write was refused (Operation not permitted)",
+        )
+        .unwrap();
+    let (done, _) = queue.append("done");
+    queue.start(done).unwrap();
+    queue
+        .complete(done, "# topic\n\ninline `code` and **strong**")
+        .unwrap();
+    let (failed, _) = queue.append("failed");
+    queue.start(failed).unwrap();
+    queue.fail(failed, "it broke").unwrap();
+    let mut app = App::new(queue);
+    for keyed in [
+        KeyCode::Char('j'),
+        KeyCode::Char('P'),
+        KeyCode::Char('/'),
+        KeyCode::Char('T'),
+        KeyCode::Char('?'),
+        KeyCode::Char('m'),
+        KeyCode::Char('M'),
+        KeyCode::Esc,
+    ] {
+        app.handle_key(key(keyed));
+        for (fg, bg) in pearl_ui::cell_colours(&app, 100, 30) {
+            assert_eq!(
+                fg,
+                Color::Reset,
+                "something was painted {fg:?} after {keyed:?}"
+            );
+            assert_eq!(
+                bg,
+                Color::Reset,
+                "something was painted {bg:?} after {keyed:?}"
+            );
+        }
+    }
+    let _ = (MouseButton::Left, KeyModifiers::NONE);
 }
 
 #[rstest]
@@ -747,7 +986,7 @@ fn row_of(state: &str) -> String {
 }
 
 #[rstest]
-#[case::queued("queued", &["r rewrite", "s steer", "␠ pause", "c cancel"], &["R retry", "c drop"])]
+#[case::queued("queued", &["r rewrite", "s steer", "␠ pause", "c cancel"], &["R retry", "c drop", "s answer"])]
 #[case::held("held", &["r rewrite", "s steer", "␠ run", "c cancel"], &["␠ pause"])]
 #[case::running("running", &["r rewrite", "s steer", "␠ pause", "c cancel"], &["R retry", "c drop"])]
 #[case::awaiting("awaiting", &["s answer", "r rewrite", "c cancel"], &["␠ pause", "R retry"])]
@@ -805,48 +1044,70 @@ fn given_a_finished_task_when_the_frame_is_drawn_then_the_last_line_offers_movin
         );
     }
 }
+#[rstest]
+fn given_the_start_group_when_help_is_read_then_both_ways_into_a_line_of_work_are_named() {
+    let queue = Queue::new();
+    let mut app = App::new(queue);
+    app.handle_key(key(KeyCode::Char('?')));
+    let screen = screen(&app, 200, 60);
 
-/// The hand's mark is one column for the whole list. A row is built as
-/// `{cursor}{indent}{badge}`, so the mark a moving hand wears stands in column
-/// 0 at every depth: an indent in front of it moved it one column right for
-/// every topic over the row, and the eye looking for the hand had to hunt a
-/// column that changed as it moved.
-
-/// Type a line as the human does: one key per character, then Return.
-fn type_line(app: &mut App, text: &str) {
-    for c in text.chars() {
-        app.handle_key(key(KeyCode::Char(c)));
-    }
-    app.handle_key(key(KeyCode::Enter));
+    // Help prints the keys column, not the row's short label: the sentence is
+    // what names the job, and it must be the one the key does.
+    let start = screen.find(" start").expect("no start group");
+    let body = &screen[start..];
+    assert!(
+        body.contains("add a task after the focused row"),
+        "help does not name the way to add a task: {body}"
+    );
+    assert!(
+        body.contains("waits for ␠"),
+        "help does not say a new row waits for ␠: {body}"
+    );
 }
-
-/// `A` starts a new line of work at the root, and the root's end is where it
-/// lands from anywhere: a cursor on a part of a topic -- drawn under that topic
-/// at the root -- is a place the human can press `A` from, and the new topic is
-/// a root of its own, not a topic inside the one they were reading.
-
-/// The refusal names the two keys that do what the human meant: `t` lifts the
-/// row out of the topic, and `A` on the lifted row makes it a topic of its own.
-/// The sentence is the whole instruction -- a human who has to guess the way
-/// out reads the refusal as a wall.
-
-/// The hand reads the same row the typed keys read: put down on a part drawn at
-/// the root, it rejoins that part's topic instead of falling to the root's end.
-
-/// A row lifted out of a topic keeps its hole where the hand found it: the hole
-/// used to be drawn only inside the level the human had stepped into, so at the
-/// root the row vanished and the way back had no place on the screen.
-
-/// A topic taken in hand from the end of the list left its hole under the row
-/// before it -- and that row was another topic, so the hole landed between
-/// that topic and its first part, which reads as a part of that topic taken
-/// out rather than a row taken from below it. The hole stands after the whole
-/// subtree the row above it draws, because that is where the row was.
-
-/// And the other half of the same rule: a root row lifted while the human looks
-/// inside a topic has no row of its level on the screen, so no hole -- one at
-/// the bottom of someone else's topic would say it came from there.
-
+#[rstest]
+fn given_the_help_when_it_is_read_then_the_model_words_are_explained() {
+    let app = app_with(1);
+    let model = app
+        .help_groups()
+        .into_iter()
+        .find(|(en, _, _)| *en == "model")
+        .map(|(_, zh, rows)| (zh, rows))
+        .expect("help has no model group");
+    assert!(!model.0.is_empty(), "the model card has no Chinese name");
+    let row = |key: &str| {
+        model
+            .1
+            .iter()
+            .find(|r| r.keys == key)
+            .unwrap_or_else(|| panic!("help does not explain `{key}`"))
+    };
+    assert!(row("task").en.contains("run once"));
+    assert!(row("task").zh.contains("跑一次"));
+    assert!(
+        row("line").en.contains("git worktree"),
+        "line: {}",
+        row("line").en
+    );
+    assert!(
+        row("line").en.contains("plain git"),
+        "line: {}",
+        row("line").en
+    );
+    assert!(row("line").zh.contains("工作线"));
+    assert!(
+        row("⋄ waiting").en.contains("waits for `␠`"),
+        "waiting: {}",
+        row("⋄ waiting").en
+    );
+    assert!(row("steer").en.contains("without stopping it"));
+    for r in &model.1 {
+        assert!(
+            !r.en.is_empty() && !r.zh.is_empty(),
+            "{} lacks a language",
+            r.keys
+        );
+    }
+}
 /// A row at work ends with the same reading a finished row ends with, in the
 /// same place and the same shape: the time it has taken so far. Nothing new
 /// appears on the row while it runs.
@@ -964,25 +1225,6 @@ fn given_a_window_dragged_flat_when_the_list_is_drawn_then_no_height_overflows()
         let _ = screen(&app, 20, height);
     }
 }
-
-/// A topic is a root, and the hand obeys the same rule as `A`: put down on a
-/// part of another topic, the topic would become a topic inside a topic, so the
-/// row refuses and the hand keeps what it took.
-
-/// One row is the cursor, and it says so with the glyph it opens with and with
-/// weight, not with a rule under it and not by swapping the terminal's two
-/// colours across the row. A topic is not a heading over the list: it is a row
-/// of it, drawn exactly as a task is drawn, and what says it is a topic is the
-/// cross it opens with. Drawn heavy it was the same weight as the row the hand
-/// stood on, and a slant made it the one row of the list carrying a mark the
-/// hand could not account for. An underline belongs to the part of an example
-/// the human types, and a line under the row the hand stood on read as a ruled
-/// form rather than as a list.
-
-/// A topic the hand stands on is the cursor's row and is drawn as the cursor's
-/// row: one row cannot wear two of the surface's styles, and the hand's row is
-/// the one that weighs. The cross still says what the row is.
-
 /// The gutter belongs to the hand, the badge column to the state: a cursor
 /// drawn with `◉` said "running" on whatever row it stood on, and a running
 /// task under the cursor wore the same mark twice, in two columns that mean

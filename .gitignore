@@ -50,3 +50,6 @@ pearl-state.jsonl
 pearl-log.jsonl.idx
 *.jsonl.state
 *.jsonl.idx
+
+# Cargo check target cache
+.cargo-check-target/

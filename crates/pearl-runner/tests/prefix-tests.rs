@@ -3,10 +3,10 @@
 
 use pearl_context::OUTPUT_LIMIT;
 use pearl_core::{NodeState, Queue};
-use pearl_settings::{Settings};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
 use pearl_runner::{Policy, Runner, ground};
+use pearl_settings::Settings;
 use rstest::rstest;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};

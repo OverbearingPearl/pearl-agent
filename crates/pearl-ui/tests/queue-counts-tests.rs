@@ -25,7 +25,10 @@ fn a_still_list_says_nothing_about_work() {
     let app = App::new(queue);
     let header = header(&app);
     assert!(header.contains("queue 1-2 of 2"), "{header}");
-    assert!(!header.contains("running") && !header.contains("waiting"), "{header}");
+    assert!(
+        !header.contains("running") && !header.contains("waiting"),
+        "{header}"
+    );
 }
 
 #[test]

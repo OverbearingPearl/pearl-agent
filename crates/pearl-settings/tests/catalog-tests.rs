@@ -5,7 +5,9 @@
 //! the first is a field that will disagree with it. The key is not here at
 //! all: it belongs to whoever runs the machine, and pearl only looks for it.
 
-use pearl_settings::catalog::{complete_endpoint, normalize_endpoint, protocol_complaint, wire_url};
+use pearl_settings::catalog::{
+    complete_endpoint, normalize_endpoint, protocol_complaint, wire_url,
+};
 use pearl_settings::{Candidate, Settings};
 use rstest::rstest;
 

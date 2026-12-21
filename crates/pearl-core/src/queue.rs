@@ -158,14 +158,6 @@ impl<'a> ViewRows<'a> {
         self.tree.focus
     }
 
-    pub fn scope(&self) -> Option<NodeId> {
-        None
-    }
-
-    pub fn lifted(&self) -> Option<(NodeId, Option<NodeId>, usize)> {
-        None
-    }
-
     pub fn position(&self, id: NodeId) -> Option<usize> {
         self.ids.iter().position(|row| *row == id)
     }
@@ -176,14 +168,6 @@ impl<'a> ViewRows<'a> {
 
     pub fn shows(&self, id: NodeId) -> bool {
         self.tree.nodes.contains_key(&id)
-    }
-
-    pub fn depth_of(&self, _at: Option<NodeId>) -> usize {
-        0
-    }
-
-    pub fn settled_children(&self, _node: &Node) -> usize {
-        0
     }
 
     /// The work line a row belongs to, borrowed.
@@ -409,15 +393,6 @@ impl Queue {
         self.tree().focus
     }
 
-    pub fn scope(&self) -> Option<NodeId> {
-        None
-    }
-
-    /// The level a typed task would land on: the flat list has one level.
-    pub fn place_level(&self) -> Option<NodeId> {
-        None
-    }
-
     // --- the two editing verbs: place / withdraw ----------------------------
 
     pub fn place(&self, request: Request, position: Position) -> Result<(NodeId, Vec<Event>)> {
@@ -609,15 +584,6 @@ impl Queue {
         self.tree().drain_steering(id)
     }
 
-    pub fn preempt(
-        &self,
-        id: NodeId,
-        urgent_title: impl Into<String>,
-        progress: impl Into<String>,
-    ) -> Result<(NodeId, Vec<Event>)> {
-        self.tree().preempt(id, urgent_title, progress)
-    }
-
     pub fn hold(&self, id: NodeId, progress: impl Into<String>) -> Result<Vec<Event>> {
         self.tree().hold(id, progress)
     }
@@ -785,14 +751,6 @@ impl Queue {
 
     pub fn focus_on(&self, id: NodeId) -> Result<()> {
         self.tree().focus_on(id)
-    }
-
-    /// Narrow/step-out no longer exist: the list has one level. Kept as no-ops
-    /// for callers that still say them.
-    pub fn unnarrow(&self) {}
-
-    pub fn level(&self) -> Option<NodeId> {
-        None
     }
 
     pub fn view(&self) -> Vec<Node> {
@@ -982,7 +940,8 @@ impl Tree {
             }
         }
         let mut seen = std::collections::HashSet::new();
-        self.order.retain(|id| self.nodes.contains_key(id) && seen.insert(*id));
+        self.order
+            .retain(|id| self.nodes.contains_key(id) && seen.insert(*id));
         let mut missing: Vec<NodeId> = self
             .nodes
             .keys()
@@ -1103,7 +1062,9 @@ impl Tree {
         if !Verb::Steer.accepts(state, false) {
             return Err(Verb::Steer.wrong_state(id, state));
         }
-        self.node_mut(id)?.steering.push(Steering { text: text.into() });
+        self.node_mut(id)?
+            .steering
+            .push(Steering { text: text.into() });
         Ok(vec![])
     }
 
@@ -1122,24 +1083,6 @@ impl Tree {
             .into_iter()
             .map(|s| Event::SteeringInjected { id, text: s.text })
             .collect())
-    }
-
-    fn preempt(
-        &mut self,
-        id: NodeId,
-        urgent_title: impl Into<String>,
-        progress: impl Into<String>,
-    ) -> Result<(NodeId, Vec<Event>)> {
-        self.expect(id, NodeState::Running, "running")?;
-        self.node_mut(id)?.frame = Some(Frame {
-            progress: progress.into(),
-        });
-        let mut events = vec![self.set_state(id, NodeState::Paused)?];
-        let (urgent, placed) = self.place(Request::task(urgent_title), Position::Now, Landing::Free)?;
-        events.extend(placed);
-        self.focus = Some(urgent);
-        events.push(Event::Preempted { paused: id, urgent });
-        Ok((urgent, events))
     }
 
     fn hold(&mut self, id: NodeId, progress: impl Into<String>) -> Result<Vec<Event>> {
@@ -1303,7 +1246,8 @@ impl Tree {
             .into_iter()
             .filter(|id| {
                 self.nodes.get(id).is_some_and(|n| {
-                    !n.is_settled() && matches!(n.state, NodeState::Paused | NodeState::AwaitingInput)
+                    !n.is_settled()
+                        && matches!(n.state, NodeState::Paused | NodeState::AwaitingInput)
                 })
             })
             .collect();
@@ -1481,9 +1425,10 @@ impl Tree {
     }
 
     fn next_queued_except(&self, busy: &[Option<NodeId>]) -> Option<NodeId> {
-        self.order.iter().copied().find(|id| {
-            self.ready(*id) && !busy.contains(&self.line_of_node(*id))
-        })
+        self.order
+            .iter()
+            .copied()
+            .find(|id| self.ready(*id) && !busy.contains(&self.line_of_node(*id)))
     }
 
     fn ready(&self, id: NodeId) -> bool {

@@ -5,8 +5,8 @@ Date: 2026-12-21
 ## Status
 
 Accepted. Supersedes [28](0028-why-undo-replays-one-operation-instead-of-a-tree.md),
-[32](0032-why-a-shell-op-keeps-its-before-image-on-disk.md),
-[35](0035-why-a-write-is-proven-only-where-a-snapshot-can-take-it-back.md),
+[32](0032-why-a-before-image-waits-on-disk.md),
+[35](0035-why-an-unchanged-file-is-recognised-by-its-timestamp.md),
 [49](0049-why-a-landing-is-computed-against-the-copy-the-child-was-given.md),
 [61](0061-why-a-paused-child-keeps-its-copy-and-its-before-image.md) and
 [66](0066-why-the-row-is-the-unit-of-undo.md). Completes
@@ -25,6 +25,18 @@ git the moment either one moved. The human never pressed the undo keys that
 drove it, and a line's worktree already commits every change, so `git restore`,
 `git reset` and `git revert` answer the same question with history the human is
 already reading.
+
+## Options considered
+
+- **Keep the ledger behind the model's `revert` tool.** It still paid a
+  workspace walk per shell command, copied every changed byte and kept a second
+  history that disagreed with git; rejected.
+- **Replace the ledger with per-file snapshots only.** The copies and walks
+  would shrink, but there would still be two histories and a bespoke recovery
+  path beside git; rejected.
+- **Delete the ledger and let a line's commit and plain git be the only
+  history.** Chosen.
+
 
 ## Decision
 
@@ -52,3 +64,7 @@ already reading.
   `git restore`/`git reset`, the same way the human does.
 - Tests for the ledger, baseline, revert and take-back stories are gone; the
   memory stories now only assert that a run holds no per-write copy.
+
+Cost: a model that overwrites its own work must recover through git in the shell
+rather than a dedicated tool, and old logs that mention `revert` no longer find
+that tool.

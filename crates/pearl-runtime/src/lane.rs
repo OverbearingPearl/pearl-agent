@@ -1,10 +1,11 @@
 //! lane --- one worker per work line.
 //!
-//! A work line is one serial conversation: rows on a topic run one at a time,
-//! and bare rows under the root share the default line. Topics write their own
-//! git worktrees, so lines do not contend for a writer; only the line itself
-//! is claimed, so two workers cannot be handed the same conversation at once.
-//! The claims are a handle like the queue, so forked runners share one answer.
+//! A work line is one serial conversation: rows on a line run one at a time,
+//! and the default line is the launch directory on its current branch. Each
+//! line owns a git worktree, so lines do not contend for a writer; only the
+//! line itself is claimed, so two workers cannot be handed the same line at
+//! once. The claims are a handle like the queue, so forked runners share one
+//! answer.
 
 use std::collections::HashSet;
 use std::fmt;

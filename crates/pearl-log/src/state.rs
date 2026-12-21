@@ -76,14 +76,19 @@ pub fn read(path: &Path) -> Result<State, StoreError> {
             continue;
         }
         line_no += 1;
-        let line = std::str::from_utf8(line)
-            .map_err(|e| StoreError::Malformed { line: line_no, message: e.to_string() })?;
+        let line = std::str::from_utf8(line).map_err(|e| StoreError::Malformed {
+            line: line_no,
+            message: e.to_string(),
+        })?;
         let value: Value = serde_json::from_str(line).map_err(|e| StoreError::Malformed {
             line: line_no,
             message: e.to_string(),
         })?;
         step(&mut base, &value, line_no)?;
-        state.rev = value.get("rev").and_then(Value::as_u64).unwrap_or(state.rev);
+        state.rev = value
+            .get("rev")
+            .and_then(Value::as_u64)
+            .unwrap_or(state.rev);
     }
     state.snapshot = base.map(|value| value.to_string());
     Ok(state)
@@ -101,12 +106,17 @@ fn step(base: &mut Option<Value>, line: &Value, line_no: usize) -> Result<(), St
     }
     match line.get("kind").and_then(Value::as_str) {
         Some("base") => {
-            let state = line.get("state").cloned().ok_or_else(|| malformed("base without state"))?;
+            let state = line
+                .get("state")
+                .cloned()
+                .ok_or_else(|| malformed("base without state"))?;
             *base = Some(state);
             Ok(())
         }
         Some("delta") => {
-            let slot = base.as_mut().ok_or_else(|| malformed("delta before base"))?;
+            let slot = base
+                .as_mut()
+                .ok_or_else(|| malformed("delta before base"))?;
             if apply_delta(slot, line) {
                 Ok(())
             } else {
@@ -165,8 +175,14 @@ fn diff(old: &Value, new: &Value) -> Option<Value> {
         return Some(full_delta(new));
     };
     let empty = Map::new();
-    let old_nodes = old_object.get("nodes").and_then(Value::as_object).unwrap_or(&empty);
-    let new_nodes = new_object.get("nodes").and_then(Value::as_object).unwrap_or(&empty);
+    let old_nodes = old_object
+        .get("nodes")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    let new_nodes = new_object
+        .get("nodes")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
     let mut set = Map::new();
     for (id, node) in new_nodes {
         if old_nodes.get(id) != Some(node) {

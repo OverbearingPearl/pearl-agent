@@ -2,12 +2,12 @@
 
 use pearl_context::estimate_text;
 use pearl_core::{NodeState, Queue};
-use pearl_settings::{Settings};
 use pearl_log::{Role as LogRole, Store};
 use pearl_provider::{
     Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall, Usage,
 };
 use pearl_runner::{Policy, Runner};
+use pearl_settings::Settings;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tempfile::TempDir;

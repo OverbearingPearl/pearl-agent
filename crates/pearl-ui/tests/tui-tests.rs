@@ -4,7 +4,7 @@
 //! queue and a report, so a fixture that small tests the layout, not the view.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use pearl_core::{NodeState, Position, Queue, Request};
+use pearl_core::{NodeState, Queue};
 use pearl_ui::{App, CHANGED, COMMITTED, HELD, badge, badge_of, render_to_string, screen};
 use rstest::rstest;
 
@@ -78,7 +78,6 @@ fn given_a_focused_node_when_rendered_then_the_cursor_marks_it() {
     assert!(screen.contains("❯"));
     assert!(screen.contains("the focused task"));
 }
-
 /// A queued row the human has held is still `Queued`: nothing in the data moves
 /// but the human's intent, so the glyph is the only place the press can land.
 #[rstest]
@@ -120,15 +119,41 @@ fn given_the_held_glyph_when_compared_then_no_state_wears_it() {
     }
 }
 
-/// The press has to reach the eye, not only the queue: before the held glyph a
-/// stopped row was drawn character for character like a row about to be lifted.
-
-/// The level a row stands on is the level its words land on, so the header
-/// names that level -- a part drawn at the root is inside its topic, and a
-/// header that said only "queue" would name a place nothing lands in.
-
+/// The press has to reach the eye, not only the queue: before the held glyph
+/// a stopped row looked exactly like a row about to be picked up.
 #[rstest]
-fn given_a_cursor_on_a_root_task_when_rendered_then_the_header_names_no_level() {
+fn given_a_queued_task_when_space_is_pressed_then_the_row_is_drawn_differently() {
+    let queue = Queue::new();
+    queue.append("write the parser");
+    let (task, _) = queue.append("ship the release");
+    let mut app = App::new(queue);
+    app.queue.focus_on(task).expect("no such task");
+    let row = |app: &App| {
+        screen(app, 80, 24)
+            .lines()
+            .find(|line| line.contains("ship the release"))
+            .map(str::to_string)
+            .expect("the task left the view")
+    };
+    let before = row(&app);
+    app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+    let after = row(&app);
+    assert!(
+        app.queue.get(task).expect("the task left the queue").held,
+        "space did not hold the focused task"
+    );
+    assert_ne!(before, after, "the press left the row looking untouched");
+    assert!(
+        !before.contains(HELD),
+        "a row no one held already looked held: {before:?}"
+    );
+    assert!(
+        after.contains(HELD),
+        "the row the human stopped does not say so: {after:?}"
+    );
+}
+#[rstest]
+fn given_a_cursor_on_the_first_task_when_rendered_then_the_header_names_no_removed_scope() {
     let queue = Queue::new();
     let (first, _) = queue.append("first");
     queue.append("second");
@@ -136,6 +161,6 @@ fn given_a_cursor_on_a_root_task_when_rendered_then_the_header_names_no_level() 
     let screen = render_to_string(&queue, 80, 24);
     assert!(
         !screen.contains("in \""),
-        "the header named a level the cursor does not stand on: {screen}"
+        "the header named a removed level the cursor does not stand on: {screen}"
     );
 }

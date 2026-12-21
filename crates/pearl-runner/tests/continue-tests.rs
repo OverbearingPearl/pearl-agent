@@ -1,11 +1,11 @@
 //! Stories for the row PEARL opened itself: it goes on until the block it ends
 //! with names nothing left to do, rather than handing its gaps back on keys.
 
-use pearl_core::{Queue};
-use pearl_settings::{Settings};
+use pearl_core::Queue;
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError};
 use pearl_runner::Runner;
+use pearl_settings::Settings;
 use rstest::rstest;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;

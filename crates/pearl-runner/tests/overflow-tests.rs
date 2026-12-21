@@ -10,12 +10,12 @@
 //! what folding could not bring under.
 
 use pearl_core::{NodeState, Queue};
-use pearl_settings::{Settings};
 use pearl_log::Store;
 use pearl_provider::{
     Completion, CompletionRequest, Function, Provider, ProviderError, RefusalKind, ToolCall,
 };
 use pearl_runner::{Policy, Runner};
+use pearl_settings::Settings;
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

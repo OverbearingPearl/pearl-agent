@@ -1077,20 +1077,6 @@ async fn given_an_endpoint_that_refuses_for_length_when_the_row_goes_on_then_it_
     );
 }
 
-/// A provider that never answers: the endpoint is gone, which is the commonest
-/// way a row fails without the model having said anything.
-struct Gone;
-
-impl Provider for Gone {
-    async fn stream(
-        &self,
-        _request: CompletionRequest,
-        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
-    ) -> Result<Completion, ProviderError> {
-        Err(ProviderError::Transport(String::from("connection refused")))
-    }
-}
-
 #[rstest]
 #[tokio::test]
 async fn given_two_reads_in_one_round_when_it_is_billed_then_the_note_says_they_ran_together() {

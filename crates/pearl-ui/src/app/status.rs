@@ -5,7 +5,6 @@
 
 use super::*;
 
-
 impl App {
     /// What is in force, in one line. A knob nobody can read is a knob nobody
     /// trusts: the human has to see the model and the window they are on.
@@ -28,25 +27,14 @@ impl App {
 
     /// What `c` does to the row at hand, chosen by the queue's own table.
     ///
-    /// One key, three readings, and the row names the one this row takes: a
-    /// place nobody has touched is taken apart and its parts stand where it
-    /// stood, a line under way is stopped whole, and a settled row leaves the
-    /// list. Dissolve comes first because it is the reading that keeps the
-    /// work: where two would be taken -- a topic with nothing in it is both
-    /// dissolvable and cancellable -- the one that leaves the parts on the
-    /// list is the one a hand can still take back, and the other is one
-    /// keystroke away when the parts have started.
-    ///
-    /// The row and the key both ask this, so a row that says `c dissolve` is a
-    /// key that dissolves: written twice, the two answers drifted into a line
-    /// that promised to stop a topic it went on to take apart.
+    /// One key, two readings, and the row names the one this row takes: a
+    /// live row is cancelled, and a settled row leaves the list. The row and
+    /// the key both ask this, so the word the row shows is always the act the
+    /// key performs.
     pub(super) fn c_verb(&self, id: NodeId) -> Option<pearl_core::Verb> {
-        [
-            pearl_core::Verb::Cancel,
-            pearl_core::Verb::Drop,
-        ]
-        .into_iter()
-        .find(|verb| self.queue.can(id, *verb))
+        [pearl_core::Verb::Cancel, pearl_core::Verb::Drop]
+            .into_iter()
+            .find(|verb| self.queue.can(id, *verb))
     }
 
     /// What the row calls this key, given the task the cursor is on.
@@ -167,7 +155,7 @@ impl App {
     /// The English is written for someone who has never read this repository,
     /// and the Chinese is written for someone who has never read it in
     /// English: neither is the other's shadow. A word this project invented --
-    /// the hand, level, steer, nest -- is explained where it is used, because
+    /// line, steer, hold, settle -- is explained where it is used, because
     /// a glossary the reader has to open first is a key they never press.
     /// The report's page, as this terminal can send it.
     pub(super) fn emacs_page(&self) -> (&'static str, &'static str) {
@@ -191,7 +179,7 @@ impl App {
         // usage report knows cannot part company.
         let rules = motions(self.settings.keys(), self.keys_capable);
         let mut look: Vec<HelpRow> = Vec::new();
-        for window in ["queue", "report", "level"] {
+        for window in ["queue", "report"] {
             let line = |said: fn(&Motion) -> &'static str| -> String {
                 rules
                     .iter()
@@ -267,23 +255,23 @@ impl App {
             vec![
                 row(
                     "task",
-                    "one thing, run once; `a` adds one where the cursor is",
-                    "task：一件事，跑一次；`a` 在光标处新增",
+                    "one thing, run once; `a` adds one after the focused row, `i` at the front of the list",
+                    "task：一件事，跑一次；`a` 在光标所在行之后新增，`i` 放到列表最前",
                 ),
                 row(
-                    "topic",
-                    "a line of work that holds tasks and never runs; `A` makes one",
-                    "topic：一条工作线，只收 task、自己从不运行；`A` 新建",
+                    "line",
+                    "a fixed work line: its own git worktree, branch and base commit; rows on one line run one at a time, a row's end commits there, and merging is plain git",
+                    "line：固定的工作线，自带 git worktree、分支和基线提交；同一条线上的行串行运行，行结束就提交在那里，合并交给普通 git",
                 ),
                 row(
-                    "at a topic",
-                    "`⏎` steps into it: `a` adds after the part under the cursor, `i` at the front of its parts, and `A` starts a topic of its own",
-                    "在标题上：`⏎` 先进去；进去后 `a` 加在光标那一项后面，`i` 加到最前面；`A` 另起一条工作线",
+                    "⋄ waiting",
+                    "a row just written waits for `␠` to start; `!` resumes paused rows and waiting questions but leaves `⋄` rows waiting",
+                    "⋄ 等待：刚写好的行等 `␠` 才开始；`!` 只恢复暂停的行和等待回答的问题，`⋄` 行继续等着",
                 ),
                 row(
-                    "hand",
-                    "the row being moved: `a` places it after this row, `i` first on this level, `⏎` goes into a topic, `␛` puts it back",
-                    "hand：正在搬动的那一行；`a` 放在这一行之后，`i` 放到本层最前，`⏎` 进入 topic，`␛` 丢弃",
+                    "steer",
+                    "`s` adds a note to a queued or running row, or answers its waiting question, without stopping it",
+                    "steer：`s` 给排队或运行中的行补一句话，或回答它等待的问题，不打断它",
                 ),
             ],
         ));
@@ -968,18 +956,18 @@ impl App {
     pub fn motion_hints(&self) -> (String, String) {
         match self.settings.keys() {
             Keys::Plain => (
-                String::from("⇧⇩ task⋮ PgUp|PgDn screen⋮ Home|End ends⋮ ⇦⇨ level"),
+                String::from("⇧⇩ task⋮ PgUp|PgDn screen⋮ Home|End ends"),
                 String::from("Alt+⇧⇩ line⋮ Alt+PgUp|PgDn screen⋮ Alt+Home|End ends"),
             ),
             Keys::Vim => (
-                String::from("j|k task⋮ f|b screen⋮ C-d|C-u half⋮ gg|G ends⋮ h|l level"),
+                String::from("j|k task⋮ f|b screen⋮ C-d|C-u half⋮ gg|G ends"),
                 String::from("M-j|M-k line⋮ M-f|M-b screen⋮ M-C-d|M-C-u half⋮ M-gg|M-G ends"),
             ),
             Keys::Emacs => {
                 let (page_down, page_up) = self.emacs_page();
                 let (oldest, newest) = self.emacs_ends();
                 (
-                    String::from("C-n|C-p task⋮ C-v|M-v screen⋮ M-/|M-\\ ends⋮ ^|⏎ level"),
+                    String::from("C-n|C-p task⋮ C-v|M-v screen⋮ M-/|M-\\ ends"),
                     // `C-l` is not named here: on a terminal that can send
                     // `C-M-v`, this hint is already the widest thing the rule
                     // has to hold, and one key more pushed the whole of it off
@@ -1019,11 +1007,9 @@ impl App {
             Mode::Input(input) => {
                 let body = input.draft.text().to_string();
                 let mut label = match &input.kind {
-                    // The level is the one thing a human cannot read off the
-                    // words they are typing, so the line that asks for them
-                    // names it. Read now rather than when the line opened: the
-                    // same reading `place` will use, so the label cannot
-                    // promise a level the row will not land on.
+                    // The prompt names the kind of edit it is taking, so the
+                    // human can read where the words will land before sending
+                    // them.
                     InputKind::Append => String::from("append: "),
                     InputKind::InsertNow => String::from("insert first: "),
                     InputKind::Steer(_) => String::from("steer: "),

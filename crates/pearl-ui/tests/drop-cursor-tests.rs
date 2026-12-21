@@ -17,7 +17,8 @@ fn press(app: &mut App, c: char) {
 }
 
 #[rstest]
-fn given_three_settled_rows_and_the_middle_focused_when_it_is_dropped_then_the_cursor_takes_the_next_row() {
+fn given_three_settled_rows_and_the_middle_focused_when_it_is_dropped_then_the_cursor_takes_the_next_row()
+ {
     let queue = Queue::new();
     let first = done(&queue, "first");
     let middle = done(&queue, "middle");
@@ -31,7 +32,8 @@ fn given_three_settled_rows_and_the_middle_focused_when_it_is_dropped_then_the_c
 }
 
 #[rstest]
-fn given_three_settled_rows_and_the_last_focused_when_it_is_dropped_then_the_cursor_takes_the_row_above() {
+fn given_three_settled_rows_and_the_last_focused_when_it_is_dropped_then_the_cursor_takes_the_row_above()
+ {
     let queue = Queue::new();
     let first = done(&queue, "first");
     let middle = done(&queue, "middle");
@@ -44,7 +46,8 @@ fn given_three_settled_rows_and_the_last_focused_when_it_is_dropped_then_the_cur
 }
 
 #[rstest]
-fn given_three_settled_rows_and_the_first_focused_when_it_is_dropped_then_the_cursor_takes_the_next_row() {
+fn given_three_settled_rows_and_the_first_focused_when_it_is_dropped_then_the_cursor_takes_the_next_row()
+ {
     let queue = Queue::new();
     let first = done(&queue, "first");
     let middle = done(&queue, "middle");

@@ -18,6 +18,17 @@ to answer questions about parents, children and aims. Meanwhile the only real
 concurrency boundary was git: the work that could run beside other work was
 always a separate worktree and branch.
 
+## Options considered
+
+- **Keep the tree and add topic worktrees.** The hierarchy remained the largest
+  source of state: place, narrowing, promote/dissolve, lifted hands and keys
+  that meant different things at different levels; rejected.
+- **Flatten without lines.** A single shared worktree made parallel rows
+  contend for one writer and one commit history; rejected.
+- **Make a fixed line a first-class git worktree and keep the list flat.**
+  Chosen.
+
+
 ## Decision
 
 1. The queue is a flat list of rows. A row has no parent, no children and no
@@ -33,3 +44,16 @@ always a separate worktree and branch.
    branch. A plain directory outside git still runs rows and makes no commit.
 4. The list shows a line mark (`⑂ name`) only when more than one line exists;
    the report always names the focused row's line.
+
+## Consequences
+
+- Every row has one place and one line; no key narrows, steps in, promotes or
+  dissolves. A row's state is its own.
+- Two lines run beside each other, while rows on one line stay serial. A row's
+  end commits in its own line's worktree, so two rows never fight over a
+  writer.
+- The queue loses parent/child fields and their invariants; the model of the
+  product fits on one screen of documentation.
+
+Cost: a human who wants a new line creates its worktree with git, and merging,
+rebasing or removing a worktree is no longer a Pearl command.

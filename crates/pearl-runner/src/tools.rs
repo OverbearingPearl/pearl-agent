@@ -10,9 +10,7 @@ use pearl_core::{NodeId, NodeState, Queue};
 use pearl_provider::ToolSpec;
 use pearl_sandbox as sandbox;
 use pearl_sandbox::{ConfinedChild, Network, Policy};
-use pearl_tools::{
-    EditTool, ReadTool, Scope, SearchTool, Tool, ToolOutput, Workspace, WriteTool,
-};
+use pearl_tools::{EditTool, ReadTool, Scope, SearchTool, Tool, ToolOutput, Workspace, WriteTool};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

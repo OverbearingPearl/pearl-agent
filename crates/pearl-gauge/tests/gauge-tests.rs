@@ -4,9 +4,8 @@
 //! The human is owed the fill of the window and the fact that history folded,
 //! while they are looking at the queue rather than after they quit.
 
-
-use pearl_gauge::Gauge;
 use pearl_core::NodeId;
+use pearl_gauge::Gauge;
 use rstest::rstest;
 
 #[rstest]
