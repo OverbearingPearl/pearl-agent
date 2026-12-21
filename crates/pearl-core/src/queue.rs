@@ -742,6 +742,15 @@ impl Queue {
         self.tree().toggle_parts(id)
     }
 
+    /// Whether nothing will pick this row up until the human says so: the row
+    /// is held itself, or a place it sits in is. A held topic keeps everything
+    /// inside it waiting, so a row there is no more runnable than a held row,
+    /// whatever its own flag says -- and the badge has to say so, or the screen
+    /// offers a row the runner never takes.
+    pub fn guarded(&self, id: NodeId) -> bool {
+        self.tree().guarded(id)
+    }
+
     /// Which topic each task sits under now, by id.
     ///
     /// An entry belongs to the task it was spoken for, and the task belongs to
@@ -1129,9 +1138,13 @@ impl Queue {
             }
             // Nothing is running it any more: a row that says "asking the
             // model" on a launch that has asked nothing is the screen lying
-            // about who is working.
+            // about who is working. It comes back `Paused`, which is what it
+            // is -- a row that had begun and stopped -- so that every row a
+            // launch brings back that had begun wears one badge (`¦`) and
+            // answers one key (`!`); `⋄` is left for the words the human wrote
+            // and has not started.
             if node.state == NodeState::Running {
-                node.state = NodeState::Queued;
+                node.state = NodeState::Paused;
             }
             node.held = true;
         }
@@ -1714,8 +1727,48 @@ impl Tree {
         })
     }
 
+    /// Whether `␠` on this place would start something: a stopped part, or a
+    /// part that only waits because the place itself is shut.
     fn parts_can_run(&self, id: NodeId) -> bool {
-        self.parts(id).iter().any(|part| self.is_stopped(*part))
+        let held = self.nodes.get(&id).is_some_and(|n| n.held);
+        self.parts(id)
+            .iter()
+            .any(|part| self.is_stopped(*part) || (held && self.guarded(*part)))
+    }
+
+    /// Whether a place above this row is held, so nothing under it runs.
+    fn under_held(&self, id: NodeId) -> bool {
+        let mut at = self.nodes.get(&id).and_then(|n| n.parent);
+        while let Some(id) = at {
+            let Some(node) = self.nodes.get(&id) else {
+                break;
+            };
+            if node.held {
+                return true;
+            }
+            at = node.parent;
+        }
+        false
+    }
+
+    /// A row that is held, or sits under a place that is: nothing will pick it
+    /// up until the human says so.
+    pub fn guarded(&self, id: NodeId) -> bool {
+        self.nodes.get(&id).is_some_and(|n| n.held) || self.under_held(id)
+    }
+
+    /// Open every place this row sits in, so the press that starts the row is
+    /// one press and not one per level. A topic a launch shut holds everything
+    /// inside it, and the row the human picked is the word that lets it go.
+    fn open_above(&mut self, id: NodeId) {
+        let mut at = self.nodes.get(&id).and_then(|n| n.parent);
+        while let Some(above) = at {
+            let parent = self.nodes.get(&above).and_then(|n| n.parent);
+            if let Some(node) = self.nodes.get_mut(&above) {
+                node.held = false;
+            }
+            at = parent;
+        }
     }
 
     fn parts_can_pause(&self, id: NodeId) -> bool {
@@ -1735,7 +1788,11 @@ impl Tree {
         if node.form != Form::Topic {
             return Err(Verb::Hold.wrong_state(id, node.state));
         }
-        if self.parts_can_run(id) {
+        // A held place opens first, whatever its parts say: the press on a
+        // place that is shut is the word that opens it. Reading
+        // `parts_can_pause` here instead turned that press into a second
+        // hold, and the row then took two presses to start.
+        if node.held || self.parts_can_run(id) {
             self.node_mut(id)?.held = false;
             let mut events = Vec::new();
             for part in self.parts(id) {
@@ -2180,6 +2237,7 @@ impl Tree {
                 // hold comes off with it -- one press, not the release and
                 // then the run.
                 self.node_mut(id)?.held = false;
+                self.open_above(id);
                 let events = vec![
                     self.set_state(id, NodeState::Queued)?,
                     Event::Resumed { id },
@@ -2188,6 +2246,14 @@ impl Tree {
             }
             NodeState::Queued if Verb::Run.accepts(n.state, n.held) => {
                 self.node_mut(id)?.held = false;
+                self.open_above(id);
+                Ok(vec![Event::Resumed { id }])
+            }
+            // A row whose own hold is already off still sits inside a place a
+            // launch shut, and the press is the human asking for it to run:
+            // the place opens with it.
+            NodeState::Queued if self.under_held(id) => {
+                self.open_above(id);
                 Ok(vec![Event::Resumed { id }])
             }
             _ => Err(Verb::Run.wrong_state(id, n.state)),
