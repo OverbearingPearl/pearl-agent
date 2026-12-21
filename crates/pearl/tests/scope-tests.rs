@@ -7,7 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pearl_core::Queue;
 use pearl_tools::scope::Scope;
 use pearl_tools::search;
-use pearl_tui::{App, screen};
+use pearl_ui::{App, screen};
 use tempfile::TempDir;
 
 fn key(code: KeyCode) -> KeyEvent {

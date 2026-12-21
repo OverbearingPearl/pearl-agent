@@ -1,0 +1,40 @@
+[package]
+name = "pearl-ui"
+description = "The PEARL product surface: queue list, report, keys, telemetry and the live host."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["cli", "tui", "editor"]
+categories = ["development-tools"]
+
+[dependencies]
+pearl-tui.workspace = true
+pearl-input.workspace = true
+pearl-cost.workspace = true
+pearl-gauge.workspace = true
+pearl-settings.workspace = true
+pearl-image.workspace = true
+pearl-clipboard.workspace = true
+pearl-terminal.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+pearl-core.workspace = true
+pearl-price.workspace = true
+pearl-balance.workspace = true
+pearl-text.workspace = true
+pearl-emacs.workspace = true
+pearl-vim.workspace = true
+pearl-tools.workspace = true
+pearl-sandbox.workspace = true
+ratatui.workspace = true
+crossterm.workspace = true
+unicode-width = "0.2"
+
+[dev-dependencies]
+pearl-gwt.workspace = true
+rstest.workspace = true
+tempfile.workspace = true

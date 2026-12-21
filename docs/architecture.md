@@ -28,8 +28,17 @@ claim nobody has built.
 | `pearl-tools` | adapters | Read, anchored edit, write; the discovery scope, confined shell helpers and the git worktree helpers. |
 | `pearl-runner` | product | The loop: dispatch, call, drain steering, persist. |
 | `pearl-host` | product | The embedding face: open a log, ground it, place one keyed task, run it, return a structured outcome. |
-| `pearl-tui` | product | The single-focus flat view: badges for awareness, a cursor for attention, the focused task's report below it, naming the act while it runs. A line is a fixed git worktree/branch; rows are flat. |
+| `pearl-ui` | product | The PEARL product surface: queue list, report, keys, telemetry, snapshots and the live host adapter. A line is a fixed git worktree/branch; rows are flat. |
 | `pearl` | product | The command line: shape a queue, run it, watch it flow. |
+
+The generic terminal UI toolkit lives in the `pearl-tui` repository: `pearl-tui`
+holds geometry (`frame`), display fitting (`fit`), markdown marks (`marks`),
+styles (`style`), test helpers and the one event-driven host loop (`host`);
+`pearl-input` holds draft layout/caret placement and path completion over
+`pearl-text` and the editors. Both depend only on `pearl-terminal` and
+ratatui/crossterm, never on the queue, prices, balances, tools or sandbox
+(ADR 140). The product surface in this workspace is `pearl-ui`, which builds
+on both and implements the host trait for PEARL's app.
 
 The policy that folds older tool outputs and watches a row's cache share lives
 in `pearl-context`, independent of the log schema and the loop. The shared

@@ -4,7 +4,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pearl_gwt::gwt;
 use pearl_price::{Card, Rate};
-use pearl_tui::{App, ClipboardPicture, Input, InputKind, Mode, report_lines, screen};
+use pearl_ui::{App, ClipboardPicture, Input, InputKind, Mode, report_lines, screen};
 
 fn vision_app() -> (App, pearl_core::NodeId) {
     let queue = pearl_core::Queue::new();

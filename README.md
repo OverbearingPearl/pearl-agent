@@ -101,10 +101,12 @@ repositories of their own so a host can take only what it needs.
 | `pearl-host` | embedding face for scenario hosts: one run, structured outcome | this workspace |
 | `pearl-tools` | read, edit, write, confined shell | this workspace |
 | `pearl-sandbox` | OS confinement for the shell | this workspace |
-| `pearl-tui` | the single-focus surface | this workspace |
+| `pearl-ui` | the PEARL product surface: queue list, report, keys, telemetry | this workspace |
 | [`pearl-price`](https://github.com/OverbearingPearl/pearl-money) | model prices, discounts, bill estimates | money workspace |
 | [`pearl-balance`](https://github.com/OverbearingPearl/pearl-money) | account balances and credits | money workspace |
 | [`pearl-money`](https://github.com/OverbearingPearl/pearl-money) | price and balance CLI | money workspace |
+| [`pearl-tui`](https://github.com/OverbearingPearl/pearl-tui) | generic terminal UI toolkit: geometry, fitting, marks, style, host loop | tui workspace |
+| [`pearl-input`](https://github.com/OverbearingPearl/pearl-tui) | draft layout, caret placement and path completion | tui workspace |
 | [`pearl-clipboard`](https://github.com/OverbearingPearl/pearl-clipboard) | system clipboard for words and pixels | clipboard workspace |
 | [`pearl-provider`](https://github.com/OverbearingPearl/pearl-provider) | protocol-neutral provider contract | provider workspace |
 | [`pearl-openai-chat-completions`](https://github.com/OverbearingPearl/pearl-provider) | OpenAI-compatible chat completions wire | provider workspace |
@@ -147,7 +149,7 @@ flowchart TB
         agent("pearl-agent")
         host("pearl-host")
         runner("pearl-runner")
-        tui("pearl-tui")
+        ui("pearl-ui")
     end
 
     subgraph adapters_layer["adapters"]
@@ -188,8 +190,10 @@ flowchart TB
     price("pearl-price")
     protocols("pearl-protocols")
     provider("pearl-provider")
+    input("pearl-input")
     terminal("pearl-terminal")
     text("pearl-text")
+    tui("pearl-tui")
     vim("pearl-vim")
 
     style product_layer fill:transparent,stroke-width:1.2px
@@ -198,8 +202,8 @@ flowchart TB
     style core_layer fill:transparent,stroke-width:1.2px
     style runtime_layer fill:transparent,stroke-width:1.2px
 
-    class agent,context,core,host,image,log,runner,runtime,sandbox,tools,tui crate;
-    class anthropic_messages,balance,chat,clipboard,emacs,gemini_generate_content,gwt,gwt_macros,jira,keys_playground,money,openai_chat_completions,openai_responses,price,protocols,provider,terminal,text,vim external;
+    class agent,context,core,host,image,log,runner,runtime,sandbox,tools,ui crate;
+    class anthropic_messages,balance,chat,clipboard,emacs,gemini_generate_content,gwt,gwt_macros,input,jira,keys_playground,money,openai_chat_completions,openai_responses,price,protocols,provider,terminal,text,tui,vim external;
 
     agent --> adapters_layer
     agent --> balance
@@ -212,7 +216,7 @@ flowchart TB
     agent --> provider
     agent --> runner
     agent --> runtime
-    agent --> tui
+    agent --> ui
     anthropic_messages --> provider
     chat --> price
     chat --> protocols
@@ -234,6 +238,7 @@ flowchart TB
     keys_playground --> emacs
     keys_playground --> terminal
     keys_playground --> text
+    keys_playground --> tui
     keys_playground --> vim
     log --> context
     log --> image
@@ -253,15 +258,21 @@ flowchart TB
     runner --> provider
     runner --> runtime_layer
     tools --> sandbox
-    tui --> adapters_layer
-    tui --> balance
-    tui --> clipboard
-    tui --> core_layer
-    tui --> emacs
-    tui --> price
     tui --> terminal
-    tui --> text
-    tui --> vim
+    input --> text
+    input --> tui
+    input --> vim
+    ui --> adapters_layer
+    ui --> balance
+    ui --> clipboard
+    ui --> core_layer
+    ui --> emacs
+    ui --> input
+    ui --> price
+    ui --> terminal
+    ui --> text
+    ui --> tui
+    ui --> vim
     vim --> text
     agent -. stories .-> gwt
     core -. stories .-> gwt
@@ -283,8 +294,9 @@ crates depend only on `pearl-provider`; executables select a wire through
 `pearl-protocols`. `pearl-clipboard` is a separate adapter over the
 OS clipboard and terminal copy mechanics; `pearl-chat` is a separate binary
 over the provider crates and `pearl-price`; `pearl-keys-playground` is a
-separate demo over the editor and clipboard crates, and none is part of this
-workspace.
+separate demo over the editor, clipboard and generic TUI crates, and none is
+part of this workspace. The product surface crate `pearl-ui` is in this
+workspace and builds on the generic `pearl-tui` and `pearl-input` crates.
 
 ## Details
 

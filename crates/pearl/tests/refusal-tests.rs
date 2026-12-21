@@ -90,8 +90,8 @@ async fn given_a_write_named_by_the_absolute_path_of_a_file_inside_when_the_repo
 
     runner.run().await.unwrap();
 
-    let app = pearl_tui::App::new(queue.clone());
-    let report = rows_text!(pearl_tui::report_lines(&app, 100));
+    let app = pearl_ui::App::new(queue.clone());
+    let report = rows_text!(pearl_ui::report_lines(&app, 100));
     assert!(
         report.contains("write created.txt"),
         "the report does not name the file the write landed in:\n{report}"
@@ -127,8 +127,8 @@ async fn given_a_write_that_climbs_out_of_the_workspace_when_the_report_is_read_
 
     runner.run().await.unwrap();
 
-    let app = pearl_tui::App::new(queue.clone());
-    let report = rows_text!(pearl_tui::report_lines(&app, 100));
+    let app = pearl_ui::App::new(queue.clone());
+    let report = rows_text!(pearl_ui::report_lines(&app, 100));
     assert!(
         report.contains("outside the workspace"),
         "the report does not say the edge was the limit:\n{report}"

@@ -5,7 +5,7 @@
 use crossterm::event::KeyCode;
 use pearl_core::Queue;
 use pearl_gwt::gwt;
-use pearl_tui::{App, BalanceState};
+use pearl_ui::{App, BalanceState};
 
 const NOW: i64 = 1797249600000;
 

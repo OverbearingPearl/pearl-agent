@@ -108,10 +108,12 @@ story crate 各自独立成库，这样宿主可以只取用自己需要的部�
 | `pearl-host` | 场景宿主的嵌入门面：一次运行与结构化结果 | 本工作区 |
 | `pearl-tools` | 读、编辑、写、受限 shell | 本工作区 |
 | `pearl-sandbox` | shell 的 OS 沙箱隔离 | 本工作区 |
-| `pearl-tui` | 单焦点界面 | 本工作区 |
+| `pearl-ui` | PEARL 产品界面：队列列表、报告、按键与遥测 | 本工作区 |
 | [`pearl-price`](https://github.com/OverbearingPearl/pearl-money) | 模型定价、折扣与花费估算 | money 工作区 |
 | [`pearl-balance`](https://github.com/OverbearingPearl/pearl-money) | 账户余额与积分查询 | money 工作区 |
 | [`pearl-money`](https://github.com/OverbearingPearl/pearl-money) | 定价与余额查询 CLI | money 工作区 |
+| [`pearl-tui`](https://github.com/OverbearingPearl/pearl-tui) | 通用终端 UI 工具库：几何、适配、markdown 渲染、样式、宿主循环 | tui 工作区 |
+| [`pearl-input`](https://github.com/OverbearingPearl/pearl-tui) | 草稿排版、光标定位与路径补全 | tui 工作区 |
 | [`pearl-clipboard`](https://github.com/OverbearingPearl/pearl-clipboard) | 系统剪贴板的文字与图片 | clipboard 工作区 |
 | [`pearl-provider`](https://github.com/OverbearingPearl/pearl-provider) | 协议无关的 provider 契约 | provider 工作区 |
 | [`pearl-openai-chat-completions`](https://github.com/OverbearingPearl/pearl-provider) | OpenAI 兼容 chat completions 协议 | provider 工作区 |
@@ -153,7 +155,7 @@ flowchart TB
         agent("pearl-agent")
         host("pearl-host")
         runner("pearl-runner")
-        tui("pearl-tui")
+        ui("pearl-ui")
     end
 
     subgraph adapters_layer["adapters"]
@@ -194,8 +196,10 @@ flowchart TB
     price("pearl-price")
     protocols("pearl-protocols")
     provider("pearl-provider")
+    input("pearl-input")
     terminal("pearl-terminal")
     text("pearl-text")
+    tui("pearl-tui")
     vim("pearl-vim")
 
     style product_layer fill:transparent,stroke-width:1.2px
@@ -204,8 +208,8 @@ flowchart TB
     style core_layer fill:transparent,stroke-width:1.2px
     style runtime_layer fill:transparent,stroke-width:1.2px
 
-    class agent,context,core,host,image,log,runner,runtime,sandbox,tools,tui crate;
-    class anthropic_messages,balance,chat,clipboard,emacs,gemini_generate_content,gwt,gwt_macros,jira,keys_playground,money,openai_chat_completions,openai_responses,price,protocols,provider,terminal,text,vim external;
+    class agent,context,core,host,image,log,runner,runtime,sandbox,tools,ui crate;
+    class anthropic_messages,balance,chat,clipboard,emacs,gemini_generate_content,gwt,gwt_macros,input,jira,keys_playground,money,openai_chat_completions,openai_responses,price,protocols,provider,terminal,text,tui,vim external;
 
     agent --> adapters_layer
     agent --> balance
@@ -218,7 +222,7 @@ flowchart TB
     agent --> provider
     agent --> runner
     agent --> runtime
-    agent --> tui
+    agent --> ui
     anthropic_messages --> provider
     chat --> price
     chat --> protocols
@@ -240,6 +244,7 @@ flowchart TB
     keys_playground --> emacs
     keys_playground --> terminal
     keys_playground --> text
+    keys_playground --> tui
     keys_playground --> vim
     log --> context
     log --> image
@@ -259,15 +264,21 @@ flowchart TB
     runner --> provider
     runner --> runtime_layer
     tools --> sandbox
-    tui --> adapters_layer
-    tui --> balance
-    tui --> clipboard
-    tui --> core_layer
-    tui --> emacs
-    tui --> price
     tui --> terminal
-    tui --> text
-    tui --> vim
+    input --> text
+    input --> tui
+    input --> vim
+    ui --> adapters_layer
+    ui --> balance
+    ui --> clipboard
+    ui --> core_layer
+    ui --> emacs
+    ui --> input
+    ui --> price
+    ui --> terminal
+    ui --> text
+    ui --> tui
+    ui --> vim
     vim --> text
     agent -. stories .-> gwt
     core -. stories .-> gwt

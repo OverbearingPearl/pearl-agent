@@ -588,9 +588,9 @@ fn given_an_answer_on_screen_when_the_same_screen_is_drawn_again_then_it_is_not_
     queue.start(id).unwrap();
     let answer = "a paragraph of the answer, long enough to wrap more than once. ".repeat(500);
     queue.complete(id, &answer).unwrap();
-    let app = pearl_tui::App::new(queue);
+    let app = pearl_ui::App::new(queue);
 
-    let laid = pearl_tui::report_lines(&app, 100);
+    let laid = pearl_ui::report_lines(&app, 100);
     assert!(
         laid.len() > 100,
         "the answer did not lay out into rows: {} rows",
@@ -599,7 +599,7 @@ fn given_an_answer_on_screen_when_the_same_screen_is_drawn_again_then_it_is_not_
 
     let before = asked();
     for _ in 0..10 {
-        let again = pearl_tui::report_lines(&app, 100);
+        let again = pearl_ui::report_lines(&app, 100);
         assert_eq!(again.len(), laid.len());
     }
     let spent = asked() - before;
@@ -621,9 +621,9 @@ fn given_an_answer_on_screen_when_the_task_says_more_then_the_rows_follow_it() {
     queue
         .note(id, "the sandbox refused a write to /etc")
         .unwrap();
-    let app = pearl_tui::App::new(queue.clone());
+    let app = pearl_ui::App::new(queue.clone());
 
-    let first = rows_text!(pearl_tui::report_lines(&app, 100));
+    let first = rows_text!(pearl_ui::report_lines(&app, 100));
     assert!(first.contains("the sandbox refused a write"), "{first}");
 
     // Long enough that the window's width is one of the things the rows were
@@ -631,13 +631,13 @@ fn given_an_answer_on_screen_when_the_task_says_more_then_the_rows_follow_it() {
     queue
         .complete(id, "the first answer, in enough words to wrap")
         .unwrap();
-    let second = rows_text!(pearl_tui::report_lines(&app, 100));
+    let second = rows_text!(pearl_ui::report_lines(&app, 100));
     assert!(
         second.contains("the first answer, in enough words to wrap"),
         "the rows did not follow the task:\n{second}"
     );
 
-    let narrow = rows_text!(pearl_tui::report_lines(&app, 20));
+    let narrow = rows_text!(pearl_ui::report_lines(&app, 20));
     assert!(
         narrow.lines().count() > second.lines().count(),
         "a narrower window laid out the same rows:\n{narrow}"

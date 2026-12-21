@@ -220,8 +220,8 @@ async fn given_a_row_whose_cache_fell_mid_task_when_the_report_is_read_then_the_
     runner.run().await.unwrap();
     assert_eq!(runner.queue.get(id).unwrap().state, NodeState::Done);
 
-    let app = pearl_tui::App::new(queue);
-    let report = rows_text!(pearl_tui::report_lines(&app, 100));
+    let app = pearl_ui::App::new(queue);
+    let report = rows_text!(pearl_ui::report_lines(&app, 100));
     let line = report
         .lines()
         .find(|line| line.contains("cache:"))
@@ -258,8 +258,8 @@ async fn given_a_row_whose_cache_held_when_the_report_is_read_then_no_cache_line
     runner.run().await.unwrap();
     assert_eq!(runner.queue.get(id).unwrap().state, NodeState::Done);
 
-    let app = pearl_tui::App::new(queue);
-    let report = rows_text!(pearl_tui::report_lines(&app, 100));
+    let app = pearl_ui::App::new(queue);
+    let report = rows_text!(pearl_ui::report_lines(&app, 100));
     assert!(
         !report.contains("cache:"),
         "a row whose cache held was told it fell:\n{report}"

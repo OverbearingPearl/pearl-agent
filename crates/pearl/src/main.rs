@@ -18,7 +18,7 @@ use pearl_provider::Houses;
 use pearl_runner::{Policy, Runner};
 use pearl_sandbox::Network;
 use pearl_tools::Scope;
-use pearl_tui::App;
+use pearl_ui::App;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -88,8 +88,8 @@ fn render(path: PathBuf, root: PathBuf, width: u16, height: u16, part: &str) -> 
         .with_launch(base_url())
         .with_place(root, pearl_agent::RUNNER_POLICY)
         .with_net(Network::Loopback);
-    let snapshot = pearl_tui::snapshot(&app, width, height);
-    let text = pearl_tui::snapshot_text(&snapshot, part).map_err(anyhow::Error::msg)?;
+    let snapshot = pearl_ui::snapshot(&app, width, height);
+    let text = pearl_ui::snapshot_text(&snapshot, part).map_err(anyhow::Error::msg)?;
     println!("{text}");
     Ok(())
 }
@@ -169,7 +169,7 @@ fn usage(path: &std::path::Path) -> Result<()> {
     // says what the row names without asking the row's owner anything.
     let house = pearl_provider::auth::provider_name(&pearl_provider::auth::host_of(&base_url()));
     let style = pearl_agent::knobs("deepseek-chat", &house).keys();
-    let offered = pearl_tui::offered_keys(style, false);
+    let offered = pearl_ui::offered_keys(style, false);
     let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
     for (group, key) in &offered {
         if counts.contains_key(key) {
@@ -272,7 +272,7 @@ fn surface(
     let scope = Scope::new(&root);
     // The live reading a task can ask for: the loop publishes each frame,
     // and the runner's `surface` tool reads the last one.
-    let feed = pearl_tui::SurfaceFeed::new();
+    let feed = pearl_ui::SurfaceFeed::new();
     let reading: pearl_runner::SurfaceRead = {
         let feed = feed.clone();
         std::sync::Arc::new(move |part: &str| feed.read(part))
@@ -379,7 +379,7 @@ fn surface(
             Ok(_) => {}
             Err(e) => app.notice = Some(format!("the last queue could not be read: {e}")),
         }
-        pearl_tui::prime_worktree_labels(&queue);
+        pearl_ui::prime_worktree_labels(&queue);
     }
     pearl_agent::watch_queue(queue.clone(), store.clone());
     let (halter, runner_handle) = pearl_agent::spawn_runner_with_surface(
@@ -431,7 +431,7 @@ fn surface(
     };
     let mut usage_store = store.clone();
     let saved_queue = queue.clone();
-    let done = move |app: &pearl_tui::App| {
+    let done = move |app: &pearl_ui::App| {
         let _ = usage_store.append(pearl_log::Role::Usage, app.usage_json());
         // The list is written before the terminal is handed back, so a quit
         // never loses the last key edit.
@@ -449,7 +449,7 @@ fn surface(
         let handle = runner_handle;
         move || handle.is_finished()
     };
-    let ran = pearl_tui::run_with_stop(
+    let ran = pearl_ui::run_with_stop(
         &mut app,
         save,
         files,

@@ -8,7 +8,7 @@
 use pearl_core::Queue;
 use pearl_gwt::gwt;
 use pearl_log::Store;
-use pearl_tui::{App, snapshot, snapshot_text};
+use pearl_ui::{App, snapshot, snapshot_text};
 use tempfile::TempDir;
 
 fn long_answer() -> String {

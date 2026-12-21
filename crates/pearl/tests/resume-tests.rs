@@ -5,7 +5,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pearl_core::Queue;
 use pearl_gwt::gwt;
-use pearl_tui::{App, screen};
+use pearl_ui::{App, screen};
 use rstest::rstest;
 
 fn key(code: KeyCode) -> KeyEvent {

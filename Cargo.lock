@@ -1707,7 +1707,7 @@ dependencies = [
  "pearl-sandbox",
  "pearl-settings",
  "pearl-tools",
- "pearl-tui",
+ "pearl-ui",
  "rstest",
  "serde_json",
  "tempfile",
@@ -1846,6 +1846,16 @@ version = "0.13.0"
 dependencies = [
  "image",
  "serde",
+]
+
+[[package]]
+name = "pearl-input"
+version = "0.1.0"
+dependencies = [
+ "pearl-text",
+ "pearl-tui",
+ "pearl-vim",
+ "unicode-width",
 ]
 
 [[package]]
@@ -2000,6 +2010,16 @@ dependencies = [
 
 [[package]]
 name = "pearl-tui"
+version = "0.1.0"
+dependencies = [
+ "crossterm",
+ "pearl-terminal",
+ "ratatui",
+ "unicode-width",
+]
+
+[[package]]
+name = "pearl-ui"
 version = "0.13.0"
 dependencies = [
  "crossterm",
@@ -2011,12 +2031,14 @@ dependencies = [
  "pearl-gauge",
  "pearl-gwt",
  "pearl-image",
+ "pearl-input",
  "pearl-price",
  "pearl-sandbox",
  "pearl-settings",
  "pearl-terminal",
  "pearl-text",
  "pearl-tools",
+ "pearl-tui",
  "pearl-vim",
  "ratatui",
  "rstest",

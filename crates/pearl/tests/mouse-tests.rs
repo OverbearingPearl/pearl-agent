@@ -5,7 +5,7 @@
 
 use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
 use pearl_gwt::gwt;
-use pearl_tui::{App, screen};
+use pearl_ui::{App, screen};
 
 fn wheel(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
     MouseEvent {

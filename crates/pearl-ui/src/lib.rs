@@ -1,0 +1,471 @@
+//! The PEARL product surface: the queue list, the report beside it, the keys
+//! that edit them, telemetry, and the live host loop PEARL runs in.
+//!
+//! This crate owns what the screen says about a queue; the generic toolkit
+//! (geometry, fitting, marks, style, the terminal loop) lives in `pearl-tui`
+//! and the draft/completion layer in `pearl-input`. The rendering is a pure
+//! function of the app state, so a test backend can assert on it without a
+//! terminal.
+
+mod app;
+pub mod picture;
+pub mod snapshot;
+pub mod terminal_copy;
+mod surface;
+mod view;
+
+pub use pearl_terminal::screen::{Screen, pop_key_flags, push_key_flags, restore};
+pub use pearl_tui::frame;
+pub use pearl_tui::frame::{Insets, Offset, Region, Surface};
+pub use pearl_tui::testkit::{buffer_text, test_terminal};
+pub use pearl_tui::{Quiet, Theme, describe_event, fit, marks, style};
+pub use surface::cell_style;
+use surface::draw;
+
+/// The completion and draft layers moved to `pearl-input`; the module paths
+/// stay so product code reads the same.
+pub mod completion {
+    pub use pearl_input::completion::*;
+}
+pub mod draft {
+    pub use pearl_input::draft::*;
+}
+
+/// The version the surface prints on its key screen. Read from this crate's
+/// manifest, which the workspace keeps at one version with the binary, so the
+/// key screen and `pearl --version` cannot name different releases.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub use app::{
+    App, BalanceSlot, BalanceState, HelpRow, Input, InputKind, Lang, Mode, Panes, Pick, key,
+    offered_keys, steering, wordmark,
+};
+pub use draft::Placed;
+/// How many columns a piece of text takes on the glass.
+pub use pearl_tui::columns;
+pub use picture::{ClipboardPicture, MAX_CLIPBOARD_BYTES};
+pub use snapshot::{Snapshot, SurfaceFeed, snapshot, snapshot_text};
+pub use view::{
+    CHANGED, COMMITTED, HELD, badge, badge_of, list_lines, pane_rows,
+    prime_worktree_labels, render, report_lines, report_offset, worktree_mark,
+};
+
+use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use crossterm::cursor::SetCursorStyle;
+use crossterm::event::{KeyEvent, MouseEvent};
+use pearl_tui::{Host, RunConfig};
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+use unicode_width::UnicodeWidthStr;
+
+/// The address stage's two examples, whole: a remote house and this machine.
+/// The scheme and the path are drawn as furniture and the base between them
+/// carries weight, because the base is the whole of what the human has to
+/// produce -- the rest is what PEARL writes around it.
+pub fn endpoint_example_lines(
+    examples: &[(&'static str, &'static str, &'static str); 2],
+) -> Vec<Line<'static>> {
+    examples
+        .iter()
+        .enumerate()
+        .map(|(i, (scheme, base, path))| {
+            let which = if i == 0 { "remote" } else { "local" };
+            Line::from(vec![
+                Span::styled(format!("{which:<7}"), style::dim()),
+                Span::styled((*scheme).to_string(), style::dim()),
+                Span::styled((*base).to_string(), style::typed()),
+                Span::styled((*path).to_string(), style::dim()),
+            ])
+        })
+        .collect()
+}
+
+/// Render the queue into a string at a fixed size, for tests and snapshots.
+pub fn render_to_string(queue: &pearl_core::Queue, width: u16, height: u16) -> String {
+    let app = App::new(queue.clone());
+    let mut terminal = test_terminal(width, height);
+    terminal
+        .draw(|frame| render(&app, frame, frame.area()))
+        .expect("draw");
+    buffer_text(&terminal, width, height)
+}
+
+/// The whole surface as the human sees it -- queue, report, notice, prompt --
+/// so a story can assert what reached the eye and not only what the data holds.
+pub fn screen(app: &App, width: u16, height: u16) -> String {
+    let mut terminal = test_terminal(width, height);
+    terminal.draw(|frame| draw(app, frame)).expect("draw");
+    buffer_text(&terminal, width, height)
+}
+
+/// The style of the first letter drawn in one row, so a story can say that
+/// what the human is typing is not furniture. Weight and dimness are the
+/// surface's only vocabulary (`style`), and a terminal's palette is not
+/// something a story here can or should know.
+pub fn row_style(
+    app: &App,
+    width: u16,
+    height: u16,
+    row: u16,
+) -> (ratatui::style::Color, ratatui::style::Modifier) {
+    let mut terminal = test_terminal(width, height);
+    terminal.draw(|frame| draw(app, frame)).expect("draw");
+    let buffer = terminal.backend().buffer().clone();
+    for x in 0..width {
+        let cell = &buffer[(x, row)];
+        if cell.symbol() != " " {
+            return (cell.fg, cell.modifier);
+        }
+    }
+    (
+        ratatui::style::Color::Reset,
+        ratatui::style::Modifier::empty(),
+    )
+}
+
+/// The words the surface drew in italic, in reading order, so a story can say
+/// what it made of a paragraph's marks. A run of italic cells is a word and a
+/// blank ends it, which is what an emphasis is between its two marks.
+pub fn italic_words(app: &App, width: u16, height: u16) -> Vec<String> {
+    let mut terminal = test_terminal(width, height);
+    terminal.draw(|frame| draw(app, frame)).expect("draw");
+    let buffer = terminal.backend().buffer().clone();
+    let mut out: Vec<String> = Vec::new();
+    let mut word = String::new();
+    for y in 0..height {
+        for x in 0..width {
+            let cell = &buffer[(x, y)];
+            // The second cell of a wide character is a space the terminal
+            // never draws, so it neither ends a word nor adds one: the words
+            // of a language written in wide characters would otherwise be one
+            // letter each.
+            let wide = x > 0 && buffer[(x - 1, y)].symbol().width() == 2;
+            if wide {
+                continue;
+            }
+            let italic = cell.modifier.contains(ratatui::style::Modifier::ITALIC);
+            let symbol = cell.symbol();
+            if italic && symbol != " " {
+                word.push_str(symbol);
+                continue;
+            }
+            if !word.is_empty() {
+                out.push(std::mem::take(&mut word));
+            }
+        }
+    }
+    if !word.is_empty() {
+        out.push(word);
+    }
+    out
+}
+
+/// Every cell's two colours on a drawn frame, so a story can prove the
+/// surface owns no palette: a terminal's colours are the human's, and a fg or
+/// bg that is not `Reset` is a guess about a theme we have never seen.
+pub fn cell_colours(
+    app: &App,
+    width: u16,
+    height: u16,
+) -> Vec<(ratatui::style::Color, ratatui::style::Color)> {
+    let mut terminal = test_terminal(width, height);
+    terminal.draw(|frame| draw(app, frame)).expect("draw");
+    let buffer = terminal.backend().buffer().clone();
+    let mut out = Vec::with_capacity(usize::from(width) * usize::from(height));
+    for y in 0..height {
+        for x in 0..width {
+            let cell = &buffer[(x, y)];
+            out.push((cell.fg, cell.bg));
+        }
+    }
+    out
+}
+
+/// Where the terminal will draw the cursor, or `None` when the surface hides
+/// it. The input method anchors its unconfirmed spelling here, which is why a
+/// prompt places it and every other screen leaves it hidden.
+pub fn caret(app: &App, width: u16, height: u16) -> Option<(u16, u16)> {
+    let mut terminal = test_terminal(width, height);
+    terminal.draw(|frame| draw(app, frame)).expect("test draw");
+    if terminal.backend().cursor_visible() {
+        let at = terminal.backend().cursor_position();
+        Some((at.x, at.y))
+    } else {
+        None
+    }
+}
+
+/// The terminal's own cursor shape for a caret. Vim names the shape in each
+/// mode; this only says what to ask the terminal for. Kept as a pure value so
+/// a story can name it without opening a terminal. A terminal that cannot
+/// draw a shape gets its default back and loses nothing but the difference.
+pub fn cursor_style(shape: pearl_vim::CursorShape) -> SetCursorStyle {
+    match shape {
+        pearl_vim::CursorShape::Block => SetCursorStyle::SteadyBlock,
+        pearl_vim::CursorShape::Bar => SetCursorStyle::SteadyBar,
+        pearl_vim::CursorShape::Underline => SetCursorStyle::SteadyUnderScore,
+        _ => SetCursorStyle::DefaultUserShape,
+    }
+}
+
+
+/// Run the live surface until the human quits. Owns the terminal lifecycle:
+/// raw mode and the alternate screen on entry, restored on exit even on error.
+pub fn run(app: App) -> io::Result<()> {
+    run_with_save(app, || Err(String::from("no config path attached")))
+}
+
+/// Run the live surface with a save for the knobs.
+pub fn run_with_save(
+    mut app: App,
+    mut save: impl FnMut() -> Result<String, String>,
+) -> io::Result<()> {
+    let mut files = |_: &[String]| Err(String::from("no ledger attached"));
+    run_with_files(&mut app, &mut save, &mut files)
+}
+
+/// The whole surface, with every bridge it can ask through: a save and the
+/// files a row touched.
+pub fn run_with_files(
+    app: &mut App,
+    mut save: impl FnMut() -> Result<String, String>,
+    mut files: impl FnMut(&[String]) -> Result<String, String>,
+) -> io::Result<()> {
+    let nothing = |_: &App| {};
+    run_with_usage(app, &mut save, &mut files, nothing)
+}
+
+/// The same, with one more thing to say when the surface closes: what the
+/// run pressed. Written here because this is the one place that still
+/// holds the app after the loop has finished.
+pub fn run_with_usage(
+    app: &mut App,
+    save: impl FnMut() -> Result<String, String>,
+    files: impl FnMut(&[String]) -> Result<String, String>,
+    done: impl FnMut(&App),
+) -> io::Result<()> {
+    run_with_feed(app, save, files, done, SurfaceFeed::new())
+}
+
+/// The same, with a feed the caller can read while the surface runs: every
+/// frame the loop draws lands there with the whole report and list, so a
+/// task (or a story) can read the surface the human is looking at.
+pub fn run_with_feed(
+    app: &mut App,
+    save: impl FnMut() -> Result<String, String>,
+    files: impl FnMut(&[String]) -> Result<String, String>,
+    done: impl FnMut(&App),
+    feed: SurfaceFeed,
+) -> io::Result<()> {
+    run_with_stop(app, save, files, done, feed, || {}, || true)
+}
+
+/// The same, with the runner's halt door and completion reading: the first
+/// `q` on a busy surface halts dispatch, and the surface exits once the
+/// runner task has finished the row it was carrying. A second press leaves
+/// at once; the caller's exit hook still persists the queue.
+#[allow(clippy::too_many_arguments)]
+pub fn run_with_stop(
+    app: &mut App,
+    mut save: impl FnMut() -> Result<String, String>,
+    mut files: impl FnMut(&[String]) -> Result<String, String>,
+    mut done: impl FnMut(&App),
+    feed: SurfaceFeed,
+    mut halt: impl FnMut(),
+    mut runner_done: impl FnMut() -> bool,
+) -> io::Result<()> {
+    // The place thread reads git facts on its own thread: a subprocess must
+    // never stand between a key and the frame that answers it.
+    let slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let stop = Arc::new(AtomicBool::new(false));
+    let place_thread = {
+        let slot = slot.clone();
+        let stop = stop.clone();
+        let waker = pearl_terminal::Runtime::new().waker();
+        let workspace = app.workspace.clone();
+        let policy = app.policy;
+        let net = app.net;
+        std::thread::Builder::new()
+            .name(String::from("pearl-place"))
+            .spawn(move || {
+                let mut last = String::new();
+                let mut tick = 0u32;
+                while !stop.load(Ordering::SeqCst) {
+                    let place =
+                        pearl_tools::place::Place::read(&workspace, policy, net, tick % 5 == 0);
+                    let described = place.describe();
+                    if described != last {
+                        last = described.clone();
+                        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(described);
+                        waker.wake();
+                    }
+                    tick = tick.wrapping_add(1);
+                    for _ in 0..40 {
+                        if stop.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                }
+            })
+            .ok()
+    };
+    let result = {
+        let mut host = HostAdapter {
+            app,
+            save: &mut save,
+            files: &mut files,
+            feed: &feed,
+            halt: &mut halt,
+            runner_done: &mut runner_done,
+            halted: false,
+            slot,
+            last_footprint: Instant::now() - Duration::from_secs(10),
+        };
+        pearl_tui::run(&mut host, RunConfig::default())
+    };
+    stop.store(true, Ordering::SeqCst);
+    if let Some(handle) = place_thread {
+        let _ = handle.join();
+    }
+    done(app);
+    result
+}
+
+/// The product side of the generic host loop: draws the PEARL surface, takes
+/// the runner's halt door and the screen feed, and settles copies, saves and
+/// file reports between frames.
+struct HostAdapter<'a, Save, Files, Halt, RunnerDone> {
+    app: &'a mut App,
+    save: Save,
+    files: Files,
+    feed: &'a SurfaceFeed,
+    halt: Halt,
+    runner_done: RunnerDone,
+    halted: bool,
+    slot: Arc<Mutex<Option<String>>>,
+    last_footprint: Instant,
+}
+
+impl<Save, Files, Halt, RunnerDone> Host for HostAdapter<'_, Save, Files, Halt, RunnerDone>
+where
+    Save: FnMut() -> Result<String, String>,
+    Files: FnMut(&[String]) -> Result<String, String>,
+    Halt: FnMut(),
+    RunnerDone: FnMut() -> bool,
+{
+    fn draw(&mut self, frame: &mut ratatui::Frame) {
+        draw(self.app, frame);
+    }
+
+    fn key(&mut self, key: KeyEvent) {
+        self.app.handle_key(key);
+    }
+
+    fn paste(&mut self, text: String) {
+        self.app.paste(&text);
+    }
+
+    fn mouse(&mut self, mouse: MouseEvent) {
+        self.app.handle_mouse(mouse);
+    }
+
+    fn resized(&mut self, columns: u16, _rows: u16) {
+        self.app.set_draft_width((columns as usize).saturating_sub(2));
+    }
+
+    fn before_frame(&mut self) {
+        if (self.app.quit || self.app.stopping) && !self.halted {
+            (self.halt)();
+            self.halted = true;
+        }
+        if self.app.stopping && (self.runner_done)() {
+            self.app.quit = true;
+        }
+        if self.app.quit {
+            return;
+        }
+        // The kernel's own figure, refreshed when it is old enough to be a
+        // status line and not a census.
+        let now = Instant::now();
+        if now.duration_since(self.last_footprint) >= Duration::from_secs(1) {
+            self.last_footprint = now;
+            self.app.footprint = pearl_tools::footprint::describe();
+        }
+        if let Some(place) = self.slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            self.app.place = Some(place);
+        }
+        // A task the runner finished hands the cursor on before the frame is
+        // drawn, or the frame describes work that is over.
+        self.app.follow();
+        // A question the model asked is news, never a modal: it never takes
+        // the cursor or the caret.
+        self.app.offer_question();
+        if self.app.busy() {
+            self.app.pulse.set(self.app.pulse.get().wrapping_add(1));
+        }
+    }
+
+    fn drawn(&mut self, buffer: &mut ratatui::buffer::Buffer) {
+        self.feed.publish(self.app, buffer);
+    }
+
+    fn moving(&self) -> bool {
+        self.app.stopping || self.app.queue.moving()
+    }
+
+    fn caret(&self) -> Option<SetCursorStyle> {
+        self.app
+            .is_prompting()
+            .then(|| cursor_style(self.app.caret_shape()))
+    }
+
+    fn settle(&mut self) -> bool {
+        let mut touched = false;
+        // Hand a copied document to the terminal, which owns the clipboard.
+        if let Some(text) = self.app.pending_copy.take() {
+            let delivery = terminal_copy::deliver(&text);
+            self.app.notice = Some(delivery.words(text.chars().count()));
+            touched = true;
+        }
+        // Keep the knobs through the caller, who owns the config file.
+        if self.app.save_requested {
+            let outcome = (self.save)();
+            self.app.settle_save(outcome);
+            touched = true;
+        }
+        // Ask the caller what this task touched, and show its words on the
+        // read screen: the files live with the repository, not the surface.
+        if let Some(id) = self.app.files_requested.take() {
+            let line = vec![id.to_string()];
+            self.app.read_text = Some(match (self.files)(&line) {
+                Ok(text) => text,
+                Err(why) => why,
+            });
+            self.app.read_title = None;
+            self.app.read = true;
+            self.app.read_at = 0;
+            touched = true;
+        }
+        touched
+    }
+
+    fn quitting(&self) -> bool {
+        self.app.quit
+    }
+
+    fn enhanced(&mut self, capable: bool) {
+        self.app.keys_capable = capable;
+    }
+}
+
+/// Draw one frame, for the stories that need a real frame rather than text.
+pub fn draw_for_test(app: &App, frame: &mut ratatui::Frame) {
+    draw(app, frame);
+}
+

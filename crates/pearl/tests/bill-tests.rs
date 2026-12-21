@@ -119,8 +119,8 @@ async fn given_a_round_that_read_more_than_it_added_when_the_report_is_read_then
 
     runner.run().await.unwrap();
 
-    let app = pearl_tui::App::new(queue.clone());
-    let report = rows_text!(pearl_tui::report_lines(&app, 100));
+    let app = pearl_ui::App::new(queue.clone());
+    let report = rows_text!(pearl_ui::report_lines(&app, 100));
 
     // The second round read a conversation of 1.5k tokens and added five
     // hundred of them. Saying `↑1.5k` alone tells the human it added all of
@@ -164,8 +164,8 @@ async fn given_a_first_round_when_the_report_is_read_then_it_does_not_say_the_sa
 
     runner.run().await.unwrap();
 
-    let app = pearl_tui::App::new(queue.clone());
-    let report = rows_text!(pearl_tui::report_lines(&app, 100));
+    let app = pearl_ui::App::new(queue.clone());
+    let report = rows_text!(pearl_ui::report_lines(&app, 100));
     assert!(
         !report.contains(" of "),
         "the bill still compares two rounds with `of`:\n{report}"
@@ -224,8 +224,8 @@ async fn given_a_round_the_cache_mostly_served_when_the_window_is_reopened_then_
     let store = pearl_agent::log(&path, true, Network::Loopback).unwrap();
     let back = Queue::new();
     pearl_agent::restore_queue(&store, &back).unwrap();
-    let app = pearl_tui::App::new(back);
-    let report = rows_text!(pearl_tui::report_lines(&app, 100));
+    let app = pearl_ui::App::new(back);
+    let report = rows_text!(pearl_ui::report_lines(&app, 100));
     // Ten thousand tokens billed, eight thousand of them served: `2.0k+8.0k`
     // says which half was new and which came back, and says it in one unit.
     assert!(
@@ -255,8 +255,8 @@ fn given_a_turn_whose_row_is_narrow_when_the_report_is_read_then_the_note_keeps_
         ),
     );
 
-    let app = pearl_tui::App::new(queue.clone());
-    let report = rows_text!(pearl_tui::report_lines(&app, 40));
+    let app = pearl_ui::App::new(queue.clone());
+    let report = rows_text!(pearl_ui::report_lines(&app, 40));
     let row = report
         .lines()
         .find(|line| line.starts_with("round 1"))
@@ -286,8 +286,8 @@ fn given_a_read_of_a_range_when_the_report_is_read_then_the_row_says_which_range
         ),
     );
 
-    let app = pearl_tui::App::new(queue.clone());
-    let report = rows_text!(pearl_tui::report_lines(&app, 100));
+    let app = pearl_ui::App::new(queue.clone());
+    let report = rows_text!(pearl_ui::report_lines(&app, 100));
 
     assert!(
         report.contains("app.rs:1200-1399"),
@@ -309,8 +309,8 @@ gwt! {
         queue.append("answer the question");
         runner.run().await.unwrap();
 
-        let app = pearl_tui::App::new(queue);
-        let report = rows_text!(pearl_tui::report_lines(&app, 100));
+        let app = pearl_ui::App::new(queue);
+        let report = rows_text!(pearl_ui::report_lines(&app, 100));
         // `answer` alone says a round ended in words, not what the human paid
         // to read. The first sentence belongs on the bill as well as below it.
         assert!(
@@ -377,8 +377,8 @@ gwt! {
         queue.append("read both files");
         runner.run().await.unwrap();
 
-        let app = pearl_tui::App::new(queue);
-        let report = rows_text!(pearl_tui::report_lines(&app, 100));
+        let app = pearl_ui::App::new(queue);
+        let report = rows_text!(pearl_ui::report_lines(&app, 100));
         // `read` alone is the shape of a call whose arguments were dropped: the
         // human cannot tell which files a round opened, or that it opened two.
         assert!(

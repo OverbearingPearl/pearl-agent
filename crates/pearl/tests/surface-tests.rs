@@ -12,7 +12,7 @@ use pearl_core::{NodeId, NodeState, Queue};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError, Usage};
 use pearl_runner::Runner;
-use pearl_tui::App;
+use pearl_ui::App;
 use rstest::rstest;
 use tempfile::TempDir;
 use tokio::sync::watch;

@@ -7,7 +7,7 @@ use pearl_cost::{Cost};
 use pearl_gauge::{Gauge};
 use pearl_gwt::gwt;
 use pearl_price::{Card, Rate};
-use pearl_tui::App;
+use pearl_ui::App;
 
 const NOW: i64 = 1797249600000;
 const MINUTE: i64 = 60_000;
