@@ -22,7 +22,7 @@ fn given_a_settled_row_when_it_changed_the_tree_then_its_badge_says_so() {
     queue.complete(id, "done").unwrap();
     let node = queue.get(id).unwrap();
     assert_eq!(node.state, NodeState::Done);
-    assert_eq!(badge_of(&node), CHANGED);
+    assert_eq!(badge_of(&queue, &node), CHANGED);
     assert_ne!(CHANGED, badge(NodeState::Done));
 
     let quiet = Queue::new();
@@ -30,7 +30,7 @@ fn given_a_settled_row_when_it_changed_the_tree_then_its_badge_says_so() {
     quiet.start(id).unwrap();
     quiet.complete(id, "done").unwrap();
     let node = quiet.get(id).unwrap();
-    assert_eq!(badge_of(&node), badge(NodeState::Done));
+    assert_eq!(badge_of(&quiet, &node), badge(NodeState::Done));
 }
 
 /// A commit outranks a changed path: a row that committed necessarily moved
@@ -46,7 +46,7 @@ fn given_a_settled_row_when_it_committed_then_the_commit_glyph_wins() {
     queue.commits_to(id, Some(2)).unwrap();
     queue.complete(id, "done").unwrap();
     let node = queue.get(id).unwrap();
-    assert_eq!(badge_of(&node), COMMITTED);
+    assert_eq!(badge_of(&queue, &node), COMMITTED);
     assert_ne!(COMMITTED, CHANGED);
 }
 
@@ -110,11 +110,11 @@ fn given_a_queued_row_when_held_then_its_badge_is_not_the_runnable_one() {
     let queue = Queue::new();
     let (id, _) = queue.append("write the parser");
     let plain = queue.get(id).expect("the task left the queue");
-    assert_eq!(badge_of(&plain), badge(NodeState::Queued));
+    assert_eq!(badge_of(&queue, &plain), badge(NodeState::Queued));
     queue.hold(id, "").expect("a queued row can be held");
     let held = queue.get(id).expect("the task left the queue");
     assert_eq!(held.state, NodeState::Queued);
-    assert_eq!(badge_of(&held), HELD);
+    assert_eq!(badge_of(&queue, &held), HELD);
     assert_ne!(HELD, badge(NodeState::Queued));
 }
 

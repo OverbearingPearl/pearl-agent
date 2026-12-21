@@ -662,8 +662,10 @@ fn given_a_task_still_running_when_it_is_restored_then_it_reads_as_waiting_not_a
     fresh.restore(&snapshot).unwrap();
 
     // Nothing is running it any more, and a row that still says it is being
-    // answered is the screen lying about who is working.
-    assert_eq!(fresh.get(a).unwrap().state, NodeState::Queued);
+    // answered is the screen lying about who is working. It comes back
+    // `Paused`: a row that had begun and stopped, wearing the one badge the
+    // launch brings back for the work it interrupted and answering one key.
+    assert_eq!(fresh.get(a).unwrap().state, NodeState::Paused);
     assert!(fresh.get(a).unwrap().held);
 }
 

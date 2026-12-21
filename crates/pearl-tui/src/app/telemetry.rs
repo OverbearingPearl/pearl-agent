@@ -1096,7 +1096,7 @@ impl App {
             .min(room.saturating_sub(10));
         let title_w = room.saturating_sub(bill_w + 2);
         for (node, cost) in spenders.iter().take(4).zip(cost_texts.iter()) {
-            let badge = crate::view::badge_of(node);
+            let badge = crate::view::badge_of(&self.queue, node);
             let title = pearl_core::one_line(&node.title);
             card.push(Line::from(vec![
                 Span::styled(format!("{badge} "), state_style(node.state)),
