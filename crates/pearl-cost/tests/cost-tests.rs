@@ -21,6 +21,14 @@ fn given_two_rounds_when_their_costs_are_added_then_the_totals_are_the_sum() {
 #[rstest]
 fn given_a_cost_when_it_is_written_then_it_is_short_and_unitful() {
     assert_eq!(Cost::round(1234, 340, 2400).describe(), "↑1.2k+0 ↓340 2.4s");
+    assert_eq!(
+        Cost::round(1234, 340, 2400).describe_seconds(),
+        "↑1.2k+0 ↓340 2s"
+    );
+    assert_eq!(
+        Cost::round(1234, 340, 90_000).describe_seconds(),
+        "↑1.2k+0 ↓340 1m30s"
+    );
     assert_eq!(Cost::round(900, 12, 500).describe(), "↑900+0 ↓12 0.5s");
     assert_eq!(
         Cost::round(1000, 10, 90_000).describe(),

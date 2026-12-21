@@ -201,7 +201,7 @@ impl Queue {
         self.revision.load(Ordering::Acquire)
     }
 
-    /// The tenths of a second the running rows have been at work.
+    /// The whole seconds the running rows have been at work.
     pub fn running_clock(&self) -> u64 {
         let tree = self.tree();
         let mut acc = 0u64;
@@ -209,7 +209,7 @@ impl Queue {
             if node.state == NodeState::Running {
                 acc = acc
                     .wrapping_mul(0x0000_0100_0000_01b3)
-                    .wrapping_add(node.worked_ms().div_euclid(100));
+                    .wrapping_add(node.worked_ms().div_euclid(1_000));
             }
         }
         acc

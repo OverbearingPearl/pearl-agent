@@ -359,9 +359,9 @@ fn bill_line(number: usize, paid: &Bill, width: usize) -> Line<'static> {
 fn live_line(number: usize, ms: u64, first: Option<u64>, width: usize) -> String {
     // Whole seconds, not tenths: a report that changed ten times a second
     // would lay itself out ten times a second for a digit nobody can read at
-    // that rate. The queue's row keeps the finer reading; this one counts the
-    // wait at the pace a person reads it. The first token is the exception:
-    // it usually lands inside the first second, where tenths are the reading.
+    // that rate. The queue's live row counts at the same pace; a settled bill
+    // keeps its tenths. The first token is the exception: it usually lands
+    // inside the first second, where tenths are the reading.
     let seconds = ms / 1_000;
     let time = if seconds < 60 {
         format!("{seconds}s")
@@ -1234,12 +1234,13 @@ fn row_key(
     hash = fold_u32(hash, node.steering.len() as u32);
     hash = fold(hash, node.question.as_deref().unwrap_or("").as_bytes());
     hash = fold_cost(hash, &node.cost);
-    // A running row's wait is printed to the tenth of a second; its own key
-    // carries the tick, and no other row's does.
+    // A running row's wait is printed in whole seconds; its own key carries
+    // the second, and no other row's does. The list is re-laid once a second
+    // while a row runs, not ten times a second.
     hash = fold_u64(
         hash,
         if node.state == NodeState::Running {
-            node.worked_ms().div_euclid(100)
+            node.worked_ms().div_euclid(1_000)
         } else {
             0
         },
@@ -1447,9 +1448,9 @@ fn row_view(
         live.ms = node.worked_ms();
         tail.push_str("  ");
         if node.cost.is_empty() {
-            tail.push_str(&live.describe_time());
+            tail.push_str(&live.describe_time_seconds());
         } else {
-            tail.push_str(&live.describe());
+            tail.push_str(&live.describe_seconds());
         }
     } else if !node.cost.is_empty() {
         tail.push_str("  ");

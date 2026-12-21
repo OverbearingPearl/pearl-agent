@@ -229,6 +229,22 @@ impl Cost {
         )
     }
 
+    /// A live row's reading, counted in whole seconds: a list row redrawn ten
+    /// times a second for a tenth nobody reads would re-lay the list with it.
+    pub fn describe_time_seconds(&self) -> String {
+        seconds(self.ms)
+    }
+
+    /// The live-row twin of `describe`, with the wait in whole seconds.
+    pub fn describe_seconds(&self) -> String {
+        format!(
+            "↑{} ↓{} {}",
+            self.prompt(),
+            tokens(self.down),
+            seconds(self.ms)
+        )
+    }
+
     /// The prompt, told as the two things it was: `6.8k+77.8k` is what this
     /// request sent new and what the cache handed back without being sent.
     ///
@@ -517,6 +533,15 @@ fn in_one_unit(a: u32, b: u32) -> (String, String) {
 }
 
 /// Elapsed time in seconds with one decimal below a minute, then minutes.
+fn seconds(ms: u64) -> String {
+    let secs = ms / 1_000;
+    if secs < 60 {
+        format!("{secs}s")
+    } else {
+        format!("{}m{:02}s", secs / 60, secs % 60)
+    }
+}
+
 fn elapsed(ms: u64) -> String {
     let secs = ms as f64 / 1000.0;
     if secs < 60.0 {
