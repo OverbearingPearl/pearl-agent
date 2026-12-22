@@ -4,7 +4,7 @@
 
 #![cfg(not(windows))]
 
-use pearl_git::testkit::{commit_count, git, repo};
+use pearl_git::testkit::{commit_count, git, git_out, repo};
 use pearl_git::worktree::{
     CommitOutcome, MergeOutcome, commit_paths, commit_worktree, conflict_paths, dirty_paths, discover, finish_merge, head_sha, in_merge,
     merge_into_main, merge_subject, require,
@@ -122,7 +122,7 @@ fn given_a_merge_conflict_when_committed_then_the_paths_are_named_and_nothing_la
     git(dir.path(), &["checkout", "-q", "main"]);
     std::fs::write(dir.path().join("a.txt"), "main side").unwrap();
     git(dir.path(), &["commit", "-qam", "main"]);
-    let merge = Command::new("git").arg("-C").arg(dir.path()).args(["merge", "other"]).output().unwrap();
+    let merge = git_out(dir.path(), &["merge", "other"]);
     assert!(!merge.status.success(), "the merge did not conflict");
     assert!(in_merge(dir.path()));
     assert_eq!(conflict_paths(dir.path()), ["a.txt"]);

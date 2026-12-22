@@ -6,7 +6,7 @@
 #![cfg(not(windows))]
 
 use pearl_core::{Line, NodeState, Position, Queue, Request};
-use pearl_git::testkit::{git, repo_with};
+use pearl_git::testkit::{git, git_out, repo_with};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
 use pearl_runner::{Policy, Runner};
@@ -301,7 +301,7 @@ async fn given_a_conflicted_merge_when_a_row_changes_nothing_then_a_resolve_row_
     git(dir.path(), &["checkout", "-q", "main"]);
     std::fs::write(dir.path().join("base.txt"), "main side").unwrap();
     git(dir.path(), &["commit", "-qam", "main"]);
-    let merge = Command::new("git").arg("-C").arg(dir.path()).args(["merge", "other"]).output().unwrap();
+    let merge = git_out(dir.path(), &["merge", "other"]);
     assert!(!merge.status.success(), "the merge did not conflict");
     let queue = Queue::new();
     let mut runner = runner(&queue, dir.path(), Scripted::text());

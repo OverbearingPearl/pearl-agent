@@ -419,28 +419,28 @@ pub fn scratch_dirs() -> Vec<std::path::PathBuf> {
 pub fn cache_dirs() -> Vec<std::path::PathBuf> {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(std::path::PathBuf::from);
     let mut out: Vec<std::path::PathBuf> = Vec::new();
-    let mut push = |p: std::path::PathBuf| {
+    fn add(out: &mut Vec<std::path::PathBuf>, p: std::path::PathBuf, keep_missing: bool) {
         if let Ok(real) = std::fs::canonicalize(&p)
             && !out.contains(&real)
         {
             out.push(real);
         }
-        if p.exists() && !out.contains(&p) {
+        if (keep_missing || p.exists()) && !out.contains(&p) {
             out.push(p);
         }
-    };
+    }
     match std::env::var_os("PRE_COMMIT_HOME") {
-        Some(dir) => push(std::path::PathBuf::from(dir)),
+        Some(dir) => add(&mut out, std::path::PathBuf::from(dir), true),
         None => {
             if let Some(home) = &home {
-                push(home.join(".cache").join("pre-commit"));
+                add(&mut out, home.join(".cache").join("pre-commit"), true);
             }
         }
     }
     if let Some(cargo) = std::env::var_os("CARGO_HOME").map(std::path::PathBuf::from).or_else(|| home.as_ref().map(|h| h.join(".cargo"))) {
-        push(cargo.join(".package-cache"));
-        push(cargo.join("registry"));
-        push(cargo.join("git"));
+        add(&mut out, cargo.join(".package-cache"), false);
+        add(&mut out, cargo.join("registry"), false);
+        add(&mut out, cargo.join("git"), false);
     }
     out
 }

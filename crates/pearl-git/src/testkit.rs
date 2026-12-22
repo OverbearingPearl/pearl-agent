@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
-/// Run git in `dir` with a fixed identity and return its trimmed stdout.
-pub fn git(dir: &Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
+/// Run git in `dir` with a fixed identity, returning its output even when the
+/// command exits nonzero (a conflicting merge is a result, not a failure).
+pub fn git_out(dir: &Path, args: &[&str]) -> std::process::Output {
+    std::process::Command::new("git")
         .args(["-c", "protocol.file.allow=always"])
         .arg("-C")
         .arg(dir)
@@ -19,7 +20,12 @@ pub fn git(dir: &Path, args: &[&str]) -> String {
         .env("GIT_COMMITTER_NAME", "tester")
         .env("GIT_COMMITTER_EMAIL", "tester@example.com")
         .output()
-        .expect("git");
+        .expect("git")
+}
+
+/// Run git in `dir` with a fixed identity and return its trimmed stdout.
+pub fn git(dir: &Path, args: &[&str]) -> String {
+    let out = git_out(dir, args);
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }

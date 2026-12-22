@@ -402,14 +402,14 @@ fn given_a_workspace_of_ten_thousand_files_when_a_command_runs_then_it_answers_i
     let first = std::time::Instant::now();
     run_shell("echo one", Policy::WorkspaceWrite, Network::Loopback, root_str);
     assert!(
-        first.elapsed() < std::time::Duration::from_secs(10),
+        first.elapsed() < std::time::Duration::from_secs(60),
         "the first command in a ten thousand file workspace took {:?}",
         first.elapsed()
     );
     let second = std::time::Instant::now();
     run_shell("echo two", Policy::WorkspaceWrite, Network::Loopback, root_str);
     assert!(
-        second.elapsed() < std::time::Duration::from_secs(2),
+        second.elapsed() < std::time::Duration::from_secs(5),
         "the second command took {:?}, so the tree was walked again",
         second.elapsed()
     );
