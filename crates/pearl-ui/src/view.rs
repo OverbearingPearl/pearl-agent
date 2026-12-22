@@ -821,7 +821,8 @@ fn lay_out(
     let failed = node.is_some_and(|n| n.state == NodeState::Failed);
     let ink = if failed { style::strong() } else { Style::default() };
     let settled = node.is_some_and(|n| n.is_settled());
-    lines.extend(crate::marks::lines(&answer, width, ink));
+    let fitted = crate::tables::fit(&answer, width);
+    lines.extend(crate::marks::lines(&fitted, width, ink));
     if settled && !moves.is_empty() {
         lines.push(Line::default());
         lines.push(Line::styled(String::from("next"), style::key()));

@@ -460,3 +460,27 @@ fn given_an_answer_on_screen_when_the_task_says_more_then_the_rows_follow_it() {
     let narrow = rows_text!(pearl_ui::report_lines(&app, 20));
     assert!(narrow.lines().count() > second.lines().count(), "a narrower window laid out the same rows:\n{narrow}");
 }
+
+#[rstest]
+fn given_a_table_too_wide_for_the_pane_when_the_answer_is_laid_out_then_the_table_is_drawn_and_not_its_pipes() {
+    let _log = alone();
+    let queue = pearl_core::Queue::new();
+    let (id, _) = queue.append("report the numbers");
+    queue.start(id).unwrap();
+    let answer = "| axis | baseline | command |\n|---|---|---|\n| code | 32093 lines across 103 files | wc -l |\n| log | 6715640 bytes over 5980 entries | ls -l |";
+    queue.complete(id, answer).unwrap();
+    let app = pearl_ui::App::new(queue);
+
+    let laid = rows_text!(pearl_ui::report_lines(&app, 40));
+    assert!(!laid.contains("|---|"), "the dash row reached the glass:\n{laid}");
+    // The rows the answer made, not the chrome above it: the line row is the
+    // pane's own and is fitted by its own rule.
+    let answer_rows: Vec<&str> = laid.lines().filter(|l| !l.starts_with("line ")).collect();
+    for line in &answer_rows {
+        assert!(pearl_ui::fit::width_of(line) <= 40, "{line:?} runs past the pane");
+    }
+    for column in ["axis", "baseline", "command", "code"] {
+        assert!(laid.contains(column), "column {column} missing:\n{laid}");
+    }
+    assert!(laid.contains('…'), "nothing was cut and the table does not fit:\n{laid}");
+}

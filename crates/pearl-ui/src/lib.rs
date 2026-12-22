@@ -11,6 +11,7 @@ mod app;
 pub mod picture;
 pub mod snapshot;
 mod surface;
+pub mod tables;
 pub mod terminal_copy;
 mod view;
 
