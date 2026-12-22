@@ -560,6 +560,39 @@ fn the_picture_picker_closes_when_another_action_is_taken() {
 }
 
 #[rstest]
+fn typing_after_the_picture_picker_takes_its_prompt_down() {
+    let mut app = aimed_app_with_pictures(&["first", "second"]);
+
+    app.handle_key(ctrl_alt('k'));
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("which picture")),
+        "C-M-k with three pictures did not open the picker"
+    );
+
+    app.handle_key(key(KeyCode::Char('x')));
+    assert!(
+        !app.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("which picture")),
+        "the choose-one prompt stayed on screen while typing: {:?}",
+        app.notice
+    );
+    app.handle_key(key(KeyCode::Char('1')));
+
+    let Mode::Input(input) = &app.mode else {
+        panic!("the draft vanished");
+    };
+    assert_eq!(input.draft.text(), "draftx1");
+    assert_eq!(
+        input.pictures.len(),
+        3,
+        "a stale picture picker ate a digit meant for the draft"
+    );
+}
+
+#[rstest]
 fn an_unbound_default_line_does_not_show_an_empty_branch_or_pending_worktree() {
     let mut app = App::new(Queue::new());
     app.handle_key(key(KeyCode::Char('a')));

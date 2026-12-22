@@ -106,7 +106,7 @@ impl App {
             // Any other key closes the choose-one list before it acts, so a
             // move chord or a paste cannot leave the list armed to eat a later
             // digit the human meant for the draft.
-            self.picture_picker = false;
+            self.close_picture_picker();
         }
         if let Some(n) = move_key(key) {
             self.take_move(n);
@@ -331,14 +331,7 @@ impl App {
             return false;
         }
         if self.picture_picker {
-            self.picture_picker = false;
-            if self
-                .notice
-                .as_deref()
-                .is_some_and(|notice| notice.starts_with("which picture should go?"))
-            {
-                self.notice = None;
-            }
+            self.close_picture_picker();
         }
         let contains = |rect: Rect| {
             mouse.column >= rect.x
@@ -367,6 +360,21 @@ impl App {
         let outcome = self.queue.withdraw(id);
         if self.did("drop", outcome).is_some() {
             self.notice = Some(format!("dropped \"{title}\""));
+        }
+    }
+
+    /// Close the choose-one picture list when another action takes over, and
+    /// take its prompt down with it: a notice still asking which picture to
+    /// remove would otherwise sit over a draft the human has gone back to
+    /// typing in.
+    fn close_picture_picker(&mut self) {
+        self.picture_picker = false;
+        if self
+            .notice
+            .as_deref()
+            .is_some_and(|notice| notice.starts_with("which picture should go?"))
+        {
+            self.notice = None;
         }
     }
 
