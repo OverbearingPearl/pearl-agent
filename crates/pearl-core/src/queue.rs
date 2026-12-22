@@ -14,6 +14,22 @@ use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, MutexGuard};
 
+/// Whether two repository paths name the same directory. Equal strings answer
+/// without touching the filesystem; otherwise the real paths are compared, so
+/// a symlink or trailing slash still finds the line that already names it.
+pub fn same_repo(a: &str, b: &str) -> bool {
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a == b {
+        return true;
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a.trim_end_matches(['/', '\\']) == b.trim_end_matches(['/', '\\']),
+    }
+}
+
 /// How many changed paths a row keeps for its report.
 const KEPT_CHANGED_PATHS: usize = 8;
 
@@ -426,7 +442,11 @@ impl Queue {
     /// submodule repository gets its own line this way; the runner cuts the
     /// worktree on the line's first row.
     pub fn ensure_pending_line(&self, name: &str, repo: &str) -> (NodeId, String, bool) {
-        if let Some(line) = self.lines().into_iter().find(|line| line.repo == repo) {
+        if let Some(line) = self
+            .lines()
+            .into_iter()
+            .find(|line| same_repo(&line.repo, repo))
+        {
             return (line.id, line.branch, false);
         }
         let slug: String = name

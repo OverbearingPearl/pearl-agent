@@ -547,7 +547,11 @@ pub fn auto_lines(queue: &Queue, repos: &[(String, std::path::PathBuf)]) -> usiz
     let mut added = 0;
     for (name, path) in repos.iter().skip(1) {
         let path = path.to_string_lossy().to_string();
-        if queue.lines().iter().any(|line| line.repo == path) {
+        if queue
+            .lines()
+            .iter()
+            .any(|line| pearl_core::same_repo(&line.repo, &path))
+        {
             continue;
         }
         let slug: String = name

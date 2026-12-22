@@ -1615,3 +1615,78 @@ fn pressing_l_twice_makes_numbered_siblings_not_nested_lines() {
         "repeated L nested the fork instead of making numbered siblings: {names:?}"
     );
 }
+
+#[rstest]
+fn a_submodule_repo_spelled_differently_does_not_create_or_route_to_a_duplicate_line() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(tmp.path()).unwrap();
+    let superproject = base.join("rust");
+    let submodule = superproject.join("tokenizer");
+    std::fs::create_dir_all(&submodule).unwrap();
+    let queue = Queue::new();
+    queue.set_default_line(
+        &superproject.to_string_lossy(),
+        &superproject.to_string_lossy(),
+        "main",
+        "abc",
+    );
+    let existing = queue.add_line(pearl_core::Line::new(
+        "tokenizer",
+        &format!("{}/", submodule.display()),
+        "",
+        "pearl/tokenizer",
+        "abc",
+        false,
+    ));
+    let mut app = App::new(queue).with_line_repos(vec![
+        ("rust".into(), superproject.clone()),
+        ("tokenizer".into(), submodule.clone()),
+    ]);
+
+    app.handle_key(key(KeyCode::Char('a')));
+    type_text(&mut app, "fix tokenizer tests");
+    app.handle_key(key(KeyCode::Enter));
+    let names: Vec<String> = app.queue.lines().into_iter().map(|l| l.name).collect();
+    assert_eq!(
+        names.iter().filter(|name| *name == "tokenizer").count(),
+        1,
+        "the same submodule repo got a duplicate line: {names:?}"
+    );
+    let first = app
+        .queue
+        .view()
+        .into_iter()
+        .find(|n| n.title == "fix tokenizer tests")
+        .expect("first row");
+    assert_eq!(
+        app.queue.line_of(first.id),
+        Some(existing),
+        "the first row did not land on the existing submodule line"
+    );
+
+    app.active_line = Some(existing);
+    app.handle_key(key(KeyCode::Char('a')));
+    type_text(&mut app, "more tokenizer work");
+    app.handle_key(key(KeyCode::Enter));
+    let second = app
+        .queue
+        .view()
+        .into_iter()
+        .find(|n| n.title == "more tokenizer work")
+        .expect("second row");
+    assert_eq!(
+        app.queue.line_of(second.id),
+        Some(existing),
+        "the second row left the submodule line"
+    );
+    let notice = app.notice.clone().unwrap_or_default();
+    assert!(
+        !notice.contains("auto line:"),
+        "already on that submodule's line, yet the notice said: {notice}"
+    );
+    assert_eq!(
+        app.queue.lines().len(),
+        2,
+        "a duplicate line appeared after reusing the submodule line"
+    );
+}

@@ -776,7 +776,7 @@ impl App {
             .and_then(|id| self.queue.line(id))
             .map(|line| line.repo)
             .unwrap_or_default();
-        if target_repo == *repo {
+        if pearl_core::same_repo(&target_repo, repo) {
             return None;
         }
         let (id, branch, created) = self.queue.ensure_pending_line(name, repo);

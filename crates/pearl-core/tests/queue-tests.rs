@@ -906,3 +906,25 @@ fn given_two_lines_asking_when_the_question_is_offered_then_it_follows_the_displ
         "a declined question was offered again"
     );
 }
+
+#[rstest]
+fn given_a_pending_line_for_a_repo_spelled_with_a_trailing_slash_when_it_is_ensured_again_then_it_is_reused()
+ {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = std::fs::canonicalize(tmp.path()).unwrap();
+    let q = Queue::new();
+    q.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let (id, _, created) = q.ensure_pending_line("tokenizer", &format!("{}/", repo.display()));
+    assert!(created);
+    let lines_before = q.lines().len();
+    let revision_before = q.revision();
+    let (again, _, created) = q.ensure_pending_line("tokenizer", &repo.to_string_lossy());
+    assert!(!created, "a trailing slash made the same repo look new");
+    assert_eq!(again, id);
+    assert_eq!(q.lines().len(), lines_before, "a second line was created");
+    assert_eq!(
+        q.revision(),
+        revision_before,
+        "matching the same repo invalidated every cached view"
+    );
+}

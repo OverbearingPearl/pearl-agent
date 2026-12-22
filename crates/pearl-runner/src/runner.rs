@@ -46,17 +46,6 @@ const SURFACE: &str = "surface";
 /// Reads the live surface by part: `all`, `screen`, `report`, or `list`.
 pub type SurfaceRead = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
 
-/// Whether two repository paths name the same directory.
-fn same_repo(a: &str, b: &str) -> bool {
-    if a.is_empty() || b.is_empty() {
-        return false;
-    }
-    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
-    }
-}
-
 /// The branch a directory is on, for a commit message that names its work.
 pub fn branch_label(dir: &Path) -> Option<String> {
     pearl_git::worktree::discover(dir).and_then(|repo| repo.current_branch())
@@ -1528,7 +1517,7 @@ impl<P: Provider + Sync> Runner<P> {
             );
             let same = line
                 .as_ref()
-                .is_some_and(|held| same_repo(&held.repo, &repo));
+                .is_some_and(|held| pearl_core::same_repo(&held.repo, &repo));
             if !same {
                 let (line_id, branch, _) = self.queue.ensure_pending_line(&name, &repo);
                 let _ = self.queue.assign_line(id, line_id);
