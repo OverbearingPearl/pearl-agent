@@ -701,10 +701,7 @@ impl App {
     /// One-key `L`: fork a numbered sibling from the active/focused line with
     /// no prompt. Naming, branch and lazy worktree are all rule-generated.
     pub(super) fn create_line(&mut self) {
-        let base = self
-            .focused()
-            .and_then(|id| self.queue.line_of(id))
-            .or_else(|| Some(self.queue.default_line()));
+        let base = self.target_line();
         let Some(target) = base.and_then(|id| self.queue.line(id)) else {
             self.notice = Some(String::from("line: nothing to fork yet"));
             return;

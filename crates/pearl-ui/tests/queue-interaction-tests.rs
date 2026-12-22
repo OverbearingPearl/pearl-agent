@@ -1544,3 +1544,47 @@ fn question_mark_and_d_stay_text_in_a_focused_draft() {
     };
     assert_eq!(input.draft.text(), "?d");
 }
+
+#[rstest]
+fn l_forks_the_chosen_active_line_while_the_cursor_stays_on_another() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let other = queue.add_line(pearl_core::Line::new(
+        "tokenizer",
+        "/work/rust/vendored/tks",
+        "/work/rust/vendored/tks",
+        "pearl/tokenizer",
+        "abc",
+        true,
+    ));
+    let (row, _) = queue
+        .place(
+            pearl_core::Request::task("default work").with_line(queue.default_line()),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    queue.focus_on(row).unwrap();
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Down));
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(app.active_line, Some(other));
+    assert_eq!(
+        app.queue.focus(),
+        Some(row),
+        "an empty line has no row to focus; the cursor stays put"
+    );
+
+    app.handle_key(key(KeyCode::Char('L')));
+    let names: Vec<String> = app
+        .queue
+        .lines()
+        .into_iter()
+        .map(|line| line.name)
+        .collect();
+    assert!(
+        names.iter().any(|name| name == "tokenizer-2"),
+        "L forked the focused row's line instead of the chosen active line: {names:?}"
+    );
+}
