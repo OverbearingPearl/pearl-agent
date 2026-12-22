@@ -179,11 +179,12 @@ impl Entry {
 }
 
 const PACKED: &str = "z1:";
-const PACK_FROM: usize = 1024;
+const PACK_FROM: usize = 256;
 
-/// Large log text is compressed before it reaches the JSONL file, keeping a
-/// long conversation both cheap to keep and cheap to load. Small text stays
-/// plain so the file remains greppable where it matters.
+/// Text at or above the threshold is compressed before it reaches the JSONL
+/// file, keeping a long conversation both cheap to keep and cheap to load.
+/// Small text stays plain so the file remains greppable where it matters: a
+/// one-line answer or a single bill is smaller as JSON than as a packed blob.
 fn pack(s: &str) -> String {
     use base64::Engine;
     use flate2::Compression;

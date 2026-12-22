@@ -27,6 +27,7 @@ fn given_a_row_waiting_on_a_sync_when_a_conflict_then_the_resolve_row_sits_right
     assert_eq!(at(&q, resolve) + 1, at(&q, row), "the resolve row runs right ahead of the row");
     assert_eq!(q.line_of(resolve), Some(line), "and stays on that row's own line");
     assert_eq!(q.get(resolve).unwrap().state, NodeState::Queued);
+    assert!(q.get(resolve).unwrap().resolve, "a resolve row is not marked as one");
 }
 
 #[test]
@@ -51,6 +52,7 @@ fn given_a_queued_row_on_another_line_when_the_default_line_takes_a_resolve_then
     let resolve = q.resolve_on_default_line("Resolve merge conflicts: src/a.rs").unwrap();
     let default = q.default_line();
     assert_eq!(q.line_of(resolve), Some(default), "the resolve row belongs to the default line");
+    assert!(q.get(resolve).unwrap().resolve, "a resolve row is not marked as one");
     assert_eq!(q.line_of(row), Some(line), "the other line's row stays on its own line");
     // The default line's own waiting rows start with the resolve row.
     let first_default = q

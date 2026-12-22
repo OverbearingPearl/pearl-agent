@@ -164,8 +164,8 @@ git commit, and reverting a move, a row or its files is git (`reset`,
 `pearl run` is the one task you fire and forget; `pearl queue` is the same
 surface as the default, kept as a hidden alias. `pearl render` prints the
 current surface (`--part all|screen|report|list`). `pearl compact` rewrites the
-log without legacy list snapshots and packs large text; new logs pack large
-entries automatically. `-C`/`--root` names the tree the tools
+log without legacy list snapshots and packs text from 256 bytes up; new logs
+pack such entries automatically. `-C`/`--root` names the tree the tools
 read and write in, and a relative `--log` lands there: `pearl -C ../other` works
 on another project without the shell standing in it.
 

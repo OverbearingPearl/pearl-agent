@@ -1121,8 +1121,8 @@ impl<P: Provider + Sync> Runner<P> {
         // the one record of the work either way: the badge and the merge back
         // both read this, not the number of times a tool was called.
         let gained = before.as_deref().map(|head| pearl_git::worktree::commits_since(&root, head)).unwrap_or(0);
-        let conflicts = if pearl_git::worktree::in_merge(&root) { pearl_git::worktree::conflict_paths(&root) } else { Vec::new() };
-        if changed.is_empty() && conflicts.is_empty() {
+        let merging = pearl_git::worktree::in_merge(&root);
+        if changed.is_empty() && !merging {
             self.count_row_commits(id, &line, gained);
             return Ok(());
         }
@@ -1157,7 +1157,12 @@ impl<P: Provider + Sync> Runner<P> {
             }
             Ok(pearl_git::worktree::CommitOutcome::Conflicts(paths)) => {
                 let list = paths.join(", ");
-                let opened = self.queue.continue_after(id, format!("Resolve merge conflicts: {list}")).map(|(next, _)| next).ok();
+                let resolving = self.queue.get(id).is_some_and(|n| n.resolve);
+                let opened = if resolving {
+                    None
+                } else {
+                    self.queue.resolve_after(id, format!("Resolve merge conflicts: {list}")).map(|(next, _)| next).ok()
+                };
                 let label = opened
                     .and_then(|next| self.queue.get(next).map(|n| (next, n.serial)))
                     .map(|(next, serial)| if serial > 0 { format!("#{serial}") } else { next.to_string() })
@@ -1335,8 +1340,12 @@ impl<P: Provider + Sync> Runner<P> {
         // A row on a line the human has moved on from starts by bringing that
         // line's worktree up to the current commit. A conflict the merge cannot
         // settle itself opens a resolve row ahead of this one, on this line, so
-        // the resolve runs first and this row runs on top of it.
+        // the resolve runs first and this row runs on top of it. A resolve row
+        // is already standing on that conflict and runs without syncing again,
+        // or it would keep opening another resolve row ahead of itself.
+        let resolving = self.queue.get(id).is_some_and(|n| n.resolve);
         if let Some(held) = &line
+            && !resolving
             && held.linked
             && !held.repo.is_empty()
             && !held.path.is_empty()

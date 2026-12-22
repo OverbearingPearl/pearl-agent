@@ -510,6 +510,16 @@ impl Queue {
         Ok((id, events))
     }
 
+    /// Open a resolve row after a row, on the same line: it follows work that
+    /// ended with conflict paths still in the tree.
+    pub fn resolve_after(&self, row: NodeId, title: impl Into<String>) -> Result<(NodeId, Vec<Event>)> {
+        let (id, events) = self.continue_after(row, title)?;
+        if let Some(node) = self.tree().nodes.get_mut(&id) {
+            node.resolve = true;
+        }
+        Ok((id, events))
+    }
+
     pub fn set_worked(&self, id: NodeId, worked: std::time::Duration) {
         if let Some(node) = self.tree().nodes.get_mut(&id) {
             node.worked = worked;
@@ -1067,6 +1077,7 @@ impl Tree {
         }
         let id = NodeId::new();
         let mut node = Node::new(id, Some(line), title);
+        node.resolve = true;
         node.serial = self.stamped();
         self.nodes.insert(id, node);
         let at = match before {

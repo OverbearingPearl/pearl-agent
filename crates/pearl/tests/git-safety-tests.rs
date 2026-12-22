@@ -316,3 +316,36 @@ async fn given_a_conflicted_merge_when_a_row_changes_nothing_then_a_resolve_row_
     assert_eq!(queue.line_of(resolve.id), Some(queue.default_line()));
     assert_eq!(queue.view_ids(), vec![id, resolve.id]);
 }
+
+#[rstest]
+#[tokio::test]
+async fn given_a_sync_conflict_when_the_resolve_row_runs_then_it_settles_the_rebase_without_opening_more_rows() {
+    let dir = repo();
+    let base = git(dir.path(), &["rev-parse", "HEAD"]);
+    let wt = dir.path().parent().unwrap().join(format!("{}-line", dir.path().file_name().unwrap().to_string_lossy()));
+    git(dir.path(), &["worktree", "add", "-q", "-b", "line", wt.to_str().unwrap()]);
+    std::fs::write(wt.join("base.txt"), "line side").unwrap();
+    git(&wt, &["commit", "-qam", "line work"]);
+    std::fs::write(dir.path().join("base.txt"), "main side").unwrap();
+    git(dir.path(), &["commit", "-qam", "main work"]);
+
+    let queue = Queue::new();
+    let line = queue.add_line(Line::new("line", dir.path().to_string_lossy(), wt.to_string_lossy(), "line", &base, true));
+    let mut runner = runner(&queue, dir.path(), Scripted::doing(vec![("write", write_args("base.txt"))]));
+    let (id, _) = queue.place(Request::task("continue on the line").with_line(line), Position::Last).unwrap();
+
+    let mut steps = 0;
+    while runner.step().await.unwrap().is_some() {
+        steps += 1;
+        assert!(steps < 10, "the runner kept opening resolve rows instead of settling the sync");
+    }
+
+    let rows = queue.view();
+    let resolves: Vec<_> = rows.iter().filter(|n| n.title.starts_with("Resolve merge conflicts")).collect();
+    assert_eq!(resolves.len(), 1, "sync opened {} resolve rows: {resolves:?}", resolves.len());
+    assert_eq!(resolves[0].state, NodeState::Done, "{:?}", resolves[0]);
+    assert_eq!(queue.get(id).unwrap().state, NodeState::Done);
+    assert!(!pearl_git::worktree::in_merge(&wt), "the rebase was left in progress");
+    assert_eq!(std::fs::read_to_string(dir.path().join("base.txt")).unwrap(), "row work");
+    std::fs::remove_dir_all(&wt).ok();
+}

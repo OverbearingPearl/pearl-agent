@@ -196,9 +196,16 @@ pub struct Node {
     pub handover: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opened_after: Option<NodeId>,
+    /// A row Pearl opened to resolve a merge or sync conflict.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub resolve: bool,
     /// A queued task the human has held; the scheduler skips it until resumed.
     #[serde(default)]
     pub held: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl Node {
@@ -232,6 +239,7 @@ impl Node {
             commits: None,
             handover: None,
             opened_after: None,
+            resolve: false,
             held: false,
         }
     }

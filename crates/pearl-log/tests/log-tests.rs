@@ -327,6 +327,23 @@ fn given_large_content_when_appended_then_it_is_packed_on_disk_and_reads_back_wh
 }
 
 #[rstest]
+fn given_short_but_repetitive_content_when_appended_then_it_is_packed_on_disk_and_reads_back_whole() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("log.jsonl");
+    let body = "{\"cost\":{\"up\":1234,\"down\":56,\"ms\":789,\"rounds\":1,\"cached\":987},\"note\":\"no plan\"}".repeat(8);
+    assert!(body.len() >= 256 && body.len() < 1024);
+    {
+        let mut store = Store::open(&path).unwrap();
+        store.append(Role::Bill, body.clone()).unwrap();
+    }
+    let raw = std::fs::read_to_string(&path).unwrap();
+    assert!(raw.len() < body.len() / 2, "a few hundred bytes of bill stayed uncompressed: {}", raw.len());
+    assert!(raw.contains("z1:"), "packed marker missing under the 256-byte threshold");
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.read().unwrap()[0].content, body);
+}
+
+#[rstest]
 fn given_legacy_snapshots_when_compacted_then_they_are_dropped_and_later_appends_continue() {
     let dir = tempfile::TempDir::new().unwrap();
     let path = dir.path().join("log.jsonl");

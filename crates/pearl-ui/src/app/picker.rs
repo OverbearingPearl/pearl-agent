@@ -159,7 +159,7 @@ impl App {
             // The cursor starts on the line new tasks go to whatever the queue
             // view is: `L` leaves the all-lines view behind, and `l` must still
             // open on the line that was just created rather than on the view
-            // toggles above it. Which line that is, is target_line()'s answer --
+            // toggles above it. Which line that is, is target_line()'s --
             // asking it here is what keeps the mark and the cursor agreeing.
             Pick::Lines => {
                 let lines = self.queue.lines();

@@ -197,7 +197,9 @@ fn rebasing(dir: &Path) -> bool {
     Path::new(&path).exists() || dir.join(&path).exists()
 }
 
-/// The unmerged paths a merge left in the index.
+/// The paths a merge still has in conflict, relative to the checkout's top
+/// level. A file an edit resolved in the working tree is no longer a conflict
+/// even though its index entry stays unmerged until the merge is committed.
 pub fn conflict_paths(dir: &Path) -> Vec<String> {
     let Ok(out) = git(dir, &["diff", "--name-only", "--diff-filter=U"]) else {
         return Vec::new();
@@ -205,7 +207,18 @@ pub fn conflict_paths(dir: &Path) -> Vec<String> {
     if !out.status.success() {
         return Vec::new();
     }
-    text(&out).lines().filter(|line| !line.is_empty()).map(str::to_string).collect()
+    text(&out)
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .filter(|line| {
+            let path = dir.join(line);
+            match std::fs::read_to_string(&path) {
+                Ok(body) => body.lines().any(|line| line.starts_with("<<<<<<<") || line.starts_with(">>>>>>>")),
+                Err(_) => path.exists(),
+            }
+        })
+        .map(str::to_string)
+        .collect()
 }
 
 /// What syncing a line's worktree with the repository's current commit did.
@@ -360,43 +373,38 @@ pub fn merge_into_main(main_root: &Path, branch: &str) -> io::Result<MergeOutcom
 /// path stays staged, never entering this commit. A resolved merge is
 /// committed whole because git records the merge itself.
 pub fn commit_paths(root: &Path, message: &str, paths: &[String]) -> io::Result<CommitOutcome> {
-    let merging = in_merge(root);
-    let mut wanted: Vec<&str> = Vec::new();
-    if merging {
+    if in_merge(root) {
         let conflicts = conflict_paths(root);
         if !conflicts.is_empty() {
             return Ok(CommitOutcome::Conflicts(conflicts));
         }
-    } else {
-        let links = gitlinks(root);
-        for path in paths {
-            let path = path.as_str();
-            if path.is_empty() || links.iter().any(|l| path == l || path.starts_with(&format!("{l}/"))) || wanted.contains(&path) {
-                continue;
-            }
-            let out = git(root, &["add", "--", path])?;
-            if !out.status.success() {
-                return Err(failed("cannot stage the row's changes", &out));
-            }
-            wanted.push(path);
-        }
-        if wanted.is_empty() {
-            return Ok(CommitOutcome::Empty);
-        }
-        let mut diff = vec!["diff", "--cached", "--name-only", "--"];
-        diff.extend(wanted.iter().copied());
-        let staged = git(root, &diff)?;
-        if staged.status.success() && text(&staged).is_empty() {
-            return Ok(CommitOutcome::Empty);
-        }
+        return finish_merge(root);
     }
-    let out = if merging {
-        git(root, &["commit", "--no-edit"])?
-    } else {
-        let mut command = vec!["commit", "-m", message, "--"];
-        command.extend(wanted.iter().copied());
-        git(root, &command)?
-    };
+    let links = gitlinks(root);
+    let mut wanted: Vec<&str> = Vec::new();
+    for path in paths {
+        let path = path.as_str();
+        if path.is_empty() || links.iter().any(|l| path == l || path.starts_with(&format!("{l}/"))) || wanted.contains(&path) {
+            continue;
+        }
+        let out = git(root, &["add", "--", path])?;
+        if !out.status.success() {
+            return Err(failed("cannot stage the row's changes", &out));
+        }
+        wanted.push(path);
+    }
+    if wanted.is_empty() {
+        return Ok(CommitOutcome::Empty);
+    }
+    let mut diff = vec!["diff", "--cached", "--name-only", "--"];
+    diff.extend(wanted.iter().copied());
+    let staged = git(root, &diff)?;
+    if staged.status.success() && text(&staged).is_empty() {
+        return Ok(CommitOutcome::Empty);
+    }
+    let mut command = vec!["commit", "-m", message, "--"];
+    command.extend(wanted.iter().copied());
+    let out = git(root, &command)?;
     if !out.status.success() {
         return Err(failed("cannot commit the row's changes", &out));
     }

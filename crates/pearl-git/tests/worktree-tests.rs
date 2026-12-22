@@ -6,8 +6,8 @@
 
 use pearl_git::testkit::{commit_count, git, git_out, repo};
 use pearl_git::worktree::{
-    CommitOutcome, MergeOutcome, commit_paths, commit_worktree, conflict_paths, dirty_paths, discover, finish_merge, head_sha, in_merge,
-    merge_into_main, merge_subject, require,
+    CommitOutcome, MergeOutcome, SyncOutcome, commit_paths, commit_worktree, conflict_paths, dirty_paths, discover, finish_merge, head_sha,
+    in_merge, merge_into_main, merge_subject, require, sync_from_main,
 };
 use rstest::rstest;
 use std::path::Path;
@@ -138,6 +138,55 @@ fn given_a_merge_conflict_when_committed_then_the_paths_are_named_and_nothing_la
     assert!(matches!(outcome, CommitOutcome::Committed { .. }), "the resolved merge did not commit: {outcome:?}");
     assert!(!in_merge(dir.path()));
     assert_eq!(std::fs::read_to_string(dir.path().join("a.txt")).unwrap(), "resolved");
+}
+
+#[rstest]
+fn given_a_conflict_resolved_in_the_working_tree_when_committed_then_the_merge_finishes_without_staging_it_first() {
+    let dir = repo();
+    git(dir.path(), &["checkout", "-q", "-b", "other"]);
+    std::fs::write(dir.path().join("a.txt"), "other side").unwrap();
+    git(dir.path(), &["commit", "-qam", "other"]);
+    git(dir.path(), &["checkout", "-q", "main"]);
+    std::fs::write(dir.path().join("a.txt"), "main side").unwrap();
+    git(dir.path(), &["commit", "-qam", "main"]);
+    let merge = git_out(dir.path(), &["merge", "other"]);
+    assert!(!merge.status.success(), "the merge did not conflict");
+    assert_eq!(conflict_paths(dir.path()), ["a.txt"]);
+
+    std::fs::write(dir.path().join("a.txt"), "resolved").unwrap();
+    assert!(conflict_paths(dir.path()).is_empty(), "an edit that removed the markers is still reported as a conflict");
+    let outcome = commit_worktree(dir.path(), "main: merged").unwrap();
+    assert!(matches!(outcome, CommitOutcome::Committed { .. }), "the resolved merge did not commit: {outcome:?}");
+    assert!(!in_merge(dir.path()), "the merge was left in progress");
+    assert_eq!(std::fs::read_to_string(dir.path().join("a.txt")).unwrap(), "resolved");
+}
+
+#[rstest]
+fn given_a_line_conflicts_with_main_when_the_edit_resolves_it_then_the_next_sync_finishes_the_rebase() {
+    let dir = repo();
+    let base = head_sha(dir.path()).unwrap();
+    git(dir.path(), &["checkout", "-q", "-b", "line"]);
+    std::fs::write(dir.path().join("a.txt"), "line side").unwrap();
+    git(dir.path(), &["commit", "-qam", "line work"]);
+    git(dir.path(), &["checkout", "-q", "main"]);
+    std::fs::write(dir.path().join("a.txt"), "main side").unwrap();
+    git(dir.path(), &["commit", "-qam", "main work"]);
+    let wt = dir.path().parent().unwrap().join(format!("{}-line", dir.path().file_name().unwrap().to_string_lossy()));
+    git(dir.path(), &["worktree", "add", "-q", wt.to_str().unwrap(), "line"]);
+
+    let outcome = sync_from_main(&wt, dir.path()).unwrap();
+    assert_eq!(outcome, SyncOutcome::Conflicts(vec![String::from("a.txt")]), "{outcome:?}");
+    assert!(in_merge(&wt), "the rebase conflict was not left in progress");
+
+    std::fs::write(wt.join("a.txt"), "resolved").unwrap();
+    assert!(conflict_paths(&wt).is_empty(), "the resolved edit still reads as a conflict");
+    let outcome = sync_from_main(&wt, dir.path()).unwrap();
+    assert_eq!(outcome, SyncOutcome::Merged, "{outcome:?}");
+    assert!(!in_merge(&wt), "the rebase was left in progress");
+    assert_eq!(std::fs::read_to_string(wt.join("a.txt")).unwrap(), "resolved");
+    let log = git(&wt, &["log", "--format=%s", &format!("{base}..HEAD")]);
+    assert_eq!(log.lines().collect::<Vec<_>>(), vec!["line work", "main work"], "the line carried a merge commit: {log}");
+    std::fs::remove_dir_all(&wt).ok();
 }
 
 #[rstest]
