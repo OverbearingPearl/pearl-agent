@@ -376,9 +376,9 @@ impl App {
                                 self.auto_placed = None;
                                 let _ = self.queue.focus_on(first);
                             } else {
-                                // The chosen line is empty and the old row stays
-                                // under the cursor. Suppress that row's line so
-                                // target_line() falls through to the chosen one.
+                                // The chosen line is empty, so the old row
+                                // stays under the cursor. Suppress its line
+                                // so target_line() falls to the chosen one.
                                 self.auto_placed = self.queue.focus();
                             }
                             self.notice =
