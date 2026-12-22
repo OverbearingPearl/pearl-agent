@@ -1463,3 +1463,38 @@ fn a_legacy_completions_address_keeps_its_protocol_refusal_in_the_list() {
         "the protocol refusal vanished from the reopened list: {notice:?}"
     );
 }
+
+#[rstest]
+#[case('a', "append")]
+#[case('i', "insert")]
+fn a_blank_task_does_not_fork_a_busy_line(#[case] command: char, #[case] verb: &str) {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let (run, _) = queue
+        .place(
+            pearl_core::Request::task("running work").with_line(queue.default_line()),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    queue.start(run).unwrap();
+    let before = queue.lines().len();
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char(command)));
+    type_text(&mut app, "   ");
+    app.handle_key(key(KeyCode::Enter));
+
+    let lines = app.queue.lines();
+    assert_eq!(
+        lines.len(),
+        before,
+        "a blank {verb} forked the busy line: {lines:?}"
+    );
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("needs a word")),
+        "a blank {verb} did not explain itself: {:?}",
+        app.notice
+    );
+}

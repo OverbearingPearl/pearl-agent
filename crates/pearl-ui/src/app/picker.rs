@@ -780,8 +780,10 @@ impl App {
     /// A busy inherited line forks a numbered sibling; an explicit line
     /// choice is respected and a task naming a submodule is routed by
     /// `route_submodule` instead.
-    fn auto_line_for(&mut self, _text: &str) -> Option<(NodeId, String)> {
-        if self.settings.flow() == pearl_settings::Flow::Cautious {
+    fn auto_line_for(&mut self, text: &str) -> Option<(NodeId, String)> {
+        // A task with no words is refused by the queue; do not leave a
+        // freshly forked line behind for a row that never lands.
+        if text.trim().is_empty() || self.settings.flow() == pearl_settings::Flow::Cautious {
             return None;
         }
         let target = self.target_line().and_then(|id| self.queue.line(id))?;
