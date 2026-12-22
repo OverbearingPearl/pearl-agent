@@ -477,6 +477,7 @@ fn styled_legend(text: &str) -> Line<'static> {
 /// found says so -- choosing it is allowed, being surprised by it is not.
 fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
     let rows = app.picker_rows();
+    let at = at.min(rows.len().saturating_sub(1));
     let motion = app.list_motion();
     let title = match app.pick_kind {
         Pick::Model => "models",

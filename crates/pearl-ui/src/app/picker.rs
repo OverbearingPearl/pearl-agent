@@ -34,6 +34,28 @@ impl App {
                 .map(|w| format!("{}k", w / 1000))
                 .collect(),
             Pick::Lines => {
+                let lines = self.queue.lines();
+                let (stats, default_line) = self.queue.with_view_rows(|view| {
+                    let default = view.default_line();
+                    let mut stats: std::collections::HashMap<
+                        NodeId,
+                        (usize, usize, Option<String>),
+                    > = std::collections::HashMap::with_capacity(lines.len());
+                    for n in view.nodes() {
+                        let Some(owner) = n.line.or(default) else {
+                            continue;
+                        };
+                        let entry = stats.entry(owner).or_insert((0, 0, None));
+                        entry.0 += 1;
+                        if n.is_settled() {
+                            entry.1 += 1;
+                        }
+                        if entry.2.is_none() {
+                            entry.2 = line_topic(&n.title);
+                        }
+                    }
+                    (stats, default)
+                });
                 let mut rows = vec![
                     format!(
                         "{}view: all lines (parallel queues)",
@@ -52,32 +74,14 @@ impl App {
                         }
                     ),
                 ];
-                rows.extend(self.queue.lines().into_iter().map(|line| {
-                    let default = Some(line.id) == Some(self.queue.default_line());
+                rows.extend(lines.into_iter().map(|line| {
+                    let default = Some(line.id) == default_line;
                     let active = self.active_line == Some(line.id);
-                    let mine: Vec<_> = self
-                        .queue
-                        .view()
-                        .into_iter()
-                        .filter(|n| n.line == Some(line.id))
-                        .collect();
-                    let rows = mine.len();
-                    let settled = mine.iter().filter(|n| n.is_settled()).count();
-                    let topic = mine
-                        .iter()
-                        .filter_map(|n| n.title.lines().next())
-                        .map(str::trim)
-                        .find(|t| !t.is_empty())
-                        .map(|title| {
-                            let room = 32;
-                            let short: String = title.chars().take(room).collect();
-                            if title.chars().count() > room {
-                                format!("{short}...")
-                            } else {
-                                short
-                            }
-                        })
-                        .unwrap_or_else(|| String::from("(no rows yet)"));
+                    let (rows, settled, topic) = stats
+                        .get(&line.id)
+                        .map(|(rows, settled, topic)| (*rows, *settled, topic.as_deref()))
+                        .unwrap_or((0, 0, None));
+                    let topic = topic.unwrap_or("(no rows yet)");
                     format!(
                         "{}{} line:{} · first question: {} · {}/{} row(s){}{}",
                         if active { "* " } else { "  " },
@@ -195,13 +199,14 @@ impl App {
                 .iter()
                 .position(|c| *c == self.settings.chosen())
                 .unwrap_or(0),
-            Pick::Effort => {
-                let word = self.settings.effort().map(|e| e.as_str()).unwrap_or("auto");
-                self.picker_rows()
+            Pick::Effort => match self.settings.effort() {
+                None => 0,
+                Some(now) => Effort::ladder()
                     .iter()
-                    .position(|r| r.split_whitespace().next() == Some(word))
-                    .unwrap_or(0)
-            }
+                    .position(|rung| *rung == now)
+                    .map(|at| at + 1)
+                    .unwrap_or(0),
+            },
             Pick::Window => {
                 let now = self.settings.window();
                 Settings::windows()
@@ -243,6 +248,18 @@ impl App {
     pub(super) fn open_picker(&mut self, kind: Pick) {
         self.pick_kind = kind;
         self.picker = Some(self.picker_start());
+        self.notice = None;
+    }
+
+    /// How many rows the open list carries, without formatting any of them.
+    fn picker_row_count(&self) -> usize {
+        match self.pick_kind {
+            Pick::Model => self.settings.candidates().len(),
+            Pick::Effort => 1 + Effort::ladder().len(),
+            Pick::Window => Settings::windows().len(),
+            Pick::Lines => 2 + self.queue.with_view_rows(|view| view.line_count()),
+            Pick::Endpoint(_) => self.endpoint_choices().len() + 1,
+        }
     }
 
     pub(super) fn model_rows(&self) -> Vec<String> {
@@ -266,41 +283,76 @@ impl App {
     /// Keys while the model list is open. The rows are the product's own
     /// letters, so they mean the same thing here as anywhere else.
     pub(super) fn handle_picker_key(&mut self, key: KeyEvent) {
-        let rows = self.picker_rows().len();
-        let at = self.picker.unwrap_or(0);
+        let rows = self.picker_row_count();
+        let at = self.picker.unwrap_or(0).min(rows.saturating_sub(1));
+        self.picker = Some(at);
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = meta(key.modifiers);
+        let bare = !ctrl && !alt;
+        let ctrl_only = ctrl && !alt;
         let style = self.settings.keys();
-        let up = matches!(key.code, KeyCode::Up)
-            || (style == Keys::Vim && key.code == KeyCode::Char('k'))
-            || (style == Keys::Emacs
-                && key.code == KeyCode::Char('p')
-                && key.modifiers.contains(KeyModifiers::CONTROL));
-        let down = matches!(key.code, KeyCode::Down)
-            || (style == Keys::Vim && key.code == KeyCode::Char('j'))
-            || (style == Keys::Emacs
-                && key.code == KeyCode::Char('n')
-                && key.modifiers.contains(KeyModifiers::CONTROL));
-        self.notice = None;
-        let page = matches!(key.code, KeyCode::PageDown)
-            || (style != Keys::Plain
-                && key.modifiers.contains(KeyModifiers::CONTROL)
-                && matches!(key.code, KeyCode::Char('d')));
-        let back = matches!(key.code, KeyCode::PageUp)
-            || (style != Keys::Plain
-                && key.modifiers.contains(KeyModifiers::CONTROL)
-                && matches!(key.code, KeyCode::Char('u')));
+        let up = (key.code == KeyCode::Up && bare)
+            || (style == Keys::Vim && key.code == KeyCode::Char('k') && bare)
+            || (style == Keys::Emacs && key.code == KeyCode::Char('p') && ctrl_only);
+        let down = (key.code == KeyCode::Down && bare)
+            || (style == Keys::Vim && key.code == KeyCode::Char('j') && bare)
+            || (style == Keys::Emacs && key.code == KeyCode::Char('n') && ctrl_only);
+        let page = (key.code == KeyCode::PageDown && bare)
+            || (style != Keys::Plain && ctrl_only && key.code == KeyCode::Char('d'));
+        let back = (key.code == KeyCode::PageUp && bare)
+            || (style != Keys::Plain && ctrl_only && key.code == KeyCode::Char('u'));
         match key.code {
-            _ if up => self.picker = Some(if at == 0 { rows - 1 } else { at - 1 }),
-            _ if down => self.picker = Some((at + 1) % rows),
-            _ if back => self.picker = Some(at.saturating_sub(10)),
-            _ if page => self.picker = Some((at + 10).min(rows - 1)),
-            KeyCode::Home => self.picker = Some(0),
-            KeyCode::End => self.picker = Some(rows - 1),
-            KeyCode::Enter => {
+            _ if up => {
+                if rows > 0 {
+                    self.picker = Some(if at == 0 { rows - 1 } else { at - 1 });
+                    self.notice = None;
+                }
+            }
+            _ if down => {
+                if rows > 0 {
+                    self.picker = Some((at + 1) % rows);
+                    self.notice = None;
+                }
+            }
+            _ if back => {
+                if rows > 0 {
+                    self.picker = Some(at.saturating_sub(10));
+                    self.notice = None;
+                }
+            }
+            _ if page => {
+                if rows > 0 {
+                    self.picker = Some((at + 10).min(rows - 1));
+                    self.notice = None;
+                }
+            }
+            KeyCode::Home if bare => {
+                if rows > 0 {
+                    self.picker = Some(0);
+                    self.notice = None;
+                }
+            }
+            KeyCode::End if bare => {
+                if rows > 0 {
+                    self.picker = Some(rows - 1);
+                    self.notice = None;
+                }
+            }
+            KeyCode::Enter if bare => {
+                if rows == 0 {
+                    return;
+                }
+                self.notice = None;
                 let said = match self.pick_kind {
                     Pick::Model => self.settings.choose(at + 1).map(|_| String::new()),
                     Pick::Effort => {
-                        let row = self.picker_rows().get(at).cloned().unwrap_or_default();
-                        let word = row.split_whitespace().next().unwrap_or("auto");
+                        let word = match at {
+                            0 => "auto",
+                            n => Effort::ladder()
+                                .get(n - 1)
+                                .map(|rung| rung.as_str())
+                                .unwrap_or("auto"),
+                        };
                         self.settings.apply(&format!("effort {word}"))
                     }
                     Pick::Window => {
@@ -347,7 +399,10 @@ impl App {
                 }
                 self.picker = None;
             }
-            KeyCode::Char('d') if self.pick_kind == Pick::Model => {
+            KeyCode::Char('d') if bare && self.pick_kind == Pick::Model => {
+                if rows == 0 {
+                    return;
+                }
                 let said = self.settings.apply(&format!("remove {}", at + 1));
                 self.notice = Some(match said {
                     Ok(s) | Err(s) => s,
@@ -355,58 +410,87 @@ impl App {
                 let left = self.settings.candidates().len();
                 self.picker = Some(at.min(left.saturating_sub(1)));
             }
-            KeyCode::Char('a') if self.pick_kind == Pick::Model => {
+            KeyCode::Char('a') if bare && self.pick_kind == Pick::Model => {
                 self.open_picker(Pick::Endpoint(None));
             }
-            KeyCode::Char('e') if self.pick_kind == Pick::Model => {
-                self.open_picker(Pick::Endpoint(Some(at)));
-            }
-            KeyCode::Char('m') if self.pick_kind == Pick::Lines => {
-                let line = at
-                    .checked_sub(2)
-                    .and_then(|i| self.queue.lines().into_iter().nth(i));
-                if let (Some(line), Some(id)) = (line, self.focused()) {
-                    if self
-                        .queue
-                        .get(id)
-                        .is_some_and(|n| n.state == NodeState::Running)
-                    {
-                        self.notice = Some(String::from(
-                            "line: a running row cannot move; wait for it to settle first",
-                        ));
-                    } else {
-                        match self.queue.assign_line(id, line.id) {
-                            Ok(()) => {
-                                self.notice = Some(format!(
-                                    "moved focused row to line {} (queue only; git commits stay on the old branch)",
-                                    line.name
-                                ));
-                                self.picker = None;
-                            }
-                            Err(e) => self.notice = Some(format!("line: {e}")),
-                        }
-                    }
+            KeyCode::Char('e') if bare && self.pick_kind == Pick::Model => {
+                if rows > 0 {
+                    self.open_picker(Pick::Endpoint(Some(at)));
                 }
             }
-            KeyCode::Char('L') if self.pick_kind == Pick::Lines => {
+            KeyCode::Char('m') if bare && self.pick_kind == Pick::Lines => {
+                self.move_focused_to_picked_line(at);
+            }
+            KeyCode::Char('L') if bare && self.pick_kind == Pick::Lines => {
                 self.picker = None;
                 self.create_line();
             }
-            KeyCode::Char('a') if self.pick_kind == Pick::Lines => {
+            KeyCode::Char('a') if bare && self.pick_kind == Pick::Lines => {
                 self.switch_line_view(LineView::All);
                 self.picker = None;
                 self.notice = Some(String::from("queue view: all lines"));
             }
-            KeyCode::Char('r') if self.pick_kind == Pick::Lines => {
+            KeyCode::Char('r') if bare && self.pick_kind == Pick::Lines => {
                 self.switch_line_view(LineView::Running);
                 self.picker = None;
                 self.notice = Some(String::from("queue view: running lines"));
             }
-            KeyCode::Esc | KeyCode::Char('q') => self.picker = None,
-            KeyCode::Char('M') if self.pick_kind == Pick::Model => self.picker = None,
-            KeyCode::Char('E') if self.pick_kind == Pick::Effort => self.picker = None,
-            KeyCode::Char('W') if self.pick_kind == Pick::Window => self.picker = None,
+            KeyCode::Esc | KeyCode::Char('q') if bare => self.picker = None,
+            KeyCode::Char('M') if bare && self.pick_kind == Pick::Model => self.picker = None,
+            KeyCode::Char('E') if bare && self.pick_kind == Pick::Effort => self.picker = None,
+            KeyCode::Char('W') if bare && self.pick_kind == Pick::Window => self.picker = None,
             _ => {}
+        }
+    }
+
+    /// Move the focused row onto the line under the picker cursor, and make
+    /// every refusal say why the row stayed where it was.
+    fn move_focused_to_picked_line(&mut self, at: usize) {
+        self.notice = None;
+        let Some(id) = self.focused() else {
+            self.notice = Some(String::from("line: nothing is focused to move"));
+            return;
+        };
+        let Some(line) = at
+            .checked_sub(2)
+            .and_then(|index| self.queue.lines().into_iter().nth(index))
+        else {
+            self.notice = Some(String::from(
+                "line: choose a line row to move the focused row onto",
+            ));
+            return;
+        };
+        if self
+            .queue
+            .get(id)
+            .is_some_and(|node| node.state == NodeState::Running)
+        {
+            self.notice = Some(String::from(
+                "line: a running row cannot move; wait for it to settle first",
+            ));
+            return;
+        }
+        if self.queue.line_of(id) == Some(line.id) {
+            self.notice = Some(format!(
+                "line: focused row is already on line {}",
+                line.name
+            ));
+            return;
+        }
+        match self.queue.assign_line(id, line.id) {
+            Ok(()) => {
+                self.notice = Some(format!(
+                    "moved focused row to line {} (queue only; git commits stay on the old branch)",
+                    line.name
+                ));
+                self.picker = None;
+                if self.line_view == LineView::Running
+                    && self.queue.focus_in(RowsShown::Running).is_none()
+                {
+                    self.line_view = LineView::Auto;
+                }
+            }
+            Err(e) => self.notice = Some(format!("line: {e}")),
         }
     }
 
@@ -956,4 +1040,20 @@ impl App {
         }
         self.quit = true;
     }
+}
+
+/// The one-line subject a line row prints: the first line of the first row
+/// on the line, trimmed and cut to the same width the picker always used.
+fn line_topic(title: &str) -> Option<String> {
+    let first = title.lines().next()?.trim();
+    if first.is_empty() {
+        return None;
+    }
+    let room = 32;
+    let short: String = first.chars().take(room).collect();
+    Some(if first.chars().count() > room {
+        format!("{short}...")
+    } else {
+        short
+    })
 }

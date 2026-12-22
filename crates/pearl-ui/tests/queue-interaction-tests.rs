@@ -518,3 +518,291 @@ fn line_overview_counts_rows_on_the_default_line() {
         "implicit default-line running row was not counted: {overview}"
     );
 }
+
+#[rstest]
+fn picker_ignores_unrelated_modifiers_and_keeps_notices_until_used() {
+    let (mut app, run, _idle, _other) = two_line_app();
+    app.handle_key(key(KeyCode::Char('l')));
+    assert_eq!(app.picker, Some(2), "picker did not start on the target line");
+
+    app.notice = Some(String::from("kept until the list is used"));
+    app.handle_key(key(KeyCode::Char('z')));
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("kept until the list is used"),
+        "an unrelated key cleared the list's notice"
+    );
+
+    app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::CONTROL));
+    assert_eq!(app.picker, Some(2), "Ctrl-Down moved the picker");
+
+    app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
+    assert_eq!(app.line_view.as_str(), "auto", "Ctrl-a changed the view");
+    assert_eq!(app.picker, Some(2), "Ctrl-a closed the picker");
+
+    app.handle_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::ALT));
+    assert!(app.picker.is_some(), "Alt-q closed the picker");
+
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(app.picker, Some(3));
+    assert_eq!(app.notice, None, "using the list did not end its notice");
+
+    app.handle_key(key(KeyCode::Home));
+    app.handle_key(key(KeyCode::Char('m')));
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("line row")),
+        "m on a view row said nothing: {:?}",
+        app.notice
+    );
+    assert!(app.picker.is_some(), "m on a view row closed the list");
+
+    app.handle_key(key(KeyCode::Down));
+    app.handle_key(key(KeyCode::Down));
+    let before = app.queue.line_of(run);
+    app.handle_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::CONTROL));
+    assert_eq!(
+        app.queue.line_of(run),
+        before,
+        "Ctrl-m moved the focused row"
+    );
+    assert!(app.picker.is_some(), "Ctrl-m closed the picker");
+}
+
+#[rstest]
+fn emacs_control_alt_n_does_not_move_the_picker() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    queue.add_line(pearl_core::Line::new(
+        "tokenizer",
+        "/work/rust/vendored/tks",
+        "/work/rust/vendored/tks",
+        "pearl/tokenizer",
+        "abc",
+        true,
+    ));
+    let mut app = app_with_keys(Keys::Emacs, queue);
+    app.handle_key(key(KeyCode::Char('l')));
+    let start = app.picker;
+
+    app.handle_key(KeyEvent::new(
+        KeyCode::Char('n'),
+        KeyModifiers::CONTROL | KeyModifiers::ALT,
+    ));
+    assert_eq!(app.picker, start, "C-M-n moved the picker");
+    app.handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+    assert_eq!(
+        app.picker,
+        start.map(|at| at + 1),
+        "C-n stopped moving the picker"
+    );
+}
+
+#[rstest]
+fn model_picker_modifiers_do_not_drop_candidates() {
+    let settings = pearl_settings::Settings::new("deepseek-chat");
+    settings.apply("add - deepseek-reasoner").unwrap();
+    while settings.keys() != Keys::Plain {
+        settings.cycle_keys();
+    }
+    let mut app = App::new(Queue::new()).with_settings(settings);
+    app.handle_key(key(KeyCode::Char('M')));
+    assert!(app.picker.is_some());
+
+    let before = app.settings.candidates().len();
+    assert_eq!(before, 2);
+    app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+    app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::ALT));
+    assert_eq!(
+        app.settings.candidates().len(),
+        before,
+        "a modified d dropped a candidate"
+    );
+    assert!(app.picker.is_some(), "a modified d closed the list");
+
+    app.handle_key(key(KeyCode::Char('d')));
+    assert_eq!(
+        app.settings.candidates().len(),
+        before - 1,
+        "bare d stopped dropping a candidate"
+    );
+    assert!(app.picker.is_some(), "dropping a candidate closed the list");
+}
+
+#[rstest]
+fn line_picker_same_line_move_is_a_noop_and_a_real_move_still_works() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let other = queue.add_line(pearl_core::Line::new(
+        "tokenizer",
+        "/work/rust/vendored/tks",
+        "/work/rust/vendored/tks",
+        "pearl/tokenizer",
+        "abc",
+        true,
+    ));
+    let (row, _) = queue
+        .place(
+            pearl_core::Request::task("settled work").with_line(queue.default_line()),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    queue.focus_on(row).unwrap();
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Char('m')));
+    assert_eq!(app.queue.line_of(row), Some(app.queue.default_line()));
+    assert!(
+        app.picker.is_some(),
+        "choosing the line the row is already on closed the list"
+    );
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("already")),
+        "same-line m claimed a move: {:?}",
+        app.notice
+    );
+
+    app.handle_key(key(KeyCode::Down));
+    app.handle_key(key(KeyCode::Char('m')));
+    assert_eq!(app.queue.line_of(row), Some(other));
+    assert!(app.picker.is_none(), "a real move did not close the list");
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("moved focused row to line tokenizer")),
+        "{:?}",
+        app.notice
+    );
+}
+
+#[rstest]
+fn moving_a_row_off_running_lines_keeps_it_visible() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let other = queue.add_line(pearl_core::Line::new(
+        "tokenizer",
+        "/work/rust/vendored/tks",
+        "/work/rust/vendored/tks",
+        "pearl/tokenizer",
+        "abc",
+        true,
+    ));
+    let (running, _) = queue
+        .place(
+            pearl_core::Request::task("running work").with_line(queue.default_line()),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    let (settled, _) = queue
+        .place(
+            pearl_core::Request::task("settled work").with_line(queue.default_line()),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    queue.start(running).unwrap();
+    queue.focus_on(settled).unwrap();
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Char('r')));
+    assert_eq!(app.line_view.as_str(), "running lines");
+
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Down));
+    app.handle_key(key(KeyCode::Char('m')));
+    assert_eq!(app.queue.line_of(settled), Some(other));
+    assert_eq!(
+        app.line_view.as_str(),
+        "auto",
+        "the moved row vanished behind the running view"
+    );
+    assert_eq!(app.queue.focus_in(pearl_core::RowsShown::All), Some(settled));
+}
+
+#[rstest]
+fn line_picker_move_without_a_focused_row_explains_itself() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let (row, _) = queue
+        .place(
+            pearl_core::Request::task("idle work").with_line(queue.default_line()),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    queue.focus_on(row).unwrap();
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Char('r')));
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Char('m')));
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("nothing is focused")),
+        "m with no visible row said nothing: {:?}",
+        app.notice
+    );
+    assert!(app.picker.is_some());
+}
+
+#[rstest]
+fn a_stale_picker_index_is_clamped_before_navigation_and_choice() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    queue.add_line(pearl_core::Line::new(
+        "tokenizer",
+        "/work/rust/vendored/tks",
+        "/work/rust/vendored/tks",
+        "pearl/tokenizer",
+        "abc",
+        true,
+    ));
+    let mut app = App::new(queue);
+    app.handle_key(key(KeyCode::Char('l')));
+    let rows = app.picker_rows().len();
+
+    app.picker = Some(999);
+    app.handle_key(key(KeyCode::Up));
+    assert_eq!(
+        app.picker,
+        Some(rows - 2),
+        "Up stepped down from a stale index instead of clamping first"
+    );
+
+    app.picker = Some(999);
+    app.handle_key(key(KeyCode::Enter));
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("focused line:")),
+        "a stale Enter closed the list without choosing the clamped line: {:?}",
+        app.notice
+    );
+}
+
+#[rstest]
+fn vim_control_d_still_pages_the_picker() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    for i in 0..15 {
+        queue.add_line(pearl_core::Line::new(
+            format!("line-{i}"),
+            format!("/work/rust/{i}"),
+            format!("/work/rust/{i}"),
+            format!("pearl/line-{i}"),
+            "abc",
+            true,
+        ));
+    }
+    let mut app = app_with_keys(Keys::Vim, queue);
+    app.handle_key(key(KeyCode::Char('l')));
+    let start = app.picker.unwrap();
+    let rows = app.picker_rows().len();
+    app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+    assert_eq!(app.picker, Some((start + 10).min(rows - 1)));
+}
