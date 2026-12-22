@@ -588,6 +588,35 @@ fn picture_keys_do_not_mutate_a_put_down_draft() {
 }
 
 #[rstest]
+fn an_empty_clipboard_notice_mentions_both_no_picture_and_no_tool() {
+    let (queue, ids) = rows(&["first"]);
+    let mut app = App::new(queue).with_rate(vision_card());
+    app.mode = Mode::Input(Input::new(InputKind::Steer(ids[0]), "draft"));
+    app.paste_picture();
+    let notice = app.notice.clone().unwrap_or_default();
+    assert!(
+        notice.contains("no picture on the clipboard"),
+        "the notice did not say the clipboard held no picture: {notice}"
+    );
+    assert!(
+        notice.contains("no clipboard tool"),
+        "the notice hid a missing clipboard tool: {notice}"
+    );
+
+    let (queue, ids) = rows(&["first"]);
+    let mut app = App::new(queue)
+        .with_rate(vision_card())
+        .with_picture_probe(|| None);
+    app.mode = Mode::Input(Input::new(InputKind::Steer(ids[0]), "draft"));
+    app.paste_picture();
+    let notice = app.notice.clone().unwrap_or_default();
+    assert!(
+        notice.contains("no clipboard tool"),
+        "a clipboard probe returning None hid the missing-tool case: {notice}"
+    );
+}
+
+#[rstest]
 fn the_picture_picker_closes_when_another_action_is_taken() {
     let mut app = aimed_app_with_pictures(&["first", "second"]);
 

@@ -560,7 +560,9 @@ impl App {
         } else {
             let clipboard = self.clipboard.clone();
             match clipboard.and_then(|handle| (handle.0).read_picture()) {
-                None => Some(String::from("no picture on the clipboard")),
+                None => Some(String::from(
+                    "no picture on the clipboard (or no clipboard tool to read it)",
+                )),
                 Some(clip) => Some(self.stage_clipboard_picture(clip)),
             }
         };
