@@ -53,6 +53,10 @@ sentence, and a move written without a kind leaves the column blank rather than
 having a kind guessed for it. `M-1`..`M-3` still put the sentence, not the word
 `fix:`, in the draft, because the draft is what the human sends.
 
+No two moves in one block wear the same kind: two offers of one kind ask the
+human to pick between two lines drawn alike, so a block that repeats a kind is
+no offer either, and its lines stay in the answer as words.
+
 The hard-limit continuation opens a row from an offer, which now means from a
 block that named its gap. ADR 129's reasoning is unchanged; what changed is
 that its mechanism can no longer read a padded block as an instruction.
