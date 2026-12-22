@@ -685,3 +685,36 @@ fn given_a_table_too_wide_for_the_pane_when_the_answer_is_laid_out_then_the_tabl
         "nothing was cut and the table does not fit:\n{laid}"
     );
 }
+
+#[rstest]
+fn given_many_work_lines_when_the_line_picker_steps_then_it_does_not_copy_the_lines() {
+    let _log = alone();
+    let queue = pearl_core::Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    for i in 0..200 {
+        queue.add_line(pearl_core::Line::new(
+            format!("sub{i}"),
+            format!("/work/rust/vendored/sub{i}"),
+            format!("/work/rust/vendored/sub{i}"),
+            format!("pearl/sub{i}"),
+            "abc",
+            true,
+        ));
+    }
+    queue.append("work");
+    let mut app = pearl_ui::App::new(queue);
+    app.handle_key(pearl_ui::key(crossterm::event::KeyCode::Char('l')));
+    app.handle_key(pearl_ui::key(crossterm::event::KeyCode::Down));
+
+    let before = asked();
+    for _ in 0..10 {
+        app.handle_key(pearl_ui::key(crossterm::event::KeyCode::Down));
+    }
+    let spent = asked() - before;
+    // Each key still names itself for the usage table. Rebuilding the visible
+    // rows used to add two more allocations per step on top of that.
+    assert!(
+        spent < 15,
+        "ten line-picker steps rebuilt the visible rows: {spent} allocations"
+    );
+}

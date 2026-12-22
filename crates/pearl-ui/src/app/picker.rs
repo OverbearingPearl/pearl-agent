@@ -259,7 +259,7 @@ impl App {
             Pick::Model => self.settings.candidates().len(),
             Pick::Effort => 1 + Effort::ladder().len(),
             Pick::Window => Settings::windows().len(),
-            Pick::Lines => 2 + self.queue.with_view_rows(|view| view.line_count()),
+            Pick::Lines => 2 + self.queue.line_count(),
             Pick::Endpoint(_) => self.endpoint_choices().len() + 1,
         }
     }
