@@ -1,13 +1,14 @@
 ---
 name: halve
-description: Re-establish the baseline from the current state, then halve code volume, latency, resource use, jank, token cost and the JSONL log, with docs, glossary and tests updated in the same pass.
+description: Re-establish the baseline from the current state, then halve code volume, latency, startup time, resource use, jank, token cost and the JSONL log, with docs, glossary and tests updated in the same pass.
 ---
 
 # Halve the system
 
 Use when the task asks for a whole-system efficiency pass: half the code, half
-the cost, half the resources, twice the speed and smoothness, a smaller log.
-Every axis is a promise with a number behind it, not a direction.
+the cost, half the startup wait, half the resources, twice the speed and
+smoothness, a smaller log. Every axis is a promise with a number behind it, not
+a direction.
 
 ## 1. Re-establish the baseline first
 
@@ -21,6 +22,11 @@ number. Record the command and the number for each axis:
   row, from `Cost` in the log and the telemetry the surface reads. State the
   sample rows. `None` is unmeasured, never zero. `make perf` prints the hot
   path means.
+- **Startup**: from process start to the first frame the person can act on --
+  a cold launch, a warm launch, and a reopen or resume of an existing log --
+  with the wall time of the same tree and the launch path's own phase marks
+  when it has them. State the sample, the build and the tree; `None` is
+  unmeasured, never zero.
 - **Resources**: steady and peak RSS, open handles, spikes while a row runs and
   across a reopen or a long idle.
 - **Smoothness**: key-to-screen latency, frame time and dropped frames while
@@ -40,11 +46,13 @@ against it.
 1. **Code volume −50%**.
 2. **Speed +50%**: `ttft`, `tpot`, whole-answer time, and anything else the
    work waits on.
-3. **Resource use −50%**: no memory leaks, no short-lived spikes, a low level
+3. **Startup −50%**: cold launch, warm launch and reopen, from process start
+   to the first frame the person can act on.
+4. **Resource use −50%**: no memory leaks, no short-lived spikes, a low level
    kept throughout.
-4. **Smoothness +50%**: no jank is tolerated at all.
-5. **Token cost −50%**.
-6. **JSONL log smaller**: cut its size further for the same work.
+5. **Smoothness +50%**: no jank is tolerated at all.
+6. **Token cost −50%**.
+7. **JSONL log smaller**: cut its size further for the same work.
 
 One axis moving at the expense of another does not count. Re-measure after each
 round of change and compare against the baseline.
@@ -83,6 +91,28 @@ Means include, but are not limited to:
   frequency, scope and technique. Narrow per-change stories (`gwt!` in
   `crates/<unit>/tests/`); the whole `make test` before settling; never re-run
   the world every round.
+
+### Startup
+
+The same number as speed, read from process start: the launch path only does
+what the first frame needs, and the rest is a promise kept by the loop.
+
+- **Paint first, then load.** The first frame is the screen the person can act
+  on; a blank terminal drawn early is not it. Config, log restore, index,
+  catalogs, git state and price data either arrive before the first frame
+  because the frame cannot be drawn without them, or load on a worker after
+  it.
+- **Read the tail, not the world.** Reopening restores the view the screen
+  shows from the index or snapshot instead of replaying the whole log, scanning
+  the whole tree or re-validating every entry. A normal launch skips work only
+  a broken or fresh state needs.
+- **One process, one pass.** No extra shell-out, duplicate version or config
+  probe, or repeated directory walk before the first frame. Cache what was
+  computed, invalidate by timestamp, and do independent work concurrently.
+- **Measure cold and warm.** Cold after a rebuild, warm from cache, and reopen
+  of an existing log, each stated separately. A startup win that moves work
+  onto the first keypress or the first row has only moved the wait, and fails
+  the smoothness target.
 
 ### Resources
 
