@@ -198,8 +198,14 @@ fn pack(s: &str) -> String {
         return s.to_string();
     }
     match encoder.finish() {
-        Ok(gz) if gz.len() < s.len() => format!("{PACKED}{}", base64::engine::general_purpose::STANDARD.encode(gz)),
-        _ => s.to_string(),
+        Ok(gz) => {
+            // The envelope is three marker bytes plus base64's four-for-three
+            // expansion: a deflate stream smaller than the text can still be
+            // larger once stored. Keep whichever form is actually shorter.
+            let packed = format!("{PACKED}{}", base64::engine::general_purpose::STANDARD.encode(gz));
+            if packed.len() < s.len() { packed } else { s.to_string() }
+        }
+        Err(_) => s.to_string(),
     }
 }
 

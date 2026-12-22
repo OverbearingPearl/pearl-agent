@@ -21,5 +21,6 @@ flate2 = "1.1"
 thiserror.workspace = true
 
 [dev-dependencies]
+pearl-gwt.workspace = true
 rstest.workspace = true
 tempfile.workspace = true

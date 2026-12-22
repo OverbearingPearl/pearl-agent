@@ -1872,6 +1872,7 @@ dependencies = [
  "base64 0.22.1",
  "flate2",
  "pearl-context",
+ "pearl-gwt",
  "pearl-image",
  "rstest",
  "serde",
