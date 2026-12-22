@@ -2636,3 +2636,23 @@ fn chords_do_not_scroll_telemetry() {
         "bare j must still scroll telemetry"
     );
 }
+
+#[rstest]
+fn vim_page_keys_scroll_the_key_screen_instead_of_closing_it() {
+    let (queue, ids) = rows(&["first"]);
+    queue.focus_on(ids[0]).unwrap();
+    let mut app = app_with_keys(Keys::Vim, queue);
+    app.help = true;
+    let _ = screen(&app, 100, 10);
+
+    app.handle_key(key(KeyCode::Char('f')));
+    assert!(
+        app.help && app.help_at == 10,
+        "f must page the key screen down, as its footer promises"
+    );
+    app.handle_key(key(KeyCode::Char('b')));
+    assert!(
+        app.help && app.help_at == 0,
+        "b must page the key screen back up"
+    );
+}

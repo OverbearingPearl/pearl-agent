@@ -362,6 +362,8 @@ impl App {
             KeyCode::End => isize::MAX / 2,
             KeyCode::Char('j') if style == Keys::Vim && bare => 1,
             KeyCode::Char('k') if style == Keys::Vim && bare => -1,
+            KeyCode::Char('f') if style == Keys::Vim && bare => 10,
+            KeyCode::Char('b') if style == Keys::Vim && bare => -10,
             KeyCode::Char('n') if style == Keys::Emacs && ctrl_only => 1,
             KeyCode::Char('p') if style == Keys::Emacs && ctrl_only => -1,
             KeyCode::Char('v') if style == Keys::Emacs && ctrl_only => 10,
