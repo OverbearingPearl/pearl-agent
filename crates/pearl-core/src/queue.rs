@@ -1607,9 +1607,12 @@ impl Tree {
     }
 
     fn run(&mut self, id: NodeId) -> Result<Vec<Event>> {
-        let n = self.node(id)?.clone();
-        match n.state {
-            NodeState::Paused if Verb::Run.accepts(n.state, false) => {
+        let (state, held) = {
+            let n = self.node(id)?;
+            (n.state, n.held)
+        };
+        match state {
+            NodeState::Paused if Verb::Run.accepts(state, false) => {
                 self.node_mut(id)?.held = false;
                 let events = vec![
                     self.set_state(id, NodeState::Queued)?,
@@ -1617,11 +1620,11 @@ impl Tree {
                 ];
                 Ok(events)
             }
-            NodeState::Queued if Verb::Run.accepts(n.state, n.held) => {
+            NodeState::Queued if Verb::Run.accepts(state, held) => {
                 self.node_mut(id)?.held = false;
                 Ok(vec![Event::Resumed { id }])
             }
-            _ => Err(Verb::Run.wrong_state(id, n.state)),
+            _ => Err(Verb::Run.wrong_state(id, state)),
         }
     }
 
