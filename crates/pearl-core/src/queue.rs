@@ -1994,11 +1994,37 @@ impl Tree {
     }
 
     fn awaiting_question(&self, declined: &[NodeId]) -> Option<(NodeId, String)> {
-        self.visible_ids().into_iter().find_map(|id| {
-            let node = self.nodes.get(&id)?;
-            (node.state == NodeState::AwaitingInput && !declined.contains(&id))
-                .then(|| (id, node.question.clone().unwrap_or_default()))
-        })
+        // Walk the displayed order without building `visible_ids`, which runs
+        // every frame: the default line first, then the declared line order.
+        let default = self
+            .default_line
+            .filter(|id| self.lines.iter().any(|line| line.id == *id));
+        let in_line = |line: NodeId| {
+            self.order.iter().find_map(|id| {
+                let node = self.nodes.get(id)?;
+                if node.line.or(self.default_line) != Some(line)
+                    || node.state != NodeState::AwaitingInput
+                    || declined.contains(id)
+                {
+                    return None;
+                }
+                Some((*id, node.question.clone().unwrap_or_default()))
+            })
+        };
+        if let Some(default) = default
+            && let Some(found) = in_line(default)
+        {
+            return Some(found);
+        }
+        for line in &self.lines {
+            if Some(line.id) == default {
+                continue;
+            }
+            if let Some(found) = in_line(line.id) {
+                return Some(found);
+            }
+        }
+        None
     }
 
     fn digest(&self, before: Option<NodeId>) -> String {

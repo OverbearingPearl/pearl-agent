@@ -864,3 +864,45 @@ fn given_a_row_without_a_bill_when_time_is_added_then_the_revision_does_not_move
         "adding time that could not be recorded invalidated every cached view"
     );
 }
+
+#[rstest]
+fn given_two_lines_asking_when_the_question_is_offered_then_it_follows_the_displayed_order() {
+    let q = Queue::new();
+    let default = q.default_line();
+    let other = q.add_line(Line::new(
+        "other",
+        "/r",
+        "/r-other",
+        "pearl/other",
+        "",
+        true,
+    ));
+    let (other_row, _) = q
+        .place(Request::task("other work").with_line(other), Position::Last)
+        .unwrap();
+    let (default_row, _) = q
+        .place(
+            Request::task("default work").with_line(default),
+            Position::Last,
+        )
+        .unwrap();
+    for (id, question) in [(other_row, "other?"), (default_row, "default?")] {
+        q.start(id).unwrap();
+        q.ask(id, question).unwrap();
+    }
+    assert_eq!(
+        q.awaiting_question(&[]),
+        Some((default_row, String::from("default?"))),
+        "the default line is shown first, so its question is offered first"
+    );
+    assert_eq!(
+        q.awaiting_question(&[default_row]),
+        Some((other_row, String::from("other?"))),
+        "declining the first question did not offer the next awaiting row"
+    );
+    assert_eq!(
+        q.awaiting_question(&[default_row, other_row]),
+        None,
+        "a declined question was offered again"
+    );
+}
