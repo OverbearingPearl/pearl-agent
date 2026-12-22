@@ -369,12 +369,13 @@ impl Queue {
         read(tree.nodes.get(&id), guarded)
     }
 
-    /// Read the focused node under `scope` together with its id and whether it
-    /// is held, all under one lock. A hidden row reads as absent.
+    /// Read the focused node under `scope` together with its id, whether it
+    /// is held, and the work line it names (and whether that line is the
+    /// default), all under one lock. A hidden row reads as absent.
     pub fn with_focused_task_guarded_in<R>(
         &self,
         scope: RowsShown,
-        read: impl FnOnce(Option<NodeId>, Option<&Node>, bool) -> R,
+        read: impl FnOnce(Option<NodeId>, Option<&Node>, bool, Option<&Line>, bool) -> R,
     ) -> R {
         let tree = self.tree();
         let found = tree.focus.and_then(|id| {
@@ -382,10 +383,22 @@ impl Queue {
             tree.shows_in(scope, node).then_some((id, node))
         });
         let guarded = found.is_some_and(|(id, _)| tree.guarded(id));
+        let line = found
+            .and_then(|(_, node)| node.line)
+            .and_then(|id| tree.lines.iter().find(|line| line.id == id));
+        // `lines()` puts the default line first when it exists, else keeps
+        // the recorded order; the report's merge hint reads the same first.
+        let first = tree
+            .default_line
+            .filter(|default| tree.lines.iter().any(|line| line.id == *default))
+            .or_else(|| tree.lines.first().map(|line| line.id));
+        let line_is_default = line.is_some_and(|line| Some(line.id) == first);
         read(
             found.map(|(id, _)| id),
             found.map(|(_, node)| node),
             guarded,
+            line,
+            line_is_default,
         )
     }
 

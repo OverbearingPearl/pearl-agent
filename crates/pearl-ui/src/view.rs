@@ -587,103 +587,102 @@ fn fold_cost(hash: u64, cost: &pearl_cost::Cost) -> u64 {
 /// laid out once and handed back until something they were made of moves.
 pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>>> {
     let queue = &app.queue;
-    let known_lines = queue.lines();
-    queue.with_focused_task_guarded_in(app.focus_scope(), |focus_id, node, guarded| {
-        let mut digest = 0xcbf2_9ce4_8422_2325;
-        digest = fold(digest, &width.to_le_bytes());
-        digest = fold(digest, &[u8::from(app.show_thinking)]);
-        digest = fold(
-            digest,
-            crate::view::key_name(app.settings.keys()).as_bytes(),
-        );
-        // Two rows can read alike; the report still belongs to the one under
-        // the cursor, and a hidden cursor has no report at all.
-        digest = fold(digest, &[u8::from(focus_id.is_some())]);
-        if let Some(id) = focus_id {
-            digest = fold_id(digest, id);
-        }
-        if let Some(n) = node {
-            digest = fold(digest, n.title.as_bytes());
-            digest = fold(digest, badge_of(n, guarded).as_bytes());
-            digest = fold(digest, &[u8::from(guarded)]);
-            digest = fold(digest, &n.changed.unwrap_or(0).to_le_bytes());
-            digest = fold(digest, &n.commits.unwrap_or(0).to_le_bytes());
+    queue.with_focused_task_guarded_in(
+        app.focus_scope(),
+        |focus_id, node, guarded, focused_line, focused_line_is_default| {
+            let mut digest = 0xcbf2_9ce4_8422_2325;
+            digest = fold(digest, &width.to_le_bytes());
+            digest = fold(digest, &[u8::from(app.show_thinking)]);
             digest = fold(
                 digest,
-                &n.round_ms().unwrap_or(0).div_euclid(1_000).to_le_bytes(),
+                crate::view::key_name(app.settings.keys()).as_bytes(),
             );
-            digest = fold(digest, &(n.bills.len() as u64).to_le_bytes());
-            for words in [
-                n.result.as_deref(),
-                n.error.as_deref(),
-                n.activity.as_deref(),
-                n.reasoning.as_deref(),
-            ] {
-                digest = fold(digest, words.unwrap_or("").as_bytes());
+            // Two rows can read alike; the report still belongs to the one under
+            // the cursor, and a hidden cursor has no report at all.
+            digest = fold(digest, &[u8::from(focus_id.is_some())]);
+            if let Some(id) = focus_id {
+                digest = fold_id(digest, id);
             }
-            for bill in &n.bills {
-                digest = fold(digest, bill.note.as_bytes());
-                match &bill.outcome {
-                    Some(outcome) => {
-                        digest = fold(digest, &[1]);
-                        digest = fold(digest, outcome.mark().as_bytes());
+            if let Some(n) = node {
+                digest = fold(digest, n.title.as_bytes());
+                digest = fold(digest, badge_of(n, guarded).as_bytes());
+                digest = fold(digest, &[u8::from(guarded)]);
+                digest = fold(digest, &n.changed.unwrap_or(0).to_le_bytes());
+                digest = fold(digest, &n.commits.unwrap_or(0).to_le_bytes());
+                digest = fold(
+                    digest,
+                    &n.round_ms().unwrap_or(0).div_euclid(1_000).to_le_bytes(),
+                );
+                digest = fold(digest, &(n.bills.len() as u64).to_le_bytes());
+                for words in [
+                    n.result.as_deref(),
+                    n.error.as_deref(),
+                    n.activity.as_deref(),
+                    n.reasoning.as_deref(),
+                ] {
+                    digest = fold(digest, words.unwrap_or("").as_bytes());
+                }
+                for bill in &n.bills {
+                    digest = fold(digest, bill.note.as_bytes());
+                    match &bill.outcome {
+                        Some(outcome) => {
+                            digest = fold(digest, &[1]);
+                            digest = fold(digest, outcome.mark().as_bytes());
+                        }
+                        None => digest = fold(digest, &[0]),
                     }
-                    None => digest = fold(digest, &[0]),
+                }
+                digest = fold(digest, &n.cost.folded.to_le_bytes());
+                digest = fold(digest, &n.cost.window_full.to_le_bytes());
+                digest = fold(digest, &n.cost.left_out.to_le_bytes());
+                for notice in &n.notices {
+                    digest = fold(digest, notice.as_bytes());
+                }
+                for image in &n.images {
+                    digest = fold(digest, image.label.as_bytes());
+                    digest = fold(digest, image.name.as_bytes());
+                }
+                digest = fold(digest, &[u8::from(n.plan.is_some())]);
+                if let Some(plan) = n.plan {
+                    digest = fold(digest, &plan.rounds.to_le_bytes());
+                    digest = fold(digest, &plan.tokens.to_le_bytes());
+                    digest = fold(digest, &plan.minutes.to_le_bytes());
+                }
+                digest = fold(digest, n.question.as_deref().unwrap_or("").as_bytes());
+                for path in &n.changed_paths {
+                    digest = fold(digest, path.as_bytes());
+                }
+                if let Some(line) = n.line {
+                    digest = fold(digest, line.to_string().as_bytes());
+                }
+                if let Some(line) = focused_line {
+                    digest = fold(digest, line.name.as_bytes());
+                    digest = fold(digest, line.path.as_bytes());
+                    digest = fold(digest, line.branch.as_bytes());
+                }
+                digest = fold_u64(digest, n.said.len() as u64);
+                for said in &n.said {
+                    digest = fold(digest, said.as_bytes());
+                    digest = fold(digest, &[0]);
                 }
             }
-            digest = fold(digest, &n.cost.folded.to_le_bytes());
-            digest = fold(digest, &n.cost.window_full.to_le_bytes());
-            digest = fold(digest, &n.cost.left_out.to_le_bytes());
-            for notice in &n.notices {
-                digest = fold(digest, notice.as_bytes());
-            }
-            for image in &n.images {
-                digest = fold(digest, image.label.as_bytes());
-                digest = fold(digest, image.name.as_bytes());
-            }
-            digest = fold(digest, &[u8::from(n.plan.is_some())]);
-            if let Some(plan) = n.plan {
-                digest = fold(digest, &plan.rounds.to_le_bytes());
-                digest = fold(digest, &plan.tokens.to_le_bytes());
-                digest = fold(digest, &plan.minutes.to_le_bytes());
-            }
-            digest = fold(digest, n.question.as_deref().unwrap_or("").as_bytes());
-            for path in &n.changed_paths {
-                digest = fold(digest, path.as_bytes());
-            }
-            if let Some(line) = n.line {
-                digest = fold(digest, line.to_string().as_bytes());
-            }
-            if let Some(line) = n
-                .line
-                .and_then(|lid| known_lines.iter().find(|line| line.id == lid))
+            let laid = app.report.borrow();
+            if let Some(laid) = laid.as_ref()
+                && laid.digest == digest
             {
-                digest = fold(digest, line.name.as_bytes());
-                digest = fold(digest, line.path.as_bytes());
-                digest = fold(digest, line.branch.as_bytes());
+                return std::sync::Arc::clone(&laid.lines);
             }
-            digest = fold_u64(digest, n.said.len() as u64);
-            for said in &n.said {
-                digest = fold(digest, said.as_bytes());
-                digest = fold(digest, &[0]);
-            }
-        }
-        let laid = app.report.borrow();
-        if let Some(laid) = laid.as_ref()
-            && laid.digest == digest
-        {
-            return std::sync::Arc::clone(&laid.lines);
-        }
-        let (lines, answer) = lay_out(app, node, &known_lines, width);
-        let lines = std::sync::Arc::new(lines);
-        drop(laid);
-        *app.report.borrow_mut() = Some(Laid {
-            digest,
-            lines: std::sync::Arc::clone(&lines),
-            answer,
-        });
-        lines
-    })
+            let (lines, answer) = lay_out(app, node, focused_line, focused_line_is_default, width);
+            let lines = std::sync::Arc::new(lines);
+            drop(laid);
+            *app.report.borrow_mut() = Some(Laid {
+                digest,
+                lines: std::sync::Arc::clone(&lines),
+                answer,
+            });
+            lines
+        },
+    )
 }
 
 /// The report's rows from the last drawing, if one has laid them out. The
@@ -700,7 +699,8 @@ pub(crate) fn cached_report_lines(app: &App) -> Option<std::sync::Arc<Vec<Line<'
 fn lay_out(
     app: &App,
     node: Option<&pearl_core::Node>,
-    known_lines: &[pearl_core::Line],
+    focused_line: Option<&pearl_core::Line>,
+    focused_line_is_default: bool,
     width: usize,
 ) -> (Vec<Line<'static>>, Option<usize>) {
     let thought = node.and_then(|n| n.reasoning.clone());
@@ -747,16 +747,13 @@ fn lay_out(
         lines.push(Line::default());
     }
     if let Some(n) = node {
-        if let Some(line) = n
-            .line
-            .and_then(|lid| known_lines.iter().find(|line| line.id == lid))
-        {
+        if let Some(line) = focused_line {
             let path = if line.path.is_empty() {
                 "worktree pending (first run)"
             } else {
                 &line.path
             };
-            let default = known_lines.first().is_some_and(|d| d.id == line.id);
+            let default = focused_line_is_default;
             let merge = if default || line.branch.is_empty() {
                 String::new()
             } else {

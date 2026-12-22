@@ -584,6 +584,45 @@ fn given_an_answer_on_screen_when_the_same_screen_is_drawn_again_then_it_is_not_
 }
 
 #[rstest]
+fn given_many_work_lines_when_the_same_screen_is_drawn_again_then_the_lines_are_not_copied_again() {
+    let _log = alone();
+    let queue = pearl_core::Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    for i in 0..200 {
+        queue.add_line(pearl_core::Line::new(
+            format!("sub{i}"),
+            format!("/work/rust/vendored/sub{i}"),
+            format!("/work/rust/vendored/sub{i}"),
+            format!("pearl/sub{i}"),
+            "abc",
+            true,
+        ));
+    }
+    let (id, _) = queue.append("summarize the project");
+    queue.start(id).unwrap();
+    let answer = "a paragraph of the answer, long enough to wrap more than once. ".repeat(500);
+    queue.complete(id, &answer).unwrap();
+    let app = pearl_ui::App::new(queue);
+
+    let laid = pearl_ui::report_lines(&app, 100);
+    assert!(
+        laid.len() > 100,
+        "the answer did not lay out: {} rows",
+        laid.len()
+    );
+    let before = asked();
+    for _ in 0..10 {
+        let again = pearl_ui::report_lines(&app, 100);
+        assert_eq!(again.len(), laid.len());
+    }
+    let spent = asked() - before;
+    assert!(
+        spent < 200,
+        "ten idle frames copied the work lines again: {spent} allocations"
+    );
+}
+
+#[rstest]
 fn given_an_answer_on_screen_when_the_task_says_more_then_the_rows_follow_it() {
     let _log = alone();
     let queue = pearl_core::Queue::new();
