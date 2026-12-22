@@ -76,9 +76,6 @@ round of change and compare against the baseline.
 
 Means include, but are not limited to:
 
-- **Prompt**: write it to release a strong model's own capability instead of
-  scripting it. Keep the prefix short and stable; the model manages its own
-  context.
 - **Process**: remove needless intervention -- forced steps, extra rounds,
   ceremonial calls, checks nobody asked for.
 - **Multi-round**: improve the round loop and what passes between rounds
@@ -113,6 +110,46 @@ what the first frame needs, and the rest is a promise kept by the loop.
   of an existing log, each stated separately. A startup win that moves work
   onto the first keypress or the first row has only moved the wait, and fails
   the smoothness target.
+
+### Prompt
+
+Write the prompt to release a strong model's own capability instead of scripting
+it. mini-swe-agent and freehand show the shape: one loop, one general tool where
+one will do, a purely descriptive runtime statement, and the model decides the
+rest. Treat that as the default; every departure answers a measured failure, not
+a fear.
+
+- **Describe the runtime, never prescribe the strategy.** The statement says
+  what the loop is, where the work stands, what the policy allows, where the
+  project keeps its conventions (`AGENTS.md`, `.agents/skills/*/SKILL.md`) and
+  how an answer ends. It carries no plan, move list, workflow, reading strategy
+  or reminder. Conventions and skills are named by path and read when the task
+  calls for them, never pasted into the prefix. Freehand's system prompt is
+  seven descriptive lines; the model fills the rest. Keep the statement
+  byte-stable for the life of a log.
+- **Let the model manage its own context; keep only a meter at the tail.** The
+  model may rewrite what it carries; a fold is a projection, never a second
+  model call. After each turn it sees one short status line -- turn, context
+  size, tokens with the cached share, cost, elapsed -- appended last so every
+  byte before it stays cached. A finished row travels as one handover line.
+- **Keep the tool surface small and the loop honest.** One general tool
+  (`bash`) where it will do; each tool description is a sentence. Results come
+  back verbatim within a bound: output is truncated once at the wire edge (head
+  and tail, the full text kept in the log), never rewritten between rounds. An
+  error to the model names the fault and the shape of a valid call, not the
+  procedure around it. The ending is unambiguous: a reply that calls no tool
+  ends the row, or an explicit finish call where the protocol requires one.
+- **Guarantee in the runtime what the prompt would otherwise have to ask for.**
+  Budgets, round limits, timeouts, retries, the sandbox, bounded output, a safe
+  fold fallback and an honest bill belong in the loop. A nudge or reminder
+  added after a failed run is in the wrong place: remove the failure from the
+  request or enforce the guarantee. A prompt rule is paid on every turn and
+  cannot be trusted to hold.
+- **Measure a prompt change against the baseline.** Compare rounds, outcome,
+  token cost, cache-hit share and wall time before and after. The shortest
+  prompt that gets the same result wins: delete a sentence and show it was
+  needed before adding one. Keep facts the model cannot see; drop sentences
+  that tell a strong model how to think.
 
 ### Resources
 
