@@ -1704,12 +1704,21 @@ impl App {
             tail
         };
         let mark = |line: &pearl_core::Line| {
-            format!(
-                "⑂ line:{} · ⎇ {} · ▣ {}",
-                line.name,
-                line.branch,
-                if pending { "pending" } else { &worktree }
-            )
+            let branch = if line.branch.is_empty() {
+                String::new()
+            } else {
+                format!(" · ⎇ {}", line.branch)
+            };
+            let place = if line.path.is_empty() {
+                if line.branch.is_empty() {
+                    "launch root"
+                } else {
+                    "pending"
+                }
+            } else {
+                worktree.as_str()
+            };
+            format!("⑂ line:{}{} · ▣ {}", line.name, branch, place)
         };
         let total = self.queue.line_count();
         let more = if total > 1 {

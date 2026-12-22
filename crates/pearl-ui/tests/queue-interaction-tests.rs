@@ -4,7 +4,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use pearl_core::Queue;
 use pearl_settings::Keys;
-use pearl_ui::{App, ClipboardPicture, Input, InputKind, Mode, Panes, key};
+use pearl_ui::{App, ClipboardPicture, Input, InputKind, Mode, Panes, key, screen};
 use rstest::rstest;
 
 fn app_with_keys(keys: Keys, queue: Queue) -> App {
@@ -556,6 +556,83 @@ fn the_picture_picker_closes_when_another_action_is_taken() {
         input.pictures.len(),
         3,
         "a move chord left the picture picker armed"
+    );
+}
+
+#[rstest]
+fn an_unbound_default_line_does_not_show_an_empty_branch_or_pending_worktree() {
+    let mut app = App::new(Queue::new());
+    app.handle_key(key(KeyCode::Char('a')));
+    type_text(&mut app, "work");
+    app.handle_key(key(KeyCode::Enter));
+
+    let banner = app.line_banner().expect("the default line has a banner");
+    assert!(banner.contains("⑂ line:main"), "missing line: {banner}");
+    assert!(
+        banner.contains("▣ launch root"),
+        "unbound default line did not say launch root: {banner}"
+    );
+    assert!(
+        !banner.contains("⎇"),
+        "unbound default line printed a dangling branch token: {banner}"
+    );
+
+    let drawn = screen(&app, 140, 32);
+    assert!(drawn.contains("⑂ line:main"), "line missing:\n{drawn}");
+    assert!(
+        drawn.contains("worktree ▣ launch root"),
+        "report did not place the unbound default at the launch root:\n{drawn}"
+    );
+    assert!(
+        !drawn.contains("worktree pending"),
+        "unbound default line claimed a pending worktree:\n{drawn}"
+    );
+    assert!(
+        !drawn.contains("⎇"),
+        "unbound default line left an empty branch glyph:\n{drawn}"
+    );
+}
+
+#[rstest]
+fn a_branchless_line_does_not_show_a_dangling_branch_token() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let custom = queue.add_line(pearl_core::Line::new(
+        "custom",
+        "/work/rust",
+        "/work/rust",
+        "",
+        "abc",
+        false,
+    ));
+    let (row, _) = queue
+        .place(
+            pearl_core::Request::task("row on custom").with_line(custom),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    queue.focus_on(row).unwrap();
+    let app = App::new(queue);
+
+    let banner = app.line_banner().unwrap();
+    assert!(banner.contains("⑂ line:custom"), "missing line: {banner}");
+    assert!(
+        banner.contains("▣ /work/rust"),
+        "missing worktree: {banner}"
+    );
+    assert!(
+        !banner.contains("⎇"),
+        "branchless line printed an empty branch token: {banner}"
+    );
+
+    let drawn = screen(&app, 140, 32);
+    assert!(
+        !drawn.contains("⎇"),
+        "branchless line left an empty branch glyph on screen:\n{drawn}"
+    );
+    assert!(
+        !drawn.contains("branch ⎇ "),
+        "report printed an empty branch section:\n{drawn}"
     );
 }
 

@@ -749,9 +749,18 @@ fn lay_out(
     if let Some(n) = node {
         if let Some(line) = focused_line {
             let path = if line.path.is_empty() {
-                "worktree pending (first run)"
+                if line.branch.is_empty() {
+                    "launch root"
+                } else {
+                    "worktree pending (first run)"
+                }
             } else {
-                &line.path
+                line.path.as_str()
+            };
+            let branch = if line.branch.is_empty() {
+                String::new()
+            } else {
+                format!(" · branch ⎇ {}", line.branch)
             };
             let default = focused_line_is_default;
             let merge = if default || line.branch.is_empty() {
@@ -762,10 +771,7 @@ fn lay_out(
             lines.push(Line::from(vec![
                 Span::styled("line", style::key()),
                 Span::styled(
-                    format!(
-                        "  ⑂ {} · worktree ▣ {} · branch ⎇ {}{}",
-                        line.name, path, line.branch, merge
-                    ),
+                    format!("  ⑂ {} · worktree ▣ {}{}{}", line.name, path, branch, merge),
                     dim,
                 ),
             ]));
@@ -1476,23 +1482,26 @@ fn group_header(line: &pearl_core::Line, rows: usize, active: bool) -> Line<'sta
     } else {
         format!(" · {rows} row(s) serial queue")
     };
+    let branch = if line.branch.is_empty() {
+        String::new()
+    } else {
+        format!(" · ⎇ {}", line.branch)
+    };
+    let place = if line.path.is_empty() {
+        if line.branch.is_empty() {
+            "launch root"
+        } else {
+            "pending"
+        }
+    } else {
+        line.path.as_str()
+    };
     Line::from(vec![
         Span::styled(
             format!("{}▾ ⑂ line:{}", if active { "* " } else { "" }, line.name),
             style::strong(),
         ),
-        Span::styled(
-            format!(
-                " · ⎇ {} · ▣ {}{tail}",
-                line.branch,
-                if line.path.is_empty() {
-                    "pending"
-                } else {
-                    line.path.as_str()
-                }
-            ),
-            style::dim(),
-        ),
+        Span::styled(format!("{branch} · ▣ {place}{tail}"), style::dim()),
     ])
 }
 
