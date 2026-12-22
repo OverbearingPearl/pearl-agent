@@ -2333,49 +2333,145 @@ fn with_missing(content: String, missing: Vec<String>) -> String {
     if content.trim().is_empty() { note } else { format!("{content}\n{note}") }
 }
 
+/// What replay needs to know before it can build a single message: which
+/// system entry is the current one, which tool calls were answered or asked,
+/// and the parsed calls each entry carries. Parsing the JSON once here means
+/// the message pass never parses it a second time, and the borrowed replay
+/// path does not have to copy the whole history just to own its strings.
+struct ReplayPlan {
+    newest_system: Option<u64>,
+    answered: std::collections::HashSet<String>,
+    asked: std::collections::HashSet<String>,
+    parsed: Vec<(usize, Vec<ToolCall>)>,
+}
+
+impl ReplayPlan {
+    fn build(entries: &[Entry]) -> Self {
+        let mut newest_system = None;
+        let mut answered = std::collections::HashSet::new();
+        let mut asked = std::collections::HashSet::new();
+        let mut parsed = Vec::new();
+        for (at, entry) in entries.iter().enumerate() {
+            if entry.role == EntryRole::System {
+                newest_system = Some(entry.seq);
+            }
+            if let Some(call) = &entry.call {
+                answered.insert(call.clone());
+            }
+            if let Some(raw) = entry.calls.as_deref()
+                && let Ok(calls) = serde_json::from_str::<Vec<ToolCall>>(raw)
+            {
+                for call in &calls {
+                    asked.insert(call.id.clone());
+                }
+                if !calls.is_empty() {
+                    parsed.push((at, calls));
+                }
+            }
+        }
+        Self { newest_system, answered, asked, parsed }
+    }
+}
+
+/// Whether an entry is human bookkeeping rather than conversation. Only the
+/// newest system entry survives; an older one would compete with it.
+fn skipped(entry: &Entry, newest_system: Option<u64>) -> bool {
+    entry.role == EntryRole::Reasoning
+        || entry.role == EntryRole::Queue
+        || (entry.role == EntryRole::System && newest_system != Some(entry.seq))
+}
+
+/// Replay a log slice into the wire messages a round sends. The slice is
+/// borrowed, so the entries are not cloned wholesale; each surviving message
+/// takes only the text it needs.
 pub fn replay(entries: &[Entry]) -> Vec<ChatMessage> {
-    replay_owned(entries.to_vec())
+    let ReplayPlan { newest_system, answered, asked, parsed } = ReplayPlan::build(entries);
+    let mut parsed = parsed.into_iter().peekable();
+    let mut messages = Vec::with_capacity(entries.len());
+    for (at, entry) in entries.iter().enumerate() {
+        let calls = parsed.next_if(|(index, _)| *index == at).map(|(_, calls)| calls);
+        if skipped(entry, newest_system) {
+            continue;
+        }
+        if entry.role == EntryRole::Tool {
+            let Some(call) = entry.call.as_deref() else { continue };
+            if asked.contains(call) {
+                messages.push(tool_message(entry, call.to_owned()));
+            }
+            continue;
+        }
+        match calls.filter(|calls| !calls.is_empty()) {
+            Some(calls) => {
+                let calls: Vec<ToolCall> = calls.into_iter().filter(|call| answered.contains(call.id.as_str())).collect();
+                if calls.is_empty() {
+                    if !entry.content.trim().is_empty() {
+                        messages.push(ChatMessage::new(provider_role(entry.role), entry.content.clone()));
+                    }
+                } else {
+                    messages.push(ChatMessage::assistant_calls(calls));
+                }
+            }
+            None => {
+                if let Some(message) = plain_message(entry.role, &entry.images, entry.content.clone()) {
+                    messages.push(message);
+                }
+            }
+        }
+    }
+    messages
 }
 
 /// The same replay, taking ownership of entries so their text moves into the
 /// wire messages instead of being copied once more.
 pub fn replay_owned(entries: Vec<Entry>) -> Vec<ChatMessage> {
-    let newest_system = entries.iter().rev().find(|e| e.role == EntryRole::System).map(|e| e.seq);
-    let answered: std::collections::HashSet<String> = entries.iter().filter_map(|e| e.call.clone()).collect();
-    let asked: std::collections::HashSet<String> = entries
-        .iter()
-        .filter_map(|e| e.calls.as_deref())
-        .filter_map(|calls| serde_json::from_str::<Vec<ToolCall>>(calls).ok())
-        .flatten()
-        .map(|call| call.id)
-        .collect();
-    entries
-        .into_iter()
-        .filter(|e| e.role != EntryRole::Reasoning)
-        .filter(|e| e.role != EntryRole::Queue)
-        .filter(|e| e.role != EntryRole::System || newest_system == Some(e.seq))
-        .filter_map(|e| match (e.role, e.call.clone()) {
-            (EntryRole::Tool, Some(call)) => asked.contains(&call).then(|| {
-                let (parts, missing) = wire_images(&e);
-                ChatMessage::tool_result(call, with_missing(truncate_output(&e.content), missing)).with_images(parts)
-            }),
-            (EntryRole::Tool, None) => None,
-            (_, _) => match e.calls.as_deref().map(serde_json::from_str::<Vec<ToolCall>>) {
-                Some(Ok(calls)) if !calls.is_empty() => {
-                    let calls: Vec<ToolCall> = calls.into_iter().filter(|call| answered.contains(call.id.as_str())).collect();
-                    if calls.is_empty() {
-                        return (!e.content.trim().is_empty()).then(|| ChatMessage::new(provider_role(e.role), e.content));
+    let ReplayPlan { newest_system, answered, asked, parsed } = ReplayPlan::build(&entries);
+    let mut parsed = parsed.into_iter().peekable();
+    let mut messages = Vec::with_capacity(entries.len());
+    for (at, entry) in entries.into_iter().enumerate() {
+        let calls = parsed.next_if(|(index, _)| *index == at).map(|(_, calls)| calls);
+        if skipped(&entry, newest_system) {
+            continue;
+        }
+        if entry.role == EntryRole::Tool {
+            let Some(call) = entry.call.as_deref() else { continue };
+            if asked.contains(call) {
+                messages.push(tool_message(&entry, call.to_owned()));
+            }
+            continue;
+        }
+        match calls.filter(|calls| !calls.is_empty()) {
+            Some(calls) => {
+                let calls: Vec<ToolCall> = calls.into_iter().filter(|call| answered.contains(call.id.as_str())).collect();
+                if calls.is_empty() {
+                    if !entry.content.trim().is_empty() {
+                        messages.push(ChatMessage::new(provider_role(entry.role), entry.content));
                     }
-                    Some(ChatMessage::assistant_calls(calls))
+                } else {
+                    messages.push(ChatMessage::assistant_calls(calls));
                 }
-                _ => {
-                    let (parts, missing) = wire_images(&e);
-                    let text = with_missing(e.content, missing);
-                    (!text.trim().is_empty() || !parts.is_empty()).then(|| ChatMessage::new(provider_role(e.role), text).with_images(parts))
+            }
+            None => {
+                if let Some(message) = plain_message(entry.role, &entry.images, entry.content) {
+                    messages.push(message);
                 }
-            },
-        })
-        .collect()
+            }
+        }
+    }
+    messages
+}
+
+/// One ordinary text message, with its pictures and the note for any picture
+/// that is gone from disk. Empty text with no pictures is no message at all.
+fn plain_message(role: EntryRole, images: &[pearl_image::ImageRef], content: String) -> Option<ChatMessage> {
+    let (parts, missing) = if images.is_empty() { (Vec::new(), Vec::new()) } else { image_parts(images) };
+    let text = with_missing(content, missing);
+    (!text.trim().is_empty() || !parts.is_empty()).then(|| ChatMessage::new(provider_role(role), text).with_images(parts))
+}
+
+/// A tool result answering `call`, truncated and carrying its pictures.
+fn tool_message(entry: &Entry, call: String) -> ChatMessage {
+    let (parts, missing) = if entry.images.is_empty() { (Vec::new(), Vec::new()) } else { wire_images(entry) };
+    ChatMessage::tool_result(call, with_missing(truncate_output(&entry.content), missing)).with_images(parts)
 }
 
 fn provider_role(role: EntryRole) -> Role {
