@@ -405,6 +405,15 @@ impl Queue {
     /// Add a fixed work line, or replace the one with its id.
     pub fn add_line(&self, line: Line) -> NodeId {
         let mut tree = self.tree();
+        {
+            let read: &Tree = &tree;
+            let known_default = read
+                .default_line
+                .is_some_and(|id| read.lines.iter().any(|held| held.id == id));
+            if known_default && read.lines.iter().any(|held| *held == line) {
+                return line.id;
+            }
+        }
         tree.ensure_default_line();
         let id = line.id;
         tree.lines.retain(|held| held.id != id);
@@ -445,8 +454,44 @@ impl Queue {
 
     /// Replace the fields of the default line: what the launch root is.
     pub fn set_default_line(&self, repo: &str, path: &str, branch: &str, base: &str) {
+        let fallback_name = {
+            let name = repo
+                .trim_end_matches(['/', '\\'])
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or_default();
+            if name.is_empty() {
+                String::from("project")
+            } else {
+                name.to_string()
+            }
+        };
         let mut tree = self.tree();
-        let id = tree.ensure_default_line();
+        let existing = {
+            let read: &Tree = &tree;
+            read.default_line
+                .filter(|id| read.lines.iter().any(|line| line.id == *id))
+        };
+        let id = match existing {
+            Some(id) => {
+                let read: &Tree = &tree;
+                let Some(line) = read.lines.iter().find(|line| line.id == id) else {
+                    return;
+                };
+                let keeps_name = !(line.name.is_empty() || line.name == "main");
+                let same = line.repo.as_str() == repo
+                    && line.path.as_str() == path
+                    && line.branch.as_str() == branch
+                    && line.base.as_str() == base
+                    && !line.linked
+                    && (keeps_name || line.name == fallback_name);
+                if same {
+                    return;
+                }
+                id
+            }
+            None => tree.ensure_default_line(),
+        };
         if let Some(line) = tree.lines.iter_mut().find(|line| line.id == id) {
             line.repo = repo.to_string();
             line.path = path.to_string();
@@ -454,16 +499,7 @@ impl Queue {
             line.base = base.to_string();
             line.linked = false;
             if line.name.is_empty() || line.name == "main" {
-                let name = repo
-                    .trim_end_matches(['/', '\\'])
-                    .rsplit(['/', '\\'])
-                    .next()
-                    .unwrap_or_default();
-                line.name = if name.is_empty() {
-                    String::from("project")
-                } else {
-                    name.to_string()
-                };
+                line.name = fallback_name;
             }
         }
     }
@@ -479,6 +515,22 @@ impl Queue {
         linked: bool,
     ) -> Result<()> {
         let mut tree = self.tree();
+        {
+            let read: &Tree = &tree;
+            let line = read
+                .lines
+                .iter()
+                .find(|line| line.id == id)
+                .ok_or(QueueError::Unknown(id))?;
+            if line.repo.as_str() == repo
+                && line.path.as_str() == path
+                && line.branch.as_str() == branch
+                && line.base.as_str() == base
+                && line.linked == linked
+            {
+                return Ok(());
+            }
+        }
         let line = tree
             .lines
             .iter_mut()
@@ -514,6 +566,9 @@ impl Queue {
         {
             let read: &Tree = &tree;
             let node = read.nodes.get(&id).ok_or(QueueError::Unknown(id))?;
+            if add.is_empty() {
+                return Ok(());
+            }
             let count = node.images.len().saturating_add(add.len());
             if count > pearl_image::MAX_PER_ROW {
                 return Err(QueueError::TooManyImages);
@@ -900,9 +955,20 @@ impl Queue {
     }
 
     pub fn add_time(&self, id: NodeId, ms: u64) {
-        if let Some(node) = self.tree().nodes.get_mut(&id) {
+        let mut tree = self.tree();
+        let before = {
+            let read: &Tree = &tree;
+            let Some(last) = read.nodes.get(&id).and_then(|node| node.bills.last()) else {
+                return;
+            };
+            last.cost.ms
+        };
+        if ms == 0 || before.saturating_add(ms) == before {
+            return;
+        }
+        if let Some(node) = tree.nodes.get_mut(&id) {
             if let Some(last) = node.bills.last_mut() {
-                last.cost.ms = last.cost.ms.saturating_add(ms);
+                last.cost.ms = before.saturating_add(ms);
             }
         }
     }
@@ -953,17 +1019,32 @@ impl Queue {
 
     pub fn changed_to(&self, id: NodeId, paths: Vec<String>) -> Result<()> {
         let unique: std::collections::BTreeSet<String> = paths.into_iter().collect();
-        let mut tree = self.tree();
-        let node = tree.node_mut(id)?;
-        node.changed = Some(unique.len() as u32);
+        let changed = Some(unique.len() as u32);
         let mut kept: Vec<String> = unique.into_iter().collect();
         kept.truncate(KEPT_CHANGED_PATHS);
+        let mut tree = self.tree();
+        {
+            let read: &Tree = &tree;
+            let node = read.node(id)?;
+            if node.changed == changed && node.changed_paths == kept {
+                return Ok(());
+            }
+        }
+        let node = tree.node_mut(id)?;
+        node.changed = changed;
         node.changed_paths = kept;
         Ok(())
     }
 
     pub fn commits_to(&self, id: NodeId, commits: Option<u32>) -> Result<()> {
-        self.tree().node_mut(id)?.commits = commits;
+        let mut tree = self.tree();
+        {
+            let read: &Tree = &tree;
+            if read.node(id)?.commits == commits {
+                return Ok(());
+            }
+        }
+        tree.node_mut(id)?.commits = commits;
         Ok(())
     }
 

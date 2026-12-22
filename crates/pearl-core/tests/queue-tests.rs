@@ -739,3 +739,128 @@ fn given_a_row_already_on_a_line_when_it_is_assigned_there_again_then_the_revisi
         "moving a row to its own line invalidated every cached view"
     );
 }
+
+#[rstest]
+fn given_the_same_default_line_values_when_they_are_set_again_then_the_revision_does_not_move() {
+    let q = Queue::new();
+    q.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let before = q.revision();
+    q.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    assert_eq!(
+        q.revision(),
+        before,
+        "setting the same default line invalidated every cached view"
+    );
+    assert_eq!(q.lines().len(), 1, "the default line was duplicated");
+}
+
+#[rstest]
+fn given_a_bound_line_when_the_same_worktree_is_bound_again_then_the_revision_does_not_move() {
+    let q = Queue::new();
+    q.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let (id, _, created) = q.ensure_pending_line("tokenizer", "/work/rust/vendored/tks");
+    assert!(created);
+    q.bind_line(
+        id,
+        "/work/rust/vendored/tks",
+        "/wt/tks",
+        "pearl/tokenizer",
+        "abc",
+        true,
+    )
+    .unwrap();
+    let before = q.revision();
+    q.bind_line(
+        id,
+        "/work/rust/vendored/tks",
+        "/wt/tks",
+        "pearl/tokenizer",
+        "abc",
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        q.revision(),
+        before,
+        "binding the same worktree invalidated every cached view"
+    );
+}
+
+#[rstest]
+fn given_an_identical_line_when_it_is_added_again_then_the_revision_does_not_move() {
+    let q = Queue::new();
+    let line = Line::new("temp", "/work/temp", "", "pearl/temp", "abc", false);
+    q.add_line(line.clone());
+    let before = q.revision();
+    q.add_line(line);
+    assert_eq!(
+        q.revision(),
+        before,
+        "re-adding the same line invalidated every cached view"
+    );
+}
+
+#[rstest]
+fn given_an_empty_picture_attach_when_nothing_is_added_then_the_revision_does_not_move() {
+    let q = Queue::new();
+    let (id, _) = q.append("work");
+    let before = q.revision();
+    q.attach_images(id, Vec::new()).unwrap();
+    assert_eq!(
+        q.revision(),
+        before,
+        "attaching zero pictures invalidated every cached view"
+    );
+    assert!(
+        q.attach_images(pearl_core::NodeId::new(), Vec::new())
+            .is_err(),
+        "an unknown row was accepted when no picture was added"
+    );
+}
+
+#[rstest]
+fn given_the_same_changed_paths_when_they_are_recorded_again_then_the_revision_does_not_move() {
+    let q = Queue::new();
+    let (id, _) = q.append("work");
+    q.changed_to(id, vec!["src/a.rs".into(), "src/b.rs".into()])
+        .unwrap();
+    let before = q.revision();
+    q.changed_to(
+        id,
+        vec!["src/b.rs".into(), "src/a.rs".into(), "src/a.rs".into()],
+    )
+    .unwrap();
+    assert_eq!(
+        q.revision(),
+        before,
+        "recording the same changed paths invalidated every cached view"
+    );
+}
+
+#[rstest]
+fn given_the_same_commit_count_when_it_is_recorded_again_then_the_revision_does_not_move() {
+    let q = Queue::new();
+    let (id, _) = q.append("work");
+    q.commits_to(id, Some(2)).unwrap();
+    let before = q.revision();
+    q.commits_to(id, Some(2)).unwrap();
+    assert_eq!(
+        q.revision(),
+        before,
+        "recording the same commit count invalidated every cached view"
+    );
+}
+
+#[rstest]
+fn given_a_row_without_a_bill_when_time_is_added_then_the_revision_does_not_move() {
+    let q = Queue::new();
+    let (id, _) = q.append("work");
+    let before = q.revision();
+    q.add_time(id, 500);
+    q.add_time(pearl_core::NodeId::new(), 500);
+    assert_eq!(
+        q.revision(),
+        before,
+        "adding time that could not be recorded invalidated every cached view"
+    );
+}
