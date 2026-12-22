@@ -39,3 +39,7 @@ unicode-width = "0.2"
 pearl-gwt.workspace = true
 rstest.workspace = true
 tempfile.workspace = true
+
+[[bench]]
+name = "key-to-screen"
+harness = false

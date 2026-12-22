@@ -34,3 +34,7 @@ jiff.workspace = true
 pearl-gwt.workspace = true
 rstest.workspace = true
 tempfile.workspace = true
+
+[[bench]]
+name = "hot-path"
+harness = false
