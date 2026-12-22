@@ -330,6 +330,16 @@ impl App {
         if self.help || self.read || self.telemetry || self.picker.is_some() {
             return false;
         }
+        if self.picture_picker {
+            self.picture_picker = false;
+            if self
+                .notice
+                .as_deref()
+                .is_some_and(|notice| notice.starts_with("which picture should go?"))
+            {
+                self.notice = None;
+            }
+        }
         let contains = |rect: Rect| {
             mouse.column >= rect.x
                 && mouse.column < rect.x.saturating_add(rect.width)

@@ -1,7 +1,7 @@
 //! Queue-panel interaction contracts: chords, modifiers, line views, pickers
 //! and drafts. These drive the pure key handler the way a person does.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use pearl_core::Queue;
 use pearl_settings::Keys;
 use pearl_ui::{App, ClipboardPicture, Input, InputKind, Mode, Panes, key};
@@ -479,6 +479,50 @@ fn the_picture_picker_closes_when_another_action_is_taken() {
         input.pictures.len(),
         3,
         "a move chord left the picture picker armed"
+    );
+}
+
+#[rstest]
+fn the_wheel_closes_the_picture_picker_before_a_later_digit() {
+    let mut app = aimed_app_with_pictures(&["first", "second"]);
+    app.set_panes(Panes::Queue);
+
+    app.handle_key(ctrl_alt('k'));
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("which picture")),
+        "C-M-k did not open the picture picker"
+    );
+
+    let wheel = MouseEvent {
+        kind: MouseEventKind::ScrollDown,
+        column: 0,
+        row: 0,
+        modifiers: KeyModifiers::NONE,
+    };
+    app.handle_mouse(wheel);
+
+    assert!(
+        !app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("which picture")),
+        "the wheel left the choose-one prompt on screen: {:?}",
+        app.notice
+    );
+    app.handle_key(key(KeyCode::Char('1')));
+    let Mode::Input(input) = &app.mode else {
+        panic!("the draft vanished");
+    };
+    assert_eq!(
+        input.pictures.len(),
+        3,
+        "a digit meant for the draft removed a picture"
+    );
+    assert_eq!(
+        input.draft.text(),
+        "draft1",
+        "the digit after a wheel did not reach the draft"
     );
 }
 
