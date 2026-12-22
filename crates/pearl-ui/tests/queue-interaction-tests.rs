@@ -299,6 +299,70 @@ fn vision_card() -> pearl_price::Card {
     }
 }
 
+/// A valid, uncompressed RGB PNG, for stories that need bytes the image
+/// decoder can actually shrink rather than a synthetic placeholder.
+fn solid_png(width: u32, height: u32) -> Vec<u8> {
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffffu32;
+        for &byte in bytes {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    0xedb8_8320 ^ (crc >> 1)
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+    fn adler32(bytes: &[u8]) -> u32 {
+        let (mut a, mut b) = (1u32, 0u32);
+        for &byte in bytes {
+            a = (a + u32::from(byte)) % 65_521;
+            b = (b + a) % 65_521;
+        }
+        (b << 16) | a
+    }
+    fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(12 + data.len());
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        out.extend_from_slice(kind);
+        out.extend_from_slice(data);
+        let mut crc_input = kind.to_vec();
+        crc_input.extend_from_slice(data);
+        out.extend_from_slice(&crc32(&crc_input).to_be_bytes());
+        out
+    }
+
+    let mut raw = Vec::with_capacity(((width * 3 + 1) * height) as usize);
+    for _ in 0..height {
+        raw.push(0);
+        raw.extend(std::iter::repeat_n([12u8, 34, 56], width as usize).flatten());
+    }
+    let mut zlib = vec![0x78, 0x01];
+    let blocks: Vec<&[u8]> = raw.chunks(65_535).collect();
+    for (i, block) in blocks.iter().enumerate() {
+        zlib.push(u8::from(i + 1 == blocks.len()));
+        let len = block.len() as u16;
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&(!len).to_le_bytes());
+        zlib.extend_from_slice(block);
+    }
+    zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.extend_from_slice(&chunk(b"IHDR", &ihdr));
+    png.extend_from_slice(&chunk(b"IDAT", &zlib));
+    png.extend_from_slice(&chunk(b"IEND", &[]));
+    png
+}
+
 /// A focused draft aimed at the first row, carrying three staged pictures.
 fn aimed_app_with_pictures(names: &[&str]) -> App {
     let (queue, ids) = rows(names);
@@ -655,6 +719,60 @@ fn a_repeated_picture_warning_does_not_hide_a_refused_draft() {
     for image in app.queue.images(ids[0]) {
         let _ = std::fs::remove_file(image.path);
     }
+}
+
+#[rstest]
+fn a_clipboard_picture_shrinks_to_the_room_left_on_the_draft() {
+    let (queue, ids) = rows(&["first"]);
+    let big = solid_png(256, 256);
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut app = App::new(queue)
+        .with_rate(vision_card())
+        .with_picture_probe(move || {
+            let n = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if n == 0 {
+                Some(ClipboardPicture::png(b"first".to_vec()))
+            } else {
+                Some(ClipboardPicture::png(big.clone()))
+            }
+        });
+    app.mode = Mode::Input(Input::new(InputKind::Steer(ids[0]), "draft"));
+    app.paste_picture();
+    assert!(
+        matches!(&app.mode, Mode::Input(input) if input.pictures.len() == 1),
+        "setup could not stage the first picture: {:?}",
+        app.notice
+    );
+
+    let room = 100_000usize;
+    let Mode::Input(input) = &mut app.mode else {
+        unreachable!()
+    };
+    input.pictures[0].bytes = vec![0u8; pearl_image::MAX_BYTES_PER_ROW - room];
+
+    app.paste_picture();
+
+    let Mode::Input(input) = &app.mode else {
+        unreachable!()
+    };
+    assert_eq!(
+        input.pictures.len(),
+        2,
+        "the clipboard picture was refused instead of shrunk: {:?}",
+        app.notice
+    );
+    assert!(
+        input.pictures[1].bytes.len() <= room,
+        "the second picture exceeded the room left on the draft: {}",
+        input.pictures[1].bytes.len()
+    );
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|note| note.contains("scaled")),
+        "the notice did not say the picture was scaled: {:?}",
+        app.notice
+    );
 }
 
 #[rstest]

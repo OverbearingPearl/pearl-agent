@@ -547,26 +547,34 @@ impl App {
             return String::from(refusal);
         }
         let name = clip.name().to_string();
-        if clip.bytes.len() > pearl_clipboard::MAX_CLIPBOARD_BYTES {
-            let room = match &self.mode {
-                Mode::Input(input) => pearl_image::MAX_BYTES_PER_ROW.saturating_sub(
-                    input.pictures.iter().fold(0usize, |sum, picture| {
-                        sum.saturating_add(picture.bytes.len())
-                    }),
-                ),
-                _ => pearl_image::MAX_BYTES_PER_ROW,
-            }
-            .max(1);
-            return match pearl_image::shrink_to_fit(&clip.bytes, room) {
-                Some(fit) => self.stage_picture_bytes(
-                    fit.bytes,
-                    std::path::PathBuf::from("clipboard.png"),
-                    true,
-                ),
-                None => String::from("that picture is over ten megabytes and cannot be fitted"),
-            };
+        let (count, used) = match &self.mode {
+            Mode::Input(input) => (
+                input.pictures.len(),
+                input.pictures.iter().fold(0usize, |sum, picture| {
+                    sum.saturating_add(picture.bytes.len())
+                }),
+            ),
+            _ => (0, 0),
+        };
+        if count >= pearl_image::MAX_PER_ROW {
+            return String::from("a row carries at most four pictures");
         }
-        self.stage_picture_bytes(clip.bytes, std::path::PathBuf::from(name), false)
+        if used >= pearl_image::MAX_BYTES_PER_ROW {
+            return String::from("a row carries at most ten megabytes of pictures");
+        }
+        let room = pearl_image::MAX_BYTES_PER_ROW - used;
+        if clip.bytes.len() <= room {
+            return self.stage_picture_bytes(clip.bytes, std::path::PathBuf::from(name), false);
+        }
+        match pearl_image::shrink_to_fit(&clip.bytes, room) {
+            Some(fit) => {
+                self.stage_picture_bytes(fit.bytes, std::path::PathBuf::from("clipboard.png"), true)
+            }
+            None if clip.bytes.len() > pearl_clipboard::MAX_CLIPBOARD_BYTES => {
+                String::from("that picture is over ten megabytes and cannot be fitted")
+            }
+            None => String::from("that picture is not a picture PEARL can read or fit"),
+        }
     }
 
     /// Before the editors see a paste key, ask the shared clipboard. A picture
