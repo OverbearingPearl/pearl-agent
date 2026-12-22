@@ -1588,3 +1588,30 @@ fn l_forks_the_chosen_active_line_while_the_cursor_stays_on_another() {
         "L forked the focused row's line instead of the chosen active line: {names:?}"
     );
 }
+
+#[rstest]
+fn pressing_l_twice_makes_numbered_siblings_not_nested_lines() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let (row, _) = queue
+        .place(
+            pearl_core::Request::task("default work").with_line(queue.default_line()),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    queue.focus_on(row).unwrap();
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char('L')));
+    app.handle_key(key(KeyCode::Char('L')));
+    let names: Vec<String> = app
+        .queue
+        .lines()
+        .into_iter()
+        .map(|line| line.name)
+        .collect();
+    assert!(
+        names.iter().any(|name| name == "rust-3"),
+        "repeated L nested the fork instead of making numbered siblings: {names:?}"
+    );
+}

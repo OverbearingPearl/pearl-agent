@@ -724,11 +724,24 @@ impl App {
     }
 
     fn fork_line(&mut self, target: &pearl_core::Line) -> (NodeId, String, String) {
+        // Forking a numbered sibling keeps the family together: `rust-2`
+        // forks `rust-3`, never the nested `rust-2-2`. Only a real numbered
+        // line whose root exists is read that way.
+        let root = match target.name.rsplit_once('-') {
+            Some((head, tail))
+                if !head.is_empty()
+                    && tail.parse::<u32>().is_ok_and(|n| n >= 2)
+                    && self.queue.lines().iter().any(|l| l.name == head) =>
+            {
+                head
+            }
+            _ => target.name.as_str(),
+        };
         let mut n = 2;
-        let mut name = format!("{}-{n}", target.name);
+        let mut name = format!("{root}-{n}");
         while self.queue.lines().iter().any(|l| l.name == name) {
             n += 1;
-            name = format!("{}-{n}", target.name);
+            name = format!("{root}-{n}");
         }
         let branch = self.unique_branch(&format!("pearl/{}", self.auto_slug(&name)));
         let repo = if target.repo.is_empty() {
