@@ -155,7 +155,7 @@ impl App {
                 LineView::Running => 1,
                 LineView::Auto => {
                     let lines = self.queue.lines();
-                    let chosen = self.active_line.or_else(|| self.focused().and_then(|id| self.queue.line_of(id)));
+                    let chosen = self.focused().and_then(|id| self.queue.line_of(id)).or(self.active_line);
                     chosen.and_then(|id| lines.iter().position(|l| l.id == id)).unwrap_or(0) + 2
                 }
             },
