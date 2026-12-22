@@ -8,7 +8,7 @@
 use crate::tokens::Meter;
 
 /// How many of the newest tool outputs a request carries whole.
-pub const KEEP_RESULTS: usize = 8;
+pub const KEEP_RESULTS: usize = 4;
 
 /// How many outputs the fold line takes at a time.
 pub const RESULT_STEP: usize = 8;
@@ -44,9 +44,7 @@ pub struct Budget {
 impl Budget {
     /// The allowance that follows from a fold point.
     pub fn of(at: u32) -> Self {
-        Self {
-            tokens: (at / TAIL_SHARE).max(TAIL_FLOOR),
-        }
+        Self { tokens: (at / TAIL_SHARE).max(TAIL_FLOOR) }
     }
 
     /// How much the newest outputs, carried whole, may weigh between them.
@@ -77,12 +75,7 @@ pub struct Fold {
 impl Fold {
     /// The rule for a conversation folded at `at`, in the meter's scale.
     pub fn new(keep: usize, step: usize, at: u32) -> Self {
-        Self {
-            keep,
-            step: step.max(1),
-            tail: Budget::of(at),
-            meter: Meter::new(),
-        }
+        Self { keep, step: step.max(1), tail: Budget::of(at), meter: Meter::new() }
     }
 
     /// The same rule, weighed in the provider's scale rather than in
@@ -132,30 +125,17 @@ pub fn fold_results<T>(
     text: impl Fn(&mut T) -> &mut String,
     fold: &Fold,
 ) -> Folded {
-    // Read once, then write: a budget cannot be spent before it is known what
-    // everything in the tail weighs, and reading is what this pass is for.
     let mut found: Vec<(usize, u32, Option<u64>)> = Vec::new();
     for (at, message) in messages.iter().enumerate() {
         if let Some((address, body)) = part(message) {
             found.push((at, fold.meter.tokens(body), address));
         }
     }
-    // Where the line sits. The seam moves only in whole groups of `step`
-    // outputs: the 8 outputs before it stay whole even when the tail budget
-    // would allow fewer, and a new tool result does not move the seam until a
-    // whole group has accumulated. Moving the seam every round rewrote the
-    // middle of the conversation every round and turned the 97% cache hit into
-    // a 63% one; a coarse seam is what a prefix cache is paid for.
     let total = found.len();
     let foldable = total.saturating_sub(fold.keep);
     let take = foldable / fold.step * fold.step;
     let whole = total.saturating_sub(take);
-    let carried: u32 = found
-        .iter()
-        .rev()
-        .take(whole)
-        .map(|(_, weight, _)| *weight)
-        .sum();
+    let carried: u32 = found.iter().rev().take(whole).map(|(_, weight, _)| *weight).sum();
     let mut folded = 0;
     for (at, _, address) in found.iter().take(take) {
         let body = text(&mut messages[*at]);
@@ -165,11 +145,7 @@ pub fn fold_results<T>(
         *body = stub(body, *address);
         folded += 1;
     }
-    Folded {
-        folded,
-        whole,
-        carried,
-    }
+    Folded { folded, whole, carried }
 }
 
 /// What stands in for an output: how much was there, where the whole of it can
@@ -185,10 +161,7 @@ fn stub(content: &str, address: Option<u64>) -> String {
         head.push('\u{2026}');
     }
     match address {
-        Some(seq) => format!(
-            "[folded: {} bytes, {lines} {word}] [seq {seq}] {head}",
-            content.len()
-        ),
+        Some(seq) => format!("[folded: {} bytes, {lines} {word}] [seq {seq}] {head}", content.len()),
         None => format!("[folded: {} bytes, {lines} {word}] {head}", content.len()),
     }
 }

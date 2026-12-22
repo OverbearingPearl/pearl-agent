@@ -28,11 +28,7 @@ impl CacheWatch {
     /// off the cliff, and `None` otherwise. A first request, a request after a
     /// fold, and a row that never held cache are not falls.
     pub fn observe(&mut self, grew: bool, up: u32, cached: u32) -> Option<u8> {
-        let pct = if up == 0 {
-            100
-        } else {
-            (u64::from(cached) * 100 / u64::from(up)) as u8
-        };
+        let pct = if up == 0 { 100 } else { (u64::from(cached) * 100 / u64::from(up)) as u8 };
         let was = self.last.replace(pct);
         if !grew || up == 0 {
             return None;

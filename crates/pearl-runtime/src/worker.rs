@@ -14,7 +14,7 @@ use tokio::sync::watch;
 
 /// How long an idle worker sleeps before looking at the queue again. Short
 /// enough that a row placed by the surface starts before a human notices.
-pub const IDLE_POLL: Duration = Duration::from_millis(20);
+pub const IDLE_POLL: Duration = Duration::from_millis(50);
 
 /// One worker a launch can drive: it says whether it has work now and runs
 /// one unit when asked.
@@ -51,10 +51,7 @@ impl<E: fmt::Debug + fmt::Display> std::error::Error for WorkerError<E> {}
 
 /// Serve one worker until `stop` trips: run what is ready, then wait for more
 /// instead of returning.
-pub async fn serve<W: Worker>(
-    worker: &mut W,
-    mut stop: watch::Receiver<bool>,
-) -> Result<usize, W::Error> {
+pub async fn serve<W: Worker>(worker: &mut W, mut stop: watch::Receiver<bool>) -> Result<usize, W::Error> {
     let mut count = 0;
     while !*stop.borrow() {
         if !worker.ready() {
@@ -96,10 +93,7 @@ where
 
 /// Serve a set of workers until `stop` trips, waiting for new work between
 /// runs.
-pub async fn serve_lanes<W>(
-    workers: Vec<W>,
-    stop: watch::Receiver<bool>,
-) -> Result<usize, WorkerError<W::Error>>
+pub async fn serve_lanes<W>(workers: Vec<W>, stop: watch::Receiver<bool>) -> Result<usize, WorkerError<W::Error>>
 where
     W: Worker + Send + 'static,
     W::Error: Send + 'static,
@@ -127,14 +121,10 @@ where
     join(hands).await
 }
 
-async fn join<W: Send + 'static>(
-    hands: Vec<tokio::task::JoinHandle<Result<usize, WorkerError<W>>>>,
-) -> Result<usize, WorkerError<W>> {
+async fn join<W: Send + 'static>(hands: Vec<tokio::task::JoinHandle<Result<usize, WorkerError<W>>>>) -> Result<usize, WorkerError<W>> {
     let mut ran = 0;
     for hand in hands {
-        ran += hand
-            .await
-            .map_err(|e| WorkerError::Stopped(format!("a line stopped: {e}")))??;
+        ran += hand.await.map_err(|e| WorkerError::Stopped(format!("a line stopped: {e}")))??;
     }
     Ok(ran)
 }

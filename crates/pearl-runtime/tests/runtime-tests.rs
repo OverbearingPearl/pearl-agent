@@ -36,26 +36,17 @@ impl LineQueue for Lines {
 
     fn next_queued_except(&self, busy: &[Option<u64>]) -> Option<u64> {
         let rows = self.rows.lock().unwrap();
-        rows.iter()
-            .find(|(_, line)| !busy.contains(line))
-            .map(|(id, _)| *id)
+        rows.iter().find(|(_, line)| !busy.contains(line)).map(|(id, _)| *id)
     }
 
     fn line_of(&self, id: u64) -> Option<u64> {
-        self.rows
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|(row, _)| *row == id)
-            .and_then(|(_, line)| *line)
+        self.rows.lock().unwrap().iter().find(|(row, _)| *row == id).and_then(|(_, line)| *line)
     }
 }
 
 #[rstest]
 fn given_one_line_held_when_another_worker_claims_then_it_gets_a_row_from_another_line() {
-    let queue = Lines {
-        rows: Mutex::new(vec![(1, Some(10)), (2, Some(20))]),
-    };
+    let queue = Lines { rows: Mutex::new(vec![(1, Some(10)), (2, Some(20))]) };
     let claims = LineClaims::default();
     let first = claims.take(&queue).unwrap();
     let second = claims.take(&queue).unwrap();

@@ -5,8 +5,7 @@ use pearl_context::{CacheWatch, OUTPUT_LIMIT, truncate_output};
 use rstest::rstest;
 
 #[rstest]
-fn given_a_large_tool_result_when_it_is_bounded_then_head_and_tail_are_kept_and_the_bytes_are_stable()
- {
+fn given_a_large_tool_result_when_it_is_bounded_then_head_and_tail_are_kept_and_the_bytes_are_stable() {
     let text = format!("HEAD\n{}\nTAIL", "x".repeat(OUTPUT_LIMIT * 2));
     let once = truncate_output(&text);
     let twice = truncate_output(&text);
