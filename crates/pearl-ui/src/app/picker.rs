@@ -224,16 +224,7 @@ impl App {
                     }
                     Pick::Lines => {
                         if at < 2 {
-                            self.line_view = if at == 0 { LineView::All } else { LineView::Running };
-                            if self.line_view == LineView::Running
-                                && let Some(first) = self.queue.view_ids().into_iter().find(|id| {
-                                    self.queue.line_of(*id).is_some_and(|line| {
-                                        self.queue.view().iter().any(|n| n.line == Some(line) && n.state == NodeState::Running)
-                                    })
-                                })
-                            {
-                                let _ = self.queue.focus_on(first);
-                            }
+                            self.switch_line_view(if at == 0 { LineView::All } else { LineView::Running });
                             self.notice = Some(format!("queue view: {}", self.line_view.as_str()));
                         } else if let Some(line) = self.queue.lines().into_iter().nth(at - 2) {
                             self.active_line = Some(line.id);
@@ -298,12 +289,12 @@ impl App {
                 self.create_line();
             }
             KeyCode::Char('a') if self.pick_kind == Pick::Lines => {
-                self.line_view = LineView::All;
+                self.switch_line_view(LineView::All);
                 self.picker = None;
                 self.notice = Some(String::from("queue view: all lines"));
             }
             KeyCode::Char('r') if self.pick_kind == Pick::Lines => {
-                self.line_view = LineView::Running;
+                self.switch_line_view(LineView::Running);
                 self.picker = None;
                 self.notice = Some(String::from("queue view: running lines"));
             }
@@ -416,6 +407,38 @@ impl App {
         if self.did("attach", outcome).is_some() { count } else { 0 }
     }
 
+    /// Lines that have a row running right now, in queue line order.
+    fn running_lines(&self) -> Vec<NodeId> {
+        let rows = self.queue.view();
+        self.queue
+            .lines()
+            .into_iter()
+            .map(|line| line.id)
+            .filter(|id| rows.iter().any(|n| n.line == Some(*id) && n.state == NodeState::Running))
+            .collect()
+    }
+
+    /// Switch the queue's line view while keeping the cursor on the line it
+    /// was on. Only when that line has no row in the new view (a running-only
+    /// view when its line is idle) does the cursor move, to the first row the
+    /// new view shows.
+    fn switch_line_view(&mut self, view: LineView) {
+        let cursor_line = self.focused().and_then(|id| self.queue.line_of(id));
+        self.line_view = view;
+        if view == LineView::Running {
+            let running = self.running_lines();
+            let kept = cursor_line.is_some_and(|line| running.contains(&line));
+            if !kept {
+                if let Some(first) =
+                    self.queue.view_ids().into_iter().find(|id| self.queue.line_of(*id).is_some_and(|line| running.contains(&line)))
+                {
+                    let _ = self.queue.focus_on(first);
+                    self.auto_placed = None;
+                }
+            }
+        }
+    }
+
     /// One-key `L`: fork a numbered sibling from the active/focused line with
     /// no prompt. Naming, branch and lazy worktree are all rule-generated.
     pub(super) fn create_line(&mut self) {
@@ -449,27 +472,34 @@ impl App {
         (id, name, branch)
     }
 
-    fn auto_line_for(&mut self, text: &str) -> Option<(NodeId, String)> {
-        if self.settings.flow() == pearl_settings::Flow::Cautious {
+    /// Submodules the task text names, by declared name or path under the
+    /// superproject. The superproject itself is never returned.
+    fn submodule_hits(&self, text: &str) -> Vec<(String, String)> {
+        pearl_git::worktree::named_submodules(&self.line_repos, text)
+            .into_iter()
+            .filter_map(|at| self.line_repos.get(at))
+            .map(|(name, path)| (name.clone(), path.to_string_lossy().to_string()))
+            .collect()
+    }
+
+    /// Put one submodule-targeted task on that submodule's own line, unless
+    /// the target line already is that repository.
+    fn route_submodule(&mut self, hit: &(String, String)) -> Option<(NodeId, String)> {
+        let (name, repo) = hit;
+        let target_repo = self.target_line().and_then(|id| self.queue.line(id)).map(|line| line.repo).unwrap_or_default();
+        if target_repo == *repo {
             return None;
         }
-        let lower = text.to_lowercase();
-        let named: Vec<(String, String)> = self
-            .line_repos
-            .iter()
-            .skip(1)
-            .filter(|(name, _)| lower.contains(&name.to_lowercase()))
-            .map(|(name, path)| (name.clone(), path.to_string_lossy().to_string()))
-            .collect();
-        if named.len() == 1 {
-            let (name, repo) = &named[0];
-            if let Some(line) = self.queue.lines().into_iter().find(|l| l.repo == *repo) {
-                return Some((line.id, format!("auto line:{}", line.name)));
-            }
-            let branch = self.unique_branch(&format!("pearl/{}", self.auto_slug(name)));
-            let line = pearl_core::Line::new(name, repo, "", &branch, "", false);
-            let id = self.queue.add_line(line);
-            return Some((id, format!("auto line:{name} · branch ⎇ {branch}")));
+        let (id, branch, created) = self.queue.ensure_pending_line(name, repo);
+        if created { Some((id, format!("auto line:{name} · branch ⎇ {branch}"))) } else { Some((id, format!("auto line:{name}"))) }
+    }
+
+    /// A busy inherited line forks a numbered sibling; an explicit line
+    /// choice is respected and a task naming a submodule is routed by
+    /// `route_submodule` instead.
+    fn auto_line_for(&mut self, _text: &str) -> Option<(NodeId, String)> {
+        if self.settings.flow() == pearl_settings::Flow::Cautious {
+            return None;
         }
         let target = self.target_line().and_then(|id| self.queue.line(id))?;
         let busy = self.queue.view().iter().any(|n| n.line == Some(target.id) && n.state == NodeState::Running);
@@ -521,7 +551,34 @@ impl App {
         match input.kind {
             InputKind::Append | InputKind::InsertNow => {
                 let append = matches!(input.kind, InputKind::Append);
-                let auto = if self.active_line.is_none() { self.auto_line_for(&text) } else { None };
+                let hits = self.submodule_hits(&text);
+                if hits.len() >= 2 {
+                    let names: Vec<String> = hits.iter().map(|(name, _)| name.clone()).collect();
+                    let lines: Vec<String> = hits
+                        .iter()
+                        .map(|(name, repo)| {
+                            let (_, branch, _) = self.queue.ensure_pending_line(name, repo);
+                            format!("line:{name} ⎇ {branch}")
+                        })
+                        .collect();
+                    let kind = if append { InputKind::Append } else { InputKind::InsertNow };
+                    let mut kept = Input::new(kind, text);
+                    kept.pictures = pictures;
+                    self.mode = Mode::Input(kept);
+                    self.notice = Some(format!(
+                        "task names submodules {}: one row runs on one line; split it into one row per submodule ({})",
+                        names.join(", "),
+                        lines.join(", ")
+                    ));
+                    return;
+                }
+                let auto = if hits.len() == 1 {
+                    self.route_submodule(&hits[0])
+                } else if self.active_line.is_none() {
+                    self.auto_line_for(&text)
+                } else {
+                    None
+                };
                 let mut request = Request::task(text);
                 request.line = auto.as_ref().map(|(id, _)| *id).or_else(|| self.target_line());
                 let was_auto = auto.is_some();

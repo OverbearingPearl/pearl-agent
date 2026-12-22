@@ -195,7 +195,7 @@ pub fn commit_paths(root: &Path, message: &str, paths: &[String]) -> io::Result<
         let links = gitlinks(root);
         for path in paths {
             let path = path.as_str();
-            if path.is_empty() || links.iter().any(|l| l == path) || wanted.contains(&path) {
+            if path.is_empty() || links.iter().any(|l| path == l || path.starts_with(&format!("{l}/"))) || wanted.contains(&path) {
                 continue;
             }
             let out = git(root, &["add", "--", path])?;
@@ -236,6 +236,28 @@ pub fn commit_paths(root: &Path, message: &str, paths: &[String]) -> io::Result<
 pub fn commit_worktree(root: &Path, message: &str) -> io::Result<CommitOutcome> {
     let paths = dirty_paths(root);
     commit_paths(root, message, &paths)
+}
+
+/// Which submodule repositories a task text names, as indices into `repos`
+/// (the superproject is index 0 and is never returned). A task names one by
+/// its declared name or by its path under the superproject.
+pub fn named_submodules(repos: &[(String, PathBuf)], text: &str) -> Vec<usize> {
+    if repos.len() <= 1 {
+        return Vec::new();
+    }
+    let root = &repos[0].1;
+    let lower = text.to_lowercase();
+    let mut hits = Vec::new();
+    for (i, (name, path)) in repos.iter().enumerate().skip(1) {
+        let name = name.to_lowercase();
+        let by_name = !name.is_empty() && lower.contains(&name);
+        let rel = path.strip_prefix(root).ok().map(|p| p.to_string_lossy().replace('\\', "/").to_lowercase());
+        let by_path = rel.as_deref().is_some_and(|r| !r.is_empty() && lower.contains(r));
+        if by_name || by_path {
+            hits.push(i);
+        }
+    }
+    hits
 }
 
 /// The repositories a launch can cut a work line from: the superproject's

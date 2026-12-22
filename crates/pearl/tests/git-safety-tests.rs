@@ -1,10 +1,11 @@
 //! Git safety: a row commits its own paths, never unrelated work already in
 //! the tree; a pending line gets its own linked worktree when its first row
-//! runs.
+//! runs; submodule work lands on its own line and conflicts queue a resolve
+//! row.
 
 #![cfg(not(windows))]
 
-use pearl_core::{Line, Position, Queue, Request};
+use pearl_core::{Line, NodeState, Position, Queue, Request};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
 use pearl_runner::{Policy, Runner};
@@ -64,6 +65,7 @@ fn bash_args(command: &str) -> String {
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
+        .args(["-c", "protocol.file.allow=always"])
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -222,4 +224,115 @@ async fn given_a_pending_line_when_its_first_row_runs_then_a_linked_worktree_is_
     assert_eq!(git(Path::new(&line.path), &["branch", "--show-current"]), "pearl/auth");
     assert_eq!(queue.get(id).unwrap().state, pearl_core::NodeState::Done);
     std::fs::remove_dir_all(&line.path).ok();
+}
+
+struct Superproject {
+    root: TempDir,
+    _sources: Vec<TempDir>,
+}
+
+/// A superproject with real gitlink submodules and named `.gitmodules`
+/// sections, so routing and the gitlink write guard see the real layout.
+fn superproject_with(submodules: &[(&str, &str)]) -> Superproject {
+    let dir = repo();
+    let mut sources = Vec::new();
+    for (name, relpath) in submodules {
+        let source = TempDir::new().unwrap();
+        git(source.path(), &["init", "-q", "-b", "main"]);
+        std::fs::write(source.path().join("inner.txt"), "inner").unwrap();
+        git(source.path(), &["add", "inner.txt"]);
+        git(source.path(), &["commit", "-qm", "inner"]);
+        let source_text = source.path().to_string_lossy().to_string();
+        git(dir.path(), &["submodule", "add", "-q", &source_text, relpath]);
+        let _ = name;
+        sources.push(source);
+    }
+    let mut modules = String::new();
+    for (name, relpath) in submodules {
+        modules.push_str(&format!("[submodule \"{name}\"]\n\tpath = {relpath}\n\turl = ../{name}\n"));
+    }
+    std::fs::write(dir.path().join(".gitmodules"), modules).unwrap();
+    git(dir.path(), &["add", ".gitmodules"]);
+    git(dir.path(), &["commit", "-qm", "add submodules"]);
+    Superproject { root: dir, _sources: sources }
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_task_naming_a_submodule_path_when_it_runs_then_the_row_moves_to_that_submodule_line() {
+    let sup = superproject_with(&[("tokenizer", "vendored/tks")]);
+    let queue = Queue::new();
+    let mut runner = runner(&queue, sup.root.path(), Scripted::text());
+    let (id, _) = queue.append("fix vendored/tks/src/lib.rs");
+    runner.run().await.unwrap();
+    let row = queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    let line = queue.line(row.line.unwrap()).expect("row has no line");
+    assert_eq!(line.name, "tokenizer");
+    assert_eq!(line.branch, "pearl/tokenizer");
+    let expected = std::fs::canonicalize(sup.root.path().join("vendored/tks")).unwrap();
+    assert_eq!(line.repo, expected.to_string_lossy());
+    assert!(!line.path.is_empty(), "the submodule line did not get a worktree");
+    assert!(Path::new(&line.path).is_dir(), "submodule worktree missing: {}", line.path);
+    assert_eq!(git(Path::new(&line.path), &["branch", "--show-current"]), "pearl/tokenizer");
+    assert!(row.notices.iter().any(|n| n.contains("moved row to line:tokenizer")), "the move was not announced: {:?}", row.notices);
+    std::fs::remove_dir_all(&line.path).ok();
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_task_naming_two_submodules_when_it_runs_then_the_row_fails_and_both_lines_wait_as_pending() {
+    let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
+    let queue = Queue::new();
+    let mut runner = runner(&queue, sup.root.path(), Scripted::text());
+    let (id, _) = queue.append("sync tokenizer with parser");
+    runner.run().await.unwrap();
+    let row = queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Failed);
+    let error = row.error.clone().unwrap_or_default();
+    assert!(error.contains("split it into one row per submodule"), "{error}");
+    assert_eq!(queue.line_of(id), Some(queue.default_line()), "a two-submodule row stayed on one line");
+    for (name, branch) in [("tokenizer", "pearl/tokenizer"), ("parser", "pearl/parser")] {
+        let line = queue.lines().into_iter().find(|l| l.name == name).unwrap_or_else(|| panic!("missing pending line {name}"));
+        assert_eq!(line.branch, branch);
+        assert!(line.path.is_empty(), "pending line {name} created a worktree before use");
+    }
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_superproject_row_when_a_file_tool_writes_into_a_submodule_then_the_write_is_refused() {
+    let sup = superproject_with(&[("tokenizer", "vendored/tks")]);
+    let queue = Queue::new();
+    let mut runner = runner(&queue, sup.root.path(), Scripted::doing(vec![("write", write_args("vendored/tks/owned.txt"))]));
+    let (id, _) = queue.append("write a note");
+    runner.run().await.unwrap();
+    assert_eq!(queue.get(id).unwrap().state, NodeState::Done);
+    assert!(!sup.root.path().join("vendored/tks/owned.txt").exists(), "a superproject row wrote into the submodule worktree");
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_conflicted_merge_when_a_row_changes_nothing_then_a_resolve_row_queues_after_it() {
+    let dir = repo();
+    git(dir.path(), &["checkout", "-q", "-b", "other"]);
+    std::fs::write(dir.path().join("base.txt"), "other side").unwrap();
+    git(dir.path(), &["commit", "-qam", "other"]);
+    git(dir.path(), &["checkout", "-q", "main"]);
+    std::fs::write(dir.path().join("base.txt"), "main side").unwrap();
+    git(dir.path(), &["commit", "-qam", "main"]);
+    let merge = Command::new("git").arg("-C").arg(dir.path()).args(["merge", "other"]).output().unwrap();
+    assert!(!merge.status.success(), "the merge did not conflict");
+    let queue = Queue::new();
+    let mut runner = runner(&queue, dir.path(), Scripted::text());
+    let (id, _) = queue.append("hello");
+    runner.step().await.unwrap();
+    let row = queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert!(row.notices.iter().any(|n| n.contains("queued row #") && n.contains("base.txt")), "{:?}", row.notices);
+    let resolve = queue.view().into_iter().find(|n| n.title.starts_with("Resolve merge conflicts")).expect("no resolve row queued");
+    assert!(resolve.title.contains("base.txt"), "{}", resolve.title);
+    assert_eq!(resolve.state, NodeState::Queued);
+    assert_eq!(queue.line_of(resolve.id), Some(queue.default_line()));
+    assert_eq!(queue.view_ids(), vec![id, resolve.id]);
 }

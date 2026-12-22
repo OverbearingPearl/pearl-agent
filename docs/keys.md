@@ -29,8 +29,13 @@ Automatic rules remove most manual line work:
 - Launch discovers one pending line per submodule (`line:<submodule>`,
   `branch:pearl/<submodule>`); its worktree is cut from that submodule's own
   repository on first run.
-- If no line was explicitly chosen and the task text names exactly one known
-  submodule, the task is routed to that auto line.
+- A task text that names exactly one known submodule (by declared name or by
+  path under the superproject) routes to that submodule's line, even when the
+  superproject line was the target; a superproject line never writes into a
+  submodule repository.
+- A task text naming two or more submodules is kept in the draft: their pending
+  lines are readied and the notice asks for one row per submodule, since one
+  row runs on one line.
 - If the focused line is running and a new task is added without choosing a
   line, PEARL forks a numbered sibling line (`<line>-2`, `pearl/<line>-2`) so
   parallel work never shares one worktree.
@@ -52,7 +57,9 @@ merging, rebasing or removing a worktree is plain git.
 - `l` opens the work-line list (a reusable `pearl-tui` Chooser). The first two
   rows choose the queue layout: `view: all lines` (`a`) shows every line's
   serial queue grouped on one screen; `view: running lines` (`r`) shows only
-  lines with a running row. Line rows show default marker, name, branch,
+  lines with a running row. Switching the view keeps the cursor on its line
+  whenever that line is shown; only when it is hidden does the cursor move to
+  the first shown row. Line rows show default marker, name, branch,
   worktree, row count and `git merge <branch>`. `Enter` expands/focuses that
   line and aims new tasks there, `m` moves the focused row onto it (queue
   membership only; commits stay on the old branch). A running row cannot move.
@@ -85,14 +92,15 @@ The status bar shows the flow mode beside reasoning effort as `aggr (A)` or
 `pearl_tui::Flash` component (uppercase pickers `M`/`E` do not flash). ``:mode aggressive`` (default) gives
 longer autonomous runs (round hard limit 64) and enables automatic submodule
 routing and busy-line forks. `cautious` halves the round budgets and disables
-automatic line changes; `L` and `l` remain available. The mode is saved with
+busy-line forks (submodule targets still route, because a superproject line
+cannot write another repository); `L` and `l` remain available. The mode is saved with
 `S`. `L` flashes the new `line:<name>` badge inverted in the queue's top-left
 for one second.
 - One line belongs to exactly one git repository. For a superproject with
   submodules, `main` targets the superproject; `auth @ pearl-agent` targets
   that submodule and cuts its worktree from the submodule's own HEAD. A
-  superproject line never stages or commits a submodule gitlink, so create a
-  line for the submodule instead of editing through `main`.
+  superproject line never stages or commits a submodule gitlink and refuses
+  file-tool writes inside it, so work in the submodule on its own line.
 - A row commits only the paths it actually changed. Unrelated dirty files in
   the human's checkout are never swept into a row's commit.
 - `␠` pauses or starts a row. A just-written row waits in `⋄` until released.

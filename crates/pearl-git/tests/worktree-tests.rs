@@ -229,3 +229,25 @@ fn git_tip(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
+
+#[rstest]
+fn given_a_project_commit_msg_hook_when_committing_then_the_project_style_decides() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = repo();
+    let hooks = dir.path().join(".git/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("commit-msg");
+    std::fs::write(&hook, "#!/bin/sh\nhead -n1 \"$1\" | grep -q '^Project: ' || { echo 'the project wants Project: '. >&2; exit 1; }\n")
+        .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(dir.path().join("a.txt"), "changed").unwrap();
+    let refused = commit_paths(dir.path(), "wrong style", &[String::from("a.txt")]);
+    assert!(refused.is_err(), "the project's commit-msg hook was bypassed: {refused:?}");
+    assert_eq!(commit_count(dir.path()), 1, "a commit was made against the hook's refusal");
+    let outcome = commit_paths(dir.path(), "Project: update a", &[String::from("a.txt")]).unwrap();
+    assert!(matches!(outcome, CommitOutcome::Committed { .. }), "{outcome:?}");
+    assert_eq!(commit_count(dir.path()), 2);
+    let message = git_tip(dir.path(), &["log", "-1", "--format=%s"]);
+    assert_eq!(message, "Project: update a");
+}

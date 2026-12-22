@@ -283,6 +283,29 @@ impl Queue {
         id
     }
 
+    /// The pending line bound to `repo`, created on first need under `name`
+    /// with the next free `pearl/<slug>` branch. Work that targets a
+    /// submodule repository gets its own line this way; the runner cuts the
+    /// worktree on the line's first row.
+    pub fn ensure_pending_line(&self, name: &str, repo: &str) -> (NodeId, String, bool) {
+        if let Some(line) = self.lines().into_iter().find(|line| line.repo == repo) {
+            return (line.id, line.branch, false);
+        }
+        let slug: String =
+            name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c.to_ascii_lowercase() } else { '-' }).collect();
+        let slug = slug.trim_matches('-');
+        let slug = if slug.is_empty() { "line" } else { slug };
+        let taken = self.lines();
+        let mut branch = format!("pearl/{slug}");
+        let mut n = 2;
+        while taken.iter().any(|line| line.branch == branch) {
+            branch = format!("pearl/{slug}-{n}");
+            n += 1;
+        }
+        let id = self.add_line(Line::new(name, repo, "", &branch, "", false));
+        (id, branch, true)
+    }
+
     /// Replace the fields of the default line: what the launch root is.
     pub fn set_default_line(&self, repo: &str, path: &str, branch: &str, base: &str) {
         let mut tree = self.tree();

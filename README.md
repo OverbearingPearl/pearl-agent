@@ -67,13 +67,16 @@ pearl-chat "summarize this repo"
   base commit. Rows on one line run serially; lines run in parallel. `l` cycles
   lines (`Enter` targets, `m` moves the focused row), `L` one-key forks a
   numbered sibling; names are labelled `line:` / `branch:` / `wt:`; submodules
-  are auto-discovered, a task naming one submodule auto-routes there, and a
-  busy line auto-forks. Multiple lines show a coloured overview strip with
+  are auto-discovered; a task naming one submodule (by name or path) routes to
+  that submodule's line, a task naming two or more readies their pending lines
+  and asks for one row per submodule, and a busy line auto-forks. Switching the
+  line view keeps the cursor on its line. Multiple lines show a coloured overview strip with
   `●running ▶runnable ○held` counts per line
   (`name` or `name @ submodule`), and the runner creates its worktree on first
   use. Submodule work gets its own line cut from
-  the submodule's repository; a row commits only its own paths, never unrelated
-  dirty files or submodule gitlinks.
+  the submodule's repository; a superproject line refuses writes inside a
+  submodule and commits only its own paths, never unrelated dirty files or
+  submodule gitlinks.
 - Every operation class — edit, write, shell — confined by the host OS on
   macOS, Linux and Windows; a row's end commits on its line's branch, and
   history, merging and worktree cleanup are git's own (`reset`, `revert`,

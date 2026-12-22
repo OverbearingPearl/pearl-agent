@@ -2,9 +2,9 @@
 //! submodule line without knowing git, and always knows where new work goes.
 
 use crossterm::event::KeyCode;
-use pearl_core::Queue;
+use pearl_core::{Line, NodeState, Position, Queue, Request};
 use pearl_gwt::gwt;
-use pearl_ui::{App, key, screen};
+use pearl_ui::{App, Mode, key, screen};
 
 fn typed(app: &mut App, text: &str) {
     for c in text.chars() {
@@ -148,5 +148,124 @@ gwt! {
         let picker_view = screen(&app, 100, 8);
         assert!(picker_view.contains("/15]"), "scroll range missing from line list:\n{picker_view}");
         assert!(picker_view.contains("line:rust-13"), "selected line is off-screen:\n{picker_view}");
+    }
+}
+
+fn multi_repo_app() -> App {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc123");
+    App::new(queue).with_line_repos(vec![
+        ("rust".into(), "/work/rust".into()),
+        ("tokenizer".into(), "/work/rust/vendored/tks".into()),
+        ("parser".into(), "/work/rust/deps/parser".into()),
+    ])
+}
+
+gwt! {
+    given "a task on the superproject line names a file inside one submodule"
+    when "the user adds that task"
+    then "the row goes to that submodule's line and its worktree stays lazy" {
+        let mut app = multi_repo_app();
+        app.handle_key(key(KeyCode::Char('a')));
+        typed(&mut app, "fix vendored/tks/src/lib.rs");
+        let rows = app.queue.view();
+        assert_eq!(rows.len(), 1, "the row was not placed: {rows:?}");
+        let line = app.queue.line(rows[0].line.unwrap()).expect("row has no line");
+        assert_eq!(line.name, "tokenizer");
+        assert_eq!(line.branch, "pearl/tokenizer");
+        assert_eq!(line.repo, "/work/rust/vendored/tks");
+        assert!(line.path.is_empty(), "the worktree must wait for the runner");
+        let notice = app.notice.clone().unwrap_or_default();
+        assert!(notice.contains("auto line:tokenizer"), "{notice}");
+
+        app.active_line = Some(app.queue.default_line());
+        app.handle_key(key(KeyCode::Char('a')));
+        typed(&mut app, "support tokenizer streaming");
+        let rows = app.queue.view();
+        let second = rows.iter().find(|n| n.title == "support tokenizer streaming").expect("second row");
+        let line = app.queue.line(second.line.unwrap()).expect("second row has no line");
+        assert_eq!(line.name, "tokenizer", "an explicit superproject line still cannot swallow submodule work");
+    }
+}
+
+gwt! {
+    given "a task names two submodules at once"
+    when "the user adds it on the superproject line"
+    then "pending lines are readied, no row is placed, and the draft is kept to split" {
+        let mut app = multi_repo_app();
+        app.handle_key(key(KeyCode::Char('a')));
+        typed(&mut app, "sync tokenizer with parser");
+        assert!(app.queue.view().is_empty(), "a two-submodule task was placed on one line");
+        let lines = app.queue.lines();
+        for (name, branch) in [("tokenizer", "pearl/tokenizer"), ("parser", "pearl/parser")] {
+            let line = lines.iter().find(|l| l.name == name).unwrap_or_else(|| panic!("missing pending line {name}"));
+            assert_eq!(line.branch, branch);
+            assert!(line.path.is_empty(), "pending line {name} already has a worktree");
+        }
+        match &app.mode {
+            Mode::Input(input) => {
+                assert_eq!(input.draft.text(), "sync tokenizer with parser");
+                assert!(input.focused, "the kept draft lost focus");
+            }
+            other => panic!("the draft was not kept: {other:?}"),
+        }
+        let notice = app.notice.clone().unwrap_or_default();
+        assert!(notice.contains("split") && notice.contains("tokenizer") && notice.contains("parser"), "{notice}");
+    }
+}
+
+gwt! {
+    given "two lines have running rows and the cursor is on the second line"
+    when "the user switches to the running-lines view and back to all lines"
+    then "the cursor stays on its line" {
+        let queue = Queue::new();
+        queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+        let other = queue.add_line(Line::new("tokenizer", "/work/rust/vendored/tks", "/work/rust/vendored/tks", "pearl/tokenizer", "abc", true));
+        let (first, _) = queue.place(Request::task("default work").with_line(queue.default_line()), Position::Last).unwrap();
+        let (second, _) = queue.place(Request::task("tokenizer work").with_line(other), Position::Last).unwrap();
+        queue.start(first).unwrap();
+        queue.start(second).unwrap();
+        queue.focus_on(second).unwrap();
+        let mut app = App::new(queue).with_line_repos(vec![
+            ("rust".into(), "/work/rust".into()),
+            ("tokenizer".into(), "/work/rust/vendored/tks".into()),
+        ]);
+        app.handle_key(key(KeyCode::Char('l')));
+        app.handle_key(key(KeyCode::Home));
+        app.handle_key(key(KeyCode::Down));
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(app.line_view.as_str(), "running lines");
+        assert_eq!(app.queue.focus(), Some(second), "switching view jumped off the cursor's line");
+        assert_eq!(app.queue.line_of(second), Some(other));
+        app.handle_key(key(KeyCode::Char('l')));
+        app.handle_key(key(KeyCode::Char('a')));
+        assert_eq!(app.line_view.as_str(), "all lines");
+        assert_eq!(app.queue.focus(), Some(second), "switching back lost the cursor's line");
+        assert_eq!(app.queue.line_of(second), Some(other));
+    }
+}
+
+gwt! {
+    given "the cursor's line is idle while another line is running"
+    when "the user switches to the running-lines view"
+    then "the cursor lands on a visible running line rather than a hidden row" {
+        let queue = Queue::new();
+        queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+        let other = queue.add_line(Line::new("tokenizer", "/work/rust/vendored/tks", "/work/rust/vendored/tks", "pearl/tokenizer", "abc", true));
+        let (first, _) = queue.place(Request::task("default work").with_line(queue.default_line()), Position::Last).unwrap();
+        let (_idle, _) = queue.place(Request::task("tokenizer idle").with_line(other), Position::Last).unwrap();
+        queue.start(first).unwrap();
+        let idle = queue.view_ids().into_iter().find(|id| queue.line_of(*id) == Some(other)).unwrap();
+        queue.focus_on(idle).unwrap();
+        let mut app = App::new(queue).with_line_repos(vec![
+            ("rust".into(), "/work/rust".into()),
+            ("tokenizer".into(), "/work/rust/vendored/tks".into()),
+        ]);
+        app.handle_key(key(KeyCode::Char('l')));
+        app.handle_key(key(KeyCode::Char('r')));
+        assert_eq!(app.line_view.as_str(), "running lines");
+        let focused = app.queue.focus().expect("no row focused");
+        assert_eq!(app.queue.line_of(focused), Some(app.queue.default_line()));
+        assert_eq!(app.queue.get(focused).unwrap().state, NodeState::Running);
     }
 }

@@ -85,6 +85,9 @@ pub struct ToolRegistry {
     /// PEARL's own runtime files (the log, its lease, index and journal):
     /// they change while a row runs but are never the row's work.
     ignored: Vec<PathBuf>,
+    /// Gitlink paths (submodule roots) of the workspace repository: a line
+    /// on the superproject may not write into another repository.
+    gitlinks: Vec<String>,
 }
 
 impl ToolRegistry {
@@ -104,6 +107,7 @@ impl ToolRegistry {
             home: root.to_path_buf(),
             home_scope,
             ignored: Vec::new(),
+            gitlinks: Vec::new(),
         }
     }
 
@@ -123,6 +127,7 @@ impl ToolRegistry {
         };
         self.home_scope = scope;
         self.workspace = Workspace::new(root);
+        self.gitlinks = pearl_git::worktree::gitlink_paths(root);
         self.task.clear();
         self.touched.clear();
         self.base_dirty.clear();
@@ -145,6 +150,7 @@ impl ToolRegistry {
             home: self.home.clone(),
             home_scope: self.home_scope.clone(),
             ignored: self.ignored.clone(),
+            gitlinks: self.gitlinks.clone(),
         }
     }
 
@@ -269,6 +275,14 @@ impl ToolRegistry {
             };
         }
         let rel = args.get("path").and_then(Value::as_str).unwrap_or_default().to_string();
+        let label = self.workspace.label(&rel);
+        if let Some(link) = self.gitlinks.iter().find(|link| label == **link || label.starts_with(&format!("{link}/"))) {
+            let said = format!(
+                "{link} is a submodule; a superproject line cannot write into it -- use a line targeting it (L, then `name @ {name}`)",
+                name = link.rsplit('/').next().unwrap_or(link)
+            );
+            return ToolOutput { content: said.clone(), is_error: true, notice: Some(said) };
+        }
         let output = match name {
             "edit" => EditTool { workspace: &mut self.workspace }.call(args).await.unwrap_or_else(err),
             _ => WriteTool { workspace: &mut self.workspace }.call(args).await.unwrap_or_else(err),
@@ -290,7 +304,6 @@ impl ToolRegistry {
             }
         }
         if !output.is_error {
-            let label = self.workspace.label(&rel);
             self.touch(label);
         }
         output

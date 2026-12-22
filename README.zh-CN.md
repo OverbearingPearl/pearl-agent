@@ -50,7 +50,7 @@ DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
 同一工作线上的行按顺序执行，多条工作线并行执行。默认工作线就是启动目录当前
 所在的分支。一行结束时只提交这一行实际改过的路径：不会带走你工作树里原有的
 未提交改动，也不会提交 submodule 指针；合并、变基和清理 worktree 交给 git。
-命名严格区分：`line:rust` 是工作线（默认线取启动仓库目录名），`branch:main` 是分支，`wt:/path`（或 `wt:pending`）是 worktree。启动时会为每个 submodule 自动登记一条 pending 线（`branch:pearl/<名字>`）；任务文本只点名一个 submodule 时自动路由到该线；当前线在跑时新增任务自动 fork 编号并行线（`rust-2`），无需手工按 `L`。
+命名严格区分：`line:rust` 是工作线（默认线取启动仓库目录名），`branch:main` 是分支，`wt:/path`（或 `wt:pending`）是 worktree。启动时会为每个 submodule 自动登记一条 pending 线（`branch:pearl/<名字>`）；任务文本点名一个 submodule（名字或路径）时自动路由到该线；同时点名两个以上 submodule 时准备好各自的 pending 线并保留草稿，提示拆成每个 submodule 一行；当前线在跑时新增任务自动 fork 编号并行线（`rust-2`），无需手工按 `L`。切换 line 视图时保持光标所在 line 不变。
 
 按 `l` 打开工作线列表（显示默认线、worktree、分支、行数与 `git merge` 提示）：
 `⏎` 把新任务指向该线，`m` 把当前行移动到该线。`L` 一键从当前线 fork 编号

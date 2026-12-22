@@ -43,6 +43,17 @@ const SURFACE: &str = "surface";
 /// Reads the live surface by part: `all`, `screen`, `report`, or `list`.
 pub type SurfaceRead = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
 
+/// Whether two repository paths name the same directory.
+fn same_repo(a: &str, b: &str) -> bool {
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
 /// The branch a directory is on, for a commit message that names its work.
 pub fn branch_label(dir: &Path) -> Option<String> {
     pearl_git::worktree::discover(dir).and_then(|repo| repo.current_branch())
@@ -993,7 +1004,8 @@ impl<P: Provider + Sync> Runner<P> {
                 changed.push(path);
             }
         }
-        if changed.is_empty() {
+        let conflicts = if pearl_git::worktree::in_merge(&root) { pearl_git::worktree::conflict_paths(&root) } else { Vec::new() };
+        if changed.is_empty() && conflicts.is_empty() {
             return Ok(());
         }
         if let Some(tools) = self.tools.take() {
@@ -1002,7 +1014,7 @@ impl<P: Provider + Sync> Runner<P> {
             self.tools = Some(tools);
         }
         for link in pearl_git::worktree::gitlink_paths(&root) {
-            if changed.iter().any(|p| *p == link) {
+            if changed.iter().any(|p| *p == link || p.starts_with(&format!("{link}/"))) {
                 let name = link.rsplit('/').next().unwrap_or(&link);
                 let _ = self.queue.notice_topic(
                     id,
@@ -1030,11 +1042,15 @@ impl<P: Provider + Sync> Runner<P> {
             Ok(pearl_git::worktree::CommitOutcome::Conflicts(paths)) => {
                 let list = paths.join(", ");
                 let opened = self.queue.continue_after(id, format!("Resolve merge conflicts: {list}")).map(|(next, _)| next).ok();
+                let label = opened
+                    .and_then(|next| self.queue.get(next).map(|n| (next, n.serial)))
+                    .map(|(next, serial)| if serial > 0 { format!("#{serial}") } else { next.to_string() })
+                    .unwrap_or_default();
                 let _ = self.queue.notice_topic(
                     id,
                     0,
                     match opened {
-                        Some(next) => format!("git: conflicts in {list}; queued row {next} after this one"),
+                        Some(_) => format!("git: conflicts in {list}; queued row {label} after this one"),
                         None => format!("git: merge conflicts remain in {list}"),
                     },
                 );
@@ -1112,6 +1128,48 @@ impl<P: Provider + Sync> Runner<P> {
 
     async fn step_task(&mut self, id: NodeId) -> Result<RowStep, RunnerError> {
         let mut line = self.queue.line_of(id).and_then(|lid| self.queue.line(lid));
+        let task_text = self.queue.get(id).map(|n| n.title.clone()).unwrap_or_default();
+        let base = line
+            .as_ref()
+            .map(|held| {
+                if !held.repo.is_empty() {
+                    PathBuf::from(&held.repo)
+                } else if !held.path.is_empty() {
+                    PathBuf::from(&held.path)
+                } else {
+                    self.root.clone().unwrap_or_else(|| PathBuf::from("."))
+                }
+            })
+            .or_else(|| self.root.clone())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let repos = pearl_git::worktree::repositories(&base);
+        let hits = pearl_git::worktree::named_submodules(&repos, &task_text);
+        if hits.len() >= 2 {
+            let names: Vec<String> = hits.iter().map(|at| repos[*at].0.clone()).collect();
+            for at in &hits {
+                self.queue.ensure_pending_line(&repos[*at].0, &repos[*at].1.to_string_lossy());
+            }
+            self.queue.start(id)?;
+            let _ = self.queue.fail(
+                id,
+                format!("task names submodules ({}): one row runs on one line -- split it into one row per submodule", names.join(", ")),
+            );
+            return Ok(RowStep::Ran(id));
+        }
+        if hits.len() == 1 {
+            let (name, repo) = (repos[hits[0]].0.clone(), repos[hits[0]].1.to_string_lossy().to_string());
+            let same = line.as_ref().is_some_and(|held| same_repo(&held.repo, &repo));
+            if !same {
+                let (line_id, branch, _) = self.queue.ensure_pending_line(&name, &repo);
+                let _ = self.queue.assign_line(id, line_id);
+                let _ = self.queue.notice_topic(
+                    id,
+                    0,
+                    format!("git: task targets submodule {name}; moved row to line:{name} · branch ⎇ {branch}"),
+                );
+                line = self.queue.line(line_id);
+            }
+        }
         if let Some(held) = &line
             && held.path.is_empty()
             && !held.branch.is_empty()

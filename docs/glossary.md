@@ -117,7 +117,8 @@ the submodule's own HEAD, not the superproject's.
 
 `aggressive` (default) runs up to 64 rounds per row and enables automatic
 submodule routing and busy-line forks. `cautious` halves the round budgets and
-turns automatic line changes off. Set with `:mode aggressive|cautious`, saved
+turns busy-line forks off; submodule routing remains because one line cannot
+write another repository. Set with `:mode aggressive|cautious`, saved
 with the other knobs.
 
 ### Auto line
@@ -125,9 +126,12 @@ with the other knobs.
 A line provisioned by rule instead of by hand: one pending line per discovered
 submodule (`name = submodule`, `branch = pearl/<name>`), a numbered sibling
 (`<line>-2`, `pearl/<line>-2`) forked when a task is added to a running line,
-or a submodule line chosen because the task text names exactly one submodule.
-`L` is a one-key fork from the active/focused line (no prompt); `l` overrides
-the target or moves a row. Explicit choices override the automatic rules.
+or a submodule line chosen because the task text names exactly one submodule
+by name or by path. A task naming two or more submodules readies their pending
+lines and is refused as one row (kept in the draft to split), because one row
+runs on one line. `L` is a one-key fork from the active/focused line (no
+prompt); `l` overrides the target or moves a row. An explicit target wins
+unless the task names a submodule in another repository.
 
 ### Flash
 
@@ -141,7 +145,9 @@ picker with uppercase `M` / `E` does not flash.
 How many line groups the queue expands: `auto` shows the focused line's serial
 queue under the parallel overview strip; `all lines` shows every line's group
 on one screen; `running lines` shows only groups with a running row. Chosen in
-the `l` chooser (`a`/`r` or Enter) and remembered for the session.
+the `l` chooser (`a`/`r` or Enter) and remembered for the session. Switching
+the view keeps the cursor on its line when that line is shown; only a hidden
+line moves the cursor to the first shown row.
 
 ### Line overview
 
