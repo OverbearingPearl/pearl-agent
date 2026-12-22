@@ -483,6 +483,98 @@ fn the_picture_picker_closes_when_another_action_is_taken() {
 }
 
 #[rstest]
+fn a_refused_config_line_keeps_its_words_for_a_retry() {
+    let settings = pearl_settings::Settings::new("deepseek-chat");
+    let mut app = App::new(Queue::new()).with_settings(settings.clone());
+
+    app.handle_key(key(KeyCode::Char(':')));
+    type_text(&mut app, "model");
+    app.handle_key(key(KeyCode::Enter));
+
+    let Mode::Input(input) = &app.mode else {
+        panic!("the refused config line was dropped");
+    };
+    assert_eq!(input.draft.text(), "model", "the refused words were lost");
+    assert!(!input.focused, "a refused draft must be kept behind Tab");
+    let notice = app.notice.as_deref().unwrap_or_default();
+    assert!(
+        notice.contains("model needs a value"),
+        "the settings refusal vanished: {notice}"
+    );
+    assert!(
+        notice.contains("words are kept") && notice.contains("Tab back"),
+        "the notice did not say how to retry: {notice}"
+    );
+
+    app.handle_key(key(KeyCode::Tab));
+    assert!(
+        matches!(&app.mode, Mode::Input(input) if input.focused && input.draft.text() == "model"),
+        "Tab did not return to the kept config line"
+    );
+    type_text(&mut app, " deepseek-reasoner");
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(settings.model(), "deepseek-reasoner");
+}
+
+#[rstest]
+fn a_refused_scope_path_keeps_its_words_for_a_retry() {
+    let mut app = App::new(Queue::new());
+
+    app.handle_key(key(KeyCode::Char('X')));
+    type_text(&mut app, "../outside");
+    app.handle_key(key(KeyCode::Enter));
+
+    let Mode::Input(input) = &app.mode else {
+        panic!("the refused scope path was dropped");
+    };
+    assert_eq!(input.draft.text(), "../outside");
+    assert!(!input.focused);
+    let notice = app.notice.as_deref().unwrap_or_default();
+    assert!(
+        notice.contains("inside the workspace"),
+        "the scope refusal vanished: {notice}"
+    );
+    assert!(
+        notice.contains("words are kept") && notice.contains("Tab back"),
+        "the notice did not say how to retry: {notice}"
+    );
+}
+
+#[rstest]
+fn a_refused_model_id_keeps_its_words_for_a_retry() {
+    let mut app = App::new(Queue::new());
+    app.mode = Mode::Input(Input::new(
+        InputKind::ModelOf {
+            row: None,
+            endpoint: String::new(),
+        },
+        "",
+    ));
+
+    type_text(&mut app, "two words");
+    app.handle_key(key(KeyCode::Enter));
+
+    let Mode::Input(input) = &app.mode else {
+        panic!("the refused model id was dropped");
+    };
+    assert_eq!(input.draft.text(), "two words");
+    assert!(!input.focused);
+    assert!(
+        matches!(&input.kind, InputKind::ModelOf { row: None, endpoint } if endpoint.is_empty()),
+        "the model stage lost the endpoint it was typing against"
+    );
+    let notice = app.notice.as_deref().unwrap_or_default();
+    assert!(
+        notice.contains("add takes a model id"),
+        "the model id refusal vanished: {notice}"
+    );
+    assert!(
+        notice.contains("words are kept") && notice.contains("Tab back"),
+        "the notice did not say how to retry: {notice}"
+    );
+}
+
+#[rstest]
 fn the_wheel_closes_the_picture_picker_before_a_later_digit() {
     let mut app = aimed_app_with_pictures(&["first", "second"]);
     app.set_panes(Panes::Queue);

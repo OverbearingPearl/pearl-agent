@@ -991,16 +991,24 @@ impl App {
             }
             InputKind::Config => match self.settings.apply(&text) {
                 Ok(said) => self.notice = Some(said),
-                Err(why) => self.notice = Some(why),
+                Err(why) => {
+                    self.notice = Some(why);
+                    let pictures = std::mem::take(&mut pictures);
+                    self.keep_draft(InputKind::Config, text, pictures);
+                }
             },
             InputKind::Scope => {
                 if text.trim().is_empty() {
                     self.notice = Some(String::from("scope needs a path"));
                 } else {
-                    self.notice = Some(match self.scope.include(text.trim()) {
-                        Ok(said) => said,
-                        Err(why) => why,
-                    });
+                    match self.scope.include(text.trim()) {
+                        Ok(said) => self.notice = Some(said),
+                        Err(why) => {
+                            self.notice = Some(why);
+                            let pictures = std::mem::take(&mut pictures);
+                            self.keep_draft(InputKind::Scope, text, pictures);
+                        }
+                    }
                 }
             }
             InputKind::Endpoint(row) if text.trim().is_empty() || text.trim() == "-" => {
@@ -1050,7 +1058,11 @@ impl App {
                             Some(_) => said,
                         });
                     }
-                    Err(why) => self.notice = Some(why),
+                    Err(why) => {
+                        self.notice = Some(why);
+                        let pictures = std::mem::take(&mut pictures);
+                        self.keep_draft(InputKind::ModelOf { row, endpoint }, text, pictures);
+                    }
                 }
             }
         }
