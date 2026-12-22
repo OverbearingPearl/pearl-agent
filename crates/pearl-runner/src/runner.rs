@@ -561,6 +561,7 @@ impl<P: Provider + Sync> Runner<P> {
         self.gauge.folded(id);
         self.queue.folded(id);
         self.read = None;
+        self.cache.entry(id).or_default().after_fold();
         self.read_view = self.view_for_request()?.iter().fold(0u32, |n, e| n.saturating_add(e.weighed_tokens()));
         let tail = match kept {
             0 => String::from("the tail did not fit, so the page covers everything"),
@@ -624,6 +625,7 @@ impl<P: Provider + Sync> Runner<P> {
         self.gauge.folded(id);
         self.queue.folded(id);
         self.read = None;
+        self.cache.entry(id).or_default().after_fold();
         self.read_view = self.view_for_request()?.iter().fold(0u32, |n, e| n.saturating_add(e.weighed_tokens()));
         let _ = self.noticed(
             id,
@@ -778,7 +780,7 @@ impl<P: Provider + Sync> Runner<P> {
             self.gauge.charge_for_model(cost, at, house, asked_model);
         }
         self.tell_the_spend(id, rounds == 1);
-        self.tell_the_cache(id, added.is_some(), billed, cost.cached.min(billed));
+        self.tell_the_cache(id, added.is_some_and(|a| a > 0), billed, cost.cached.min(billed));
         let calls: Vec<String> = messages
             .iter()
             .filter(|m| !m.tool_calls.is_empty())
@@ -1452,6 +1454,10 @@ impl<P: Provider + Sync> Runner<P> {
             }
             if folded_count > fold_before {
                 self.last_fold = folded_count;
+                // The stubs moved the middle of the conversation, so this
+                // request carries a prefix no cache holds: billed whole by
+                // design, and a new baseline for the rounds after it.
+                self.cache.entry(id).or_default().after_fold();
                 let _ = self.noticed(
                     id,
                     rounds,
