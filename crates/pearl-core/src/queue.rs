@@ -1184,6 +1184,12 @@ impl Queue {
         tree.line_of_node(id)
     }
 
+    /// Whether a line has a row running right now. A row that names no line
+    /// belongs to the default line, so it counts here too.
+    pub fn line_has_running(&self, line: NodeId) -> bool {
+        self.tree().line_has_running(line)
+    }
+
     /// The next runnable row whose line is not in `busy`.
     pub fn next_queued_except(&self, busy: &[Option<NodeId>]) -> Option<NodeId> {
         self.tree().next_queued_except(busy)

@@ -1384,3 +1384,41 @@ fn vim_control_d_still_pages_the_picker() {
     app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
     assert_eq!(app.picker, Some((start + 10).min(rows - 1)));
 }
+
+#[rstest]
+fn a_running_row_without_an_explicit_line_still_forks_the_default_line() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let (run, _) = queue
+        .place(
+            pearl_core::Request::task("running work").with_line(queue.default_line()),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    queue.start(run).unwrap();
+    let mut snapshot: serde_json::Value = serde_json::from_str(&queue.snapshot()).unwrap();
+    snapshot["nodes"][run.to_string()]["line"] = serde_json::Value::Null;
+    let queue: Queue = serde_json::from_str(&snapshot.to_string()).unwrap();
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char('a')));
+    type_text(&mut app, "parallel work");
+    app.handle_key(key(KeyCode::Enter));
+
+    let lines = app.queue.lines();
+    let forked = lines
+        .iter()
+        .find(|line| line.name == "rust-2")
+        .unwrap_or_else(|| panic!("a default-line running row did not fork: {lines:?}"));
+    let placed = app
+        .queue
+        .view()
+        .into_iter()
+        .find(|node| node.title == "parallel work")
+        .expect("second row");
+    assert_eq!(
+        app.queue.line_of(placed.id),
+        Some(forked.id),
+        "the parallel task stayed on the busy default line"
+    );
+}

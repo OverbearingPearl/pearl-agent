@@ -785,11 +785,7 @@ impl App {
             return None;
         }
         let target = self.target_line().and_then(|id| self.queue.line(id))?;
-        let busy = self
-            .queue
-            .view()
-            .iter()
-            .any(|n| n.line == Some(target.id) && n.state == NodeState::Running);
+        let busy = self.queue.line_has_running(target.id);
         if !busy || self.active_line.is_some() {
             return None;
         }
