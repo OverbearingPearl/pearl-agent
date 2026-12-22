@@ -1711,7 +1711,7 @@ impl App {
                 if pending { "pending" } else { &worktree }
             )
         };
-        let total = self.queue.lines().len();
+        let total = self.queue.line_count();
         let more = if total > 1 {
             format!(" · {total} lines")
         } else {
