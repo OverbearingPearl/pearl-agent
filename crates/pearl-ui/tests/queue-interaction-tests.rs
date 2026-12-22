@@ -480,6 +480,232 @@ fn blurring_a_draft_cancels_its_picture_picker() {
     );
 }
 
+/// An app that can stage clipboard pictures, numbered in order.
+fn picture_app(queue: Queue) -> App {
+    let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    App::new(queue)
+        .with_rate(vision_card())
+        .with_picture_probe(move || {
+            let n = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(ClipboardPicture::png(format!("picture-{n}").into_bytes()))
+        })
+}
+
+#[rstest]
+fn refusing_a_steer_keeps_the_words_and_picture_as_a_new_task() {
+    let (queue, ids) = rows(&["first"]);
+    let mut app = picture_app(queue);
+    app.handle_key(key(KeyCode::Char('s')));
+    type_text(&mut app, "change direction");
+    app.paste_picture();
+    assert!(
+        matches!(&app.mode, Mode::Input(input) if input.pictures.len() == 1),
+        "setup could not stage a picture: {:?}",
+        app.notice
+    );
+    app.queue.cancel(ids[0]).unwrap();
+    app.handle_key(key(KeyCode::Enter));
+
+    let Mode::Input(input) = &app.mode else {
+        panic!("the refused steer draft vanished: {:?}", app.notice);
+    };
+    assert_eq!(
+        input.kind,
+        InputKind::Append,
+        "a settled aim was not retargeted"
+    );
+    assert_eq!(
+        input.draft.text(),
+        "change direction",
+        "the words were lost"
+    );
+    assert_eq!(input.pictures.len(), 1, "the staged picture was lost");
+    assert!(!input.focused, "the kept draft must be put down");
+    let notice = app.notice.clone().unwrap_or_default();
+    assert!(notice.contains("steer:"), "refusal missing: {notice}");
+    assert!(
+        notice.contains("kept as a new task"),
+        "kept message missing: {notice}"
+    );
+
+    // The kept new task carries its picture once it lands.
+    app.handle_key(key(KeyCode::Tab));
+    app.handle_key(key(KeyCode::Enter));
+    let all = app.queue.view();
+    assert_eq!(
+        all.len(),
+        2,
+        "the kept task was not placed: {:?}",
+        app.notice
+    );
+    let landed = all
+        .iter()
+        .find(|node| node.id != ids[0])
+        .expect("the new row is missing")
+        .id;
+    assert_eq!(
+        app.queue.images(landed).len(),
+        1,
+        "the picture did not reach the new row: {:?}",
+        app.notice
+    );
+    for image in app.queue.images(landed) {
+        let _ = std::fs::remove_file(image.path);
+    }
+}
+
+#[rstest]
+fn refusing_an_answer_keeps_the_words_and_picture_as_a_new_task() {
+    let queue = Queue::new();
+    let (id, _) = queue.append("asker");
+    queue.start(id).unwrap();
+    queue.ask(id, "which file?").unwrap();
+    queue.focus_on(id).unwrap();
+    let mut app = picture_app(queue);
+    app.handle_key(key(KeyCode::Char('s')));
+    assert!(
+        matches!(&app.mode, Mode::Input(input) if input.kind == InputKind::Answer(id)),
+        "s on a waiting row did not open an answer: {:?}",
+        app.notice
+    );
+    type_text(&mut app, "the config one");
+    app.paste_picture();
+    app.queue.cancel(id).unwrap();
+    app.handle_key(key(KeyCode::Enter));
+
+    let Mode::Input(input) = &app.mode else {
+        panic!("the refused answer vanished: {:?}", app.notice);
+    };
+    assert_eq!(
+        input.kind,
+        InputKind::Append,
+        "a settled aim was not retargeted"
+    );
+    assert_eq!(input.draft.text(), "the config one", "the words were lost");
+    assert_eq!(input.pictures.len(), 1, "the answer's picture was lost");
+    assert!(!input.focused, "the kept draft must be put down");
+    let notice = app.notice.clone().unwrap_or_default();
+    assert!(notice.contains("answer:"), "refusal missing: {notice}");
+    assert!(
+        notice.contains("kept as a new task"),
+        "kept message missing: {notice}"
+    );
+}
+
+#[rstest]
+fn a_refused_picture_only_steer_keeps_its_picture() {
+    let (queue, _) = rows(&["first"]);
+    let mut app = picture_app(queue);
+    app.handle_key(key(KeyCode::Char('s')));
+    app.paste_picture();
+    app.handle_key(key(KeyCode::Enter));
+
+    let Mode::Input(input) = &app.mode else {
+        panic!("the picture-only steer draft vanished: {:?}", app.notice);
+    };
+    assert_eq!(input.pictures.len(), 1, "the staged picture was lost");
+    assert!(!input.focused, "the kept draft must be put down");
+    let notice = app.notice.clone().unwrap_or_default();
+    assert!(notice.contains("kept"), "kept message missing: {notice}");
+}
+
+#[rstest]
+fn a_repeated_picture_warning_does_not_hide_a_refused_draft() {
+    let (queue, ids) = rows(&["earlier", "target"]);
+    let mut app = App::new(queue)
+        .with_rate(vision_card())
+        .with_picture_probe(|| Some(ClipboardPicture::png(b"same-picture".to_vec())));
+    app.mode = Mode::Input(Input::new(InputKind::Steer(ids[0]), "one"));
+    app.paste_picture();
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(
+        app.queue.images(ids[0]).len(),
+        1,
+        "setup attach failed: {:?}",
+        app.notice
+    );
+
+    app.queue.focus_on(ids[1]).unwrap();
+    app.handle_key(key(KeyCode::Char('s')));
+    type_text(&mut app, "two");
+    app.paste_picture();
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|note| note.contains("earlier row")),
+        "the repeated-picture warning was not shown: {:?}",
+        app.notice
+    );
+    app.queue.cancel(ids[1]).unwrap();
+    app.handle_key(key(KeyCode::Enter));
+
+    let notice = app.notice.clone().unwrap_or_default();
+    assert!(
+        notice.contains("steer:"),
+        "the refusal was hidden: {notice}"
+    );
+    assert!(
+        notice.contains("kept as a new task"),
+        "the kept message was hidden: {notice}"
+    );
+    assert!(
+        notice.contains("earlier row"),
+        "the repeated-picture warning was lost: {notice}"
+    );
+    for image in app.queue.images(ids[0]) {
+        let _ = std::fs::remove_file(image.path);
+    }
+}
+
+#[rstest]
+fn answering_with_a_picture_names_the_label_that_reached_the_row() {
+    let queue = Queue::new();
+    let (id, _) = queue.append("asker");
+    queue.start(id).unwrap();
+    queue.ask(id, "which file?").unwrap();
+    queue.focus_on(id).unwrap();
+    let mut app = picture_app(queue);
+
+    // Seed the row with a picture labeled 1.
+    app.mode = Mode::Input(Input::new(InputKind::Steer(id), "seed"));
+    app.paste_picture();
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(
+        app.queue.images(id).len(),
+        1,
+        "seed attach failed: {:?}",
+        app.notice
+    );
+    assert_eq!(app.queue.images(id)[0].label, "1");
+
+    // Answer with no words and a second picture: it must reach the row as 2,
+    // and the sentence the row reads must name 2 rather than the staged 1.
+    app.handle_key(key(KeyCode::Char('s')));
+    app.paste_picture();
+    app.handle_key(key(KeyCode::Enter));
+
+    let node = app.queue.get(id).unwrap();
+    assert_eq!(node.state, pearl_core::NodeState::Running);
+    let labels: Vec<&str> = node
+        .images
+        .iter()
+        .map(|image| image.label.as_str())
+        .collect();
+    assert_eq!(labels, vec!["1", "2"], "the row labels collided");
+    let text = node
+        .steering
+        .last()
+        .map(|steering| steering.text.clone())
+        .unwrap_or_default();
+    assert!(
+        text.contains("图2"),
+        "the answer named a label that did not reach the row: {text}"
+    );
+    for image in node.images {
+        let _ = std::fs::remove_file(image.path);
+    }
+}
+
 fn type_text(app: &mut App, text: &str) {
     for c in text.chars() {
         app.handle_key(key(KeyCode::Char(c)));

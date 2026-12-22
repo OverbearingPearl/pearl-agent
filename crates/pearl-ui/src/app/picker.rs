@@ -557,43 +557,71 @@ impl App {
     /// words were worth saying, so they become a task a `Tab` and an `Enter`
     /// away, and the notice says so -- a kept sentence with no way home is a
     /// lost one.
-    pub(super) fn keep_aimed_draft(&mut self, kind: InputKind, aim: NodeId, text: String) {
+    pub(super) fn keep_aimed_draft(
+        &mut self,
+        kind: InputKind,
+        aim: NodeId,
+        text: String,
+        pictures: Vec<StagedImage>,
+    ) {
         let settled = self.queue.get(aim).map(|n| n.is_settled()).unwrap_or(true);
         if !settled {
-            self.keep_draft(kind, text);
+            self.keep_draft(kind, text, pictures);
             return;
         }
-        self.keep_draft_saying(
-            InputKind::Append,
-            text,
-            "the words are kept as a new task: Tab back, Enter adds it",
-        );
+        let said = match (text.trim().is_empty(), pictures.is_empty()) {
+            (true, false) => "the pictures are kept as a new task: Tab back, Enter adds it",
+            (false, true) => "the words are kept as a new task: Tab back, Enter adds it",
+            (false, false) => {
+                "the words and pictures are kept as a new task: Tab back, Enter adds it"
+            }
+            (true, true) => "the draft is kept as a new task: Tab back, Enter adds it",
+        };
+        self.keep_draft_saying(InputKind::Append, text, pictures, said);
     }
 
     /// Put words back on the line, put down, after the queue refused them.
     ///
     /// A refusal that eats the sentence makes the human type it twice to learn
     /// something once; kept, the words are there for a retry or a different
-    /// task, and `␛` still lets them go.
-    pub(super) fn keep_draft(&mut self, kind: InputKind, text: String) {
-        self.keep_draft_saying(kind, text, "the words are kept: Tab back to them");
+    /// task, and `Esc` still lets them go.
+    pub(super) fn keep_draft(&mut self, kind: InputKind, text: String, pictures: Vec<StagedImage>) {
+        let said = match (text.trim().is_empty(), pictures.is_empty()) {
+            (true, _) => "the pictures are kept: Tab back to them",
+            (false, true) => "the words are kept: Tab back to them",
+            (false, false) => "the words and pictures are kept: Tab back to them",
+        };
+        self.keep_draft_saying(kind, text, pictures, said);
     }
 
-    pub(super) fn keep_draft_saying(&mut self, kind: InputKind, text: String, said: &str) {
-        if text.trim().is_empty() {
+    pub(super) fn keep_draft_saying(
+        &mut self,
+        kind: InputKind,
+        text: String,
+        pictures: Vec<StagedImage>,
+        said: &str,
+    ) {
+        if text.trim().is_empty() && pictures.is_empty() {
             return;
         }
-        let pictures = match &self.mode {
-            Mode::Input(old) => old.pictures.clone(),
-            Mode::Normal => Vec::new(),
-        };
         let mut input = Input::new(kind, text);
         input.pictures = pictures;
         input.focused = false;
         self.mode = Mode::Input(input);
-        if let Some(notice) = &self.notice {
-            self.notice = Some(format!("{notice} -- {said}"));
-        }
+        self.notice = Some(match self.notice.take() {
+            Some(notice) if !notice.contains(said) => format!("{notice} -- {said}"),
+            Some(notice) => notice,
+            None => said.to_string(),
+        });
+    }
+
+    /// Say something new without hiding what the notice already carries.
+    fn note_after(&mut self, said: &str) {
+        self.notice = Some(match self.notice.take() {
+            Some(note) if !note.is_empty() && !note.contains(said) => format!("{note} · {said}"),
+            Some(note) if !note.is_empty() => note,
+            _ => said.to_string(),
+        });
     }
 
     /// Copy staged pictures into the row's scratch and attach them.
@@ -813,38 +841,33 @@ impl App {
             .notice
             .clone()
             .filter(|said| said.contains("earlier row"));
-        let Mode::Input(input) = std::mem::replace(&mut self.mode, Mode::Normal) else {
+        let Mode::Input(mut input) = std::mem::replace(&mut self.mode, Mode::Normal) else {
             return;
         };
-        let aim = input.kind.aim();
-        let pictures = input.pictures.clone();
-        let answering = matches!(input.kind, InputKind::Answer(_));
-        let mut early_failed = false;
-        let mut early = if answering {
-            aim.map(|id| match self.attach_staged(id, &pictures) {
-                Ok(attached) => attached,
-                Err(why) => {
-                    self.notice = Some(why);
-                    early_failed = true;
-                    Vec::new()
-                }
-            })
-            .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let kind = input.kind;
+        let aim = kind.aim();
+        // Take the staged bytes instead of cloning them: a draft may hold
+        // megabytes of pictures and a commit should move them, not copy them.
+        let mut pictures = std::mem::take(&mut input.pictures);
         let mut text = input.draft.into_text();
-        if answering && text.trim().is_empty() && !pictures.is_empty() {
-            let names = pictures
-                .iter()
-                .map(|p| format!("图{} {}", p.reference.label, p.reference.name))
-                .collect::<Vec<_>>()
-                .join(", ");
-            text = format!("here is the picture: {names}");
-        }
-        match input.kind {
+        let mut early: Vec<pearl_image::ImageRef> = Vec::new();
+        let mut landed: Option<NodeId> = None;
+        match kind {
             InputKind::Append | InputKind::InsertNow => {
-                let append = matches!(input.kind, InputKind::Append);
+                let append = matches!(kind, InputKind::Append);
+                if text.trim().is_empty() && !pictures.is_empty() {
+                    let verb = if append { "append" } else { "insert" };
+                    self.notice = Some(format!(
+                        "{verb}: a new task needs words -- the pictures are kept: Tab back to them"
+                    ));
+                    self.keep_draft_saying(
+                        kind,
+                        text,
+                        pictures,
+                        "the pictures are kept: Tab back to them",
+                    );
+                    return;
+                }
                 let hits = self.submodule_hits(&text);
                 if hits.len() >= 2 {
                     let names: Vec<String> = hits.iter().map(|(name, _)| name.clone()).collect();
@@ -883,7 +906,7 @@ impl App {
                     .map(|(id, _)| *id)
                     .or_else(|| self.target_line());
                 let was_auto = auto.is_some();
-                self.place_in_view(
+                landed = self.place_in_view(
                     if append { "append" } else { "insert" },
                     request,
                     if append {
@@ -902,11 +925,32 @@ impl App {
             InputKind::Steer(id) => {
                 let outcome = self.queue.steer(id, text.clone());
                 if self.did("steer", outcome).is_none() {
-                    self.keep_aimed_draft(InputKind::Steer(id), id, text);
+                    let pictures = std::mem::take(&mut pictures);
+                    self.keep_aimed_draft(InputKind::Steer(id), id, text, pictures);
                 }
             }
             InputKind::Answer(id) => {
-                self.declined.retain(|held| *held != id);
+                let answerable = self
+                    .queue
+                    .get(id)
+                    .is_some_and(|node| node.state == NodeState::AwaitingInput);
+                if answerable && !pictures.is_empty() {
+                    match self.attach_staged(id, &pictures) {
+                        Ok(attached) => {
+                            if text.trim().is_empty() {
+                                text = picture_answer(&attached);
+                            }
+                            early = attached;
+                        }
+                        Err(why) => {
+                            let pictures = std::mem::take(&mut pictures);
+                            let said = "the answer is kept: Tab back to it";
+                            self.notice = Some(format!("{why} -- {said}"));
+                            self.keep_draft_saying(InputKind::Answer(id), text, pictures, said);
+                            return;
+                        }
+                    }
+                }
                 let outcome = self.queue.answer(id, text.clone());
                 if self.did("answer", outcome).is_none() {
                     for image in &early {
@@ -914,18 +958,19 @@ impl App {
                         let _ = std::fs::remove_file(&image.path);
                     }
                     early.clear();
-                    if !pictures.is_empty() {
-                        let mut input = Input::new(InputKind::Answer(id), text);
-                        input.pictures = pictures.clone();
-                        input.focused = false;
-                        self.mode = Mode::Input(input);
-                    }
+                    let pictures = std::mem::take(&mut pictures);
+                    self.keep_aimed_draft(InputKind::Answer(id), id, text, pictures);
+                } else {
+                    // Only an answer that reached the row consumes the refusal
+                    // to ask again about the same question.
+                    self.declined.retain(|held| *held != id);
                 }
             }
             InputKind::Redirect(id) => {
                 let outcome = self.queue.redirect(id, text.clone());
                 if self.did("rewrite", outcome).is_none() {
-                    self.keep_aimed_draft(InputKind::Redirect(id), id, text);
+                    let pictures = std::mem::take(&mut pictures);
+                    self.keep_aimed_draft(InputKind::Redirect(id), id, text, pictures);
                 }
             }
             InputKind::Config => match self.settings.apply(&text) {
@@ -993,28 +1038,23 @@ impl App {
                 }
             }
         }
-        let attached = if !early.is_empty() {
-            early.len()
-        } else if !early_failed
-            && !pictures.is_empty()
-            && matches!(self.mode, Mode::Normal)
-            && let Some(id) = aim
-        {
-            match self.attach_staged(id, &pictures) {
-                Ok(images) => images.len(),
-                Err(why) => {
-                    self.notice = Some(why);
-                    0
-                }
-            }
+        let mut attached = early.len();
+        let target = if attached == 0 && !pictures.is_empty() && matches!(self.mode, Mode::Normal) {
+            aim.or(landed)
         } else {
-            0
+            None
         };
+        if let Some(id) = target {
+            match self.attach_staged(id, &pictures) {
+                Ok(images) => attached = images.len(),
+                Err(why) => self.note_after(&why),
+            }
+        }
         if attached > 0 {
-            self.notice = Some(format!("attached {attached} picture(s) to this row"));
+            self.note_after(&format!("attached {attached} picture(s) to this row"));
         }
         if let Some(said) = repeat_notice {
-            self.notice = Some(said);
+            self.note_after(&said);
         }
     }
 
@@ -1022,7 +1062,12 @@ impl App {
     /// task, so it is the one in front of them: the list puts it where the act
     /// says and the cursor goes with it. Leaving the cursor behind meant the
     /// report beside the list described the task before the one just typed.
-    pub(super) fn place_in_view(&mut self, verb: &str, request: Request, position: Position) {
+    pub(super) fn place_in_view(
+        &mut self,
+        verb: &str,
+        request: Request,
+        position: Position,
+    ) -> Option<NodeId> {
         let outcome = self.queue.place_held(request, position);
         let landed = outcome.as_ref().ok().map(|(id, _)| *id);
         if let Some(id) = landed {
@@ -1049,6 +1094,7 @@ impl App {
         if self.did(verb, outcome).is_some() {
             self.notice = Some(self.landed(said, None, waits));
         }
+        landed
     }
 
     /// How many rows a runner is working in this instant: a row in flight,
@@ -1105,6 +1151,17 @@ fn line_topic(title: &str) -> Option<String> {
 /// enough: the same draft label can be attached to the same row more than
 /// once, and the second write must not replace the first picture's file.
 static SCRATCH_SERIAL: AtomicU64 = AtomicU64::new(0);
+
+/// The sentence an answer without words sends when it carries pictures. It
+/// names the labels the row actually received, not the draft's staged ones.
+fn picture_answer(images: &[pearl_image::ImageRef]) -> String {
+    let names = images
+        .iter()
+        .map(|picture| format!("图{} {}", picture.label, picture.name))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("here is the picture: {names}")
+}
 
 /// Allocate a unique label on the row for each staged picture. The draft's own
 /// labels are kept when they are free; a collision moves to the next free
