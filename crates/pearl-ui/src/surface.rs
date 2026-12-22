@@ -546,8 +546,11 @@ fn draw_read(app: &App, frame: &mut ratatui::Frame, area: Rect) {
         .map(Line::raw)
         .collect();
     let room = area.height as usize;
+    let page = room.saturating_sub(2).max(1);
+    app.read_page.set(page);
+    app.read_total.set(body.len());
     if body.len() + 2 > room && room > 2 {
-        let last = body.len().saturating_sub(room - 2);
+        let last = body.len().saturating_sub(page);
         let at = app.read_at.min(last);
         lines.extend(body.iter().skip(at).take(room - 2).cloned());
         lines.push(Line::styled(

@@ -317,8 +317,22 @@ impl App {
             KeyCode::Char('b') if style == Keys::Vim && !alt && !ctrl => -10,
             _ => return false,
         };
-        let at = self.read_at as isize + line;
-        self.read_at = at.max(0) as usize;
+        let total = self.read_total.get();
+        let page = self.read_page.get().max(1);
+        // Clamp the stored offset before moving, too: the glass may have grown
+        // since the last draw, and a raw offset past the new end would swallow
+        // the first step back up.
+        let current = if total > 0 {
+            self.read_at.min(total.saturating_sub(page))
+        } else {
+            self.read_at
+        };
+        let next = (current as isize + line).max(0) as usize;
+        self.read_at = if total > 0 {
+            next.min(total.saturating_sub(page))
+        } else {
+            next
+        };
         true
     }
 

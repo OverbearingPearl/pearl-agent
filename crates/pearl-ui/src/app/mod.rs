@@ -927,6 +927,13 @@ pub struct App {
     pub read: bool,
     /// How far the request screen is scrolled, in wrapped lines.
     pub read_at: usize,
+    /// The body rows the request screen was last given. The view leaves its
+    /// height here so the next scroll can clamp against what is actually on
+    /// the glass.
+    pub read_page: std::cell::Cell<usize>,
+    /// The request screen's total wrapped line count as last drawn, so End
+    /// lands at the bottom the glass actually shows.
+    pub read_total: std::cell::Cell<usize>,
     /// Words for the screen `read` shows instead of the focused request: what
     /// one task touched, asked for with `f` and built by the caller, who holds
     /// the ledger.
@@ -1122,6 +1129,8 @@ impl App {
             telemetry_horizon: telemetry::Horizon::default(),
             read: false,
             read_at: 0,
+            read_page: std::cell::Cell::new(1),
+            read_total: std::cell::Cell::new(0),
             read_text: None,
             read_title: None,
             files_requested: None,
@@ -1934,6 +1943,7 @@ impl App {
         if self.read {
             self.read = false;
             self.read_at = 0;
+            self.read_total.set(0);
             self.read_text = None;
             self.read_title = None;
             return;

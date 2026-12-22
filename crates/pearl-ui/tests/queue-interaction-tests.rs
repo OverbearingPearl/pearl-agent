@@ -2373,3 +2373,50 @@ fn c_l_placement_does_not_leak_past_the_key_or_the_draft() {
         "the placement leaked across put-down and Tab"
     );
 }
+
+#[rstest]
+fn ending_the_request_reader_leaves_scroll_where_the_glass_can_return() {
+    let (queue, ids) = rows(&["first"]);
+    queue.focus_on(ids[0]).unwrap();
+    let mut app = App::new(queue);
+    app.read = true;
+    app.read_text = Some(
+        (1..=60)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+
+    // The screen's height decides what End means: eight body rows on a ten
+    // row glass, with the header and the position line taking the other two.
+    let _ = screen(&app, 80, 10);
+    app.handle_key(key(KeyCode::End));
+    assert_eq!(
+        app.read_at, 52,
+        "End parked the scroll at a sentinel instead of the last page"
+    );
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(app.read_at, 52, "Down moved past the end of the text");
+
+    app.handle_key(key(KeyCode::Up));
+    assert_eq!(app.read_at, 51, "Up could not leave the end of the text");
+    app.handle_key(key(KeyCode::PageUp));
+    assert_eq!(app.read_at, 41, "PageUp did not move a page up");
+
+    app.handle_key(key(KeyCode::Home));
+    assert_eq!(app.read_at, 0, "Home did not return to the top");
+    app.handle_key(key(KeyCode::Up));
+    assert_eq!(app.read_at, 0, "Up moved above the text");
+
+    app.handle_key(key(KeyCode::End));
+    assert_eq!(app.read_at, 52, "End did not return to the last page");
+
+    // A taller glass shrinks the last page. The next Up must move from the
+    // glass's end, not from the old, larger offset.
+    let _ = screen(&app, 80, 20);
+    app.handle_key(key(KeyCode::Up));
+    assert_eq!(
+        app.read_at, 41,
+        "a taller glass swallowed the first Up after End"
+    );
+}

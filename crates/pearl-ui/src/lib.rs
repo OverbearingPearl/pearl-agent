@@ -509,6 +509,7 @@ where
             self.app.read_title = None;
             self.app.read = true;
             self.app.read_at = 0;
+            self.app.read_total.set(0);
             touched = true;
         }
         touched

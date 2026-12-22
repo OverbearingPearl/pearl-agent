@@ -74,6 +74,7 @@ impl App {
             if !self.scroll_read(key) {
                 self.read = false;
                 self.read_at = 0;
+                self.read_total.set(0);
                 self.read_text = None;
                 self.read_title = None;
             }
@@ -495,6 +496,7 @@ impl App {
                 if self.target("read").is_some() {
                     self.read = true;
                     self.read_at = 0;
+                    self.read_total.set(0);
                     self.read_text = None;
                     self.read_title = None;
                 }
