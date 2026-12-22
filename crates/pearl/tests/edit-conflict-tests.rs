@@ -1,17 +1,17 @@
 //! A row on a fixed work line writes in that line's own worktree and commits
 //! there; the report names the paths the row wrote instead of refusing the
-//! shared checkout.
+//! shared checkout. Once the line has nothing unsettled, its branch is merged
+//! back into the repository's current branch without the human asking.
 
 #![cfg(not(windows))]
 
 use pearl_core::{Position, Queue, Request};
+use pearl_git::testkit::git;
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
 use pearl_runner::{Policy, Runner};
 use pearl_settings::Settings;
 use rstest::rstest;
-use std::path::Path;
-use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
 
@@ -42,23 +42,9 @@ impl Provider for Writer {
     }
 }
 
-fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .env("GIT_AUTHOR_NAME", "tester")
-        .env("GIT_AUTHOR_EMAIL", "tester@example.com")
-        .env("GIT_COMMITTER_NAME", "tester")
-        .env("GIT_COMMITTER_EMAIL", "tester@example.com")
-        .output()
-        .expect("git");
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-}
-
 #[rstest]
 #[tokio::test]
-async fn given_a_line_row_writes_a_file_when_it_settles_then_the_worktree_commits_it_and_main_stays() {
+async fn given_a_line_row_writes_a_file_when_it_settles_then_the_worktree_commits_it_and_the_branch_merges_back() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
     git(root, &["init", "-q", "-b", "main"]);
@@ -92,8 +78,8 @@ async fn given_a_line_row_writes_a_file_when_it_settles_then_the_worktree_commit
     );
     assert_eq!(
         std::fs::read_to_string(root.join("shared.txt")).unwrap(),
-        "base",
-        "the row wrote into the main checkout instead of its line"
+        "topic work",
+        "the line's branch was not merged back into the current branch once the line was idle"
     );
     let row = queue.get(id).unwrap();
     assert_eq!(row.state, pearl_core::NodeState::Done);

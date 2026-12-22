@@ -4,48 +4,15 @@
 
 #![cfg(not(windows))]
 
+use pearl_git::testkit::{commit_count, git, repo};
 use pearl_git::worktree::{
-    CommitOutcome, commit_paths, commit_worktree, conflict_paths, dirty_paths, discover, head_sha, in_merge, require,
+    CommitOutcome, MergeOutcome, commit_paths, commit_worktree, conflict_paths, dirty_paths, discover, finish_merge, head_sha, in_merge,
+    merge_into_main, merge_subject, require,
 };
 use rstest::rstest;
 use std::path::Path;
 use std::process::Command;
 use tempfile::TempDir;
-
-fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .args(["-c", "protocol.file.allow=always"])
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .env("GIT_AUTHOR_NAME", "tester")
-        .env("GIT_AUTHOR_EMAIL", "tester@example.com")
-        .env("GIT_COMMITTER_NAME", "tester")
-        .env("GIT_COMMITTER_EMAIL", "tester@example.com")
-        .output()
-        .expect("git");
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-}
-
-fn repo() -> TempDir {
-    let dir = TempDir::new().unwrap();
-    git(dir.path(), &["init", "-q", "-b", "main"]);
-    std::fs::write(dir.path().join("a.txt"), "base").unwrap();
-    git(dir.path(), &["add", "a.txt"]);
-    git(dir.path(), &["commit", "-qm", "base"]);
-    dir
-}
-
-fn commit_count(dir: &Path) -> usize {
-    let out = Command::new("git")
-        .args(["-c", "protocol.file.allow=always"])
-        .arg("-C")
-        .arg(dir)
-        .args(["rev-list", "--count", "HEAD"])
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
-}
 
 #[rstest]
 fn given_a_plain_directory_when_it_is_required_then_it_is_refused() {
@@ -250,4 +217,37 @@ fn given_a_project_commit_msg_hook_when_committing_then_the_project_style_decide
     assert_eq!(commit_count(dir.path()), 2);
     let message = git_tip(dir.path(), &["log", "-1", "--format=%s"]);
     assert_eq!(message, "Project: update a");
+}
+
+#[rstest]
+#[case("pearl/topic/3da5a899", "pearl/pearl-agent-2", "Merge branch '3da5a899' into pearl-agent-2")]
+#[case("main", "main", "Merge branch 'main' into main")]
+fn given_two_branches_when_a_merge_subject_is_formed_then_it_is_short_and_gits_own(
+    #[case] from: &str,
+    #[case] into: &str,
+    #[case] want: &str,
+) {
+    assert_eq!(merge_subject(from, into), want);
+    assert!(merge_subject(from, into).chars().count() <= 72);
+}
+
+#[rstest]
+fn given_two_branches_that_conflict_when_merged_then_the_merge_commit_carries_the_short_subject() {
+    let dir = repo();
+    let base = head_sha(dir.path()).unwrap();
+    git(dir.path(), &["checkout", "-b", "side"]);
+    std::fs::write(dir.path().join("a.txt"), "side").unwrap();
+    commit_paths(dir.path(), "side work", &[String::from("a.txt")]).unwrap();
+    git(dir.path(), &["checkout", "main"]);
+    git(dir.path(), &["reset", "--hard", &base]);
+    std::fs::write(dir.path().join("a.txt"), "main").unwrap();
+    commit_paths(dir.path(), "main work", &[String::from("a.txt")]).unwrap();
+    let outcome = merge_into_main(dir.path(), "side").unwrap();
+    assert!(matches!(outcome, MergeOutcome::Conflicts(_)), "{outcome:?}");
+    std::fs::write(dir.path().join("a.txt"), "resolved").unwrap();
+    let done = finish_merge(dir.path()).unwrap();
+    assert!(matches!(done, CommitOutcome::Committed { .. }), "{done:?}");
+    let said = git_tip(dir.path(), &["log", "-1", "--format=%s"]);
+    assert_eq!(said, "Merge branch 'side' into main");
+    assert_eq!(said.lines().count(), 1);
 }

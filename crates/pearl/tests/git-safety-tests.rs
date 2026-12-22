@@ -6,6 +6,7 @@
 #![cfg(not(windows))]
 
 use pearl_core::{Line, NodeState, Position, Queue, Request};
+use pearl_git::testkit::{git, repo_with};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
 use pearl_runner::{Policy, Runner};
@@ -15,6 +16,10 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
+
+fn repo() -> TempDir {
+    repo_with("base.txt", None)
+}
 
 struct Scripted {
     calls: AtomicUsize,
@@ -61,31 +66,6 @@ fn write_args(path: &str) -> String {
 
 fn bash_args(command: &str) -> String {
     serde_json::json!({ "command": command }).to_string()
-}
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args(["-c", "protocol.file.allow=always"])
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .env("GIT_AUTHOR_NAME", "tester")
-        .env("GIT_AUTHOR_EMAIL", "tester@example.com")
-        .env("GIT_COMMITTER_NAME", "tester")
-        .env("GIT_COMMITTER_EMAIL", "tester@example.com")
-        .output()
-        .expect("git");
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
-
-fn repo() -> TempDir {
-    let dir = TempDir::new().unwrap();
-    git(dir.path(), &["init", "-q", "-b", "main"]);
-    std::fs::write(dir.path().join("base.txt"), "base").unwrap();
-    git(dir.path(), &["add", "base.txt"]);
-    git(dir.path(), &["commit", "-qm", "base"]);
-    dir
 }
 
 fn worktree_status(dir: &Path) -> String {

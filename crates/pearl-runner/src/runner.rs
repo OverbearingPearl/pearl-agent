@@ -93,6 +93,10 @@ const RETRY_DELAYS_MS: [u64; 3] = [500, 1_000, 2_000];
 const ROUND_SOFT: usize = 16;
 const ROUND_HARD: usize = 32;
 
+/// How many resolve rows a merge back into the current branch gets before
+/// Pearl aborts it and leaves the checkout clean for the human.
+const MERGE_ATTEMPTS: u32 = 3;
+
 /// The command with the `cd <path> && ` in front of it taken off. The shell
 /// a row is handed starts at the root of its copy, so a row that names a
 /// path absolutely begins every command with one, and reading that word as
@@ -273,6 +277,9 @@ pub struct Runner<P: Provider> {
 enum RowStep {
     /// The row was carried and may be settled and measured.
     Ran(NodeId),
+    /// The row did not run: a resolve row was opened ahead of it and runs
+    /// first. Nothing on the row settled, so it is not measured.
+    Deferred(NodeId),
 }
 
 impl<P: Provider + Sync> Runner<P> {
@@ -964,6 +971,15 @@ impl<P: Provider + Sync> Runner<P> {
         if let Some(last) = self.request.as_ref().map(|(id, _, _)| *id) {
             self.close_the_row(last)?;
         }
+        // A line waiting to merge drains on the default line while that line
+        // has nothing unsettled, so a resolve row it opens always runs first.
+        while chosen.is_none() && self.queue.merge_ready() {
+            let Some(request) = self.queue.next_merge() else { break };
+            match self.drain_merge(request)? {
+                Some(ran) => return Ok(Some(ran)),
+                None => continue,
+            }
+        }
         let id = match chosen.or_else(|| self.queue.next_queued()) {
             Some(id) => id,
             None => return Ok(None),
@@ -974,6 +990,75 @@ impl<P: Provider + Sync> Runner<P> {
                 self.close_the_row(id)?;
                 self.after_row(id)?;
                 Ok(Some(id))
+            }
+            RowStep::Deferred(row) => Ok(Some(row)),
+        }
+    }
+
+    /// Merge one line's branch back into the repository's current branch.
+    ///
+    /// A conflict opens a resolve row on the default line and keeps the request
+    /// for another try; a request that keeps colliding is dropped, the merge is
+    /// aborted so the human's checkout is clean again, and the paths are said
+    /// out loud. `Some(row)` is the row to run next.
+    fn drain_merge(&mut self, request: pearl_core::MergeRequest) -> Result<Option<NodeId>, RunnerError> {
+        let Some(line) = self.queue.line(request.line) else {
+            self.queue.drop_merge(request.line);
+            return Ok(None);
+        };
+        if line.repo.is_empty() || line.branch.is_empty() {
+            self.queue.drop_merge(request.line);
+            return Ok(None);
+        }
+        let main_root = PathBuf::from(&line.repo);
+        if !main_root.is_dir() {
+            self.queue.drop_merge(request.line);
+            return Ok(None);
+        }
+        match pearl_git::worktree::merge_into_main(&main_root, &line.branch) {
+            Ok(pearl_git::worktree::MergeOutcome::Merged) | Ok(pearl_git::worktree::MergeOutcome::UpToDate) => {
+                self.queue.drop_merge(request.line);
+                Ok(None)
+            }
+            Ok(pearl_git::worktree::MergeOutcome::Conflicts(paths)) => {
+                let list = paths.join(", ");
+                if request.attempts + 1 >= MERGE_ATTEMPTS {
+                    let _ = pearl_git::worktree::abort_merge(&main_root);
+                    self.queue.drop_merge(request.line);
+                    let default = self.queue.default_line();
+                    let last =
+                        self.queue.all_nodes().into_iter().filter(|n| n.line == Some(default)).max_by_key(|n| n.serial).map(|n| n.id);
+                    if let Some(id) = last {
+                        let _ = self.queue.notice_topic(
+                            id,
+                            0,
+                            format!("git: could not merge {} after {} tries; conflicts in {list}", line.branch, MERGE_ATTEMPTS),
+                        );
+                    }
+                    Ok(None)
+                } else {
+                    match self.queue.resolve_on_default_line(format!("Resolve merge conflicts: {list}")) {
+                        Ok(row) => {
+                            self.queue.retry_merge(request.line, request.attempts + 1);
+                            Ok(Some(row))
+                        }
+                        Err(_) => {
+                            let _ = pearl_git::worktree::abort_merge(&main_root);
+                            self.queue.drop_merge(request.line);
+                            Ok(None)
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                self.queue.drop_merge(request.line);
+                let _ = pearl_git::worktree::abort_merge(&main_root);
+                let default = self.queue.default_line();
+                let last = self.queue.all_nodes().into_iter().filter(|n| n.line == Some(default)).max_by_key(|n| n.serial).map(|n| n.id);
+                if let Some(id) = last {
+                    let _ = self.queue.notice_topic(id, 0, format!("git: could not merge {}: {e}", line.branch));
+                }
+                Ok(None)
             }
         }
     }
@@ -1038,6 +1123,13 @@ impl<P: Provider + Sync> Runner<P> {
                     }
                 }
                 let _ = self.queue.changed_to(id, all);
+                // The work is committed on the line's branch: ask for it to be
+                // merged back into the current branch. A linked worktree is a
+                // line of its own; the default line already is the current
+                // branch and has nothing to merge back.
+                if line.linked {
+                    self.queue.request_merge(line.id);
+                }
             }
             Ok(pearl_git::worktree::CommitOutcome::Conflicts(paths)) => {
                 let list = paths.join(", ");
@@ -1195,6 +1287,46 @@ impl<P: Provider + Sync> Runner<P> {
                 Err(e) => {
                     let _ = self.queue.fail(id, format!("line {}: {e}", held.name));
                     return Ok(RowStep::Ran(id));
+                }
+            }
+        }
+        // A row on a line the human has moved on from starts by bringing that
+        // line's worktree up to the current commit. A conflict the merge cannot
+        // settle itself opens a resolve row ahead of this one, on this line, so
+        // the resolve runs first and this row runs on top of it.
+        if let Some(held) = &line
+            && held.linked
+            && !held.repo.is_empty()
+            && !held.path.is_empty()
+            && held.path != held.repo
+        {
+            let worktree = PathBuf::from(&held.path);
+            let main_root = PathBuf::from(&held.repo);
+            if worktree.is_dir() && main_root.is_dir() {
+                match pearl_git::worktree::sync_from_main(&worktree, &main_root) {
+                    Ok(pearl_git::worktree::SyncOutcome::Conflicts(paths)) => {
+                        let list = paths.join(", ");
+                        match self.queue.resolve_before(id, format!("Resolve merge conflicts: {list}")) {
+                            Ok(row) => {
+                                let _ = self.queue.notice_topic(
+                                    id,
+                                    0,
+                                    format!("git: {list} conflicts with the current commit; a resolve row runs first"),
+                                );
+                                return Ok(RowStep::Deferred(row));
+                            }
+                            Err(_) => {
+                                let _ = pearl_git::worktree::abort_merge(&worktree);
+                                let _ =
+                                    self.queue.notice_topic(id, 0, format!("git: conflicts in {list} could not be queued for a resolve"));
+                            }
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        let _ = pearl_git::worktree::abort_merge(&worktree);
+                        let _ = self.queue.notice_topic(id, 0, format!("git: could not sync this line with the current commit: {e}"));
+                    }
                 }
             }
         }
@@ -2233,10 +2365,11 @@ impl<P: Provider + Send + Sync + 'static> Worker for Runner<P> {
     type Error = RunnerError;
 
     fn ready(&self) -> bool {
-        match &self.claims {
-            Some(claims) => claims.has_free(&self.queue),
-            None => self.queue.next_queued().is_some(),
-        }
+        self.queue.merge_ready()
+            || match &self.claims {
+                Some(claims) => claims.has_free(&self.queue),
+                None => self.queue.next_queued().is_some(),
+            }
     }
 
     fn advance(&mut self) -> impl std::future::Future<Output = Result<bool, RunnerError>> + Send {

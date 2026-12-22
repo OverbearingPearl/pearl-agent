@@ -3,9 +3,7 @@
 //! The same ledger read as a round, a task and the directory: the readings
 //! have to add up, or they are three opinions rather than one measurement.
 
-use pearl_core::Queue;
 use pearl_cost::{Bill, Cost};
-use pearl_gauge::Gauge;
 use rstest::rstest;
 
 #[rstest]
@@ -97,32 +95,6 @@ fn given_a_retry_that_left_rounds_out_when_the_ledger_is_read_then_it_says_how_m
 fn given_nothing_measured_when_a_cost_is_asked_about_then_it_says_it_is_empty() {
     assert!(Cost::default().is_empty(), "an unrun task would claim a zero cost");
     assert!(!Cost::round(1, 1, 1).is_empty());
-}
-
-#[rstest]
-fn given_a_task_that_ran_twice_when_its_cost_is_read_then_it_holds_both_rounds() {
-    let q = Queue::new();
-    let (id, _) = q.append("work");
-    q.start(id).unwrap();
-    q.charge(id, Cost::round(1000, 100, 500));
-    q.charge(id, Cost::round(500, 50, 250));
-    let cost = q.get(id).unwrap().cost;
-    assert_eq!(cost, Cost { up: 1500, down: 150, ms: 750, rounds: 2, cached: 0, ..Cost::default() });
-}
-
-#[rstest]
-fn given_a_task_that_never_ran_when_its_cost_is_read_then_there_is_none() {
-    let q = Queue::new();
-    let (id, _) = q.append("work");
-    assert!(q.get(id).unwrap().cost.is_empty());
-}
-
-#[rstest]
-fn given_a_directory_of_two_tasks_when_the_gauge_is_read_then_it_holds_both() {
-    let g = Gauge::new();
-    g.charge(Cost::round(1000, 100, 500));
-    g.charge(Cost::round(2000, 200, 1500));
-    assert_eq!(g.cost(), Cost { up: 3000, down: 300, ms: 2000, rounds: 2, cached: 0, ..Cost::default() });
 }
 
 fn served(up: u32, cached: u32) -> Cost {

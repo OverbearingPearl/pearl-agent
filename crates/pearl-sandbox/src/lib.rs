@@ -479,6 +479,12 @@ pub fn repository_dirs(root: &std::path::Path) -> Vec<std::path::PathBuf> {
 
 /// The repositories of `tree` and of the submodules it records, skipping any
 /// that already live under `tree` because the tree's own rule covers them.
+///
+/// A linked worktree also brings its main working tree: a line runs in its own
+/// worktree and its end is a merge back into the branch the human has checked
+/// out, which is a write into that other directory. Only the main worktree of
+/// the same repository — the first entry of `git worktree list` — is named, so
+/// an unrelated checkout next door stays out of reach.
 fn repositories_of(tree: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut found: Vec<std::path::PathBuf> = Vec::new();
     let mut todo = vec![(tree.to_path_buf(), 0usize)];
@@ -486,6 +492,13 @@ fn repositories_of(tree: &std::path::Path) -> Vec<std::path::PathBuf> {
         for dir in git_dirs_of(&tree) {
             if !dir.starts_with(tree.as_path()) && !found.contains(&dir) {
                 found.push(dir);
+            }
+        }
+        if depth == 0 {
+            if let Some(main) = main_worktree_of(&tree) {
+                if !main.starts_with(tree.as_path()) && !found.contains(&main) {
+                    found.push(main);
+                }
             }
         }
         if depth < 2 {
@@ -496,6 +509,23 @@ fn repositories_of(tree: &std::path::Path) -> Vec<std::path::PathBuf> {
     }
     found.sort();
     found
+}
+
+/// The main working tree of the repository `tree` belongs to, when `tree` is a
+/// linked worktree and that directory lies elsewhere.
+///
+/// `git worktree list --porcelain` names the main working tree first; the rest
+/// are the linked ones. A plain checkout is its own main working tree and
+/// answers nothing here, because the tree's own rule already covers it.
+fn main_worktree_of(tree: &std::path::Path) -> Option<std::path::PathBuf> {
+    let out = crate::git_command().arg("-C").arg(tree).args(["worktree", "list", "--porcelain"]).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let first =
+        String::from_utf8_lossy(&out.stdout).lines().find_map(|line| line.strip_prefix("worktree ").map(|path| path.trim().to_string()))?;
+    let real = std::fs::canonicalize(&first).ok()?;
+    (real != tree).then_some(real)
 }
 
 /// `git rev-parse` answering with absolute paths: the working tree's own git

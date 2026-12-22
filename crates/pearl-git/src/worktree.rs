@@ -179,6 +179,146 @@ pub fn conflict_paths(dir: &Path) -> Vec<String> {
     text(&out).lines().filter(|line| !line.is_empty()).map(str::to_string).collect()
 }
 
+/// What syncing a line's worktree with the repository's current commit did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SyncOutcome {
+    /// The worktree already contains the current commit.
+    UpToDate,
+    /// The current commit was merged into the worktree.
+    Merged,
+    /// A merge is in progress in the worktree and holds these paths.
+    Conflicts(Vec<String>),
+}
+
+/// What merging a line's branch back into the repository's branch did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergeOutcome {
+    /// The branch was merged into the repository's current branch.
+    Merged,
+    /// The branch was already contained in the current branch.
+    UpToDate,
+    /// A merge is in progress in the checkout and holds these paths.
+    Conflicts(Vec<String>),
+}
+
+/// The branch this checkout is on, or `HEAD` when it is detached.
+fn branch_name(root: &Path) -> String {
+    let out = git(root, &["rev-parse", "--abbrev-ref", "HEAD"]).ok();
+    match out.map(|out| text(&out)) {
+        Some(name) if !name.is_empty() && name != "HEAD" => name,
+        _ => String::from("HEAD"),
+    }
+}
+
+/// The one-line subject for a merge pearl makes on the human's behalf, in
+/// git's own shape and short enough to read in `git log --oneline`: the bad
+/// message a hand-written merge leaves is long, says what the conflict
+/// resolution chose and buries what the merge brought in.
+pub fn merge_subject(source: &str, target: &str) -> String {
+    let short = |name: &str| name.rsplit('/').next().unwrap_or(name).to_string();
+    format!("Merge branch '{}' into {}", short(source), short(target))
+}
+
+/// Every path the index still holds unmerged, whether or not its file still
+/// carries conflict markers.
+fn unmerged_paths(dir: &Path) -> Vec<String> {
+    let Ok(out) = git(dir, &["diff", "--name-only", "--diff-filter=U"]) else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    text(&out).lines().filter(|line| !line.is_empty()).map(str::to_string).collect()
+}
+
+/// Bring the repository's current commit into a line's worktree. The commit is
+/// read now rather than remembered: the human may have committed or switched
+/// branches since the line was cut. A merge already in progress is left for a
+/// resolve row while its paths are still in conflict.
+pub fn sync_from_main(worktree_root: &Path, main_root: &Path) -> io::Result<SyncOutcome> {
+    if in_merge(worktree_root) {
+        let conflicts = conflict_paths(worktree_root);
+        if !conflicts.is_empty() {
+            return Ok(SyncOutcome::Conflicts(conflicts));
+        }
+        finish_merge(worktree_root)?;
+        return Ok(SyncOutcome::Merged);
+    }
+    let Some(main_head) = head_sha(main_root) else {
+        return Ok(SyncOutcome::UpToDate);
+    };
+    let contains = git(worktree_root, &["merge-base", "--is-ancestor", &main_head, "HEAD"])?;
+    if contains.status.success() {
+        return Ok(SyncOutcome::UpToDate);
+    }
+    let subject = merge_subject("main", &branch_name(worktree_root));
+    let out = git(worktree_root, &["merge", &format!("-m{subject}"), &main_head])?;
+    if out.status.success() {
+        return Ok(SyncOutcome::Merged);
+    }
+    let conflicts = conflict_paths(worktree_root);
+    if !conflicts.is_empty() {
+        return Ok(SyncOutcome::Conflicts(conflicts));
+    }
+    Err(failed("cannot sync the line's worktree with the current commit", &out))
+}
+
+/// Complete a merge in progress once its conflicts are gone: stage the paths
+/// that were unmerged and commit the merge.
+pub fn finish_merge(root: &Path) -> io::Result<CommitOutcome> {
+    let unmerged = unmerged_paths(root);
+    if !unmerged.is_empty() {
+        let mut add = vec!["add", "--"];
+        add.extend(unmerged.iter().map(String::as_str));
+        let out = git(root, &add)?;
+        if !out.status.success() {
+            return Err(failed("cannot stage the resolved merge", &out));
+        }
+    }
+    let out = git(root, &["commit", "--no-edit"])?;
+    if !out.status.success() {
+        return Err(failed("cannot finish the merge", &out));
+    }
+    Ok(CommitOutcome::Committed { head: head_sha(root).unwrap_or_default(), paths: unmerged })
+}
+
+/// Drop a merge that is in progress in a checkout, leaving the branch where it
+/// was.
+pub fn abort_merge(root: &Path) -> io::Result<()> {
+    if !in_merge(root) {
+        return Ok(());
+    }
+    let out = git(root, &["merge", "--abort"])?;
+    if !out.status.success() {
+        return Err(failed("cannot abort the merge", &out));
+    }
+    Ok(())
+}
+
+/// Merge a line's branch into the repository's current branch, read at the
+/// moment of the merge so commits made after the request was queued are
+/// included. A conflict leaves the merge in progress for a resolve row.
+pub fn merge_into_main(main_root: &Path, branch: &str) -> io::Result<MergeOutcome> {
+    let out = git(main_root, &["rev-parse", "--verify", &format!("{branch}^{{commit}}")])?;
+    if !out.status.success() {
+        return Err(failed("cannot read the line's branch", &out));
+    }
+    let branch_head = text(&out);
+    let contained = git(main_root, &["merge-base", "--is-ancestor", &branch_head, "HEAD"])?;
+    if contained.status.success() {
+        return Ok(MergeOutcome::UpToDate);
+    }
+    let out = git(main_root, &["merge", &format!("-m{}", merge_subject(branch, &branch_name(main_root))), branch])?;
+    if out.status.success() {
+        return Ok(MergeOutcome::Merged);
+    }
+    let conflicts = conflict_paths(main_root);
+    if !conflicts.is_empty() {
+        return Ok(MergeOutcome::Conflicts(conflicts));
+    }
+    Err(failed("cannot merge the line's branch into the current branch", &out))
+}
+
 /// Commit only `paths` in a worktree, leaving unrelated dirty files alone:
 /// other unstaged files stay untouched and anything already staged for another
 /// path stays staged, never entering this commit. A resolved merge is
