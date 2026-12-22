@@ -49,8 +49,8 @@ pub const RULES: &[Rule] = &[
     Rule { probe: "pearl-log.before-fresh.20260101T000000.jsonl", line: "pearl-log.before-fresh.*.jsonl", kind: Kind::Record },
     Rule { probe: "pearl-log.lock", line: "pearl-log.lock", kind: Kind::Record },
     Rule { probe: "pearl-state.jsonl", line: "pearl-state.jsonl", kind: Kind::Record },
-    Rule { probe: "pearl-log.jsonl.idx", line: "*.jsonl.idx", kind: Kind::Record },
-    Rule { probe: "other-log.jsonl.state", line: "*.jsonl.state", kind: Kind::Record },
+    Rule { probe: "pearl-log.jsonl.idx", line: "pearl-*.jsonl.idx", kind: Kind::Record },
+    Rule { probe: "pearl-other.jsonl.state", line: "pearl-*.jsonl.state", kind: Kind::Record },
 ];
 
 /// The commit message Pearl writes when the human asks for a `.gitignore`

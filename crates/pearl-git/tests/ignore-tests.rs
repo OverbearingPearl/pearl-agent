@@ -98,6 +98,7 @@ fn given_a_runtime_ruleset_when_checked_then_scratch_is_hidden_and_logs_stay_vis
     let lines = all_lines();
     add(dir.path(), &lines).unwrap();
     for rule in RULES {
+        assert!(rule.line.starts_with(".pearl-") || rule.line.starts_with("pearl-"), "ignore line is not Pearl-prefixed: {}", rule.line);
         match rule.kind {
             Kind::Scratch => assert!(rule.line.starts_with(".pearl-"), "scratch line is not hidden: {}", rule.line),
             Kind::Record => assert!(!rule.line.starts_with('.'), "growing record line is hidden: {}", rule.line),
