@@ -2048,6 +2048,41 @@ fn help_and_telemetry_open_over_a_put_down_draft() {
 }
 
 #[rstest]
+fn toggling_thinking_returns_a_scrolled_report_to_its_answer() {
+    let queue = Queue::new();
+    let (id, _) = queue.append("task");
+    queue.start(id).unwrap();
+    let thought = (1..=20)
+        .map(|n| format!("thought {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    queue.thought(id, thought).unwrap();
+    let answer = (1..=30)
+        .map(|n| format!("answer line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    queue.complete(id, answer).unwrap();
+    queue.focus_on(id).unwrap();
+
+    let mut app = app_with_keys(Keys::Vim, queue);
+    app.set_panes(Panes::Report);
+    let _ = screen(&app, 80, 12);
+    app.scroll_report(-5);
+    assert!(
+        app.report_moved,
+        "scroll_report did not leave the resting place"
+    );
+
+    app.handle_key(key(KeyCode::Char('T')));
+    assert!(app.show_thinking, "T did not open the thinking");
+    let drawn = screen(&app, 80, 12);
+    assert!(
+        drawn.contains("answer line 1"),
+        "toggling thinking left the report at the bottom instead of its answer:\n{drawn}"
+    );
+}
+
+#[rstest]
 fn modified_question_mark_does_not_open_the_key_screen() {
     let mut app = app_with_keys(Keys::Vim, Queue::new());
     app.handle_key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::CONTROL));

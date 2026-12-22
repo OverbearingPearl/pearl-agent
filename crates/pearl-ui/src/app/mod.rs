@@ -1627,6 +1627,7 @@ impl App {
         }
         self.show_thinking = !self.show_thinking;
         self.report_back = 0;
+        self.report_moved = false;
     }
 
     /// Show where the knobs were kept, or why they were not.
