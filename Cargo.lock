@@ -1753,11 +1753,9 @@ name = "pearl-core"
 version = "0.13.0"
 dependencies = [
  "pearl-cost",
- "pearl-gauge",
  "pearl-gwt",
  "pearl-image",
  "pearl-runtime",
- "pearl-settings",
  "rstest",
  "serde",
  "serde_json",
@@ -1770,8 +1768,6 @@ dependencies = [
 name = "pearl-cost"
 version = "0.13.0"
 dependencies = [
- "pearl-core",
- "pearl-gauge",
  "rstest",
  "serde",
  "serde_json",

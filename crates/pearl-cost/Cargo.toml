@@ -15,6 +15,4 @@ serde.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
-pearl-core.workspace = true
-pearl-gauge.workspace = true
 rstest.workspace = true
