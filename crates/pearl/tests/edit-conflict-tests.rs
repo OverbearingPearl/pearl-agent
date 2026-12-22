@@ -1,6 +1,7 @@
 //! A row on a fixed work line writes in that line's own worktree and commits
 //! there; the report names the paths the row wrote instead of refusing the
-//! shared checkout.
+//! shared checkout. Once the line has nothing unsettled, its branch is merged
+//! back into the repository's current branch without the human asking.
 
 #![cfg(not(windows))]
 
@@ -43,7 +44,7 @@ impl Provider for Writer {
 
 #[rstest]
 #[tokio::test]
-async fn given_a_line_row_writes_a_file_when_it_settles_then_the_worktree_commits_it_and_main_stays() {
+async fn given_a_line_row_writes_a_file_when_it_settles_then_the_worktree_commits_it_and_the_branch_merges_back() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
     git(root, &["init", "-q", "-b", "main"]);
@@ -77,8 +78,8 @@ async fn given_a_line_row_writes_a_file_when_it_settles_then_the_worktree_commit
     );
     assert_eq!(
         std::fs::read_to_string(root.join("shared.txt")).unwrap(),
-        "base",
-        "the row wrote into the main checkout instead of its line"
+        "topic work",
+        "the line's branch was not merged back into the current branch once the line was idle"
     );
     let row = queue.get(id).unwrap();
     assert_eq!(row.state, pearl_core::NodeState::Done);

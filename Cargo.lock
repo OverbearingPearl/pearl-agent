@@ -1864,7 +1864,7 @@ version = "0.13.0"
 dependencies = [
  "pearl-text",
  "pearl-tui",
- "pearl-vim 0.2.5",
+ "pearl-vim",
  "unicode-width",
 ]
 
@@ -2063,21 +2063,12 @@ dependencies = [
  "pearl-text",
  "pearl-tools",
  "pearl-tui",
- "pearl-vim 0.2.4",
+ "pearl-vim",
  "ratatui",
  "rstest",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
- "unicode-width",
-]
-
-[[package]]
-name = "pearl-vim"
-version = "0.2.4"
-source = "git+https://github.com/OverbearingPearl/pearl-vim.git?rev=6e108028212ba16ff3dcf4d7e35f149d27b14e5f#6e108028212ba16ff3dcf4d7e35f149d27b14e5f"
-dependencies = [
- "pearl-text",
  "unicode-width",
 ]
 

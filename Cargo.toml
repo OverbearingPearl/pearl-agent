@@ -32,7 +32,7 @@ pearl-host = { path = "crates/pearl-host", version = "0.13.0" }
 pearl-text = { git = "https://github.com/OverbearingPearl/pearl-text.git", version = "0.1.5" }
 pearl-terminal = { git = "https://github.com/OverbearingPearl/pearl-terminal.git", rev = "5fa8866a12a688032d4006b50aaed5af53461fdc", version = "0.1.0" }
 pearl-emacs = { git = "https://github.com/OverbearingPearl/pearl-emacs.git", rev = "503a22bc4e7afbc828deef93f621cd81243feb05", version = "0.2.7" }
-pearl-vim = { git = "https://github.com/OverbearingPearl/pearl-vim.git", rev = "6e108028212ba16ff3dcf4d7e35f149d27b14e5f", version = "0.2.4" }
+pearl-vim = { git = "https://github.com/OverbearingPearl/pearl-vim.git", rev = "7ab05eb14c650970a14dccc0274ea705840603cd", version = "0.2.5" }
 pearl-gwt = { git = "https://github.com/OverbearingPearl/pearl-gwt.git", version = "0.1.0" }
 pearl-tui = { path = "../pearl-tui/crates/pearl-tui", version = "0.13.0" }
 pearl-input = { path = "../pearl-tui/crates/pearl-input", version = "0.13.0" }

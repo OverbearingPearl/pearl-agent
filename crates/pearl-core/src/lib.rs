@@ -51,7 +51,7 @@ pub const FIELD_SEP: &str = "\u{22ee} ";
 
 pub use event::Event;
 pub use id::NodeId;
-pub use node::{Frame, Line, Node, NodeState, Position, Report, Request, Steering};
+pub use node::{Frame, Line, MergeRequest, Node, NodeState, Position, Report, Request, Steering};
 pub use plan::Plan;
 pub use queue::{Queue, QueueError, Resumed, ViewRows};
 pub use scheduler::Scheduler;
