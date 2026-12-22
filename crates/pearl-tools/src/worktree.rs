@@ -122,9 +122,11 @@ pub fn head_sha(dir: &Path) -> Option<String> {
 
 /// Paths a checkout has changed relative to its index and HEAD: staged,
 /// unstaged and untracked, excluding pearl's own scratch files. Read from
-/// git, so nothing private has to remember what a row wrote.
+/// git, so nothing private has to remember what a row wrote. Untracked files
+/// are listed one by one (`-uall`) so a directory's contents can never hide
+/// behind a single entry.
 pub fn dirty_paths(dir: &Path) -> Vec<String> {
-    let Ok(out) = git(dir, &["status", "--porcelain", "-z"]) else {
+    let Ok(out) = git(dir, &["status", "--porcelain", "-z", "--untracked-files=all"]) else {
         return Vec::new();
     };
     if !out.status.success() {
@@ -143,7 +145,12 @@ pub fn dirty_paths(dir: &Path) -> Vec<String> {
             paths.push(name.to_string());
         }
         if code.contains('R') || code.contains('C') {
-            let _ = parts.next();
+            if let Some(old) = parts.next()
+                && !old.is_empty()
+                && !is_pearl_scratch(old)
+            {
+                paths.push(old.to_string());
+            }
         }
     }
     paths
@@ -172,10 +179,13 @@ pub fn conflict_paths(dir: &Path) -> Vec<String> {
     text(&out).lines().filter(|line| !line.is_empty()).map(str::to_string).collect()
 }
 
-/// Commit only `paths` in a worktree, leaving unrelated dirty files alone.
-/// A resolved merge is committed whole because git records the merge itself.
+/// Commit only `paths` in a worktree, leaving unrelated dirty files alone:
+/// other unstaged files stay untouched and anything already staged for another
+/// path stays staged, never entering this commit. A resolved merge is
+/// committed whole because git records the merge itself.
 pub fn commit_paths(root: &Path, message: &str, paths: &[String]) -> io::Result<CommitOutcome> {
     let merging = in_merge(root);
+    let mut wanted: Vec<&str> = Vec::new();
     if merging {
         let conflicts = conflict_paths(root);
         if !conflicts.is_empty() {
@@ -183,22 +193,34 @@ pub fn commit_paths(root: &Path, message: &str, paths: &[String]) -> io::Result<
         }
     } else {
         let links = gitlinks(root);
-        let wanted: Vec<&String> = paths.iter().filter(|p| !p.is_empty() && !links.contains(p)).collect();
-        if wanted.is_empty() {
-            return Ok(CommitOutcome::Empty);
-        }
-        for path in &wanted {
-            let out = git(root, &["add", "--", path.as_str()])?;
+        for path in paths {
+            let path = path.as_str();
+            if path.is_empty() || links.iter().any(|l| l == path) || wanted.contains(&path) {
+                continue;
+            }
+            let out = git(root, &["add", "--", path])?;
             if !out.status.success() {
                 return Err(failed("cannot stage the row's changes", &out));
             }
+            wanted.push(path);
         }
-        let staged = git(root, &["diff", "--cached", "--name-only"])?;
+        if wanted.is_empty() {
+            return Ok(CommitOutcome::Empty);
+        }
+        let mut diff = vec!["diff", "--cached", "--name-only", "--"];
+        diff.extend(wanted.iter().copied());
+        let staged = git(root, &diff)?;
         if staged.status.success() && text(&staged).is_empty() {
             return Ok(CommitOutcome::Empty);
         }
     }
-    let out = if merging { git(root, &["commit", "--no-edit"])? } else { git(root, &["commit", "-m", message])? };
+    let out = if merging {
+        git(root, &["commit", "--no-edit"])?
+    } else {
+        let mut command = vec!["commit", "-m", message, "--"];
+        command.extend(wanted.iter().copied());
+        git(root, &command)?
+    };
     if !out.status.success() {
         return Err(failed("cannot commit the row's changes", &out));
     }

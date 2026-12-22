@@ -1205,4 +1205,10 @@ impl Store {
     pub fn dir(&self) -> PathBuf {
         self.path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."))
     }
+
+    /// Files PEARL writes beside the log as a run's own state: the log, its
+    /// lease, its index and the queue journal. None of them is workspace work.
+    pub fn runtime_paths(&self) -> Vec<PathBuf> {
+        vec![self.path.clone(), self.path.with_extension("lock"), index_path(&self.path), self.state_path()]
+    }
 }

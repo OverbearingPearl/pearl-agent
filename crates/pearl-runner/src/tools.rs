@@ -12,6 +12,7 @@ use pearl_sandbox as sandbox;
 use pearl_sandbox::{ConfinedChild, Network, Policy};
 use pearl_tools::{EditTool, ReadTool, Scope, SearchTool, Tool, ToolOutput, Workspace, WriteTool};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -31,6 +32,27 @@ enum Ending {
     Stopped { still_running: bool },
 }
 
+/// A file's size and modification time, enough to tell whether a path that was
+/// dirty before the row started moved while the row ran.
+type Stamp = (u64, u128);
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+fn stamp(path: &Path) -> Stamp {
+    match std::fs::metadata(path) {
+        Ok(meta) => {
+            let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
+            (meta.len(), mtime)
+        }
+        Err(_) => (0, 0),
+    }
+}
+
 /// The tools one runner may call, bound to a workspace and a policy.
 pub struct ToolRegistry {
     workspace: Workspace,
@@ -44,8 +66,9 @@ pub struct ToolRegistry {
     task: String,
     /// Paths this row wrote, gathered from git as the row goes.
     touched: Vec<String>,
-    /// Paths already dirty when this row began; never claimed by the row.
-    base_dirty: std::collections::HashSet<String>,
+    /// Paths already dirty when this row began, with the stamp they had then;
+    /// a path whose stamp moves was changed by the row after all.
+    base_dirty: HashMap<String, Stamp>,
     /// Commits this row made through the commit tool.
     commits: u32,
     /// The row whose calls these are, when a row is running them. A shell
@@ -59,6 +82,9 @@ pub struct ToolRegistry {
     /// to it, so a row can be pointed at a topic's worktree and back again.
     home: PathBuf,
     home_scope: Scope,
+    /// PEARL's own runtime files (the log, its lease, index and journal):
+    /// they change while a row runs but are never the row's work.
+    ignored: Vec<PathBuf>,
 }
 
 impl ToolRegistry {
@@ -71,12 +97,13 @@ impl ToolRegistry {
             net: Network::Loopback,
             task: String::new(),
             touched: Vec::new(),
-            base_dirty: std::collections::HashSet::new(),
+            base_dirty: HashMap::new(),
             commits: 0,
             row: None,
             limit: None,
             home: root.to_path_buf(),
             home_scope,
+            ignored: Vec::new(),
         }
     }
 
@@ -96,7 +123,10 @@ impl ToolRegistry {
         };
         self.home_scope = scope;
         self.workspace = Workspace::new(root);
+        self.task.clear();
         self.touched.clear();
+        self.base_dirty.clear();
+        self.commits = 0;
     }
 
     /// A second registry for another line, sharing the workspace root and the
@@ -108,13 +138,20 @@ impl ToolRegistry {
             net: self.net,
             task: String::new(),
             touched: Vec::new(),
-            base_dirty: std::collections::HashSet::new(),
+            base_dirty: HashMap::new(),
             commits: 0,
             row: None,
             limit: self.limit,
             home: self.home.clone(),
             home_scope: self.home_scope.clone(),
+            ignored: self.ignored.clone(),
         }
+    }
+
+    /// Name files PEARL writes for itself, never workspace work.
+    pub fn with_ignored(mut self, paths: impl IntoIterator<Item = PathBuf>) -> Self {
+        self.ignored = paths.into_iter().collect();
+        self
     }
 
     /// Say where this launch's shell may reach. A launch nobody told keeps
@@ -156,15 +193,16 @@ impl ToolRegistry {
         }
     }
 
-    /// Commit everything the row left in its own worktree.
-    ///
-    /// A topic's worktree belongs to that topic alone and the default line
-    /// is serial, so there is no other line's staged or dirty file to dodge:
-    /// the tree is committed whole, and git's own index is the index.
+    /// Commit this row's own paths in its worktree, never the human's or
+    /// another line's dirty or staged files.
     async fn commit_own(&mut self, args: Value) -> ToolOutput {
         let root = self.workspace.root().to_path_buf();
         let message = args.get("message").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| self.commit_message(&root));
-        match pearl_tools::worktree::commit_worktree(&root, &message) {
+        let paths = self.paths_of(&self.task);
+        if paths.is_empty() {
+            return ToolOutput::ok(String::from("nothing to commit: this row has not changed any path"));
+        }
+        match pearl_tools::worktree::commit_paths(&root, &message, &paths) {
             Ok(pearl_tools::worktree::CommitOutcome::Empty) => ToolOutput::ok(String::from("nothing to commit: the tree matches HEAD")),
             Ok(pearl_tools::worktree::CommitOutcome::Committed { head, paths }) => {
                 self.commits += 1;
@@ -207,7 +245,12 @@ impl ToolRegistry {
     fn touch_dirty(&mut self) {
         let root = self.workspace.root().to_path_buf();
         for path in pearl_tools::worktree::dirty_paths(&root) {
-            if !self.base_dirty.contains(&path) {
+            let full = root.join(&path);
+            if self.ignored.iter().any(|ignored| same_path(&full, ignored)) {
+                continue;
+            }
+            let moved = self.base_dirty.get(&path).is_none_or(|before| *before != stamp(&full));
+            if moved {
                 self.touch(path);
             }
         }
@@ -277,12 +320,17 @@ impl ToolRegistry {
     /// one row touched rather than everything the run did.
     pub fn for_task(&mut self, task: impl Into<String>) {
         let task = task.into();
-        if task != self.task {
-            self.task = task;
-            self.touched.clear();
-            self.base_dirty = pearl_tools::worktree::dirty_paths(self.workspace.root()).into_iter().collect();
-            self.commits = 0;
-        }
+        self.task = task;
+        self.touched.clear();
+        let root = self.workspace.root().to_path_buf();
+        self.base_dirty = pearl_tools::worktree::dirty_paths(&root)
+            .into_iter()
+            .map(|path| {
+                let at = stamp(&root.join(&path));
+                (path, at)
+            })
+            .collect();
+        self.commits = 0;
     }
 
     /// The tool specs offered to the model: read, search, and the writers
@@ -326,7 +374,7 @@ impl ToolRegistry {
         if self.policy != Policy::ReadOnly {
             specs.push(ToolSpec::new(
                 "commit",
-                "Commit everything this line's worktree changed. A line's worktree belongs to that line alone, so the whole tree is committed; a line with nothing new reports that instead of failing. Optional `message`.",
+                "Commit the paths this row changed in its worktree; unrelated dirty or staged files are left alone. Optional `message`.",
                 json!({"type":"object","properties":{"message":{"type":"string"}}}),
             ));
         }
@@ -367,9 +415,7 @@ impl ToolRegistry {
         let mut output = self.run_capturing(command, &capture_name, &capture, policy, limit).await;
         let text = std::fs::read_to_string(&capture).unwrap_or_default();
         let _ = std::fs::remove_file(&capture);
-        if !output.is_error {
-            self.touch_dirty();
-        }
+        self.touch_dirty();
 
         const LIMIT: usize = 8000;
         const EDGE: usize = 3200;

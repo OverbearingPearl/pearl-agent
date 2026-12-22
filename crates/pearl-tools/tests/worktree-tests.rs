@@ -4,7 +4,9 @@
 
 #![cfg(not(windows))]
 
-use pearl_tools::worktree::{CommitOutcome, commit_worktree, conflict_paths, dirty_paths, discover, head_sha, in_merge, require};
+use pearl_tools::worktree::{
+    CommitOutcome, commit_paths, commit_worktree, conflict_paths, dirty_paths, discover, head_sha, in_merge, require,
+};
 use rstest::rstest;
 use std::path::Path;
 use std::process::Command;
@@ -123,6 +125,25 @@ fn given_changes_when_a_line_commits_then_the_commit_holds_every_path() {
     assert_eq!(commit_count(dir.path()), 2);
     let log = Command::new("git").arg("-C").arg(dir.path()).args(["log", "-1", "--format=%s"]).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&log.stdout).trim(), "main: change the files");
+}
+
+#[rstest]
+fn given_unrelated_staged_and_unstaged_work_when_paths_are_committed_then_only_those_paths_land() {
+    let dir = repo();
+    std::fs::write(dir.path().join("staged.txt"), "human staged").unwrap();
+    git(dir.path(), &["add", "staged.txt"]);
+    std::fs::write(dir.path().join("a.txt"), "row work").unwrap();
+    std::fs::write(dir.path().join("loose.txt"), "human loose").unwrap();
+
+    let outcome = commit_paths(dir.path(), "main: row work", &[String::from("a.txt"), String::from("a.txt")]).unwrap();
+    let CommitOutcome::Committed { paths, .. } = outcome else {
+        panic!("expected commit, got {outcome:?}");
+    };
+    assert_eq!(paths, ["a.txt"]);
+    assert_eq!(commit_count(dir.path()), 2);
+    assert_eq!(git_tip(dir.path(), &["diff", "--cached", "--name-only"]), "staged.txt");
+    let status = git_tip(dir.path(), &["status", "--porcelain"]);
+    assert!(status.contains("loose.txt"), "an unrelated unstaged file was committed: {status}");
 }
 
 #[rstest]

@@ -349,6 +349,7 @@ impl<P: Provider + Sync> Runner<P> {
         let tools = ToolRegistry::new(&root, policy)
             .with_net(self.net)
             .with_scope(scope)
+            .with_ignored(self.store.runtime_paths())
             .with_limit(Some(std::time::Duration::from_secs(COMMAND_LIMIT)));
         self.tools = Some(tools);
         self
@@ -984,11 +985,6 @@ impl<P: Provider + Sync> Runner<P> {
         if pearl_tools::worktree::discover(&root).is_none() {
             return Ok(());
         }
-        if let Some(tools) = self.tools.take() {
-            let mut tools = tools;
-            tools.for_root(&root);
-            self.tools = Some(tools);
-        }
         let title = self.queue.get(id).map(|n| n.title.lines().next().unwrap_or("row").to_string()).unwrap_or_else(|| String::from("row"));
         let message = format!("{}: {}", line.name, title);
         let mut changed = self.tools.as_ref().map(|t| t.paths_of(&id.to_string())).unwrap_or_default();
@@ -999,6 +995,11 @@ impl<P: Provider + Sync> Runner<P> {
         }
         if changed.is_empty() {
             return Ok(());
+        }
+        if let Some(tools) = self.tools.take() {
+            let mut tools = tools;
+            tools.for_root(&root);
+            self.tools = Some(tools);
         }
         for link in pearl_tools::worktree::gitlink_paths(&root) {
             if changed.iter().any(|p| *p == link) {
@@ -1144,6 +1145,7 @@ impl<P: Provider + Sync> Runner<P> {
             if let Some(root) = root {
                 tools.for_root(root);
             }
+            tools.for_task(id.to_string());
         }
         self.billed = self.queue.get(id).map(|n| n.bills.len()).unwrap_or(0);
         self.read = None;
@@ -1385,7 +1387,6 @@ impl<P: Provider + Sync> Runner<P> {
                 {
                     if let Some(tools) = &mut self.tools {
                         let tools_began = std::time::Instant::now();
-                        tools.for_task(id.to_string());
                         tools.for_row(self.queue.clone(), id);
                         let root = tools.root().to_path_buf();
                         let asked: Vec<(usize, Value)> = completion
