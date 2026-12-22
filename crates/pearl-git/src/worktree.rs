@@ -120,6 +120,20 @@ pub fn head_sha(dir: &Path) -> Option<String> {
     (!sha.is_empty()).then_some(sha)
 }
 
+/// How many commits a checkout gained on top of `before`, whoever made
+/// them: a row commits through its own tool or in a shell, and the branch is
+/// the one record of what the row's work came to.
+pub fn commits_since(dir: &Path, before: &str) -> u32 {
+    let range = format!("{before}..HEAD");
+    let Ok(out) = git(dir, &["rev-list", "--count", &range]) else {
+        return 0;
+    };
+    if !out.status.success() {
+        return 0;
+    }
+    text(&out).parse().unwrap_or(0)
+}
+
 /// Paths a checkout has changed relative to its index and HEAD: staged,
 /// unstaged and untracked, excluding pearl's own scratch files. Read from
 /// git, so nothing private has to remember what a row wrote. Untracked files

@@ -216,6 +216,10 @@ pub struct Runner<P: Provider> {
     /// The task in flight. The digest leaves it and its parts out: a task is
     /// not told what it is about to do.
     task: Option<NodeId>,
+    /// The commit the row in flight's line stood on when the row began. What
+    /// the branch gained by the row's end is the row's commits, whether they
+    /// were made through the commit tool or in a shell.
+    row_head: Option<String>,
     /// The request of the task in flight: the task, its sequence in the log,
     /// and the words the human used. The kept tail of a fold is rounds of
     /// answers, so a summary can stand in for the question too -- and a model
@@ -297,6 +301,7 @@ impl<P: Provider + Sync> Runner<P> {
             net: Network::Loopback,
             topic: None,
             task: None,
+            row_head: None,
             request: None,
             billed: 0,
             read: None,
@@ -902,6 +907,7 @@ impl<P: Provider + Sync> Runner<P> {
             meter: self.meter,
             topic: None,
             task: None,
+            row_head: None,
             request: None,
             billed: 0,
             read: None,
@@ -1068,6 +1074,7 @@ impl<P: Provider + Sync> Runner<P> {
     /// whichever way the row ended. Nothing merges: the line's branch is the
     /// human's to merge with git.
     fn after_row(&mut self, id: NodeId) -> Result<(), RunnerError> {
+        let before = self.row_head.take();
         let Some(line) = self.queue.line_of(id).and_then(|lid| self.queue.line(lid)) else {
             return Ok(());
         };
@@ -1089,8 +1096,14 @@ impl<P: Provider + Sync> Runner<P> {
                 changed.push(path);
             }
         }
+        // What the branch gained while this row held the line. A row that
+        // committed in a shell leaves no count in its tools, and the branch is
+        // the one record of the work either way: the badge and the merge back
+        // both read this, not the number of times a tool was called.
+        let gained = before.as_deref().map(|head| pearl_git::worktree::commits_since(&root, head)).unwrap_or(0);
         let conflicts = if pearl_git::worktree::in_merge(&root) { pearl_git::worktree::conflict_paths(&root) } else { Vec::new() };
         if changed.is_empty() && conflicts.is_empty() {
+            self.count_row_commits(id, &line, gained);
             return Ok(());
         }
         if let Some(tools) = self.tools.take() {
@@ -1114,8 +1127,6 @@ impl<P: Provider + Sync> Runner<P> {
             Ok(pearl_git::worktree::CommitOutcome::Committed { head, paths }) => {
                 let short: String = head.chars().take(7).collect();
                 let _ = self.queue.notice_topic(id, 0, format!("git: committed {} path(s) on {} as {short}", paths.len(), line.branch));
-                let before = self.queue.get(id).and_then(|n| n.commits).unwrap_or(0);
-                let _ = self.queue.commits_to(id, Some(before + 1));
                 let mut all = self.queue.get(id).map(|n| n.changed_paths.clone()).unwrap_or_default();
                 for path in paths {
                     if !all.contains(&path) {
@@ -1123,13 +1134,6 @@ impl<P: Provider + Sync> Runner<P> {
                     }
                 }
                 let _ = self.queue.changed_to(id, all);
-                // The work is committed on the line's branch: ask for it to be
-                // merged back into the current branch. A linked worktree is a
-                // line of its own; the default line already is the current
-                // branch and has nothing to merge back.
-                if line.linked {
-                    self.queue.request_merge(line.id);
-                }
             }
             Ok(pearl_git::worktree::CommitOutcome::Conflicts(paths)) => {
                 let list = paths.join(", ");
@@ -1151,7 +1155,25 @@ impl<P: Provider + Sync> Runner<P> {
                 let _ = self.queue.notice_topic(id, 0, format!("git: could not commit this row: {e}"));
             }
         }
+        let gained = before.as_deref().map(|head| pearl_git::worktree::commits_since(&root, head)).unwrap_or(0);
+        self.count_row_commits(id, &line, gained);
         Ok(())
+    }
+
+    /// How many commits this row left on its line's branch, counted in git
+    /// rather than in the tools: a row that commits in a shell makes the same
+    /// commit as one that calls the commit tool, and the line's branch is the
+    /// record of it. A linked worktree is a line of its own whose work is
+    /// merged back; the default line already is the current branch and has
+    /// nothing to merge.
+    fn count_row_commits(&self, id: NodeId, line: &pearl_core::Line, gained: u32) {
+        if gained == 0 {
+            return;
+        }
+        let _ = self.queue.commits_to(id, Some(gained));
+        if line.linked {
+            self.queue.request_merge(line.id);
+        }
     }
 
     /// Tell the surface which submodule this row's line is working in, from
@@ -1330,9 +1352,12 @@ impl<P: Provider + Sync> Runner<P> {
                 }
             }
         }
+        let row_root = line.as_ref().map(|l| PathBuf::from(&l.path)).filter(|p| !p.as_os_str().is_empty()).or_else(|| self.root.clone());
+        // Where the line stood as the row was handed its work: what the branch
+        // gains by the row's end is the row's commits, whoever made them.
+        self.row_head = row_root.as_deref().and_then(pearl_git::worktree::head_sha);
         if let Some(tools) = self.tools.as_mut() {
-            let root = line.as_ref().map(|l| PathBuf::from(&l.path)).filter(|p| !p.as_os_str().is_empty()).or_else(|| self.root.clone());
-            if let Some(root) = root {
+            if let Some(root) = row_root {
                 tools.for_root(root);
             }
             tools.for_task(id.to_string());
