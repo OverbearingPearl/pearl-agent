@@ -732,6 +732,7 @@ impl App {
     }
 
     fn fork_line(&mut self, target: &pearl_core::Line) -> (NodeId, String, String) {
+        let lines = self.queue.lines();
         // Forking a numbered sibling keeps the family together: `rust-2`
         // forks `rust-3`, never the nested `rust-2-2`. Only a real numbered
         // line whose root exists is read that way.
@@ -739,7 +740,7 @@ impl App {
             Some((head, tail))
                 if !head.is_empty()
                     && tail.parse::<u32>().is_ok_and(|n| n >= 2)
-                    && self.queue.lines().iter().any(|l| l.name == head) =>
+                    && lines.iter().any(|l| l.name == head) =>
             {
                 head
             }
@@ -747,11 +748,11 @@ impl App {
         };
         let mut n = 2;
         let mut name = format!("{root}-{n}");
-        while self.queue.lines().iter().any(|l| l.name == name) {
+        while lines.iter().any(|l| l.name == name) {
             n += 1;
             name = format!("{root}-{n}");
         }
-        let branch = self.unique_branch(&format!("pearl/{}", self.auto_slug(&name)));
+        let branch = self.unique_branch(&format!("pearl/{}", self.auto_slug(&name)), &lines);
         let repo = if target.repo.is_empty() {
             self.line_repos
                 .first()
@@ -835,8 +836,7 @@ impl App {
         }
     }
 
-    fn unique_branch(&self, wanted: &str) -> String {
-        let lines = self.queue.lines();
+    fn unique_branch(&self, wanted: &str, lines: &[pearl_core::Line]) -> String {
         if !lines.iter().any(|l| l.branch == wanted) {
             return wanted.to_string();
         }
