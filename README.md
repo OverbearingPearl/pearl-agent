@@ -78,6 +78,12 @@ pearl-chat "summarize this repo"
   macOS, Linux and Windows; a row's end commits on its line's branch, and
   history, merging and worktree cleanup are git's own (`reset`, `revert`,
   `restore`, `merge`, `worktree remove`).
+- Git-native runtime hygiene: on launch PEARL checks the current repository and
+  every submodule with git's own ignore rules, offers to add any missing lines
+  to `.gitignore`, and then asks whether to commit that change on its own.
+  Disposable scratch stays hidden under `.pearl-*`; logs and state that grow
+  with use stay visible as `pearl-log*` and `pearl-state*`; configuration is
+  not swept into `.gitignore` for you.
 - A protocol-neutral provider contract with OpenAI-compatible chat completions,
   OpenAI Responses, Anthropic Messages, and native Gemini `generateContent`
   wires: DeepSeek first (default `deepseek-flash` on `https://api.deepseek.com`), any compatible endpoint by URL.

@@ -4,6 +4,7 @@
 //! directory and with inherited repository overrides removed: a `GIT_DIR` in
 //! the shell that launched Pearl names someone else's repository.
 
+pub mod ignore;
 pub mod place;
 pub mod worktree;
 

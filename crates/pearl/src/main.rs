@@ -9,6 +9,7 @@
 //! its own endpoint -- and a local server that wants no key is not a reason to
 //! refuse to run.
 
+use std::io::IsTerminal;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
@@ -49,6 +50,22 @@ fn absolute_root(root: PathBuf) -> Result<PathBuf> {
     }
     pearl_git::worktree::require(&path).map_err(anyhow::Error::new)?;
     Ok(path)
+}
+
+/// Keep Pearl's own log, state and scratch files out of the human's git.
+///
+/// The check runs before the surface takes the terminal: ordinary line mode
+/// can ask two yes/no questions, and a launch without a terminal is not
+/// stopped by a prompt nobody can answer.
+fn check_ignored(root: &std::path::Path) {
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        return;
+    }
+    let mut input = std::io::stdin().lock();
+    let mut out = std::io::stdout().lock();
+    if let Err(e) = pearl_git::ignore::offer(root, &mut input, &mut out) {
+        eprintln!("ignore check: {e}");
+    }
 }
 
 /// Draw the log's list as the surface would, and print it.
@@ -198,6 +215,7 @@ async fn price_refresh() -> Result<()> {
 /// terminal and the same queue.
 fn surface(path: PathBuf, root: PathBuf, resumed: bool, named: bool, network: Network) -> Result<()> {
     let root = absolute_root(root)?;
+    check_ignored(&root);
     announce_large_log(&path);
     let queue = Queue::new();
     let house = pearl_provider::auth::provider_name(&pearl_provider::auth::host_of(&base_url()));
@@ -434,6 +452,7 @@ fn no_log(path: &std::path::Path) -> anyhow::Error {
 #[allow(clippy::too_many_arguments)]
 async fn run(task: String, model: String, log: PathBuf, root: PathBuf, resumed: bool, named: bool, network: Network) -> Result<()> {
     let root = absolute_root(root)?;
+    check_ignored(&root);
     announce_large_log(&log);
     let house = pearl_provider::auth::provider_name(&pearl_provider::auth::host_of(&base_url()));
     let settings = pearl_agent::knobs(&model, &house);
