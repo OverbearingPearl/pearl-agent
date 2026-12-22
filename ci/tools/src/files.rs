@@ -21,16 +21,9 @@ pub fn tracked(root: &Path) -> Result<Vec<String>> {
         .output()
         .context("running git ls-files (is this a git repository?)")?;
     if !out.status.success() {
-        bail!(
-            "git ls-files failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        bail!("git ls-files failed: {}", String::from_utf8_lossy(&out.stderr));
     }
-    let mut files: Vec<String> = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(|l| l.to_string())
-        .filter(|l| !l.is_empty())
-        .collect();
+    let mut files: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(|l| l.to_string()).filter(|l| !l.is_empty()).collect();
     files.sort();
     files.dedup();
     Ok(files)
@@ -53,10 +46,7 @@ pub fn classify(cfg: &Config, path: &str) -> Option<&'static str> {
     if under(&cfg.tooling_dir) || under("tools") {
         return Some("tooling");
     }
-    let is_test = under(&cfg.test_dir)
-        || p.contains("/tests/")
-        || p.ends_with("-tests.rs")
-        || p.ends_with("_tests.rs");
+    let is_test = under(&cfg.test_dir) || p.contains("/tests/") || p.ends_with("-tests.rs") || p.ends_with("_tests.rs");
     if is_test {
         return Some("test");
     }
@@ -112,11 +102,7 @@ pub fn cli(cfg: &Config, root: &Path, args: &[String]) -> Result<()> {
         return Ok(());
     }
     for class in CLASSES {
-        let members: Vec<&String> = rows
-            .iter()
-            .filter(|(_, c)| *c == class)
-            .map(|(f, _)| f)
-            .collect();
+        let members: Vec<&String> = rows.iter().filter(|(_, c)| *c == class).map(|(f, _)| f).collect();
         println!("{class} ({}):", members.len());
         for f in members {
             println!("  {f}");
@@ -162,10 +148,7 @@ pub fn explain(cfg: &Config, _root: &Path, args: &[String]) -> Result<()> {
                     println!("  may require: {}", p.may_require.join(", "));
                     println!("  headers require: {}", p.headers_require.join(", "));
                     println!("  headers forbid: {}", p.headers_forbid.join(", "));
-                    println!(
-                        "  commentary: min {} max {}",
-                        p.commentary_min, p.commentary_max
-                    );
+                    println!("  commentary: min {} max {}", p.commentary_min, p.commentary_max);
                 }
             }
         }

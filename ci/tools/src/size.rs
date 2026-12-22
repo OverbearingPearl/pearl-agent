@@ -14,23 +14,14 @@ use std::path::Path;
 
 pub fn cli(cfg: &Config, root: &Path, _args: &[String]) -> Result<()> {
     let all = tracked(root)?;
-    let skip: Vec<Regex> = cfg
-        .size
-        .skip
-        .iter()
-        .filter_map(|p| Regex::new(p).ok())
-        .collect();
+    let skip: Vec<Regex> = cfg.size.skip.iter().filter_map(|p| Regex::new(p).ok()).collect();
     let mut files: Vec<(String, Vec<String>)> = Vec::new();
 
     for f in &all {
         if !f.ends_with(".rs") {
             continue;
         }
-        let in_dir = cfg
-            .size
-            .directories
-            .iter()
-            .any(|d| d == "." || f.starts_with(&format!("{d}/")));
+        let in_dir = cfg.size.directories.iter().any(|d| d == "." || f.starts_with(&format!("{d}/")));
         if !in_dir {
             continue;
         }
@@ -53,10 +44,7 @@ pub fn cli(cfg: &Config, root: &Path, _args: &[String]) -> Result<()> {
     println!();
 
     // Large modules.
-    let mut large: Vec<&(String, Vec<String>)> = files
-        .iter()
-        .filter(|(_, s)| s.len() >= cfg.size.large)
-        .collect();
+    let mut large: Vec<&(String, Vec<String>)> = files.iter().filter(|(_, s)| s.len() >= cfg.size.large).collect();
     large.sort_by_key(|(_, s)| std::cmp::Reverse(s.len()));
     println!("large modules (>= {} significant lines):", cfg.size.large);
     if large.is_empty() {
@@ -94,11 +82,7 @@ pub fn cli(cfg: &Config, root: &Path, _args: &[String]) -> Result<()> {
     let mut shown = 0;
     let mut dedup: std::collections::HashSet<(String, String)> = Default::default();
     for (a, b, w) in &runs {
-        let pair = if a < b {
-            (a.clone(), b.clone())
-        } else {
-            (b.clone(), a.clone())
-        };
+        let pair = if a < b { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) };
         if dedup.insert(pair) {
             println!("  {a} <-> {b}  ({w}+ lines)");
             shown += 1;

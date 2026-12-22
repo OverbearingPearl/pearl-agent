@@ -34,34 +34,18 @@ pub struct Finding {
 
 impl Finding {
     pub fn error(check: &str, file: &str, line: usize, message: impl Into<String>) -> Self {
-        Self {
-            severity: Severity::Error,
-            check: check.to_string(),
-            file: file.to_string(),
-            line,
-            message: message.into(),
-        }
+        Self { severity: Severity::Error, check: check.to_string(), file: file.to_string(), line, message: message.into() }
     }
 
     pub fn warn(check: &str, file: &str, line: usize, message: impl Into<String>) -> Self {
-        Self {
-            severity: Severity::Warn,
-            ..Self::error(check, file, line, message)
-        }
+        Self { severity: Severity::Warn, ..Self::error(check, file, line, message) }
     }
 
     /// The tab-separated record the orchestrator parses. Tabs and newlines in
     /// a message are flattened so one finding stays one line.
     pub fn emit(&self) {
         let msg = self.message.replace(['\t', '\n', '\r'], " ");
-        println!(
-            "{}\t{}\t{}\t{}\t{}",
-            self.severity.tag(),
-            self.check,
-            self.file,
-            self.line,
-            msg
-        );
+        println!("{}\t{}\t{}\t{}\t{}", self.severity.tag(), self.check, self.file, self.line, msg);
     }
 }
 

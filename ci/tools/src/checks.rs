@@ -13,13 +13,7 @@ use regex::Regex;
 use std::path::Path;
 
 /// Run one structural check by name and emit its findings.
-pub fn dispatch(
-    name: &str,
-    cfg: &Config,
-    root: &Path,
-    suite: &Path,
-    rest: &[String],
-) -> Result<()> {
+pub fn dispatch(name: &str, cfg: &Config, root: &Path, suite: &Path, rest: &[String]) -> Result<()> {
     let files = positional(rest);
     let findings = match name {
         "blank-lines" => blank_lines(cfg, root, &files),
@@ -77,9 +71,7 @@ fn lines(text: &str) -> Vec<&str> {
     // A CRLF file would otherwise count its carriage return as a column, and a
     // single root cause (the line endings) would report as two different
     // findings. `text-hygiene` owns that finding; every other check sees lines.
-    text.split('\n')
-        .map(|l| l.strip_suffix('\r').unwrap_or(l))
-        .collect()
+    text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect()
 }
 
 // --- 03 blank-lines -------------------------------------------------------
@@ -94,12 +86,7 @@ fn blank_lines(_cfg: &Config, root: &Path, files: &[String]) -> Vec<Finding> {
         for (i, line) in ls.iter().enumerate() {
             let blank = line.trim().is_empty();
             if leading && blank {
-                out.push(Finding::error(
-                    "blank-lines",
-                    f,
-                    i + 1,
-                    "file opens with a blank line",
-                ));
+                out.push(Finding::error("blank-lines", f, i + 1, "file opens with a blank line"));
                 leading = false;
             }
             if !blank {
@@ -108,12 +95,7 @@ fn blank_lines(_cfg: &Config, root: &Path, files: &[String]) -> Vec<Finding> {
             } else {
                 run += 1;
                 if run == 3 {
-                    out.push(Finding::error(
-                        "blank-lines",
-                        f,
-                        i + 1,
-                        "three consecutive blank lines",
-                    ));
+                    out.push(Finding::error("blank-lines", f, i + 1, "three consecutive blank lines"));
                 }
             }
         }
@@ -137,19 +119,9 @@ fn header_comment(cfg: &Config, root: &Path, files: &[String]) -> Vec<Finding> {
             Some(l) if l.starts_with("//!") => {}
             Some(l) if l.starts_with("//") && !needs_doc => {}
             Some(l) if l.starts_with("//") => {
-                out.push(Finding::error(
-                    "header-comment",
-                    f,
-                    1,
-                    "a business module opens with a `//!` module doc, not a plain comment",
-                ));
+                out.push(Finding::error("header-comment", f, 1, "a business module opens with a `//!` module doc, not a plain comment"));
             }
-            _ => out.push(Finding::error(
-                "header-comment",
-                f,
-                1,
-                "file has no header comment",
-            )),
+            _ => out.push(Finding::error("header-comment", f, 1, "file has no header comment")),
         }
     }
     out
@@ -181,11 +153,7 @@ fn comment_width(cfg: &Config, root: &Path, files: &[String]) -> Vec<Finding> {
                     "comment-width",
                     f,
                     i + 1,
-                    format!(
-                        "comment is {} columns, limit is {}",
-                        line.chars().count(),
-                        cfg.comment_width
-                    ),
+                    format!("comment is {} columns, limit is {}", line.chars().count(), cfg.comment_width),
                 ));
             }
         }
@@ -197,15 +165,8 @@ fn comment_width(cfg: &Config, root: &Path, files: &[String]) -> Vec<Finding> {
 
 fn banned_construct(cfg: &Config, root: &Path, files: &[String]) -> Vec<Finding> {
     let mut out = Vec::new();
-    let compiled: Vec<(Regex, &str)> = cfg
-        .banned
-        .iter()
-        .filter_map(|b| {
-            Regex::new(&b.pattern)
-                .ok()
-                .map(|r| (r, b.suggestion.as_str()))
-        })
-        .collect();
+    let compiled: Vec<(Regex, &str)> =
+        cfg.banned.iter().filter_map(|b| Regex::new(&b.pattern).ok().map(|r| (r, b.suggestion.as_str()))).collect();
     for f in files {
         if classify(cfg, f) == Some("vendor") {
             continue;
@@ -214,12 +175,7 @@ fn banned_construct(cfg: &Config, root: &Path, files: &[String]) -> Vec<Finding>
         for (i, line) in lines(&text).iter().enumerate() {
             for (re, suggestion) in &compiled {
                 if re.is_match(line) {
-                    out.push(Finding::error(
-                        "banned-construct",
-                        f,
-                        i + 1,
-                        format!("banned construct: {suggestion}"),
-                    ));
+                    out.push(Finding::error("banned-construct", f, i + 1, format!("banned construct: {suggestion}")));
                 }
             }
         }
@@ -255,12 +211,7 @@ fn meta_info(_cfg: &Config, root: &Path) -> Vec<Finding> {
         };
         for key in ["name", "version", "license", "description", "edition"] {
             if !pkg.contains_key(key) {
-                out.push(Finding::error(
-                    "meta-info",
-                    &f,
-                    1,
-                    format!("[package] is missing `{key}`"),
-                ));
+                out.push(Finding::error("meta-info", &f, 1, format!("[package] is missing `{key}`")));
             }
         }
     }
@@ -276,17 +227,9 @@ fn module_name(_cfg: &Config, _root: &Path, files: &[String]) -> Vec<Finding> {
         if !f.ends_with(".rs") {
             continue;
         }
-        let stem = Path::new(f)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("");
+        let stem = Path::new(f).file_stem().and_then(|s| s.to_str()).unwrap_or("");
         if !re.is_match(stem) {
-            out.push(Finding::error(
-                "module-name",
-                f,
-                1,
-                format!("module file name `{stem}` is not lower snake_case"),
-            ));
+            out.push(Finding::error("module-name", f, 1, format!("module file name `{stem}` is not lower snake_case")));
         }
     }
     out
@@ -300,11 +243,7 @@ fn crate_prefix(cfg: &Config, root: &Path) -> Vec<Finding> {
         return out;
     }
     for (f, v) in manifests(root) {
-        let Some(name) = v
-            .get("package")
-            .and_then(|p| p.get("name"))
-            .and_then(|n| n.as_str())
-        else {
+        let Some(name) = v.get("package").and_then(|p| p.get("name")).and_then(|n| n.as_str()) else {
             continue;
         };
         // Classify the crate by where its source lives, not by the manifest
@@ -317,10 +256,7 @@ fn crate_prefix(cfg: &Config, root: &Path) -> Vec<Finding> {
                 "crate-prefix",
                 &f,
                 1,
-                format!(
-                    "business crate `{name}` does not carry the `{}` prefix",
-                    cfg.crate_prefix
-                ),
+                format!("business crate `{name}` does not carry the `{}` prefix", cfg.crate_prefix),
             ));
         }
     }
@@ -350,23 +286,13 @@ fn naming(_cfg: &Config, root: &Path, files: &[String]) -> Vec<Finding> {
             for cap in ty.captures_iter(line) {
                 let name = &cap[1];
                 if !camel.is_match(name) {
-                    out.push(Finding::error(
-                        "naming",
-                        f,
-                        i + 1,
-                        format!("type `{name}` is not CamelCase"),
-                    ));
+                    out.push(Finding::error("naming", f, i + 1, format!("type `{name}` is not CamelCase")));
                 }
             }
             for cap in fnre.captures_iter(line) {
                 let name = &cap[1];
                 if !snake.is_match(name) {
-                    out.push(Finding::error(
-                        "naming",
-                        f,
-                        i + 1,
-                        format!("function `{name}` is not snake_case"),
-                    ));
+                    out.push(Finding::error("naming", f, i + 1, format!("function `{name}` is not snake_case")));
                 }
             }
         }
@@ -383,20 +309,12 @@ fn test_suffix(cfg: &Config, _root: &Path, files: &[String]) -> Vec<Finding> {
             continue;
         }
         let class = classify(cfg, f);
-        let stem = Path::new(f)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("");
+        let stem = Path::new(f).file_stem().and_then(|s| s.to_str()).unwrap_or("");
         // A file named like a test must live in the test class; a business
         // module must not wear the test suffix.
         let looks_test = stem.ends_with("-tests") || stem.ends_with("_tests");
         if looks_test && class != Some("test") {
-            out.push(Finding::error(
-                "test-suffix",
-                f,
-                1,
-                "a `-tests` file is not in the test class",
-            ));
+            out.push(Finding::error("test-suffix", f, 1, "a `-tests` file is not in the test class"));
         }
     }
     out
@@ -406,11 +324,7 @@ fn test_suffix(cfg: &Config, _root: &Path, files: &[String]) -> Vec<Finding> {
 
 fn workspace_crates(root: &Path) -> Vec<(String, String, Vec<String>)> {
     // (crate name, manifest path, dependency crate names) from cargo metadata.
-    let Ok(meta) = cargo_metadata::MetadataCommand::new()
-        .current_dir(root)
-        .no_deps()
-        .exec()
-    else {
+    let Ok(meta) = cargo_metadata::MetadataCommand::new().current_dir(root).no_deps().exec() else {
         return Vec::new();
     };
     let members: std::collections::HashSet<_> = meta.workspace_members.iter().collect();
@@ -427,29 +341,22 @@ fn workspace_crates(root: &Path) -> Vec<(String, String, Vec<String>)> {
 }
 
 fn class_of_manifest(cfg: &Config, root: &Path, manifest: &str) -> &'static str {
-    let rel = Path::new(manifest)
-        .strip_prefix(root)
-        .map(|p| p.to_string_lossy().replace('\\', "/"))
-        .unwrap_or_else(|_| manifest.to_string());
+    let rel =
+        Path::new(manifest).strip_prefix(root).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| manifest.to_string());
     classify(cfg, &rel).unwrap_or("business")
 }
 
 fn dependency_direction(cfg: &Config, root: &Path) -> Vec<Finding> {
     let mut out = Vec::new();
     let crates = workspace_crates(root);
-    let class_by_name: std::collections::HashMap<String, &'static str> = crates
-        .iter()
-        .map(|(name, manifest, _)| (name.clone(), class_of_manifest(cfg, root, manifest)))
-        .collect();
+    let class_by_name: std::collections::HashMap<String, &'static str> =
+        crates.iter().map(|(name, manifest, _)| (name.clone(), class_of_manifest(cfg, root, manifest))).collect();
     for (name, manifest, deps) in &crates {
         let class = class_by_name.get(name).copied().unwrap_or("business");
         let Some(profile) = cfg.profiles.get(class) else {
             continue;
         };
-        let rel = Path::new(manifest)
-            .strip_prefix(root)
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_else(|_| manifest.clone());
+        let rel = Path::new(manifest).strip_prefix(root).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| manifest.clone());
         for dep in deps {
             let Some(dep_class) = class_by_name.get(dep) else {
                 continue;
@@ -477,31 +384,16 @@ fn msrv(cfg: &Config, root: &Path, suite: &Path) -> Vec<Finding> {
     // a fact about the suite: `ci/tools` is built by the suite, not by the
     // repository's build.
     let inside_suite = |f: &str| {
-        let rel = suite
-            .strip_prefix(root)
-            .map(|p| p.to_string_lossy().replace('\\', "/"))
-            .unwrap_or_default();
+        let rel = suite.strip_prefix(root).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
         !rel.is_empty() && (f == rel || f.starts_with(&format!("{rel}/")))
     };
     for (f, v) in manifests(root) {
         if inside_suite(&f) {
             continue;
         }
-        if let Some(rv) = v
-            .get("package")
-            .and_then(|p| p.get("rust-version"))
-            .and_then(|x| x.as_str())
-        {
+        if let Some(rv) = v.get("package").and_then(|p| p.get("rust-version")).and_then(|x| x.as_str()) {
             if parse_ver(rv) < floor {
-                out.push(Finding::error(
-                    "msrv",
-                    &f,
-                    1,
-                    format!(
-                        "rust-version {rv} is below this repository's floor {}",
-                        cfg.msrv
-                    ),
-                ));
+                out.push(Finding::error("msrv", &f, 1, format!("rust-version {rv} is below this repository's floor {}", cfg.msrv)));
             }
         }
     }
@@ -510,11 +402,7 @@ fn msrv(cfg: &Config, root: &Path, suite: &Path) -> Vec<Finding> {
 
 fn parse_ver(s: &str) -> (u64, u64, u64) {
     let mut it = s.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
-    (
-        it.next().unwrap_or(0),
-        it.next().unwrap_or(0),
-        it.next().unwrap_or(0),
-    )
+    (it.next().unwrap_or(0), it.next().unwrap_or(0), it.next().unwrap_or(0))
 }
 
 // --- 14 edition -----------------------------------------------------------
@@ -522,18 +410,9 @@ fn parse_ver(s: &str) -> (u64, u64, u64) {
 fn edition(cfg: &Config, root: &Path) -> Vec<Finding> {
     let mut out = Vec::new();
     for (f, v) in manifests(root) {
-        if let Some(ed) = v
-            .get("package")
-            .and_then(|p| p.get("edition"))
-            .and_then(|x| x.as_str())
-        {
+        if let Some(ed) = v.get("package").and_then(|p| p.get("edition")).and_then(|x| x.as_str()) {
             if ed != cfg.edition {
-                out.push(Finding::error(
-                    "edition",
-                    &f,
-                    1,
-                    format!("edition {ed} differs from the configured {}", cfg.edition),
-                ));
+                out.push(Finding::error("edition", &f, 1, format!("edition {ed} differs from the configured {}", cfg.edition)));
             }
         }
     }
@@ -550,46 +429,21 @@ fn text_hygiene(cfg: &Config, root: &Path, files: &[String]) -> Vec<Finding> {
         }
         let Some(text) = read(root, f) else { continue };
         if text.contains('\r') {
-            out.push(Finding::error(
-                "text-hygiene",
-                f,
-                1,
-                "file has CRLF line endings",
-            ));
+            out.push(Finding::error("text-hygiene", f, 1, "file has CRLF line endings"));
         }
         if !text.is_empty() && !text.ends_with('\n') {
-            out.push(Finding::error(
-                "text-hygiene",
-                f,
-                lines(&text).len(),
-                "file does not end with a newline",
-            ));
+            out.push(Finding::error("text-hygiene", f, lines(&text).len(), "file does not end with a newline"));
         }
         if text.ends_with("\n\n") {
-            out.push(Finding::error(
-                "text-hygiene",
-                f,
-                lines(&text).len(),
-                "file ends with more than one newline",
-            ));
+            out.push(Finding::error("text-hygiene", f, lines(&text).len(), "file ends with more than one newline"));
         }
         for (i, line) in lines(&text).iter().enumerate() {
             let trimmed = line.trim_end_matches('\r');
             if trimmed != trimmed.trim_end() {
-                out.push(Finding::error(
-                    "text-hygiene",
-                    f,
-                    i + 1,
-                    "trailing whitespace",
-                ));
+                out.push(Finding::error("text-hygiene", f, i + 1, "trailing whitespace"));
             }
             if trimmed.contains('\t') {
-                out.push(Finding::warn(
-                    "text-hygiene",
-                    f,
-                    i + 1,
-                    "tab character (rustfmt uses spaces)",
-                ));
+                out.push(Finding::warn("text-hygiene", f, i + 1, "tab character (rustfmt uses spaces)"));
             }
         }
     }
@@ -602,48 +456,25 @@ fn policy(cfg: &Config, root: &Path) -> Vec<Finding> {
     let mut out = Vec::new();
     for class in files::CLASSES {
         if !cfg.profiles.contains_key(class) {
-            out.push(Finding::error(
-                "policy",
-                "config/ci.toml",
-                1,
-                format!("class `{class}` has no profile"),
-            ));
+            out.push(Finding::error("policy", "config/ci.toml", 1, format!("class `{class}` has no profile")));
         }
     }
-    let known: std::collections::HashSet<String> = workspace_crates(root)
-        .into_iter()
-        .map(|(n, _, _)| n)
-        .collect();
+    let known: std::collections::HashSet<String> = workspace_crates(root).into_iter().map(|(n, _, _)| n).collect();
     for layer in &cfg.layers.order {
         if !cfg.layers.members.contains_key(layer) {
-            out.push(Finding::error(
-                "policy",
-                "config/ci.toml",
-                1,
-                format!("layer `{layer}` is in the order but has no members"),
-            ));
+            out.push(Finding::error("policy", "config/ci.toml", 1, format!("layer `{layer}` is in the order but has no members")));
         }
     }
     for (layer, crates) in &cfg.layers.members {
         for c in crates {
             if !known.is_empty() && !known.contains(c) {
-                out.push(Finding::error(
-                    "policy",
-                    "config/ci.toml",
-                    1,
-                    format!("layer `{layer}` names unknown crate `{c}`"),
-                ));
+                out.push(Finding::error("policy", "config/ci.toml", 1, format!("layer `{layer}` names unknown crate `{c}`")));
             }
         }
     }
     for b in &cfg.banned {
         if Regex::new(&b.pattern).is_err() {
-            out.push(Finding::error(
-                "policy",
-                "config/ci.toml",
-                1,
-                format!("banned pattern does not compile: {}", b.pattern),
-            ));
+            out.push(Finding::error("policy", "config/ci.toml", 1, format!("banned pattern does not compile: {}", b.pattern)));
         }
     }
     out
@@ -675,10 +506,7 @@ fn project_neutral(cfg: &Config, root: &Path, suite: &Path) -> Vec<Finding> {
                             "project-neutral",
                             &f,
                             i + 1,
-                            format!(
-                                "the suite names the project prefix `{}`; keep it generic",
-                                cfg.crate_prefix
-                            ),
+                            format!("the suite names the project prefix `{}`; keep it generic", cfg.crate_prefix),
                         ));
                     }
                 }
@@ -706,10 +534,7 @@ fn doc_links(_cfg: &Config, root: &Path) -> Vec<Finding> {
         for (i, line) in lines(&text).iter().enumerate() {
             for cap in link.captures_iter(line) {
                 let target = &cap[1];
-                if target.starts_with("http://")
-                    || target.starts_with("https://")
-                    || target.starts_with("mailto:")
-                {
+                if target.starts_with("http://") || target.starts_with("https://") || target.starts_with("mailto:") {
                     continue;
                 }
                 let (path_part, anchor) = match target.split_once('#') {
@@ -719,29 +544,15 @@ fn doc_links(_cfg: &Config, root: &Path) -> Vec<Finding> {
                 if !path_part.is_empty() {
                     let resolved = root.join(dir).join(path_part);
                     if !resolved.exists() {
-                        out.push(Finding::error(
-                            "doc-links",
-                            &f,
-                            i + 1,
-                            format!("broken link target `{target}`"),
-                        ));
+                        out.push(Finding::error("doc-links", &f, i + 1, format!("broken link target `{target}`")));
                         continue;
                     }
                 }
                 if let Some(anchor) = anchor {
-                    let target_file = if path_part.is_empty() {
-                        root.join(&f)
-                    } else {
-                        root.join(dir).join(path_part)
-                    };
+                    let target_file = if path_part.is_empty() { root.join(&f) } else { root.join(dir).join(path_part) };
                     if let Ok(body) = std::fs::read_to_string(&target_file) {
                         if !has_anchor(&body, anchor) {
-                            out.push(Finding::error(
-                                "doc-links",
-                                &f,
-                                i + 1,
-                                format!("broken anchor `#{anchor}` in `{target}`"),
-                            ));
+                            out.push(Finding::error("doc-links", &f, i + 1, format!("broken anchor `#{anchor}` in `{target}`")));
                         }
                     }
                 }
@@ -787,10 +598,7 @@ fn header_name(_cfg: &Config, root: &Path, files: &[String]) -> Vec<Finding> {
             continue;
         }
         let Some(text) = read(root, f) else { continue };
-        let stem = Path::new(f)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("");
+        let stem = Path::new(f).file_stem().and_then(|s| s.to_str()).unwrap_or("");
         // lib.rs / main.rs / mod.rs name the crate or module in their header,
         // not the file stem; there is nothing to compare them against.
         if matches!(stem, "lib" | "main" | "mod") {
@@ -799,12 +607,7 @@ fn header_name(_cfg: &Config, root: &Path, files: &[String]) -> Vec<Finding> {
         if let Some(first) = text.lines().next() {
             if let Some(cap) = re.captures(first) {
                 if &cap[1] != stem {
-                    out.push(Finding::error(
-                        "header-name",
-                        f,
-                        1,
-                        format!("header names `{}` but the file is `{stem}`", &cap[1]),
-                    ));
+                    out.push(Finding::error("header-name", f, 1, format!("header names `{}` but the file is `{stem}`", &cap[1])));
                 }
             }
         }
@@ -833,44 +636,18 @@ fn adr_format(_cfg: &Config, root: &Path) -> Vec<Finding> {
         let n = cap[1].trim_start_matches('0');
         let n = if n.is_empty() { "0" } else { n };
         if !text.lines().any(|l| l.starts_with(&format!("# {n}. "))) {
-            out.push(Finding::error(
-                "adr-format",
-                &f,
-                1,
-                format!("missing `# {n}. Title` heading"),
-            ));
+            out.push(Finding::error("adr-format", &f, 1, format!("missing `# {n}. Title` heading")));
         }
         if !text.lines().any(|l| l.starts_with("Date: ")) {
-            out.push(Finding::error(
-                "adr-format",
-                &f,
-                1,
-                "missing `Date: YYYY-MM-DD` line",
-            ));
+            out.push(Finding::error("adr-format", &f, 1, "missing `Date: YYYY-MM-DD` line"));
         }
-        for section in [
-            "## Status",
-            "## Context",
-            "## Options considered",
-            "## Decision",
-            "## Consequences",
-        ] {
+        for section in ["## Status", "## Context", "## Options considered", "## Decision", "## Consequences"] {
             if !text.lines().any(|l| l.trim() == section) {
-                out.push(Finding::error(
-                    "adr-format",
-                    &f,
-                    1,
-                    format!("missing `{section}` section"),
-                ));
+                out.push(Finding::error("adr-format", &f, 1, format!("missing `{section}` section")));
             }
         }
         if !text.lines().any(|l| l.starts_with("Cost:")) {
-            out.push(Finding::error(
-                "adr-format",
-                &f,
-                1,
-                "Consequences must end with a line beginning `Cost:`",
-            ));
+            out.push(Finding::error("adr-format", &f, 1, "Consequences must end with a line beginning `Cost:`"));
         }
     }
     out
@@ -889,10 +666,7 @@ fn layer_order(cfg: &Config, root: &Path) -> Vec<Finding> {
         if class != "business" && class != "main" {
             continue;
         }
-        let rel = Path::new(manifest)
-            .strip_prefix(root)
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_else(|_| manifest.clone());
+        let rel = Path::new(manifest).strip_prefix(root).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| manifest.clone());
         let Some(layer) = cfg.layer_of(name) else {
             out.push(Finding::error(
                 "layer-order",
@@ -960,16 +734,12 @@ mod tests {
 
     #[test]
     fn a_line_comment_is_a_comment() {
-        assert!(is_comment_line(
-            "// the width of a comment is this check's business"
-        ));
+        assert!(is_comment_line("// the width of a comment is this check's business"));
     }
 
     #[test]
     fn a_block_comment_continuation_is_a_comment() {
-        assert!(is_comment_line(
-            " * the width of a comment is this check's business"
-        ));
+        assert!(is_comment_line(" * the width of a comment is this check's business"));
     }
 
     #[test]

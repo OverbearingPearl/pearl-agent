@@ -180,35 +180,24 @@ impl Config {
     pub fn load(root: &Path, suite: &Path) -> Result<Self> {
         let default_path = suite.join("config.toml");
         let mut value = if default_path.exists() {
-            let text = std::fs::read_to_string(&default_path)
-                .with_context(|| format!("reading {}", default_path.display()))?;
-            text.parse::<toml::Value>()
-                .with_context(|| format!("parsing {}", default_path.display()))?
+            let text = std::fs::read_to_string(&default_path).with_context(|| format!("reading {}", default_path.display()))?;
+            text.parse::<toml::Value>().with_context(|| format!("parsing {}", default_path.display()))?
         } else {
             toml::Value::Table(toml::map::Map::new())
         };
         let override_path = root.join("config/ci.toml");
         if override_path.exists() {
-            let text = std::fs::read_to_string(&override_path)
-                .with_context(|| format!("reading {}", override_path.display()))?;
-            let over = text
-                .parse::<toml::Value>()
-                .with_context(|| format!("parsing {}", override_path.display()))?;
+            let text = std::fs::read_to_string(&override_path).with_context(|| format!("reading {}", override_path.display()))?;
+            let over = text.parse::<toml::Value>().with_context(|| format!("parsing {}", override_path.display()))?;
             merge(&mut value, over);
         }
-        let cfg: Config = value
-            .try_into()
-            .context("interpreting merged configuration")?;
+        let cfg: Config = value.try_into().context("interpreting merged configuration")?;
         Ok(cfg)
     }
 
     /// The layer a crate belongs to, if the stack names it.
     pub fn layer_of(&self, crate_name: &str) -> Option<&str> {
-        self.layers
-            .members
-            .iter()
-            .find(|(_, crates)| crates.iter().any(|c| c == crate_name))
-            .map(|(layer, _)| layer.as_str())
+        self.layers.members.iter().find(|(_, crates)| crates.iter().any(|c| c == crate_name)).map(|(layer, _)| layer.as_str())
     }
 
     /// The layers a crate in `layer` may depend on: the override if present,
@@ -233,11 +222,7 @@ fn merge(base: &mut toml::Value, over: toml::Value) {
     match (base, over) {
         (toml::Value::Table(b), toml::Value::Table(o)) => {
             for (k, v) in o {
-                merge(
-                    b.entry(k)
-                        .or_insert(toml::Value::Table(toml::map::Map::new())),
-                    v,
-                );
+                merge(b.entry(k).or_insert(toml::Value::Table(toml::map::Map::new())), v);
             }
         }
         (b, o) => *b = o,
@@ -270,17 +255,9 @@ pub fn cli(cfg: &Config, args: &[String]) -> Result<()> {
             Ok(())
         }
         "env" => {
-            for key in [
-                "msrv",
-                "edition",
-                "src-dir",
-                "test-dir",
-                "tooling-dir",
-                "vendor-dir",
-                "comment-width",
-                "crate-prefix",
-                "main-crate",
-            ] {
+            for key in
+                ["msrv", "edition", "src-dir", "test-dir", "tooling-dir", "vendor-dir", "comment-width", "crate-prefix", "main-crate"]
+            {
                 let name = format!("CI_{}", key.to_uppercase().replace('-', "_"));
                 println!("{name}={}", shell_quote(&scalar(cfg, key)?));
             }
