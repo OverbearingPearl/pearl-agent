@@ -16,13 +16,7 @@ impl Provider for FixedProvider {
         _request: CompletionRequest,
         _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
     ) -> Result<Completion, ProviderError> {
-        Ok(Completion {
-            content: self.0.to_string(),
-            reasoning: None,
-            model: "mock".into(),
-            tool_calls: vec![],
-            usage: Default::default(),
-        })
+        Ok(Completion { content: self.0.to_string(), reasoning: None, model: "mock".into(), tool_calls: vec![], usage: Default::default() })
     }
 }
 
@@ -39,12 +33,7 @@ async fn given_a_queued_task_when_run_then_it_completes_and_persists() {
     let (id, _) = a.queue.append("do the thing");
     a.run().await.unwrap();
     assert_eq!(a.queue.get(id).unwrap().state, NodeState::Done);
-    assert_eq!(
-        a.queue.get(id).unwrap().result.as_deref(),
-        Some("the answer")
-    );
-    // The exchange is on disk: a user message and an assistant message at
-    // least.
+    assert_eq!(a.queue.get(id).unwrap().result.as_deref(), Some("the answer"));
     let entries = a.log().read().unwrap();
     assert!(entries.len() >= 2);
 }
@@ -67,7 +56,6 @@ async fn given_steering_before_a_round_when_run_then_it_reaches_the_log() {
     a.run().await.unwrap();
     let entries = a.log().read().unwrap();
     assert!(entries.iter().any(|e| e.content == "also consider X"));
-    // Steering is drained, not left pending.
     assert!(a.queue.get(id).unwrap().steering.is_empty());
 }
 
@@ -83,8 +71,6 @@ async fn given_two_tasks_when_run_then_both_complete_in_order() {
     assert_eq!(a.queue.get(second).unwrap().state, NodeState::Done);
     assert_eq!(count, 2);
 }
-
-// --- M7: the tool-calling loop ---------------------------------------------
 
 use pearl_provider::{Function, ToolCall};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -106,18 +92,12 @@ impl Provider for TwoReadsThenFinal {
                 ToolCall {
                     id: "call_1".into(),
                     kind: "function".into(),
-                    function: Function {
-                        name: "read".into(),
-                        arguments: r#"{"path":"a.txt"}"#.into(),
-                    },
+                    function: Function { name: "read".into(), arguments: r#"{"path":"a.txt"}"#.into() },
                 },
                 ToolCall {
                     id: "call_2".into(),
                     kind: "function".into(),
-                    function: Function {
-                        name: "read".into(),
-                        arguments: r#"{"path":"b.txt"}"#.into(),
-                    },
+                    function: Function { name: "read".into(), arguments: r#"{"path":"b.txt"}"#.into() },
                 },
             ]
         } else {
@@ -154,18 +134,13 @@ impl Provider for ToolThenFinal {
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
         if n == 0 {
             Ok(Completion {
-                content: String::from(
-                    "pricing the row.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```",
-                ),
+                content: String::from("pricing the row.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```"),
                 reasoning: None,
                 model: "mock".into(),
                 tool_calls: vec![ToolCall {
                     id: "call_1".into(),
                     kind: "function".into(),
-                    function: Function {
-                        name: self.tool.into(),
-                        arguments: self.args.into(),
-                    },
+                    function: Function { name: self.tool.into(), arguments: self.args.into() },
                 }],
                 usage: Default::default(),
             })
@@ -198,18 +173,12 @@ impl Provider for TwoThenFinal {
                 ToolCall {
                     id: "call_1".into(),
                     kind: "function".into(),
-                    function: Function {
-                        name: "read".into(),
-                        arguments: r#"{"path":"a.txt"}"#.into(),
-                    },
+                    function: Function { name: "read".into(), arguments: r#"{"path":"a.txt"}"#.into() },
                 },
                 ToolCall {
                     id: "call_2".into(),
                     kind: "function".into(),
-                    function: Function {
-                        name: "bash".into(),
-                        arguments: r#"{"command":"echo hi"}"#.into(),
-                    },
+                    function: Function { name: "bash".into(), arguments: r#"{"command":"echo hi"}"#.into() },
                 },
             ]
         } else {
@@ -234,74 +203,37 @@ impl Provider for TwoThenFinal {
 async fn given_a_tool_request_when_run_then_the_tool_runs_and_the_loop_finishes() {
     let dir = TempDir::new().unwrap();
     let store = Store::open(dir.path().join("s.jsonl")).unwrap();
-    let provider = ToolThenFinal {
-        calls: AtomicUsize::new(0),
-        tool: "write",
-        args: r#"{"path":"a.txt","content":"hello"}"#,
-    };
-    let mut a = Runner::new(Queue::new(), provider, store, "mock")
-        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
+    let provider = ToolThenFinal { calls: AtomicUsize::new(0), tool: "write", args: r#"{"path":"a.txt","content":"hello"}"# };
+    let mut a = Runner::new(Queue::new(), provider, store, "mock").with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     let (id, _) = a.queue.append("make a file");
     a.run().await.unwrap();
     assert_eq!(a.queue.get(id).unwrap().state, NodeState::Done);
-    // The tool actually wrote the file inside the workspace.
-    assert_eq!(
-        std::fs::read_to_string(dir.path().join("a.txt")).unwrap(),
-        "hello"
-    );
-    // The log recorded the tool result and the final answer.
+    assert_eq!(std::fs::read_to_string(dir.path().join("a.txt")).unwrap(), "hello");
     let entries = a.log().read().unwrap();
     assert!(entries.iter().any(|e| e.content == "wrote a.txt"));
     assert!(entries.iter().any(|e| e.content == "finished"));
-    // Each round says what it was doing, so the bill cannot be read as a bare
-    // number that no round owns.
     let bills = &a.queue.get(id).unwrap().bills;
-    assert_eq!(
-        bills.len(),
-        2,
-        "the loop took two rounds, not {}",
-        bills.len()
-    );
-    assert_eq!(
-        bills[0].note, "write a.txt",
-        "the tool round did not name its work"
-    );
-    assert_eq!(
-        bills.last().unwrap().note,
-        "answer finished",
-        "the last round did not say what it answered"
-    );
+    assert_eq!(bills.len(), 2, "the loop took two rounds, not {}", bills.len());
+    assert_eq!(bills[0].note, "write a.txt", "the tool round did not name its work");
+    assert_eq!(bills.last().unwrap().note, "answer finished", "the last round did not say what it answered");
 }
 
 #[tokio::test]
-async fn given_a_turn_with_two_calls_when_it_is_costed_then_the_note_says_what_each_one_asked_for()
-{
+async fn given_a_turn_with_two_calls_when_it_is_costed_then_the_note_says_what_each_one_asked_for() {
     let dir = TempDir::new().unwrap();
     std::fs::write(dir.path().join("a.txt"), "hello").unwrap();
     let store = Store::open(dir.path().join("s.jsonl")).unwrap();
-    let provider = TwoThenFinal {
-        calls: AtomicUsize::new(0),
-    };
-    let mut a = Runner::new(Queue::new(), provider, store, "mock")
-        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
+    let provider = TwoThenFinal { calls: AtomicUsize::new(0) };
+    let mut a = Runner::new(Queue::new(), provider, store, "mock").with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     let (id, _) = a.queue.append("read it and say so");
     a.run().await.unwrap();
     let note = a.queue.get(id).unwrap().bills[0].note.clone();
-    // Two calls in one round are two facts, and "read, bash" is neither: it
-    // says which tools ran without saying what any of them was asked to do.
-    assert!(
-        note.contains("read a.txt"),
-        "the read call lost its path: {note}"
-    );
-    assert!(
-        note.contains("bash echo hi"),
-        "the bash call lost its command: {note}"
-    );
+    assert!(note.contains("read a.txt"), "the read call lost its path: {note}");
+    assert!(note.contains("bash echo hi"), "the bash call lost its command: {note}");
 }
 
 #[tokio::test]
-async fn given_a_command_longer_than_a_glance_when_it_is_billed_then_the_line_keeps_the_whole_of_it()
- {
+async fn given_a_command_longer_than_a_glance_when_it_is_billed_then_the_line_keeps_the_whole_of_it() {
     let dir = TempDir::new().unwrap();
     const SAID: &str = "echo alpha bravo charlie delta echo foxtrot golf hotel india juliet";
     let store = Store::open(dir.path().join("s.jsonl")).unwrap();
@@ -310,18 +242,10 @@ async fn given_a_command_longer_than_a_glance_when_it_is_billed_then_the_line_ke
         tool: "bash",
         args: r#"{"command":"echo alpha bravo charlie delta echo foxtrot golf hotel india juliet"}"#,
     };
-    let mut a = Runner::new(Queue::new(), provider, store, "mock")
-        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
+    let mut a = Runner::new(Queue::new(), provider, store, "mock").with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     let (id, _) = a.queue.append("say the words");
     a.run().await.unwrap();
-    // The bill is fitted to the pane by the surface, which knows its width;
-    // the note itself is not cut by the loop, because the loop would have to
-    // guess that width and a guess is what dropped the command the round ran.
-    assert_eq!(
-        a.queue.get(id).unwrap().bills[0].note,
-        format!("bash {SAID}"),
-        "the round's line lost the command it ran"
-    );
+    assert_eq!(a.queue.get(id).unwrap().bills[0].note, format!("bash {SAID}"), "the round's line lost the command it ran");
 }
 
 /// A command the platform's own shell cannot read. `)` is nothing to `cmd`,
@@ -338,30 +262,15 @@ fn unreadable() -> &'static str {
 async fn given_a_command_the_shell_cannot_read_when_it_runs_then_its_complaint_is_the_report() {
     let dir = TempDir::new().unwrap();
     let store = Store::open(dir.path().join("s.jsonl")).unwrap();
-    let provider = ToolThenFinal {
-        calls: AtomicUsize::new(0),
-        tool: "bash",
-        args: unreadable(),
-    };
-    let mut a = Runner::new(Queue::new(), provider, store, "mock")
-        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
+    let provider = ToolThenFinal { calls: AtomicUsize::new(0), tool: "bash", args: unreadable() };
+    let mut a = Runner::new(Queue::new(), provider, store, "mock").with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     a.queue.append("break a command");
     a.run().await.unwrap();
-    // The shell's own complaint about a command it cannot read is a report the
-    // model has to see. It used to be printed on the human's screen instead,
-    // because the redirect lived inside the command the shell could not parse.
     let entries = a.log().read().unwrap();
     assert!(
-        // The words are the shell's own, and each shell spells them its own
-        // way: dash says "Syntax error", cmd says the syntax is incorrect.
-        entries
-            .iter()
-            .any(|e| e.content.to_lowercase().contains("syntax")),
+        entries.iter().any(|e| e.content.to_lowercase().contains("syntax")),
         "the shell's complaint never reached the report: {:?}",
-        entries
-            .iter()
-            .map(|e| e.content.clone())
-            .collect::<Vec<_>>()
+        entries.iter().map(|e| e.content.clone()).collect::<Vec<_>>()
     );
 }
 
@@ -371,26 +280,17 @@ async fn given_a_file_edit_when_the_row_answers_then_the_edit_lands() {
     let dir = TempDir::new().unwrap();
     std::fs::write(dir.path().join("a.txt"), "original").unwrap();
     let store = Store::open(dir.path().join("s.jsonl")).unwrap();
-    let provider = ToolThenFinal {
-        calls: AtomicUsize::new(0),
-        tool: "edit",
-        args: r#"{"path":"a.txt","anchor":"original","replacement":"changed"}"#,
-    };
-    let mut a = Runner::new(Queue::new(), provider, store, "mock")
-        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
+    let provider =
+        ToolThenFinal { calls: AtomicUsize::new(0), tool: "edit", args: r#"{"path":"a.txt","anchor":"original","replacement":"changed"}"# };
+    let mut a = Runner::new(Queue::new(), provider, store, "mock").with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     a.queue.append("edit the file");
     a.run().await.unwrap();
-    assert_eq!(
-        std::fs::read_to_string(dir.path().join("a.txt")).unwrap(),
-        "changed"
-    );
+    assert_eq!(std::fs::read_to_string(dir.path().join("a.txt")).unwrap(), "changed");
 }
 
 #[rstest]
 #[tokio::test]
 async fn given_two_changes_to_one_file_when_edited_in_one_call_then_both_land_in_that_round() {
-    // One round for both changes: a round per change re-sends the whole
-    // conversation to learn what one read of the file already knew.
     let dir = TempDir::new().unwrap();
     std::fs::write(dir.path().join("a.txt"), "fee fie foe fum").unwrap();
     let store = Store::open(dir.path().join("s.jsonl")).unwrap();
@@ -399,17 +299,11 @@ async fn given_two_changes_to_one_file_when_edited_in_one_call_then_both_land_in
         tool: "edit",
         args: r#"{"path":"a.txt","edits":[{"anchor":"fee","replacement":"FEA"},{"anchor":"fum","replacement":"FUM"}]}"#,
     };
-    let mut a = Runner::new(Queue::new(), provider, store, "mock")
-        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
+    let mut a = Runner::new(Queue::new(), provider, store, "mock").with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     a.queue.append("edit the file twice at once");
     a.run().await.unwrap();
-    assert_eq!(
-        std::fs::read_to_string(dir.path().join("a.txt")).unwrap(),
-        "FEA fie foe FUM"
-    );
+    assert_eq!(std::fs::read_to_string(dir.path().join("a.txt")).unwrap(), "FEA fie foe FUM");
 }
-
-// --- the correction arrives at the boundary, not only at the start ----------
 
 use pearl_core::NodeId;
 use std::sync::Mutex;
@@ -434,28 +328,20 @@ impl Provider for CorrectedWhileAsking {
     ) -> Result<Completion, ProviderError> {
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
         if n == 0 {
-            // The human, mid-round. Steering a running task is legal, and it
-            // used to be a promise kept only if the task were resumed.
             self.queue.steer(self.id, "use serde instead").unwrap();
             Ok(Completion {
-                content: String::from(
-                    "pricing the row.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```",
-                ),
+                content: String::from("pricing the row.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```"),
                 reasoning: None,
                 model: "mock".into(),
                 tool_calls: vec![ToolCall {
                     id: "call_1".into(),
                     kind: "function".into(),
-                    function: Function {
-                        name: "write".into(),
-                        arguments: r#"{"path":"a.txt","content":"hello"}"#.into(),
-                    },
+                    function: Function { name: "write".into(), arguments: r#"{"path":"a.txt","content":"hello"}"#.into() },
                 }],
                 usage: Default::default(),
             })
         } else {
-            *self.seen.lock().unwrap() =
-                request.messages.iter().map(|m| m.content.clone()).collect();
+            *self.seen.lock().unwrap() = request.messages.iter().map(|m| m.content.clone()).collect();
             Ok(Completion {
                 content: "finished".into(),
                 reasoning: None,
@@ -473,33 +359,16 @@ async fn given_a_correction_while_a_round_runs_when_the_next_round_asks_then_the
     let store = Store::open(dir.path().join("s.jsonl")).unwrap();
     let queue = Queue::new();
     let (id, _) = queue.append("parse the config");
-    let provider = CorrectedWhileAsking {
-        calls: AtomicUsize::new(0),
-        queue: queue.clone(),
-        id,
-        seen: Mutex::new(Vec::new()),
-    };
-    let mut a = Runner::new(queue, provider, store, "mock")
-        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
+    let provider = CorrectedWhileAsking { calls: AtomicUsize::new(0), queue: queue.clone(), id, seen: Mutex::new(Vec::new()) };
+    let mut a = Runner::new(queue, provider, store, "mock").with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     a.run().await.unwrap();
 
     assert_eq!(a.queue.get(id).unwrap().state, NodeState::Done);
     let seen = a.provider().seen.lock().unwrap().clone();
-    assert!(
-        seen.iter().any(|m| m == "use serde instead"),
-        "the correction never reached the next request: {seen:?}"
-    );
-    // Taken off the row and written down once, so a resumed task reads it from
-    // the record instead of being told it twice.
+    assert!(seen.iter().any(|m| m == "use serde instead"), "the correction never reached the next request: {seen:?}");
     assert!(a.queue.get(id).unwrap().steering.is_empty());
     let entries = a.log().read().unwrap();
-    assert_eq!(
-        entries
-            .iter()
-            .filter(|e| e.content == "use serde instead")
-            .count(),
-        1
-    );
+    assert_eq!(entries.iter().filter(|e| e.content == "use serde instead").count(), 1);
 }
 
 /// A provider that prices the row, asks the human one question, then answers.
@@ -521,24 +390,18 @@ impl Provider for AsksFirst {
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
         if n == 0 {
             Ok(Completion {
-                content: String::from(
-                    "I will ask which serialiser.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```",
-                ),
+                content: String::from("I will ask which serialiser.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```"),
                 reasoning: None,
                 model: "mock".into(),
                 tool_calls: vec![ToolCall {
                     id: "call_1".into(),
                     kind: "function".into(),
-                    function: Function {
-                        name: "ask".into(),
-                        arguments: r#"{"question":"which serialiser?"}"#.into(),
-                    },
+                    function: Function { name: "ask".into(), arguments: r#"{"question":"which serialiser?"}"#.into() },
                 }],
                 usage: Default::default(),
             })
         } else {
-            *self.seen.lock().unwrap() =
-                request.messages.iter().map(|m| m.content.clone()).collect();
+            *self.seen.lock().unwrap() = request.messages.iter().map(|m| m.content.clone()).collect();
             Ok(Completion {
                 content: "finished".into(),
                 reasoning: None,
@@ -551,25 +414,13 @@ impl Provider for AsksFirst {
 }
 
 #[tokio::test]
-async fn given_a_question_when_the_human_answers_then_that_answer_is_the_message_they_were_promised()
- {
+async fn given_a_question_when_the_human_answers_then_that_answer_is_the_message_they_were_promised() {
     let dir = TempDir::new().unwrap();
     let store = Store::open(dir.path().join("s.jsonl")).unwrap();
     let queue = Queue::new();
     let (id, _) = queue.append("pick a serialiser");
     let theirs = queue.clone();
-    let mut a = Runner::new(
-        queue,
-        AsksFirst {
-            calls: AtomicUsize::new(0),
-            seen: Mutex::new(Vec::new()),
-        },
-        store,
-        "mock",
-    );
-    // The human is the only one who can end the wait, and the queue is shared,
-    // so the answer lands while the loop is inside it -- exactly as it does
-    // from the surface.
+    let mut a = Runner::new(queue, AsksFirst { calls: AtomicUsize::new(0), seen: Mutex::new(Vec::new()) }, store, "mock");
     let answering = async move {
         loop {
             if theirs.get(id).map(|n| n.state) == Some(NodeState::AwaitingInput) {
@@ -584,18 +435,8 @@ async fn given_a_question_when_the_human_answers_then_that_answer_is_the_message
 
     assert_eq!(a.queue.get(id).unwrap().state, NodeState::Done);
     let seen = a.provider().seen.lock().unwrap().clone();
-    // The tool result told the model the answer would be the next message. A
-    // model told to look for a message that never comes answers from a guess
-    // and never says so.
-    // The words are the message's own words; the question they answer rides
-    // after them, so "use serde" is where the human put it.
-    assert!(
-        seen.iter().any(|m| m.starts_with("use serde")),
-        "the answer the model was promised never arrived: {seen:?}"
-    );
+    assert!(seen.iter().any(|m| m.starts_with("use serde")), "the answer the model was promised never arrived: {seen:?}");
 }
-
-// --- a settled row leaves one line, not its rounds ---------------------------
 
 /// A provider that reads a long file in the first row, then answers, then
 /// answers the second row -- recording what each request was handed.
@@ -619,18 +460,13 @@ impl Provider for ReadsThenAnswers {
         *self.seen.lock().unwrap() = request.messages.iter().map(|m| m.content.clone()).collect();
         Ok(match n {
             0 => Completion {
-                content: String::from(
-                    "pricing the row.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```",
-                ),
+                content: String::from("pricing the row.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```"),
                 reasoning: None,
                 model: "mock".into(),
                 tool_calls: vec![ToolCall {
                     id: "call_1".into(),
                     kind: "function".into(),
-                    function: Function {
-                        name: "read".into(),
-                        arguments: r#"{"path":"long.txt"}"#.into(),
-                    },
+                    function: Function { name: "read".into(), arguments: r#"{"path":"long.txt"}"#.into() },
                 }],
                 usage: Default::default(),
             },
@@ -641,13 +477,9 @@ impl Provider for ReadsThenAnswers {
                 tool_calls: vec![],
                 usage: Default::default(),
             },
-            _ => Completion {
-                content: "noted".into(),
-                reasoning: None,
-                model: "mock".into(),
-                tool_calls: vec![],
-                usage: Default::default(),
-            },
+            _ => {
+                Completion { content: "noted".into(), reasoning: None, model: "mock".into(), tool_calls: vec![], usage: Default::default() }
+            }
         })
     }
 }
@@ -655,54 +487,23 @@ impl Provider for ReadsThenAnswers {
 #[tokio::test]
 async fn given_a_row_that_read_a_long_file_when_the_next_row_asks_then_its_rounds_are_one_line() {
     let dir = TempDir::new().unwrap();
-    // Ten lines of working, which the read tool shows whole.
     let lines: Vec<String> = (0..10).map(|_| "WORKING".repeat(200)).collect();
     std::fs::write(dir.path().join("long.txt"), lines.join("\n")).unwrap();
     let store = Store::open(dir.path().join("s.jsonl")).unwrap();
     let queue = Queue::new();
     queue.append("read the file");
     queue.append("say what you found");
-    let mut a = Runner::new(
-        queue,
-        ReadsThenAnswers {
-            calls: AtomicUsize::new(0),
-            seen: Mutex::new(Vec::new()),
-        },
-        store,
-        "mock",
-    )
-    .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
+    let mut a = Runner::new(queue, ReadsThenAnswers { calls: AtomicUsize::new(0), seen: Mutex::new(Vec::new()) }, store, "mock")
+        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     a.run().await.unwrap();
 
     let seen = a.provider().seen.lock().unwrap().clone();
-    // What the next row still needs: the question it was asked, the answer it
-    // was given, and the fact that there is a working behind that answer.
-    assert!(
-        seen.iter().any(|m| m == "say what you found"),
-        "the second request is not the second row's: {seen:?}"
-    );
-    assert!(
-        seen.iter().any(|m| m == "the file is long"),
-        "the answer of the row before was dropped, not counted: {seen:?}"
-    );
-    assert!(
-        seen.iter()
-            .any(|m| m.starts_with("handed on: read the file")),
-        "the first row's working is still on the wire: {seen:?}"
-    );
-    // And what it must not: the twelve thousand characters of the read, billed
-    // again for every round of every row that comes after.
-    assert!(
-        !seen.iter().any(|m| m.contains("WORKINGWORKING")),
-        "the first row's output came back on the next row's request"
-    );
-    // The record keeps every round (ADR 7): the conversation got shorter, the
-    // log did not.
+    assert!(seen.iter().any(|m| m == "say what you found"), "the second request is not the second row's: {seen:?}");
+    assert!(seen.iter().any(|m| m == "the file is long"), "the answer of the row before was dropped, not counted: {seen:?}");
+    assert!(seen.iter().any(|m| m.starts_with("handed on: read the file")), "the first row's working is still on the wire: {seen:?}");
+    assert!(!seen.iter().any(|m| m.contains("WORKINGWORKING")), "the first row's output came back on the next row's request");
     let entries = a.log().read().unwrap();
-    assert!(
-        entries.iter().any(|e| e.content.contains("WORKINGWORKING")),
-        "the fold reached the log, where it must not"
-    );
+    assert!(entries.iter().any(|e| e.content.contains("WORKINGWORKING")), "the fold reached the log, where it must not");
 }
 
 /// Every call an assistant message asks for has to be answered by a tool
@@ -734,17 +535,8 @@ fn unanswered_calls(messages: &[pearl_provider::ChatMessage]) -> Vec<String> {
 /// The mirror of the same rule: a result that answers a call the conversation
 /// no longer carries is a message with nobody to answer.
 fn unasked_results(messages: &[pearl_provider::ChatMessage]) -> Vec<String> {
-    let asked: std::collections::HashSet<&str> = messages
-        .iter()
-        .flat_map(|m| m.tool_calls.iter())
-        .map(|call| call.id.as_str())
-        .collect();
-    messages
-        .iter()
-        .filter_map(|m| m.tool_call_id.as_deref())
-        .filter(|id| !asked.contains(id))
-        .map(str::to_string)
-        .collect()
+    let asked: std::collections::HashSet<&str> = messages.iter().flat_map(|m| m.tool_calls.iter()).map(|call| call.id.as_str()).collect();
+    messages.iter().filter_map(|m| m.tool_call_id.as_deref()).filter(|id| !asked.contains(id)).map(str::to_string).collect()
 }
 
 /// A provider that reads, then cancels the row it is serving, then answers the
@@ -767,23 +559,17 @@ impl Provider for CancelledWhileReading {
         *self.seen.lock().unwrap() = request.messages.iter().map(|m| m.content.clone()).collect();
         *self.wire.lock().unwrap() = request.messages.clone();
         if n == 1 {
-            // The human takes the row away between the call and the answer.
             self.queue.cancel(self.id.lock().unwrap().unwrap()).unwrap();
         }
         Ok(match n {
             0 => Completion {
-                content: String::from(
-                    "pricing the row.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```",
-                ),
+                content: String::from("pricing the row.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```"),
                 reasoning: None,
                 model: "mock".into(),
                 tool_calls: vec![ToolCall {
                     id: "call_1".into(),
                     kind: "function".into(),
-                    function: Function {
-                        name: "read".into(),
-                        arguments: r#"{"path":"long.txt"}"#.into(),
-                    },
+                    function: Function { name: "read".into(), arguments: r#"{"path":"long.txt"}"#.into() },
                 }],
                 usage: Default::default(),
             },
@@ -794,13 +580,9 @@ impl Provider for CancelledWhileReading {
                 tool_calls: vec![],
                 usage: Default::default(),
             },
-            _ => Completion {
-                content: "noted".into(),
-                reasoning: None,
-                model: "mock".into(),
-                tool_calls: vec![],
-                usage: Default::default(),
-            },
+            _ => {
+                Completion { content: "noted".into(), reasoning: None, model: "mock".into(), tool_calls: vec![], usage: Default::default() }
+            }
         })
     }
 }
@@ -838,19 +620,11 @@ async fn given_a_row_the_human_cancelled_when_the_next_row_asks_then_it_is_a_lin
         unasked_results(&wire)
     );
     let seen = a.provider().seen.lock().unwrap().clone();
-    // A cancelled row has no answer to stand for it, so its working becomes the
-    // line -- which says it was stopped, and by whom -- and the output it had
-    // already read stops being billed to the row that comes next.
     assert!(
-        seen.iter()
-            .any(|m| m.starts_with("handed on: read the file")
-                && m.contains("stopped: the human stopped it")),
+        seen.iter().any(|m| m.starts_with("handed on: read the file") && m.contains("stopped: the human stopped it")),
         "a cancelled row's rounds are still on the next row's request: {seen:?}"
     );
-    assert!(
-        !seen.iter().any(|m| m.contains("WORKINGWORKING")),
-        "the cancelled row's output came back on the next row's request"
-    );
+    assert!(!seen.iter().any(|m| m.contains("WORKINGWORKING")), "the cancelled row's output came back on the next row's request");
 }
 
 /// An endpoint with a window it never states: it refuses anything over `limit`
@@ -878,23 +652,17 @@ impl Provider for CancelledAfterTheRead {
         *self.wire.lock().unwrap() = request.messages.clone();
         Ok(match n {
             0 => Completion {
-                content: String::from(
-                    "pricing the row.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```",
-                ),
+                content: String::from("pricing the row.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```"),
                 reasoning: None,
                 model: "mock".into(),
                 tool_calls: vec![ToolCall {
                     id: "call_1".into(),
                     kind: "function".into(),
-                    function: Function {
-                        name: "read".into(),
-                        arguments: r#"{"path":"long.txt"}"#.into(),
-                    },
+                    function: Function { name: "read".into(), arguments: r#"{"path":"long.txt"}"#.into() },
                 }],
                 usage: Default::default(),
             },
             _ => {
-                // The read has landed; the human takes the row away here.
                 if n == 1 {
                     self.queue.cancel(self.id.lock().unwrap().unwrap()).unwrap();
                 }
@@ -911,8 +679,7 @@ impl Provider for CancelledAfterTheRead {
 }
 
 #[tokio::test]
-async fn given_a_row_cancelled_after_its_read_when_the_next_row_asks_then_the_call_is_answered_or_gone()
- {
+async fn given_a_row_cancelled_after_its_read_when_the_next_row_asks_then_the_call_is_answered_or_gone() {
     let dir = TempDir::new().unwrap();
     let lines: Vec<String> = (0..10).map(|_| "WORKING".repeat(200)).collect();
     std::fs::write(dir.path().join("long.txt"), lines.join("\n")).unwrap();
@@ -922,12 +689,7 @@ async fn given_a_row_cancelled_after_its_read_when_the_next_row_asks_then_the_ca
     queue.append("say what you found");
     let mut a = Runner::new(
         queue.clone(),
-        CancelledAfterTheRead {
-            queue,
-            id: std::sync::Mutex::new(Some(id)),
-            calls: AtomicUsize::new(0),
-            wire: Mutex::new(Vec::new()),
-        },
+        CancelledAfterTheRead { queue, id: std::sync::Mutex::new(Some(id)), calls: AtomicUsize::new(0), wire: Mutex::new(Vec::new()) },
         store,
         "mock",
     )
@@ -943,8 +705,7 @@ async fn given_a_row_cancelled_after_its_read_when_the_next_row_asks_then_the_ca
         unasked_results(&wire)
     );
     assert!(
-        wire.iter()
-            .any(|m| m.content.starts_with("handed on: read the file")),
+        wire.iter().any(|m| m.content.starts_with("handed on: read the file")),
         "the cancelled row left no line: {:?}",
         wire.iter().map(|m| m.content.clone()).collect::<Vec<_>>()
     );
@@ -970,9 +731,6 @@ impl Provider for WillNotTakeMore {
         _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
     ) -> Result<Completion, ProviderError> {
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
-        // A summarizer opens with the rules; a working request has no system
-        // message at all. Only the second kind is refused for length here,
-        // because answering the summarizer is how the loop gets out.
         if request.messages.first().map(|m| m.role) == Some(Role::System) {
             return Ok(Completion {
                 content: "the row read the file and found little".into(),
@@ -994,21 +752,13 @@ impl Provider for WillNotTakeMore {
         }
         Ok(if n < 14 {
             Completion {
-                content: String::from(
-                    "pricing the row.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```",
-                ),
+                content: String::from("pricing the row.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```"),
                 reasoning: None,
                 model: "mock".into(),
                 tool_calls: vec![ToolCall {
                     id: format!("call_{n}"),
                     kind: "function".into(),
-                    function: Function {
-                        name: "read".into(),
-                        // A different window each round: the same file read
-                        // again is answered with a line, and this story is
-                        // about a conversation that grows.
-                        arguments: format!(r#"{{"path":"log.txt","offset":{},"limit":10}}"#, n + 1),
-                    },
+                    function: Function { name: "read".into(), arguments: format!(r#"{{"path":"log.txt","offset":{},"limit":10}}"#, n + 1) },
                 }],
                 usage: Default::default(),
             }
@@ -1025,56 +775,23 @@ impl Provider for WillNotTakeMore {
 }
 
 #[tokio::test]
-async fn given_an_endpoint_that_refuses_for_length_when_the_row_goes_on_then_it_asks_nothing_that_long_again()
- {
+async fn given_an_endpoint_that_refuses_for_length_when_the_row_goes_on_then_it_asks_nothing_that_long_again() {
     let dir = TempDir::new().unwrap();
-    // A thousand characters a round: the conversation crosses a small window
-    // after a dozen rounds, which is the shape that has something to fold. A
-    // window too small to leave three entries behind it is one the fold cannot
-    // reach, and a row that asks at that size fails -- which is what the loop
-    // did before this, on every row that ever met the edge.
     let lines: Vec<String> = (0..20).map(|_| "LOGENTRY".repeat(10)).collect();
     std::fs::write(dir.path().join("log.txt"), lines.join("\n")).unwrap();
     let store = Store::open(dir.path().join("s.jsonl")).unwrap();
     let queue = Queue::new();
     queue.append("read the log");
-    let provider = WillNotTakeMore {
-        limit: 12_000,
-        calls: AtomicUsize::new(0),
-        seen: Mutex::new(Vec::new()),
-        refused: AtomicUsize::new(0),
-    };
-    let mut a = Runner::new(queue, provider, store, "mock")
-        .with_tools(dir.path(), pearl_sandbox::Policy::ReadOnly);
-    // Twenty rounds of one read each is the survey the loop holds at a
-    // dozen; this story is about the length refusal and the fold under it,
-    // so the wall is down.
+    let provider =
+        WillNotTakeMore { limit: 12_000, calls: AtomicUsize::new(0), seen: Mutex::new(Vec::new()), refused: AtomicUsize::new(0) };
+    let mut a = Runner::new(queue, provider, store, "mock").with_tools(dir.path(), pearl_sandbox::Policy::ReadOnly);
     a.run().await.unwrap();
 
     let seen = a.provider().seen.lock().unwrap().clone();
     let longest = *seen.iter().max().unwrap();
-    // The first refusal is the endpoint teaching the loop where its window is,
-    // and it costs one request. What must not happen is the second: the fold
-    // point is drawn under the refused size, so the conversation is folded
-    // before it is asked again.
-    assert_eq!(
-        a.provider().refused.load(Ordering::SeqCst),
-        1,
-        "the loop paid for the same refusal twice: {seen:?}"
-    );
-    assert!(
-        longest > 6_000,
-        "the story never reached the edge, so it proves nothing: {seen:?}"
-    );
-    // And the row still answered, which is the point of folding instead of
-    // failing: the prompt was paid for once, and the work came back.
-    assert!(
-        a.log()
-            .read()
-            .unwrap()
-            .iter()
-            .any(|e| e.content.contains("the log says little"))
-    );
+    assert_eq!(a.provider().refused.load(Ordering::SeqCst), 1, "the loop paid for the same refusal twice: {seen:?}");
+    assert!(longest > 6_000, "the story never reached the edge, so it proves nothing: {seen:?}");
+    assert!(a.log().read().unwrap().iter().any(|e| e.content.contains("the log says little")));
 }
 
 #[rstest]
@@ -1084,20 +801,11 @@ async fn given_two_reads_in_one_round_when_it_is_billed_then_the_note_says_they_
     std::fs::write(dir.path().join("a.txt"), "a").unwrap();
     std::fs::write(dir.path().join("b.txt"), "b").unwrap();
     let store = Store::open(dir.path().join("s.jsonl")).unwrap();
-    let provider = TwoReadsThenFinal {
-        calls: AtomicUsize::new(0),
-    };
-    let mut a = Runner::new(Queue::new(), provider, store, "mock")
-        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
+    let provider = TwoReadsThenFinal { calls: AtomicUsize::new(0) };
+    let mut a = Runner::new(Queue::new(), provider, store, "mock").with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
     let (id, _) = a.queue.append("read both");
     a.run().await.unwrap();
     let note = a.queue.get(id).unwrap().bills[0].note.clone();
-    assert!(
-        note.contains("(together)"),
-        "the bill did not say the reads ran together: {note}"
-    );
-    assert!(
-        note.contains("read a.txt") && note.contains("read b.txt"),
-        "the note lost a path: {note}"
-    );
+    assert!(note.contains("(together)"), "the bill did not say the reads ran together: {note}");
+    assert!(note.contains("read a.txt") && note.contains("read b.txt"), "the note lost a path: {note}");
 }

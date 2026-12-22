@@ -44,6 +44,8 @@ pub struct ToolRegistry {
     task: String,
     /// Paths this row wrote, gathered from git as the row goes.
     touched: Vec<String>,
+    /// Paths already dirty when this row began; never claimed by the row.
+    base_dirty: std::collections::HashSet<String>,
     /// Commits this row made through the commit tool.
     commits: u32,
     /// The row whose calls these are, when a row is running them. A shell
@@ -69,6 +71,7 @@ impl ToolRegistry {
             net: Network::Loopback,
             task: String::new(),
             touched: Vec::new(),
+            base_dirty: std::collections::HashSet::new(),
             commits: 0,
             row: None,
             limit: None,
@@ -105,6 +108,7 @@ impl ToolRegistry {
             net: self.net,
             task: String::new(),
             touched: Vec::new(),
+            base_dirty: std::collections::HashSet::new(),
             commits: 0,
             row: None,
             limit: self.limit,
@@ -147,9 +151,7 @@ impl ToolRegistry {
     /// not the runner -- there is nothing there for a key to press.
     fn still_wanted(&self) -> bool {
         match &self.row {
-            Some((queue, id)) => queue.with_task(*id, |node| {
-                matches!(node.map(|n| n.state), Some(NodeState::Running))
-            }),
+            Some((queue, id)) => queue.with_task(*id, |node| matches!(node.map(|n| n.state), Some(NodeState::Running))),
             None => true,
         }
     }
@@ -161,31 +163,19 @@ impl ToolRegistry {
     /// the tree is committed whole, and git's own index is the index.
     async fn commit_own(&mut self, args: Value) -> ToolOutput {
         let root = self.workspace.root().to_path_buf();
-        let message = args
-            .get("message")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .unwrap_or_else(|| self.commit_message(&root));
+        let message = args.get("message").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| self.commit_message(&root));
         match pearl_tools::worktree::commit_worktree(&root, &message) {
-            Ok(pearl_tools::worktree::CommitOutcome::Empty) => {
-                ToolOutput::ok(String::from("nothing to commit: the tree matches HEAD"))
-            }
+            Ok(pearl_tools::worktree::CommitOutcome::Empty) => ToolOutput::ok(String::from("nothing to commit: the tree matches HEAD")),
             Ok(pearl_tools::worktree::CommitOutcome::Committed { head, paths }) => {
                 self.commits += 1;
                 for path in &paths {
                     self.touch(path.clone());
                 }
-                ToolOutput::ok(format!(
-                    "committed {} path(s) as {}: {}",
-                    paths.len(),
-                    head,
-                    paths.join(", ")
-                ))
+                ToolOutput::ok(format!("committed {} path(s) as {}: {}", paths.len(), head, paths.join(", ")))
             }
-            Ok(pearl_tools::worktree::CommitOutcome::Conflicts(paths)) => ToolOutput::err(format!(
-                "cannot commit while these paths are unmerged: {}",
-                paths.join(", ")
-            )),
+            Ok(pearl_tools::worktree::CommitOutcome::Conflicts(paths)) => {
+                ToolOutput::err(format!("cannot commit while these paths are unmerged: {}", paths.join(", ")))
+            }
             Err(e) => ToolOutput::err(format!("cannot commit: {e}")),
         }
     }
@@ -193,11 +183,7 @@ impl ToolRegistry {
     /// The message a commit made without one names the work it belongs to, so
     /// the log says whose commit this is without anyone having to guess.
     fn commit_message(&self, root: &Path) -> String {
-        let who = if self.task.is_empty() {
-            String::from("pearl")
-        } else {
-            self.task.clone()
-        };
+        let who = if self.task.is_empty() { String::from("pearl") } else { self.task.clone() };
         let branch = crate::runner::branch_label(root);
         match branch {
             Some(branch) => format!("{who}: {branch}"),
@@ -221,7 +207,9 @@ impl ToolRegistry {
     fn touch_dirty(&mut self) {
         let root = self.workspace.root().to_path_buf();
         for path in pearl_tools::worktree::dirty_paths(&root) {
-            self.touch(path);
+            if !self.base_dirty.contains(&path) {
+                self.touch(path);
+            }
         }
     }
 
@@ -229,10 +217,6 @@ impl ToolRegistry {
     /// it. A file tool that failed changed nothing, and recording it would
     /// leave an undo that does nothing.
     async fn file_tool(&mut self, name: &str, args: Value, policy: Policy) -> ToolOutput {
-        // The shell is confined by the OS; a file tool writes inside this
-        // process, so the same policy has to be kept here by the tool itself.
-        // Without this a read-only launch could still write, which makes the
-        // policy a promise the screen prints and the code does not keep.
         if policy == Policy::ReadOnly {
             let notice = self.refusal_notice("the policy is read-only");
             return ToolOutput {
@@ -241,35 +225,12 @@ impl ToolRegistry {
                 notice: Some(notice),
             };
         }
-        let rel = args
-            .get("path")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+        let rel = args.get("path").and_then(Value::as_str).unwrap_or_default().to_string();
         let output = match name {
-            "edit" => EditTool {
-                workspace: &mut self.workspace,
-            }
-            .call(args)
-            .await
-            .unwrap_or_else(err),
-            _ => WriteTool {
-                workspace: &mut self.workspace,
-            }
-            .call(args)
-            .await
-            .unwrap_or_else(err),
+            "edit" => EditTool { workspace: &mut self.workspace }.call(args).await.unwrap_or_else(err),
+            _ => WriteTool { workspace: &mut self.workspace }.call(args).await.unwrap_or_else(err),
         };
-        // A refused write comes back as the filesystem's own words rather than
-        // the shell's, so it is read here too: the human learns the ground was
-        // the limit, not that the tool is broken.
         if output.is_error {
-            // The tool that refuses says which of two ways the path was wrong,
-            // and the person reading the report is owed the same distinction: a
-            // path that climbs out is not a path that was written from the root
-            // of the filesystem. Until this was read here, a path outside the
-            // workspace was refused in silence -- the model retried, the human
-            // was told nothing, and the row simply failed to write.
             let said = if output.content.contains("escapes the root") {
                 Some("outside the workspace")
             } else if policy == Policy::ReadOnly {
@@ -319,6 +280,7 @@ impl ToolRegistry {
         if task != self.task {
             self.task = task;
             self.touched.clear();
+            self.base_dirty = pearl_tools::worktree::dirty_paths(self.workspace.root()).into_iter().collect();
             self.commits = 0;
         }
     }
@@ -394,71 +356,31 @@ impl ToolRegistry {
         let Some(command) = args.get("command").and_then(|v| v.as_str()) else {
             return ToolOutput::err("bash needs a command");
         };
-        // A command gets a shorter default bound and may ask for more up to
-        // the registry's hard ceiling. A network-hung build should not spend
-        // ten minutes inside one round before the row can say what happened.
-        let cap = self
-            .limit
-            .unwrap_or_else(|| Duration::from_secs(BASH_MAX_SECS));
+        let cap = self.limit.unwrap_or_else(|| Duration::from_secs(BASH_MAX_SECS));
         let asked = args.get("timeout_s").and_then(Value::as_u64);
-        let seconds = asked
-            .map(|s| s.clamp(1, BASH_MAX_SECS))
-            .unwrap_or(BASH_DEFAULT_SECS);
+        let seconds = asked.map(|s| s.clamp(1, BASH_MAX_SECS)).unwrap_or(BASH_DEFAULT_SECS);
         let limit = Some(Duration::from_secs(seconds).min(cap));
-        // This line's own tree is the boundary: a line's worktree belongs to
-        // its line alone.
         let policy = self.policy;
 
-        // Redirect the command's output to a scratch file in this line's tree,
-        // named relative to the sandbox's working directory so it needs no
-        // quoting. It is read and removed here and never reaches the model.
         let capture_name = CAPTURE_FILE.to_string();
         let capture = self.workspace.root().join(&capture_name);
-        let mut output = self
-            .run_capturing(command, &capture_name, &capture, policy, limit)
-            .await;
+        let mut output = self.run_capturing(command, &capture_name, &capture, policy, limit).await;
         let text = std::fs::read_to_string(&capture).unwrap_or_default();
         let _ = std::fs::remove_file(&capture);
         if !output.is_error {
             self.touch_dirty();
         }
 
-        // The output is a budget in bytes, and a byte is not a character:
-        // cutting at 8000 landed inside a Chinese character and took the whole
-        // window down with the answer the human was waiting for, so each cut
-        // moves onto a whole character.
-        //
-        // Both ends are kept. A head-only cut threw away the last lines, and
-        // the last lines are what a command was run for: a build's first
-        // error, a test's summary, a compiler's note. A model shown the start
-        // of a log and not its end ran the command again with a pipe to tail,
-        // which is another round, another workspace baseline and the same
-        // bytes a second time.
         const LIMIT: usize = 8000;
         const EDGE: usize = 3200;
         let text = if text.len() > LIMIT {
             let head = floor(&text, EDGE);
             let tail = ceil(&text, text.len() - EDGE);
-            format!(
-                "{}\n… {} bytes omitted …\n{}",
-                &text[..head],
-                tail.saturating_sub(head),
-                &text[tail..]
-            )
+            format!("{}\n… {} bytes omitted …\n{}", &text[..head], tail.saturating_sub(head), &text[tail..])
         } else {
             text
         };
-        output.content = if text.trim().is_empty() {
-            output.content
-        } else {
-            format!("{}\n{}", output.content, text.trim_end())
-        };
-        // The OS's refusal is in the output the model reads; the human reading
-        // the report needs it named, and named with the ground it was measured
-        // against, or "Operation not permitted" is a mystery with a curse in
-        // it.
-        // Only a failed command can have been refused: `cat` on this very
-        // source prints the words and exits 0.
+        output.content = if text.trim().is_empty() { output.content } else { format!("{}\n{}", output.content, text.trim_end()) };
         if output.is_error {
             if let Some(program) = sandbox::denied_program(&output.content) {
                 output.notice = Some(self.startup_notice(&program));
@@ -478,10 +400,7 @@ impl ToolRegistry {
         let allows = match self.policy {
             Policy::ReadOnly => String::from("the policy is read-only"),
             Policy::ScratchOnly => String::from("the policy is scratch-only"),
-            _ => format!(
-                "writes land under {} and the scratch roots",
-                self.workspace.root().display()
-            ),
+            _ => format!("writes land under {} and the scratch roots", self.workspace.root().display()),
         };
         if allows == said {
             format!("sandbox: a write was refused; {allows}")
@@ -504,11 +423,7 @@ impl ToolRegistry {
     /// The paths this task wrote, as git reported them. Named by task, so a
     /// report for an older row never picks up a later row's work.
     pub fn paths_of(&self, task: &str) -> Vec<String> {
-        if task == self.task {
-            self.touched.clone()
-        } else {
-            Vec::new()
-        }
+        if task == self.task { self.touched.clone() } else { Vec::new() }
     }
 
     /// How many commits this task made through the commit tool, when any.
@@ -522,23 +437,10 @@ impl ToolRegistry {
     /// revert change the workspace, and their order is part of what they mean.
     pub async fn inspect(&self, name: &str, args: Value) -> Option<ToolOutput> {
         match name {
-            "read" => Some(
-                ReadTool {
-                    workspace: &self.workspace,
-                }
-                .call(args)
-                .await
-                .unwrap_or_else(err),
-            ),
-            "search" => Some(
-                SearchTool {
-                    workspace: &self.workspace,
-                    scope: self.home_scope.clone(),
-                }
-                .call(args)
-                .await
-                .unwrap_or_else(err),
-            ),
+            "read" => Some(ReadTool { workspace: &self.workspace }.call(args).await.unwrap_or_else(err)),
+            "search" => {
+                Some(SearchTool { workspace: &self.workspace, scope: self.home_scope.clone() }.call(args).await.unwrap_or_else(err))
+            }
             _ => None,
         }
     }
@@ -553,86 +455,45 @@ impl ToolRegistry {
         policy: Policy,
         limit: Option<Duration>,
     ) -> ToolOutput {
-        // Windows has no shell it can rely on being installed: `sh` is a
-        // third-party addendum there, and MSYS does not start inside an
-        // AppContainer. The platform's own shell is the one every machine
-        // has. cmd.exe parses its raw command line and does not unescape the
-        // quoting CreateProcessW adds, so a command containing quotes cannot
-        // survive argv; the batch file carries it instead of the command line.
         #[cfg(target_os = "windows")]
         {
             let script_name = format!("{_capture}.cmd");
-            let script = path
-                .parent()
-                .unwrap_or_else(|| self.workspace.root())
-                .join(&script_name);
+            let script = path.parent().unwrap_or_else(|| self.workspace.root()).join(&script_name);
             if let Err(e) = std::fs::write(&script, format!("@echo off\r\n{command}\r\n")) {
                 return ToolOutput::err(format!("cannot write the op script: {e}"));
             }
-            // The redirect is the child's own act, so the two files it needs
-            // must be writable even when the workspace is not: a refused
-            // redirect would leave the human an exit code and no words.
             let _ = std::fs::File::create(path);
-            // A writable workspace already carries an inheritable grant, so
-            // the two files made inside it need no ACL of their own. Writing
-            // one per op cost every command two security calls it did not
-            // need; a read-only workspace is where the grant is the difference
-            // between a report and a bare exit code.
             if policy != Policy::WorkspaceWrite {
-                let _ = sandbox::permit_report(
-                    &self.workspace.root().to_string_lossy(),
-                    &[&script, path],
-                );
+                let _ = sandbox::permit_report(&self.workspace.root().to_string_lossy(), &[&script, path]);
             }
-            // A file outside the workspace is named where it actually is
-            // rather than where the working directory is. Quoting is for the
-            // spaces a user's temp path may carry.
             let named = |p: &std::path::Path| {
                 if p.parent() == Some(self.workspace.root()) {
-                    p.file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| p.to_string_lossy().into_owned())
+                    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.to_string_lossy().into_owned())
                 } else {
                     format!("\"{}\"", p.display())
                 }
             };
             let ran = format!("{} > {} 2>&1", named(&script), named(path));
-            // The batch file redirects its own output; the child still gets
-            // no std handle, because CreateProcessW inherits none there.
-            let output = self
-                .bash_into(&ran, sandbox::Sink::None, policy, limit)
-                .await;
+            let output = self.bash_into(&ran, sandbox::Sink::None, policy, limit).await;
             let _ = std::fs::remove_file(&script);
             return output;
         }
         #[cfg(not(target_os = "windows"))]
         {
-            // The output is redirected by the process, not by the command
-            // string: a redirection inside a command the shell cannot parse
-            // never happens, so its complaint about the command would have
-            // been printed on the frame instead of into the capture.
             let wrapped = format!("{{ {command} ; }}");
-            self.bash_into(&wrapped, sandbox::Sink::File(path), policy, limit)
-                .await
+            self.bash_into(&wrapped, sandbox::Sink::File(path), policy, limit).await
         }
     }
 
     /// The platform's shell, run in the workspace, its words going to `sink`
     /// and never to the terminal the human is reading.
-    async fn bash_into(
-        &self,
-        command: &str,
-        sink: sandbox::Sink<'_>,
-        policy: Policy,
-        limit: Option<Duration>,
-    ) -> ToolOutput {
+    async fn bash_into(&self, command: &str, sink: sandbox::Sink<'_>, policy: Policy, limit: Option<Duration>) -> ToolOutput {
         let root = self.workspace.root().to_string_lossy().into_owned();
         #[cfg(target_os = "windows")]
         let (program, argv) = ("cmd", vec!["/C".to_string(), command.to_string()]);
         #[cfg(not(target_os = "windows"))]
         let (program, argv) = ("sh", vec!["-c".to_string(), command.to_string()]);
-        let spawned =
-            sandbox::spawn_with_scratch(program, &argv, policy, self.net, &root, None, sink);
+        let spawned = sandbox::spawn_with_scratch(program, &argv, policy, self.net, &root, None, sink);
         let mut child = match spawned {
             Ok(c) => c,
             Err(e) => return ToolOutput::err(format!("could not spawn: {e}")),
@@ -641,22 +502,12 @@ impl ToolRegistry {
         match ended {
             Ok(Ending::Code(code)) => {
                 let code = code.unwrap_or(0);
-                // A program the loader ended leaves an empty capture and a
-                // number nobody can read. The number stays -- it is the
-                // command's own answer -- and the words say what it means.
                 let words = match sandbox::startup_refusal(code) {
                     Some(said) => format!("exit {code}: {said}"),
                     None => format!("exit {code}"),
                 };
-                ToolOutput {
-                    content: words,
-                    is_error: code != 0,
-                    notice: None,
-                }
+                ToolOutput { content: words, is_error: code != 0, notice: None }
             }
-            // A command that ran past its bound is a fact about the command,
-            // not a fault of the run: the words say what the bound was, so the
-            // model can ask for less work rather than ask again.
             Ok(Ending::OutOfTime { still_running }) => {
                 let bound = match limit {
                     Some(limit) => format!("{}s", limit.as_secs()),
@@ -664,16 +515,10 @@ impl ToolRegistry {
                 };
                 ToolOutput::err(format!(
                     "stopped: the command ran past {bound}{}",
-                    if still_running {
-                        ", and this machine refused to stop it -- it is still running"
-                    } else {
-                        ""
-                    }
+                    if still_running { ", and this machine refused to stop it -- it is still running" } else { "" }
                 ))
             }
-            Ok(Ending::Stopped { .. }) => {
-                ToolOutput::err(String::from("stopped: the human took this task away"))
-            }
+            Ok(Ending::Stopped { .. }) => ToolOutput::err(String::from("stopped: the human took this task away")),
             Err(e) => ToolOutput::err(format!("wait failed: {e}")),
         }
     }
@@ -687,11 +532,7 @@ impl ToolRegistry {
     /// questions possible -- and the nap grows from a millisecond to
     /// twenty-five, so a command that answers at once costs one ask and a slow
     /// one costs forty asks a second rather than a thousand.
-    async fn weigh(
-        &self,
-        child: &mut ConfinedChild,
-        limit: Option<Duration>,
-    ) -> std::io::Result<Ending> {
+    async fn weigh(&self, child: &mut ConfinedChild, limit: Option<Duration>) -> std::io::Result<Ending> {
         let began = Instant::now();
         let mut nap = Duration::from_millis(1);
         loop {
@@ -705,34 +546,15 @@ impl ToolRegistry {
                 nap = (nap * 2).min(Duration::from_millis(25));
                 continue;
             }
-            // A kill is asked for, then the exit is waited for -- but only for
-            // a moment. A refused signal must not turn a bound into a hang,
-            // which is the very thing the bound was added to stop.
             let _ = child.kill();
             let give_up = Instant::now();
             while give_up.elapsed() < Duration::from_secs(2) {
                 if child.poll_code()?.is_some() {
-                    return Ok(if asked {
-                        Ending::Stopped {
-                            still_running: false,
-                        }
-                    } else {
-                        Ending::OutOfTime {
-                            still_running: false,
-                        }
-                    });
+                    return Ok(if asked { Ending::Stopped { still_running: false } } else { Ending::OutOfTime { still_running: false } });
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
-            return Ok(if asked {
-                Ending::Stopped {
-                    still_running: true,
-                }
-            } else {
-                Ending::OutOfTime {
-                    still_running: true,
-                }
-            });
+            return Ok(if asked { Ending::Stopped { still_running: true } } else { Ending::OutOfTime { still_running: true } });
         }
     }
 }
@@ -754,7 +576,8 @@ const CAPTURE_FILE: &str = ".pearl-out";
 #[cfg(windows)]
 const BASH_ABOUT: &str = "Run a shell command in the workspace (cmd.exe on Windows), confined by the sandbox policy; use cmd and git.";
 #[cfg(not(windows))]
-const BASH_ABOUT: &str = "Run a shell command in the workspace (sh on Unix), confined by the sandbox policy. Returns its exit code and output.";
+const BASH_ABOUT: &str =
+    "Run a shell command in the workspace (sh on Unix), confined by the sandbox policy. Returns its exit code and output.";
 
 fn err(e: pearl_tools::ToolError) -> ToolOutput {
     ToolOutput::err(e.to_string())

@@ -17,10 +17,7 @@ use pearl_core::{Event, NodeId, NodeState, Queue, Scheduler};
 use pearl_gauge::Gauge;
 use pearl_log::{Entry, Role as EntryRole, Store, StoreError};
 use pearl_provider::ImagePart;
-use pearl_provider::{
-    ChatMessage, Completion, CompletionRequest, Provider, ProviderError, RefusalKind, Role,
-    ToolCall,
-};
+use pearl_provider::{ChatMessage, Completion, CompletionRequest, Provider, ProviderError, RefusalKind, Role, ToolCall};
 use pearl_runtime::{Worker, WorkerError};
 use pearl_sandbox::{Network, Policy};
 use pearl_settings::Settings;
@@ -51,9 +48,7 @@ pub fn branch_label(dir: &Path) -> Option<String> {
     pearl_tools::worktree::discover(dir).and_then(|repo| repo.current_branch())
 }
 fn wants_ask(c: &pearl_provider::Completion) -> bool {
-    c.tool_calls.iter().any(|t| {
-        t.function.name == ASK || t.function.name == REQUEST_IMAGE || t.function.name == SURFACE
-    })
+    c.tool_calls.iter().any(|t| t.function.name == ASK || t.function.name == REQUEST_IMAGE || t.function.name == SURFACE)
 }
 
 /// The clock the report reads by: local time, to the minute. A queue has no
@@ -68,10 +63,7 @@ fn clock() -> String {
 /// `clock()` is for the eye and local time; a spend window and a discount
 /// need an instant that survives a change of time zone.
 fn stamped_now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 /// How long one shell command may run. This is the one bound left, and it is
@@ -103,15 +95,10 @@ fn without_the_walk_in(command: &str) -> &str {
         let Some(cut) = rest.find("&&").or_else(|| rest.find(';')) else {
             return c;
         };
-        // A lone path is a walk-in; `cd a && b && c` is already chained and
-        // is peeled one step at a time by the next turn of the loop.
         if rest[..cut].split_whitespace().count() != 1 {
             return c;
         }
-        c = rest[cut..]
-            .trim_start_matches("&&")
-            .trim_start_matches(';')
-            .trim_start();
+        c = rest[cut..].trim_start_matches("&&").trim_start_matches(';').trim_start();
     }
 }
 
@@ -350,28 +337,15 @@ impl<P: Provider + Sync> Runner<P> {
     }
 
     /// Give the model hands that walk the same scope the surface shows.
-    pub fn with_tools_scoped(
-        mut self,
-        root: impl AsRef<std::path::Path>,
-        policy: Policy,
-        scope: Scope,
-    ) -> Self {
+    pub fn with_tools_scoped(mut self, root: impl AsRef<std::path::Path>, policy: Policy, scope: Scope) -> Self {
         let root = root.as_ref();
         self.root = Some(root.to_path_buf());
-        // The launch root is the default fixed work line.
         let path = root.to_string_lossy().into_owned();
         let repo = pearl_tools::worktree::discover(root);
-        let repo_root = repo
-            .as_ref()
-            .map(|r| r.root.to_string_lossy().into_owned())
-            .unwrap_or_else(|| path.clone());
-        let branch = repo
-            .as_ref()
-            .and_then(|r| r.current_branch())
-            .unwrap_or_else(|| String::from("main"));
+        let repo_root = repo.as_ref().map(|r| r.root.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
+        let branch = repo.as_ref().and_then(|r| r.current_branch()).unwrap_or_else(|| String::from("main"));
         let base = pearl_tools::worktree::head_sha(root).unwrap_or_default();
-        self.queue
-            .set_default_line(&repo_root, &path, &branch, &base);
+        self.queue.set_default_line(&repo_root, &path, &branch, &base);
         let tools = ToolRegistry::new(&root, policy)
             .with_net(self.net)
             .with_scope(scope)
@@ -382,11 +356,7 @@ impl<P: Provider + Sync> Runner<P> {
 
     /// Keep the thinking beside the answer: in the log for the record, on the
     /// node for the screen. Neither is sent back to the endpoint.
-    fn keep_thinking(
-        &mut self,
-        id: NodeId,
-        done: &pearl_provider::Completion,
-    ) -> Result<(), RunnerError> {
+    fn keep_thinking(&mut self, id: NodeId, done: &pearl_provider::Completion) -> Result<(), RunnerError> {
         if let Some(thought) = &done.reasoning {
             self.store.append(EntryRole::Reasoning, thought.clone())?;
             let _ = self.queue.thought(id, thought.clone());
@@ -458,47 +428,17 @@ impl<P: Provider + Sync> Runner<P> {
     fn view_for_request(&self) -> Result<Vec<pearl_log::Entry>, StoreError> {
         let owners = self.queue.owners();
         let allowed = self.task.map(|id| self.queue.context_tasks(id));
-        // The turns of the human a fold stands in for come back with the view,
-        // apart from it: the summary measures the view, and what the human said
-        // goes on the wire after the summary. A fold summarizes rounds, and the
-        // human's turn is not a round.
-        let (view, said) =
-            self.store
-                .read_view_scoped_spared(self.topic.as_deref(), &owners, allowed.as_ref())?;
-        // A row that settled left a line for the row after it, and the rounds
-        // it left are that line's to skip: what the next row needs is what was
-        // promised and what was spent, not the transcript that produced them.
-        // Without this a line of work paid for every round twice -- the row
-        // that continued one paid for the thirty rounds above it on its first
-        // message.
+        let (view, said) = self.store.read_view_scoped_spared(self.topic.as_deref(), &owners, allowed.as_ref())?;
         let mut view = collapsed(view, &self.queue.handovers());
-        // A fold keeps the newest rounds and may take the request with them.
-        // The rounds are answers, and an answer without its question leaves
-        // the queue digest as the only user turn with something to say --
-        // which is how a task once answered the list instead of the human.
-        // Put the request back where the summary ends and the kept rounds
-        // begin, after any system statement the view opens with, so the view
-        // still starts with the harness contract and then what was asked.
         let mut asked = false;
         if let Some((task, seq, said)) = &self.request {
             if self.task == Some(*task) && !view.iter().any(|e| e.seq == *seq) {
-                let after = view
-                    .iter()
-                    .take_while(|e| matches!(e.role, EntryRole::System | EntryRole::Fold))
-                    .count();
+                let after = view.iter().take_while(|e| matches!(e.role, EntryRole::System | EntryRole::Fold)).count();
                 view.insert(after, Entry::new(*seq, EntryRole::User, said.clone()));
                 asked = true;
             }
         }
-        // Everything else the human said that a fold covered, in the order they
-        // said it, right after the summary and the request: an answer to a
-        // question whose list is in the summary is still an answer, and a
-        // number alone is not.
-        let mut at = view
-            .iter()
-            .take_while(|e| matches!(e.role, EntryRole::System | EntryRole::Fold))
-            .count()
-            + usize::from(asked);
+        let mut at = view.iter().take_while(|e| matches!(e.role, EntryRole::System | EntryRole::Fold)).count() + usize::from(asked);
         for entry in said {
             if view.iter().any(|e| e.seq == entry.seq) {
                 continue;
@@ -577,57 +517,27 @@ impl<P: Provider + Sync> Runner<P> {
         if last == 0 {
             return Ok(false);
         }
-        // A page is worth taking only if it leaves the newest work readable.
-        // The tail and the page are two projections of one history, so they
-        // stop at the same place: the oldest of the newest twelve tool
-        // outputs, backed up over a torn exchange, capped at a quarter of the
-        // fold point. A page that would cover the whole view replaces nothing
-        // and is refused -- the round is told, and the next request carries
-        // the same words verbatim.
         let view = self.view_for_request()?;
         let Some((boundary, kept)) = self.page_boundary(&view) else {
             return Ok(false);
         };
-        // A page that weighs more than the rounds it stands in for buys no
-        // room: the request after it is bigger than the one before, and the
-        // window it was written to fit is met again a round later with the
-        // row's history already gone. It is refused for the same price as any
-        // other page, one sentence.
-        let replaced: u32 = view
-            .iter()
-            .filter(|e| e.seq <= boundary && e.role != EntryRole::System)
-            .map(|e| estimate_text(&e.content))
-            .sum();
+        let replaced: u32 =
+            view.iter().filter(|e| e.seq <= boundary && e.role != EntryRole::System).map(|e| estimate_text(&e.content)).sum();
         let paid = estimate_text(&page);
         if paid >= replaced {
             let _ = self.noticed(
                 id,
                 round,
-                format!(
-                    "history: a page heavier than the rounds it would replace was not taken ({paid} over {replaced} tokens)"
-                ),
+                format!("history: a page heavier than the rounds it would replace was not taken ({paid} over {replaced} tokens)"),
             );
             return Ok(false);
         }
         let was = self.read_view;
-        self.store.append_fold(
-            page,
-            pearl_log::Coverage {
-                first: 1,
-                last: boundary,
-            },
-        )?;
+        self.store.append_fold(page, pearl_log::Coverage { first: 1, last: boundary })?;
         self.gauge.folded(id);
         self.queue.folded(id);
-        // The page changes what a request carries, so the room the next round
-        // reads is measured again rather than carried over from before it.
         self.read = None;
-        self.read_view = self
-            .view_for_request()?
-            .iter()
-            .fold(0u32, |n, e| n.saturating_add(e.weighed_tokens()));
-        // A fold that happens silently is indistinguishable from a model that
-        // forgot: the row says how much of its own history it wrote down.
+        self.read_view = self.view_for_request()?.iter().fold(0u32, |n, e| n.saturating_add(e.weighed_tokens()));
         let tail = match kept {
             0 => String::from("the tail did not fit, so the page covers everything"),
             1 => String::from("kept the last 1 entry readable"),
@@ -661,12 +571,7 @@ impl<P: Provider + Sync> Runner<P> {
                 continue;
             }
             replaced = replaced.saturating_add(estimate_text(&entry.content));
-            let Some(first) = entry
-                .content
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty())
-            else {
+            let Some(first) = entry.content.lines().map(str::trim).find(|line| !line.is_empty()) else {
                 continue;
             };
             if page.len() > 1_800 {
@@ -691,20 +596,11 @@ impl<P: Provider + Sync> Runner<P> {
         if paid >= replaced {
             return Ok(false);
         }
-        self.store.append_fold(
-            page,
-            pearl_log::Coverage {
-                first: 1,
-                last: boundary,
-            },
-        )?;
+        self.store.append_fold(page, pearl_log::Coverage { first: 1, last: boundary })?;
         self.gauge.folded(id);
         self.queue.folded(id);
         self.read = None;
-        self.read_view = self
-            .view_for_request()?
-            .iter()
-            .fold(0u32, |n, e| n.saturating_add(e.weighed_tokens()));
+        self.read_view = self.view_for_request()?.iter().fold(0u32, |n, e| n.saturating_add(e.weighed_tokens()));
         let _ = self.noticed(
             id,
             round,
@@ -748,11 +644,7 @@ impl<P: Provider + Sync> Runner<P> {
     /// Retries stop at the first content delta: a second request after the
     /// endpoint has already started answering would be billed twice for the
     /// same round, so a failure from that point ends the round instead.
-    async fn ask_with_retry(
-        &self,
-        id: NodeId,
-        request: &CompletionRequest,
-    ) -> Result<(Completion, Option<StreamTiming>), ProviderError> {
+    async fn ask_with_retry(&self, id: NodeId, request: &CompletionRequest) -> Result<(Completion, Option<StreamTiming>), ProviderError> {
         let mut attempt = 0usize;
         loop {
             let mut first_seen = false;
@@ -764,18 +656,7 @@ impl<P: Provider + Sync> Runner<P> {
                 .await;
             match result {
                 Ok(answer) => return Ok(answer),
-                Err(error)
-                    if !first_seen
-                        && attempt < RETRY_DELAYS_MS.len()
-                        && retryable_provider_error(&error) =>
-                {
-                    // A lost socket used to be silent: the row sat on "asking
-                    // the model" through the backoff and then failed with the
-                    // endpoint's own words, so the human could not tell a
-                    // retry from a hang. The human is waiting through this,
-                    // so the line says what it is waiting on and for how
-                    // long. A note is presentation: a cancelled node refuses
-                    // it and the work goes on.
+                Err(error) if !first_seen && attempt < RETRY_DELAYS_MS.len() && retryable_provider_error(&error) => {
                     let short: String = error.to_string().chars().take(120).collect();
                     let _ = self.queue.note(
                         id,
@@ -786,8 +667,7 @@ impl<P: Provider + Sync> Runner<P> {
                             RETRY_DELAYS_MS[attempt]
                         ),
                     );
-                    tokio::time::sleep(std::time::Duration::from_millis(RETRY_DELAYS_MS[attempt]))
-                        .await;
+                    tokio::time::sleep(std::time::Duration::from_millis(RETRY_DELAYS_MS[attempt])).await;
                     attempt += 1;
                 }
                 Err(error) => return Err(error),
@@ -813,17 +693,12 @@ impl<P: Provider + Sync> Runner<P> {
                     on_first(at);
                 }
             };
-            tokio::time::timeout(
-                std::time::Duration::from_secs(REQUEST_TIMEOUT_SECS),
-                self.provider.stream(request.clone(), &mut on_delta),
-            )
-            .await
+            tokio::time::timeout(std::time::Duration::from_secs(REQUEST_TIMEOUT_SECS), self.provider.stream(request.clone(), &mut on_delta))
+                .await
         };
         let completed = match answer {
             Ok(result) => result,
-            Err(_) => Err(ProviderError::Transport(format!(
-                "request timed out after {REQUEST_TIMEOUT_SECS}s"
-            ))),
+            Err(_) => Err(ProviderError::Transport(format!("request timed out after {REQUEST_TIMEOUT_SECS}s"))),
         };
         let completion = completed?;
         let ended = std::time::Instant::now();
@@ -851,8 +726,7 @@ impl<P: Provider + Sync> Runner<P> {
     ) {
         let billed = usage.prompt_tokens;
         self.gauge.spent_with_cache(billed, usage.cached_tokens);
-        let mut cost =
-            pearl_cost::Cost::round_with_images(billed, usage.completion_tokens, images, ms);
+        let mut cost = pearl_cost::Cost::round_with_images(billed, usage.completion_tokens, images, ms);
         if let Some(timing) = timing {
             cost.ttft_ms = Some(timing.ttft_ms);
             cost.gen_ms = Some(timing.gen_ms);
@@ -863,12 +737,6 @@ impl<P: Provider + Sync> Runner<P> {
         let added = self.read.map(|was| billed.saturating_sub(was));
         self.read = Some(billed);
         let at = stamped_now();
-        // The payer and the model are the two things the request went out
-        // with. The house is read here while the selected row is still the
-        // one that sent it; the model was captured before the request was
-        // built, because an answer can land after the human changed rows.
-        // The bill in the log and the charge in the gauge carry the same
-        // stamp, house and model.
         let house = self.provider.house();
         let mut bill = match added {
             Some(added) => pearl_cost::Bill::reading(cost, added, note).at(at),
@@ -887,24 +755,17 @@ impl<P: Provider + Sync> Runner<P> {
         }
         self.tell_the_spend(id, rounds == 1);
         self.tell_the_cache(id, added.is_some(), billed, cost.cached.min(billed));
-        // The same basis the view is weighed on, calls included: a meter
-        // calibrated on the prose alone would learn a weight inflated by
-        // everything it could not see, and then count the calls twice.
         let calls: Vec<String> = messages
             .iter()
             .filter(|m| !m.tool_calls.is_empty())
             .map(|m| serde_json::to_string(&m.tool_calls).unwrap_or_default())
             .collect();
-        let estimated = self.meter.total(
-            messages
-                .iter()
-                .map(|m| m.content.as_str())
-                .chain(calls.iter().map(|c| c.as_str())),
-        ) + messages.iter().fold(0u32, |n, m| {
-            n.saturating_add(m.image_parts.iter().fold(0u32, |sum, part| {
-                sum.saturating_add(pearl_image::estimate_tokens(&part.bytes, None, None))
-            }))
-        });
+        let estimated = self.meter.total(messages.iter().map(|m| m.content.as_str()).chain(calls.iter().map(|c| c.as_str())))
+            + messages.iter().fold(0u32, |n, m| {
+                n.saturating_add(
+                    m.image_parts.iter().fold(0u32, |sum, part| sum.saturating_add(pearl_image::estimate_tokens(&part.bytes, None, None))),
+                )
+            });
         self.meter.observe(estimated, billed);
     }
 
@@ -924,12 +785,7 @@ impl<P: Provider + Sync> Runner<P> {
     /// A notice stamped with the clock, since the queue keeps the line and the
     /// runner is the one that knows when. Every notice the loop writes goes
     /// through here, so the report never has to guess.
-    fn noticed(
-        &mut self,
-        id: NodeId,
-        round: usize,
-        said: impl Into<String>,
-    ) -> std::result::Result<Vec<Event>, pearl_core::QueueError> {
+    fn noticed(&mut self, id: NodeId, round: usize, said: impl Into<String>) -> std::result::Result<Vec<Event>, pearl_core::QueueError> {
         self.queue.notice_at(id, &clock(), round, said)
     }
 
@@ -943,16 +799,6 @@ impl<P: Provider + Sync> Runner<P> {
         };
         let paid = u64::from(node.cost.up);
         let rounds = node.cost.rounds;
-        // How much of that bill was reading the row had not paid for before.
-        // The rest is the conversation re-sent, which is the part a human
-        // cannot tell from the total: 600.0k billed says nothing about
-        // whether the round learned anything. A record older than the
-        // measurement counts its prompt as new, which is what it said at the
-        // time (Cost::added); every later one says its own growth. A bill
-        // written after a fold carries no `added` -- the fold resets the
-        // meter's baseline -- so its growth is read from the prompt it
-        // replaced: a smaller prompt after a fold added nothing, and a prompt
-        // that grew still says by how much.
         let bills = self.queue.bills_since(id, 0);
         let mut new = 0u64;
         let mut before = 0u32;
@@ -1065,29 +911,19 @@ impl<P: Provider + Sync> Runner<P> {
         P: Clone + Send + 'static,
     {
         let claims = crate::LineClaims::default();
-        let workers = (0..lanes.max(1))
-            .map(|number| self.fork(number).with_claims(claims.clone()))
-            .collect();
+        let workers = (0..lanes.max(1)).map(|number| self.fork(number).with_claims(claims.clone())).collect();
         pearl_runtime::run_lanes(workers).await.map_err(line_error)
     }
 
     /// Serve the queue with several lines, waiting for new work between runs
     /// just as the single runner does.
-    pub async fn serve_lanes(
-        &mut self,
-        stop: watch::Receiver<bool>,
-        lanes: usize,
-    ) -> Result<usize, RunnerError>
+    pub async fn serve_lanes(&mut self, stop: watch::Receiver<bool>, lanes: usize) -> Result<usize, RunnerError>
     where
         P: Clone + Send + 'static,
     {
         let claims = crate::LineClaims::default();
-        let workers = (0..lanes.max(1))
-            .map(|number| self.fork(number).with_claims(claims.clone()))
-            .collect();
-        pearl_runtime::serve_lanes(workers, stop)
-            .await
-            .map_err(line_error)
+        let workers = (0..lanes.max(1)).map(|number| self.fork(number).with_claims(claims.clone())).collect();
+        pearl_runtime::serve_lanes(workers, stop).await.map_err(line_error)
     }
 
     /// Run one task to completion: dispatch, ask the model, execute any tool
@@ -1101,11 +937,7 @@ impl<P: Provider + Sync> Runner<P> {
     /// second runner can work another line for the whole of this row without
     /// either runner seeing the other's conversation.
     async fn step_claimed(&mut self) -> Result<Option<NodeId>, RunnerError> {
-        if let Some(id) = self
-            .claims
-            .as_ref()
-            .and_then(|claims| claims.take(&self.queue))
-        {
+        if let Some(id) = self.claims.as_ref().and_then(|claims| claims.take(&self.queue)) {
             let line = self.queue.line_of(id);
             let ran = self.step_from(Some(id)).await;
             if let Some(claims) = &self.claims {
@@ -1117,11 +949,6 @@ impl<P: Provider + Sync> Runner<P> {
     }
 
     async fn step_from(&mut self, chosen: Option<NodeId>) -> Result<Option<NodeId>, RunnerError> {
-        // A row settles without a round ending it too: the human cancels while
-        // the runner is between rounds, and then there is no last word to land
-        // on. So whatever was in hand is closed before the next row starts. A
-        // row already closed closes to nothing, which is what makes this safe
-        // to call on every step.
         if let Some(last) = self.request.as_ref().map(|(id, _, _)| *id) {
             self.close_the_row(last)?;
         }
@@ -1154,8 +981,6 @@ impl<P: Provider + Sync> Runner<P> {
         if !root.is_dir() {
             return Ok(());
         }
-        // A scratch directory outside git has no line history to record the
-        // row on: nothing to commit, and nothing to complain about.
         if pearl_tools::worktree::discover(&root).is_none() {
             return Ok(());
         }
@@ -1164,32 +989,36 @@ impl<P: Provider + Sync> Runner<P> {
             tools.for_root(&root);
             self.tools = Some(tools);
         }
-        let title = self
-            .queue
-            .get(id)
-            .map(|n| n.title.lines().next().unwrap_or("row").to_string())
-            .unwrap_or_else(|| String::from("row"));
+        let title = self.queue.get(id).map(|n| n.title.lines().next().unwrap_or("row").to_string()).unwrap_or_else(|| String::from("row"));
         let message = format!("{}: {}", line.name, title);
-        match pearl_tools::worktree::commit_worktree(&root, &message) {
-            Ok(pearl_tools::worktree::CommitOutcome::Empty) => {}
-            Ok(pearl_tools::worktree::CommitOutcome::Committed { head, paths }) => {
-                let short: String = head.chars().take(7).collect();
+        let mut changed = self.tools.as_ref().map(|t| t.paths_of(&id.to_string())).unwrap_or_default();
+        for path in self.queue.get(id).map(|n| n.changed_paths.clone()).unwrap_or_default() {
+            if !changed.contains(&path) {
+                changed.push(path);
+            }
+        }
+        if changed.is_empty() {
+            return Ok(());
+        }
+        for link in pearl_tools::worktree::gitlink_paths(&root) {
+            if changed.iter().any(|p| *p == link) {
+                let name = link.rsplit('/').next().unwrap_or(&link);
                 let _ = self.queue.notice_topic(
                     id,
                     0,
-                    format!(
-                        "git: committed {} path(s) on {} as {short}",
-                        paths.len(),
-                        line.branch
-                    ),
+                    format!("git: {link} is a submodule; use a line targeting it (L, then `name @ {name}`)"),
                 );
+            }
+        }
+        let _ = self.queue.changed_to(id, changed.clone());
+        match pearl_tools::worktree::commit_paths(&root, &message, &changed) {
+            Ok(pearl_tools::worktree::CommitOutcome::Empty) => {}
+            Ok(pearl_tools::worktree::CommitOutcome::Committed { head, paths }) => {
+                let short: String = head.chars().take(7).collect();
+                let _ = self.queue.notice_topic(id, 0, format!("git: committed {} path(s) on {} as {short}", paths.len(), line.branch));
                 let before = self.queue.get(id).and_then(|n| n.commits).unwrap_or(0);
                 let _ = self.queue.commits_to(id, Some(before + 1));
-                let mut all = self
-                    .queue
-                    .get(id)
-                    .map(|n| n.changed_paths.clone())
-                    .unwrap_or_default();
+                let mut all = self.queue.get(id).map(|n| n.changed_paths.clone()).unwrap_or_default();
                 for path in paths {
                     if !all.contains(&path) {
                         all.push(path);
@@ -1198,16 +1027,19 @@ impl<P: Provider + Sync> Runner<P> {
                 let _ = self.queue.changed_to(id, all);
             }
             Ok(pearl_tools::worktree::CommitOutcome::Conflicts(paths)) => {
+                let list = paths.join(", ");
+                let opened = self.queue.continue_after(id, format!("Resolve merge conflicts: {list}")).map(|(next, _)| next).ok();
                 let _ = self.queue.notice_topic(
                     id,
                     0,
-                    format!("git: merge conflicts remain in {}", paths.join(", ")),
+                    match opened {
+                        Some(next) => format!("git: conflicts in {list}; queued row {next} after this one"),
+                        None => format!("git: merge conflicts remain in {list}"),
+                    },
                 );
             }
             Err(e) => {
-                let _ =
-                    self.queue
-                        .notice_topic(id, 0, format!("git: could not commit this row: {e}"));
+                let _ = self.queue.notice_topic(id, 0, format!("git: could not commit this row: {e}"));
             }
         }
         Ok(())
@@ -1223,24 +1055,13 @@ impl<P: Provider + Sync> Runner<P> {
             return;
         };
         let paths = tools.paths_of(&id.to_string());
-        pearl_tools::worktree::remember_worktree_label_from_paths(
-            Path::new(&line.path),
-            Path::new(&line.repo),
-            &paths,
-        );
+        pearl_tools::worktree::remember_worktree_label_from_paths(Path::new(&line.path), Path::new(&line.repo), &paths);
     }
 
     fn keep_facts(&mut self, id: NodeId) -> Result<(), RunnerError> {
-        let changed = self
-            .tools
-            .as_ref()
-            .map(|tools| tools.paths_of(&id.to_string()))
-            .unwrap_or_default();
+        let changed = self.tools.as_ref().map(|tools| tools.paths_of(&id.to_string())).unwrap_or_default();
         self.queue.changed_to(id, changed)?;
-        let commits = self
-            .tools
-            .as_ref()
-            .and_then(|t| t.commits_of(&id.to_string()));
+        let commits = self.tools.as_ref().and_then(|t| t.commits_of(&id.to_string()));
         self.queue.commits_to(id, commits)?;
         Ok(())
     }
@@ -1260,27 +1081,17 @@ impl<P: Provider + Sync> Runner<P> {
     /// out of rounds: those are waiting for an answer that is still unwritten,
     /// and their rounds are what that answer will be made of.
     fn close_the_row(&mut self, id: NodeId) -> Result<(), RunnerError> {
-        let settled = matches!(
-            self.queue.get(id).map(|node| node.state),
-            Some(NodeState::Done | NodeState::Failed | NodeState::Cancelled)
-        );
+        let settled = matches!(self.queue.get(id).map(|node| node.state), Some(NodeState::Done | NodeState::Failed | NodeState::Cancelled));
         if !settled {
             return Ok(());
         }
-        // A settled row leaves the row after it a line, whether it answered or
-        // not: a line of work whose third row failed is read by its fourth, and
-        // "it stopped here, having spent this" is what that row needs. The
-        // rounds themselves are the working, and they stop travelling. This is
-        // written before the rounds fold, because a row with nothing to fold
-        // still leaves a line.
         if let Some(row) = self.queue.get(id) {
             let stopped = match row.state {
                 NodeState::Failed => row.error.clone(),
                 NodeState::Cancelled => Some(String::from("the human stopped it")),
                 _ => None,
             };
-            self.queue
-                .leave(id, facts::handover(&row, stopped.as_deref()))?;
+            self.queue.leave(id, facts::handover(&row, stopped.as_deref()))?;
         }
         Ok(())
     }
@@ -1291,8 +1102,7 @@ impl<P: Provider + Sync> Runner<P> {
     /// answers.
     fn log_bills(&mut self, id: NodeId) -> Result<(), RunnerError> {
         for bill in self.queue.bills_since(id, self.billed) {
-            let bill =
-                serde_json::to_string(&bill).map_err(|e| RunnerError::Record(e.to_string()))?;
+            let bill = serde_json::to_string(&bill).map_err(|e| RunnerError::Record(e.to_string()))?;
             self.store.append(EntryRole::Bill, bill)?;
             self.billed += 1;
         }
@@ -1300,45 +1110,54 @@ impl<P: Provider + Sync> Runner<P> {
     }
 
     async fn step_task(&mut self, id: NodeId) -> Result<RowStep, RunnerError> {
-        // The row works in its fixed line's worktree.
-        let line = self.queue.line_of(id).and_then(|lid| self.queue.line(lid));
+        let mut line = self.queue.line_of(id).and_then(|lid| self.queue.line(lid));
+        if let Some(held) = &line
+            && held.path.is_empty()
+            && !held.branch.is_empty()
+            && Some(held.id) != Some(self.queue.default_line())
+        {
+            let repo =
+                if held.repo.is_empty() { self.root.clone().unwrap_or_else(|| PathBuf::from(".")) } else { PathBuf::from(&held.repo) };
+            let slug: String = held
+                .name
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c.to_ascii_lowercase() } else { '-' })
+                .collect();
+            let slug = slug.trim_matches('-');
+            let slug = if slug.is_empty() { "line" } else { slug };
+            match pearl_tools::worktree::create_worktree(&repo, slug, &held.branch, &held.base) {
+                Ok(path) => {
+                    let repo_text = repo.to_string_lossy().to_string();
+                    let path_text = path.to_string_lossy().to_string();
+                    let base = held.base.clone();
+                    let _ = self.queue.bind_line(held.id, &repo_text, &path_text, &held.branch, &base, true);
+                    line = self.queue.line(held.id);
+                }
+                Err(e) => {
+                    let _ = self.queue.fail(id, format!("line {}: {e}", held.name));
+                    return Ok(RowStep::Ran(id));
+                }
+            }
+        }
         if let Some(tools) = self.tools.as_mut() {
-            let root = line
-                .as_ref()
-                .map(|l| PathBuf::from(&l.path))
-                .filter(|p| !p.as_os_str().is_empty())
-                .or_else(|| self.root.clone());
+            let root = line.as_ref().map(|l| PathBuf::from(&l.path)).filter(|p| !p.as_os_str().is_empty()).or_else(|| self.root.clone());
             if let Some(root) = root {
                 tools.for_root(root);
             }
         }
-        // The rounds already on the row are the rounds the log has seen: a
-        // bill is written when a stretch ends, and a row comes back from the
-        // log carrying its bills. Starting from nought here wrote the first
-        // stretch again every time the human bought another one, so a row
-        // that went on cost twice what it cost.
         self.billed = self.queue.get(id).map(|n| n.bills.len()).unwrap_or(0);
         self.read = None;
-        // This task's work belongs to its line: the entries go into the log
-        // stamped with it, and the conversation this task reads is that
-        // line's -- its own, plus the rows already settled on it.
         let topic = self.queue.line_of(id);
         self.task = Some(id);
         self.topic = topic.map(|h| h.to_string());
         self.store.in_topic(self.topic.clone());
-        // An entry belongs to the task it was spoken for, so the view can read
-        // it in whichever topic that task sits under when the list is read.
         self.store.in_task(Some(id.to_string()));
-        let (title, steering): (String, Vec<String>) = self
-            .queue
-            .get(id)
-            .map(|n| {
-                (
-                    n.title.clone(),
-                    n.steering.iter().map(|s| s.text.clone()).collect(),
-                )
-            })
-            .unwrap_or_default();
+        let (round_soft, round_hard) = match self.settings.flow() {
+            pearl_settings::Flow::Aggressive => (ROUND_SOFT, ROUND_HARD * 2),
+            pearl_settings::Flow::Cautious => (ROUND_SOFT / 2, ROUND_HARD / 2),
+        };
+        let (title, steering): (String, Vec<String>) =
+            self.queue.get(id).map(|n| (n.title.clone(), n.steering.iter().map(|s| s.text.clone()).collect())).unwrap_or_default();
 
         self.queue.start(id)?;
         for s in steering {
@@ -1347,118 +1166,42 @@ impl<P: Provider + Sync> Runner<P> {
         self.queue.drain_steering(id)?;
         let said = self.store.append(EntryRole::User, title.clone())?;
         self.request = Some((id, said, title));
-        // A nested task is a decomposition: its parts ran first, and the whole
-        // is only worth asking for once it can read what they found.
         for finding in self.findings(id) {
             self.store.append(EntryRole::User, finding)?;
         }
 
-        // The wire conversation lives in memory for the tool rounds; the
-        // log keeps the durable text record of everything that happened.
         let mut messages = self.messages()?;
         let specs = self.all_specs();
-        // A resumed or retried row already paid for the rounds in its bills.
-        // The hard bound is the row's bound, not this process stretch's
-        // bound, or pressing R on a 65-round failure buys another 32 rounds.
-        let base_rounds = self
-            .queue
-            .get(id)
-            .map(|n| n.cost.rounds as usize)
-            .unwrap_or(0);
-        let anchor = if base_rounds == 0 {
-            facts::price_anchor(&self.queue.settled(5))
-        } else {
-            None
-        };
+        let base_rounds = self.queue.get(id).map(|n| n.cost.rounds as usize).unwrap_or(0);
+        let anchor = if base_rounds == 0 { facts::price_anchor(&self.queue.settled(5)) } else { None };
 
         let mut rounds = 0;
-        // How many rounds in a row have asked for exactly one read. A run of
-        // them is a task reading instead of working, and the loop says so in
-        // the round's own answer rather than letting it stay silent.
-        // One correction per task. An endpoint that refuses the retry too is
-        // refusing something else, and looping would spend the human's money
-        // finding that out.
         let mut taught = false;
-        // How many rounds in a row have asked for exactly one tool call, and
-        // which read paths this row already saw. Both are wire-only reminders:
-        // they sit at the tail of a fresh tool answer and never enter the log.
         let mut single_calls = 0usize;
-        let mut seen_reads: std::collections::HashMap<String, (usize, bool)> =
-            std::collections::HashMap::new();
-        // One recovery per task. An endpoint that refuses the folded request
-        // too is refusing something a shorter history will not fix.
+        let mut seen_reads: std::collections::HashMap<String, (usize, bool)> = std::collections::HashMap::new();
         let mut overflowed = false;
         loop {
             rounds += 1;
-            // The rounds so far reach the log while the task is still running:
-            // a window that dies mid-task loses the round in flight, not the
-            // ones the human already read.
             self.log_bills(id)?;
-            // Cancel is a promise the runner keeps, not one the screen makes.
-            // Checked at the top of every round and again before the tools:
-            // a task the human stopped stops calling the model and stops
-            // spending, and what it did up to now is recorded as unfinished.
             if self.halted(id) {
-                self.store.append(
-                    EntryRole::User,
-                    "[the human cancelled this task: everything above it is work in progress, not an answer]",
-                )?;
+                self.store
+                    .append(EntryRole::User, "[the human cancelled this task: everything above it is work in progress, not an answer]")?;
                 return Ok(RowStep::Ran(id));
             }
-            // What the human said while the last round was running lands here,
-            // at the boundary between rounds and never mid-token: the round is
-            // over, so a correction reaches the model before the next request
-            // instead of waiting for the task to be resumed -- which for most
-            // tasks never happens. A task the human has corrected is a task
-            // with a direction, and a direction that arrives after the answer
-            // is not a correction at all.
-            //
-            // Read before the walls below, because a wall that fires before
-            // the human's words are read makes the words unreachable: pressing
-            // space would stop the row again, forever, without ever seeing what
-            // they said.
             for message in self.read_steering(id)? {
                 messages.push(message);
             }
-            // The clock starts before the fold and before any retry, because
-            // it is the human's wait that the line reports, not the length of
-            // the call that finally answered.
             let began = std::time::Instant::now();
-            // The report reads the same clock the bill will be written from,
-            // so the number on the screen while the human waits and the time
-            // in `round N` when the answer lands are one reading.
             self.queue.round_began(id, began);
-            // The wait for the model is the longest silence the human sits
-            // through, so the task says what it is waiting for. A note is
-            // presentation: a cancelled node refuses it and the work goes on.
             let _ = self.queue.note(id, "asking the model");
-            // Captured here, before the answer and before any row change. The
-            // bill and the gauge charge are written from this name, not from
-            // whatever the selected row holds when the answer lands.
             let asked_model = self.settings.model();
-            // Older tool outputs are shortened in the wire view only. The log
-            // keeps every result whole, and the rule is deterministic: the
-            // same history always folds to the same bytes, so replay and a
-            // later round see one conversation.
             let total_rounds = base_rounds.saturating_add(rounds);
-            let closing = total_rounds >= ROUND_HARD;
+            let closing = total_rounds >= round_hard;
             let point = self.working_at();
-            // Keep the working view folded on the closing round too: skipping
-            // the fold unfolded the whole history for one request (47k tokens
-            // where the previous round carried 16k) and made the estimate miss
-            // wildly. The tool schema stays identical, so the fold seam is the
-            // only thing that can change the cached prefix.
             let (mut request_messages, folded) = fold_request(&messages, point);
             let mut folded_count = folded.folded;
             let fold_before = self.last_fold;
-            // The tool-output fold is cheap and deterministic; when even that
-            // leaves the conversation well over budget, the harness makes a
-            // compact page of the oldest entries itself. A model that never
-            // writes a carry block no longer leaves the row to overflow.
-            let over_after_fold: u32 = request_messages
-                .iter()
-                .map(|m| estimate_text(&m.content))
-                .sum();
+            let over_after_fold: u32 = request_messages.iter().map(|m| estimate_text(&m.content)).sum();
             let mut auto_paged = false;
             if over_after_fold > point.saturating_add(point / 2) {
                 auto_paged = self.auto_page(id, rounds)?;
@@ -1485,15 +1228,8 @@ impl<P: Provider + Sync> Runner<P> {
                 );
             }
             let prev_view = self.read_view;
-            self.read_view = request_messages
-                .iter()
-                .map(|m| estimate_text(&m.content))
-                .sum::<u32>();
-            let bills = self
-                .queue
-                .get(id)
-                .map(|n| n.bills.clone())
-                .unwrap_or_default();
+            self.read_view = request_messages.iter().map(|m| estimate_text(&m.content)).sum::<u32>();
+            let bills = self.queue.get(id).map(|n| n.bills.clone()).unwrap_or_default();
             self.pending_estimate = Some(predict_estimate(
                 &bills,
                 self.read_view,
@@ -1506,8 +1242,8 @@ impl<P: Provider + Sync> Runner<P> {
                 Role::User,
                 facts::status(
                     total_rounds,
-                    ROUND_SOFT,
-                    ROUND_HARD,
+                    round_soft,
+                    round_hard,
                     self.read_view,
                     self.settings.budget(),
                     self.working_at(),
@@ -1521,32 +1257,14 @@ impl<P: Provider + Sync> Runner<P> {
                 dialect: self.settings.dialect(),
                 window: self.settings.window(),
                 messages: request_messages,
-                // The tool schema stays byte-identical even on the forced
-                // answer round: clearing it changed the prompt prefix and made
-                // the last round a full-price cache miss.
                 tools: specs.clone(),
             };
-            // A provider that refuses ends this task, not the run: the
-            // surface still has a queue and the human still has other work.
             let (mut completion, timing) = match self.ask_with_retry(id, &request).await {
                 Ok(answer) => answer,
-                // A refusal about the thinking field is the endpoint telling
-                // us its dialect. Believing it once is cheaper than making
-                // the human read a 400 and guess which knob to set; asking
-                // again without the field is the whole correction.
                 Err(ProviderError::Refused { status, kind, .. })
-                    if !taught
-                        && matches!(
-                            kind,
-                            RefusalKind::ThinkingField | RefusalKind::ThinkingRung
-                        ) =>
+                    if !taught && matches!(kind, RefusalKind::ThinkingField | RefusalKind::ThinkingRung) =>
                 {
                     taught = true;
-                    // What the endpoint rejected decides how much of the
-                    // ladder goes with it. A value it would not take costs
-                    // that rung; a field it does not know costs every rung,
-                    // and filing only the one in force would leave four more
-                    // 400s waiting for the human to walk into.
                     let said = match self.settings.effort() {
                         Some(rung) if kind == RefusalKind::ThinkingRung => {
                             let said = self.settings.refuse(rung);
@@ -1559,52 +1277,18 @@ impl<P: Provider + Sync> Runner<P> {
                             said
                         }
                     };
-                    let _ = self
-                        .queue
-                        .note(id, format!("refused ({status}): {said}, retrying"));
+                    let _ = self.queue.note(id, format!("refused ({status}): {said}, retrying"));
                     continue;
                 }
-                // A refusal for length is the endpoint saying the window is
-                // full, which is the one thing a fold exists for. Failing the
-                // row instead makes the human pay for the whole prompt and get
-                // nothing, then press space and pay for it again.
-                Err(ProviderError::Refused {
-                    status,
-                    kind: RefusalKind::ContextOverflow,
-                    ..
-                }) if !overflowed => {
+                Err(ProviderError::Refused { status, kind: RefusalKind::ContextOverflow, .. }) if !overflowed => {
                     overflowed = true;
-                    // The conversation that went out was too long, and that is
-                    // the only reading of the endpoint's window that is not a
-                    // guess. Taken before the ask, so the room the next round
-                    // reads is the one the endpoint just refused.
                     let shown = self.view_for_request()?;
-                    let sent = shown
-                        .iter()
-                        .fold(0u32, |n, e| n.saturating_add(e.weighed_tokens()));
+                    let sent = shown.iter().fold(0u32, |n, e| n.saturating_add(e.weighed_tokens()));
                     let learned = self.ceiling.map_or(sent, |seen| seen.min(sent));
                     self.ceiling = Some(learned);
-                    // Without a page there is nothing to fold, so the row is
-                    // asked for one rather than failed: the room belongs to
-                    // the row now, and the words it needs are the ones the
-                    // room line already asked for.
-                    let _ = self.queue.note(
-                        id,
-                        format!("the window was full ({status}): asking for a page"),
-                    );
-                    // The retry has to be smaller than the request that was
-                    // refused, and a page the row has not written cannot make
-                    // it so. The first thing tried is a line in place of the
-                    // older outputs: it keeps the command and what it found,
-                    // and the model can ask for any of it again. Only what
-                    // still does not fit is left out -- the request, the
-                    // newest rounds and one line saying what is missing -- and
-                    // the log keeps every word of them.
+                    let _ = self.queue.note(id, format!("the window was full ({status}): asking for a page"));
                     messages = self.messages()?;
                     let dropped = trim_to_budget(&mut messages, self.working_at());
-                    // The row keeps the reading, not just the sentence the
-                    // request carries: how many times the window refused it,
-                    // and how many rounds the retry had to leave out.
                     self.queue.window_full(id, dropped);
                     if dropped > 0 {
                         messages.insert(1, ChatMessage::new(Role::User, facts::left_out(dropped)));
@@ -1612,10 +1296,6 @@ impl<P: Provider + Sync> Runner<P> {
                     continue;
                 }
                 Err(e) => {
-                    // The row is settling here, and what it wrote and committed
-                    // before the endpoint refused it is still true of the tree:
-                    // recorded first, so a row that committed and then failed
-                    // does not read as one that touched nothing.
                     self.keep_facts(id)?;
                     self.queue.fail(id, format!("provider: {e}"))?;
                     return Ok(RowStep::Ran(id));
@@ -1645,11 +1325,7 @@ impl<P: Provider + Sync> Runner<P> {
                 rounds,
                 &asked_model,
                 request_images(&messages),
-                completion
-                    .reasoning
-                    .as_deref()
-                    .map(estimate_text)
-                    .unwrap_or(0),
+                completion.reasoning.as_deref().map(estimate_text).unwrap_or(0),
             );
             if self.halted(id) {
                 self.store.append(
@@ -1660,15 +1336,11 @@ impl<P: Provider + Sync> Runner<P> {
             }
             if plan_only {
                 self.keep_thinking(id, &completion)?;
-                self.store
-                    .append(EntryRole::Assistant, completion.content.clone())?;
-                messages.push(ChatMessage::new(
-                    Role::Assistant,
-                    completion.content.clone(),
-                ));
+                self.store.append(EntryRole::Assistant, completion.content.clone())?;
+                messages.push(ChatMessage::new(Role::Assistant, completion.content.clone()));
                 continue;
             }
-            let ran_tools = base_rounds.saturating_add(rounds) < ROUND_HARD
+            let ran_tools = base_rounds.saturating_add(rounds) < round_hard
                 && completion.wants_tools()
                 && (self.tools.is_some() || wants_ask(&completion));
             if ran_tools {
@@ -1678,34 +1350,15 @@ impl<P: Provider + Sync> Runner<P> {
                     format!("[calling {} tool(s)]", completion.tool_calls.len()),
                 )?;
                 self.keep_thinking(id, &completion)?;
-                // A question is the loop's own move too: it needs the queue
-                // and the human, not the workspace.
-                for call in completion
-                    .tool_calls
-                    .iter()
-                    .filter(|c| c.function.name == ASK)
-                {
-                    let args: Value =
-                        serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
-                    let question = args
-                        .get("question")
-                        .and_then(|q| q.as_str())
-                        .unwrap_or("")
-                        .to_string();
+                for call in completion.tool_calls.iter().filter(|c| c.function.name == ASK) {
+                    let args: Value = serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
+                    let question = args.get("question").and_then(|q| q.as_str()).unwrap_or("").to_string();
                     let said = self.wait_for_human(id, &question, "waiting for you").await;
                     self.store.append_answered(call.id.clone(), said.clone())?;
                     messages.push(ChatMessage::tool_result(call.id.clone(), said));
                 }
-                // A request for a picture is the same wait with a different
-                // ask: the row says what is missing and how to supply it. No
-                // screen is captured here; the human provides the evidence.
-                for call in completion
-                    .tool_calls
-                    .iter()
-                    .filter(|c| c.function.name == REQUEST_IMAGE)
-                {
-                    let args: Value =
-                        serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
+                for call in completion.tool_calls.iter().filter(|c| c.function.name == REQUEST_IMAGE) {
+                    let args: Value = serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
                     let reason = args
                         .get("reason")
                         .and_then(|q| q.as_str())
@@ -1715,50 +1368,26 @@ impl<P: Provider + Sync> Runner<P> {
                     let question = format!(
                         "This task needs a picture: {reason}\nAttach it on this row with s, paste the picture path into the draft, and press Enter. You can answer with words instead if you have no picture."
                     );
-                    let said = self
-                        .wait_for_human(id, &question, "waiting for a picture")
-                        .await;
+                    let said = self.wait_for_human(id, &question, "waiting for a picture").await;
                     self.store.append_answered(call.id.clone(), said.clone())?;
                     messages.push(ChatMessage::tool_result(call.id.clone(), said));
                 }
-                // The live surface is the host's too: the task reads the
-                // frame the human is looking at and the report past the
-                // page, never the screen itself.
-                for call in completion
-                    .tool_calls
-                    .iter()
-                    .filter(|c| c.function.name == SURFACE)
-                {
-                    let args: Value =
-                        serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
+                for call in completion.tool_calls.iter().filter(|c| c.function.name == SURFACE) {
+                    let args: Value = serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
                     let part = args.get("part").and_then(Value::as_str).unwrap_or("all");
                     let said = match &self.surface {
                         Some(read) => read(part).unwrap_or_else(|why| format!("surface: {why}")),
                         None => String::from("surface: no live surface is attached to this launch"),
                     };
                     self.store.append_answered(call.id.clone(), said.clone())?;
-                    messages.push(ChatMessage::tool_result(
-                        call.id.clone(),
-                        truncate_output(&said),
-                    ));
+                    messages.push(ChatMessage::tool_result(call.id.clone(), truncate_output(&said)));
                 }
-                // Ordinary tools run through the shared registry.
                 {
                     if let Some(tools) = &mut self.tools {
                         let tools_began = std::time::Instant::now();
                         tools.for_task(id.to_string());
-                        // A shell command cannot be walked away from between
-                        // calls, so the wait asks the row itself whether the
-                        // human still wants it. This is the arming for that
-                        // question, and the reason a cancel reaches inside a
-                        // command rather than waiting for the round to end.
                         tools.for_row(self.queue.clone(), id);
                         let root = tools.root().to_path_buf();
-                        // The calls of this round, in the order the model asked
-                        // for them. Only the readings are gathered into a list
-                        // that may be answered at once: a write and a command
-                        // are a sequence, and answering them in a different
-                        // order would be a different workspace.
                         let asked: Vec<(usize, Value)> = completion
                             .tool_calls
                             .iter()
@@ -1768,42 +1397,22 @@ impl<P: Provider + Sync> Runner<P> {
                             .filter(|(_, call)| call.function.name != REQUEST_IMAGE)
                             .filter(|(_, call)| call.function.name != SURFACE)
                             .filter(|(_, call)| call.function.name != "look")
-                            .map(|(at, call)| {
-                                (
-                                    at,
-                                    serde_json::from_str(&call.function.arguments)
-                                        .unwrap_or(Value::Null),
-                                )
-                            })
+                            .map(|(at, call)| (at, serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null)))
                             .collect();
                         for (at, args) in &asked {
                             let call = &completion.tool_calls[*at];
-                            let _ = self
-                                .queue
-                                .note(id, act(&call.function.name, args, Some(&root)));
+                            let _ = self.queue.note(id, act(&call.function.name, args, Some(&root)));
                         }
                         let readings = asked.len() > 1
-                            && asked.iter().all(|(at, _)| {
-                                matches!(
-                                    completion.tool_calls[*at].function.name.as_str(),
-                                    "read" | "search"
-                                )
-                            });
-                        let mut outputs: Vec<pearl_tools::ToolOutput> =
-                            Vec::with_capacity(asked.len());
+                            && asked.iter().all(|(at, _)| matches!(completion.tool_calls[*at].function.name.as_str(), "read" | "search"));
+                        let mut outputs: Vec<pearl_tools::ToolOutput> = Vec::with_capacity(asked.len());
                         if readings {
-                            // A read changes nothing, so the round's readings
-                            // do not depend on each other: asking them together
-                            // is one wait instead of three. Their answers are
-                            // kept in the order they were asked for.
                             let futures = asked.iter().map(|(at, args)| {
                                 let call = &completion.tool_calls[*at];
                                 tools.inspect(&call.function.name, args.clone())
                             });
                             for output in futures::future::join_all(futures).await {
-                                outputs.push(output.unwrap_or_else(|| {
-                                    pearl_tools::ToolOutput::err("not a reading tool")
-                                }));
+                                outputs.push(output.unwrap_or_else(|| pearl_tools::ToolOutput::err("not a reading tool")));
                             }
                         } else {
                             for (at, args) in &asked {
@@ -1811,39 +1420,21 @@ impl<P: Provider + Sync> Runner<P> {
                                 outputs.push(tools.call(&call.function.name, args.clone()).await);
                             }
                         }
-                        // `look` is a host tool: pixels are not a string, so
-                        // its answer is built here rather than by the shell
-                        // registry. The log keeps the reference beside the
-                        // tool message, so a replay sends the same picture.
-                        for call in completion
-                            .tool_calls
-                            .iter()
-                            .filter(|c| c.function.name == "look")
-                        {
-                            let args: Value = serde_json::from_str(&call.function.arguments)
-                                .unwrap_or(Value::Null);
+                        for call in completion.tool_calls.iter().filter(|c| c.function.name == "look") {
+                            let args: Value = serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
                             let _ = self.queue.note(id, "looking at a picture on this row");
                             let (said, refs, parts) = match look_image(&self.queue, id, &args) {
                                 Ok(found) => found,
                                 Err(why) => (why, Vec::new(), Vec::new()),
                             };
-                            // The tool answer already carried these pixels.
-                            // Mark them sent so the next human turn does not
-                            // send the same picture a second time.
                             if !refs.is_empty() {
                                 let seen = self.images_logged.entry(id).or_default();
                                 for image in &refs {
                                     seen.insert((image.label.clone(), image.fingerprint));
                                 }
                             }
-                            self.store.append_answered_with_images(
-                                call.id.clone(),
-                                said.clone(),
-                                refs,
-                            )?;
-                            messages.push(
-                                ChatMessage::tool_result(call.id.clone(), said).with_images(parts),
-                            );
+                            self.store.append_answered_with_images(call.id.clone(), said.clone(), refs)?;
+                            messages.push(ChatMessage::tool_result(call.id.clone(), said).with_images(parts));
                         }
                         let single_reminder = if asked.len() == 1 {
                             single_calls += 1;
@@ -1857,22 +1448,10 @@ impl<P: Provider + Sync> Runner<P> {
                             None
                         };
                         let total_outputs = outputs.len();
-                        // The round was charged when the model answered and its
-                        // tools ran after that, so what they did is written
-                        // onto the bill the round already has: the money and
-                        // the failure are one line's. A round that worked
-                        // writes nothing, and the first call that did not work
-                        // speaks for the round.
-                        if let Some(outcome) =
-                            asked
-                                .iter()
-                                .zip(outputs.iter())
-                                .find_map(|((at, _), output)| {
-                                    outcome_of(
-                                        completion.tool_calls[*at].function.name.as_str(),
-                                        output,
-                                    )
-                                })
+                        if let Some(outcome) = asked
+                            .iter()
+                            .zip(outputs.iter())
+                            .find_map(|((at, _), output)| outcome_of(completion.tool_calls[*at].function.name.as_str(), output))
                         {
                             self.queue.mark_round(id, outcome);
                         }
@@ -1888,8 +1467,7 @@ impl<P: Provider + Sync> Runner<P> {
                                     if let Some(path) = args.get("path").and_then(Value::as_str) {
                                         paths.push(path.to_string());
                                     }
-                                    if let Some(list) = args.get("paths").and_then(Value::as_array)
-                                    {
+                                    if let Some(list) = args.get("paths").and_then(Value::as_array) {
                                         for path in list.iter().filter_map(Value::as_str) {
                                             paths.push(path.to_string());
                                         }
@@ -1898,9 +1476,7 @@ impl<P: Provider + Sync> Runner<P> {
                                         if let Some((round, warned)) = seen_reads.get_mut(&path) {
                                             if !*warned {
                                                 *warned = true;
-                                                notes.push(format!(
-                                                    "{path} was already read in round {round}"
-                                                ));
+                                                notes.push(format!("{path} was already read in round {round}"));
                                             }
                                         } else {
                                             seen_reads.insert(path, (rounds, false));
@@ -1908,8 +1484,7 @@ impl<P: Provider + Sync> Runner<P> {
                                     }
                                 }
                                 "bash" => {
-                                    if let Some(command) =
-                                        args.get("command").and_then(Value::as_str)
+                                    if let Some(command) = args.get("command").and_then(Value::as_str)
                                         && let Some(nudge) = sed_range_nudge(command)
                                     {
                                         notes.push(nudge);
@@ -1922,29 +1497,17 @@ impl<P: Provider + Sync> Runner<P> {
                             {
                                 notes.push(reminder.clone());
                             }
-                            self.store
-                                .append_answered(call.id.clone(), output.content.clone())?;
+                            self.store.append_answered(call.id.clone(), output.content.clone())?;
                             let mut said = truncate_output(&output.content);
                             for note in notes {
                                 said.push_str(&format!("\n[the loop: {note}]"));
                             }
                             messages.push(ChatMessage::tool_result(call.id.clone(), said));
                         }
-                        // The round's line is one round-trip: the model's wait
-                        // and the tools it asked for.
-                        self.queue
-                            .add_time(id, tools_began.elapsed().as_millis() as u64);
-                        // Name the repository this row's work is in while the
-                        // row is still running, not only after it commits: the
-                        // topic row read `rust` for the whole first row even
-                        // while its writes landed in `pearl-agent`.
+                        self.queue.add_time(id, tools_began.elapsed().as_millis() as u64);
                         self.name_topic_work(id);
                     }
                 }
-                // A page written on this round stands in for the rounds before
-                // it, this one included: the round is the page's own source,
-                // and a page that left it behind would carry its raw material
-                // beside its summary.
                 if self.take_page(id, rounds, &completion.content)? {
                     messages = self.messages()?;
                 }
@@ -1952,56 +1515,22 @@ impl<P: Provider + Sync> Runner<P> {
             }
 
             self.keep_thinking(id, &completion)?;
-            self.store
-                .append(EntryRole::Assistant, completion.content.clone())?;
+            self.store.append(EntryRole::Assistant, completion.content.clone())?;
             self.keep_facts(id)?;
-            // The page is taken out of the answer even on the round that
-            // answers: a row that fills its window while answering writes the
-            // page in that same message, and what the human reads is the
-            // answer beside it (ADR 68). A round that said only the page has
-            // answered nothing yet -- the fold is recorded and the row goes
-            // on, because a page standing where the answer belongs is exactly
-            // how a request gets settled without being done.
             let wrote_a_page = facts::carry(&completion.content).is_some();
             if wrote_a_page {
                 self.take_page(id, rounds, &completion.content)?;
             }
-            // A page is not the answer, taken or not: a row that wrote one and
-            // nothing else has said what it did and nothing about the request,
-            // so the words go to the log -- the fold if it was taken, the
-            // whole page if it was not -- and the row goes on.
-            let mut said = if wrote_a_page {
-                facts::without_page(&completion.content)
-            } else {
-                completion.content.clone()
-            };
-            if said.trim().is_empty() && base_rounds.saturating_add(rounds) >= ROUND_HARD {
-                said = String::from(
-                    "stopped at the hard round limit without a written answer; the log keeps the rounds above",
-                );
+            let mut said = if wrote_a_page { facts::without_page(&completion.content) } else { completion.content.clone() };
+            if said.trim().is_empty() && base_rounds.saturating_add(rounds) >= round_hard {
+                said = String::from("stopped at the hard round limit without a written answer; the log keeps the rounds above");
             }
             if wrote_a_page && said.trim().is_empty() {
                 messages = self.messages()?;
                 continue;
             }
-            // A row that stops at the hard round limit is the shape ADR 67 was
-            // written for: the round it stops in has no tools, so the work its
-            // answer names in the `next` block is work it knows how to start
-            // and cannot. Offering those moves on keys hands the rest of the
-            // line back to the human at the exact place the row got stuck.
-            // The first move opens as the row after this one, queued, and goes
-            // on at once; the block comes out of the answer, so this row
-            // offers no key for work that is already a row the human can read,
-            // steer, or stop.
-            // A row PEARL opened is the same shape at any round: nothing typed
-            // it, so handing its gaps back on keys is handing back what the
-            // row was opened to carry on. It goes on until the block it ends
-            // with names nothing left to do.
             let ours = self.queue.get(id).is_some_and(|n| n.opened_after.is_some());
-            if base_rounds.saturating_add(rounds) >= ROUND_HARD || ours {
-                // Only a block that names what is still left opens a row: the
-                // gap is what makes the move work rather than padding, and a
-                // block without one is not an offer at all.
+            if base_rounds.saturating_add(rounds) >= round_hard || ours {
                 let (words, offer) = pearl_core::next::split(&said);
                 if let Some(the_move) = offer.moves.first().map(|mv| mv.said.clone()) {
                     let words = words.to_string();
@@ -2021,10 +1550,6 @@ impl<P: Provider + Sync> Runner<P> {
     /// put it. A task taken away, finished or failed while the question stands
     /// ends the wait -- a question nobody can answer is not a reason to hang.
     async fn wait_for_human(&mut self, id: NodeId, question: &str, note: &str) -> String {
-        // The line is written while the row is still running: a note is only
-        // kept on a running row, and asking first put the row in the state
-        // that refused it -- so the one line that said the loop was waiting on
-        // a human was the one line that never landed.
         let _ = self.queue.note(id, note);
         if let Err(e) = self.queue.ask(id, question) {
             return format!("ask: {e}");
@@ -2038,13 +1563,9 @@ impl<P: Provider + Sync> Runner<P> {
             }
             match self.queue.get(id).map(|n| n.state) {
                 Some(pearl_core::NodeState::Running) => {
-                    return String::from(
-                        "ask: the human has answered; their answer is the next message",
-                    );
+                    return String::from("ask: the human has answered; their answer is the next message");
                 }
-                Some(pearl_core::NodeState::Queued)
-                | Some(pearl_core::NodeState::Paused)
-                | Some(pearl_core::NodeState::AwaitingInput) => {}
+                Some(pearl_core::NodeState::Queued) | Some(pearl_core::NodeState::Paused) | Some(pearl_core::NodeState::AwaitingInput) => {}
                 _ => {
                     self.asking = None;
                     return String::from("ask: the task ended before the question was answered");
@@ -2064,11 +1585,6 @@ impl<P: Provider + Sync> Runner<P> {
     fn read_steering(&mut self, id: NodeId) -> Result<Vec<ChatMessage>, RunnerError> {
         let mut read = Vec::new();
         let mut asking = self.asking.take();
-        // Pictures belong to the row, but a request is built from the log:
-        // without this, a person attaches a screenshot, presses Enter, and the
-        // next round sees only the words. A per-row set remembers what this
-        // conversation already sent. Reading the whole log here would copy a
-        // night of work into memory just to answer one line.
         let known = self.images_logged.get(&id).cloned().unwrap_or_default();
         let mut fresh = Some(
             self.queue
@@ -2079,11 +1595,6 @@ impl<P: Provider + Sync> Runner<P> {
         );
         for event in Scheduler::new().at_boundary(&mut self.queue, id) {
             if let Event::SteeringInjected { text, .. } = event {
-                // The first thing the human says after a question answers it,
-                // and the words alone do not say what: "17" is a number only
-                // beside the list it counts. The question goes with the answer
-                // into the human's own turn, which is the one thing a fold
-                // keeps.
                 let text = match asking.take() {
                     Some(asked) => format!("{text}\n\n[answering: {asked}]"),
                     None => text,
@@ -2098,11 +1609,7 @@ impl<P: Provider + Sync> Runner<P> {
                 let text = if images.is_empty() {
                     text
                 } else {
-                    let labels = images
-                        .iter()
-                        .map(|i| format!("图{} {}", i.label, i.name))
-                        .collect::<Vec<_>>()
-                        .join(", ");
+                    let labels = images.iter().map(|i| format!("图{} {}", i.label, i.name)).collect::<Vec<_>>().join(", ");
                     format!("{text}\n\n[attached: {labels}]")
                 };
                 let message = if images.is_empty() {
@@ -2111,14 +1618,9 @@ impl<P: Provider + Sync> Runner<P> {
                 } else {
                     let (parts, missing) = image_parts(&images);
                     let said = with_missing(text.clone(), missing);
-                    self.store
-                        .append_with_images(EntryRole::User, said.clone(), images)?;
+                    self.store.append_with_images(EntryRole::User, said.clone(), images)?;
                     ChatMessage::new(Role::User, said).with_images(parts)
                 };
-                // The turn is handed back as a message too: rebuilding the
-                // conversation from the log is not guaranteed before the next
-                // request, and a picture read only from the log would be lost
-                // in the one request that answers the human.
                 read.push(message);
             }
         }
@@ -2135,10 +1637,7 @@ impl<P: Provider + Sync> Runner<P> {
     /// at a row no loop was standing on. The human answered, the row said it
     /// was running, and the round never moved again.
     fn halted(&self, id: NodeId) -> bool {
-        !matches!(
-            self.queue.get(id).map(|node| node.state),
-            Some(NodeState::Running | NodeState::AwaitingInput)
-        )
+        !matches!(self.queue.get(id).map(|node| node.state), Some(NodeState::Running | NodeState::AwaitingInput))
     }
 
     /// Drain the queue, running every dispatchable task in order.
@@ -2193,16 +1692,10 @@ fn answer_note(content: &str) -> String {
 /// folded: the system statement and the tool schemas. After a fold the cache
 /// can still serve this much; predicting zero was needlessly pessimistic.
 fn static_prefix_tokens(messages: &[ChatMessage], specs: &[pearl_provider::ToolSpec]) -> u32 {
-    let system = messages
-        .first()
-        .filter(|m| m.role == Role::System)
-        .map(|m| estimate_text(&m.content))
-        .unwrap_or(0);
+    let system = messages.first().filter(|m| m.role == Role::System).map(|m| estimate_text(&m.content)).unwrap_or(0);
     let tools = specs.iter().fold(0u32, |sum, spec| {
         let args = serde_json::to_string(&spec.parameters).unwrap_or_default();
-        sum.saturating_add(estimate_text(&spec.name))
-            .saturating_add(estimate_text(&spec.description))
-            .saturating_add(estimate_text(&args))
+        sum.saturating_add(estimate_text(&spec.name)).saturating_add(estimate_text(&spec.description)).saturating_add(estimate_text(&args))
     });
     system.saturating_add(tools)
 }
@@ -2216,24 +1709,11 @@ fn predict_estimate(
     static_prefix: u32,
 ) -> pearl_cost::Estimate {
     let Some(previous) = bills.last() else {
-        return pearl_cost::Estimate {
-            up: view,
-            down: 300,
-            ms: 2_000,
-            ..Default::default()
-        };
+        return pearl_cost::Estimate { up: view, down: 300, ms: 2_000, ..Default::default() };
     };
-    let ratio = if previous_view > 0 {
-        f64::from(previous.cost.up) / f64::from(previous_view)
-    } else {
-        1.0
-    };
+    let ratio = if previous_view > 0 { f64::from(previous.cost.up) / f64::from(previous_view) } else { 1.0 };
     let up = (f64::from(view) * ratio).round() as u32;
-    let cached = if cache_reset {
-        static_prefix.min(up)
-    } else {
-        previous.cost.up.min(up)
-    };
+    let cached = if cache_reset { static_prefix.min(up) } else { previous.cost.up.min(up) };
     let recent: Vec<&pearl_cost::Bill> = bills.iter().rev().take(5).collect();
     let mut downs: Vec<u32> = recent.iter().map(|b| b.cost.down).collect();
     let mut times: Vec<u64> = recent.iter().map(|b| b.cost.ms).collect();
@@ -2246,21 +1726,11 @@ fn predict_estimate(
     let max_down = *downs.last().unwrap_or(&0);
     let max_ms = *times.last().unwrap_or(&0);
     let (down, ms) = if closing {
-        (
-            (avg_down * 3)
-                .max(u64::from(max_down) * 2)
-                .min(u64::from(u32::MAX)) as u32,
-            (avg_ms * 2).max(max_ms + max_ms / 2),
-        )
+        ((avg_down * 3).max(u64::from(max_down) * 2).min(u64::from(u32::MAX)) as u32, (avg_ms * 2).max(max_ms + max_ms / 2))
     } else {
         (median_down, median_ms)
     };
-    pearl_cost::Estimate {
-        up,
-        cached,
-        down,
-        ms,
-    }
+    pearl_cost::Estimate { up, cached, down, ms }
 }
 /// Whether a provider failure is worth another request. A refusal the
 /// endpoint meant (bad request, auth, context overflow, thinking dialect) is
@@ -2269,12 +1739,8 @@ fn retryable_provider_error(error: &ProviderError) -> bool {
     match error {
         ProviderError::Transport(_) | ProviderError::EmptyResponse => true,
         ProviderError::Refused { status, kind, .. } => {
-            !matches!(
-                kind,
-                RefusalKind::ContextOverflow
-                    | RefusalKind::ThinkingField
-                    | RefusalKind::ThinkingRung
-            ) && matches!(*status, 408 | 409 | 425 | 429 | 500..=599)
+            !matches!(kind, RefusalKind::ContextOverflow | RefusalKind::ThinkingField | RefusalKind::ThinkingRung)
+                && matches!(*status, 408 | 409 | 425 | 429 | 500..=599)
         }
         ProviderError::Decode(_) => false,
     }
@@ -2290,12 +1756,7 @@ fn fold_request(messages: &[ChatMessage], point: u32) -> (Vec<ChatMessage>, pear
         return (out, pearl_context::Folded::default());
     }
     let rule = Fold::new(KEEP_RESULTS, RESULT_STEP, point);
-    let folded = fold_results(
-        &mut out,
-        |m| (m.role == Role::Tool).then_some((None, m.content.as_str())),
-        |m| &mut m.content,
-        &rule,
-    );
+    let folded = fold_results(&mut out, |m| (m.role == Role::Tool).then_some((None, m.content.as_str())), |m| &mut m.content, &rule);
     (out, folded)
 }
 
@@ -2307,18 +1768,9 @@ fn trim_to_budget(messages: &mut Vec<ChatMessage>, budget: u32) -> usize {
     let weigh = |m: &ChatMessage| estimate_text(&m.content);
     let has_system = messages.first().is_some_and(|m| m.role == Role::System);
     let keep_first = if has_system {
-        messages
-            .iter()
-            .enumerate()
-            .skip(1)
-            .find(|(_, m)| m.role == Role::User && m.tool_calls.is_empty())
-            .map(|(i, _)| i)
+        messages.iter().enumerate().skip(1).find(|(_, m)| m.role == Role::User && m.tool_calls.is_empty()).map(|(i, _)| i)
     } else {
-        messages
-            .iter()
-            .enumerate()
-            .find(|(_, m)| m.role == Role::User && m.tool_calls.is_empty())
-            .map(|(i, _)| i)
+        messages.iter().enumerate().find(|(_, m)| m.role == Role::User && m.tool_calls.is_empty()).map(|(i, _)| i)
     };
     let mut dropped = 0usize;
     loop {
@@ -2336,7 +1788,6 @@ fn trim_to_budget(messages: &mut Vec<ChatMessage>, budget: u32) -> usize {
         if start >= messages.len() {
             break;
         }
-        // An assistant call and the tool messages answering it are one unit.
         let mut end = start + 1;
         if messages[start].role == Role::Assistant && !messages[start].tool_calls.is_empty() {
             while end < messages.len() && messages[end].role == Role::Tool {
@@ -2355,11 +1806,6 @@ fn work(completion: &Completion, root: Option<&Path>) -> String {
     if !completion.wants_tools() {
         return answer_note(&completion.content);
     }
-    // Every call says what it asked for, not only the name of the tool: a
-    // round that read two files and a round that read one are different rounds
-    // with the same word, and the report is the only place the difference was
-    // ever going to show. Past two calls the tail is counted, because a note
-    // that is a paragraph is a note the pane clips in the middle of a path.
     const NAMED: usize = 2;
     let mut said: Vec<String> = completion
         .tool_calls
@@ -2374,25 +1820,9 @@ fn work(completion: &Completion, root: Option<&Path>) -> String {
     if rest > 0 {
         said.push(format!("+{rest}"));
     }
-    // Several readings in one round are asked at once, not one after the
-    // other. The output is the same either way, so without this mark the bill
-    // is the only place a person could tell -- and it said nothing. The test
-    // is the same one the tool dispatch uses, so the note cannot claim a
-    // parallel wait the round did not make (runner.rs, readings).
     let together = completion.tool_calls.len() > 1
-        && completion
-            .tool_calls
-            .iter()
-            .all(|call| matches!(call.function.name.as_str(), "read" | "search"));
-    let line = if together {
-        format!("{} (together)", said.join(", "))
-    } else {
-        said.join(", ")
-    };
-    // The row this note is drawn on is laid out as one line, and the arguments
-    // are whatever the model wrote: a heredoc's body, a script, the text of a
-    // file being saved. A note carrying breaks was drawn as a row shorter than
-    // its neighbours, so the bill at the end stood in a column of its own.
+        && completion.tool_calls.iter().all(|call| matches!(call.function.name.as_str(), "read" | "search"));
+    let line = if together { format!("{} (together)", said.join(", ")) } else { said.join(", ") };
     pearl_core::one_line(&line)
 }
 
@@ -2418,45 +1848,25 @@ fn outcome_of(tool: &str, output: &pearl_tools::ToolOutput) -> Option<pearl_cost
 /// The number the shell printed as its own answer: `exit 101`, or `exit 127:
 /// the loader could not start it`.
 fn exit_code_of(content: &str) -> Option<i32> {
-    // A command that ran says `[op 3] exit 2` on its first line and then
-    // the words it printed. The op tag is the sandbox's, not the shell's,
-    // so the number is read off the head of the report, after that tag.
     let head = content.lines().next().unwrap_or_default();
     let head = match head.strip_prefix("[op ") {
         Some(tail) => tail.split_once("] ").map_or(head, |(_, rest)| rest),
         None => head,
     };
     let rest = head.strip_prefix("exit ")?;
-    let digits: String = rest
-        .chars()
-        .take_while(|c| c.is_ascii_digit() || *c == '-')
-        .collect();
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '-').collect();
     digits.parse().ok()
 }
 
 fn act(tool: &str, args: &Value, root: Option<&Path>) -> String {
     const TELLING: [&str; 5] = ["command", "text", "path", "pattern", "query"];
-    // A read of a range says which range: `read src/x.rs` and
-    // `read src/x.rs:1200-1400` are different acts, and the row is the
-    // only place the human sees which part was looked at. The range belongs
-    // to every file of a call that named several.
-    let range = match (
-        args.get("offset").and_then(Value::as_u64),
-        args.get("limit").and_then(Value::as_u64),
-    ) {
+    let range = match (args.get("offset").and_then(Value::as_u64), args.get("limit").and_then(Value::as_u64)) {
         (Some(from), Some(count)) => format!(":{from}-{}", from + count.saturating_sub(1)),
         (Some(from), None) => format!(":{from}-"),
         _ => String::new(),
     };
-    // The tool takes `paths` before `path`, so the note does too. A row that
-    // read two files in one call used to bill a bare `read`: the call ran and
-    // the human could not tell which files, or that there were two.
     if let Some(paths) = args.get("paths").and_then(Value::as_array) {
-        let named: Vec<String> = paths
-            .iter()
-            .filter_map(Value::as_str)
-            .map(|path| format!("{}{}", from_root(path, root), range))
-            .collect();
+        let named: Vec<String> = paths.iter().filter_map(Value::as_str).map(|path| format!("{}{}", from_root(path, root), range)).collect();
         if !named.is_empty() {
             return format!("{tool} {}", named.join(", "));
         }
@@ -2490,15 +1900,9 @@ fn without_own_cd(command: &str, root: Option<&Path>) -> String {
     };
     let dir = dir.trim().trim_matches(['"', '\'']);
     let here = match root {
-        // The model writes the directory it was told about, which is not always
-        // the path this process was handed (`/var` and `/private/var` are the
-        // same place on a Mac), so both are resolved before they are compared.
         Some(root) => {
             let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-            root == Path::new(dir)
-                || std::fs::canonicalize(dir)
-                    .map(|was| was == root)
-                    .unwrap_or(false)
+            root == Path::new(dir) || std::fs::canonicalize(dir).map(|was| was == root).unwrap_or(false)
         }
         None => false,
     };
@@ -2524,18 +1928,8 @@ fn from_root(path: &str, root: Option<&Path>) -> String {
     if !name.has_root() {
         return path.to_string();
     }
-    // The model writes the directory it was told about, which is not always the
-    // path this process was handed, so both ends are resolved before they are
-    // compared -- and the name is cut as written first, so a symlinked root
-    // still names the file the model named.
-    let roots = [
-        root.to_path_buf(),
-        std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()),
-    ];
-    let names = [
-        name.to_path_buf(),
-        std::fs::canonicalize(name).unwrap_or_else(|_| name.to_path_buf()),
-    ];
+    let roots = [root.to_path_buf(), std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())];
+    let names = [name.to_path_buf(), std::fs::canonicalize(name).unwrap_or_else(|_| name.to_path_buf())];
     for under in &roots {
         for it in &names {
             if let Ok(inside) = it.strip_prefix(under) {
@@ -2550,11 +1944,7 @@ fn from_root(path: &str, root: Option<&Path>) -> String {
 
 /// The last name of a path, for a note that has no room for the whole of it.
 fn last_name(path: &str) -> String {
-    path.trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap_or(path)
-        .to_string()
+    path.trim_end_matches('/').rsplit('/').next().unwrap_or(path).to_string()
 }
 
 /// The log as the request it came from. A message that asked for tools comes
@@ -2571,10 +1961,7 @@ fn last_name(path: &str) -> String {
 /// what it promised and what it was billed. A row is read by every row after
 /// it in the line, so this is what a line pays for its history: two messages
 /// and a line, not thirty rounds.
-fn collapsed(
-    view: Vec<Entry>,
-    handovers: &std::collections::HashMap<String, String>,
-) -> Vec<Entry> {
+fn collapsed(view: Vec<Entry>, handovers: &std::collections::HashMap<String, String>) -> Vec<Entry> {
     let mut out: Vec<Entry> = Vec::with_capacity(view.len());
     let mut iter = view.into_iter().peekable();
     while let Some(first) = iter.next() {
@@ -2583,10 +1970,7 @@ fn collapsed(
             continue;
         };
         let mut run = vec![first];
-        while iter
-            .peek()
-            .is_some_and(|next| next.task.as_deref() == Some(task.as_str()))
-        {
+        while iter.peek().is_some_and(|next| next.task.as_deref() == Some(task.as_str())) {
             if let Some(next) = iter.next() {
                 run.push(next);
             }
@@ -2629,15 +2013,8 @@ fn image_parts(images: &[pearl_image::ImageRef]) -> (Vec<ImagePart>, Vec<String>
     let mut missing = Vec::new();
     for reference in images {
         match std::fs::read(&reference.path) {
-            Ok(bytes) if reference.matches(&bytes) => parts.push(ImagePart::new(
-                reference.label.clone(),
-                reference.mime.as_str(),
-                bytes,
-            )),
-            Ok(_) => missing.push(format!(
-                "{} changed on disk since it was attached",
-                reference.name
-            )),
+            Ok(bytes) if reference.matches(&bytes) => parts.push(ImagePart::new(reference.label.clone(), reference.mime.as_str(), bytes)),
+            Ok(_) => missing.push(format!("{} changed on disk since it was attached", reference.name)),
             Err(_) => missing.push(format!("{} is no longer on disk", reference.name)),
         }
     }
@@ -2648,28 +2025,16 @@ fn wire_images(entry: &Entry) -> (Vec<ImagePart>, Vec<String>) {
     image_parts(&entry.images)
 }
 
-fn look_image(
-    queue: &Queue,
-    id: NodeId,
-    args: &Value,
-) -> Result<(String, Vec<pearl_image::ImageRef>, Vec<ImagePart>), String> {
+fn look_image(queue: &Queue, id: NodeId, args: &Value) -> Result<(String, Vec<pearl_image::ImageRef>, Vec<ImagePart>), String> {
     let label = args.get("label").and_then(Value::as_str);
     let name = args.get("name").and_then(Value::as_str);
-    let found = queue.images(id).into_iter().find(|image| {
-        label.is_some_and(|l| image.label == l) || name.is_some_and(|n| image.name == n)
-    });
+    let found = queue.images(id).into_iter().find(|image| label.is_some_and(|l| image.label == l) || name.is_some_and(|n| image.name == n));
     let Some(reference) = found else {
-        return Err(String::from(
-            "no picture on this row has that label or name",
-        ));
+        return Err(String::from("no picture on this row has that label or name"));
     };
-    let bytes = std::fs::read(&reference.path)
-        .map_err(|_| format!("{} is no longer on disk", reference.name))?;
+    let bytes = std::fs::read(&reference.path).map_err(|_| format!("{} is no longer on disk", reference.name))?;
     if !reference.matches(&bytes) {
-        return Err(format!(
-            "{} changed on disk since it was attached",
-            reference.name
-        ));
+        return Err(format!("{} changed on disk since it was attached", reference.name));
     }
     let said = format!("looked at 图{} {}", reference.label, reference.name);
     let part = ImagePart::new(reference.label.clone(), reference.mime.as_str(), bytes);
@@ -2677,9 +2042,7 @@ fn look_image(
 }
 
 fn request_images(messages: &[ChatMessage]) -> u32 {
-    messages
-        .iter()
-        .fold(0u32, |n, m| n.saturating_add(m.image_parts.len() as u32))
+    messages.iter().fold(0u32, |n, m| n.saturating_add(m.image_parts.len() as u32))
 }
 
 fn with_missing(content: String, missing: Vec<String>) -> String {
@@ -2687,11 +2050,7 @@ fn with_missing(content: String, missing: Vec<String>) -> String {
         return content;
     }
     let note = format!("[pictures not sent: {}]", missing.join("; "));
-    if content.trim().is_empty() {
-        note
-    } else {
-        format!("{content}\n{note}")
-    }
+    if content.trim().is_empty() { note } else { format!("{content}\n{note}") }
 }
 
 pub fn replay(entries: &[Entry]) -> Vec<ChatMessage> {
@@ -2701,23 +2060,8 @@ pub fn replay(entries: &[Entry]) -> Vec<ChatMessage> {
 /// The same replay, taking ownership of entries so their text moves into the
 /// wire messages instead of being copied once more.
 pub fn replay_owned(entries: Vec<Entry>) -> Vec<ChatMessage> {
-    // A call is a question to the tools, and a question the conversation never
-    // got an answer to is not one the endpoint will take: it refuses a request
-    // whose `tool_calls` have no `tool_call_id` after them. A row the human
-    // stopped between the call and its answer, and a row whose rounds were
-    // folded to a line, both leave one behind -- and the row that comes next
-    // paid for it with a 400 it could do nothing about.
-    let newest_system = entries
-        .iter()
-        .rev()
-        .find(|e| e.role == EntryRole::System)
-        .map(|e| e.seq);
-    let answered: std::collections::HashSet<String> =
-        entries.iter().filter_map(|e| e.call.clone()).collect();
-    // The other half: a result whose call is not in the view is a message with
-    // nobody to answer either. A view that begins mid-round -- a fold's
-    // boundary, a page's -- can start on a tool entry, and the endpoint refuses
-    // that request in the same breath.
+    let newest_system = entries.iter().rev().find(|e| e.role == EntryRole::System).map(|e| e.seq);
+    let answered: std::collections::HashSet<String> = entries.iter().filter_map(|e| e.call.clone()).collect();
     let asked: std::collections::HashSet<String> = entries
         .iter()
         .filter_map(|e| e.calls.as_deref())
@@ -2727,47 +2071,27 @@ pub fn replay_owned(entries: Vec<Entry>) -> Vec<ChatMessage> {
         .collect();
     entries
         .into_iter()
-        // Thinking is the human's record, not a message the model had: an
-        // endpoint that returns it rejects it as input on the next request.
         .filter(|e| e.role != EntryRole::Reasoning)
-        // The queue is the surface's state, not a message: it is replayed into
-        // the human's list, never into the model's conversation.
         .filter(|e| e.role != EntryRole::Queue)
-        // A log that has been launched more than once carries the ground it
-        // was born with; only the latest system statement is on the wire.
         .filter(|e| e.role != EntryRole::System || newest_system == Some(e.seq))
         .filter_map(|e| match (e.role, e.call.clone()) {
             (EntryRole::Tool, Some(call)) => asked.contains(&call).then(|| {
                 let (parts, missing) = wire_images(&e);
-                ChatMessage::tool_result(call, with_missing(truncate_output(&e.content), missing))
-                    .with_images(parts)
+                ChatMessage::tool_result(call, with_missing(truncate_output(&e.content), missing)).with_images(parts)
             }),
-            // A tool message that names no call, or a call that names nothing
-            // to send, is not a message.
             (EntryRole::Tool, None) => None,
-            (_, _) => match e
-                .calls
-                .as_deref()
-                .map(serde_json::from_str::<Vec<ToolCall>>)
-            {
+            (_, _) => match e.calls.as_deref().map(serde_json::from_str::<Vec<ToolCall>>) {
                 Some(Ok(calls)) if !calls.is_empty() => {
-                    let calls: Vec<ToolCall> = calls
-                        .into_iter()
-                        .filter(|call| answered.contains(call.id.as_str()))
-                        .collect();
+                    let calls: Vec<ToolCall> = calls.into_iter().filter(|call| answered.contains(call.id.as_str())).collect();
                     if calls.is_empty() {
-                        // Every call went unanswered: what is left is what the
-                        // row said, and a row that said nothing leaves nothing.
-                        return (!e.content.trim().is_empty())
-                            .then(|| ChatMessage::new(provider_role(e.role), e.content));
+                        return (!e.content.trim().is_empty()).then(|| ChatMessage::new(provider_role(e.role), e.content));
                     }
                     Some(ChatMessage::assistant_calls(calls))
                 }
                 _ => {
                     let (parts, missing) = wire_images(&e);
                     let text = with_missing(e.content, missing);
-                    (!text.trim().is_empty() || !parts.is_empty())
-                        .then(|| ChatMessage::new(provider_role(e.role), text).with_images(parts))
+                    (!text.trim().is_empty() || !parts.is_empty()).then(|| ChatMessage::new(provider_role(e.role), text).with_images(parts))
                 }
             },
         })
@@ -2778,21 +2102,12 @@ fn provider_role(role: EntryRole) -> Role {
     match role {
         EntryRole::System => Role::System,
         EntryRole::User => Role::User,
-        // A harness note is not the human's turn, but the model still has to
-        // read it as one on the wire; fold coverage is what tells them apart.
         EntryRole::Note => Role::User,
         EntryRole::Assistant => Role::Assistant,
         EntryRole::Reasoning => Role::Assistant,
         EntryRole::Tool => Role::Tool,
-        // A launch mark is where the view begins, so it is never on the wire.
         EntryRole::Launch => Role::System,
-        // A summary is context the model reads, not a message it had -- and it
-        // is put on the human's side of the wire, because a fold that takes
-        // the task's opening message must still leave the conversation starting
-        // with a user, which every endpoint requires.
         EntryRole::Fold => Role::User,
-        // Filtered out before this is asked; a queue snapshot is the human's
-        // list and has no place on the wire.
         EntryRole::Queue | EntryRole::Bill | EntryRole::Usage => Role::System,
     }
 }
@@ -2815,10 +2130,7 @@ mod image_replay_tests {
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].content, "why 图1?");
         assert_eq!(messages[0].image_parts.len(), 1);
-        assert_eq!(
-            messages[0].image_parts[0].data_url(),
-            "data:image/png;base64,TWFu"
-        );
+        assert_eq!(messages[0].image_parts[0].data_url(), "data:image/png;base64,TWFu");
     }
 
     #[test]
@@ -2846,11 +2158,7 @@ mod image_replay_tests {
         let messages = replay(&[entry]);
 
         assert_eq!(messages[0].image_parts.len(), 0);
-        assert!(
-            messages[0]
-                .content
-                .contains("shot.png is no longer on disk")
-        );
+        assert!(messages[0].content.contains("shot.png is no longer on disk"));
     }
 }
 
@@ -2873,12 +2181,6 @@ impl<P: Provider + Send + Sync + 'static> Worker for Runner<P> {
     }
 
     fn advance(&mut self) -> impl std::future::Future<Output = Result<bool, RunnerError>> + Send {
-        async move {
-            if self.claims.is_some() {
-                Ok(self.step_claimed().await?.is_some())
-            } else {
-                Ok(Runner::step(self).await?.is_some())
-            }
-        }
+        async move { if self.claims.is_some() { Ok(self.step_claimed().await?.is_some()) } else { Ok(Runner::step(self).await?.is_some()) } }
     }
 }

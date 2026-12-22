@@ -34,10 +34,7 @@ impl Provider for Folding {
                 tool_calls: vec![ToolCall {
                     id: "c0".into(),
                     kind: "function".into(),
-                    function: pearl_provider::Function {
-                        name: "read".into(),
-                        arguments: r#"{"path":"a.txt"}"#.into(),
-                    },
+                    function: pearl_provider::Function { name: "read".into(), arguments: r#"{"path":"a.txt"}"#.into() },
                 }],
                 usage: Default::default(),
             });
