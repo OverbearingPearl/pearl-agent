@@ -73,7 +73,10 @@ impl App {
             }
             return;
         }
-        if key.code == KeyCode::Char('?') && matches!(self.mode, Mode::Normal) {
+        // A put-down draft leaves the keys on the queue, so help and
+        // telemetry open over it just as they do with no draft at all.
+        let queue_keys = !matches!(&self.mode, Mode::Input(input) if input.focused);
+        if key.code == KeyCode::Char('?') && queue_keys {
             self.help = true;
             self.help_at = 0;
             return;
@@ -81,7 +84,7 @@ impl App {
         if key.code == KeyCode::Char('d')
             && !key.modifiers.contains(KeyModifiers::CONTROL)
             && !meta(key.modifiers)
-            && matches!(self.mode, Mode::Normal)
+            && queue_keys
         {
             self.telemetry = true;
             self.telemetry_at = 0;

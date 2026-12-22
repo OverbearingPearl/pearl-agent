@@ -1498,3 +1498,49 @@ fn a_blank_task_does_not_fork_a_busy_line(#[case] command: char, #[case] verb: &
         app.notice
     );
 }
+
+#[rstest]
+fn help_and_telemetry_open_over_a_put_down_draft() {
+    let mut app = app_with_keys(Keys::Emacs, Queue::new());
+    app.handle_key(key(KeyCode::Char('a')));
+    type_text(&mut app, "draft");
+    app.handle_key(key(KeyCode::Esc));
+    assert!(matches!(&app.mode, Mode::Input(input) if !input.focused));
+
+    app.handle_key(key(KeyCode::Char('?')));
+    assert!(app.help, "? did not open help over a put-down draft");
+    assert!(
+        matches!(&app.mode, Mode::Input(input) if !input.focused),
+        "help disturbed the put-down draft"
+    );
+
+    app.handle_key(key(KeyCode::Esc));
+    assert!(!app.help, "Esc did not close help");
+
+    app.handle_key(key(KeyCode::Char('d')));
+    assert!(
+        app.telemetry,
+        "d did not open telemetry over a put-down draft"
+    );
+    assert!(
+        matches!(&app.mode, Mode::Input(input) if !input.focused),
+        "telemetry disturbed the put-down draft"
+    );
+}
+
+#[rstest]
+fn question_mark_and_d_stay_text_in_a_focused_draft() {
+    let mut app = App::new(Queue::new());
+    app.handle_key(key(KeyCode::Char('a')));
+    type_text(&mut app, "?d");
+
+    assert!(!app.help, "? opened help while the caret was in the draft");
+    assert!(
+        !app.telemetry,
+        "d opened telemetry while the caret was in the draft"
+    );
+    let Mode::Input(input) = &app.mode else {
+        panic!("the draft vanished");
+    };
+    assert_eq!(input.draft.text(), "?d");
+}
