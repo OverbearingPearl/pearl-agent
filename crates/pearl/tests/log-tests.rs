@@ -21,27 +21,18 @@ fn dir() -> TempDir {
 fn earlier(path: &Path) {
     let mut store = pearl_log::Store::open(path).unwrap();
     store.append_launch("").unwrap();
-    store
-        .append(pearl_log::Role::User, "last week's task")
-        .unwrap();
-    store
-        .append(pearl_log::Role::Assistant, "last week's answer")
-        .unwrap();
+    store.append(pearl_log::Role::User, "last week's task").unwrap();
+    store.append(pearl_log::Role::Assistant, "last week's answer").unwrap();
 }
 
 /// What the model would be sent: the view of the log, as the wire reads it.
 fn carried(path: &Path, resumed: bool) -> Vec<String> {
     let store = pearl_agent::log(path, resumed, Network::Loopback).unwrap();
-    pearl_runner::replay(&pearl_log::view(&store.read().unwrap()))
-        .into_iter()
-        .map(|m| m.content)
-        .collect()
+    pearl_runner::replay(&pearl_log::view(&store.read().unwrap())).into_iter().map(|m| m.content).collect()
 }
 
 #[rstest]
-fn given_a_log_file_from_an_earlier_run_when_a_launch_opens_it_then_the_conversation_is_empty(
-    dir: TempDir,
-) {
+fn given_a_log_file_from_an_earlier_run_when_a_launch_opens_it_then_the_conversation_is_empty(dir: TempDir) {
     let path = dir.path().join("pearl-log.jsonl");
     earlier(&path);
     let sent = carried(&path, false);
@@ -49,34 +40,20 @@ fn given_a_log_file_from_an_earlier_run_when_a_launch_opens_it_then_the_conversa
 }
 
 #[rstest]
-fn given_a_log_file_from_an_earlier_run_when_a_resume_opens_it_then_the_conversation_is_that_run(
-    dir: TempDir,
-) {
+fn given_a_log_file_from_an_earlier_run_when_a_resume_opens_it_then_the_conversation_is_that_run(dir: TempDir) {
     let path = dir.path().join("pearl-log.jsonl");
     earlier(&path);
     let sent = carried(&path, true);
     assert_eq!(sent, ["last week's task", "last week's answer"]);
 }
 
-// The log itself keeps every run, so the file is still the record of the
-// directory: a launch adds a mark rather than throwing history away.
 #[rstest]
-fn given_a_log_file_from_an_earlier_run_when_a_launch_opens_it_then_the_file_keeps_that_run(
-    dir: TempDir,
-) {
+fn given_a_log_file_from_an_earlier_run_when_a_launch_opens_it_then_the_file_keeps_that_run(dir: TempDir) {
     let path = dir.path().join("pearl-log.jsonl");
     earlier(&path);
     let store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
-    let kept: Vec<String> = store
-        .read()
-        .unwrap()
-        .into_iter()
-        .map(|e| e.content)
-        .collect();
-    assert!(
-        kept.iter().any(|c| c == "last week's answer"),
-        "the earlier run was dropped from the file: {kept:?}"
-    );
+    let kept: Vec<String> = store.read().unwrap().into_iter().map(|e| e.content).collect();
+    assert!(kept.iter().any(|c| c == "last week's answer"), "the earlier run was dropped from the file: {kept:?}");
 }
 
 #[rstest]
@@ -84,22 +61,10 @@ fn given_a_path_nothing_was_ever_written_to_when_it_is_resumed_then_it_says_so()
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("nothing.jsonl");
     let refused = pearl_agent::log(&path, true, Network::Loopback);
-    assert!(
-        refused.is_err(),
-        "an empty file was resumed into a fresh log without a word"
-    );
-    let said = refused
-        .err()
-        .map(|error| error.to_string())
-        .unwrap_or_default();
-    assert!(
-        said.contains("nothing to resume"),
-        "the refusal does not name the problem: {said}"
-    );
-    assert!(
-        !path.exists(),
-        "the refusal created the file it refused to read"
-    );
+    assert!(refused.is_err(), "an empty file was resumed into a fresh log without a word");
+    let said = refused.err().map(|error| error.to_string()).unwrap_or_default();
+    assert!(said.contains("nothing to resume"), "the refusal does not name the problem: {said}");
+    assert!(!path.exists(), "the refusal created the file it refused to read");
 }
 
 #[rstest]
@@ -107,10 +72,7 @@ fn given_a_log_a_night_old_when_it_is_resumed_then_it_opens() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("night.jsonl");
     pearl_agent::log(&path, false, Network::Loopback).unwrap();
-    assert!(
-        pearl_agent::log(&path, true, Network::Loopback).is_ok(),
-        "a written log was refused"
-    );
+    assert!(pearl_agent::log(&path, true, Network::Loopback).is_ok(), "a written log was refused");
 }
 
 #[rstest]
@@ -131,18 +93,9 @@ fn given_a_run_that_left_a_list_when_it_is_resumed_then_the_queue_comes_back_hel
     let queue = Queue::new();
     let held = pearl_agent::restore_queue(&store, &queue).unwrap();
 
-    assert_eq!(
-        held,
-        Some(2),
-        "the restored list is not the one that was left"
-    );
+    assert_eq!(held, Some(2), "the restored list is not the one that was left");
     assert_eq!(queue.len(), 2);
-    assert!(
-        queue
-            .view()
-            .iter()
-            .all(|task| task.held && task.state == NodeState::Queued)
-    );
+    assert!(queue.view().iter().all(|task| task.held && task.state == NodeState::Queued));
 }
 
 #[rstest]
@@ -155,13 +108,7 @@ fn given_a_list_edited_at_the_keyboard_when_nothing_ran_then_the_log_still_has_i
     let queue = Queue::new();
     queue.append("a task typed and never run");
     store.append_queue(queue.snapshot()).unwrap();
-    assert!(
-        store
-            .last_queue()
-            .unwrap()
-            .unwrap()
-            .contains("a task typed and never run")
-    );
+    assert!(store.last_queue().unwrap().unwrap().contains("a task typed and never run"));
 }
 
 #[rstest]
@@ -174,56 +121,34 @@ fn given_a_second_window_on_one_directory_when_it_opens_then_it_is_told_the_dire
 
     let said = second.err().map(|e| e.to_string()).unwrap_or_default();
     assert!(said.contains("one window per directory"), "{said}");
-    assert!(
-        said.contains("busy.lock"),
-        "the words do not name the file to remove: {said}"
-    );
+    assert!(said.contains("busy.lock"), "the words do not name the file to remove: {said}");
 }
 
 #[rstest]
-fn given_a_last_run_that_left_a_list_when_a_fresh_launch_reads_it_then_the_list_belongs_to_the_old_run()
- {
+fn given_a_last_run_that_left_a_list_when_a_fresh_launch_reads_it_then_the_list_belongs_to_the_old_run() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("old.jsonl");
     {
         let mut first = pearl_agent::log(&path, false, Network::Loopback).unwrap();
         first.append_queue(r#"{"nodes":{},"roots":[]}"#).unwrap();
     }
-    // A fresh launch writes its own mark, so the snapshot before it belongs to
-    // another conversation: restoring it would empty the promise `--fresh`
-    // makes.
     let fresh = pearl_agent::log(&path, false, Network::Loopback).unwrap();
-    assert_eq!(
-        fresh.last_queue().unwrap(),
-        None,
-        "a fresh launch read the run before it"
-    );
+    assert_eq!(fresh.last_queue().unwrap(), None, "a fresh launch read the run before it");
 }
 
 #[rstest]
 fn given_a_claim_left_by_a_window_that_died_when_the_next_one_opens_then_it_is_cleared() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("killed.jsonl");
-    // A pid that cannot be running: the claim a terminal leaves when it kills
-    // the window a human opened once and closed with the window manager.
     std::fs::write(path.with_extension("lock"), "999999\n").unwrap();
 
     let opened = pearl_agent::log(&path, false, Network::Loopback);
 
-    assert!(
-        opened.is_ok(),
-        "a claim nobody holds kept the next window out: {:?}",
-        opened.err().map(|e| e.to_string())
-    );
+    assert!(opened.is_ok(), "a claim nobody holds kept the next window out: {:?}", opened.err().map(|e| e.to_string()));
 }
 
-// A claim is a line a dying process may have written half of, and a pid is
-// only a pid if it is digits. A claim naming nothing answers "somebody holds
-// this" and not "nobody holds this": clearing it is a guess, and the guess
-// is wrong exactly when another window made it.
 #[rstest]
-fn given_a_claim_that_names_no_process_when_the_next_one_opens_then_it_is_told_the_directory_is_taken()
- {
+fn given_a_claim_that_names_no_process_when_the_next_one_opens_then_it_is_told_the_directory_is_taken() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("half.jsonl");
     std::fs::write(path.with_extension("lock"), "a line nobody fini\n").unwrap();
@@ -231,14 +156,8 @@ fn given_a_claim_that_names_no_process_when_the_next_one_opens_then_it_is_told_t
     let opened = pearl_agent::log(&path, false, Network::Loopback);
 
     let said = opened.err().map(|e| e.to_string()).unwrap_or_default();
-    assert!(
-        said.contains("one window per directory"),
-        "a claim it could not read was cleared: {said}"
-    );
-    assert!(
-        said.contains("half.lock"),
-        "the words do not name the file to remove: {said}"
-    );
+    assert!(said.contains("one window per directory"), "a claim it could not read was cleared: {said}");
+    assert!(said.contains("half.lock"), "the words do not name the file to remove: {said}");
 }
 
 #[rstest]
@@ -249,8 +168,7 @@ fn given_a_new_conversation_when_the_ground_is_written_then_the_model_is_told_wh
     let root = dir.path().join("work");
     std::fs::create_dir_all(&root).unwrap();
 
-    let wrote =
-        pearl_agent::ground(&store, &root, pearl_agent::RUNNER_POLICY, Network::Loopback).unwrap();
+    let wrote = pearl_agent::ground(&store, &root, pearl_agent::RUNNER_POLICY, Network::Loopback).unwrap();
 
     assert!(wrote, "the ground was not written");
     let shown = store.read().unwrap();
@@ -259,62 +177,28 @@ fn given_a_new_conversation_when_the_ground_is_written_then_the_model_is_told_wh
         .find(|e| e.content.contains("You work inside"))
         .map(|e| e.content.clone())
         .expect("the conversation does not say where the work stands");
-    assert!(
-        said.contains(&root.display().to_string()),
-        "the root is missing: {said}"
-    );
-    assert!(
-        said.contains("refuses"),
-        "the model is not told the rest is refused: {said}"
-    );
+    assert!(said.contains(&root.display().to_string()), "the root is missing: {said}");
+    assert!(said.contains("refuses"), "the model is not told the rest is refused: {said}");
 }
 
 #[rstest]
-fn given_a_conversation_that_already_says_the_ground_when_it_is_written_again_then_nothing_is_added()
- {
+fn given_a_conversation_that_already_says_the_ground_when_it_is_written_again_then_nothing_is_added() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("once.jsonl");
     let store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
-    pearl_agent::ground(
-        &store,
-        dir.path(),
-        pearl_agent::RUNNER_POLICY,
-        Network::Loopback,
-    )
-    .unwrap();
+    pearl_agent::ground(&store, dir.path(), pearl_agent::RUNNER_POLICY, Network::Loopback).unwrap();
 
-    let again = pearl_agent::ground(
-        &store,
-        dir.path(),
-        pearl_agent::RUNNER_POLICY,
-        Network::Loopback,
-    )
-    .unwrap();
+    let again = pearl_agent::ground(&store, dir.path(), pearl_agent::RUNNER_POLICY, Network::Loopback).unwrap();
 
     assert!(!again, "the ground was written a second time");
 }
 
-// A night of work began with one word: `hello`. It cost 601k tokens over 22
-// rounds and 40 tool calls, and then asked a question nobody could answer,
-// because the model had been told only where writes land. A greeting was read
-// as an errand in this directory. The ground is the only place that contract
-// can be written: the human's message is the whole task, a message that asks
-// for nothing is answered in words, and a tool is for work the message asked
-// for rather than for getting one's bearings.
 #[rstest]
-fn given_a_message_that_asks_for_no_work_when_the_ground_is_written_then_it_says_the_answer_needs_no_tool()
- {
+fn given_a_message_that_asks_for_no_work_when_the_ground_is_written_then_it_says_the_answer_needs_no_tool() {
     let dir = TempDir::new().unwrap();
-    let store =
-        pearl_agent::log(&dir.path().join("ground.jsonl"), false, Network::Loopback).unwrap();
+    let store = pearl_agent::log(&dir.path().join("ground.jsonl"), false, Network::Loopback).unwrap();
 
-    pearl_agent::ground(
-        &store,
-        dir.path(),
-        pearl_agent::RUNNER_POLICY,
-        Network::Loopback,
-    )
-    .unwrap();
+    pearl_agent::ground(&store, dir.path(), pearl_agent::RUNNER_POLICY, Network::Loopback).unwrap();
 
     let said = store
         .read()
@@ -323,59 +207,28 @@ fn given_a_message_that_asks_for_no_work_when_the_ground_is_written_then_it_says
         .find(|e| e.content.contains("You work inside"))
         .map(|e| e.content.clone())
         .expect("the conversation does not say what the work is");
-    assert!(
-        said.contains("calls no tool"),
-        "the model is not told a greeting needs no tool: {said}"
-    );
-    assert!(
-        said.contains("complete it"),
-        "the model is not told the message is its whole task: {said}"
-    );
+    assert!(said.contains("calls no tool"), "the model is not told a greeting needs no tool: {said}");
+    assert!(said.contains("complete it"), "the model is not told the message is its whole task: {said}");
 }
 
-// The ground is written once so that a resumed conversation is not given two
-// opinions about the same directory. That rule held the sentence a log was
-// born with, so the night that read `hello` as an errand in this repository
-// would keep reading it that way forever: a fix to the words never reached a
-// log that already had them. Written once means one copy of the current words
-// in the conversation, not one copy of the first words ever written.
 #[rstest]
-fn given_a_log_whose_ground_was_written_by_an_older_build_when_it_is_opened_then_the_current_ground_is_written()
- {
+fn given_a_log_whose_ground_was_written_by_an_older_build_when_it_is_opened_then_the_current_ground_is_written() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("older.jsonl");
     let store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
     {
         use pearl_log::Role;
-        store
-            .clone()
-            .append(
-                Role::System,
-                "You work inside /tmp/moved. This launch does not write files.",
-            )
-            .unwrap();
+        store.clone().append(Role::System, "You work inside /tmp/moved. This launch does not write files.").unwrap();
     }
 
-    let wrote = pearl_agent::ground(
-        &store,
-        dir.path(),
-        pearl_agent::RUNNER_POLICY,
-        Network::Loopback,
-    )
-    .unwrap();
+    let wrote = pearl_agent::ground(&store, dir.path(), pearl_agent::RUNNER_POLICY, Network::Loopback).unwrap();
 
     assert!(wrote, "the log kept the words it was born with");
     let shown = store.read().unwrap();
-    let grounds: Vec<&pearl_log::Entry> = shown
-        .iter()
-        .filter(|e| e.content.contains("You work inside"))
-        .collect();
+    let grounds: Vec<&pearl_log::Entry> = shown.iter().filter(|e| e.content.contains("You work inside")).collect();
     assert_eq!(grounds.len(), 2, "the log lost or multiplied its ground");
     let current = grounds[1].content.clone();
-    assert!(
-        current.contains("calls no tool"),
-        "the newest ground is not the current one: {current}"
-    );
+    assert!(current.contains("calls no tool"), "the newest ground is not the current one: {current}");
 }
 
 /// A provider that thought before answering, and was billed for it.
@@ -389,23 +242,14 @@ impl pearl_provider::Provider for Spender {
     ) -> Result<pearl_provider::Completion, pearl_provider::ProviderError> {
         let mut done = pearl_provider::Completion::text("the parser is written", "mock");
         done.reasoning = Some("I will read the grammar first".to_string());
-        done.usage = pearl_provider::Usage {
-            prompt_tokens: 864,
-            completion_tokens: 199,
-            ..Default::default()
-        };
+        done.usage = pearl_provider::Usage { prompt_tokens: 864, completion_tokens: 199, ..Default::default() };
         Ok(done)
     }
 }
 
-// The report is what the human reads while shaping the next task, so coming
-// back to a directory has to bring the report and not only the row's name.
-// The answer, the thinking beside it and the bill for the round were all
-// written to the log when they happened; a resume reads them from there.
 #[rstest]
 #[tokio::test]
-async fn given_a_task_that_answered_and_spent_when_the_window_is_reopened_then_the_report_comes_back()
- {
+async fn given_a_task_that_answered_and_spent_when_the_window_is_reopened_then_the_report_comes_back() {
     use pearl_core::Queue;
     use pearl_settings::Settings;
 
@@ -413,45 +257,28 @@ async fn given_a_task_that_answered_and_spent_when_the_window_is_reopened_then_t
     let path = dir.path().join("night.jsonl");
     {
         let store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
-        let mut runner = pearl_runner::Runner::new(Queue::new(), Spender, store, "mock")
-            .with_settings(Settings::new("mock"));
+        let mut runner = pearl_runner::Runner::new(Queue::new(), Spender, store, "mock").with_settings(Settings::new("mock"));
         runner.queue.append("write the parser");
         runner.run().await.unwrap();
-        // What the watcher does when the window closes: the list as it stood.
-        runner
-            .log()
-            .clone()
-            .append_queue(runner.queue.snapshot())
-            .unwrap();
+        runner.log().clone().append_queue(runner.queue.snapshot()).unwrap();
     }
 
     let store = pearl_agent::log(&path, true, Network::Loopback).unwrap();
     let back = Queue::new();
     pearl_agent::restore_queue(&store, &back).unwrap();
     let view = back.view();
-    let row = view
-        .iter()
-        .find(|task| task.title == "write the parser")
-        .expect("the task did not come back");
+    let row = view.iter().find(|task| task.title == "write the parser").expect("the task did not come back");
 
     assert_eq!(row.result.as_deref(), Some("the parser is written"));
-    assert_eq!(
-        row.reasoning.as_deref(),
-        Some("I will read the grammar first"),
-        "the thinking beside the answer did not come back"
-    );
+    assert_eq!(row.reasoning.as_deref(), Some("I will read the grammar first"), "the thinking beside the answer did not come back");
     assert_eq!(row.bills.len(), 1, "the answer was not billed");
     assert_eq!(row.bills[0].cost.up, 864);
     assert_eq!(row.bills[0].cost.down, 199);
     assert_eq!(row.cost.up, 864, "the row's total did not come back");
 }
 
-// A snapshot is the list, not a second copy of the work. The answers are
-// already in the log as the messages that produced them; writing them again
-// every time a row moves is what made a night's log a hundred megabytes.
 #[rstest]
-fn given_a_night_of_answered_tasks_when_the_list_is_written_all_night_then_the_log_holds_the_list()
-{
+fn given_a_night_of_answered_tasks_when_the_list_is_written_all_night_then_the_log_holds_the_list() {
     use pearl_core::Queue;
 
     let dir = TempDir::new().unwrap();
@@ -475,14 +302,9 @@ fn given_a_night_of_answered_tasks_when_the_list_is_written_all_night_then_the_l
     );
 }
 
-// The watcher writes the list when the list changes. A row saying "asking
-// the model" and a total climbing while a request is in flight are the work
-// happening, not the list changing: writing a snapshot for each of them is
-// what turned a night of asking into a hundred megabytes of log.
 #[rstest]
 #[tokio::test]
-async fn given_a_task_asking_the_model_over_and_over_when_the_list_is_watched_then_the_log_holds_the_list()
- {
+async fn given_a_task_asking_the_model_over_and_over_when_the_list_is_watched_then_the_log_holds_the_list() {
     use pearl_core::Queue;
 
     let dir = TempDir::new().unwrap();
@@ -493,33 +315,20 @@ async fn given_a_task_asking_the_model_over_and_over_when_the_list_is_watched_th
     queue.start(id).unwrap();
     let watcher = pearl_agent::watch_queue(queue.clone(), store);
 
-    // A long round: the runner says what it is waiting for, and the bill
-    // climbs as each request comes back. Neither is an edit to the list.
     for round in 0..120 {
-        queue
-            .note(id, format!("asking the model, pass {round}"))
-            .unwrap();
+        queue.note(id, format!("asking the model, pass {round}")).unwrap();
         queue.charge(id, pearl_cost::Cost::round(900, 40, 300));
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
     queue.complete(id, "the tree is read").unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(600)).await;
     watcher.abort();
-    // The watcher owns the window's claim on the directory; waiting for it to
-    // finish is what lets the next window open it.
     let _ = watcher.await;
 
     let logged = std::fs::read_to_string(&path).unwrap();
-    let writes = logged
-        .lines()
-        .filter(|l| l.contains("\"role\":\"queue\""))
-        .count();
-    assert!(
-        writes <= 3,
-        "three seconds of asking wrote the list {writes} times"
-    );
+    let writes = logged.lines().filter(|l| l.contains("\"role\":\"queue\"")).count();
+    assert!(writes <= 3, "three seconds of asking wrote the list {writes} times");
 
-    // And what the human comes back to is still the list as it stood.
     let store = pearl_agent::log(&path, true, Network::Loopback).unwrap();
     let back = Queue::new();
     pearl_agent::restore_queue(&store, &back).unwrap();
@@ -530,9 +339,6 @@ async fn given_a_task_asking_the_model_over_and_over_when_the_list_is_watched_th
     assert_eq!(row.cost.up, 120 * 900, "the row's total did not come back");
 }
 
-// A launch that was handed the network has to leave the fact where the record
-// of the run is. The header says it while the window is open; the log is what
-// a person reads a week later, when the question is which run sent something.
 #[rstest]
 fn given_a_launch_that_may_reach_the_network_when_the_log_is_read_then_its_mark_says_so() {
     let dir = TempDir::new().unwrap();
@@ -542,19 +348,10 @@ fn given_a_launch_that_may_reach_the_network_when_the_log_is_read_then_its_mark_
     }
 
     let store = pearl_agent::log(&path, true, Network::Loopback).unwrap();
-    let marks: Vec<String> = store
-        .read()
-        .unwrap()
-        .into_iter()
-        .filter(|entry| entry.role == pearl_log::Role::Launch)
-        .map(|entry| entry.content)
-        .collect();
+    let marks: Vec<String> =
+        store.read().unwrap().into_iter().filter(|entry| entry.role == pearl_log::Role::Launch).map(|entry| entry.content).collect();
 
-    assert_eq!(
-        marks,
-        ["net:on"],
-        "the launch that may reach the network left no trace of it"
-    );
+    assert_eq!(marks, ["net:on"], "the launch that may reach the network left no trace of it");
 }
 
 #[rstest]
@@ -566,17 +363,8 @@ fn given_a_launch_nobody_opened_when_the_log_is_read_then_its_mark_says_nothing(
     }
 
     let store = pearl_agent::log(&path, true, Network::Loopback).unwrap();
-    let marks: Vec<String> = store
-        .read()
-        .unwrap()
-        .into_iter()
-        .filter(|entry| entry.role == pearl_log::Role::Launch)
-        .map(|entry| entry.content)
-        .collect();
+    let marks: Vec<String> =
+        store.read().unwrap().into_iter().filter(|entry| entry.role == pearl_log::Role::Launch).map(|entry| entry.content).collect();
 
-    assert_eq!(
-        marks,
-        [""],
-        "a launch nobody opened says it may reach the network"
-    );
+    assert_eq!(marks, [""], "a launch nobody opened says it may reach the network");
 }

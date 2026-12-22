@@ -14,6 +14,30 @@ cargo run -p pearl-agent
 DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
 ```
 
+## Naming: line, branch, worktree
+
+These are three different things and the surface labels each one:
+
+- `line:rust` / `⑂ line:rust`: a work line; the default line is named after the
+  launch repository directory.
+- `branch ⎇ main` / `branch:pearl/auth`: the Git branch checked out in it.
+- `wt ▣ /path` / `wt:pending`: its worktree (the launch root for the default
+  line, a linked worktree for other lines, `pending` until first run).
+
+Automatic rules remove most manual line work:
+
+- Launch discovers one pending line per submodule (`line:<submodule>`,
+  `branch:pearl/<submodule>`); its worktree is cut from that submodule's own
+  repository on first run.
+- If no line was explicitly chosen and the task text names exactly one known
+  submodule, the task is routed to that auto line.
+- If the focused line is running and a new task is added without choosing a
+  line, PEARL forks a numbered sibling line (`<line>-2`, `pearl/<line>-2`) so
+  parallel work never shares one worktree.
+- `l` opens the line list to override the target (`Enter`) or move the focused
+  row (`m`); `L` creates a custom line. Naming and worktrees stay lazy: the UI
+  never runs git.
+
 ## The surface
 
 `pearl` with no argument opens the surface, because the surface is the program:
@@ -23,9 +47,54 @@ two lines run beside each other. The default line is the launch directory on
 its current branch. A row's end commits its changes on its line's branch;
 merging, rebasing or removing a worktree is plain git.
 
-- `a` adds a task just after the focused row (at the end when nothing is
-  focused); `i` puts one at the front of the list; `r` rewrites a live
-  objective; `s` steers a queued or running row, or answers a waiting question.
+- `a` adds a task just after the focused row on the active line; `i` puts one
+  at the front; `r` rewrites a live objective; `s` steers or answers.
+- `l` opens the work-line list (a reusable `pearl-tui` Chooser). The first two
+  rows choose the queue layout: `view: all lines` (`a`) shows every line's
+  serial queue grouped on one screen; `view: running lines` (`r`) shows only
+  lines with a running row. Line rows show default marker, name, branch,
+  worktree, row count and `git merge <branch>`. `Enter` expands/focuses that
+  line and aims new tasks there, `m` moves the focused row onto it (queue
+  membership only; commits stay on the old branch). A running row cannot move.
+  Navigation follows the chosen keyboard style: plain arrows/PgUp/PgDn,
+  vim `j/k` and `C-u/C-d`, emacs `C-n/C-p` and `C-u/C-d`; Home/End jump.
+- `L` is one key, no prompt: it forks a numbered sibling from the active or
+  focused line (`rust-2`, branch `pearl/rust-2`, `wt:pending`). The runner
+  creates its linked worktree on first run, never on the UI thread.
+- When several lines exist, one strip above the queue fills the available width with the most
+  active lines (running, runnable, historical activity, then most recent) with compact counts
+  `◉running ◌runnable ⋄held`, and the tail `+N more · l list`. Colour is state,
+  not identity: green = at least one running row, yellow = runnable rows
+  waiting, dim = idle, neutral = held. Grouped task rows do not repeat the line
+  tag. very many lines collapse to
+  `lines +N more · l list`. Below it, the queue shows line groups with headers
+  (`▾ ⑂ line:rust · branch ⎇ · wt ▣ · N rows serial queue`): in `auto` view only
+  the focused line is expanded; `all lines` shows every group on one screen;
+  `running lines` shows only groups with a running row. The title names the
+  current view. `l` opens the full scrollable chooser with `[x-y/N]` range.
+- The top status bar keeps global readings only (model, effort, window, key
+  style, memory, balance, spend); it does not repeat worktree/branch/line.
+  Those live in line group headers (`▾ ⑂ line:rust · branch ⎇ main · wt ▣ ...`)
+  and the report.
+
+## Flow modes
+
+The status bar shows the flow mode beside reasoning effort as `aggr (A)` or
+`caut (A)`; `A` toggles it directly. Changing model (`m`), effort (`e`) or flow
+(`A`) flashes that header item inverted for one second via the shared
+`pearl_tui::Flash` component (uppercase pickers `M`/`E` do not flash). ``:mode aggressive`` (default) gives
+longer autonomous runs (round hard limit 64) and enables automatic submodule
+routing and busy-line forks. `cautious` halves the round budgets and disables
+automatic line changes; `L` and `l` remain available. The mode is saved with
+`S`. `L` flashes the new `line:<name>` badge inverted in the queue's top-left
+for one second.
+- One line belongs to exactly one git repository. For a superproject with
+  submodules, `main` targets the superproject; `auth @ pearl-agent` targets
+  that submodule and cuts its worktree from the submodule's own HEAD. A
+  superproject line never stages or commits a submodule gitlink, so create a
+  line for the submodule instead of editing through `main`.
+- A row commits only the paths it actually changed. Unrelated dirty files in
+  the human's checkout are never swept into a row's commit.
 - `␠` pauses or starts a row. A just-written row waits in `⋄` until released.
 - `!` lets every stopped row go on: paused rows and waiting questions resume,
   while `⋄` rows you wrote and never started stay where they are.
@@ -86,7 +155,9 @@ git commit, and reverting a move, a row or its files is git (`reset`,
 
 `pearl run` is the one task you fire and forget; `pearl queue` is the same
 surface as the default, kept as a hidden alias. `pearl render` prints the
-current surface (`--part all|screen|report|list`). `-C`/`--root` names the tree the tools
+current surface (`--part all|screen|report|list`). `pearl compact` rewrites the
+log without legacy list snapshots and packs large text; new logs pack large
+entries automatically. `-C`/`--root` names the tree the tools
 read and write in, and a relative `--log` lands there: `pearl -C ../other` works
 on another project without the shell standing in it.
 

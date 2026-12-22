@@ -36,10 +36,7 @@ async fn given_a_scenario_run_when_it_settles_then_the_outcome_is_structured_and
     let store = Store::open(&log).unwrap();
     let entries = store.read().unwrap();
     assert!(entries.iter().any(|e| e.role == Role::Launch));
-    let system = entries
-        .iter()
-        .find(|e| e.role == Role::System)
-        .expect("a system entry");
+    let system = entries.iter().find(|e| e.role == Role::System).expect("a system entry");
     assert!(system.content.contains("SCENARIO SKILL"));
     assert!(system.content.contains("You work inside"));
     let queue = Queue::new();
@@ -53,29 +50,8 @@ fn given_the_same_ground_when_written_twice_then_it_is_one_system_entry() {
     let dir = TempDir::new().unwrap();
     let log = dir.path().join("pearl-log.jsonl");
     let store = Store::open(&log).unwrap();
-    assert!(
-        ground(
-            &store,
-            dir.path(),
-            pearl_runner::Policy::ReadOnly,
-            pearl_runner::Network::Loopback
-        )
-        .unwrap()
-    );
-    assert!(
-        !ground(
-            &store,
-            dir.path(),
-            pearl_runner::Policy::ReadOnly,
-            pearl_runner::Network::Loopback
-        )
-        .unwrap()
-    );
-    let systems = store
-        .read()
-        .unwrap()
-        .into_iter()
-        .filter(|e| e.role == Role::System)
-        .count();
+    assert!(ground(&store, dir.path(), pearl_runner::Policy::ReadOnly, pearl_runner::Network::Loopback).unwrap());
+    assert!(!ground(&store, dir.path(), pearl_runner::Policy::ReadOnly, pearl_runner::Network::Loopback).unwrap());
+    let systems = store.read().unwrap().into_iter().filter(|e| e.role == Role::System).count();
     assert_eq!(systems, 1);
 }

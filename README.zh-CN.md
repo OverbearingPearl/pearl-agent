@@ -48,10 +48,18 @@ DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
 
 每一行属于一条固定的**工作线**：一个 git worktree、一个分支和一个基准提交。
 同一工作线上的行按顺序执行，多条工作线并行执行。默认工作线就是启动目录当前
-所在的分支。一行结束时，改动提交在它的工作线分支上；合并、变基和清理
-worktree 都交给 git 本身。
+所在的分支。一行结束时只提交这一行实际改过的路径：不会带走你工作树里原有的
+未提交改动，也不会提交 submodule 指针；合并、变基和清理 worktree 交给 git。
+命名严格区分：`line:rust` 是工作线（默认线取启动仓库目录名），`branch:main` 是分支，`wt:/path`（或 `wt:pending`）是 worktree。启动时会为每个 submodule 自动登记一条 pending 线（`branch:pearl/<名字>`）；任务文本只点名一个 submodule 时自动路由到该线；当前线在跑时新增任务自动 fork 编号并行线（`rust-2`），无需手工按 `L`。
 
-- `a`：在列表末尾加一条新任务；`i` 插在光标这一行后面。
+按 `l` 打开工作线列表（显示默认线、worktree、分支、行数与 `git merge` 提示）：
+`⏎` 把新任务指向该线，`m` 把当前行移动到该线。`L` 一键从当前线 fork 编号
+兄弟线（`rust-2` / `pearl/rust-2` / `wt:pending`），不需要输入任何东西；runner
+在第一次运行该线时创建独立 worktree 和分支。多线时 queue 顶部显示每条线的
+`●运行 ▶排队 ○等待` 数量与独立颜色，行首 `⑂ line:名字` 同色。
+
+- `a`：在光标行之后添加任务，归入当前工作线；`i` 插到列表最前。
+- `l`：循环切换当前工作线；`L`：新建工作线，输入 `名字 @ 子模块` 可指定仓库。
 - `␠`（空格）：开始或暂停光标这一条任务。
 - `!`：让所有停下来的行继续：暂停的行和等待回答的行恢复；你新写还没开始的
   `⋄` 行保持不动。
@@ -79,7 +87,7 @@ pearl-chat "summarize this repo"
   git，不再维护第二套撤销账本。
 - 一套协议无关的 provider 契约，加上 OpenAI 兼容 chat completions、OpenAI
   Responses、Anthropic Messages 和原生 Gemini `generateContent` 协议实现：
-  默认接 DeepSeek，任何兼容的端点填上 URL 就能接入。
+  默认接 DeepSeek 官方端点 `https://api.deepseek.com` 与 `deepseek-flash`，任何兼容的端点填上 URL 就能接入。
 - 折叠（fold）即投影：这一行自己写出下一轮请求要携带的那一页，
   既不用再调一次模型，日志里也没有任何东西被丢掉。
 

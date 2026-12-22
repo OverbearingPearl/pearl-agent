@@ -84,7 +84,7 @@ placing a taken request after the focus, which is a deliberate reorder.
 ### Place and edit
 
 The editing model: `Request` is a task not yet placed, `Position` says where it
-lands (`After` the focus, `Last` at the end, `Now` at the front), and `place`
+lands (`After` the focus, `AfterRow` a named row, `Last` at the end, `Now` at the front), and `place`
 puts it on the list. `a` inserts after the focus, `i` puts the row first, `r` rewrites a
 live objective in place, and `s` steers or answers. There is no hierarchy to aim at:
 the list is flat.
@@ -96,10 +96,81 @@ list is the one moment they are not ready to pay for it. `␠` lets one row go,
 
 ### Fixed line
 
-A work line that stands on a git worktree, a branch and a base commit. Every
-row belongs to one (`Line` is first-class); the default line is the launch
-directory on its current branch. Rows on one line run serially, lines run in
-parallel, and a row's end commits on its line's branch.
+`Line` is a first-class work line bound to exactly one git repository: the
+superproject or one of its submodules. It owns a branch, a base commit and a
+worktree path. The launch's default line works in the launch directory on the
+current branch; `L` creates a **pending line** without doing git I/O, and the
+runner binds it to a linked worktree cut from the chosen repository's HEAD on
+its first row. `l` cycles the active line. Rows on one line run serially and
+different lines run in parallel, capped adaptively (2–4, `PEARL_LANES`
+overrides). A row commits only its own changed paths; submodule gitlinks are
+never staged from a superproject line.
+
+### Repository target
+
+The repository a line is bound to, chosen when the line is created:
+`main` (the superproject root) or a submodule declared in `.gitmodules`.
+Selection happens before work starts, so a submodule line always branches from
+the submodule's own HEAD, not the superproject's.
+
+### Flow mode
+
+`aggressive` (default) runs up to 64 rounds per row and enables automatic
+submodule routing and busy-line forks. `cautious` halves the round budgets and
+turns automatic line changes off. Set with `:mode aggressive|cautious`, saved
+with the other knobs.
+
+### Auto line
+
+A line provisioned by rule instead of by hand: one pending line per discovered
+submodule (`name = submodule`, `branch = pearl/<name>`), a numbered sibling
+(`<line>-2`, `pearl/<line>-2`) forked when a task is added to a running line,
+or a submodule line chosen because the task text names exactly one submodule.
+`L` is a one-key fork from the active/focused line (no prompt); `l` overrides
+the target or moves a row. Explicit choices override the automatic rules.
+
+### Flash
+
+A one-second inverted marker for a value that just changed. `pearl_tui::Flash`
+owns the timing and key; screens use it for a newly created line badge and for
+the header model / effort / flow items cycled with `m` / `e` / `A`. Opening a
+picker with uppercase `M` / `E` does not flash.
+
+### Queue view
+
+How many line groups the queue expands: `auto` shows the focused line's serial
+queue under the parallel overview strip; `all lines` shows every line's group
+on one screen; `running lines` shows only groups with a running row. Chosen in
+the `l` chooser (`a`/`r` or Enter) and remembered for the session.
+
+### Line overview
+
+One strip above the queue when more than one line exists. It fills the width with the most
+active lines (running, runnable, historical activity, recent) compactly with
+`◉running ◌runnable ⋄held` and `+N more · l list`. Colour means state: green
+running, yellow runnable, dim idle, neutral held. Group headers show the full
+line/branch/worktree; grouped rows do not repeat the line tag.
+
+### Naming badges
+
+Line, branch and worktree are separate namespaces: `line:<name>` with `⑂`,
+`branch:<name>` with `⎇`, and `wt:<path>` with `▣`. The default line is named
+after the launch repository directory, so `line:rust` and `branch:main` cannot
+be confused.
+
+### Line picker
+
+`l` opens the list of work lines. It shows the default marker, active target,
+worktree state, branch, row count and plain `git merge <branch>` hint. `Enter`
+makes the highlighted line the target for new tasks; `m` moves the focused row
+to that line. Moving changes queue membership only -- commits already made stay
+on the old branch, and a running row is refused until it settles.
+
+### Pending line
+
+A line created by the TUI with name, target repository and branch but no
+worktree path yet. It costs no UI-thread git call; the runner creates the
+worktree and binds the line before its first row runs.
 
 ### Draft
 
@@ -296,14 +367,15 @@ terminal that refuses gets the text in a file whose path the notice names.
 
 ### Lane
 
-The serial unit a runner claims: one fixed work line. Rows on one lane run one
-at a time; lanes run alongside each other.
+A worker slot in the adaptive pool (2–4 by machine size, or `PEARL_LANES`). A
+lane claims a free line, so effective parallelism follows ready lines rather
+than a fixed count.
 
 ### Work line
 
-A fixed line (git worktree, branch, base commit) the runner hands out one row
-at a time. A launch runs several work lines at once; the rows on one line stay
-serial.
+A fixed line (repository, worktree, branch, base commit) the runner hands out
+one row at a time. Rows on one line stay serial because they share one
+worktree; lines run beside each other.
 
 ### Worktree
 
@@ -315,7 +387,8 @@ syncs or removes worktrees behind the human's back — those are plain git.
 ### Trunk
 
 The launch directory on the branch the human has checked out. The default line
-works there; other lines are worktrees of their own and merge with git.
+works there; other lines are independent linked worktrees, and integration is
+plain git.
 
 ### Thinking
 

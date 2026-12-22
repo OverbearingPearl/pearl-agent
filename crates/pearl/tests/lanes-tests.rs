@@ -47,11 +47,7 @@ fn git(dir: &Path, args: &[&str]) {
         .env("GIT_COMMITTER_EMAIL", "tester@example.com")
         .output()
         .expect("git");
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
 fn repo() -> TempDir {
@@ -64,14 +60,8 @@ fn repo() -> TempDir {
 }
 
 fn worktree(dir: &TempDir, name: &str) -> std::path::PathBuf {
-    let path = dir.path().parent().unwrap().join(format!(
-        "{}-{name}",
-        dir.path().file_name().unwrap().to_string_lossy()
-    ));
-    git(
-        dir.path(),
-        &["worktree", "add", "-q", "-b", name, path.to_str().unwrap()],
-    );
+    let path = dir.path().parent().unwrap().join(format!("{}-{name}", dir.path().file_name().unwrap().to_string_lossy()));
+    git(dir.path(), &["worktree", "add", "-q", "-b", name, path.to_str().unwrap()]);
     path
 }
 
@@ -94,11 +84,7 @@ async fn given_two_loose_rows_when_the_lines_are_driven_then_they_run_one_after_
     let ran = runner.run_lanes(2).await.unwrap();
 
     assert_eq!(ran, 2);
-    assert_eq!(
-        slow.most.load(Ordering::SeqCst),
-        1,
-        "the default line ran two rows at once"
-    );
+    assert_eq!(slow.most.load(Ordering::SeqCst), 1, "the default line ran two rows at once");
 }
 
 #[rstest]
@@ -116,29 +102,14 @@ async fn given_two_fixed_lines_when_the_lines_are_driven_then_their_rows_run_tog
         &pearl_tools::worktree::head_sha(dir.path()).unwrap_or_default(),
         true,
     ));
-    let (a, _) = runner
-        .queue
-        .place(Request::task("first line work"), Position::Last)
-        .unwrap();
-    runner
-        .queue
-        .place(
-            Request::task("second line work").with_line(line_b),
-            Position::Last,
-        )
-        .unwrap();
+    let (a, _) = runner.queue.place(Request::task("first line work"), Position::Last).unwrap();
+    runner.queue.place(Request::task("second line work").with_line(line_b), Position::Last).unwrap();
 
     let ran = runner.run_lanes(2).await.unwrap();
 
     assert_eq!(ran, 2, "one of the two lines never ran");
-    assert!(
-        slow.most.load(Ordering::SeqCst) >= 2,
-        "two fixed lines were answered one after another"
-    );
-    assert_eq!(
-        runner.queue.get(a).map(|n| n.state),
-        Some(pearl_core::NodeState::Done)
-    );
+    assert!(slow.most.load(Ordering::SeqCst) >= 2, "two fixed lines were answered one after another");
+    assert_eq!(runner.queue.get(a).map(|n| n.state), Some(pearl_core::NodeState::Done));
 }
 
 #[rstest]
@@ -156,24 +127,11 @@ async fn given_two_fixed_lines_and_one_lane_when_driven_then_they_run_one_after_
         &pearl_tools::worktree::head_sha(dir.path()).unwrap_or_default(),
         true,
     ));
-    runner
-        .queue
-        .place(Request::task("first line work"), Position::Last)
-        .unwrap();
-    runner
-        .queue
-        .place(
-            Request::task("second line work").with_line(line_b),
-            Position::Last,
-        )
-        .unwrap();
+    runner.queue.place(Request::task("first line work"), Position::Last).unwrap();
+    runner.queue.place(Request::task("second line work").with_line(line_b), Position::Last).unwrap();
 
     let ran = runner.run_lanes(1).await.unwrap();
 
     assert_eq!(ran, 2);
-    assert_eq!(
-        slow.most.load(Ordering::SeqCst),
-        1,
-        "one lane let two lines run at once"
-    );
+    assert_eq!(slow.most.load(Ordering::SeqCst), 1, "one lane let two lines run at once");
 }

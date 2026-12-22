@@ -27,18 +27,13 @@ impl Provider for Writer {
     ) -> Result<Completion, ProviderError> {
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
             return Ok(Completion {
-                content: String::from(
-                    "change shared.txt.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```",
-                ),
+                content: String::from("change shared.txt.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```"),
                 reasoning: None,
                 model: "mock".into(),
                 tool_calls: vec![ToolCall {
                     id: "1".into(),
                     kind: "function".into(),
-                    function: Function {
-                        name: "write".into(),
-                        arguments: r#"{"path":"shared.txt","content":"topic work"}"#.into(),
-                    },
+                    function: Function { name: "write".into(), arguments: r#"{"path":"shared.txt","content":"topic work"}"#.into() },
                 }],
                 usage: Default::default(),
             });
@@ -58,31 +53,20 @@ fn git(dir: &Path, args: &[&str]) {
         .env("GIT_COMMITTER_EMAIL", "tester@example.com")
         .output()
         .expect("git");
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
 #[rstest]
 #[tokio::test]
-async fn given_a_line_row_writes_a_file_when_it_settles_then_the_worktree_commits_it_and_main_stays()
- {
+async fn given_a_line_row_writes_a_file_when_it_settles_then_the_worktree_commits_it_and_main_stays() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
     git(root, &["init", "-q", "-b", "main"]);
     std::fs::write(root.join("shared.txt"), "base").unwrap();
     git(root, &["add", "shared.txt"]);
     git(root, &["commit", "-qm", "base"]);
-    let wt = root.parent().unwrap().join(format!(
-        "{}-line",
-        root.file_name().unwrap().to_string_lossy()
-    ));
-    git(
-        root,
-        &["worktree", "add", "-q", "-b", "line", wt.to_str().unwrap()],
-    );
+    let wt = root.parent().unwrap().join(format!("{}-line", root.file_name().unwrap().to_string_lossy()));
+    git(root, &["worktree", "add", "-q", "-b", "line", wt.to_str().unwrap()]);
 
     let queue = Queue::new();
     let line = queue.add_line(pearl_core::Line::new(
@@ -94,22 +78,10 @@ async fn given_a_line_row_writes_a_file_when_it_settles_then_the_worktree_commit
         true,
     ));
     let store = Store::open(root.join("pearl-log.jsonl")).unwrap();
-    let mut runner = Runner::new(
-        queue.clone(),
-        Writer {
-            calls: AtomicUsize::new(0),
-        },
-        store,
-        "mock",
-    )
-    .with_settings(Settings::new("mock"))
-    .with_tools(root, Policy::WorkspaceWrite);
-    let (id, _) = queue
-        .place(
-            Request::task("change shared.txt").with_line(line),
-            Position::Last,
-        )
-        .unwrap();
+    let mut runner = Runner::new(queue.clone(), Writer { calls: AtomicUsize::new(0) }, store, "mock")
+        .with_settings(Settings::new("mock"))
+        .with_tools(root, Policy::WorkspaceWrite);
+    let (id, _) = queue.place(Request::task("change shared.txt").with_line(line), Position::Last).unwrap();
 
     runner.run().await.unwrap();
 

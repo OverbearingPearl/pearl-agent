@@ -63,15 +63,24 @@ pearl-chat "summarize this repo"
 
 - A visible flat task queue editable while the runner works, with a fixed
   viewport that scrolls only when the cursor walks past an edge. Every row
-  belongs to a fixed work line: a git worktree, a branch and a base commit.
-  Rows on one line run serially; lines run in parallel.
+  belongs to a work line: one git repository, one linked worktree, branch and
+  base commit. Rows on one line run serially; lines run in parallel. `l` cycles
+  lines (`Enter` targets, `m` moves the focused row), `L` one-key forks a
+  numbered sibling; names are labelled `line:` / `branch:` / `wt:`; submodules
+  are auto-discovered, a task naming one submodule auto-routes there, and a
+  busy line auto-forks. Multiple lines show a coloured overview strip with
+  `●running ▶runnable ○held` counts per line
+  (`name` or `name @ submodule`), and the runner creates its worktree on first
+  use. Submodule work gets its own line cut from
+  the submodule's repository; a row commits only its own paths, never unrelated
+  dirty files or submodule gitlinks.
 - Every operation class — edit, write, shell — confined by the host OS on
   macOS, Linux and Windows; a row's end commits on its line's branch, and
   history, merging and worktree cleanup are git's own (`reset`, `revert`,
   `restore`, `merge`, `worktree remove`).
 - A protocol-neutral provider contract with OpenAI-compatible chat completions,
   OpenAI Responses, Anthropic Messages, and native Gemini `generateContent`
-  wires: DeepSeek first, any compatible endpoint by URL.
+  wires: DeepSeek first (default `deepseek-flash` on `https://api.deepseek.com`), any compatible endpoint by URL.
 - Fold as projection: the row writes the page the next request carries, with no
   second model call and nothing dropped from the log.
 
