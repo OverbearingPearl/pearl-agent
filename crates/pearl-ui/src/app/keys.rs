@@ -132,114 +132,142 @@ impl App {
         let alt = meta(key.modifiers);
         let style = self.settings.keys();
         let plain = matches!(style, Keys::Plain);
+        let bare = !ctrl && !alt;
+        let alt_only = alt && !ctrl;
+        let ctrl_only = ctrl && !alt;
+        let ctrl_alt = ctrl && alt;
+
+        // A half-typed chord owns only the key that completes it. Any other
+        // key cancels it before the ordinary motion and action matching, so a
+        // stray press cannot leave `g` or `C-x` armed for a later key.
+        if style != Keys::Vim {
+            self.pending_g = None;
+        } else if self.pending_g.is_some() {
+            let wanted = self.pending_g.take();
+            if key.code == KeyCode::Char('g') && !ctrl && wanted == Some(alt) {
+                self.pending_g = None;
+                if alt {
+                    self.report_oldest();
+                } else {
+                    self.queue_line(isize::MIN / 2);
+                }
+                return true;
+            }
+        }
+        if style != Keys::Emacs {
+            self.chord_x = false;
+        } else if self.chord_x {
+            self.chord_x = false;
+            match key.code {
+                KeyCode::Char('1') if bare => return self.take_layout(Panes::Queue),
+                KeyCode::Char('2') if bare => return self.take_layout(Panes::Report),
+                KeyCode::Char('3') if bare => return self.take_layout(Panes::Split),
+                // `C-g` cancels a pending chord instead of running its own
+                // action, the way Emacs's keyboard-quit does.
+                KeyCode::Char('g') if ctrl_only => return true,
+                _ => {}
+            }
+        }
+
         let qpage = self.queue_page.get() as isize;
         let rpage = self.report_page.get() as isize;
         match key.code {
-            KeyCode::Char('1') if !alt => return self.take_layout(Panes::Queue),
-            KeyCode::Char('2') if !alt => return self.take_layout(Panes::Report),
-            KeyCode::Char('3') if !alt => return self.take_layout(Panes::Split),
-            KeyCode::Down if !alt => return self.queue_line(1),
-            KeyCode::Up if !alt => return self.queue_line(-1),
-            KeyCode::Down if alt => return self.report_line(1),
-            KeyCode::Up if alt => return self.report_line(-1),
-            KeyCode::PageDown if !alt && plain => return self.queue_line(qpage),
-            KeyCode::PageUp if !alt && plain => return self.queue_line(-qpage),
-            KeyCode::PageDown if alt && plain => return self.report_line(rpage),
-            KeyCode::PageUp if alt && plain => return self.report_line(-rpage),
-            KeyCode::End if alt && plain => {
+            KeyCode::Char('1') if bare => return self.take_layout(Panes::Queue),
+            KeyCode::Char('2') if bare => return self.take_layout(Panes::Report),
+            KeyCode::Char('3') if bare => return self.take_layout(Panes::Split),
+            KeyCode::Down if bare => return self.queue_line(1),
+            KeyCode::Up if bare => return self.queue_line(-1),
+            KeyCode::Down if alt_only => return self.report_line(1),
+            KeyCode::Up if alt_only => return self.report_line(-1),
+            KeyCode::PageDown if bare && plain => return self.queue_line(qpage),
+            KeyCode::PageUp if bare && plain => return self.queue_line(-qpage),
+            KeyCode::PageDown if alt_only && plain => return self.report_line(rpage),
+            KeyCode::PageUp if alt_only && plain => return self.report_line(-rpage),
+            KeyCode::End if alt_only && plain => {
                 self.report_end();
                 return true;
             }
-            KeyCode::Home if alt && plain => {
+            KeyCode::Home if alt_only && plain => {
                 self.report_oldest();
                 return true;
             }
-            KeyCode::Home if plain => return self.queue_line(isize::MIN / 2),
-            KeyCode::End if plain => return self.queue_line(isize::MAX / 2),
+            KeyCode::Home if bare && plain => return self.queue_line(isize::MIN / 2),
+            KeyCode::End if bare && plain => return self.queue_line(isize::MAX / 2),
             _ => {}
         }
         match style {
-            Keys::Plain => return false,
+            Keys::Plain => false,
             Keys::Vim => match key.code {
-                KeyCode::Char('j') if !alt => return self.queue_line(1),
-                KeyCode::Char('k') if !alt => return self.queue_line(-1),
-                KeyCode::Char('J') if !alt => return self.queue_line(qpage),
-                KeyCode::Char('K') if !alt => return self.queue_line(-qpage),
-                KeyCode::Char('j') if alt => return self.report_line(1),
-                KeyCode::Char('k') if alt => return self.report_line(-1),
-                KeyCode::Char('J') if alt => return self.report_line(rpage),
-                KeyCode::Char('K') if alt => return self.report_line(-rpage),
-                KeyCode::Char('G') if alt => {
+                KeyCode::Char('j') if bare => return self.queue_line(1),
+                KeyCode::Char('k') if bare => return self.queue_line(-1),
+                KeyCode::Char('J') if bare => return self.queue_line(qpage),
+                KeyCode::Char('K') if bare => return self.queue_line(-qpage),
+                KeyCode::Char('j') if alt_only => return self.report_line(1),
+                KeyCode::Char('k') if alt_only => return self.report_line(-1),
+                KeyCode::Char('J') if alt_only => return self.report_line(rpage),
+                KeyCode::Char('K') if alt_only => return self.report_line(-rpage),
+                KeyCode::Char('G') if alt_only => {
                     self.report_end();
                     return true;
                 }
-                KeyCode::Char('d') if ctrl && !alt => return self.queue_line(qpage / 2),
-                KeyCode::Char('u') if ctrl && !alt => return self.queue_line(-qpage / 2),
-                KeyCode::Char('f') if !alt && !ctrl => return self.queue_line(qpage),
-                KeyCode::Char('b') if !alt && !ctrl => return self.queue_line(-qpage),
-                KeyCode::Char('d') if ctrl && alt => return self.report_line(rpage / 2),
-                KeyCode::Char('u') if ctrl && alt => return self.report_line(-rpage / 2),
-                KeyCode::Char('f') if alt => return self.report_line(rpage),
-                KeyCode::Char('b') if alt => return self.report_line(-rpage),
-                KeyCode::Char('G') => return self.queue_line(isize::MAX / 2),
-                KeyCode::Char('g') => {
-                    if self.pending_g == Some(alt) {
-                        self.pending_g = None;
-                        if alt {
-                            self.report_oldest();
-                            return true;
-                        }
-                        return self.queue_line(isize::MIN / 2);
-                    }
+                KeyCode::Char('d') if ctrl_only => return self.queue_line(qpage / 2),
+                KeyCode::Char('u') if ctrl_only => return self.queue_line(-qpage / 2),
+                KeyCode::Char('f') if bare => return self.queue_line(qpage),
+                KeyCode::Char('b') if bare => return self.queue_line(-qpage),
+                KeyCode::Char('d') if ctrl_alt => return self.report_line(rpage / 2),
+                KeyCode::Char('u') if ctrl_alt => return self.report_line(-rpage / 2),
+                KeyCode::Char('f') if alt_only => return self.report_line(rpage),
+                KeyCode::Char('b') if alt_only => return self.report_line(-rpage),
+                KeyCode::Char('G') if bare => return self.queue_line(isize::MAX / 2),
+                KeyCode::Char('g') if !ctrl => {
                     self.pending_g = Some(alt);
                     return true;
                 }
-                _ => return false,
+                _ => false,
             },
             Keys::Emacs => match key.code {
-                KeyCode::Char('n') if ctrl => return self.queue_line(1),
-                KeyCode::Char('p') if ctrl => return self.queue_line(-1),
-                KeyCode::Char('v') if ctrl && !alt => return self.queue_line(qpage),
-                KeyCode::Char('v') if alt && !ctrl => return self.queue_line(-qpage),
-                KeyCode::Char('v') if ctrl && alt => return self.report_line(rpage),
-                KeyCode::Char('V') if ctrl && alt => return self.report_line(-rpage),
-                KeyCode::Char('P') if alt && !self.keys_capable => return self.report_line(-rpage),
-                KeyCode::Char('n') if alt => return self.report_line(1),
-                KeyCode::Char('p') if alt => return self.report_line(-1),
-                KeyCode::Char('/') if alt => return self.queue_line(isize::MIN / 2),
-                KeyCode::Char('\\') if alt => return self.queue_line(isize::MAX / 2),
-                KeyCode::Char('<') if alt && ctrl => self.report_oldest(),
-                KeyCode::Char('>') if alt && ctrl => self.report_end(),
-                KeyCode::Char('<') if alt => self.report_oldest(),
-                KeyCode::Char('>') if alt => self.report_end(),
-                KeyCode::Char('l') if ctrl => {
+                KeyCode::Char('n') if ctrl_only => return self.queue_line(1),
+                KeyCode::Char('p') if ctrl_only => return self.queue_line(-1),
+                KeyCode::Char('v') if ctrl_only => return self.queue_line(qpage),
+                KeyCode::Char('v') if alt_only => return self.queue_line(-qpage),
+                KeyCode::Char('v') if ctrl_alt => return self.report_line(rpage),
+                KeyCode::Char('V') if ctrl_alt => return self.report_line(-rpage),
+                KeyCode::Char('P') if alt_only && !self.keys_capable => return self.report_line(-rpage),
+                KeyCode::Char('n') if alt_only => return self.report_line(1),
+                KeyCode::Char('p') if alt_only => return self.report_line(-1),
+                KeyCode::Char('/') if alt_only => return self.queue_line(isize::MIN / 2),
+                KeyCode::Char('\\') if alt_only => return self.queue_line(isize::MAX / 2),
+                KeyCode::Char('<') if ctrl_alt => {
+                    self.report_oldest();
+                    return true;
+                }
+                KeyCode::Char('>') if ctrl_alt => {
                     self.report_end();
+                    return true;
                 }
-                KeyCode::Char('g') if ctrl => {
+                KeyCode::Char('<') if alt_only => {
+                    self.report_oldest();
+                    return true;
+                }
+                KeyCode::Char('>') if alt_only => {
+                    self.report_end();
+                    return true;
+                }
+                KeyCode::Char('l') if ctrl_only => {
+                    self.report_end();
+                    return true;
+                }
+                KeyCode::Char('g') if ctrl_only => {
                     self.notice = None;
+                    return true;
                 }
-                KeyCode::Char('x') if ctrl => {
+                KeyCode::Char('x') if ctrl_only => {
                     self.chord_x = true;
                     return true;
                 }
-                KeyCode::Char('1') if self.chord_x => {
-                    self.chord_x = false;
-                    self.set_panes(Panes::Queue);
-                }
-                KeyCode::Char('2') if self.chord_x => {
-                    self.chord_x = false;
-                    self.set_panes(Panes::Report);
-                }
-                KeyCode::Char('3') if self.chord_x => {
-                    self.chord_x = false;
-                    self.set_panes(Panes::Split);
-                }
-                _ => return false,
+                _ => false,
             },
         }
-        self.pending_g = None;
-        self.chord_x = false;
-        true
     }
 
     pub(super) fn take_layout(&mut self, panes: Panes) -> bool {
@@ -362,7 +390,11 @@ impl App {
             }
             KeyCode::Char('W') => self.open_picker(Pick::Window),
             KeyCode::Char('T') => self.toggle_thinking(),
-            KeyCode::Char('\\') => self.settings.cycle_keys(),
+            KeyCode::Char('\\') => {
+                self.settings.cycle_keys();
+                self.pending_g = None;
+                self.chord_x = false;
+            }
             KeyCode::Char(':') => self.prompt(InputKind::Config),
             KeyCode::Tab => {
                 if matches!(self.mode, Mode::Input(_)) {
