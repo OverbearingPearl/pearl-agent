@@ -1021,7 +1021,25 @@ impl<P: Provider + Sync> Runner<P> {
             self.queue.drop_merge(request.line);
             return Ok(None);
         }
-        match pearl_git::worktree::merge_into_main(&main_root, &line.branch) {
+        // The line's own worktree is brought onto the current commit first, so
+        // the merge into main fast-forwards and the line's commits land as
+        // themselves. A conflict here is left to the merge below, whose resolve
+        // row works in main, where the conflict actually sits.
+        let worktree = PathBuf::from(&line.path);
+        if !line.path.is_empty() && worktree.is_dir() {
+            match pearl_git::worktree::sync_from_main(&worktree, &main_root) {
+                Ok(pearl_git::worktree::SyncOutcome::Conflicts(_)) => {
+                    let _ = pearl_git::worktree::abort_merge(&worktree);
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    let _ = pearl_git::worktree::abort_merge(&worktree);
+                    let _ = e;
+                }
+            }
+        }
+        let outcome = pearl_git::worktree::merge_into_main(&main_root, &line.branch);
+        match outcome {
             Ok(pearl_git::worktree::MergeOutcome::Merged) | Ok(pearl_git::worktree::MergeOutcome::UpToDate) => {
                 self.queue.drop_merge(request.line);
                 Ok(None)

@@ -174,12 +174,27 @@ fn is_pearl_scratch(name: &str) -> bool {
     name.split('/').any(|part| part.starts_with(".pearl"))
 }
 
-/// Whether a checkout has a merge in progress.
+/// Whether a checkout has a merge or a rebase in progress.
 pub fn in_merge(dir: &Path) -> bool {
     let Ok(out) = git(dir, &["rev-parse", "--verify", "-q", "MERGE_HEAD"]) else {
         return false;
     };
-    out.status.success()
+    if out.status.success() {
+        return true;
+    }
+    rebasing(dir)
+}
+
+/// Whether a rebase is stopped part-way in a checkout.
+fn rebasing(dir: &Path) -> bool {
+    let Ok(out) = git(dir, &["rev-parse", "--git-path", "rebase-merge"]) else {
+        return false;
+    };
+    let path = text(&out);
+    if path.is_empty() {
+        return false;
+    }
+    Path::new(&path).exists() || dir.join(&path).exists()
 }
 
 /// The unmerged paths a merge left in the index.
@@ -265,8 +280,9 @@ pub fn sync_from_main(worktree_root: &Path, main_root: &Path) -> io::Result<Sync
     if contains.status.success() {
         return Ok(SyncOutcome::UpToDate);
     }
-    let subject = merge_subject("main", &branch_name(worktree_root));
-    let out = git(worktree_root, &["merge", &format!("-m{subject}"), &main_head])?;
+    // Rebasing rather than merging keeps the line's history its own work:
+    // no commit naming the branch it was brought up to date with.
+    let out = git(worktree_root, &["rebase", &main_head])?;
     if out.status.success() {
         return Ok(SyncOutcome::Merged);
     }
@@ -289,7 +305,8 @@ pub fn finish_merge(root: &Path) -> io::Result<CommitOutcome> {
             return Err(failed("cannot stage the resolved merge", &out));
         }
     }
-    let out = git(root, &["commit", "--no-edit"])?;
+    let out =
+        if rebasing(root) { git(root, &["-c", "core.editor=true", "rebase", "--continue"])? } else { git(root, &["commit", "--no-edit"])? };
     if !out.status.success() {
         return Err(failed("cannot finish the merge", &out));
     }
@@ -302,7 +319,7 @@ pub fn abort_merge(root: &Path) -> io::Result<()> {
     if !in_merge(root) {
         return Ok(());
     }
-    let out = git(root, &["merge", "--abort"])?;
+    let out = if rebasing(root) { git(root, &["rebase", "--abort"])? } else { git(root, &["merge", "--abort"])? };
     if !out.status.success() {
         return Err(failed("cannot abort the merge", &out));
     }
@@ -322,6 +339,11 @@ pub fn merge_into_main(main_root: &Path, branch: &str) -> io::Result<MergeOutcom
     if contained.status.success() {
         return Ok(MergeOutcome::UpToDate);
     }
+    // The line is rebased onto the current commit before its rows, so in the
+    // ordinary case this fast-forwards and the line's own commits land as
+    // themselves, with no merge commit. Only work committed after the line was
+    // last brought up to date needs a merge, and a conflict in it is what a
+    // resolve row is opened for.
     let out = git(main_root, &["merge", &format!("-m{}", merge_subject(branch, &branch_name(main_root))), branch])?;
     if out.status.success() {
         return Ok(MergeOutcome::Merged);
