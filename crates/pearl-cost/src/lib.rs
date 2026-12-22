@@ -114,7 +114,15 @@ impl Cost {
     /// A request that carried pictures. The count is not money; it is the
     /// reason an estimate may have to stay unknown.
     pub fn round_with_images(up: u32, down: u32, images: u32, ms: u64) -> Self {
-        Self { up, down, images, ms, rounds: 1, cached: 0, ..Self::default() }
+        Self {
+            up,
+            down,
+            images,
+            ms,
+            rounds: 1,
+            cached: 0,
+            ..Self::default()
+        }
     }
 
     /// Add another request's cost to this one.
@@ -180,7 +188,11 @@ impl Cost {
             }
             parts.push(said);
         }
-        if parts.is_empty() { None } else { Some(parts.join(FIELD_SEP)) }
+        if parts.is_empty() {
+            None
+        } else {
+            Some(parts.join(FIELD_SEP))
+        }
     }
 
     /// The share of the prompt the cache served, or `None` when nothing was
@@ -206,7 +218,12 @@ impl Cost {
     }
 
     pub fn describe(&self) -> String {
-        format!("↑{} ↓{} {}", self.prompt(), tokens(self.down), elapsed(self.ms))
+        format!(
+            "↑{} ↓{} {}",
+            self.prompt(),
+            tokens(self.down),
+            elapsed(self.ms)
+        )
     }
 
     /// A live row's reading, counted in whole seconds: a list row redrawn ten
@@ -217,7 +234,12 @@ impl Cost {
 
     /// The live-row twin of `describe`, with the wait in whole seconds.
     pub fn describe_seconds(&self) -> String {
-        format!("↑{} ↓{} {}", self.prompt(), tokens(self.down), seconds(self.ms))
+        format!(
+            "↑{} ↓{} {}",
+            self.prompt(),
+            tokens(self.down),
+            seconds(self.ms)
+        )
     }
 
     /// The prompt, told as the two things it was: `6.8k+77.8k` is what this
@@ -355,7 +377,16 @@ pub struct Bill {
 impl Bill {
     /// A bill for a round that knows what it did.
     pub fn doing(cost: Cost, note: impl Into<String>) -> Self {
-        Self { cost, added: None, note: note.into(), at: None, house: None, model: None, estimate: None, outcome: None }
+        Self {
+            cost,
+            added: None,
+            note: note.into(),
+            at: None,
+            house: None,
+            model: None,
+            estimate: None,
+            outcome: None,
+        }
     }
 
     /// The same bill, stamped with the moment the endpoint answered.
@@ -382,7 +413,16 @@ impl Bill {
     /// A bill for a round that knows what it did and how much of what it read
     /// was new.
     pub fn reading(cost: Cost, added: u32, note: impl Into<String>) -> Self {
-        Self { cost, added: Some(added), note: note.into(), at: None, house: None, model: None, estimate: None, outcome: None }
+        Self {
+            cost,
+            added: Some(added),
+            note: note.into(),
+            at: None,
+            house: None,
+            model: None,
+            estimate: None,
+            outcome: None,
+        }
     }
 
     /// The same bill, marked with what the round's tools did.
@@ -415,7 +455,11 @@ impl Bill {
 
     /// A short reading for a line: `read crates/x.rs  ↑1.2k ↓340 0.4s`.
     pub fn describe(&self) -> String {
-        if self.note.is_empty() { self.bill() } else { format!("{}  {}", self.note, self.bill()) }
+        if self.note.is_empty() {
+            self.bill()
+        } else {
+            format!("{}  {}", self.note, self.bill())
+        }
     }
 }
 
@@ -423,7 +467,16 @@ impl Bill {
 /// only the bill (a story) should not have to invent a note.
 impl From<Cost> for Bill {
     fn from(cost: Cost) -> Self {
-        Self { cost, added: None, note: String::new(), at: None, house: None, model: None, estimate: None, outcome: None }
+        Self {
+            cost,
+            added: None,
+            note: String::new(),
+            at: None,
+            house: None,
+            model: None,
+            estimate: None,
+            outcome: None,
+        }
     }
 }
 
@@ -459,7 +512,11 @@ fn in_one_unit(a: u32, b: u32) -> (String, String) {
         (1.0, "")
     };
     let one = |n: u32| {
-        if n == 0 || suffix.is_empty() { n.to_string() } else { format!("{:.1}{suffix}", f64::from(n) / scale) }
+        if n == 0 || suffix.is_empty() {
+            n.to_string()
+        } else {
+            format!("{:.1}{suffix}", f64::from(n) / scale)
+        }
     };
     (one(a), one(b))
 }
@@ -467,10 +524,18 @@ fn in_one_unit(a: u32, b: u32) -> (String, String) {
 /// Elapsed time in seconds with one decimal below a minute, then minutes.
 fn seconds(ms: u64) -> String {
     let secs = ms / 1_000;
-    if secs < 60 { format!("{secs}s") } else { format!("{}m{:02}s", secs / 60, secs % 60) }
+    if secs < 60 {
+        format!("{secs}s")
+    } else {
+        format!("{}m{:02}s", secs / 60, secs % 60)
+    }
 }
 
 fn elapsed(ms: u64) -> String {
     let secs = ms as f64 / 1000.0;
-    if secs < 60.0 { format!("{secs:.1}s") } else { format!("{}m{:02.0}s", (secs / 60.0).floor(), secs % 60.0) }
+    if secs < 60.0 {
+        format!("{secs:.1}s")
+    } else {
+        format!("{}m{:02.0}s", (secs / 60.0).floor(), secs % 60.0)
+    }
 }

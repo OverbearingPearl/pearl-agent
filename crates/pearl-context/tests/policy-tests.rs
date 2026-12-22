@@ -5,7 +5,8 @@ use pearl_context::{CacheWatch, OUTPUT_LIMIT, truncate_output};
 use rstest::rstest;
 
 #[rstest]
-fn given_a_large_tool_result_when_it_is_bounded_then_head_and_tail_are_kept_and_the_bytes_are_stable() {
+fn given_a_large_tool_result_when_it_is_bounded_then_head_and_tail_are_kept_and_the_bytes_are_stable()
+ {
     let text = format!("HEAD\n{}\nTAIL", "x".repeat(OUTPUT_LIMIT * 2));
     let once = truncate_output(&text);
     let twice = truncate_output(&text);
@@ -33,7 +34,8 @@ fn given_a_row_riding_its_cache_when_a_round_falls_off_the_cliff_then_it_is_told
 }
 
 #[rstest]
-fn given_a_fold_when_the_request_after_it_is_billed_whole_then_no_fall_is_named_and_the_new_shape_is_the_baseline() {
+fn given_a_fold_when_the_request_after_it_is_billed_whole_then_no_fall_is_named_and_the_new_shape_is_the_baseline()
+ {
     let mut watch = CacheWatch::default();
     assert_eq!(watch.observe(false, 600, 600), None);
     assert_eq!(watch.observe(true, 600, 600), None);
@@ -55,7 +57,11 @@ fn given_a_row_told_its_cache_fell_when_it_folds_then_the_once_per_row_promise_s
     assert_eq!(watch.observe(true, 5_000, 500), Some(10));
     watch.after_fold();
     assert_eq!(watch.observe(true, 600, 600), None);
-    assert_eq!(watch.observe(true, 9_000, 100), None, "one notice per row, not one per fold");
+    assert_eq!(
+        watch.observe(true, 9_000, 100),
+        None,
+        "one notice per row, not one per fold"
+    );
 }
 
 #[rstest]

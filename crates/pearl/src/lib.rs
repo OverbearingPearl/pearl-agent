@@ -173,7 +173,10 @@ pub fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan, clap::Error>
     if cli.fresh
         && matches!(
             &cli.command,
-            Some(Command::Usage {}) | Some(Command::Price {}) | Some(Command::Render { .. }) | Some(Command::Compact {})
+            Some(Command::Usage {})
+                | Some(Command::Price {})
+                | Some(Command::Render { .. })
+                | Some(Command::Compact {})
         )
     {
         return Err(clap::Error::raw(
@@ -181,24 +184,63 @@ pub fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan, clap::Error>
             "`--fresh` starts a conversation; the usage report opens none\n",
         ));
     }
-    if cli.allow_network && matches!(&cli.command, Some(Command::Usage {}) | Some(Command::Render { .. }) | Some(Command::Compact {})) {
+    if cli.allow_network
+        && matches!(
+            &cli.command,
+            Some(Command::Usage {}) | Some(Command::Render { .. }) | Some(Command::Compact {})
+        )
+    {
         return Err(clap::Error::raw(
             clap::error::ErrorKind::ArgumentConflict,
             "`--allow-network` opens a process; this report opens none\n",
         ));
     }
-    let network = if cli.allow_network { Network::Any } else { Network::Loopback };
+    let network = if cli.allow_network {
+        Network::Any
+    } else {
+        Network::Loopback
+    };
     let root = cli.root;
     let named = cli.log.is_some();
     let log = log_in(&root, cli.log.unwrap_or_else(|| PathBuf::from(DEFAULT_LOG)));
     Ok(match cli.command {
-        Some(Command::Run { task, model }) => Plan::Run { task, model, log, root, resumed: !cli.fresh, named, network },
-        Some(Command::Render { width, height, part }) => Plan::Render { log, root, width, height, part },
+        Some(Command::Run { task, model }) => Plan::Run {
+            task,
+            model,
+            log,
+            root,
+            resumed: !cli.fresh,
+            named,
+            network,
+        },
+        Some(Command::Render {
+            width,
+            height,
+            part,
+        }) => Plan::Render {
+            log,
+            root,
+            width,
+            height,
+            part,
+        },
         Some(Command::Usage {}) => Plan::Usage { log },
         Some(Command::Compact {}) => Plan::Compact { log },
         Some(Command::Price {}) => Plan::Price {},
-        Some(Command::Queue {}) => Plan::Surface { log, root, resumed: !cli.fresh, named, network },
-        None => Plan::Surface { log, root, resumed: !cli.fresh, named, network },
+        Some(Command::Queue {}) => Plan::Surface {
+            log,
+            root,
+            resumed: !cli.fresh,
+            named,
+            network,
+        },
+        None => Plan::Surface {
+            log,
+            root,
+            resumed: !cli.fresh,
+            named,
+            network,
+        },
     })
 }
 
@@ -209,7 +251,11 @@ pub fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan, clap::Error>
 /// names. Without this, `pearl -C ../other` would read and write the log of
 /// the shell's directory -- the one place the person was not looking.
 fn log_in(root: &std::path::Path, log: PathBuf) -> PathBuf {
-    if log.is_absolute() || root == std::path::Path::new(".") { log } else { root.join(log) }
+    if log.is_absolute() || root == std::path::Path::new(".") {
+        log
+    } else {
+        root.join(log)
+    }
 }
 
 /// Open the log this launch records.
@@ -218,9 +264,19 @@ fn log_in(root: &std::path::Path, log: PathBuf) -> PathBuf {
 /// starts, so the first request carries what this run said and not what every
 /// run before it said. `resumed` is the human saying "keep the one the last run
 /// left off", and it is the only launch that writes no mark.
-pub fn log(path: &std::path::Path, resumed: bool, network: Network) -> Result<Store, pearl_log::StoreError> {
-    if resumed && std::fs::metadata(path).map(|m| m.len() == 0).unwrap_or(true) {
-        return Err(pearl_log::StoreError::Nothing { path: path.to_path_buf() });
+pub fn log(
+    path: &std::path::Path,
+    resumed: bool,
+    network: Network,
+) -> Result<Store, pearl_log::StoreError> {
+    if resumed
+        && std::fs::metadata(path)
+            .map(|m| m.len() == 0)
+            .unwrap_or(true)
+    {
+        return Err(pearl_log::StoreError::Nothing {
+            path: path.to_path_buf(),
+        });
     }
     let mut store = Store::open(path)?;
     if !resumed {
@@ -266,11 +322,19 @@ pub fn keep_before_fresh(path: &std::path::Path) -> std::io::Result<Option<PathB
     if length == 0 {
         return Ok(None);
     }
-    let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| std::path::Path::new("."));
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
     let dir = std::fs::canonicalize(dir)?;
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("pearl-log");
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("pearl-log");
     let extension = path.extension().and_then(|s| s.to_str()).unwrap_or("jsonl");
-    let stamp = jiff::ZonedDateTime::now().strftime("%Y%m%dT%H%M%S").to_string();
+    let stamp = jiff::ZonedDateTime::now()
+        .strftime("%Y%m%dT%H%M%S")
+        .to_string();
     for n in 1..=999 {
         let name = if n == 1 {
             format!("{stem}.before-fresh.{stamp}.{extension}")
@@ -278,12 +342,18 @@ pub fn keep_before_fresh(path: &std::path::Path) -> std::io::Result<Option<PathB
             format!("{stem}.before-fresh.{stamp}-{n}.{extension}")
         };
         let candidate = dir.join(name);
-        let mut out = match std::fs::OpenOptions::new().write(true).create_new(true).open(&candidate) {
+        let mut out = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         };
-        let copied = std::fs::File::open(path).and_then(|mut input| std::io::copy(&mut input, &mut out)).map(|_| ());
+        let copied = std::fs::File::open(path)
+            .and_then(|mut input| std::io::copy(&mut input, &mut out))
+            .map(|_| ());
         if let Err(e) = copied {
             let _ = std::fs::remove_file(&candidate);
             return Err(e);
@@ -292,7 +362,10 @@ pub fn keep_before_fresh(path: &std::path::Path) -> std::io::Result<Option<PathB
     }
     Err(std::io::Error::new(
         std::io::ErrorKind::AlreadyExists,
-        format!("a thousand files beside {} already say before-fresh", path.display()),
+        format!(
+            "a thousand files beside {} already say before-fresh",
+            path.display()
+        ),
     ))
 }
 
@@ -320,7 +393,11 @@ pub fn lanes() -> usize {
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
         .filter(|n| *n > 0)
-        .unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get().div_ceil(2).clamp(2, 4)).unwrap_or(2))
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map(|n| n.get().div_ceil(2).clamp(2, 4))
+                .unwrap_or(2)
+        })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -332,8 +409,20 @@ pub fn spawn_runner<P: Provider + Send + Sync + 'static>(
     settings: pearl_settings::Settings,
     gauge: pearl_gauge::Gauge,
     network: Network,
-) -> (tokio::sync::watch::Sender<bool>, tokio::task::JoinHandle<Result<usize, RunnerError>>) {
-    spawn_runner_with_scope(root, queue, provider, store, settings, gauge, Scope::default(), network)
+) -> (
+    tokio::sync::watch::Sender<bool>,
+    tokio::task::JoinHandle<Result<usize, RunnerError>>,
+) {
+    spawn_runner_with_scope(
+        root,
+        queue,
+        provider,
+        store,
+        settings,
+        gauge,
+        Scope::default(),
+        network,
+    )
 }
 
 /// The same launch with the surface's discovery scope. A key that puts an
@@ -348,8 +437,13 @@ pub fn spawn_runner_with_scope<P: Provider + Send + Sync + 'static>(
     gauge: pearl_gauge::Gauge,
     scope: Scope,
     network: Network,
-) -> (tokio::sync::watch::Sender<bool>, tokio::task::JoinHandle<Result<usize, RunnerError>>) {
-    spawn_runner_with(root, queue, provider, store, settings, gauge, scope, network, None)
+) -> (
+    tokio::sync::watch::Sender<bool>,
+    tokio::task::JoinHandle<Result<usize, RunnerError>>,
+) {
+    spawn_runner_with(
+        root, queue, provider, store, settings, gauge, scope, network, None,
+    )
 }
 
 /// The same launch with a surface to read: the `surface` host tool answers
@@ -366,8 +460,21 @@ pub fn spawn_runner_with_surface<P: Provider + Send + Sync + 'static>(
     scope: Scope,
     network: Network,
     surface: pearl_runner::SurfaceRead,
-) -> (tokio::sync::watch::Sender<bool>, tokio::task::JoinHandle<Result<usize, RunnerError>>) {
-    spawn_runner_with(root, queue, provider, store, settings, gauge, scope, network, Some(surface))
+) -> (
+    tokio::sync::watch::Sender<bool>,
+    tokio::task::JoinHandle<Result<usize, RunnerError>>,
+) {
+    spawn_runner_with(
+        root,
+        queue,
+        provider,
+        store,
+        settings,
+        gauge,
+        scope,
+        network,
+        Some(surface),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -381,7 +488,10 @@ fn spawn_runner_with<P: Provider + Send + Sync + 'static>(
     scope: Scope,
     network: Network,
     surface: Option<pearl_runner::SurfaceRead>,
-) -> (tokio::sync::watch::Sender<bool>, tokio::task::JoinHandle<Result<usize, RunnerError>>) {
+) -> (
+    tokio::sync::watch::Sender<bool>,
+    tokio::task::JoinHandle<Result<usize, RunnerError>>,
+) {
     let model = settings.model();
     let mut runner = Runner::new(queue, std::sync::Arc::new(provider), store, model)
         .with_settings(settings)
@@ -440,8 +550,16 @@ pub fn auto_lines(queue: &Queue, repos: &[(String, std::path::PathBuf)]) -> usiz
         if queue.lines().iter().any(|line| line.repo == path) {
             continue;
         }
-        let slug: String =
-            name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c.to_ascii_lowercase() } else { '-' }).collect();
+        let slug: String = name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
+            .collect();
         let slug = slug.trim_matches('-');
         let mut branch = format!("pearl/{}", if slug.is_empty() { "line" } else { slug });
         let mut n = 2;
@@ -470,7 +588,12 @@ pub fn auto_lines(queue: &Queue, repos: &[(String, std::path::PathBuf)]) -> usiz
 /// copy is the one the model reads. A launch that finds the ground already
 /// current adds nothing; one that finds an older sentence adds the words in
 /// force, so the fix reaches the log that needs it.
-pub fn ground(store: &pearl_log::Store, root: &std::path::Path, policy: Policy, network: Network) -> Result<bool, pearl_log::StoreError> {
+pub fn ground(
+    store: &pearl_log::Store,
+    root: &std::path::Path,
+    policy: Policy,
+    network: Network,
+) -> Result<bool, pearl_log::StoreError> {
     pearl_host::ground(store, root, policy, network)
 }
 
@@ -480,7 +603,10 @@ pub fn restore_queue(store: &Store, queue: &Queue) -> Result<Option<usize>, pear
 
 /// The same restore from a log path, read without opening a store or taking
 /// its lease.
-pub fn restore_queue_at(path: &std::path::Path, queue: &Queue) -> Result<Option<usize>, pearl_log::StoreError> {
+pub fn restore_queue_at(
+    path: &std::path::Path,
+    queue: &Queue,
+) -> Result<Option<usize>, pearl_log::StoreError> {
     pearl_host::restore_queue_at(path, queue)
 }
 

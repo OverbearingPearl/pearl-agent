@@ -44,7 +44,9 @@ pub struct Budget {
 impl Budget {
     /// The allowance that follows from a fold point.
     pub fn of(at: u32) -> Self {
-        Self { tokens: (at / TAIL_SHARE).max(TAIL_FLOOR) }
+        Self {
+            tokens: (at / TAIL_SHARE).max(TAIL_FLOOR),
+        }
     }
 
     /// How much the newest outputs, carried whole, may weigh between them.
@@ -75,7 +77,12 @@ pub struct Fold {
 impl Fold {
     /// The rule for a conversation folded at `at`, in the meter's scale.
     pub fn new(keep: usize, step: usize, at: u32) -> Self {
-        Self { keep, step: step.max(1), tail: Budget::of(at), meter: Meter::new() }
+        Self {
+            keep,
+            step: step.max(1),
+            tail: Budget::of(at),
+            meter: Meter::new(),
+        }
     }
 
     /// The same rule, weighed in the provider's scale rather than in
@@ -135,7 +142,12 @@ pub fn fold_results<T>(
     let foldable = total.saturating_sub(fold.keep);
     let take = foldable / fold.step * fold.step;
     let whole = total.saturating_sub(take);
-    let carried: u32 = found.iter().rev().take(whole).map(|(_, weight, _)| *weight).sum();
+    let carried: u32 = found
+        .iter()
+        .rev()
+        .take(whole)
+        .map(|(_, weight, _)| *weight)
+        .sum();
     let mut folded = 0;
     for (at, _, address) in found.iter().take(take) {
         let body = text(&mut messages[*at]);
@@ -145,7 +157,11 @@ pub fn fold_results<T>(
         *body = stub(body, *address);
         folded += 1;
     }
-    Folded { folded, whole, carried }
+    Folded {
+        folded,
+        whole,
+        carried,
+    }
 }
 
 /// What stands in for an output: how much was there, where the whole of it can
@@ -161,7 +177,10 @@ fn stub(content: &str, address: Option<u64>) -> String {
         head.push('\u{2026}');
     }
     match address {
-        Some(seq) => format!("[folded: {} bytes, {lines} {word}] [seq {seq}] {head}", content.len()),
+        Some(seq) => format!(
+            "[folded: {} bytes, {lines} {word}] [seq {seq}] {head}",
+            content.len()
+        ),
         None => format!("[folded: {} bytes, {lines} {word}] {head}", content.len()),
     }
 }

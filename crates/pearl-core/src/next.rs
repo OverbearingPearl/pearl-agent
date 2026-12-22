@@ -78,7 +78,13 @@ impl Offer {
 pub fn split(answer: &str) -> (&str, Offer) {
     match block(answer) {
         Some((start, _, offer)) => (answer[..start].trim_end(), offer),
-        None => (answer, Offer { left: String::new(), moves: Vec::new() }),
+        None => (
+            answer,
+            Offer {
+                left: String::new(),
+                moves: Vec::new(),
+            },
+        ),
     }
 }
 
@@ -131,7 +137,9 @@ fn block(answer: &str) -> Option<(usize, usize, Offer)> {
 /// between offers the surface draws alike, so a block that repeats one is no
 /// offer at all and its lines stay in the answer as words.
 fn repeats(moves: &[Move]) -> bool {
-    KINDS.iter().any(|kind| moves.iter().filter(|mv| mv.kind == Some(kind)).count() > 1)
+    KINDS
+        .iter()
+        .any(|kind| moves.iter().filter(|mv| mv.kind == Some(kind)).count() > 1)
 }
 
 /// The gap a block's first line names, if it names one: the text after
@@ -159,10 +167,16 @@ fn move_of(line: &str) -> Move {
         if let Some(kind) = KINDS.iter().find(|kind| **kind == word)
             && !rest.is_empty()
         {
-            return Move { kind: Some(kind), said: rest.to_string() };
+            return Move {
+                kind: Some(kind),
+                said: rest.to_string(),
+            };
         }
     }
-    Move { kind: None, said: line.to_string() }
+    Move {
+        kind: None,
+        said: line.to_string(),
+    }
 }
 
 /// The tag a fence line opens, if it opens one: `None` for the lines inside a
@@ -178,13 +192,19 @@ fn opens(said: &str) -> Option<&str> {
 /// not: the number is the order, and `1.` typed into the draft would be the
 /// list syntax arriving as part of the sentence.
 fn lines_of(body: &str) -> Vec<String> {
-    body.lines().map(markerless).filter(|line| !line.is_empty()).collect()
+    body.lines()
+        .map(markerless)
+        .filter(|line| !line.is_empty())
+        .collect()
 }
 
 /// One line of a block with its list marker taken off.
 fn markerless(line: &str) -> String {
     let said = line.trim();
-    let said = ["- ", "* ", "+ ", "> "].iter().find_map(|marker| said.strip_prefix(marker)).unwrap_or(said);
+    let said = ["- ", "* ", "+ ", "> "]
+        .iter()
+        .find_map(|marker| said.strip_prefix(marker))
+        .unwrap_or(said);
     let digits = said.bytes().take_while(u8::is_ascii_digit).count();
     if digits > 0
         && let Some(rest) = said[digits..].strip_prefix(['.', ')'])

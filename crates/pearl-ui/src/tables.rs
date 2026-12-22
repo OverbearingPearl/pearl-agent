@@ -85,7 +85,9 @@ fn cells(line: &str) -> Option<Vec<&str>> {
 
 /// Whether a row is the dash line under the headings.
 fn is_dashes(line: &str) -> bool {
-    let Some(cells) = cells(line) else { return false };
+    let Some(cells) = cells(line) else {
+        return false;
+    };
     !cells.is_empty()
         && cells.iter().all(|cell| {
             let lead = cell.starts_with(':');
@@ -132,7 +134,9 @@ fn narrow_table(rows: &[&str], start: usize, width: usize) -> Option<Narrowed> {
     }
     // Squeeze the widest column first: it loses the least by the cut.
     while wide.iter().sum::<usize>() > room {
-        let widest = (0..columns).filter(|i| wide[*i] > FLOOR).max_by_key(|i| wide[*i])?;
+        let widest = (0..columns)
+            .filter(|i| wide[*i] > FLOOR)
+            .max_by_key(|i| wide[*i])?;
         wide[widest] -= 1;
     }
     let mut out = Vec::with_capacity(body.len() + 2);
@@ -141,7 +145,10 @@ fn narrow_table(rows: &[&str], start: usize, width: usize) -> Option<Narrowed> {
     for row in &body {
         out.push(row_line(row, &wide));
     }
-    Some(Narrowed { rows: out, next: at })
+    Some(Narrowed {
+        rows: out,
+        next: at,
+    })
 }
 
 /// A table row with every cell cut to its column.
@@ -215,7 +222,11 @@ mod tests {
         // markdown's, not the glass's: the rows as the marks measures them.
         for line in fitted.lines() {
             let row = cells(line).expect("a table row");
-            let drawn: usize = row.iter().map(|c| UnicodeWidthStr::width(*c)).sum::<usize>() + 2 * (row.len() - 1);
+            let drawn: usize = row
+                .iter()
+                .map(|c| UnicodeWidthStr::width(*c))
+                .sum::<usize>()
+                + 2 * (row.len() - 1);
             assert!(drawn <= 30, "{line:?} draws {drawn} cells");
         }
         assert!(fitted.contains('…'));

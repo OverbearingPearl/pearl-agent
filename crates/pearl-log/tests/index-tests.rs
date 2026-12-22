@@ -19,13 +19,18 @@ fn big_log(dir: &TempDir) -> std::path::PathBuf {
         })
         .collect();
     for i in 0..9 {
-        store.append(Role::User, format!("record {i} {body}")).unwrap();
+        store
+            .append(Role::User, format!("record {i} {body}"))
+            .unwrap();
     }
     path
 }
 
 fn index_path(log: &std::path::Path) -> std::path::PathBuf {
-    log.with_file_name(format!("{}.idx", log.file_name().unwrap().to_string_lossy()))
+    log.with_file_name(format!(
+        "{}.idx",
+        log.file_name().unwrap().to_string_lossy()
+    ))
 }
 
 #[test]
@@ -38,7 +43,10 @@ fn reading_a_large_log_leaves_an_index_that_names_every_record() {
     let disk: serde_json::Value = serde_json::from_slice(&saved).unwrap();
     assert_eq!(disk["v"], 1);
     assert_eq!(disk["lines"].as_array().unwrap().len(), 9);
-    assert_eq!(disk["scanned"].as_u64().unwrap(), std::fs::metadata(&path).unwrap().len());
+    assert_eq!(
+        disk["scanned"].as_u64().unwrap(),
+        std::fs::metadata(&path).unwrap().len()
+    );
 }
 
 #[test]
@@ -65,7 +73,8 @@ fn a_broken_index_file_is_no_obstacle_to_reading_the_log() {
     pearl_log::forget_index(&path);
     let entries = Store::read_restore_at(&path).unwrap();
     assert_eq!(entries.len(), 9);
-    let repaired: serde_json::Value = serde_json::from_slice(&std::fs::read(index_path(&path)).unwrap()).unwrap();
+    let repaired: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(index_path(&path)).unwrap()).unwrap();
     assert_eq!(repaired["lines"].as_array().unwrap().len(), 9);
 }
 
@@ -74,15 +83,20 @@ fn an_index_that_names_another_length_is_rebuilt_from_the_log() {
     let dir = TempDir::new().unwrap();
     let path = big_log(&dir);
     assert_eq!(Store::read_restore_at(&path).unwrap().len(), 9);
-    let mut disk: serde_json::Value = serde_json::from_slice(&std::fs::read(index_path(&path)).unwrap()).unwrap();
+    let mut disk: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(index_path(&path)).unwrap()).unwrap();
     disk["len"] = serde_json::json!(u64::MAX);
     disk["scanned"] = serde_json::json!(u64::MAX);
     std::fs::write(index_path(&path), serde_json::to_vec(&disk).unwrap()).unwrap();
     pearl_log::forget_index(&path);
     let entries = Store::read_restore_at(&path).unwrap();
     assert_eq!(entries.len(), 9);
-    let rebuilt: serde_json::Value = serde_json::from_slice(&std::fs::read(index_path(&path)).unwrap()).unwrap();
-    assert_eq!(rebuilt["scanned"].as_u64().unwrap(), std::fs::metadata(&path).unwrap().len());
+    let rebuilt: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(index_path(&path)).unwrap()).unwrap();
+    assert_eq!(
+        rebuilt["scanned"].as_u64().unwrap(),
+        std::fs::metadata(&path).unwrap().len()
+    );
 }
 
 #[test]
@@ -104,11 +118,15 @@ fn restoring_a_list_skips_the_huge_notes_that_are_not_a_report() {
     store.append(Role::Assistant, "the answer").unwrap();
     store.append(Role::Reasoning, "the thinking").unwrap();
     store.in_task(None);
-    store.append(Role::User, "a note that is not a report").unwrap();
+    store
+        .append(Role::User, "a note that is not a report")
+        .unwrap();
 
     let reports = Store::read_restore_reports_at(&path).unwrap();
     assert!(
-        reports.iter().all(|e| !matches!(e.role, Role::User | Role::Tool)),
+        reports
+            .iter()
+            .all(|e| !matches!(e.role, Role::User | Role::Tool)),
         "a restore materialized records it never reads: {:?}",
         reports.iter().map(|e| e.role).collect::<Vec<_>>()
     );

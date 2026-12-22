@@ -27,7 +27,10 @@ fn given_an_unknown_extension_when_a_reference_is_taken_then_there_is_no_picture
 
 #[test]
 fn given_a_jpeg_path_when_a_reference_is_taken_then_its_mime_names_the_file() {
-    assert_eq!(ImageMime::from_path(Path::new("Shot.JPG")), Some(ImageMime::Jpeg));
+    assert_eq!(
+        ImageMime::from_path(Path::new("Shot.JPG")),
+        Some(ImageMime::Jpeg)
+    );
 }
 
 #[test]

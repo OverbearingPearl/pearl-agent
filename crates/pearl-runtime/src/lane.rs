@@ -36,13 +36,17 @@ pub struct LineClaims<I> {
 
 impl<I> Clone for LineClaims<I> {
     fn clone(&self) -> Self {
-        Self { busy: Arc::clone(&self.busy) }
+        Self {
+            busy: Arc::clone(&self.busy),
+        }
     }
 }
 
 impl<I> Default for LineClaims<I> {
     fn default() -> Self {
-        Self { busy: Arc::new(Mutex::new(HashSet::new())) }
+        Self {
+            busy: Arc::new(Mutex::new(HashSet::new())),
+        }
     }
 }
 

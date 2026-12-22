@@ -92,7 +92,11 @@ pub struct RunRequest {
 }
 
 impl RunRequest {
-    pub fn new(root: impl Into<PathBuf>, model: impl Into<String>, task: impl Into<String>) -> Self {
+    pub fn new(
+        root: impl Into<PathBuf>,
+        model: impl Into<String>,
+        task: impl Into<String>,
+    ) -> Self {
         let root = root.into();
         let log = root.join("pearl-log.jsonl");
         Self {
@@ -140,13 +144,22 @@ impl RunRequest {
 /// `launch` is non-empty, one System entry (the runtime statement plus the
 /// scenario instructions), one keyed task, and the queue snapshot written when
 /// the row settles.
-pub async fn run_once<P: Provider + Sync>(provider: P, request: RunRequest) -> Result<RunOutcome, HostError> {
+pub async fn run_once<P: Provider + Sync>(
+    provider: P,
+    request: RunRequest,
+) -> Result<RunOutcome, HostError> {
     std::fs::create_dir_all(&request.root)?;
     let mut store = Store::open(&request.log)?;
     if !request.launch.is_empty() {
         store.append(Role::Launch, request.launch.clone())?;
     }
-    ground_with(&store, &request.root, request.policy, request.network, &request.extra_system)?;
+    ground_with(
+        &store,
+        &request.root,
+        request.policy,
+        request.network,
+        &request.extra_system,
+    )?;
     let queue = Queue::new();
     let mut asked = Request::task(request.task);
     if let Some(key) = request.key.clone() {
@@ -165,14 +178,25 @@ pub async fn run_once<P: Provider + Sync>(provider: P, request: RunRequest) -> R
 }
 
 /// Put the word of the ground into the log, once.
-pub fn ground(store: &Store, root: &Path, policy: Policy, network: Network) -> Result<bool, StoreError> {
+pub fn ground(
+    store: &Store,
+    root: &Path,
+    policy: Policy,
+    network: Network,
+) -> Result<bool, StoreError> {
     ground_with(store, root, policy, network, "")
 }
 
 /// The same, with the scenario instructions appended to the runtime
 /// statement inside the single System entry: PEARL replays only the newest
 /// System entry, so the two must travel together.
-pub fn ground_with(store: &Store, root: &Path, policy: Policy, network: Network, extra: &str) -> Result<bool, StoreError> {
+pub fn ground_with(
+    store: &Store,
+    root: &Path,
+    policy: Policy,
+    network: Network,
+    extra: &str,
+) -> Result<bool, StoreError> {
     let mut words = ground_words(root, policy, network);
     if !extra.trim().is_empty() {
         words.push_str("\n\n");
@@ -195,7 +219,9 @@ pub fn restore_queue(store: &Store, queue: &Queue) -> Result<Option<usize>, Stor
 /// lease: a build under test can see the list a running PEARL is holding
 /// without opening a second writer on the file.
 pub fn restore_queue_at(path: &Path, queue: &Queue) -> Result<Option<usize>, StoreError> {
-    restore_from(pearl_log::state::state_path(path), queue, || Store::read_restore_reports_at(path))
+    restore_from(pearl_log::state::state_path(path), queue, || {
+        Store::read_restore_reports_at(path)
+    })
 }
 
 /// Put back the saved list: from its own journal when one exists, and from
@@ -226,7 +252,11 @@ fn rehydrate(entries: &[Entry], queue: &Queue) {
 }
 
 fn restore_entries(entries: &[Entry], queue: &Queue) -> Result<Option<usize>, StoreError> {
-    let began = entries.iter().rposition(|entry| entry.role == Role::Launch).map(|at| at + 1).unwrap_or(0);
+    let began = entries
+        .iter()
+        .rposition(|entry| entry.role == Role::Launch)
+        .map(|at| at + 1)
+        .unwrap_or(0);
     let run = &entries[began..];
     let Some(snapshot) = run.iter().rev().find(|entry| entry.role == Role::Queue) else {
         return Ok(None);
@@ -237,7 +267,8 @@ fn restore_entries(entries: &[Entry], queue: &Queue) -> Result<Option<usize>, St
 }
 
 fn reports_in(entries: &[Entry]) -> std::collections::HashMap<String, pearl_core::Report> {
-    let mut reports: std::collections::HashMap<String, pearl_core::Report> = std::collections::HashMap::new();
+    let mut reports: std::collections::HashMap<String, pearl_core::Report> =
+        std::collections::HashMap::new();
     for entry in entries {
         let Some(task) = entry.task.as_ref() else {
             continue;
@@ -288,6 +319,10 @@ pub fn spoken(queue: &Queue, id: NodeId) -> Option<String> {
 }
 
 /// Place a keyed request once; returns the row and whether it was created.
-pub fn place_once(queue: &Queue, request: Request, position: Position) -> Result<(NodeId, bool, Vec<Event>), QueueError> {
+pub fn place_once(
+    queue: &Queue,
+    request: Request,
+    position: Position,
+) -> Result<(NodeId, bool, Vec<Event>), QueueError> {
     queue.place_once(request, position)
 }

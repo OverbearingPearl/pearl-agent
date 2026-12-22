@@ -46,7 +46,12 @@ fn same_path(a: &Path, b: &Path) -> bool {
 fn stamp(path: &Path) -> Stamp {
     match std::fs::metadata(path) {
         Ok(meta) => {
-            let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
             (meta.len(), mtime)
         }
         Err(_) => (0, 0),
@@ -194,7 +199,9 @@ impl ToolRegistry {
     /// not the runner -- there is nothing there for a key to press.
     fn still_wanted(&self) -> bool {
         match &self.row {
-            Some((queue, id)) => queue.with_task(*id, |node| matches!(node.map(|n| n.state), Some(NodeState::Running))),
+            Some((queue, id)) => queue.with_task(*id, |node| {
+                matches!(node.map(|n| n.state), Some(NodeState::Running))
+            }),
             None => true,
         }
     }
@@ -203,23 +210,37 @@ impl ToolRegistry {
     /// another line's dirty or staged files.
     async fn commit_own(&mut self, args: Value) -> ToolOutput {
         let root = self.workspace.root().to_path_buf();
-        let message = args.get("message").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| self.commit_message(&root));
+        let message = args
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| self.commit_message(&root));
         let paths = self.paths_of(&self.task);
         if paths.is_empty() {
-            return ToolOutput::ok(String::from("nothing to commit: this row has not changed any path"));
+            return ToolOutput::ok(String::from(
+                "nothing to commit: this row has not changed any path",
+            ));
         }
         match pearl_git::worktree::commit_paths(&root, &message, &paths) {
-            Ok(pearl_git::worktree::CommitOutcome::Empty) => ToolOutput::ok(String::from("nothing to commit: the tree matches HEAD")),
+            Ok(pearl_git::worktree::CommitOutcome::Empty) => {
+                ToolOutput::ok(String::from("nothing to commit: the tree matches HEAD"))
+            }
             Ok(pearl_git::worktree::CommitOutcome::Committed { head, paths }) => {
                 self.commits += 1;
                 for path in &paths {
                     self.touch(path.clone());
                 }
-                ToolOutput::ok(format!("committed {} path(s) as {}: {}", paths.len(), head, paths.join(", ")))
+                ToolOutput::ok(format!(
+                    "committed {} path(s) as {}: {}",
+                    paths.len(),
+                    head,
+                    paths.join(", ")
+                ))
             }
-            Ok(pearl_git::worktree::CommitOutcome::Conflicts(paths)) => {
-                ToolOutput::err(format!("cannot commit while these paths are unmerged: {}", paths.join(", ")))
-            }
+            Ok(pearl_git::worktree::CommitOutcome::Conflicts(paths)) => ToolOutput::err(format!(
+                "cannot commit while these paths are unmerged: {}",
+                paths.join(", ")
+            )),
             Err(e) => ToolOutput::err(format!("cannot commit: {e}")),
         }
     }
@@ -227,7 +248,11 @@ impl ToolRegistry {
     /// The message a commit made without one names the work it belongs to, so
     /// the log says whose commit this is without anyone having to guess.
     fn commit_message(&self, root: &Path) -> String {
-        let who = if self.task.is_empty() { String::from("pearl") } else { self.task.clone() };
+        let who = if self.task.is_empty() {
+            String::from("pearl")
+        } else {
+            self.task.clone()
+        };
         let branch = crate::runner::branch_label(root);
         match branch {
             Some(branch) => format!("{who}: {branch}"),
@@ -255,7 +280,10 @@ impl ToolRegistry {
             if self.ignored.iter().any(|ignored| same_path(&full, ignored)) {
                 continue;
             }
-            let moved = self.base_dirty.get(&path).is_none_or(|before| *before != stamp(&full));
+            let moved = self
+                .base_dirty
+                .get(&path)
+                .is_none_or(|before| *before != stamp(&full));
             if moved {
                 self.touch(path);
             }
@@ -274,18 +302,40 @@ impl ToolRegistry {
                 notice: Some(notice),
             };
         }
-        let rel = args.get("path").and_then(Value::as_str).unwrap_or_default().to_string();
+        let rel = args
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
         let label = self.workspace.label(&rel);
-        if let Some(link) = self.gitlinks.iter().find(|link| label == **link || label.starts_with(&format!("{link}/"))) {
+        if let Some(link) = self
+            .gitlinks
+            .iter()
+            .find(|link| label == **link || label.starts_with(&format!("{link}/")))
+        {
             let said = format!(
                 "{link} is a submodule; a superproject line cannot write into it -- use a line targeting it (L, then `name @ {name}`)",
                 name = link.rsplit('/').next().unwrap_or(link)
             );
-            return ToolOutput { content: said.clone(), is_error: true, notice: Some(said) };
+            return ToolOutput {
+                content: said.clone(),
+                is_error: true,
+                notice: Some(said),
+            };
         }
         let output = match name {
-            "edit" => EditTool { workspace: &mut self.workspace }.call(args).await.unwrap_or_else(err),
-            _ => WriteTool { workspace: &mut self.workspace }.call(args).await.unwrap_or_else(err),
+            "edit" => EditTool {
+                workspace: &mut self.workspace,
+            }
+            .call(args)
+            .await
+            .unwrap_or_else(err),
+            _ => WriteTool {
+                workspace: &mut self.workspace,
+            }
+            .call(args)
+            .await
+            .unwrap_or_else(err),
         };
         if output.is_error {
             let said = if output.content.contains("escapes the root") {
@@ -417,15 +467,21 @@ impl ToolRegistry {
         let Some(command) = args.get("command").and_then(|v| v.as_str()) else {
             return ToolOutput::err("bash needs a command");
         };
-        let cap = self.limit.unwrap_or_else(|| Duration::from_secs(BASH_MAX_SECS));
+        let cap = self
+            .limit
+            .unwrap_or_else(|| Duration::from_secs(BASH_MAX_SECS));
         let asked = args.get("timeout_s").and_then(Value::as_u64);
-        let seconds = asked.map(|s| s.clamp(1, BASH_MAX_SECS)).unwrap_or(BASH_DEFAULT_SECS);
+        let seconds = asked
+            .map(|s| s.clamp(1, BASH_MAX_SECS))
+            .unwrap_or(BASH_DEFAULT_SECS);
         let limit = Some(Duration::from_secs(seconds).min(cap));
         let policy = self.policy;
 
         let capture_name = CAPTURE_FILE.to_string();
         let capture = self.workspace.root().join(&capture_name);
-        let mut output = self.run_capturing(command, &capture_name, &capture, policy, limit).await;
+        let mut output = self
+            .run_capturing(command, &capture_name, &capture, policy, limit)
+            .await;
         let text = std::fs::read_to_string(&capture).unwrap_or_default();
         let _ = std::fs::remove_file(&capture);
         self.touch_dirty();
@@ -435,11 +491,20 @@ impl ToolRegistry {
         let text = if text.len() > LIMIT {
             let head = floor(&text, EDGE);
             let tail = ceil(&text, text.len() - EDGE);
-            format!("{}\n… {} bytes omitted …\n{}", &text[..head], tail.saturating_sub(head), &text[tail..])
+            format!(
+                "{}\n… {} bytes omitted …\n{}",
+                &text[..head],
+                tail.saturating_sub(head),
+                &text[tail..]
+            )
         } else {
             text
         };
-        output.content = if text.trim().is_empty() { output.content } else { format!("{}\n{}", output.content, text.trim_end()) };
+        output.content = if text.trim().is_empty() {
+            output.content
+        } else {
+            format!("{}\n{}", output.content, text.trim_end())
+        };
         if output.is_error {
             if let Some(program) = sandbox::denied_program(&output.content) {
                 output.notice = Some(self.startup_notice(&program));
@@ -459,7 +524,10 @@ impl ToolRegistry {
         let allows = match self.policy {
             Policy::ReadOnly => String::from("the policy is read-only"),
             Policy::ScratchOnly => String::from("the policy is scratch-only"),
-            _ => format!("writes land under {} and the scratch roots", self.workspace.root().display()),
+            _ => format!(
+                "writes land under {} and the scratch roots",
+                self.workspace.root().display()
+            ),
         };
         if allows == said {
             format!("sandbox: a write was refused; {allows}")
@@ -482,7 +550,11 @@ impl ToolRegistry {
     /// The paths this task wrote, as git reported them. Named by task, so a
     /// report for an older row never picks up a later row's work.
     pub fn paths_of(&self, task: &str) -> Vec<String> {
-        if task == self.task { self.touched.clone() } else { Vec::new() }
+        if task == self.task {
+            self.touched.clone()
+        } else {
+            Vec::new()
+        }
     }
 
     /// How many commits this task made through the commit tool, when any.
@@ -496,10 +568,23 @@ impl ToolRegistry {
     /// revert change the workspace, and their order is part of what they mean.
     pub async fn inspect(&self, name: &str, args: Value) -> Option<ToolOutput> {
         match name {
-            "read" => Some(ReadTool { workspace: &self.workspace }.call(args).await.unwrap_or_else(err)),
-            "search" => {
-                Some(SearchTool { workspace: &self.workspace, scope: self.home_scope.clone() }.call(args).await.unwrap_or_else(err))
-            }
+            "read" => Some(
+                ReadTool {
+                    workspace: &self.workspace,
+                }
+                .call(args)
+                .await
+                .unwrap_or_else(err),
+            ),
+            "search" => Some(
+                SearchTool {
+                    workspace: &self.workspace,
+                    scope: self.home_scope.clone(),
+                }
+                .call(args)
+                .await
+                .unwrap_or_else(err),
+            ),
             _ => None,
         }
     }
@@ -517,42 +602,60 @@ impl ToolRegistry {
         #[cfg(target_os = "windows")]
         {
             let script_name = format!("{_capture}.cmd");
-            let script = path.parent().unwrap_or_else(|| self.workspace.root()).join(&script_name);
+            let script = path
+                .parent()
+                .unwrap_or_else(|| self.workspace.root())
+                .join(&script_name);
             if let Err(e) = std::fs::write(&script, format!("@echo off\r\n{command}\r\n")) {
                 return ToolOutput::err(format!("cannot write the op script: {e}"));
             }
             let _ = std::fs::File::create(path);
             if policy != Policy::WorkspaceWrite {
-                let _ = sandbox::permit_report(&self.workspace.root().to_string_lossy(), &[&script, path]);
+                let _ = sandbox::permit_report(
+                    &self.workspace.root().to_string_lossy(),
+                    &[&script, path],
+                );
             }
             let named = |p: &std::path::Path| {
                 if p.parent() == Some(self.workspace.root()) {
-                    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.to_string_lossy().into_owned())
+                    p.file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| p.to_string_lossy().into_owned())
                 } else {
                     format!("\"{}\"", p.display())
                 }
             };
             let ran = format!("{} > {} 2>&1", named(&script), named(path));
-            let output = self.bash_into(&ran, sandbox::Sink::None, policy, limit).await;
+            let output = self
+                .bash_into(&ran, sandbox::Sink::None, policy, limit)
+                .await;
             let _ = std::fs::remove_file(&script);
             return output;
         }
         #[cfg(not(target_os = "windows"))]
         {
             let wrapped = format!("{{ {command} ; }}");
-            self.bash_into(&wrapped, sandbox::Sink::File(path), policy, limit).await
+            self.bash_into(&wrapped, sandbox::Sink::File(path), policy, limit)
+                .await
         }
     }
 
     /// The platform's shell, run in the workspace, its words going to `sink`
     /// and never to the terminal the human is reading.
-    async fn bash_into(&self, command: &str, sink: sandbox::Sink<'_>, policy: Policy, limit: Option<Duration>) -> ToolOutput {
+    async fn bash_into(
+        &self,
+        command: &str,
+        sink: sandbox::Sink<'_>,
+        policy: Policy,
+        limit: Option<Duration>,
+    ) -> ToolOutput {
         let root = self.workspace.root().to_string_lossy().into_owned();
         #[cfg(target_os = "windows")]
         let (program, argv) = ("cmd", vec!["/C".to_string(), command.to_string()]);
         #[cfg(not(target_os = "windows"))]
         let (program, argv) = ("sh", vec!["-c".to_string(), command.to_string()]);
-        let spawned = sandbox::spawn_with_scratch(program, &argv, policy, self.net, &root, None, sink);
+        let spawned =
+            sandbox::spawn_with_scratch(program, &argv, policy, self.net, &root, None, sink);
         let mut child = match spawned {
             Ok(c) => c,
             Err(e) => return ToolOutput::err(format!("could not spawn: {e}")),
@@ -565,7 +668,11 @@ impl ToolRegistry {
                     Some(said) => format!("exit {code}: {said}"),
                     None => format!("exit {code}"),
                 };
-                ToolOutput { content: words, is_error: code != 0, notice: None }
+                ToolOutput {
+                    content: words,
+                    is_error: code != 0,
+                    notice: None,
+                }
             }
             Ok(Ending::OutOfTime { still_running }) => {
                 let bound = match limit {
@@ -574,10 +681,16 @@ impl ToolRegistry {
                 };
                 ToolOutput::err(format!(
                     "stopped: the command ran past {bound}{}",
-                    if still_running { ", and this machine refused to stop it -- it is still running" } else { "" }
+                    if still_running {
+                        ", and this machine refused to stop it -- it is still running"
+                    } else {
+                        ""
+                    }
                 ))
             }
-            Ok(Ending::Stopped { .. }) => ToolOutput::err(String::from("stopped: the human took this task away")),
+            Ok(Ending::Stopped { .. }) => {
+                ToolOutput::err(String::from("stopped: the human took this task away"))
+            }
             Err(e) => ToolOutput::err(format!("wait failed: {e}")),
         }
     }
@@ -591,7 +704,11 @@ impl ToolRegistry {
     /// questions possible -- and the nap grows from a millisecond to
     /// twenty-five, so a command that answers at once costs one ask and a slow
     /// one costs forty asks a second rather than a thousand.
-    async fn weigh(&self, child: &mut ConfinedChild, limit: Option<Duration>) -> std::io::Result<Ending> {
+    async fn weigh(
+        &self,
+        child: &mut ConfinedChild,
+        limit: Option<Duration>,
+    ) -> std::io::Result<Ending> {
         let began = Instant::now();
         let mut nap = Duration::from_millis(1);
         loop {
@@ -609,11 +726,27 @@ impl ToolRegistry {
             let give_up = Instant::now();
             while give_up.elapsed() < Duration::from_secs(2) {
                 if child.poll_code()?.is_some() {
-                    return Ok(if asked { Ending::Stopped { still_running: false } } else { Ending::OutOfTime { still_running: false } });
+                    return Ok(if asked {
+                        Ending::Stopped {
+                            still_running: false,
+                        }
+                    } else {
+                        Ending::OutOfTime {
+                            still_running: false,
+                        }
+                    });
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
-            return Ok(if asked { Ending::Stopped { still_running: true } } else { Ending::OutOfTime { still_running: true } });
+            return Ok(if asked {
+                Ending::Stopped {
+                    still_running: true,
+                }
+            } else {
+                Ending::OutOfTime {
+                    still_running: true,
+                }
+            });
         }
     }
 }
@@ -635,8 +768,7 @@ const CAPTURE_FILE: &str = ".pearl-out";
 #[cfg(windows)]
 const BASH_ABOUT: &str = "Run a shell command in the workspace (cmd.exe on Windows), confined by the sandbox policy; use cmd and git.";
 #[cfg(not(windows))]
-const BASH_ABOUT: &str =
-    "Run a shell command in the workspace (sh on Unix), confined by the sandbox policy. Returns its exit code and output.";
+const BASH_ABOUT: &str = "Run a shell command in the workspace (sh on Unix), confined by the sandbox policy. Returns its exit code and output.";
 
 fn err(e: pearl_tools::ToolError) -> ToolOutput {
     ToolOutput::err(e.to_string())

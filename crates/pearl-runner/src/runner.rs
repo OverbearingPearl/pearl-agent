@@ -17,7 +17,10 @@ use pearl_core::{Event, NodeId, NodeState, Queue, Scheduler};
 use pearl_gauge::Gauge;
 use pearl_log::{Entry, Role as EntryRole, Store, StoreError};
 use pearl_provider::ImagePart;
-use pearl_provider::{ChatMessage, Completion, CompletionRequest, Provider, ProviderError, RefusalKind, Role, ToolCall};
+use pearl_provider::{
+    ChatMessage, Completion, CompletionRequest, Provider, ProviderError, RefusalKind, Role,
+    ToolCall,
+};
 use pearl_runtime::{Worker, WorkerError};
 use pearl_sandbox::{Network, Policy};
 use pearl_settings::Settings;
@@ -59,7 +62,9 @@ pub fn branch_label(dir: &Path) -> Option<String> {
     pearl_git::worktree::discover(dir).and_then(|repo| repo.current_branch())
 }
 fn wants_ask(c: &pearl_provider::Completion) -> bool {
-    c.tool_calls.iter().any(|t| t.function.name == ASK || t.function.name == REQUEST_IMAGE || t.function.name == SURFACE)
+    c.tool_calls.iter().any(|t| {
+        t.function.name == ASK || t.function.name == REQUEST_IMAGE || t.function.name == SURFACE
+    })
 }
 
 /// The clock the report reads by: local time, to the minute. A queue has no
@@ -74,7 +79,10 @@ fn clock() -> String {
 /// `clock()` is for the eye and local time; a spend window and a discount
 /// need an instant that survives a change of time zone.
 fn stamped_now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 /// How long one shell command may run. This is the one bound left, and it is
@@ -113,7 +121,10 @@ fn without_the_walk_in(command: &str) -> &str {
         if rest[..cut].split_whitespace().count() != 1 {
             return c;
         }
-        c = rest[cut..].trim_start_matches("&&").trim_start_matches(';').trim_start();
+        c = rest[cut..]
+            .trim_start_matches("&&")
+            .trim_start_matches(';')
+            .trim_start();
     }
 }
 
@@ -360,15 +371,27 @@ impl<P: Provider + Sync> Runner<P> {
     }
 
     /// Give the model hands that walk the same scope the surface shows.
-    pub fn with_tools_scoped(mut self, root: impl AsRef<std::path::Path>, policy: Policy, scope: Scope) -> Self {
+    pub fn with_tools_scoped(
+        mut self,
+        root: impl AsRef<std::path::Path>,
+        policy: Policy,
+        scope: Scope,
+    ) -> Self {
         let root = root.as_ref();
         self.root = Some(root.to_path_buf());
         let path = root.to_string_lossy().into_owned();
         let repo = pearl_git::worktree::discover(root);
-        let repo_root = repo.as_ref().map(|r| r.root.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
-        let branch = repo.as_ref().and_then(|r| r.current_branch()).unwrap_or_else(|| String::from("main"));
+        let repo_root = repo
+            .as_ref()
+            .map(|r| r.root.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.clone());
+        let branch = repo
+            .as_ref()
+            .and_then(|r| r.current_branch())
+            .unwrap_or_else(|| String::from("main"));
         let base = pearl_git::worktree::head_sha(root).unwrap_or_default();
-        self.queue.set_default_line(&repo_root, &path, &branch, &base);
+        self.queue
+            .set_default_line(&repo_root, &path, &branch, &base);
         let tools = ToolRegistry::new(&root, policy)
             .with_net(self.net)
             .with_scope(scope)
@@ -380,7 +403,11 @@ impl<P: Provider + Sync> Runner<P> {
 
     /// Keep the thinking beside the answer: in the log for the record, on the
     /// node for the screen. Neither is sent back to the endpoint.
-    fn keep_thinking(&mut self, id: NodeId, done: &pearl_provider::Completion) -> Result<(), RunnerError> {
+    fn keep_thinking(
+        &mut self,
+        id: NodeId,
+        done: &pearl_provider::Completion,
+    ) -> Result<(), RunnerError> {
         if let Some(thought) = &done.reasoning {
             self.store.append(EntryRole::Reasoning, thought.clone())?;
             let _ = self.queue.thought(id, thought.clone());
@@ -452,17 +479,26 @@ impl<P: Provider + Sync> Runner<P> {
     fn view_for_request(&self) -> Result<Vec<pearl_log::Entry>, StoreError> {
         let owners = self.queue.owners();
         let allowed = self.task.map(|id| self.queue.context_tasks(id));
-        let (view, said) = self.store.read_view_scoped_spared(self.topic.as_deref(), &owners, allowed.as_ref())?;
+        let (view, said) =
+            self.store
+                .read_view_scoped_spared(self.topic.as_deref(), &owners, allowed.as_ref())?;
         let mut view = collapsed(view, &self.queue.handovers());
         let mut asked = false;
         if let Some((task, seq, said)) = &self.request {
             if self.task == Some(*task) && !view.iter().any(|e| e.seq == *seq) {
-                let after = view.iter().take_while(|e| matches!(e.role, EntryRole::System | EntryRole::Fold)).count();
+                let after = view
+                    .iter()
+                    .take_while(|e| matches!(e.role, EntryRole::System | EntryRole::Fold))
+                    .count();
                 view.insert(after, Entry::new(*seq, EntryRole::User, said.clone()));
                 asked = true;
             }
         }
-        let mut at = view.iter().take_while(|e| matches!(e.role, EntryRole::System | EntryRole::Fold)).count() + usize::from(asked);
+        let mut at = view
+            .iter()
+            .take_while(|e| matches!(e.role, EntryRole::System | EntryRole::Fold))
+            .count()
+            + usize::from(asked);
         for entry in said {
             if view.iter().any(|e| e.seq == entry.seq) {
                 continue;
@@ -545,8 +581,11 @@ impl<P: Provider + Sync> Runner<P> {
         let Some((boundary, kept)) = self.page_boundary(&view) else {
             return Ok(false);
         };
-        let replaced: u32 =
-            view.iter().filter(|e| e.seq <= boundary && e.role != EntryRole::System).map(|e| estimate_text(&e.content)).sum();
+        let replaced: u32 = view
+            .iter()
+            .filter(|e| e.seq <= boundary && e.role != EntryRole::System)
+            .map(|e| estimate_text(&e.content))
+            .sum();
         let paid = estimate_text(&page);
         if paid >= replaced {
             let _ = self.noticed(
@@ -557,12 +596,21 @@ impl<P: Provider + Sync> Runner<P> {
             return Ok(false);
         }
         let was = self.read_view;
-        self.store.append_fold(page, pearl_log::Coverage { first: 1, last: boundary })?;
+        self.store.append_fold(
+            page,
+            pearl_log::Coverage {
+                first: 1,
+                last: boundary,
+            },
+        )?;
         self.gauge.folded(id);
         self.queue.folded(id);
         self.read = None;
         self.cache.entry(id).or_default().after_fold();
-        self.read_view = self.view_for_request()?.iter().fold(0u32, |n, e| n.saturating_add(e.weighed_tokens()));
+        self.read_view = self
+            .view_for_request()?
+            .iter()
+            .fold(0u32, |n, e| n.saturating_add(e.weighed_tokens()));
         let tail = match kept {
             0 => String::from("the tail did not fit, so the page covers everything"),
             1 => String::from("kept the last 1 entry readable"),
@@ -596,7 +644,12 @@ impl<P: Provider + Sync> Runner<P> {
                 continue;
             }
             replaced = replaced.saturating_add(estimate_text(&entry.content));
-            let Some(first) = entry.content.lines().map(str::trim).find(|line| !line.is_empty()) else {
+            let Some(first) = entry
+                .content
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+            else {
                 continue;
             };
             if page.len() > 1_800 {
@@ -621,12 +674,21 @@ impl<P: Provider + Sync> Runner<P> {
         if paid >= replaced {
             return Ok(false);
         }
-        self.store.append_fold(page, pearl_log::Coverage { first: 1, last: boundary })?;
+        self.store.append_fold(
+            page,
+            pearl_log::Coverage {
+                first: 1,
+                last: boundary,
+            },
+        )?;
         self.gauge.folded(id);
         self.queue.folded(id);
         self.read = None;
         self.cache.entry(id).or_default().after_fold();
-        self.read_view = self.view_for_request()?.iter().fold(0u32, |n, e| n.saturating_add(e.weighed_tokens()));
+        self.read_view = self
+            .view_for_request()?
+            .iter()
+            .fold(0u32, |n, e| n.saturating_add(e.weighed_tokens()));
         let _ = self.noticed(
             id,
             round,
@@ -670,7 +732,11 @@ impl<P: Provider + Sync> Runner<P> {
     /// Retries stop at the first content delta: a second request after the
     /// endpoint has already started answering would be billed twice for the
     /// same round, so a failure from that point ends the round instead.
-    async fn ask_with_retry(&self, id: NodeId, request: &CompletionRequest) -> Result<(Completion, Option<StreamTiming>), ProviderError> {
+    async fn ask_with_retry(
+        &self,
+        id: NodeId,
+        request: &CompletionRequest,
+    ) -> Result<(Completion, Option<StreamTiming>), ProviderError> {
         let mut attempt = 0usize;
         loop {
             let mut first_seen = false;
@@ -682,7 +748,11 @@ impl<P: Provider + Sync> Runner<P> {
                 .await;
             match result {
                 Ok(answer) => return Ok(answer),
-                Err(error) if !first_seen && attempt < RETRY_DELAYS_MS.len() && retryable_provider_error(&error) => {
+                Err(error)
+                    if !first_seen
+                        && attempt < RETRY_DELAYS_MS.len()
+                        && retryable_provider_error(&error) =>
+                {
                     let short: String = error.to_string().chars().take(120).collect();
                     let _ = self.queue.note(
                         id,
@@ -693,7 +763,8 @@ impl<P: Provider + Sync> Runner<P> {
                             RETRY_DELAYS_MS[attempt]
                         ),
                     );
-                    tokio::time::sleep(std::time::Duration::from_millis(RETRY_DELAYS_MS[attempt])).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(RETRY_DELAYS_MS[attempt]))
+                        .await;
                     attempt += 1;
                 }
                 Err(error) => return Err(error),
@@ -719,12 +790,17 @@ impl<P: Provider + Sync> Runner<P> {
                     on_first(at);
                 }
             };
-            tokio::time::timeout(std::time::Duration::from_secs(REQUEST_TIMEOUT_SECS), self.provider.stream(request.clone(), &mut on_delta))
-                .await
+            tokio::time::timeout(
+                std::time::Duration::from_secs(REQUEST_TIMEOUT_SECS),
+                self.provider.stream(request.clone(), &mut on_delta),
+            )
+            .await
         };
         let completed = match answer {
             Ok(result) => result,
-            Err(_) => Err(ProviderError::Transport(format!("request timed out after {REQUEST_TIMEOUT_SECS}s"))),
+            Err(_) => Err(ProviderError::Transport(format!(
+                "request timed out after {REQUEST_TIMEOUT_SECS}s"
+            ))),
         };
         let completion = completed?;
         let ended = std::time::Instant::now();
@@ -752,7 +828,8 @@ impl<P: Provider + Sync> Runner<P> {
     ) {
         let billed = usage.prompt_tokens;
         self.gauge.spent_with_cache(billed, usage.cached_tokens);
-        let mut cost = pearl_cost::Cost::round_with_images(billed, usage.completion_tokens, images, ms);
+        let mut cost =
+            pearl_cost::Cost::round_with_images(billed, usage.completion_tokens, images, ms);
         if let Some(timing) = timing {
             cost.ttft_ms = Some(timing.ttft_ms);
             cost.gen_ms = Some(timing.gen_ms);
@@ -780,18 +857,27 @@ impl<P: Provider + Sync> Runner<P> {
             self.gauge.charge_for_model(cost, at, house, asked_model);
         }
         self.tell_the_spend(id, rounds == 1);
-        self.tell_the_cache(id, added.is_some_and(|a| a > 0), billed, cost.cached.min(billed));
+        self.tell_the_cache(
+            id,
+            added.is_some_and(|a| a > 0),
+            billed,
+            cost.cached.min(billed),
+        );
         let calls: Vec<String> = messages
             .iter()
             .filter(|m| !m.tool_calls.is_empty())
             .map(|m| serde_json::to_string(&m.tool_calls).unwrap_or_default())
             .collect();
-        let estimated = self.meter.total(messages.iter().map(|m| m.content.as_str()).chain(calls.iter().map(|c| c.as_str())))
-            + messages.iter().fold(0u32, |n, m| {
-                n.saturating_add(
-                    m.image_parts.iter().fold(0u32, |sum, part| sum.saturating_add(pearl_image::estimate_tokens(&part.bytes, None, None))),
-                )
-            });
+        let estimated = self.meter.total(
+            messages
+                .iter()
+                .map(|m| m.content.as_str())
+                .chain(calls.iter().map(|c| c.as_str())),
+        ) + messages.iter().fold(0u32, |n, m| {
+            n.saturating_add(m.image_parts.iter().fold(0u32, |sum, part| {
+                sum.saturating_add(pearl_image::estimate_tokens(&part.bytes, None, None))
+            }))
+        });
         self.meter.observe(estimated, billed);
     }
 
@@ -811,7 +897,12 @@ impl<P: Provider + Sync> Runner<P> {
     /// A notice stamped with the clock, since the queue keeps the line and the
     /// runner is the one that knows when. Every notice the loop writes goes
     /// through here, so the report never has to guess.
-    fn noticed(&mut self, id: NodeId, round: usize, said: impl Into<String>) -> std::result::Result<Vec<Event>, pearl_core::QueueError> {
+    fn noticed(
+        &mut self,
+        id: NodeId,
+        round: usize,
+        said: impl Into<String>,
+    ) -> std::result::Result<Vec<Event>, pearl_core::QueueError> {
         self.queue.notice_at(id, &clock(), round, said)
     }
 
@@ -938,19 +1029,29 @@ impl<P: Provider + Sync> Runner<P> {
         P: Clone + Send + 'static,
     {
         let claims = crate::LineClaims::default();
-        let workers = (0..lanes.max(1)).map(|number| self.fork(number).with_claims(claims.clone())).collect();
+        let workers = (0..lanes.max(1))
+            .map(|number| self.fork(number).with_claims(claims.clone()))
+            .collect();
         pearl_runtime::run_lanes(workers).await.map_err(line_error)
     }
 
     /// Serve the queue with several lines, waiting for new work between runs
     /// just as the single runner does.
-    pub async fn serve_lanes(&mut self, stop: watch::Receiver<bool>, lanes: usize) -> Result<usize, RunnerError>
+    pub async fn serve_lanes(
+        &mut self,
+        stop: watch::Receiver<bool>,
+        lanes: usize,
+    ) -> Result<usize, RunnerError>
     where
         P: Clone + Send + 'static,
     {
         let claims = crate::LineClaims::default();
-        let workers = (0..lanes.max(1)).map(|number| self.fork(number).with_claims(claims.clone())).collect();
-        pearl_runtime::serve_lanes(workers, stop).await.map_err(line_error)
+        let workers = (0..lanes.max(1))
+            .map(|number| self.fork(number).with_claims(claims.clone()))
+            .collect();
+        pearl_runtime::serve_lanes(workers, stop)
+            .await
+            .map_err(line_error)
     }
 
     /// Run one task to completion: dispatch, ask the model, execute any tool
@@ -964,7 +1065,11 @@ impl<P: Provider + Sync> Runner<P> {
     /// second runner can work another line for the whole of this row without
     /// either runner seeing the other's conversation.
     async fn step_claimed(&mut self) -> Result<Option<NodeId>, RunnerError> {
-        if let Some(id) = self.claims.as_ref().and_then(|claims| claims.take(&self.queue)) {
+        if let Some(id) = self
+            .claims
+            .as_ref()
+            .and_then(|claims| claims.take(&self.queue))
+        {
             let line = self.queue.line_of(id);
             let ran = self.step_from(Some(id)).await;
             if let Some(claims) = &self.claims {
@@ -994,7 +1099,9 @@ impl<P: Provider + Sync> Runner<P> {
     /// opened to resolve a conflict, if any.
     fn drain_merges(&mut self) -> Result<Option<NodeId>, RunnerError> {
         while self.queue.merge_ready() {
-            let Some(request) = self.queue.next_merge() else { break };
+            let Some(request) = self.queue.next_merge() else {
+                break;
+            };
             match self.drain_merge(request)? {
                 Some(ran) => return Ok(Some(ran)),
                 None => continue,
@@ -1035,7 +1142,10 @@ impl<P: Provider + Sync> Runner<P> {
     /// for another try; a request that keeps colliding is dropped, the merge is
     /// aborted so the human's checkout is clean again, and the paths are said
     /// out loud. `Some(row)` is the row to run next.
-    fn drain_merge(&mut self, request: pearl_core::MergeRequest) -> Result<Option<NodeId>, RunnerError> {
+    fn drain_merge(
+        &mut self,
+        request: pearl_core::MergeRequest,
+    ) -> Result<Option<NodeId>, RunnerError> {
         let Some(line) = self.queue.line(request.line) else {
             self.queue.drop_merge(request.line);
             return Ok(None);
@@ -1068,7 +1178,8 @@ impl<P: Provider + Sync> Runner<P> {
         }
         let outcome = pearl_git::worktree::merge_into_main(&main_root, &line.branch);
         match outcome {
-            Ok(pearl_git::worktree::MergeOutcome::Merged) | Ok(pearl_git::worktree::MergeOutcome::UpToDate) => {
+            Ok(pearl_git::worktree::MergeOutcome::Merged)
+            | Ok(pearl_git::worktree::MergeOutcome::UpToDate) => {
                 self.queue.drop_merge(request.line);
                 Ok(None)
             }
@@ -1078,18 +1189,29 @@ impl<P: Provider + Sync> Runner<P> {
                     let _ = pearl_git::worktree::abort_merge(&main_root);
                     self.queue.drop_merge(request.line);
                     let default = self.queue.default_line();
-                    let last =
-                        self.queue.all_nodes().into_iter().filter(|n| n.line == Some(default)).max_by_key(|n| n.serial).map(|n| n.id);
+                    let last = self
+                        .queue
+                        .all_nodes()
+                        .into_iter()
+                        .filter(|n| n.line == Some(default))
+                        .max_by_key(|n| n.serial)
+                        .map(|n| n.id);
                     if let Some(id) = last {
                         let _ = self.queue.notice_topic(
                             id,
                             0,
-                            format!("git: could not merge {} after {} tries; conflicts in {list}", line.branch, MERGE_ATTEMPTS),
+                            format!(
+                                "git: could not merge {} after {} tries; conflicts in {list}",
+                                line.branch, MERGE_ATTEMPTS
+                            ),
                         );
                     }
                     Ok(None)
                 } else {
-                    match self.queue.resolve_on_default_line(format!("Resolve merge conflicts: {list}")) {
+                    match self
+                        .queue
+                        .resolve_on_default_line(format!("Resolve merge conflicts: {list}"))
+                    {
                         Ok(row) => {
                             self.queue.retry_merge(request.line, request.attempts + 1);
                             Ok(Some(row))
@@ -1106,9 +1228,19 @@ impl<P: Provider + Sync> Runner<P> {
                 self.queue.drop_merge(request.line);
                 let _ = pearl_git::worktree::abort_merge(&main_root);
                 let default = self.queue.default_line();
-                let last = self.queue.all_nodes().into_iter().filter(|n| n.line == Some(default)).max_by_key(|n| n.serial).map(|n| n.id);
+                let last = self
+                    .queue
+                    .all_nodes()
+                    .into_iter()
+                    .filter(|n| n.line == Some(default))
+                    .max_by_key(|n| n.serial)
+                    .map(|n| n.id);
                 if let Some(id) = last {
-                    let _ = self.queue.notice_topic(id, 0, format!("git: could not merge {}: {e}", line.branch));
+                    let _ = self.queue.notice_topic(
+                        id,
+                        0,
+                        format!("git: could not merge {}: {e}", line.branch),
+                    );
                 }
                 Ok(None)
             }
@@ -1134,10 +1266,23 @@ impl<P: Provider + Sync> Runner<P> {
         if pearl_git::worktree::discover(&root).is_none() {
             return Ok(());
         }
-        let title = self.queue.get(id).map(|n| n.title.lines().next().unwrap_or("row").to_string()).unwrap_or_else(|| String::from("row"));
+        let title = self
+            .queue
+            .get(id)
+            .map(|n| n.title.lines().next().unwrap_or("row").to_string())
+            .unwrap_or_else(|| String::from("row"));
         let message = format!("{}: {}", line.name, title);
-        let mut changed = self.tools.as_ref().map(|t| t.paths_of(&id.to_string())).unwrap_or_default();
-        for path in self.queue.get(id).map(|n| n.changed_paths.clone()).unwrap_or_default() {
+        let mut changed = self
+            .tools
+            .as_ref()
+            .map(|t| t.paths_of(&id.to_string()))
+            .unwrap_or_default();
+        for path in self
+            .queue
+            .get(id)
+            .map(|n| n.changed_paths.clone())
+            .unwrap_or_default()
+        {
             if !changed.contains(&path) {
                 changed.push(path);
             }
@@ -1146,7 +1291,10 @@ impl<P: Provider + Sync> Runner<P> {
         // committed in a shell leaves no count in its tools, and the branch is
         // the one record of the work either way: the badge and the merge back
         // both read this, not the number of times a tool was called.
-        let gained = before.as_deref().map(|head| pearl_git::worktree::commits_since(&root, head)).unwrap_or(0);
+        let gained = before
+            .as_deref()
+            .map(|head| pearl_git::worktree::commits_since(&root, head))
+            .unwrap_or(0);
         let merging = pearl_git::worktree::in_merge(&root);
         if changed.is_empty() && !merging {
             self.count_row_commits(id, &line, gained);
@@ -1158,7 +1306,10 @@ impl<P: Provider + Sync> Runner<P> {
             self.tools = Some(tools);
         }
         for link in pearl_git::worktree::gitlink_paths(&root) {
-            if changed.iter().any(|p| *p == link || p.starts_with(&format!("{link}/"))) {
+            if changed
+                .iter()
+                .any(|p| *p == link || p.starts_with(&format!("{link}/")))
+            {
                 let name = link.rsplit('/').next().unwrap_or(&link);
                 let _ = self.queue.notice_topic(
                     id,
@@ -1172,8 +1323,20 @@ impl<P: Provider + Sync> Runner<P> {
             Ok(pearl_git::worktree::CommitOutcome::Empty) => {}
             Ok(pearl_git::worktree::CommitOutcome::Committed { head, paths }) => {
                 let short: String = head.chars().take(7).collect();
-                let _ = self.queue.notice_topic(id, 0, format!("git: committed {} path(s) on {} as {short}", paths.len(), line.branch));
-                let mut all = self.queue.get(id).map(|n| n.changed_paths.clone()).unwrap_or_default();
+                let _ = self.queue.notice_topic(
+                    id,
+                    0,
+                    format!(
+                        "git: committed {} path(s) on {} as {short}",
+                        paths.len(),
+                        line.branch
+                    ),
+                );
+                let mut all = self
+                    .queue
+                    .get(id)
+                    .map(|n| n.changed_paths.clone())
+                    .unwrap_or_default();
                 for path in paths {
                     if !all.contains(&path) {
                         all.push(path);
@@ -1187,26 +1350,42 @@ impl<P: Provider + Sync> Runner<P> {
                 let opened = if resolving {
                     None
                 } else {
-                    self.queue.resolve_after(id, format!("Resolve merge conflicts: {list}")).map(|(next, _)| next).ok()
+                    self.queue
+                        .resolve_after(id, format!("Resolve merge conflicts: {list}"))
+                        .map(|(next, _)| next)
+                        .ok()
                 };
                 let label = opened
                     .and_then(|next| self.queue.get(next).map(|n| (next, n.serial)))
-                    .map(|(next, serial)| if serial > 0 { format!("#{serial}") } else { next.to_string() })
+                    .map(|(next, serial)| {
+                        if serial > 0 {
+                            format!("#{serial}")
+                        } else {
+                            next.to_string()
+                        }
+                    })
                     .unwrap_or_default();
                 let _ = self.queue.notice_topic(
                     id,
                     0,
                     match opened {
-                        Some(_) => format!("git: conflicts in {list}; queued row {label} after this one"),
+                        Some(_) => {
+                            format!("git: conflicts in {list}; queued row {label} after this one")
+                        }
                         None => format!("git: merge conflicts remain in {list}"),
                     },
                 );
             }
             Err(e) => {
-                let _ = self.queue.notice_topic(id, 0, format!("git: could not commit this row: {e}"));
+                let _ =
+                    self.queue
+                        .notice_topic(id, 0, format!("git: could not commit this row: {e}"));
             }
         }
-        let gained = before.as_deref().map(|head| pearl_git::worktree::commits_since(&root, head)).unwrap_or(0);
+        let gained = before
+            .as_deref()
+            .map(|head| pearl_git::worktree::commits_since(&root, head))
+            .unwrap_or(0);
         self.count_row_commits(id, &line, gained);
         Ok(())
     }
@@ -1237,13 +1416,24 @@ impl<P: Provider + Sync> Runner<P> {
             return;
         };
         let paths = tools.paths_of(&id.to_string());
-        pearl_git::worktree::remember_worktree_label_from_paths(Path::new(&line.path), Path::new(&line.repo), &paths);
+        pearl_git::worktree::remember_worktree_label_from_paths(
+            Path::new(&line.path),
+            Path::new(&line.repo),
+            &paths,
+        );
     }
 
     fn keep_facts(&mut self, id: NodeId) -> Result<(), RunnerError> {
-        let changed = self.tools.as_ref().map(|tools| tools.paths_of(&id.to_string())).unwrap_or_default();
+        let changed = self
+            .tools
+            .as_ref()
+            .map(|tools| tools.paths_of(&id.to_string()))
+            .unwrap_or_default();
         self.queue.changed_to(id, changed)?;
-        let commits = self.tools.as_ref().and_then(|t| t.commits_of(&id.to_string()));
+        let commits = self
+            .tools
+            .as_ref()
+            .and_then(|t| t.commits_of(&id.to_string()));
         self.queue.commits_to(id, commits)?;
         Ok(())
     }
@@ -1263,7 +1453,10 @@ impl<P: Provider + Sync> Runner<P> {
     /// out of rounds: those are waiting for an answer that is still unwritten,
     /// and their rounds are what that answer will be made of.
     fn close_the_row(&mut self, id: NodeId) -> Result<(), RunnerError> {
-        let settled = matches!(self.queue.get(id).map(|node| node.state), Some(NodeState::Done | NodeState::Failed | NodeState::Cancelled));
+        let settled = matches!(
+            self.queue.get(id).map(|node| node.state),
+            Some(NodeState::Done | NodeState::Failed | NodeState::Cancelled)
+        );
         if !settled {
             return Ok(());
         }
@@ -1273,7 +1466,8 @@ impl<P: Provider + Sync> Runner<P> {
                 NodeState::Cancelled => Some(String::from("the human stopped it")),
                 _ => None,
             };
-            self.queue.leave(id, facts::handover(&row, stopped.as_deref()))?;
+            self.queue
+                .leave(id, facts::handover(&row, stopped.as_deref()))?;
         }
         Ok(())
     }
@@ -1284,7 +1478,8 @@ impl<P: Provider + Sync> Runner<P> {
     /// answers.
     fn log_bills(&mut self, id: NodeId) -> Result<(), RunnerError> {
         for bill in self.queue.bills_since(id, self.billed) {
-            let bill = serde_json::to_string(&bill).map_err(|e| RunnerError::Record(e.to_string()))?;
+            let bill =
+                serde_json::to_string(&bill).map_err(|e| RunnerError::Record(e.to_string()))?;
             self.store.append(EntryRole::Bill, bill)?;
             self.billed += 1;
         }
@@ -1293,7 +1488,11 @@ impl<P: Provider + Sync> Runner<P> {
 
     async fn step_task(&mut self, id: NodeId) -> Result<RowStep, RunnerError> {
         let mut line = self.queue.line_of(id).and_then(|lid| self.queue.line(lid));
-        let task_text = self.queue.get(id).map(|n| n.title.clone()).unwrap_or_default();
+        let task_text = self
+            .queue
+            .get(id)
+            .map(|n| n.title.clone())
+            .unwrap_or_default();
         let base = line
             .as_ref()
             .map(|held| {
@@ -1312,7 +1511,8 @@ impl<P: Provider + Sync> Runner<P> {
         if hits.len() >= 2 {
             let names: Vec<String> = hits.iter().map(|at| repos[*at].0.clone()).collect();
             for at in &hits {
-                self.queue.ensure_pending_line(&repos[*at].0, &repos[*at].1.to_string_lossy());
+                self.queue
+                    .ensure_pending_line(&repos[*at].0, &repos[*at].1.to_string_lossy());
             }
             self.queue.start(id)?;
             let _ = self.queue.fail(
@@ -1322,8 +1522,13 @@ impl<P: Provider + Sync> Runner<P> {
             return Ok(RowStep::Ran(id));
         }
         if hits.len() == 1 {
-            let (name, repo) = (repos[hits[0]].0.clone(), repos[hits[0]].1.to_string_lossy().to_string());
-            let same = line.as_ref().is_some_and(|held| same_repo(&held.repo, &repo));
+            let (name, repo) = (
+                repos[hits[0]].0.clone(),
+                repos[hits[0]].1.to_string_lossy().to_string(),
+            );
+            let same = line
+                .as_ref()
+                .is_some_and(|held| same_repo(&held.repo, &repo));
             if !same {
                 let (line_id, branch, _) = self.queue.ensure_pending_line(&name, &repo);
                 let _ = self.queue.assign_line(id, line_id);
@@ -1340,12 +1545,21 @@ impl<P: Provider + Sync> Runner<P> {
             && !held.branch.is_empty()
             && Some(held.id) != Some(self.queue.default_line())
         {
-            let repo =
-                if held.repo.is_empty() { self.root.clone().unwrap_or_else(|| PathBuf::from(".")) } else { PathBuf::from(&held.repo) };
+            let repo = if held.repo.is_empty() {
+                self.root.clone().unwrap_or_else(|| PathBuf::from("."))
+            } else {
+                PathBuf::from(&held.repo)
+            };
             let slug: String = held
                 .name
                 .chars()
-                .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c.to_ascii_lowercase() } else { '-' })
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                        c.to_ascii_lowercase()
+                    } else {
+                        '-'
+                    }
+                })
                 .collect();
             let slug = slug.trim_matches('-');
             let slug = if slug.is_empty() { "line" } else { slug };
@@ -1354,7 +1568,14 @@ impl<P: Provider + Sync> Runner<P> {
                     let repo_text = repo.to_string_lossy().to_string();
                     let path_text = path.to_string_lossy().to_string();
                     let base = held.base.clone();
-                    let _ = self.queue.bind_line(held.id, &repo_text, &path_text, &held.branch, &base, true);
+                    let _ = self.queue.bind_line(
+                        held.id,
+                        &repo_text,
+                        &path_text,
+                        &held.branch,
+                        &base,
+                        true,
+                    );
                     line = self.queue.line(held.id);
                 }
                 Err(e) => {
@@ -1383,7 +1604,10 @@ impl<P: Provider + Sync> Runner<P> {
                 match pearl_git::worktree::sync_from_main(&worktree, &main_root) {
                     Ok(pearl_git::worktree::SyncOutcome::Conflicts(paths)) => {
                         let list = paths.join(", ");
-                        match self.queue.resolve_before(id, format!("Resolve merge conflicts: {list}")) {
+                        match self
+                            .queue
+                            .resolve_before(id, format!("Resolve merge conflicts: {list}"))
+                        {
                             Ok(row) => {
                                 let _ = self.queue.notice_topic(
                                     id,
@@ -1394,20 +1618,33 @@ impl<P: Provider + Sync> Runner<P> {
                             }
                             Err(_) => {
                                 let _ = pearl_git::worktree::abort_merge(&worktree);
-                                let _ =
-                                    self.queue.notice_topic(id, 0, format!("git: conflicts in {list} could not be queued for a resolve"));
+                                let _ = self.queue.notice_topic(
+                                    id,
+                                    0,
+                                    format!(
+                                        "git: conflicts in {list} could not be queued for a resolve"
+                                    ),
+                                );
                             }
                         }
                     }
                     Ok(_) => {}
                     Err(e) => {
                         let _ = pearl_git::worktree::abort_merge(&worktree);
-                        let _ = self.queue.notice_topic(id, 0, format!("git: could not sync this line with the current commit: {e}"));
+                        let _ = self.queue.notice_topic(
+                            id,
+                            0,
+                            format!("git: could not sync this line with the current commit: {e}"),
+                        );
                     }
                 }
             }
         }
-        let row_root = line.as_ref().map(|l| PathBuf::from(&l.path)).filter(|p| !p.as_os_str().is_empty()).or_else(|| self.root.clone());
+        let row_root = line
+            .as_ref()
+            .map(|l| PathBuf::from(&l.path))
+            .filter(|p| !p.as_os_str().is_empty())
+            .or_else(|| self.root.clone());
         // Where the line stood as the row was handed its work: what the branch
         // gains by the row's end is the row's commits, whoever made them.
         self.row_head = row_root.as_deref().and_then(pearl_git::worktree::head_sha);
@@ -1428,8 +1665,16 @@ impl<P: Provider + Sync> Runner<P> {
             pearl_settings::Flow::Aggressive => (ROUND_SOFT, ROUND_HARD * 2),
             pearl_settings::Flow::Cautious => (ROUND_SOFT / 2, ROUND_HARD / 2),
         };
-        let (title, steering): (String, Vec<String>) =
-            self.queue.get(id).map(|n| (n.title.clone(), n.steering.iter().map(|s| s.text.clone()).collect())).unwrap_or_default();
+        let (title, steering): (String, Vec<String>) = self
+            .queue
+            .get(id)
+            .map(|n| {
+                (
+                    n.title.clone(),
+                    n.steering.iter().map(|s| s.text.clone()).collect(),
+                )
+            })
+            .unwrap_or_default();
 
         self.queue.start(id)?;
         for s in steering {
@@ -1444,13 +1689,22 @@ impl<P: Provider + Sync> Runner<P> {
 
         let mut messages = self.messages()?;
         let specs = self.all_specs();
-        let base_rounds = self.queue.get(id).map(|n| n.cost.rounds as usize).unwrap_or(0);
-        let anchor = if base_rounds == 0 { facts::price_anchor(&self.queue.settled(5)) } else { None };
+        let base_rounds = self
+            .queue
+            .get(id)
+            .map(|n| n.cost.rounds as usize)
+            .unwrap_or(0);
+        let anchor = if base_rounds == 0 {
+            facts::price_anchor(&self.queue.settled(5))
+        } else {
+            None
+        };
 
         let mut rounds = 0;
         let mut taught = false;
         let mut single_calls = 0usize;
-        let mut seen_reads: std::collections::HashMap<String, (usize, bool)> = std::collections::HashMap::new();
+        let mut seen_reads: std::collections::HashMap<String, (usize, bool)> =
+            std::collections::HashMap::new();
         let mut overflowed = false;
         loop {
             rounds += 1;
@@ -1473,7 +1727,10 @@ impl<P: Provider + Sync> Runner<P> {
             let (mut request_messages, folded) = fold_request(&messages, point);
             let mut folded_count = folded.folded;
             let fold_before = self.last_fold;
-            let over_after_fold: u32 = request_messages.iter().map(|m| estimate_text(&m.content)).sum();
+            let over_after_fold: u32 = request_messages
+                .iter()
+                .map(|m| estimate_text(&m.content))
+                .sum();
             let mut auto_paged = false;
             if over_after_fold > point.saturating_add(point / 2) {
                 auto_paged = self.auto_page(id, rounds)?;
@@ -1504,8 +1761,15 @@ impl<P: Provider + Sync> Runner<P> {
                 );
             }
             let prev_view = self.read_view;
-            self.read_view = request_messages.iter().map(|m| estimate_text(&m.content)).sum::<u32>();
-            let bills = self.queue.get(id).map(|n| n.bills.clone()).unwrap_or_default();
+            self.read_view = request_messages
+                .iter()
+                .map(|m| estimate_text(&m.content))
+                .sum::<u32>();
+            let bills = self
+                .queue
+                .get(id)
+                .map(|n| n.bills.clone())
+                .unwrap_or_default();
             self.pending_estimate = Some(predict_estimate(
                 &bills,
                 self.read_view,
@@ -1538,7 +1802,11 @@ impl<P: Provider + Sync> Runner<P> {
             let (mut completion, timing) = match self.ask_with_retry(id, &request).await {
                 Ok(answer) => answer,
                 Err(ProviderError::Refused { status, kind, .. })
-                    if !taught && matches!(kind, RefusalKind::ThinkingField | RefusalKind::ThinkingRung) =>
+                    if !taught
+                        && matches!(
+                            kind,
+                            RefusalKind::ThinkingField | RefusalKind::ThinkingRung
+                        ) =>
                 {
                     taught = true;
                     let said = match self.settings.effort() {
@@ -1553,16 +1821,27 @@ impl<P: Provider + Sync> Runner<P> {
                             said
                         }
                     };
-                    let _ = self.queue.note(id, format!("refused ({status}): {said}, retrying"));
+                    let _ = self
+                        .queue
+                        .note(id, format!("refused ({status}): {said}, retrying"));
                     continue;
                 }
-                Err(ProviderError::Refused { status, kind: RefusalKind::ContextOverflow, .. }) if !overflowed => {
+                Err(ProviderError::Refused {
+                    status,
+                    kind: RefusalKind::ContextOverflow,
+                    ..
+                }) if !overflowed => {
                     overflowed = true;
                     let shown = self.view_for_request()?;
-                    let sent = shown.iter().fold(0u32, |n, e| n.saturating_add(e.weighed_tokens()));
+                    let sent = shown
+                        .iter()
+                        .fold(0u32, |n, e| n.saturating_add(e.weighed_tokens()));
                     let learned = self.ceiling.map_or(sent, |seen| seen.min(sent));
                     self.ceiling = Some(learned);
-                    let _ = self.queue.note(id, format!("the window was full ({status}): asking for a page"));
+                    let _ = self.queue.note(
+                        id,
+                        format!("the window was full ({status}): asking for a page"),
+                    );
                     messages = self.messages()?;
                     let dropped = trim_to_budget(&mut messages, self.working_at());
                     self.queue.window_full(id, dropped);
@@ -1606,7 +1885,11 @@ impl<P: Provider + Sync> Runner<P> {
                 rounds,
                 &asked_model,
                 request_images(&messages),
-                completion.reasoning.as_deref().map(estimate_text).unwrap_or(0),
+                completion
+                    .reasoning
+                    .as_deref()
+                    .map(estimate_text)
+                    .unwrap_or(0),
             );
             if self.halted(id) {
                 self.store.append(
@@ -1617,8 +1900,12 @@ impl<P: Provider + Sync> Runner<P> {
             }
             if plan_only {
                 self.keep_thinking(id, &completion)?;
-                self.store.append(EntryRole::Assistant, completion.content.clone())?;
-                messages.push(ChatMessage::new(Role::Assistant, completion.content.clone()));
+                self.store
+                    .append(EntryRole::Assistant, completion.content.clone())?;
+                messages.push(ChatMessage::new(
+                    Role::Assistant,
+                    completion.content.clone(),
+                ));
                 continue;
             }
             let ran_tools = base_rounds.saturating_add(rounds) < round_hard
@@ -1631,15 +1918,29 @@ impl<P: Provider + Sync> Runner<P> {
                     format!("[calling {} tool(s)]", completion.tool_calls.len()),
                 )?;
                 self.keep_thinking(id, &completion)?;
-                for call in completion.tool_calls.iter().filter(|c| c.function.name == ASK) {
-                    let args: Value = serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
-                    let question = args.get("question").and_then(|q| q.as_str()).unwrap_or("").to_string();
+                for call in completion
+                    .tool_calls
+                    .iter()
+                    .filter(|c| c.function.name == ASK)
+                {
+                    let args: Value =
+                        serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
+                    let question = args
+                        .get("question")
+                        .and_then(|q| q.as_str())
+                        .unwrap_or("")
+                        .to_string();
                     let said = self.wait_for_human(id, &question, "waiting for you").await;
                     self.store.append_answered(call.id.clone(), said.clone())?;
                     messages.push(ChatMessage::tool_result(call.id.clone(), said));
                 }
-                for call in completion.tool_calls.iter().filter(|c| c.function.name == REQUEST_IMAGE) {
-                    let args: Value = serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
+                for call in completion
+                    .tool_calls
+                    .iter()
+                    .filter(|c| c.function.name == REQUEST_IMAGE)
+                {
+                    let args: Value =
+                        serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
                     let reason = args
                         .get("reason")
                         .and_then(|q| q.as_str())
@@ -1649,19 +1950,29 @@ impl<P: Provider + Sync> Runner<P> {
                     let question = format!(
                         "This task needs a picture: {reason}\nAttach it on this row with s, paste the picture path into the draft, and press Enter. You can answer with words instead if you have no picture."
                     );
-                    let said = self.wait_for_human(id, &question, "waiting for a picture").await;
+                    let said = self
+                        .wait_for_human(id, &question, "waiting for a picture")
+                        .await;
                     self.store.append_answered(call.id.clone(), said.clone())?;
                     messages.push(ChatMessage::tool_result(call.id.clone(), said));
                 }
-                for call in completion.tool_calls.iter().filter(|c| c.function.name == SURFACE) {
-                    let args: Value = serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
+                for call in completion
+                    .tool_calls
+                    .iter()
+                    .filter(|c| c.function.name == SURFACE)
+                {
+                    let args: Value =
+                        serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
                     let part = args.get("part").and_then(Value::as_str).unwrap_or("all");
                     let said = match &self.surface {
                         Some(read) => read(part).unwrap_or_else(|why| format!("surface: {why}")),
                         None => String::from("surface: no live surface is attached to this launch"),
                     };
                     self.store.append_answered(call.id.clone(), said.clone())?;
-                    messages.push(ChatMessage::tool_result(call.id.clone(), truncate_output(&said)));
+                    messages.push(ChatMessage::tool_result(
+                        call.id.clone(),
+                        truncate_output(&said),
+                    ));
                 }
                 {
                     if let Some(tools) = &mut self.tools {
@@ -1677,22 +1988,38 @@ impl<P: Provider + Sync> Runner<P> {
                             .filter(|(_, call)| call.function.name != REQUEST_IMAGE)
                             .filter(|(_, call)| call.function.name != SURFACE)
                             .filter(|(_, call)| call.function.name != "look")
-                            .map(|(at, call)| (at, serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null)))
+                            .map(|(at, call)| {
+                                (
+                                    at,
+                                    serde_json::from_str(&call.function.arguments)
+                                        .unwrap_or(Value::Null),
+                                )
+                            })
                             .collect();
                         for (at, args) in &asked {
                             let call = &completion.tool_calls[*at];
-                            let _ = self.queue.note(id, act(&call.function.name, args, Some(&root)));
+                            let _ = self
+                                .queue
+                                .note(id, act(&call.function.name, args, Some(&root)));
                         }
                         let readings = asked.len() > 1
-                            && asked.iter().all(|(at, _)| matches!(completion.tool_calls[*at].function.name.as_str(), "read" | "search"));
-                        let mut outputs: Vec<pearl_tools::ToolOutput> = Vec::with_capacity(asked.len());
+                            && asked.iter().all(|(at, _)| {
+                                matches!(
+                                    completion.tool_calls[*at].function.name.as_str(),
+                                    "read" | "search"
+                                )
+                            });
+                        let mut outputs: Vec<pearl_tools::ToolOutput> =
+                            Vec::with_capacity(asked.len());
                         if readings {
                             let futures = asked.iter().map(|(at, args)| {
                                 let call = &completion.tool_calls[*at];
                                 tools.inspect(&call.function.name, args.clone())
                             });
                             for output in futures::future::join_all(futures).await {
-                                outputs.push(output.unwrap_or_else(|| pearl_tools::ToolOutput::err("not a reading tool")));
+                                outputs.push(output.unwrap_or_else(|| {
+                                    pearl_tools::ToolOutput::err("not a reading tool")
+                                }));
                             }
                         } else {
                             for (at, args) in &asked {
@@ -1700,8 +2027,13 @@ impl<P: Provider + Sync> Runner<P> {
                                 outputs.push(tools.call(&call.function.name, args.clone()).await);
                             }
                         }
-                        for call in completion.tool_calls.iter().filter(|c| c.function.name == "look") {
-                            let args: Value = serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
+                        for call in completion
+                            .tool_calls
+                            .iter()
+                            .filter(|c| c.function.name == "look")
+                        {
+                            let args: Value = serde_json::from_str(&call.function.arguments)
+                                .unwrap_or(Value::Null);
                             let _ = self.queue.note(id, "looking at a picture on this row");
                             let (said, refs, parts) = match look_image(&self.queue, id, &args) {
                                 Ok(found) => found,
@@ -1713,8 +2045,14 @@ impl<P: Provider + Sync> Runner<P> {
                                     seen.insert((image.label.clone(), image.fingerprint));
                                 }
                             }
-                            self.store.append_answered_with_images(call.id.clone(), said.clone(), refs)?;
-                            messages.push(ChatMessage::tool_result(call.id.clone(), said).with_images(parts));
+                            self.store.append_answered_with_images(
+                                call.id.clone(),
+                                said.clone(),
+                                refs,
+                            )?;
+                            messages.push(
+                                ChatMessage::tool_result(call.id.clone(), said).with_images(parts),
+                            );
                         }
                         let single_reminder = if asked.len() == 1 {
                             single_calls += 1;
@@ -1728,10 +2066,16 @@ impl<P: Provider + Sync> Runner<P> {
                             None
                         };
                         let total_outputs = outputs.len();
-                        if let Some(outcome) = asked
-                            .iter()
-                            .zip(outputs.iter())
-                            .find_map(|((at, _), output)| outcome_of(completion.tool_calls[*at].function.name.as_str(), output))
+                        if let Some(outcome) =
+                            asked
+                                .iter()
+                                .zip(outputs.iter())
+                                .find_map(|((at, _), output)| {
+                                    outcome_of(
+                                        completion.tool_calls[*at].function.name.as_str(),
+                                        output,
+                                    )
+                                })
                         {
                             self.queue.mark_round(id, outcome);
                         }
@@ -1747,7 +2091,8 @@ impl<P: Provider + Sync> Runner<P> {
                                     if let Some(path) = args.get("path").and_then(Value::as_str) {
                                         paths.push(path.to_string());
                                     }
-                                    if let Some(list) = args.get("paths").and_then(Value::as_array) {
+                                    if let Some(list) = args.get("paths").and_then(Value::as_array)
+                                    {
                                         for path in list.iter().filter_map(Value::as_str) {
                                             paths.push(path.to_string());
                                         }
@@ -1756,7 +2101,9 @@ impl<P: Provider + Sync> Runner<P> {
                                         if let Some((round, warned)) = seen_reads.get_mut(&path) {
                                             if !*warned {
                                                 *warned = true;
-                                                notes.push(format!("{path} was already read in round {round}"));
+                                                notes.push(format!(
+                                                    "{path} was already read in round {round}"
+                                                ));
                                             }
                                         } else {
                                             seen_reads.insert(path, (rounds, false));
@@ -1764,7 +2111,8 @@ impl<P: Provider + Sync> Runner<P> {
                                     }
                                 }
                                 "bash" => {
-                                    if let Some(command) = args.get("command").and_then(Value::as_str)
+                                    if let Some(command) =
+                                        args.get("command").and_then(Value::as_str)
                                         && let Some(nudge) = sed_range_nudge(command)
                                     {
                                         notes.push(nudge);
@@ -1777,14 +2125,16 @@ impl<P: Provider + Sync> Runner<P> {
                             {
                                 notes.push(reminder.clone());
                             }
-                            self.store.append_answered(call.id.clone(), output.content.clone())?;
+                            self.store
+                                .append_answered(call.id.clone(), output.content.clone())?;
                             let mut said = truncate_output(&output.content);
                             for note in notes {
                                 said.push_str(&format!("\n[the loop: {note}]"));
                             }
                             messages.push(ChatMessage::tool_result(call.id.clone(), said));
                         }
-                        self.queue.add_time(id, tools_began.elapsed().as_millis() as u64);
+                        self.queue
+                            .add_time(id, tools_began.elapsed().as_millis() as u64);
                         self.name_topic_work(id);
                     }
                 }
@@ -1795,15 +2145,22 @@ impl<P: Provider + Sync> Runner<P> {
             }
 
             self.keep_thinking(id, &completion)?;
-            self.store.append(EntryRole::Assistant, completion.content.clone())?;
+            self.store
+                .append(EntryRole::Assistant, completion.content.clone())?;
             self.keep_facts(id)?;
             let wrote_a_page = facts::carry(&completion.content).is_some();
             if wrote_a_page {
                 self.take_page(id, rounds, &completion.content)?;
             }
-            let mut said = if wrote_a_page { facts::without_page(&completion.content) } else { completion.content.clone() };
+            let mut said = if wrote_a_page {
+                facts::without_page(&completion.content)
+            } else {
+                completion.content.clone()
+            };
             if said.trim().is_empty() && base_rounds.saturating_add(rounds) >= round_hard {
-                said = String::from("stopped at the hard round limit without a written answer; the log keeps the rounds above");
+                said = String::from(
+                    "stopped at the hard round limit without a written answer; the log keeps the rounds above",
+                );
             }
             if wrote_a_page && said.trim().is_empty() {
                 messages = self.messages()?;
@@ -1843,9 +2200,13 @@ impl<P: Provider + Sync> Runner<P> {
             }
             match self.queue.get(id).map(|n| n.state) {
                 Some(pearl_core::NodeState::Running) => {
-                    return String::from("ask: the human has answered; their answer is the next message");
+                    return String::from(
+                        "ask: the human has answered; their answer is the next message",
+                    );
                 }
-                Some(pearl_core::NodeState::Queued) | Some(pearl_core::NodeState::Paused) | Some(pearl_core::NodeState::AwaitingInput) => {}
+                Some(pearl_core::NodeState::Queued)
+                | Some(pearl_core::NodeState::Paused)
+                | Some(pearl_core::NodeState::AwaitingInput) => {}
                 _ => {
                     self.asking = None;
                     return String::from("ask: the task ended before the question was answered");
@@ -1889,7 +2250,11 @@ impl<P: Provider + Sync> Runner<P> {
                 let text = if images.is_empty() {
                     text
                 } else {
-                    let labels = images.iter().map(|i| format!("图{} {}", i.label, i.name)).collect::<Vec<_>>().join(", ");
+                    let labels = images
+                        .iter()
+                        .map(|i| format!("图{} {}", i.label, i.name))
+                        .collect::<Vec<_>>()
+                        .join(", ");
                     format!("{text}\n\n[attached: {labels}]")
                 };
                 let message = if images.is_empty() {
@@ -1898,7 +2263,8 @@ impl<P: Provider + Sync> Runner<P> {
                 } else {
                     let (parts, missing) = image_parts(&images);
                     let said = with_missing(text.clone(), missing);
-                    self.store.append_with_images(EntryRole::User, said.clone(), images)?;
+                    self.store
+                        .append_with_images(EntryRole::User, said.clone(), images)?;
                     ChatMessage::new(Role::User, said).with_images(parts)
                 };
                 read.push(message);
@@ -1917,7 +2283,10 @@ impl<P: Provider + Sync> Runner<P> {
     /// at a row no loop was standing on. The human answered, the row said it
     /// was running, and the round never moved again.
     fn halted(&self, id: NodeId) -> bool {
-        !matches!(self.queue.get(id).map(|node| node.state), Some(NodeState::Running | NodeState::AwaitingInput))
+        !matches!(
+            self.queue.get(id).map(|node| node.state),
+            Some(NodeState::Running | NodeState::AwaitingInput)
+        )
     }
 
     /// Drain the queue, running every dispatchable task in order.
@@ -1972,10 +2341,16 @@ fn answer_note(content: &str) -> String {
 /// folded: the system statement and the tool schemas. After a fold the cache
 /// can still serve this much; predicting zero was needlessly pessimistic.
 fn static_prefix_tokens(messages: &[ChatMessage], specs: &[pearl_provider::ToolSpec]) -> u32 {
-    let system = messages.first().filter(|m| m.role == Role::System).map(|m| estimate_text(&m.content)).unwrap_or(0);
+    let system = messages
+        .first()
+        .filter(|m| m.role == Role::System)
+        .map(|m| estimate_text(&m.content))
+        .unwrap_or(0);
     let tools = specs.iter().fold(0u32, |sum, spec| {
         let args = serde_json::to_string(&spec.parameters).unwrap_or_default();
-        sum.saturating_add(estimate_text(&spec.name)).saturating_add(estimate_text(&spec.description)).saturating_add(estimate_text(&args))
+        sum.saturating_add(estimate_text(&spec.name))
+            .saturating_add(estimate_text(&spec.description))
+            .saturating_add(estimate_text(&args))
     });
     system.saturating_add(tools)
 }
@@ -1989,11 +2364,24 @@ fn predict_estimate(
     static_prefix: u32,
 ) -> pearl_cost::Estimate {
     let Some(previous) = bills.last() else {
-        return pearl_cost::Estimate { up: view, down: 300, ms: 2_000, ..Default::default() };
+        return pearl_cost::Estimate {
+            up: view,
+            down: 300,
+            ms: 2_000,
+            ..Default::default()
+        };
     };
-    let ratio = if previous_view > 0 { f64::from(previous.cost.up) / f64::from(previous_view) } else { 1.0 };
+    let ratio = if previous_view > 0 {
+        f64::from(previous.cost.up) / f64::from(previous_view)
+    } else {
+        1.0
+    };
     let up = (f64::from(view) * ratio).round() as u32;
-    let cached = if cache_reset { static_prefix.min(up) } else { previous.cost.up.min(up) };
+    let cached = if cache_reset {
+        static_prefix.min(up)
+    } else {
+        previous.cost.up.min(up)
+    };
     let recent: Vec<&pearl_cost::Bill> = bills.iter().rev().take(5).collect();
     let mut downs: Vec<u32> = recent.iter().map(|b| b.cost.down).collect();
     let mut times: Vec<u64> = recent.iter().map(|b| b.cost.ms).collect();
@@ -2006,11 +2394,21 @@ fn predict_estimate(
     let max_down = *downs.last().unwrap_or(&0);
     let max_ms = *times.last().unwrap_or(&0);
     let (down, ms) = if closing {
-        ((avg_down * 3).max(u64::from(max_down) * 2).min(u64::from(u32::MAX)) as u32, (avg_ms * 2).max(max_ms + max_ms / 2))
+        (
+            (avg_down * 3)
+                .max(u64::from(max_down) * 2)
+                .min(u64::from(u32::MAX)) as u32,
+            (avg_ms * 2).max(max_ms + max_ms / 2),
+        )
     } else {
         (median_down, median_ms)
     };
-    pearl_cost::Estimate { up, cached, down, ms }
+    pearl_cost::Estimate {
+        up,
+        cached,
+        down,
+        ms,
+    }
 }
 /// Whether a provider failure is worth another request. A refusal the
 /// endpoint meant (bad request, auth, context overflow, thinking dialect) is
@@ -2019,8 +2417,12 @@ fn retryable_provider_error(error: &ProviderError) -> bool {
     match error {
         ProviderError::Transport(_) | ProviderError::EmptyResponse => true,
         ProviderError::Refused { status, kind, .. } => {
-            !matches!(kind, RefusalKind::ContextOverflow | RefusalKind::ThinkingField | RefusalKind::ThinkingRung)
-                && matches!(*status, 408 | 409 | 425 | 429 | 500..=599)
+            !matches!(
+                kind,
+                RefusalKind::ContextOverflow
+                    | RefusalKind::ThinkingField
+                    | RefusalKind::ThinkingRung
+            ) && matches!(*status, 408 | 409 | 425 | 429 | 500..=599)
         }
         ProviderError::Decode(_) => false,
     }
@@ -2036,7 +2438,12 @@ fn fold_request(messages: &[ChatMessage], point: u32) -> (Vec<ChatMessage>, pear
         return (out, pearl_context::Folded::default());
     }
     let rule = Fold::new(KEEP_RESULTS, RESULT_STEP, point);
-    let folded = fold_results(&mut out, |m| (m.role == Role::Tool).then_some((None, m.content.as_str())), |m| &mut m.content, &rule);
+    let folded = fold_results(
+        &mut out,
+        |m| (m.role == Role::Tool).then_some((None, m.content.as_str())),
+        |m| &mut m.content,
+        &rule,
+    );
     (out, folded)
 }
 
@@ -2048,9 +2455,18 @@ fn trim_to_budget(messages: &mut Vec<ChatMessage>, budget: u32) -> usize {
     let weigh = |m: &ChatMessage| estimate_text(&m.content);
     let has_system = messages.first().is_some_and(|m| m.role == Role::System);
     let keep_first = if has_system {
-        messages.iter().enumerate().skip(1).find(|(_, m)| m.role == Role::User && m.tool_calls.is_empty()).map(|(i, _)| i)
+        messages
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find(|(_, m)| m.role == Role::User && m.tool_calls.is_empty())
+            .map(|(i, _)| i)
     } else {
-        messages.iter().enumerate().find(|(_, m)| m.role == Role::User && m.tool_calls.is_empty()).map(|(i, _)| i)
+        messages
+            .iter()
+            .enumerate()
+            .find(|(_, m)| m.role == Role::User && m.tool_calls.is_empty())
+            .map(|(i, _)| i)
     };
     let mut dropped = 0usize;
     loop {
@@ -2101,8 +2517,15 @@ fn work(completion: &Completion, root: Option<&Path>) -> String {
         said.push(format!("+{rest}"));
     }
     let together = completion.tool_calls.len() > 1
-        && completion.tool_calls.iter().all(|call| matches!(call.function.name.as_str(), "read" | "search"));
-    let line = if together { format!("{} (together)", said.join(", ")) } else { said.join(", ") };
+        && completion
+            .tool_calls
+            .iter()
+            .all(|call| matches!(call.function.name.as_str(), "read" | "search"));
+    let line = if together {
+        format!("{} (together)", said.join(", "))
+    } else {
+        said.join(", ")
+    };
     pearl_core::one_line(&line)
 }
 
@@ -2134,19 +2557,29 @@ fn exit_code_of(content: &str) -> Option<i32> {
         None => head,
     };
     let rest = head.strip_prefix("exit ")?;
-    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '-').collect();
+    let digits: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '-')
+        .collect();
     digits.parse().ok()
 }
 
 fn act(tool: &str, args: &Value, root: Option<&Path>) -> String {
     const TELLING: [&str; 5] = ["command", "text", "path", "pattern", "query"];
-    let range = match (args.get("offset").and_then(Value::as_u64), args.get("limit").and_then(Value::as_u64)) {
+    let range = match (
+        args.get("offset").and_then(Value::as_u64),
+        args.get("limit").and_then(Value::as_u64),
+    ) {
         (Some(from), Some(count)) => format!(":{from}-{}", from + count.saturating_sub(1)),
         (Some(from), None) => format!(":{from}-"),
         _ => String::new(),
     };
     if let Some(paths) = args.get("paths").and_then(Value::as_array) {
-        let named: Vec<String> = paths.iter().filter_map(Value::as_str).map(|path| format!("{}{}", from_root(path, root), range)).collect();
+        let named: Vec<String> = paths
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|path| format!("{}{}", from_root(path, root), range))
+            .collect();
         if !named.is_empty() {
             return format!("{tool} {}", named.join(", "));
         }
@@ -2182,7 +2615,10 @@ fn without_own_cd(command: &str, root: Option<&Path>) -> String {
     let here = match root {
         Some(root) => {
             let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-            root == Path::new(dir) || std::fs::canonicalize(dir).map(|was| was == root).unwrap_or(false)
+            root == Path::new(dir)
+                || std::fs::canonicalize(dir)
+                    .map(|was| was == root)
+                    .unwrap_or(false)
         }
         None => false,
     };
@@ -2208,8 +2644,14 @@ fn from_root(path: &str, root: Option<&Path>) -> String {
     if !name.has_root() {
         return path.to_string();
     }
-    let roots = [root.to_path_buf(), std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())];
-    let names = [name.to_path_buf(), std::fs::canonicalize(name).unwrap_or_else(|_| name.to_path_buf())];
+    let roots = [
+        root.to_path_buf(),
+        std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()),
+    ];
+    let names = [
+        name.to_path_buf(),
+        std::fs::canonicalize(name).unwrap_or_else(|_| name.to_path_buf()),
+    ];
     for under in &roots {
         for it in &names {
             if let Ok(inside) = it.strip_prefix(under) {
@@ -2224,7 +2666,11 @@ fn from_root(path: &str, root: Option<&Path>) -> String {
 
 /// The last name of a path, for a note that has no room for the whole of it.
 fn last_name(path: &str) -> String {
-    path.trim_end_matches('/').rsplit('/').next().unwrap_or(path).to_string()
+    path.trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or(path)
+        .to_string()
 }
 
 /// The log as the request it came from. A message that asked for tools comes
@@ -2241,7 +2687,10 @@ fn last_name(path: &str) -> String {
 /// what it promised and what it was billed. A row is read by every row after
 /// it in the line, so this is what a line pays for its history: two messages
 /// and a line, not thirty rounds.
-fn collapsed(view: Vec<Entry>, handovers: &std::collections::HashMap<String, String>) -> Vec<Entry> {
+fn collapsed(
+    view: Vec<Entry>,
+    handovers: &std::collections::HashMap<String, String>,
+) -> Vec<Entry> {
     let mut out: Vec<Entry> = Vec::with_capacity(view.len());
     let mut iter = view.into_iter().peekable();
     while let Some(first) = iter.next() {
@@ -2250,7 +2699,10 @@ fn collapsed(view: Vec<Entry>, handovers: &std::collections::HashMap<String, Str
             continue;
         };
         let mut run = vec![first];
-        while iter.peek().is_some_and(|next| next.task.as_deref() == Some(task.as_str())) {
+        while iter
+            .peek()
+            .is_some_and(|next| next.task.as_deref() == Some(task.as_str()))
+        {
             if let Some(next) = iter.next() {
                 run.push(next);
             }
@@ -2293,8 +2745,15 @@ fn image_parts(images: &[pearl_image::ImageRef]) -> (Vec<ImagePart>, Vec<String>
     let mut missing = Vec::new();
     for reference in images {
         match std::fs::read(&reference.path) {
-            Ok(bytes) if reference.matches(&bytes) => parts.push(ImagePart::new(reference.label.clone(), reference.mime.as_str(), bytes)),
-            Ok(_) => missing.push(format!("{} changed on disk since it was attached", reference.name)),
+            Ok(bytes) if reference.matches(&bytes) => parts.push(ImagePart::new(
+                reference.label.clone(),
+                reference.mime.as_str(),
+                bytes,
+            )),
+            Ok(_) => missing.push(format!(
+                "{} changed on disk since it was attached",
+                reference.name
+            )),
             Err(_) => missing.push(format!("{} is no longer on disk", reference.name)),
         }
     }
@@ -2305,16 +2764,28 @@ fn wire_images(entry: &Entry) -> (Vec<ImagePart>, Vec<String>) {
     image_parts(&entry.images)
 }
 
-fn look_image(queue: &Queue, id: NodeId, args: &Value) -> Result<(String, Vec<pearl_image::ImageRef>, Vec<ImagePart>), String> {
+fn look_image(
+    queue: &Queue,
+    id: NodeId,
+    args: &Value,
+) -> Result<(String, Vec<pearl_image::ImageRef>, Vec<ImagePart>), String> {
     let label = args.get("label").and_then(Value::as_str);
     let name = args.get("name").and_then(Value::as_str);
-    let found = queue.images(id).into_iter().find(|image| label.is_some_and(|l| image.label == l) || name.is_some_and(|n| image.name == n));
+    let found = queue.images(id).into_iter().find(|image| {
+        label.is_some_and(|l| image.label == l) || name.is_some_and(|n| image.name == n)
+    });
     let Some(reference) = found else {
-        return Err(String::from("no picture on this row has that label or name"));
+        return Err(String::from(
+            "no picture on this row has that label or name",
+        ));
     };
-    let bytes = std::fs::read(&reference.path).map_err(|_| format!("{} is no longer on disk", reference.name))?;
+    let bytes = std::fs::read(&reference.path)
+        .map_err(|_| format!("{} is no longer on disk", reference.name))?;
     if !reference.matches(&bytes) {
-        return Err(format!("{} changed on disk since it was attached", reference.name));
+        return Err(format!(
+            "{} changed on disk since it was attached",
+            reference.name
+        ));
     }
     let said = format!("looked at 图{} {}", reference.label, reference.name);
     let part = ImagePart::new(reference.label.clone(), reference.mime.as_str(), bytes);
@@ -2322,7 +2793,9 @@ fn look_image(queue: &Queue, id: NodeId, args: &Value) -> Result<(String, Vec<pe
 }
 
 fn request_images(messages: &[ChatMessage]) -> u32 {
-    messages.iter().fold(0u32, |n, m| n.saturating_add(m.image_parts.len() as u32))
+    messages
+        .iter()
+        .fold(0u32, |n, m| n.saturating_add(m.image_parts.len() as u32))
 }
 
 fn with_missing(content: String, missing: Vec<String>) -> String {
@@ -2330,7 +2803,11 @@ fn with_missing(content: String, missing: Vec<String>) -> String {
         return content;
     }
     let note = format!("[pictures not sent: {}]", missing.join("; "));
-    if content.trim().is_empty() { note } else { format!("{content}\n{note}") }
+    if content.trim().is_empty() {
+        note
+    } else {
+        format!("{content}\n{note}")
+    }
 }
 
 /// What replay needs to know before it can build a single message: which
@@ -2369,7 +2846,12 @@ impl ReplayPlan {
                 }
             }
         }
-        Self { newest_system, answered, asked, parsed }
+        Self {
+            newest_system,
+            answered,
+            asked,
+            parsed,
+        }
     }
 }
 
@@ -2385,16 +2867,25 @@ fn skipped(entry: &Entry, newest_system: Option<u64>) -> bool {
 /// borrowed, so the entries are not cloned wholesale; each surviving message
 /// takes only the text it needs.
 pub fn replay(entries: &[Entry]) -> Vec<ChatMessage> {
-    let ReplayPlan { newest_system, answered, asked, parsed } = ReplayPlan::build(entries);
+    let ReplayPlan {
+        newest_system,
+        answered,
+        asked,
+        parsed,
+    } = ReplayPlan::build(entries);
     let mut parsed = parsed.into_iter().peekable();
     let mut messages = Vec::with_capacity(entries.len());
     for (at, entry) in entries.iter().enumerate() {
-        let calls = parsed.next_if(|(index, _)| *index == at).map(|(_, calls)| calls);
+        let calls = parsed
+            .next_if(|(index, _)| *index == at)
+            .map(|(_, calls)| calls);
         if skipped(entry, newest_system) {
             continue;
         }
         if entry.role == EntryRole::Tool {
-            let Some(call) = entry.call.as_deref() else { continue };
+            let Some(call) = entry.call.as_deref() else {
+                continue;
+            };
             if asked.contains(call) {
                 messages.push(tool_message(entry, call.to_owned()));
             }
@@ -2402,17 +2893,25 @@ pub fn replay(entries: &[Entry]) -> Vec<ChatMessage> {
         }
         match calls.filter(|calls| !calls.is_empty()) {
             Some(calls) => {
-                let calls: Vec<ToolCall> = calls.into_iter().filter(|call| answered.contains(call.id.as_str())).collect();
+                let calls: Vec<ToolCall> = calls
+                    .into_iter()
+                    .filter(|call| answered.contains(call.id.as_str()))
+                    .collect();
                 if calls.is_empty() {
                     if !entry.content.trim().is_empty() {
-                        messages.push(ChatMessage::new(provider_role(entry.role), entry.content.clone()));
+                        messages.push(ChatMessage::new(
+                            provider_role(entry.role),
+                            entry.content.clone(),
+                        ));
                     }
                 } else {
                     messages.push(ChatMessage::assistant_calls(calls));
                 }
             }
             None => {
-                if let Some(message) = plain_message(entry.role, &entry.images, entry.content.clone()) {
+                if let Some(message) =
+                    plain_message(entry.role, &entry.images, entry.content.clone())
+                {
                     messages.push(message);
                 }
             }
@@ -2424,16 +2923,25 @@ pub fn replay(entries: &[Entry]) -> Vec<ChatMessage> {
 /// The same replay, taking ownership of entries so their text moves into the
 /// wire messages instead of being copied once more.
 pub fn replay_owned(entries: Vec<Entry>) -> Vec<ChatMessage> {
-    let ReplayPlan { newest_system, answered, asked, parsed } = ReplayPlan::build(&entries);
+    let ReplayPlan {
+        newest_system,
+        answered,
+        asked,
+        parsed,
+    } = ReplayPlan::build(&entries);
     let mut parsed = parsed.into_iter().peekable();
     let mut messages = Vec::with_capacity(entries.len());
     for (at, entry) in entries.into_iter().enumerate() {
-        let calls = parsed.next_if(|(index, _)| *index == at).map(|(_, calls)| calls);
+        let calls = parsed
+            .next_if(|(index, _)| *index == at)
+            .map(|(_, calls)| calls);
         if skipped(&entry, newest_system) {
             continue;
         }
         if entry.role == EntryRole::Tool {
-            let Some(call) = entry.call.as_deref() else { continue };
+            let Some(call) = entry.call.as_deref() else {
+                continue;
+            };
             if asked.contains(call) {
                 messages.push(tool_message(&entry, call.to_owned()));
             }
@@ -2441,7 +2949,10 @@ pub fn replay_owned(entries: Vec<Entry>) -> Vec<ChatMessage> {
         }
         match calls.filter(|calls| !calls.is_empty()) {
             Some(calls) => {
-                let calls: Vec<ToolCall> = calls.into_iter().filter(|call| answered.contains(call.id.as_str())).collect();
+                let calls: Vec<ToolCall> = calls
+                    .into_iter()
+                    .filter(|call| answered.contains(call.id.as_str()))
+                    .collect();
                 if calls.is_empty() {
                     if !entry.content.trim().is_empty() {
                         messages.push(ChatMessage::new(provider_role(entry.role), entry.content));
@@ -2462,16 +2973,30 @@ pub fn replay_owned(entries: Vec<Entry>) -> Vec<ChatMessage> {
 
 /// One ordinary text message, with its pictures and the note for any picture
 /// that is gone from disk. Empty text with no pictures is no message at all.
-fn plain_message(role: EntryRole, images: &[pearl_image::ImageRef], content: String) -> Option<ChatMessage> {
-    let (parts, missing) = if images.is_empty() { (Vec::new(), Vec::new()) } else { image_parts(images) };
+fn plain_message(
+    role: EntryRole,
+    images: &[pearl_image::ImageRef],
+    content: String,
+) -> Option<ChatMessage> {
+    let (parts, missing) = if images.is_empty() {
+        (Vec::new(), Vec::new())
+    } else {
+        image_parts(images)
+    };
     let text = with_missing(content, missing);
-    (!text.trim().is_empty() || !parts.is_empty()).then(|| ChatMessage::new(provider_role(role), text).with_images(parts))
+    (!text.trim().is_empty() || !parts.is_empty())
+        .then(|| ChatMessage::new(provider_role(role), text).with_images(parts))
 }
 
 /// A tool result answering `call`, truncated and carrying its pictures.
 fn tool_message(entry: &Entry, call: String) -> ChatMessage {
-    let (parts, missing) = if entry.images.is_empty() { (Vec::new(), Vec::new()) } else { wire_images(entry) };
-    ChatMessage::tool_result(call, with_missing(truncate_output(&entry.content), missing)).with_images(parts)
+    let (parts, missing) = if entry.images.is_empty() {
+        (Vec::new(), Vec::new())
+    } else {
+        wire_images(entry)
+    };
+    ChatMessage::tool_result(call, with_missing(truncate_output(&entry.content), missing))
+        .with_images(parts)
 }
 
 fn provider_role(role: EntryRole) -> Role {
@@ -2506,7 +3031,10 @@ mod image_replay_tests {
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].content, "why 图1?");
         assert_eq!(messages[0].image_parts.len(), 1);
-        assert_eq!(messages[0].image_parts[0].data_url(), "data:image/png;base64,TWFu");
+        assert_eq!(
+            messages[0].image_parts[0].data_url(),
+            "data:image/png;base64,TWFu"
+        );
     }
 
     #[test]
@@ -2534,7 +3062,11 @@ mod image_replay_tests {
         let messages = replay(&[entry]);
 
         assert_eq!(messages[0].image_parts.len(), 0);
-        assert!(messages[0].content.contains("shot.png is no longer on disk"));
+        assert!(
+            messages[0]
+                .content
+                .contains("shot.png is no longer on disk")
+        );
     }
 }
 
@@ -2564,6 +3096,12 @@ impl<P: Provider + Send + Sync + 'static> Worker for Runner<P> {
     }
 
     fn advance(&mut self) -> impl std::future::Future<Output = Result<bool, RunnerError>> + Send {
-        async move { if self.claims.is_some() { Ok(self.step_claimed().await?.is_some()) } else { Ok(Runner::step(self).await?.is_some()) } }
+        async move {
+            if self.claims.is_some() {
+                Ok(self.step_claimed().await?.is_some())
+            } else {
+                Ok(Runner::step(self).await?.is_some())
+            }
+        }
     }
 }

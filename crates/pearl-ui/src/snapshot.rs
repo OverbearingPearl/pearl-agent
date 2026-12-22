@@ -75,14 +75,23 @@ impl SurfaceFeed {
 /// and nothing outside the `App` is touched.
 pub fn snapshot(app: &App, width: u16, height: u16) -> Snapshot {
     let mut terminal = crate::test_terminal(width, height);
-    terminal.draw(|frame| crate::surface::draw(app, frame)).expect("draw");
-    snapshot_of(app, terminal.backend().buffer(), &Arc::new(Mutex::new(None)))
+    terminal
+        .draw(|frame| crate::surface::draw(app, frame))
+        .expect("draw");
+    snapshot_of(
+        app,
+        terminal.backend().buffer(),
+        &Arc::new(Mutex::new(None)),
+    )
 }
 
 /// One snapshot's text, by part: `screen` is the frame alone, `report` the
 /// whole focused document, `list` every row, and `all` the three together.
 pub fn snapshot_text(snapshot: &Snapshot, part: &str) -> Result<String, String> {
-    let head = format!("surface {}x{} view={}", snapshot.width, snapshot.height, snapshot.view);
+    let head = format!(
+        "surface {}x{} view={}",
+        snapshot.width, snapshot.height, snapshot.view
+    );
     match part {
         "all" => Ok(format!(
             "{head}\n--- screen ---\n{}\n--- report ({} lines) ---\n{}\n--- list ({} rows) ---\n{}",
@@ -95,7 +104,9 @@ pub fn snapshot_text(snapshot: &Snapshot, part: &str) -> Result<String, String> 
         "screen" => Ok(format!("{head}\n{}", snapshot.frame)),
         "report" => Ok(snapshot.report.clone()),
         "list" => Ok(snapshot.list.clone()),
-        other => Err(format!("unknown part `{other}`: pass all, screen, report, or list")),
+        other => Err(format!(
+            "unknown part `{other}`: pass all, screen, report, or list"
+        )),
     }
 }
 
@@ -114,19 +125,34 @@ fn snapshot_of(app: &App, buffer: &Buffer, kept: &Arc<Mutex<Option<Flattened>>>)
     let report = match crate::view::cached_report_lines(app) {
         Some(rows) => {
             let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
-            let unchanged = kept.as_ref().is_some_and(|last| last.width == area.width && Arc::ptr_eq(&last.rows, &rows));
+            let unchanged = kept
+                .as_ref()
+                .is_some_and(|last| last.width == area.width && Arc::ptr_eq(&last.rows, &rows));
             if unchanged {
-                kept.as_ref().map(|last| last.text.clone()).unwrap_or_default()
+                kept.as_ref()
+                    .map(|last| last.text.clone())
+                    .unwrap_or_default()
             } else {
                 let text = plain_lines(&rows);
-                *kept = Some(Flattened { rows, width: area.width, text: text.clone() });
+                *kept = Some(Flattened {
+                    rows,
+                    width: area.width,
+                    text: text.clone(),
+                });
                 text
             }
         }
         None => String::new(),
     };
     let list = (*crate::view::cached_list_text(app, area.width.saturating_sub(6) as usize)).clone();
-    Snapshot { width: area.width, height: area.height, view: view_name(app), frame: frame_text(buffer), report, list }
+    Snapshot {
+        width: area.width,
+        height: area.height,
+        view: view_name(app),
+        frame: frame_text(buffer),
+        report,
+        list,
+    }
 }
 
 /// Which screen the surface is showing, in the precedence the draw uses.
@@ -167,5 +193,14 @@ fn frame_text(buffer: &Buffer) -> String {
 }
 
 fn plain_lines(lines: &[Line<'static>]) -> String {
-    lines.iter().map(|line| line.spans.iter().map(|span| span.content.as_ref()).collect::<String>()).collect::<Vec<_>>().join("\n")
+    lines
+        .iter()
+        .map(|line| {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }

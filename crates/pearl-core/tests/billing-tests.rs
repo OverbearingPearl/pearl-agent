@@ -15,7 +15,17 @@ fn given_a_task_that_ran_twice_when_its_cost_is_read_then_it_holds_both_rounds()
     q.charge(id, Cost::round(1000, 100, 500));
     q.charge(id, Cost::round(500, 50, 250));
     let cost = q.get(id).unwrap().cost;
-    assert_eq!(cost, Cost { up: 1500, down: 150, ms: 750, rounds: 2, cached: 0, ..Cost::default() });
+    assert_eq!(
+        cost,
+        Cost {
+            up: 1500,
+            down: 150,
+            ms: 750,
+            rounds: 2,
+            cached: 0,
+            ..Cost::default()
+        }
+    );
 }
 
 #[rstest]

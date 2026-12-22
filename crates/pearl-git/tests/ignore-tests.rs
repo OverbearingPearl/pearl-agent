@@ -17,11 +17,23 @@ fn all_lines() -> Vec<&'static str> {
 fn given_a_new_repository_when_checked_then_every_runtime_line_is_reported_missing() {
     let dir = repo();
     let gaps = missing(dir.path());
-    assert_eq!(gaps.len(), 1, "a new repository should report its missing rules");
+    assert_eq!(
+        gaps.len(),
+        1,
+        "a new repository should report its missing rules"
+    );
     for line in all_lines() {
-        assert!(gaps[0].lines.contains(&line), "{line} was not reported missing");
+        assert!(
+            gaps[0].lines.contains(&line),
+            "{line} was not reported missing"
+        );
     }
-    assert_eq!(gaps[0].gitignore, std::fs::canonicalize(dir.path()).unwrap().join(".gitignore"));
+    assert_eq!(
+        gaps[0].gitignore,
+        std::fs::canonicalize(dir.path())
+            .unwrap()
+            .join(".gitignore")
+    );
 }
 
 #[rstest]
@@ -31,32 +43,65 @@ fn given_missing_rules_when_added_then_each_probe_is_ignored_and_a_second_add_ch
     let lines = gaps[0].lines.clone();
     assert_eq!(add(dir.path(), &lines).unwrap(), lines.len());
     for rule in RULES {
-        assert!(ignored(dir.path(), rule.probe), "{} was not ignored after add", rule.probe);
+        assert!(
+            ignored(dir.path(), rule.probe),
+            "{} was not ignored after add",
+            rule.probe
+        );
     }
-    assert!(missing(dir.path()).is_empty(), "a fixed repository still reports missing rules");
+    assert!(
+        missing(dir.path()).is_empty(),
+        "a fixed repository still reports missing rules"
+    );
     let before = std::fs::read_to_string(dir.path().join(".gitignore")).unwrap();
-    assert_eq!(add(dir.path(), &lines).unwrap(), 0, "a second add wrote lines again");
-    assert_eq!(std::fs::read_to_string(dir.path().join(".gitignore")).unwrap(), before);
+    assert_eq!(
+        add(dir.path(), &lines).unwrap(),
+        0,
+        "a second add wrote lines again"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(".gitignore")).unwrap(),
+        before
+    );
     for line in all_lines() {
-        assert!(before.lines().any(|have| have == line), "{line} missing from .gitignore:\n{before}");
+        assert!(
+            before.lines().any(|have| have == line),
+            "{line} missing from .gitignore:\n{before}"
+        );
     }
 }
 
 #[rstest]
-fn given_an_existing_ignore_file_when_updated_then_its_text_kept_and_only_missing_lines_are_added() {
+fn given_an_existing_ignore_file_when_updated_then_its_text_kept_and_only_missing_lines_are_added()
+{
     let dir = repo();
     let original = "target/\n.pearl-*\npearl-log.jsonl";
     std::fs::write(dir.path().join(".gitignore"), original).unwrap();
     let gaps = missing(dir.path());
     assert_eq!(gaps.len(), 1);
-    assert!(!gaps[0].lines.contains(&".pearl-*"), "an existing scratch rule was reported missing");
-    assert!(!gaps[0].lines.contains(&"pearl-log.jsonl"), "an existing log rule was reported missing");
-    assert!(gaps[0].lines.contains(&"pearl-state.jsonl"), "the state rule was not reported missing");
+    assert!(
+        !gaps[0].lines.contains(&".pearl-*"),
+        "an existing scratch rule was reported missing"
+    );
+    assert!(
+        !gaps[0].lines.contains(&"pearl-log.jsonl"),
+        "an existing log rule was reported missing"
+    );
+    assert!(
+        gaps[0].lines.contains(&"pearl-state.jsonl"),
+        "the state rule was not reported missing"
+    );
     add(dir.path(), &gaps[0].lines).unwrap();
     let after = std::fs::read_to_string(dir.path().join(".gitignore")).unwrap();
-    assert!(after.starts_with(original), "the existing .gitignore text was not kept:\n{after}");
+    assert!(
+        after.starts_with(original),
+        "the existing .gitignore text was not kept:\n{after}"
+    );
     for line in gaps[0].lines.clone() {
-        assert!(after.lines().any(|have| have == line), "{line} was not appended:\n{after}");
+        assert!(
+            after.lines().any(|have| have == line),
+            "{line} was not appended:\n{after}"
+        );
     }
     assert!(missing(dir.path()).is_empty());
 }
@@ -67,14 +112,32 @@ fn given_a_runtime_ruleset_when_checked_then_scratch_is_hidden_and_logs_stay_vis
     let lines = all_lines();
     add(dir.path(), &lines).unwrap();
     for rule in RULES {
-        assert!(rule.line.starts_with(".pearl-") || rule.line.starts_with("pearl-"), "ignore line is not Pearl-prefixed: {}", rule.line);
+        assert!(
+            rule.line.starts_with(".pearl-") || rule.line.starts_with("pearl-"),
+            "ignore line is not Pearl-prefixed: {}",
+            rule.line
+        );
         match rule.kind {
-            Kind::Scratch => assert!(rule.line.starts_with(".pearl-"), "scratch line is not hidden: {}", rule.line),
-            Kind::Record => assert!(!rule.line.starts_with('.'), "growing record line is hidden: {}", rule.line),
+            Kind::Scratch => assert!(
+                rule.line.starts_with(".pearl-"),
+                "scratch line is not hidden: {}",
+                rule.line
+            ),
+            Kind::Record => assert!(
+                !rule.line.starts_with('.'),
+                "growing record line is hidden: {}",
+                rule.line
+            ),
         }
     }
-    assert!(!ignored(dir.path(), "pearl-config.toml"), "configuration was swept into the ignore rules");
-    assert!(!ignored(dir.path(), "config/pearl.toml"), "configuration was swept into the ignore rules");
+    assert!(
+        !ignored(dir.path(), "pearl-config.toml"),
+        "configuration was swept into the ignore rules"
+    );
+    assert!(
+        !ignored(dir.path(), "config/pearl.toml"),
+        "configuration was swept into the ignore rules"
+    );
 }
 
 #[rstest]
@@ -82,16 +145,33 @@ fn given_a_repository_with_a_submodule_when_checked_then_both_are_reported_and_f
     let sub = repo();
     let sup = repo();
     let sub_text = sub.path().to_string_lossy().to_string();
-    git(sup.path(), &["submodule", "add", "-q", &sub_text, "libs/sub"]);
+    git(
+        sup.path(),
+        &["submodule", "add", "-q", &sub_text, "libs/sub"],
+    );
     git(sup.path(), &["commit", "-qm", "add sub"]);
 
     let gaps = missing(sup.path());
-    assert_eq!(gaps.len(), 2, "the superproject and its submodule should both be reported: {gaps:?}");
-    let sub_gap = gaps.iter().find(|gap| gap.name == "sub").expect("submodule gap missing");
-    assert_eq!(add(&sub_gap.root, &sub_gap.lines).unwrap(), sub_gap.lines.len());
+    assert_eq!(
+        gaps.len(),
+        2,
+        "the superproject and its submodule should both be reported: {gaps:?}"
+    );
+    let sub_gap = gaps
+        .iter()
+        .find(|gap| gap.name == "sub")
+        .expect("submodule gap missing");
+    assert_eq!(
+        add(&sub_gap.root, &sub_gap.lines).unwrap(),
+        sub_gap.lines.len()
+    );
     assert!(ignored(&sub_gap.root, "pearl-log.jsonl"));
     let remaining = missing(sup.path());
-    assert_eq!(remaining.len(), 1, "the superproject should still be missing rules: {remaining:?}");
+    assert_eq!(
+        remaining.len(),
+        1,
+        "the superproject should still be missing rules: {remaining:?}"
+    );
     assert_ne!(remaining[0].root, sub_gap.root);
 }
 
@@ -104,11 +184,19 @@ fn given_unrelated_staged_work_when_the_ignore_commit_runs_then_only_gitignore_l
     git(dir.path(), &["add", "staged.txt"]);
 
     let outcome = commit(dir.path()).unwrap();
-    let CommitOutcome::Committed { paths, .. } = outcome else { panic!("expected commit, got {outcome:?}") };
+    let CommitOutcome::Committed { paths, .. } = outcome else {
+        panic!("expected commit, got {outcome:?}")
+    };
     assert_eq!(paths, [".gitignore"]);
     assert_eq!(commit_count(dir.path()), 2);
-    assert_eq!(git(dir.path(), &["log", "-1", "--format=%s"]), "Ignore Pearl runtime files");
-    assert_eq!(git(dir.path(), &["diff", "--cached", "--name-only"]), "staged.txt");
+    assert_eq!(
+        git(dir.path(), &["log", "-1", "--format=%s"]),
+        "Ignore Pearl runtime files"
+    );
+    assert_eq!(
+        git(dir.path(), &["diff", "--cached", "--name-only"]),
+        "staged.txt"
+    );
     assert!(git(dir.path(), &["status", "--porcelain"]).contains("staged.txt"));
     assert!(COMMIT_MESSAGE.starts_with("Ignore Pearl runtime files"));
 }
@@ -121,7 +209,10 @@ fn given_missing_rules_when_the_human_declines_then_nothing_changes() {
     offer(dir.path(), &mut input, &mut out).unwrap();
     let said = String::from_utf8(out).unwrap();
     assert!(said.contains("not ignored in these repositories"), "{said}");
-    assert!(!dir.path().join(".gitignore").exists(), "declining still wrote .gitignore");
+    assert!(
+        !dir.path().join(".gitignore").exists(),
+        "declining still wrote .gitignore"
+    );
     assert_eq!(commit_count(dir.path()), 1);
 }
 
@@ -133,8 +224,15 @@ fn given_the_human_adds_rules_and_declines_the_commit_then_only_gitignore_change
     offer(dir.path(), &mut input, &mut out).unwrap();
     let said = String::from_utf8(out).unwrap();
     assert!(said.contains("updated"), "{said}");
-    assert!(dir.path().join(".gitignore").exists(), "accepting the add did not write .gitignore");
-    assert_eq!(commit_count(dir.path()), 1, "declining the commit still committed");
+    assert!(
+        dir.path().join(".gitignore").exists(),
+        "accepting the add did not write .gitignore"
+    );
+    assert_eq!(
+        commit_count(dir.path()),
+        1,
+        "declining the commit still committed"
+    );
     assert!(git(dir.path(), &["status", "--porcelain"]).contains(".gitignore"));
 }
 
@@ -147,7 +245,13 @@ fn given_the_human_accepts_both_questions_then_gitignore_is_added_and_committed(
     let said = String::from_utf8(out).unwrap();
     assert!(said.contains("committed .gitignore"), "{said}");
     assert_eq!(commit_count(dir.path()), 2);
-    assert_eq!(git(dir.path(), &["show", "--name-only", "--pretty=format:", "HEAD"]), ".gitignore");
+    assert_eq!(
+        git(
+            dir.path(),
+            &["show", "--name-only", "--pretty=format:", "HEAD"]
+        ),
+        ".gitignore"
+    );
     assert!(missing(dir.path()).is_empty());
     assert_eq!(git(dir.path(), &["status", "--porcelain"]), "");
 }

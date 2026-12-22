@@ -28,7 +28,9 @@ pub fn carry(said: &str) -> Option<String> {
 }
 
 fn opens_a_page(line: &str) -> bool {
-    line.trim_start().strip_prefix("```").is_some_and(|tag| tag.trim() == "carry")
+    line.trim_start()
+        .strip_prefix("```")
+        .is_some_and(|tag| tag.trim() == "carry")
 }
 
 /// The round's words with the page taken out.
@@ -84,7 +86,9 @@ pub fn status(
     if round >= hard {
         line.push_str(" | hard turn limit reached: answer now without tools");
     } else if round >= soft {
-        line.push_str(" | start concluding: verify only what is needed, then answer or name the blocker");
+        line.push_str(
+            " | start concluding: verify only what is needed, then answer or name the blocker",
+        );
     } else if carried >= point {
         line.push_str(" | context is nearly full: write a ```carry page with what matters and what is left, then continue");
     }
@@ -94,22 +98,38 @@ pub fn status(
 /// The line a request carries when the window refused it and rounds were left
 /// out to make it fit.
 pub fn left_out(rounds: usize) -> String {
-    format!("[harness] {rounds} older turns were left out of this request to fit the window; the log keeps them")
+    format!(
+        "[harness] {rounds} older turns were left out of this request to fit the window; the log keeps them"
+    )
 }
 
 /// A short, calibrated anchor from the last settled rows. A model pricing a
 /// new row reads what comparable rows actually ran, not a guess fabricated
 /// from nothing. Priced rows also show how far their promise was from what
 /// they spent, so an estimate can be corrected without blocking the work.
-pub fn price_anchor(rows: &[(String, Option<&'static str>, Option<pearl_core::Plan>, pearl_cost::Cost)]) -> Option<String> {
+pub fn price_anchor(
+    rows: &[(
+        String,
+        Option<&'static str>,
+        Option<pearl_core::Plan>,
+        pearl_cost::Cost,
+    )],
+) -> Option<String> {
     let rows: Vec<_> = rows.iter().filter(|r| r.3.rounds > 0).collect();
     if rows.is_empty() {
         return None;
     }
     let rounds = median_u32(rows.iter().map(|r| r.3.rounds).collect());
     let up = median_u32(rows.iter().map(|r| r.3.up).collect());
-    let minutes = median_u32(rows.iter().map(|r| ((r.3.ms as f64) / 60_000.0).round() as u32).collect());
-    let priced: Vec<_> = rows.iter().filter_map(|r| r.2.map(|plan| (plan, r.3))).collect();
+    let minutes = median_u32(
+        rows.iter()
+            .map(|r| ((r.3.ms as f64) / 60_000.0).round() as u32)
+            .collect(),
+    );
+    let priced: Vec<_> = rows
+        .iter()
+        .filter_map(|r| r.2.map(|plan| (plan, r.3)))
+        .collect();
     let calibration = if priced.is_empty() {
         String::new()
     } else {
@@ -125,7 +145,14 @@ pub fn price_anchor(rows: &[(String, Option<&'static str>, Option<pearl_core::Pl
             tokens(actual_tokens)
         )
     };
-    Some(format!("price anchor from {} settled rows: ~{} rounds, ~{} up, ~{} min{}", rows.len(), rounds, tokens(up), minutes, calibration))
+    Some(format!(
+        "price anchor from {} settled rows: ~{} rounds, ~{} up, ~{} min{}",
+        rows.len(),
+        rounds,
+        tokens(up),
+        minutes,
+        calibration
+    ))
 }
 
 fn median_u32(mut values: Vec<u32>) -> u32 {
@@ -149,7 +176,12 @@ pub fn handover(node: &Node, stopped: Option<&str>) -> String {
         Some(plan) => format!(", promised {plan}"),
         None => String::from(", promised nothing"),
     };
-    format!("handed on: {} -- {moved}{promised}, spent {}r/{} up{where_it_stopped}", node.title, node.cost.rounds, tokens(node.cost.up),)
+    format!(
+        "handed on: {} -- {moved}{promised}, spent {}r/{} up{where_it_stopped}",
+        node.title,
+        node.cost.rounds,
+        tokens(node.cost.up),
+    )
 }
 
 fn one_line(said: &str) -> String {

@@ -27,10 +27,17 @@ fn main() {
 /// scrolling the list and typing is looking at.
 fn working_app(rows: usize) -> App {
     let queue = Queue::new();
-    queue.set_default_line("/work/rust/pearl-agent", "/work/rust/pearl-agent", "main", "abc123");
+    queue.set_default_line(
+        "/work/rust/pearl-agent",
+        "/work/rust/pearl-agent",
+        "main",
+        "abc123",
+    );
     let mut newest: Option<NodeId> = None;
     for n in 0..rows {
-        let (id, _) = queue.append(format!("row {n}: read the source and fix the failing story"));
+        let (id, _) = queue.append(format!(
+            "row {n}: read the source and fix the failing story"
+        ));
         queue.start(id).unwrap();
         queue.complete(id, "done").unwrap();
         newest = Some(id);
@@ -53,7 +60,10 @@ fn report(name: &str, mut body: impl FnMut()) {
     }
     let mean = started.elapsed().as_nanos() as f64 / f64::from(ROUNDS);
     println!("{name:<32} {mean:>12.1} ns");
-    let dir = workspace_root().join("target/criterion").join(name).join("new");
+    let dir = workspace_root()
+        .join("target/criterion")
+        .join(name)
+        .join("new");
     if std::fs::create_dir_all(&dir).is_ok() {
         let json = format!("{{\"mean\":{{\"point_estimate\":{mean}}}}}");
         let _ = std::fs::write(dir.join("estimates.json"), json);

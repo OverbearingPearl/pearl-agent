@@ -13,11 +13,22 @@ use std::path::Path;
 pub fn words(root: &Path, policy: Policy, network: Network) -> String {
     let allows = match policy {
         Policy::Full => String::from("This launch may write anywhere."),
-        Policy::ScratchOnly => String::from("This line may write only in its own scratch directory."),
-        Policy::ReadOnly => String::from("This launch does not write files: treat everything as read-only."),
-        Policy::WorkspaceWrite => format!("Writes land under {} and nowhere else; the operating system refuses the rest.", root.display()),
+        Policy::ScratchOnly => {
+            String::from("This line may write only in its own scratch directory.")
+        }
+        Policy::ReadOnly => {
+            String::from("This launch does not write files: treat everything as read-only.")
+        }
+        Policy::WorkspaceWrite => format!(
+            "Writes land under {} and nowhere else; the operating system refuses the rest.",
+            root.display()
+        ),
     };
-    let reach = if network == Network::Any { " This launch may reach the network." } else { "" };
+    let reach = if network == Network::Any {
+        " This launch may reach the network."
+    } else {
+        ""
+    };
     let body = concat!(
         "You are a coding agent in a minimal loop: you call tools, get results, and answer. ",
         "You work inside {root}. {allows}{reach} Commands run here. Act on the request without ",
@@ -40,5 +51,7 @@ pub fn words(root: &Path, policy: Policy, network: Network) -> String {
         "never a question or offer. If finished, omit the block. Finish with a reply that ",
         "calls no tool; that reply is what the human reads."
     );
-    body.replace("{root}", &root.display().to_string()).replace("{allows}", &allows).replace("{reach}", reach)
+    body.replace("{root}", &root.display().to_string())
+        .replace("{allows}", &allows)
+        .replace("{reach}", reach)
 }

@@ -35,17 +35,31 @@ const PLACEHOLDER_EMAIL: &str = "pearl@localhost";
 
 fn identity(dir: &Path) -> (String, String) {
     let read = |key: &str| -> Option<String> {
-        let out = crate::command().arg("-C").arg(dir).args(["config", "--get", key]).output().ok()?;
+        let out = crate::command()
+            .arg("-C")
+            .arg(dir)
+            .args(["config", "--get", key])
+            .output()
+            .ok()?;
         let said = text(&out);
         if said.is_empty() { None } else { Some(said) }
     };
-    (read("user.name").unwrap_or_else(|| PLACEHOLDER_NAME.to_string()), read("user.email").unwrap_or_else(|| PLACEHOLDER_EMAIL.to_string()))
+    (
+        read("user.name").unwrap_or_else(|| PLACEHOLDER_NAME.to_string()),
+        read("user.email").unwrap_or_else(|| PLACEHOLDER_EMAIL.to_string()),
+    )
 }
 
 fn git_in(dir: &Path) -> std::process::Command {
     let (name, email) = identity(dir);
     let mut command = crate::command();
-    command.arg("-c").arg(format!("user.name={name}")).arg("-c").arg(format!("user.email={email}")).arg("-C").arg(dir);
+    command
+        .arg("-c")
+        .arg(format!("user.name={name}"))
+        .arg("-c")
+        .arg(format!("user.email={email}"))
+        .arg("-C")
+        .arg(dir);
     command
 }
 
@@ -65,10 +79,22 @@ fn failed(what: &str, out: &Output) -> io::Error {
 /// The repository a launch root is, requiring that root to be the
 /// repository's own top level.
 pub fn require(workspace_root: &Path) -> io::Result<Repository> {
-    let workspace = std::fs::canonicalize(workspace_root).unwrap_or_else(|_| workspace_root.to_path_buf());
-    let out = git(&workspace, &["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"])?;
+    let workspace =
+        std::fs::canonicalize(workspace_root).unwrap_or_else(|_| workspace_root.to_path_buf());
+    let out = git(
+        &workspace,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--show-toplevel",
+            "--git-common-dir",
+        ],
+    )?;
     if !out.status.success() {
-        return Err(io::Error::other(format!("{} is not a git repository; pearl starts inside a repository root", workspace.display())));
+        return Err(io::Error::other(format!(
+            "{} is not a git repository; pearl starts inside a repository root",
+            workspace.display()
+        )));
     }
     let said = text(&out);
     let mut lines = said.lines();
@@ -140,7 +166,10 @@ pub fn commits_since(dir: &Path, before: &str) -> u32 {
 /// are listed one by one (`-uall`) so a directory's contents can never hide
 /// behind a single entry.
 pub fn dirty_paths(dir: &Path) -> Vec<String> {
-    let Ok(out) = git(dir, &["status", "--porcelain", "-z", "--untracked-files=all"]) else {
+    let Ok(out) = git(
+        dir,
+        &["status", "--porcelain", "-z", "--untracked-files=all"],
+    ) else {
         return Vec::new();
     };
     if !out.status.success() {
@@ -213,7 +242,9 @@ pub fn conflict_paths(dir: &Path) -> Vec<String> {
         .filter(|line| {
             let path = dir.join(line);
             match std::fs::read_to_string(&path) {
-                Ok(body) => body.lines().any(|line| line.starts_with("<<<<<<<") || line.starts_with(">>>>>>>")),
+                Ok(body) => body
+                    .lines()
+                    .any(|line| line.starts_with("<<<<<<<") || line.starts_with(">>>>>>>")),
                 Err(_) => path.exists(),
             }
         })
@@ -270,7 +301,11 @@ fn unmerged_paths(dir: &Path) -> Vec<String> {
     if !out.status.success() {
         return Vec::new();
     }
-    text(&out).lines().filter(|line| !line.is_empty()).map(str::to_string).collect()
+    text(&out)
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 /// Bring the repository's current commit into a line's worktree. The commit is
@@ -289,7 +324,10 @@ pub fn sync_from_main(worktree_root: &Path, main_root: &Path) -> io::Result<Sync
     let Some(main_head) = head_sha(main_root) else {
         return Ok(SyncOutcome::UpToDate);
     };
-    let contains = git(worktree_root, &["merge-base", "--is-ancestor", &main_head, "HEAD"])?;
+    let contains = git(
+        worktree_root,
+        &["merge-base", "--is-ancestor", &main_head, "HEAD"],
+    )?;
     if contains.status.success() {
         return Ok(SyncOutcome::UpToDate);
     }
@@ -303,7 +341,10 @@ pub fn sync_from_main(worktree_root: &Path, main_root: &Path) -> io::Result<Sync
     if !conflicts.is_empty() {
         return Ok(SyncOutcome::Conflicts(conflicts));
     }
-    Err(failed("cannot sync the line's worktree with the current commit", &out))
+    Err(failed(
+        "cannot sync the line's worktree with the current commit",
+        &out,
+    ))
 }
 
 /// Complete a merge in progress once its conflicts are gone: stage the paths
@@ -318,12 +359,18 @@ pub fn finish_merge(root: &Path) -> io::Result<CommitOutcome> {
             return Err(failed("cannot stage the resolved merge", &out));
         }
     }
-    let out =
-        if rebasing(root) { git(root, &["-c", "core.editor=true", "rebase", "--continue"])? } else { git(root, &["commit", "--no-edit"])? };
+    let out = if rebasing(root) {
+        git(root, &["-c", "core.editor=true", "rebase", "--continue"])?
+    } else {
+        git(root, &["commit", "--no-edit"])?
+    };
     if !out.status.success() {
         return Err(failed("cannot finish the merge", &out));
     }
-    Ok(CommitOutcome::Committed { head: head_sha(root).unwrap_or_default(), paths: unmerged })
+    Ok(CommitOutcome::Committed {
+        head: head_sha(root).unwrap_or_default(),
+        paths: unmerged,
+    })
 }
 
 /// Drop a merge that is in progress in a checkout, leaving the branch where it
@@ -332,7 +379,11 @@ pub fn abort_merge(root: &Path) -> io::Result<()> {
     if !in_merge(root) {
         return Ok(());
     }
-    let out = if rebasing(root) { git(root, &["rebase", "--abort"])? } else { git(root, &["merge", "--abort"])? };
+    let out = if rebasing(root) {
+        git(root, &["rebase", "--abort"])?
+    } else {
+        git(root, &["merge", "--abort"])?
+    };
     if !out.status.success() {
         return Err(failed("cannot abort the merge", &out));
     }
@@ -343,12 +394,18 @@ pub fn abort_merge(root: &Path) -> io::Result<()> {
 /// moment of the merge so commits made after the request was queued are
 /// included. A conflict leaves the merge in progress for a resolve row.
 pub fn merge_into_main(main_root: &Path, branch: &str) -> io::Result<MergeOutcome> {
-    let out = git(main_root, &["rev-parse", "--verify", &format!("{branch}^{{commit}}")])?;
+    let out = git(
+        main_root,
+        &["rev-parse", "--verify", &format!("{branch}^{{commit}}")],
+    )?;
     if !out.status.success() {
         return Err(failed("cannot read the line's branch", &out));
     }
     let branch_head = text(&out);
-    let contained = git(main_root, &["merge-base", "--is-ancestor", &branch_head, "HEAD"])?;
+    let contained = git(
+        main_root,
+        &["merge-base", "--is-ancestor", &branch_head, "HEAD"],
+    )?;
     if contained.status.success() {
         return Ok(MergeOutcome::UpToDate);
     }
@@ -357,7 +414,14 @@ pub fn merge_into_main(main_root: &Path, branch: &str) -> io::Result<MergeOutcom
     // themselves, with no merge commit. Only work committed after the line was
     // last brought up to date needs a merge, and a conflict in it is what a
     // resolve row is opened for.
-    let out = git(main_root, &["merge", &format!("-m{}", merge_subject(branch, &branch_name(main_root))), branch])?;
+    let out = git(
+        main_root,
+        &[
+            "merge",
+            &format!("-m{}", merge_subject(branch, &branch_name(main_root))),
+            branch,
+        ],
+    )?;
     if out.status.success() {
         return Ok(MergeOutcome::Merged);
     }
@@ -365,7 +429,10 @@ pub fn merge_into_main(main_root: &Path, branch: &str) -> io::Result<MergeOutcom
     if !conflicts.is_empty() {
         return Ok(MergeOutcome::Conflicts(conflicts));
     }
-    Err(failed("cannot merge the line's branch into the current branch", &out))
+    Err(failed(
+        "cannot merge the line's branch into the current branch",
+        &out,
+    ))
 }
 
 /// Commit only `paths` in a worktree, leaving unrelated dirty files alone:
@@ -384,7 +451,12 @@ pub fn commit_paths(root: &Path, message: &str, paths: &[String]) -> io::Result<
     let mut wanted: Vec<&str> = Vec::new();
     for path in paths {
         let path = path.as_str();
-        if path.is_empty() || links.iter().any(|l| path == l || path.starts_with(&format!("{l}/"))) || wanted.contains(&path) {
+        if path.is_empty()
+            || links
+                .iter()
+                .any(|l| path == l || path.starts_with(&format!("{l}/")))
+            || wanted.contains(&path)
+        {
             continue;
         }
         let out = git(root, &["add", "--", path])?;
@@ -410,7 +482,13 @@ pub fn commit_paths(root: &Path, message: &str, paths: &[String]) -> io::Result<
     }
     let head = head_sha(root).unwrap_or_default();
     let names = git(root, &["show", "--name-only", "--pretty=format:", "HEAD"])
-        .map(|out| text(&out).lines().filter(|l| !l.is_empty()).map(str::to_string).collect())
+        .map(|out| {
+            text(&out)
+                .lines()
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
         .unwrap_or_default();
     Ok(CommitOutcome::Committed { head, paths: names })
 }
@@ -435,8 +513,13 @@ pub fn named_submodules(repos: &[(String, PathBuf)], text: &str) -> Vec<usize> {
     for (i, (name, path)) in repos.iter().enumerate().skip(1) {
         let name = name.to_lowercase();
         let by_name = !name.is_empty() && lower.contains(&name);
-        let rel = path.strip_prefix(root).ok().map(|p| p.to_string_lossy().replace('\\', "/").to_lowercase());
-        let by_path = rel.as_deref().is_some_and(|r| !r.is_empty() && lower.contains(r));
+        let rel = path
+            .strip_prefix(root)
+            .ok()
+            .map(|p| p.to_string_lossy().replace('\\', "/").to_lowercase());
+        let by_path = rel
+            .as_deref()
+            .is_some_and(|r| !r.is_empty() && lower.contains(r));
         if by_name || by_path {
             hits.push(i);
         }
@@ -450,18 +533,33 @@ pub fn named_submodules(repos: &[(String, PathBuf)], text: &str) -> Vec<usize> {
 /// checkout happens to be the launch root.
 pub fn repositories(root: &Path) -> Vec<(String, PathBuf)> {
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let root_name =
-        root.file_name().map(|n| n.to_string_lossy().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| String::from("root"));
+    let root_name = root
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| String::from("root"));
     let mut out = vec![(root_name, root.clone())];
     let file = root.join(".gitmodules").to_string_lossy().to_string();
-    let Ok(out_git) = git(&root, &["config", "-f", &file, "--get-regexp", r"^submodule\..*\.path$"]) else {
+    let Ok(out_git) = git(
+        &root,
+        &[
+            "config",
+            "-f",
+            &file,
+            "--get-regexp",
+            r"^submodule\..*\.path$",
+        ],
+    ) else {
         return out;
     };
     for line in text(&out_git).lines() {
         let mut parts = line.split_whitespace();
         let Some(key) = parts.next() else { continue };
         let Some(rel) = parts.next() else { continue };
-        let name = key.strip_prefix("submodule.").and_then(|k| k.strip_suffix(".path")).unwrap_or(rel);
+        let name = key
+            .strip_prefix("submodule.")
+            .and_then(|k| k.strip_suffix(".path"))
+            .unwrap_or(rel);
         let name = name.rsplit('/').next().unwrap_or(name).to_string();
         let path = root.join(rel);
         if path.is_dir() {
@@ -497,18 +595,37 @@ fn gitlinks(root: &Path) -> Vec<String> {
 /// tracked by the repository itself.
 pub fn create_worktree(repo: &Path, slug: &str, branch: &str, base: &str) -> io::Result<PathBuf> {
     let repo = std::fs::canonicalize(repo)?;
-    let name = repo.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| String::from("repo"));
-    let path = repo.parent().unwrap_or(&repo).join(format!(".pearl-line-{name}-{slug}"));
+    let name = repo
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| String::from("repo"));
+    let path = repo
+        .parent()
+        .unwrap_or(&repo)
+        .join(format!(".pearl-line-{name}-{slug}"));
     if path.exists() {
         return Ok(path);
     }
     let path_text = path.to_string_lossy().to_string();
-    let exists = git(&repo, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{branch}")])?.status.success();
+    let exists = git(
+        &repo,
+        &[
+            "show-ref",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ],
+    )?
+    .status
+    .success();
     let out = if exists {
         git(&repo, &["worktree", "add", "-q", &path_text, branch])?
     } else {
         let base = if base.is_empty() { "HEAD" } else { base };
-        git(&repo, &["worktree", "add", "-q", "-b", branch, &path_text, base])?
+        git(
+            &repo,
+            &["worktree", "add", "-q", "-b", branch, &path_text, base],
+        )?
     };
     if !out.status.success() {
         return Err(failed("cannot create the line's worktree", &out));
@@ -535,7 +652,11 @@ fn worktree_label(active: &[String], main_root: &Path) -> String {
 
 fn repo_name(root: &Path) -> String {
     let text = root.to_string_lossy();
-    text.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or(&text).to_string()
+    text.trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .find(|part| !part.is_empty())
+        .unwrap_or(&text)
+        .to_string()
 }
 
 /// The submodule paths recorded by a repository's `.gitmodules`, read once
@@ -572,7 +693,11 @@ pub fn submodule_paths(repo_root: &Path) -> Vec<String> {
 }
 
 /// Remember a readable label for a worktree without consulting git.
-pub fn remember_worktree_label(worktree_root: &Path, active: &[String], main_root: &Path) -> String {
+pub fn remember_worktree_label(
+    worktree_root: &Path,
+    active: &[String],
+    main_root: &Path,
+) -> String {
     if let Ok(mut labels) = worktree_labels().lock() {
         let entry = labels.entry(worktree_root.to_path_buf()).or_default();
         for sub in active {
@@ -586,7 +711,11 @@ pub fn remember_worktree_label(worktree_root: &Path, active: &[String], main_roo
 }
 
 /// Remember the submodules a row is working in, read off the paths it wrote.
-pub fn remember_worktree_label_from_paths(worktree_root: &Path, main_root: &Path, paths: &[String]) -> Option<String> {
+pub fn remember_worktree_label_from_paths(
+    worktree_root: &Path,
+    main_root: &Path,
+    paths: &[String],
+) -> Option<String> {
     let subs = submodule_paths(main_root);
     let mut found: Vec<String> = Vec::new();
     for path in paths {

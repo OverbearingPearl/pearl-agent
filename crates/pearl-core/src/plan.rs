@@ -28,7 +28,11 @@ pub struct Plan {
 
 impl Plan {
     pub fn new(rounds: u32, tokens: u32, minutes: u32) -> Self {
-        Self { rounds, tokens, minutes }
+        Self {
+            rounds,
+            tokens,
+            minutes,
+        }
     }
 
     /// The estimate a row's first answer carries, if it carries one at all.
@@ -75,7 +79,9 @@ impl Plan {
                 let Some(word_kind) = kind else {
                     match count(word) {
                         Some(number) => match wanting.take() {
-                            Some(kind) => said(kind, number, &mut rounds, &mut tokens, &mut minutes),
+                            Some(kind) => {
+                                said(kind, number, &mut rounds, &mut tokens, &mut minutes)
+                            }
                             None => last = Some(number),
                         },
                         None => {}
@@ -129,7 +135,13 @@ impl Plan {
 }
 
 /// File one number under the thing it counts.
-fn said(kind: &str, number: u32, rounds: &mut Option<u32>, tokens: &mut Option<u32>, minutes: &mut Option<u32>) {
+fn said(
+    kind: &str,
+    number: u32,
+    rounds: &mut Option<u32>,
+    tokens: &mut Option<u32>,
+    minutes: &mut Option<u32>,
+) {
     match kind {
         "round" => *rounds = Some(number),
         "token" => *tokens = Some(number),
@@ -144,7 +156,11 @@ fn said(kind: &str, number: u32, rounds: &mut Option<u32>, tokens: &mut Option<u
 /// before the number, and a word like `about` or `approx` before that, are
 /// how a person says "roughly", not part of the count.
 fn count(value: &str) -> Option<u32> {
-    let mut word: String = value.split_whitespace().next()?.trim_matches(rough_mark).replace(['_', ','], "");
+    let mut word: String = value
+        .split_whitespace()
+        .next()?
+        .trim_matches(rough_mark)
+        .replace(['_', ','], "");
     for hedge in ["about", "approx", "roughly", "around", "circa"] {
         if let Some(rest) = word.to_ascii_lowercase().strip_prefix(hedge) {
             word = rest.trim_matches(rough_mark).to_string();
@@ -168,6 +184,12 @@ fn rough_mark(c: char) -> bool {
 
 impl fmt::Display for Plan {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "~{} rounds, ~{} tokens, ~{} min", self.rounds, pearl_cost::tokens(self.tokens), self.minutes)
+        write!(
+            f,
+            "~{} rounds, ~{} tokens, ~{} min",
+            self.rounds,
+            pearl_cost::tokens(self.tokens),
+            self.minutes
+        )
     }
 }

@@ -30,8 +30,15 @@ const COMPACT_FLOOR: usize = 64 * 1024;
 /// a log with any other name keeps `<name>.state`, so a child task's own log
 /// carries its own list without a second directory.
 pub fn state_path(log: &Path) -> PathBuf {
-    let name = log.file_name().and_then(|n| n.to_str()).unwrap_or("pearl-log.jsonl");
-    let sibling = if name == "pearl-log.jsonl" { "pearl-state.jsonl".to_string() } else { format!("{name}.state") };
+    let name = log
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("pearl-log.jsonl");
+    let sibling = if name == "pearl-log.jsonl" {
+        "pearl-state.jsonl".to_string()
+    } else {
+        format!("{name}.state")
+    };
     log.with_file_name(sibling)
 }
 
@@ -68,10 +75,19 @@ pub fn read(path: &Path) -> Result<State, StoreError> {
             continue;
         }
         line_no += 1;
-        let line = std::str::from_utf8(line).map_err(|e| StoreError::Malformed { line: line_no, message: e.to_string() })?;
-        let value: Value = serde_json::from_str(line).map_err(|e| StoreError::Malformed { line: line_no, message: e.to_string() })?;
+        let line = std::str::from_utf8(line).map_err(|e| StoreError::Malformed {
+            line: line_no,
+            message: e.to_string(),
+        })?;
+        let value: Value = serde_json::from_str(line).map_err(|e| StoreError::Malformed {
+            line: line_no,
+            message: e.to_string(),
+        })?;
         step(&mut base, &value, line_no)?;
-        state.rev = value.get("rev").and_then(Value::as_u64).unwrap_or(state.rev);
+        state.rev = value
+            .get("rev")
+            .and_then(Value::as_u64)
+            .unwrap_or(state.rev);
     }
     state.snapshot = base.map(|value| value.to_string());
     Ok(state)
@@ -79,20 +95,32 @@ pub fn read(path: &Path) -> Result<State, StoreError> {
 
 /// One parsed journal line folded into the running base.
 fn step(base: &mut Option<Value>, line: &Value, line_no: usize) -> Result<(), StoreError> {
-    let malformed = |message: &str| StoreError::Malformed { line: line_no, message: message.to_string() };
+    let malformed = |message: &str| StoreError::Malformed {
+        line: line_no,
+        message: message.to_string(),
+    };
     match line.get("v").and_then(Value::as_u64) {
         Some(VERSION) => {}
         _ => return Err(malformed("unknown state journal version")),
     }
     match line.get("kind").and_then(Value::as_str) {
         Some("base") => {
-            let state = line.get("state").cloned().ok_or_else(|| malformed("base without state"))?;
+            let state = line
+                .get("state")
+                .cloned()
+                .ok_or_else(|| malformed("base without state"))?;
             *base = Some(state);
             Ok(())
         }
         Some("delta") => {
-            let slot = base.as_mut().ok_or_else(|| malformed("delta before base"))?;
-            if apply_delta(slot, line) { Ok(()) } else { Err(malformed("delta does not fit its base")) }
+            let slot = base
+                .as_mut()
+                .ok_or_else(|| malformed("delta before base"))?;
+            if apply_delta(slot, line) {
+                Ok(())
+            } else {
+                Err(malformed("delta does not fit its base"))
+            }
         }
         _ => Err(malformed("unknown state journal record")),
     }
@@ -146,15 +174,25 @@ fn diff(old: &Value, new: &Value) -> Option<Value> {
         return Some(full_delta(new));
     };
     let empty = Map::new();
-    let old_nodes = old_object.get("nodes").and_then(Value::as_object).unwrap_or(&empty);
-    let new_nodes = new_object.get("nodes").and_then(Value::as_object).unwrap_or(&empty);
+    let old_nodes = old_object
+        .get("nodes")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    let new_nodes = new_object
+        .get("nodes")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
     let mut set = Map::new();
     for (id, node) in new_nodes {
         if old_nodes.get(id) != Some(node) {
             set.insert(id.clone(), node.clone());
         }
     }
-    let del: Vec<Value> = old_nodes.keys().filter(|id| !new_nodes.contains_key(*id)).map(|id| Value::String(id.clone())).collect();
+    let del: Vec<Value> = old_nodes
+        .keys()
+        .filter(|id| !new_nodes.contains_key(*id))
+        .map(|id| Value::String(id.clone()))
+        .collect();
     let mut meta = Map::new();
     let mut unset = Vec::new();
     for key in new_object.keys() {
@@ -221,7 +259,12 @@ impl StateLog {
             }
         }
         let (base, rev, since_base, prefix) = Self::load(&path)?;
-        let mut log = Self { path, base, rev, since_base };
+        let mut log = Self {
+            path,
+            base,
+            rev,
+            since_base,
+        };
         if prefix > 0 {
             log.compact()?;
         }
@@ -257,12 +300,17 @@ impl StateLog {
                 continue;
             }
             line_no += 1;
-            let parsed = std::str::from_utf8(line).ok().and_then(|text| serde_json::from_str::<Value>(text).ok());
+            let parsed = std::str::from_utf8(line)
+                .ok()
+                .and_then(|text| serde_json::from_str::<Value>(text).ok());
             let Some(value) = parsed else {
                 if end == bytes.len() {
                     break;
                 }
-                return Err(StoreError::Malformed { line: line_no, message: "state record cannot be read".into() });
+                return Err(StoreError::Malformed {
+                    line: line_no,
+                    message: "state record cannot be read".into(),
+                });
             };
             step(&mut base, &value, line_no)?;
             if value.get("kind").and_then(Value::as_str) == Some("base") {
@@ -316,7 +364,10 @@ impl StateLog {
         }
         let mut text = line.to_string();
         text.push('\n');
-        let mut file = OpenOptions::new().create(true).append(true).open(&self.path)?;
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)?;
         file.write_all(text.as_bytes())?;
         if line.get("kind").and_then(Value::as_str) == Some("base") {
             self.since_base = 0;
@@ -332,7 +383,12 @@ impl StateLog {
     /// have grown past the base and past the floor. A busy day of edits then
     /// costs one bounded file instead of an ever-longer chain.
     fn maybe_compact(&mut self) -> Result<(), StoreError> {
-        let base_bytes = self.base.as_ref().map(Value::to_string).map(|text| text.len()).unwrap_or(0);
+        let base_bytes = self
+            .base
+            .as_ref()
+            .map(Value::to_string)
+            .map(|text| text.len())
+            .unwrap_or(0);
         if self.since_base >= COMPACT_FLOOR && self.since_base >= base_bytes {
             self.compact()?;
         }
@@ -358,7 +414,10 @@ impl StateLog {
 
 /// Put `bytes` at `path` so a reader sees either the old file or the new one.
 fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "state".into());
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "state".into());
     let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
     {
         let mut file = File::create(&tmp)?;

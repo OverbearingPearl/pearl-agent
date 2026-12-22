@@ -45,9 +45,16 @@ fn reading(pattern: &str) -> Result<(bool, &str), ToolError> {
         None => (false, pattern),
     };
     if rest.is_empty() {
-        return Err(ToolError::Rejected(String::from("search needs something to look for")));
+        return Err(ToolError::Rejected(String::from(
+            "search needs something to look for",
+        )));
     }
-    if rest.chars().any(|c| matches!(c, '$' | '[' | ']' | '(' | ')' | '|' | '*' | '+' | '?' | '{' | '}' | '\\')) {
+    if rest.chars().any(|c| {
+        matches!(
+            c,
+            '$' | '[' | ']' | '(' | ')' | '|' | '*' | '+' | '?' | '{' | '}' | '\\'
+        )
+    }) {
         return Err(ToolError::Rejected(format!(
             "this searches text, not a regular expression ({pattern}); \
              use bash grep for a pattern"
@@ -57,7 +64,12 @@ fn reading(pattern: &str) -> Result<(bool, &str), ToolError> {
 }
 
 /// Find the lines naming `pattern` under `root`, or under `within` when given.
-pub fn lines(root: &Path, within: Option<&str>, pattern: &str, ignore_case: bool) -> Result<Found, ToolError> {
+pub fn lines(
+    root: &Path,
+    within: Option<&str>,
+    pattern: &str,
+    ignore_case: bool,
+) -> Result<Found, ToolError> {
     lines_with_scope(root, within, pattern, ignore_case, None, &Scope::new(root))
 }
 
@@ -108,7 +120,11 @@ pub fn lines_with_scope(
     scope: &Scope,
 ) -> Result<Found, ToolError> {
     let (anchored, text) = reading(pattern)?;
-    let needle = if ignore_case { text.to_lowercase() } else { text.to_string() };
+    let needle = if ignore_case {
+        text.to_lowercase()
+    } else {
+        text.to_string()
+    };
     let start = match within {
         Some(rel) => crate::fs::confine(root, rel)?,
         None => root.to_path_buf(),
@@ -122,7 +138,15 @@ pub fn lines_with_scope(
                 if names.is_some_and(|glob| !named(&dir, glob)) {
                     continue;
                 }
-                read_one(root, &dir, &needle, anchored, ignore_case, &mut found, &mut held);
+                read_one(
+                    root,
+                    &dir,
+                    &needle,
+                    anchored,
+                    ignore_case,
+                    &mut found,
+                    &mut held,
+                );
             }
             continue;
         };
@@ -142,14 +166,30 @@ pub fn lines_with_scope(
             if names.is_some_and(|glob| !named(&path, glob)) {
                 continue;
             }
-            read_one(root, &path, &needle, anchored, ignore_case, &mut found, &mut held);
+            read_one(
+                root,
+                &path,
+                &needle,
+                anchored,
+                ignore_case,
+                &mut found,
+                &mut held,
+            );
         }
     }
     Ok(found)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn read_one(root: &Path, path: &Path, needle: &str, anchored: bool, ignore_case: bool, found: &mut Found, held: &mut usize) {
+fn read_one(
+    root: &Path,
+    path: &Path,
+    needle: &str,
+    anchored: bool,
+    ignore_case: bool,
+    found: &mut Found,
+    held: &mut usize,
+) {
     let Ok(meta) = path.metadata() else { return };
     if meta.len() > FILE_BYTES {
         return;
@@ -158,8 +198,13 @@ fn read_one(root: &Path, path: &Path, needle: &str, anchored: bool, ignore_case:
         return;
     };
     found.files += 1;
-    let rel =
-        path.strip_prefix(root).unwrap_or(path).components().map(|part| part.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+    let rel = path
+        .strip_prefix(root)
+        .unwrap_or(path)
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/");
     let mut reader = std::io::BufReader::new(file);
     let mut number = 0usize;
     loop {
@@ -173,8 +218,16 @@ fn read_one(root: &Path, path: &Path, needle: &str, anchored: bool, ignore_case:
         while line.ends_with('\n') || line.ends_with('\r') {
             line.pop();
         }
-        let hay = if ignore_case { line.to_lowercase() } else { line.clone() };
-        let hit = if anchored { hay.starts_with(needle) } else { hay.contains(needle) };
+        let hay = if ignore_case {
+            line.to_lowercase()
+        } else {
+            line.clone()
+        };
+        let hit = if anchored {
+            hay.starts_with(needle)
+        } else {
+            hay.contains(needle)
+        };
         if !hit {
             continue;
         }

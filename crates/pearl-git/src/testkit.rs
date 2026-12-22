@@ -26,7 +26,11 @@ pub fn git_out(dir: &Path, args: &[&str]) -> std::process::Output {
 /// Run git in `dir` with a fixed identity and return its trimmed stdout.
 pub fn git(dir: &Path, args: &[&str]) -> String {
     let out = git_out(dir, args);
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
@@ -58,8 +62,14 @@ pub fn repo_ignoring() -> TempDir {
 
 /// A work line's worktree beside `dir`, on a branch of the line's own name.
 pub fn worktree(dir: &TempDir, name: &str) -> PathBuf {
-    let path = dir.path().parent().unwrap().join(format!("{}-{name}", dir.path().file_name().unwrap().to_string_lossy()));
-    git(dir.path(), &["worktree", "add", "-q", "-b", name, path.to_str().unwrap()]);
+    let path = dir.path().parent().unwrap().join(format!(
+        "{}-{name}",
+        dir.path().file_name().unwrap().to_string_lossy()
+    ));
+    git(
+        dir.path(),
+        &["worktree", "add", "-q", "-b", name, path.to_str().unwrap()],
+    );
     path
 }
 

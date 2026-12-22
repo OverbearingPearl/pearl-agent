@@ -16,7 +16,9 @@ pub struct Shared<T> {
 impl<T> Shared<T> {
     /// Wrap a value for sharing.
     pub fn new(value: T) -> Self {
-        Self { inner: Arc::new(Mutex::new(value)) }
+        Self {
+            inner: Arc::new(Mutex::new(value)),
+        }
     }
 
     /// The one lock. A panic that poisoned the value did it after this was
@@ -44,7 +46,9 @@ impl<T> Shared<T> {
 
 impl<T> Clone for Shared<T> {
     fn clone(&self) -> Self {
-        Self { inner: Arc::clone(&self.inner) }
+        Self {
+            inner: Arc::clone(&self.inner),
+        }
     }
 }
 
@@ -56,6 +60,8 @@ impl<T: Default> Default for Shared<T> {
 
 impl<T: fmt::Debug> fmt::Debug for Shared<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Shared").field("inner", &*self.lock()).finish()
+        f.debug_struct("Shared")
+            .field("inner", &*self.lock())
+            .finish()
     }
 }

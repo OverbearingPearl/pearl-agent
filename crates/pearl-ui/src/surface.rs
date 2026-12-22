@@ -108,11 +108,28 @@ pub(crate) fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
                 let hint = app.draft_hint();
                 let last_row = placed.lines.len().saturating_sub(1);
                 for (i, line) in placed.lines.iter().enumerate() {
-                    let rail = Rect { x: area.x, y: chunks[row].y.saturating_add(i as u16), width: 1, height: 1 };
-                    let rail_line = Line::from(Span::styled("▌", if focused { style::cursor() } else { style::dim() }));
+                    let rail = Rect {
+                        x: area.x,
+                        y: chunks[row].y.saturating_add(i as u16),
+                        width: 1,
+                        height: 1,
+                    };
+                    let rail_line = Line::from(Span::styled(
+                        "▌",
+                        if focused {
+                            style::cursor()
+                        } else {
+                            style::dim()
+                        },
+                    ));
                     frame.render_widget(
                         Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
-                            paint::paragraph_line(buf, area, &rail_line, ratatui::style::Style::default());
+                            paint::paragraph_line(
+                                buf,
+                                area,
+                                &rail_line,
+                                ratatui::style::Style::default(),
+                            );
                         }),
                         rail,
                     );
@@ -128,7 +145,12 @@ pub(crate) fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
                     let line = Line::from(spans);
                     frame.render_widget(
                         Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
-                            paint::paragraph_line(buf, area, &line, ratatui::style::Style::default());
+                            paint::paragraph_line(
+                                buf,
+                                area,
+                                &line,
+                                ratatui::style::Style::default(),
+                            );
                         }),
                         surface.line(chunks[row], i as u16),
                     );
@@ -146,11 +168,21 @@ pub(crate) fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
                 let caret = fit::width_of(&line).min(inner) as u16;
                 let (x, y) = surface.point(chunks[row], caret, 0);
                 frame.set_cursor_position((x, y));
-                let rail = Rect { x: area.x, y: chunks[row].y, width: 1, height: 1 };
+                let rail = Rect {
+                    x: area.x,
+                    y: chunks[row].y,
+                    width: 1,
+                    height: 1,
+                };
                 let rail_line = Line::from(Span::styled("▌", style::cursor()));
                 frame.render_widget(
                     Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
-                        paint::paragraph_line(buf, area, &rail_line, ratatui::style::Style::default());
+                        paint::paragraph_line(
+                            buf,
+                            area,
+                            &rail_line,
+                            ratatui::style::Style::default(),
+                        );
                     }),
                     rail,
                 );
@@ -162,7 +194,11 @@ pub(crate) fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
             &app.key_items(),
             inner,
             pearl_core::FIELD_SEP,
-            &format!("{}{}", pearl_core::FIELD_SEP, app.tail_items().join(pearl_core::FIELD_SEP)),
+            &format!(
+                "{}{}",
+                pearl_core::FIELD_SEP,
+                app.tail_items().join(pearl_core::FIELD_SEP)
+            ),
         );
         let legend_line = styled_legend(&legend);
         frame.render_widget(
@@ -195,9 +231,16 @@ fn lit(frame: &mut ratatui::Frame, text: String, at: Rect) {
 /// columns beforehand: a row that keeps `ctx` and `plain` is a row that still
 /// says everything a hand needs, and one that does not is not.
 fn header_row(header: &[String], money: Option<&str>, width: usize) -> String {
-    let folded = header.iter().find(|item| item.starts_with("folded ")).cloned();
+    let folded = header
+        .iter()
+        .find(|item| item.starts_with("folded "))
+        .cloned();
     let mem = header.iter().find(|item| item.starts_with("mem ")).cloned();
-    let head: Vec<String> = header.iter().filter(|item| !item.starts_with("folded ") && !item.starts_with("mem ")).cloned().collect();
+    let head: Vec<String> = header
+        .iter()
+        .filter(|item| !item.starts_with("folded ") && !item.starts_with("mem "))
+        .cloned()
+        .collect();
     let sep = pearl_core::FIELD_SEP;
     let mut readings: Vec<String> = Vec::new();
     if let Some(mem) = &mem {
@@ -206,7 +249,12 @@ fn header_row(header: &[String], money: Option<&str>, width: usize) -> String {
     if let Some(count) = &folded {
         readings.push(count.clone());
     }
-    let join = |parts: &[String]| -> String { parts.iter().map(|part| format!("{sep}{part}")).collect::<String>() };
+    let join = |parts: &[String]| -> String {
+        parts
+            .iter()
+            .map(|part| format!("{sep}{part}"))
+            .collect::<String>()
+    };
     let named = |row: &str| head.len() > 4 && row.contains(&head[3]) && row.contains(&head[4]);
     let with = |tail_text: &str| fit::fit_keeping(&head, width, sep, tail_text);
     let Some(money) = money else {
@@ -226,9 +274,17 @@ fn header_row(header: &[String], money: Option<&str>, width: usize) -> String {
         return fit::fit(&head, width, sep);
     };
     let mut candidates: Vec<Vec<String>> = Vec::new();
-    candidates.push(std::iter::once(money.to_string()).chain(readings.iter().cloned()).collect());
+    candidates.push(
+        std::iter::once(money.to_string())
+            .chain(readings.iter().cloned())
+            .collect(),
+    );
     if let Some((shot, _time)) = money.rsplit_once(' ') {
-        candidates.push(std::iter::once(shot.to_string()).chain(readings.iter().cloned()).collect());
+        candidates.push(
+            std::iter::once(shot.to_string())
+                .chain(readings.iter().cloned())
+                .collect(),
+        );
     }
     if !readings.is_empty() {
         candidates.push(readings.clone());
@@ -271,10 +327,16 @@ fn draft_spans(
         _ => 0,
     };
     let body_end = total.saturating_sub(hint_chars);
-    let marks: Vec<(usize, usize)> =
-        marked.iter().filter(|(marked_row, _, _)| *marked_row == row).map(|(_, from, to)| ((*from).min(total), (*to).min(total))).collect();
-    let finds: Vec<(usize, usize)> =
-        found.iter().filter(|(found_row, _, _)| *found_row == row).map(|(_, from, to)| ((*from).min(total), (*to).min(total))).collect();
+    let marks: Vec<(usize, usize)> = marked
+        .iter()
+        .filter(|(marked_row, _, _)| *marked_row == row)
+        .map(|(_, from, to)| ((*from).min(total), (*to).min(total)))
+        .collect();
+    let finds: Vec<(usize, usize)> = found
+        .iter()
+        .filter(|(found_row, _, _)| *found_row == row)
+        .map(|(_, from, to)| ((*from).min(total), (*to).min(total)))
+        .collect();
     let style_at = |at: usize| -> ratatui::style::Style {
         if marks.iter().any(|(from, to)| at >= *from && at < *to) {
             style::chosen()
@@ -310,7 +372,12 @@ fn draft_spans(
 /// The style of one cell of a drawn frame, so a story can say what a single
 /// character looks like: weight, dimness and the two colours the terminal
 /// swapped, and nothing about a palette this surface does not own.
-pub fn cell_style(app: &App, width: u16, height: u16, at: (u16, u16)) -> (ratatui::style::Color, ratatui::style::Modifier) {
+pub fn cell_style(
+    app: &App,
+    width: u16,
+    height: u16,
+    at: (u16, u16),
+) -> (ratatui::style::Color, ratatui::style::Modifier) {
     let mut terminal = test_terminal(width, height);
     terminal.draw(|frame| draw(app, frame)).expect("draw");
     let buffer = terminal.backend().buffer().clone();
@@ -333,7 +400,11 @@ fn styled_header(text: &str, flash: &pearl_tui::Flash) -> Line<'static> {
             style::cursor()
         } else if item.starts_with("bal !") || item.starts_with("bal ~!") {
             style::failed()
-        } else if i == 1 || item.starts_with('↑') || item.starts_with("mem ") || item.starts_with("bal ") {
+        } else if i == 1
+            || item.starts_with('↑')
+            || item.starts_with("mem ")
+            || item.starts_with("bal ")
+        {
             style::strong()
         } else if item.starts_with("write:")
             || item.starts_with("git:")
@@ -383,7 +454,11 @@ fn styled_legend(text: &str) -> Line<'static> {
         if i > 0 {
             spans.push(Span::styled(sep.to_string(), style::dim()));
         }
-        if item.starts_with("in hand:") || item.starts_with('→') || item.starts_with('…') || !item.contains(' ') {
+        if item.starts_with("in hand:")
+            || item.starts_with('→')
+            || item.starts_with('…')
+            || !item.contains(' ')
+        {
             spans.push(Span::styled(item.to_string(), style::dim()));
             continue;
         }
@@ -415,11 +490,19 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
     };
     let hint = match app.pick_kind {
         Pick::Model => format!("({motion} move  ⏎ choose  a add  e edit  d drop  ␛ close)"),
-        Pick::Lines => format!("({motion} move  ⏎ choose  a all lines  r running  m move row  L new line  ␛ close)"),
-        Pick::Effort => format!("({motion} move  ⏎ choose  ␛ close)  {}", app.settings.dialect().describe()),
+        Pick::Lines => format!(
+            "({motion} move  ⏎ choose  a all lines  r running  m move row  L new line  ␛ close)"
+        ),
+        Pick::Effort => format!(
+            "({motion} move  ⏎ choose  ␛ close)  {}",
+            app.settings.dialect().describe()
+        ),
         Pick::Window => format!("({motion} move  ⏎ choose  ␛ close)  tokens before a fold"),
         Pick::Endpoint(row) => match row.and_then(|n| app.settings.candidates().get(n).cloned()) {
-            Some(c) => format!("address for {}  ({motion} move  ⏎ choose  ␛ close)", c.label()),
+            Some(c) => format!(
+                "address for {}  ({motion} move  ⏎ choose  ␛ close)",
+                c.label()
+            ),
             None => format!("address for a new row  ({motion} move  ⏎ choose  ␛ close)"),
         },
     };
@@ -446,18 +529,30 @@ fn draw_read(app: &App, frame: &mut ratatui::Frame, area: Rect) {
         None if app.read_text.is_some() => "files",
         None => "request",
     };
-    let mut lines = vec![Line::styled(format!("{title}  ({} scroll, y copies, any other key closes)", app.read_motion()), style::strong())];
+    let mut lines = vec![Line::styled(
+        format!(
+            "{title}  ({} scroll, y copies, any other key closes)",
+            app.read_motion()
+        ),
+        style::strong(),
+    )];
     let text = match &app.read_text {
         Some(text) => text.clone(),
         None => app.request_text(),
     };
-    let body: Vec<Line> = crate::view::wrap(&text, width).into_iter().map(Line::raw).collect();
+    let body: Vec<Line> = crate::view::wrap(&text, width)
+        .into_iter()
+        .map(Line::raw)
+        .collect();
     let room = area.height as usize;
     if body.len() + 2 > room && room > 2 {
         let last = body.len().saturating_sub(room - 2);
         let at = app.read_at.min(last);
         lines.extend(body.iter().skip(at).take(room - 2).cloned());
-        lines.push(Line::styled(format!("{} of {} lines", at + room - 2, body.len()), style::dim()));
+        lines.push(Line::styled(
+            format!("{} of {} lines", at + room - 2, body.len()),
+            style::dim(),
+        ));
     } else {
         lines.extend(body);
     }
@@ -471,7 +566,12 @@ fn draw_telemetry(app: &App, frame: &mut ratatui::Frame, area: Rect) {
     let surface = Surface::new(area);
     let width = surface.width();
     let content = surface.content();
-    let chunks = Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(1)]).split(content);
+    let chunks = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(1),
+        Constraint::Length(1),
+    ])
+    .split(content);
     let body_height = chunks[1].height as usize;
     let lines = app.telemetry_body(crate::app::now_millis(), width);
     app.telemetry_total.set(lines.len());
@@ -482,18 +582,35 @@ fn draw_telemetry(app: &App, frame: &mut ratatui::Frame, area: Rect) {
     let shown: Vec<Line<'static>> = lines.into_iter().skip(at).take(body_height).collect();
     let visible = shown.len();
     frame.render_widget(Paragraph::new(shown), chunks[1]);
-    frame.render_widget(Paragraph::new(telemetry_footer(app, width, at, visible, body_height)), chunks[2]);
+    frame.render_widget(
+        Paragraph::new(telemetry_footer(app, width, at, visible, body_height)),
+        chunks[2],
+    );
 }
 
 fn telemetry_header(app: &App, width: usize) -> Line<'static> {
     use crate::app::telemetry::Horizon;
     let zh = app.help_lang == Lang::Zh;
     let title = if zh { "◈ 遥测" } else { "◈ TELEMETRY" };
-    let tabs = [("5m", Horizon::FiveMinutes), ("1h", Horizon::Hour), ("24h", Horizon::Day)];
-    let mut spans: Vec<Span<'static>> = vec![Span::styled(title.to_string(), style::cursor()), Span::raw("  ")];
+    let tabs = [
+        ("5m", Horizon::FiveMinutes),
+        ("1h", Horizon::Hour),
+        ("24h", Horizon::Day),
+    ];
+    let mut spans: Vec<Span<'static>> = vec![
+        Span::styled(title.to_string(), style::cursor()),
+        Span::raw("  "),
+    ];
     for (label, horizon) in tabs {
         let active = app.telemetry_horizon == horizon;
-        spans.push(Span::styled(format!(" {label} "), if active { style::marked() } else { style::dim() }));
+        spans.push(Span::styled(
+            format!(" {label} "),
+            if active {
+                style::marked()
+            } else {
+                style::dim()
+            },
+        ));
         spans.push(Span::raw(" "));
     }
     let right = if zh { "◉ 实时" } else { "◉ live" };
@@ -506,18 +623,33 @@ fn telemetry_header(app: &App, width: usize) -> Line<'static> {
     Line::from(spans)
 }
 
-fn telemetry_footer(app: &App, width: usize, at: usize, visible: usize, page: usize) -> Line<'static> {
+fn telemetry_footer(
+    app: &App,
+    width: usize,
+    at: usize,
+    visible: usize,
+    page: usize,
+) -> Line<'static> {
     let zh = app.help_lang == Lang::Zh;
     let hint = format!(
         "{} {}  ·  Tab {}  ·  {}",
         app.read_motion(),
         if zh { "滚动" } else { "scroll" },
         if zh { "切换跨度" } else { "span" },
-        if zh { "其它键关闭" } else { "any other key closes" },
+        if zh {
+            "其它键关闭"
+        } else {
+            "any other key closes"
+        },
     );
     let total = app.telemetry_total.get();
     let right = if total > page {
-        format!("{}-{}/{}", (at + 1).min(total), (at + visible).min(total), total)
+        format!(
+            "{}-{}/{}",
+            (at + 1).min(total),
+            (at + visible).min(total),
+            total
+        )
     } else {
         format!("{total}{}", if zh { " 行" } else { " lines" })
     };
@@ -539,7 +671,12 @@ fn draw_help(app: &App, frame: &mut ratatui::Frame, area: Rect) {
     let surface = Surface::new(area);
     let width = surface.width();
     let content = surface.content();
-    let chunks = Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(1)]).split(content);
+    let chunks = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(1),
+        Constraint::Length(1),
+    ])
+    .split(content);
     let lines = help_body(app, width);
     let room = chunks[1].height as usize;
     let last = lines.len().saturating_sub(room);
@@ -548,7 +685,10 @@ fn draw_help(app: &App, frame: &mut ratatui::Frame, area: Rect) {
     let shown: Vec<Line<'static>> = lines.into_iter().skip(at).take(room).collect();
     let visible = shown.len();
     frame.render_widget(Paragraph::new(shown), chunks[1]);
-    frame.render_widget(Paragraph::new(help_footer(app, width, at, visible, room)), chunks[2]);
+    frame.render_widget(
+        Paragraph::new(help_footer(app, width, at, visible, room)),
+        chunks[2],
+    );
 }
 
 fn help_header(app: &App, width: usize) -> Line<'static> {
@@ -560,7 +700,11 @@ fn help_header(app: &App, width: usize) -> Line<'static> {
         Span::styled("Tab ", style::dim()),
         Span::styled("Eng|中", style::key()),
     ];
-    let right = if zh { "其它键关闭" } else { "any other key closes" };
+    let right = if zh {
+        "其它键关闭"
+    } else {
+        "any other key closes"
+    };
     let used: usize = spans.iter().map(|span| fit::width_of(&span.content)).sum();
     let rw = fit::width_of(right);
     if width >= used + rw + 2 {
@@ -573,9 +717,18 @@ fn help_header(app: &App, width: usize) -> Line<'static> {
 fn help_footer(app: &App, width: usize, at: usize, visible: usize, page: usize) -> Line<'static> {
     let zh = app.help_lang == Lang::Zh;
     let total = app.help_len();
-    let left = format!("{} {}", app.read_motion(), if zh { "滚动" } else { "scroll" });
+    let left = format!(
+        "{} {}",
+        app.read_motion(),
+        if zh { "滚动" } else { "scroll" }
+    );
     let right = if total > page {
-        format!("{}-{}/{total}  {}", (at + 1).min(total), (at + visible).min(total), if zh { "⇧⇩ 更多" } else { "⇧⇩ more" })
+        format!(
+            "{}-{}/{total}  {}",
+            (at + 1).min(total),
+            (at + visible).min(total),
+            if zh { "⇧⇩ 更多" } else { "⇧⇩ more" }
+        )
     } else {
         format!("{total}{}", if zh { " 行" } else { " lines" })
     };
@@ -629,7 +782,11 @@ fn about_card(lang: Lang, width: usize) -> Vec<Line<'static>> {
         Lang::En => "a queue-centric agent development environment",
         Lang::Zh => "以队列为中心的智能体开发环境",
     };
-    vec![card_top(&name, width, style::cursor()), card_plain(tagline, width, style::dim()), card_bottom(width)]
+    vec![
+        card_top(&name, width, style::cursor()),
+        card_plain(tagline, width, style::dim()),
+        card_bottom(width),
+    ]
 }
 
 /// A card's top edge: a rounded corner, the name of what the card holds, and
@@ -647,19 +804,30 @@ fn card_top(title: &str, width: usize, paint: ratatui::style::Style) -> Line<'st
 
 /// A card's bottom edge, as wide as its top.
 fn card_bottom(width: usize) -> Line<'static> {
-    Line::from(Span::styled(format!("╰{}╯", "─".repeat(width.saturating_sub(2))), style::border()))
+    Line::from(Span::styled(
+        format!("╰{}╯", "─".repeat(width.saturating_sub(2))),
+        style::border(),
+    ))
 }
 
 /// One row inside a card. The key waits in the ten-column gutter so every
 /// sentence starts on the same column; a key that fills the gutter still
 /// needs a space before its sentence, or the two read as one word.
 fn card_row(keys: &str, text: &str, inner: usize) -> Line<'static> {
-    let key_cell = if fit::width_of(keys) >= 10 { format!("{keys} ") } else { format!("{keys:<10}") };
+    let key_cell = if fit::width_of(keys) >= 10 {
+        format!("{keys} ")
+    } else {
+        format!("{keys:<10}")
+    };
     let key_cell = fit::head(&key_cell, inner);
     let key_w = fit::width_of(&key_cell);
     let body = fit::head(text, inner.saturating_sub(key_w));
     let used = key_w + fit::width_of(&body);
-    let mut spans = vec![Span::styled("│ ", style::border()), Span::styled(key_cell, style::key()), Span::raw(body)];
+    let mut spans = vec![
+        Span::styled("│ ", style::border()),
+        Span::styled(key_cell, style::key()),
+        Span::raw(body),
+    ];
     if used < inner {
         spans.push(Span::raw(" ".repeat(inner - used)));
     }
@@ -672,7 +840,10 @@ fn card_plain(text: &str, width: usize, paint: ratatui::style::Style) -> Line<'s
     let inner = width.saturating_sub(4);
     let body = fit::head(text, inner);
     let used = fit::width_of(&body);
-    let mut spans = vec![Span::styled("│ ", style::border()), Span::styled(body, paint)];
+    let mut spans = vec![
+        Span::styled("│ ", style::border()),
+        Span::styled(body, paint),
+    ];
     if used < inner {
         spans.push(Span::raw(" ".repeat(inner - used)));
     }

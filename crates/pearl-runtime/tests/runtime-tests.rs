@@ -41,17 +41,26 @@ impl LineQueue for Lines {
 
     fn next_queued_except(&self, busy: &[Option<u64>]) -> Option<u64> {
         let rows = self.rows.lock().unwrap();
-        rows.iter().find(|(_, line)| !busy.contains(line)).map(|(id, _)| *id)
+        rows.iter()
+            .find(|(_, line)| !busy.contains(line))
+            .map(|(id, _)| *id)
     }
 
     fn line_of(&self, id: u64) -> Option<u64> {
-        self.rows.lock().unwrap().iter().find(|(row, _)| *row == id).and_then(|(_, line)| *line)
+        self.rows
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(row, _)| *row == id)
+            .and_then(|(_, line)| *line)
     }
 }
 
 #[rstest]
 fn given_one_line_held_when_another_worker_claims_then_it_gets_a_row_from_another_line() {
-    let queue = Lines { rows: Mutex::new(vec![(1, Some(10)), (2, Some(20))]) };
+    let queue = Lines {
+        rows: Mutex::new(vec![(1, Some(10)), (2, Some(20))]),
+    };
     let claims = LineClaims::default();
     let first = claims.take(&queue).unwrap();
     let second = claims.take(&queue).unwrap();
@@ -84,10 +93,13 @@ impl Worker for Stuck {
 
 #[rstest]
 #[tokio::test]
-async fn given_a_worker_that_says_ready_but_runs_nothing_when_served_then_it_waits_instead_of_spinning() {
+async fn given_a_worker_that_says_ready_but_runs_nothing_when_served_then_it_waits_instead_of_spinning()
+ {
     let asked = Arc::new(AtomicUsize::new(0));
     let (tx, rx) = tokio::sync::watch::channel(false);
-    let worker = Stuck { asked: Arc::clone(&asked) };
+    let worker = Stuck {
+        asked: Arc::clone(&asked),
+    };
     let serving = tokio::spawn(async move { serve_lanes(vec![worker], rx).await });
 
     tokio::time::sleep(Duration::from_millis(120)).await;
@@ -95,5 +107,8 @@ async fn given_a_worker_that_says_ready_but_runs_nothing_when_served_then_it_wai
     serving.await.unwrap().unwrap();
 
     let calls = asked.load(Ordering::SeqCst);
-    assert!(calls <= 4, "a worker whose advance ran nothing was asked {calls} times in 120ms");
+    assert!(
+        calls <= 4,
+        "a worker whose advance ran nothing was asked {calls} times in 120ms"
+    );
 }

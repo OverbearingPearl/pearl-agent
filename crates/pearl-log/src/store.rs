@@ -57,7 +57,9 @@ pub enum StoreError {
     Malformed { line: usize, message: String },
     #[error("nothing to resume in {path}: no launch has been recorded there")]
     Nothing { path: PathBuf },
-    #[error("one window per directory: {path} is in use by another PEARL. Close it, or remove {lock} if it is really gone")]
+    #[error(
+        "one window per directory: {path} is in use by another PEARL. Close it, or remove {lock} if it is really gone"
+    )]
     Busy { path: PathBuf, lock: PathBuf },
 }
 
@@ -118,13 +120,22 @@ impl Lease {
             let alive = libc_kill(pid.parse::<i32>().unwrap_or(-1), 0) == 0;
             if !alive {
                 let err = std::io::Error::last_os_error();
-                return if err.raw_os_error() == Some(3) { Holder::Gone } else { Holder::Unknown };
+                return if err.raw_os_error() == Some(3) {
+                    Holder::Gone
+                } else {
+                    Holder::Unknown
+                };
             }
         }
         #[cfg(windows)]
-        let seen = std::process::Command::new("tasklist").args(["/NH", "/FI", &format!("PID eq {pid}")]).output();
+        let seen = std::process::Command::new("tasklist")
+            .args(["/NH", "/FI", &format!("PID eq {pid}")])
+            .output();
         #[cfg(not(windows))]
-        let seen = std::process::Command::new("ps").args(["-o", "stat=", "-p", pid]).stderr(std::process::Stdio::null()).output();
+        let seen = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", pid])
+            .stderr(std::process::Stdio::null())
+            .output();
         let out = match seen {
             Ok(out) => out,
             Err(_) => return Holder::Unknown,
@@ -143,9 +154,17 @@ impl Lease {
         }
         #[allow(unreachable_code)]
         if stat.is_empty() {
-            return if out.status.code() == Some(1) { Holder::Gone } else { Holder::Unknown };
+            return if out.status.code() == Some(1) {
+                Holder::Gone
+            } else {
+                Holder::Unknown
+            };
         }
-        if stat.starts_with('Z') { Holder::Gone } else { Holder::Runs }
+        if stat.starts_with('Z') {
+            Holder::Gone
+        } else {
+            Holder::Runs
+        }
     }
 
     fn take_once(lock: PathBuf, log: &Path, tries: usize) -> Result<Arc<Self>> {
@@ -160,10 +179,16 @@ impl Lease {
                     let _ = std::fs::remove_file(&lock);
                     Self::take_once(lock, log, 1)
                 } else {
-                    Err(StoreError::Busy { path: log.to_path_buf(), lock })
+                    Err(StoreError::Busy {
+                        path: log.to_path_buf(),
+                        lock,
+                    })
                 }
             }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(StoreError::Busy { path: log.to_path_buf(), lock }),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(StoreError::Busy {
+                path: log.to_path_buf(),
+                lock,
+            }),
             Err(e) => Err(e.into()),
         }
     }
@@ -182,7 +207,12 @@ struct Lines {
 
 impl Lines {
     fn open(path: &Path) -> Result<Self> {
-        Ok(Self { reader: BufReader::new(File::open(path)?), buf: Vec::new(), n: 0, at: 0 })
+        Ok(Self {
+            reader: BufReader::new(File::open(path)?),
+            buf: Vec::new(),
+            n: 0,
+            at: 0,
+        })
     }
 
     /// The next non-blank line, with its 1-based line number.
@@ -203,7 +233,10 @@ impl Lines {
     }
 
     fn malformed(n: usize, e: serde_json::Error) -> StoreError {
-        StoreError::Malformed { line: n, message: e.to_string() }
+        StoreError::Malformed {
+            line: n,
+            message: e.to_string(),
+        }
     }
 }
 
@@ -268,7 +301,10 @@ const DISK_INDEX_VERSION: u32 = 1;
 const INDEX_SAVE_EVERY: u64 = 256 * 1024;
 
 fn index_path(log: &Path) -> PathBuf {
-    let name = log.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "pearl-log.jsonl".into());
+    let name = log
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "pearl-log.jsonl".into());
     log.with_file_name(format!("{name}.idx"))
 }
 
@@ -331,7 +367,10 @@ fn save_index(path: &Path, index: &LogIndex) -> std::io::Result<()> {
         lines: index.lines.clone(),
     };
     let bytes = serde_json::to_vec(&disk).map_err(std::io::Error::other)?;
-    let name = idx.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "index".into());
+    let name = idx
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "index".into());
     let tmp = idx.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
     std::fs::write(&tmp, &bytes)?;
     if std::fs::rename(&tmp, &idx).is_ok() {
@@ -377,8 +416,14 @@ fn refresh_index_inner(path: &Path, index: &mut LogIndex) -> Result<()> {
     let len = meta.len();
     let id = file_identity(&meta);
     let mtime = meta.modified().ok();
-    if len < index.scanned || id != index.id || (len == index.len && mtime != index.mtime && index.len != 0) {
-        *index = LogIndex { id, ..LogIndex::default() };
+    if len < index.scanned
+        || id != index.id
+        || (len == index.len && mtime != index.mtime && index.len != 0)
+    {
+        *index = LogIndex {
+            id,
+            ..LogIndex::default()
+        };
     }
     if len > index.scanned {
         let mut file = File::open(path)?;
@@ -398,7 +443,8 @@ fn refresh_index_inner(path: &Path, index: &mut LogIndex) -> Result<()> {
             let end = pos + read as u64;
             index.line_no += 1;
             if !buf.iter().all(u8::is_ascii_whitespace) {
-                let skimp: Skim = serde_json::from_slice(&buf).map_err(|e| Lines::malformed(index.line_no, e))?;
+                let skimp: Skim =
+                    serde_json::from_slice(&buf).map_err(|e| Lines::malformed(index.line_no, e))?;
                 let line = LineMeta {
                     line: index.line_no,
                     seq: skimp.seq,
@@ -437,7 +483,10 @@ fn is_harness_elsewhere(content: &str) -> bool {
 /// fresh process; a tool can use it after rewriting a log behind the store.
 pub fn forget_index(path: &Path) {
     let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    log_indexes().lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+    log_indexes()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&key);
 }
 
 fn with_index<T>(path: &Path, f: impl FnOnce(&LogIndex) -> Result<T>) -> Result<T> {
@@ -449,7 +498,10 @@ fn with_index<T>(path: &Path, f: impl FnOnce(&LogIndex) -> Result<T>) -> Result<
 /// The cached index for `path`, loaded from disk when this process has not
 /// held one yet, advanced to the file end, and saved when enough new bytes
 /// have been covered.
-fn ensure_index<'a>(registry: &'a mut HashMap<PathBuf, LogIndex>, path: &Path) -> Result<&'a mut LogIndex> {
+fn ensure_index<'a>(
+    registry: &'a mut HashMap<PathBuf, LogIndex>,
+    path: &Path,
+) -> Result<&'a mut LogIndex> {
     let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let index = registry.entry(key).or_default();
     if index.scanned == 0 && index.lines.is_empty() {
@@ -460,7 +512,10 @@ fn ensure_index<'a>(registry: &'a mut HashMap<PathBuf, LogIndex>, path: &Path) -
         }
     }
     refresh_index(path, index)?;
-    if index.scanned > 0 && (index.persisted == 0 || index.scanned.saturating_sub(index.persisted) >= INDEX_SAVE_EVERY) {
+    if index.scanned > 0
+        && (index.persisted == 0
+            || index.scanned.saturating_sub(index.persisted) >= INDEX_SAVE_EVERY)
+    {
         if save_index(path, index).is_ok() {
             index.persisted = index.scanned;
         }
@@ -479,7 +534,8 @@ fn read_lines(path: &Path, metas: &[LineMeta]) -> Result<Vec<Entry>> {
         let mut buf = vec![0u8; (meta.end - meta.offset) as usize];
         file.seek(SeekFrom::Start(meta.offset))?;
         file.read_exact(&mut buf)?;
-        let entry: Entry = serde_json::from_slice(&buf).map_err(|e| Lines::malformed(meta.line, e))?;
+        let entry: Entry =
+            serde_json::from_slice(&buf).map_err(|e| Lines::malformed(meta.line, e))?;
         out.push(entry);
     }
     Ok(out)
@@ -533,11 +589,21 @@ impl Store {
             }
         }
         Self::repair_tail(&path)?;
-        let next_seq = if path.exists() { Self::last_seq(&path)? } else { 0 };
+        let next_seq = if path.exists() {
+            Self::last_seq(&path)?
+        } else {
+            0
+        };
         let file = OpenOptions::new().create(true).append(true).open(&path)?;
         let lock = path.with_extension("lock");
         let lease = Lease::take(lock, &path)?;
-        Ok(Self { path, journal: Arc::new(Mutex::new(Journal { next_seq, file })), topic: None, task: None, _lease: lease })
+        Ok(Self {
+            path,
+            journal: Arc::new(Mutex::new(Journal { next_seq, file })),
+            topic: None,
+            task: None,
+            _lease: lease,
+        })
     }
 
     /// Put right the last line an interrupted append left (ADR 46).
@@ -608,20 +674,33 @@ impl Store {
     /// packed, atomically replacing the file. Returns bytes before and after.
     pub fn compact(&mut self) -> Result<(u64, u64)> {
         let before = std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
-        let entries: Vec<Entry> = self.read()?.into_iter().filter(|e| e.role != Role::Queue).collect();
+        let entries: Vec<Entry> = self
+            .read()?
+            .into_iter()
+            .filter(|e| e.role != Role::Queue)
+            .collect();
         let tmp = self.path.with_extension("jsonl.compact");
         {
             let mut out = std::io::BufWriter::new(File::create(&tmp)?);
             for entry in &entries {
-                serde_json::to_writer(&mut out, entry).map_err(|e| StoreError::Malformed { line: 0, message: e.to_string() })?;
+                serde_json::to_writer(&mut out, entry).map_err(|e| StoreError::Malformed {
+                    line: 0,
+                    message: e.to_string(),
+                })?;
                 out.write_all(b"\n")?;
             }
             out.flush()?;
         }
         std::fs::rename(&tmp, &self.path)?;
         let after = std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
-        let mut journal = self.journal.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        journal.file = OpenOptions::new().create(true).append(true).open(&self.path)?;
+        let mut journal = self
+            .journal
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        journal.file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)?;
         journal.next_seq = entries.iter().map(|e| e.seq + 1).max().unwrap_or(0);
         drop(journal);
         forget_index(&self.path);
@@ -631,7 +710,10 @@ impl Store {
     /// The newest sequence number written, so a page can name the range it
     /// stands in for. Zero when nothing has been written yet.
     pub fn watermark(&self) -> u64 {
-        let journal = self.journal.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let journal = self
+            .journal
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         journal.next_seq.saturating_sub(1)
     }
 
@@ -641,7 +723,12 @@ impl Store {
     /// the file would hand a fresh launch the list from before its own launch
     /// mark -- the one thing a fresh launch promises not to do.
     pub fn last_queue(&self) -> Result<Option<String>> {
-        Ok(self.read_restore()?.into_iter().rev().find(|entry| entry.role == crate::entry::Role::Queue).map(|entry| entry.content))
+        Ok(self
+            .read_restore()?
+            .into_iter()
+            .rev()
+            .find(|entry| entry.role == crate::entry::Role::Queue)
+            .map(|entry| entry.content))
     }
 
     /// Append a message that carried pictures. A picture a human attaches to
@@ -659,12 +746,20 @@ impl Store {
 
     /// Append an assistant message that asked for tools, with the calls it
     /// asked for, so a replay can answer them.
-    pub fn append_asked(&mut self, calls: impl Into<String>, content: impl Into<String>) -> Result<u64> {
+    pub fn append_asked(
+        &mut self,
+        calls: impl Into<String>,
+        content: impl Into<String>,
+    ) -> Result<u64> {
         self.write(Entry::asked(0, calls, content))
     }
 
     /// Append a tool message, saying which call it answers.
-    pub fn append_answered(&mut self, call: impl Into<String>, content: impl Into<String>) -> Result<u64> {
+    pub fn append_answered(
+        &mut self,
+        call: impl Into<String>,
+        content: impl Into<String>,
+    ) -> Result<u64> {
         self.write(Entry::answered(0, call, content))
     }
 
@@ -681,7 +776,11 @@ impl Store {
 
     /// Append the summary of a folded range, recording the range it covers so
     /// a resumed run can show the view without paying for it again.
-    pub fn append_fold(&mut self, content: impl Into<String>, covers: crate::entry::Coverage) -> Result<u64> {
+    pub fn append_fold(
+        &mut self,
+        content: impl Into<String>,
+        covers: crate::entry::Coverage,
+    ) -> Result<u64> {
         self.write(Entry::fold(0, content, covers))
     }
 
@@ -711,14 +810,25 @@ impl Store {
     }
 
     fn write(&mut self, mut entry: Entry) -> Result<u64> {
-        if entry.topic.is_none() && !matches!(entry.role, crate::entry::Role::Queue | crate::entry::Role::Launch) {
+        if entry.topic.is_none()
+            && !matches!(
+                entry.role,
+                crate::entry::Role::Queue | crate::entry::Role::Launch
+            )
+        {
             entry.topic = self.topic.clone();
             entry.task = self.task.clone();
         }
-        let mut journal = self.journal.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut journal = self
+            .journal
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let seq = journal.next_seq;
         entry.seq = seq;
-        let mut line = serde_json::to_vec(&entry).map_err(|e| StoreError::Malformed { line: seq as usize, message: e.to_string() })?;
+        let mut line = serde_json::to_vec(&entry).map_err(|e| StoreError::Malformed {
+            line: seq as usize,
+            message: e.to_string(),
+        })?;
         line.push(b'\n');
         journal.file.write_all(&line)?;
         journal.next_seq = seq + 1;
@@ -746,8 +856,18 @@ impl Store {
             }
             return Ok(out);
         }
-        let metas = with_index(&self.path, |index| Ok(index.lines.iter().filter(|m| m.role == role).cloned().collect::<Vec<_>>()))?;
-        Ok(read_lines(&self.path, &metas)?.into_iter().map(|entry| entry.content).collect())
+        let metas = with_index(&self.path, |index| {
+            Ok(index
+                .lines
+                .iter()
+                .filter(|m| m.role == role)
+                .cloned()
+                .collect::<Vec<_>>())
+        })?;
+        Ok(read_lines(&self.path, &metas)?
+            .into_iter()
+            .map(|entry| entry.content)
+            .collect())
     }
 
     /// Read every record back in order.
@@ -815,7 +935,10 @@ impl Store {
                 }
             }
             if take == len {
-                return Err(StoreError::Malformed { line: 0, message: "the last record cannot be read".into() });
+                return Err(StoreError::Malformed {
+                    line: 0,
+                    message: "the last record cannot be read".into(),
+                });
             }
             want = (want * 4).min(len);
         }
@@ -833,7 +956,11 @@ impl Store {
     ///
     /// Peak memory is then the conversation, not the log, and a night of
     /// folded work costs the digest it was folded into.
-    pub fn read_view(&self, topic: Option<&str>, owners: &std::collections::HashMap<String, String>) -> Result<Vec<Entry>> {
+    pub fn read_view(
+        &self,
+        topic: Option<&str>,
+        owners: &std::collections::HashMap<String, String>,
+    ) -> Result<Vec<Entry>> {
         Self::read_view_at(&self.path, topic, owners)
     }
 
@@ -866,7 +993,11 @@ impl Store {
 
     /// The same read, from a log this store does not own: a child's report is
     /// read without opening a window on that child.
-    pub fn read_view_at(path: &Path, topic: Option<&str>, owners: &std::collections::HashMap<String, String>) -> Result<Vec<Entry>> {
+    pub fn read_view_at(
+        path: &Path,
+        topic: Option<&str>,
+        owners: &std::collections::HashMap<String, String>,
+    ) -> Result<Vec<Entry>> {
         Self::read_view_at_scoped(path, topic, owners, None)
     }
 
@@ -910,7 +1041,17 @@ impl Store {
             let folds: Vec<(u64, Coverage)> = index
                 .lines
                 .iter()
-                .filter(|m| m.covers.is_some() && crate::fold::keeps(m.role, m.task.as_deref(), m.topic.as_deref(), topic, owners, allowed))
+                .filter(|m| {
+                    m.covers.is_some()
+                        && crate::fold::keeps(
+                            m.role,
+                            m.task.as_deref(),
+                            m.topic.as_deref(),
+                            topic,
+                            owners,
+                            allowed,
+                        )
+                })
                 .map(|m| (m.seq, m.covers.expect("filtered on covers")))
                 .collect();
             gone = crate::fold::Covered::of(&folds);
@@ -918,7 +1059,16 @@ impl Store {
                 .lines
                 .iter()
                 .filter(|m| m.offset >= index.start)
-                .filter(|m| crate::fold::keeps(m.role, m.task.as_deref(), m.topic.as_deref(), topic, owners, allowed))
+                .filter(|m| {
+                    crate::fold::keeps(
+                        m.role,
+                        m.task.as_deref(),
+                        m.topic.as_deref(),
+                        topic,
+                        owners,
+                        allowed,
+                    )
+                })
                 .filter(|m| !gone.holds(m.seq) || matches!(m.role, Role::User | Role::System))
                 .cloned()
                 .collect();
@@ -930,7 +1080,8 @@ impl Store {
             let mut buf = vec![0u8; (meta.end - meta.offset) as usize];
             file.seek(SeekFrom::Start(meta.offset))?;
             file.read_exact(&mut buf)?;
-            let entry: Entry = serde_json::from_slice(&buf).map_err(|e| Lines::malformed(meta.line, e))?;
+            let entry: Entry =
+                serde_json::from_slice(&buf).map_err(|e| Lines::malformed(meta.line, e))?;
             if gone.holds(entry.seq) && meta.role == Role::User {
                 if is_harness_elsewhere(&entry.content) {
                     continue;
@@ -959,13 +1110,25 @@ impl Store {
         if start > 0 {
             file.seek(SeekFrom::Start(start))?;
         }
-        let mut lines = Lines { reader: BufReader::new(file), buf: Vec::new(), n: 0, at: start };
+        let mut lines = Lines {
+            reader: BufReader::new(file),
+            buf: Vec::new(),
+            n: 0,
+            at: start,
+        };
         let mut out = Vec::new();
         let mut said = Vec::new();
         while let Some((n, _, line)) = lines.next()? {
             let malformed = |e| Lines::malformed(n, e);
             let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
-            let keeps = crate::fold::keeps(skimp.role, skimp.task.as_deref(), skimp.topic.as_deref(), topic, owners, allowed);
+            let keeps = crate::fold::keeps(
+                skimp.role,
+                skimp.task.as_deref(),
+                skimp.topic.as_deref(),
+                topic,
+                owners,
+                allowed,
+            );
             let covered = gone.holds(skimp.seq);
             if !keeps || (covered && !matches!(skimp.role, Role::User | Role::System)) {
                 continue;
@@ -1005,7 +1168,14 @@ impl Store {
             let Some(covers) = skimp.covers else {
                 continue;
             };
-            let keeps = crate::fold::keeps(skimp.role, skimp.task.as_deref(), skimp.topic.as_deref(), topic, owners, allowed);
+            let keeps = crate::fold::keeps(
+                skimp.role,
+                skimp.task.as_deref(),
+                skimp.topic.as_deref(),
+                topic,
+                owners,
+                allowed,
+            );
             if keeps {
                 folds.push((skimp.seq, covers));
             }
@@ -1044,10 +1214,15 @@ impl Store {
 
     /// The same reading, from a log this store does not own.
     pub fn read_restore_reports_at(path: &Path) -> Result<Vec<Entry>> {
-        Self::read_restore_where_at(path, |role, task| task.is_some() && matches!(role, Role::Assistant | Role::Reasoning | Role::Bill))
+        Self::read_restore_where_at(path, |role, task| {
+            task.is_some() && matches!(role, Role::Assistant | Role::Reasoning | Role::Bill)
+        })
     }
 
-    fn read_restore_where_at(path: &Path, keep: impl Fn(Role, Option<&str>) -> bool) -> Result<Vec<Entry>> {
+    fn read_restore_where_at(
+        path: &Path,
+        keep: impl Fn(Role, Option<&str>) -> bool,
+    ) -> Result<Vec<Entry>> {
         if !path.exists() {
             return Ok(vec![]);
         }
@@ -1078,9 +1253,18 @@ impl Store {
         }
         let (metas, latest) = with_index(path, |index| {
             let start = index.start;
-            let metas: Vec<LineMeta> =
-                index.lines.iter().filter(|m| m.offset >= start && keep(m.role, m.task.as_deref())).cloned().collect();
-            let latest = index.lines.iter().rev().find(|m| m.offset >= start && m.role == Role::Queue).cloned();
+            let metas: Vec<LineMeta> = index
+                .lines
+                .iter()
+                .filter(|m| m.offset >= start && keep(m.role, m.task.as_deref()))
+                .cloned()
+                .collect();
+            let latest = index
+                .lines
+                .iter()
+                .rev()
+                .find(|m| m.offset >= start && m.role == Role::Queue)
+                .cloned();
             Ok((metas, latest))
         })?;
         let mut out = read_lines(path, &metas)?;
@@ -1122,7 +1306,12 @@ impl Store {
             return Ok(said);
         }
         let metas = with_index(&self.path, |index| {
-            Ok(index.lines.iter().filter(|m| m.offset >= index.start && m.role == role).cloned().collect::<Vec<_>>())
+            Ok(index
+                .lines
+                .iter()
+                .filter(|m| m.offset >= index.start && m.role == role)
+                .cloned()
+                .collect::<Vec<_>>())
         })?;
         for entry in read_lines(&self.path, &metas)? {
             if entry.content.starts_with(prefix) {
@@ -1159,16 +1348,22 @@ impl Store {
                 if start > 0 {
                     continue;
                 }
-                return serde_json::from_slice(&tail[..at])
-                    .map(Some)
-                    .map_err(|e| StoreError::Malformed { line: 1, message: e.to_string() });
+                return serde_json::from_slice(&tail[..at]).map(Some).map_err(|e| {
+                    StoreError::Malformed {
+                        line: 1,
+                        message: e.to_string(),
+                    }
+                });
             };
             if nl + 1 >= at && start > 0 {
                 continue;
             }
             return serde_json::from_slice(&tail[nl + 1..at])
                 .map(Some)
-                .map_err(|e| StoreError::Malformed { line: 1, message: e.to_string() });
+                .map_err(|e| StoreError::Malformed {
+                    line: 1,
+                    message: e.to_string(),
+                });
         }
         Ok(None)
     }
@@ -1203,12 +1398,20 @@ impl Store {
 
     /// The directory holding this log; derived logs live beside it.
     pub fn dir(&self) -> PathBuf {
-        self.path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."))
+        self.path
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("."))
     }
 
     /// Files PEARL writes beside the log as a run's own state: the log, its
     /// lease, its index and the queue journal. None of them is workspace work.
     pub fn runtime_paths(&self) -> Vec<PathBuf> {
-        vec![self.path.clone(), self.path.with_extension("lock"), index_path(&self.path), self.state_path()]
+        vec![
+            self.path.clone(),
+            self.path.with_extension("lock"),
+            index_path(&self.path),
+            self.state_path(),
+        ]
     }
 }

@@ -38,13 +38,19 @@ pub mod draft {
 /// key screen and `pearl --version` cannot name different releases.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub use app::{App, BalanceSlot, BalanceState, HelpRow, Input, InputKind, Lang, Mode, Panes, Pick, key, offered_keys, steering, wordmark};
+pub use app::{
+    App, BalanceSlot, BalanceState, HelpRow, Input, InputKind, Lang, Mode, Panes, Pick, key,
+    offered_keys, steering, wordmark,
+};
 pub use draft::Placed;
 /// How many columns a piece of text takes on the glass.
 pub use pearl_tui::columns;
 pub use picture::{ClipboardPicture, MAX_CLIPBOARD_BYTES};
 pub use snapshot::{Snapshot, SurfaceFeed, snapshot, snapshot_text};
-pub use view::{CHANGED, COMMITTED, HELD, badge, badge_of, list_lines, pane_rows, render, report_lines, report_offset, worktree_mark};
+pub use view::{
+    CHANGED, COMMITTED, HELD, badge, badge_of, list_lines, pane_rows, render, report_lines,
+    report_offset, worktree_mark,
+};
 
 use std::cell::RefCell;
 use std::io;
@@ -66,7 +72,9 @@ use unicode_width::UnicodeWidthStr;
 /// The scheme and the path are drawn as furniture and the base between them
 /// carries weight, because the base is the whole of what the human has to
 /// produce -- the rest is what PEARL writes around it.
-pub fn endpoint_example_lines(examples: &[(&'static str, &'static str, &'static str); 2]) -> Vec<Line<'static>> {
+pub fn endpoint_example_lines(
+    examples: &[(&'static str, &'static str, &'static str); 2],
+) -> Vec<Line<'static>> {
     examples
         .iter()
         .enumerate()
@@ -100,7 +108,12 @@ thread_local! {
 /// skips the diff and backend flush the live loop pays for, while producing
 /// exactly the cells the live loop would show. The buffer is reset before each
 /// paint, so no cell survives from the previous frame.
-fn draw_frame<R>(width: u16, height: u16, paint: impl FnOnce(&mut ratatui::Frame), read: impl FnOnce(&ratatui::buffer::Buffer) -> R) -> R {
+fn draw_frame<R>(
+    width: u16,
+    height: u16,
+    paint: impl FnOnce(&mut ratatui::Frame),
+    read: impl FnOnce(&ratatui::buffer::Buffer) -> R,
+) -> R {
     DRAW_TERMINAL.with(|slot| {
         let mut slot = slot.borrow_mut();
         let reusable = matches!(slot.as_ref(), Some((w, h, _)) if *w == width && *h == height);
@@ -138,20 +151,35 @@ fn buffer_text_of(buffer: &ratatui::buffer::Buffer, width: u16, height: u16) -> 
 /// Render the queue into a string at a fixed size, for tests and snapshots.
 pub fn render_to_string(queue: &pearl_core::Queue, width: u16, height: u16) -> String {
     let app = App::new(queue.clone());
-    draw_frame(width, height, |frame| render(&app, frame, frame.area()), |buffer| buffer_text_of(buffer, width, height))
+    draw_frame(
+        width,
+        height,
+        |frame| render(&app, frame, frame.area()),
+        |buffer| buffer_text_of(buffer, width, height),
+    )
 }
 
 /// The whole surface as the human sees it -- queue, report, notice, prompt --
 /// so a story can assert what reached the eye and not only what the data holds.
 pub fn screen(app: &App, width: u16, height: u16) -> String {
-    draw_frame(width, height, |frame| draw(app, frame), |buffer| buffer_text_of(buffer, width, height))
+    draw_frame(
+        width,
+        height,
+        |frame| draw(app, frame),
+        |buffer| buffer_text_of(buffer, width, height),
+    )
 }
 
 /// The style of the first letter drawn in one row, so a story can say that
 /// what the human is typing is not furniture. Weight and dimness are the
 /// surface's only vocabulary (`style`), and a terminal's palette is not
 /// something a story here can or should know.
-pub fn row_style(app: &App, width: u16, height: u16, row: u16) -> (ratatui::style::Color, ratatui::style::Modifier) {
+pub fn row_style(
+    app: &App,
+    width: u16,
+    height: u16,
+    row: u16,
+) -> (ratatui::style::Color, ratatui::style::Modifier) {
     let mut terminal = test_terminal(width, height);
     terminal.draw(|frame| draw(app, frame)).expect("draw");
     let buffer = terminal.backend().buffer().clone();
@@ -161,7 +189,10 @@ pub fn row_style(app: &App, width: u16, height: u16, row: u16) -> (ratatui::styl
             return (cell.fg, cell.modifier);
         }
     }
-    (ratatui::style::Color::Reset, ratatui::style::Modifier::empty())
+    (
+        ratatui::style::Color::Reset,
+        ratatui::style::Modifier::empty(),
+    )
 }
 
 /// The words the surface drew in italic, in reading order, so a story can say
@@ -200,7 +231,11 @@ pub fn italic_words(app: &App, width: u16, height: u16) -> Vec<String> {
 /// Every cell's two colours on a drawn frame, so a story can prove the
 /// surface owns no palette: a terminal's colours are the human's, and a fg or
 /// bg that is not `Reset` is a guess about a theme we have never seen.
-pub fn cell_colours(app: &App, width: u16, height: u16) -> Vec<(ratatui::style::Color, ratatui::style::Color)> {
+pub fn cell_colours(
+    app: &App,
+    width: u16,
+    height: u16,
+) -> Vec<(ratatui::style::Color, ratatui::style::Color)> {
     let mut terminal = test_terminal(width, height);
     terminal.draw(|frame| draw(app, frame)).expect("draw");
     let buffer = terminal.backend().buffer().clone();
@@ -248,7 +283,10 @@ pub fn run(app: App) -> io::Result<()> {
 }
 
 /// Run the live surface with a save for the knobs.
-pub fn run_with_save(mut app: App, mut save: impl FnMut() -> Result<String, String>) -> io::Result<()> {
+pub fn run_with_save(
+    mut app: App,
+    mut save: impl FnMut() -> Result<String, String>,
+) -> io::Result<()> {
     let mut files = |_: &[String]| Err(String::from("no ledger attached"));
     run_with_files(&mut app, &mut save, &mut files)
 }
@@ -318,7 +356,8 @@ pub fn run_with_stop(
                 let mut last = String::new();
                 let mut tick = 0u32;
                 while !stop.load(Ordering::SeqCst) {
-                    let place = pearl_git::place::Place::read(&workspace, policy, net, tick % 5 == 0);
+                    let place =
+                        pearl_git::place::Place::read(&workspace, policy, net, tick % 5 == 0);
                     let described = place.describe();
                     if described != last {
                         last = described.clone();
@@ -397,7 +436,8 @@ where
     }
 
     fn resized(&mut self, columns: u16, _rows: u16) {
-        self.app.set_draft_width((columns as usize).saturating_sub(2));
+        self.app
+            .set_draft_width((columns as usize).saturating_sub(2));
     }
 
     fn before_frame(&mut self) {
@@ -435,11 +475,17 @@ where
     }
 
     fn tick(&self) -> Duration {
-        if self.app.stopping || self.app.queue.moving() { pearl_tui::BUSY_TICK } else { Duration::from_secs(1) }
+        if self.app.stopping || self.app.queue.moving() {
+            pearl_tui::BUSY_TICK
+        } else {
+            Duration::from_secs(1)
+        }
     }
 
     fn caret(&self) -> Option<SetCursorStyle> {
-        self.app.is_prompting().then(|| cursor_style(self.app.caret_shape()))
+        self.app
+            .is_prompting()
+            .then(|| cursor_style(self.app.caret_shape()))
     }
 
     fn settle(&mut self) -> bool {

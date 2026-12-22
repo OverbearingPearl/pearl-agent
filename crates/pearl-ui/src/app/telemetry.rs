@@ -76,21 +76,35 @@ fn cut_mid(text: &str, room: usize) -> String {
 
 fn pad_right(text: &str, room: usize) -> String {
     let w = width(text);
-    if w >= room { text.to_string() } else { format!("{text}{}", " ".repeat(room - w)) }
+    if w >= room {
+        text.to_string()
+    } else {
+        format!("{text}{}", " ".repeat(room - w))
+    }
 }
 
 fn pad_left(text: &str, room: usize) -> String {
     let w = width(text);
-    if w >= room { text.to_string() } else { format!("{}{text}", " ".repeat(room - w)) }
+    if w >= room {
+        text.to_string()
+    } else {
+        format!("{}{text}", " ".repeat(room - w))
+    }
 }
 
 /// A label and a value in two aligned columns.
 fn kv(label: &str, value: impl Into<String>, label_w: usize) -> Line<'static> {
-    Line::from(vec![Span::styled(pad_right(label, label_w), style::dim()), Span::raw(value.into())])
+    Line::from(vec![
+        Span::styled(pad_right(label, label_w), style::dim()),
+        Span::raw(value.into()),
+    ])
 }
 
 fn kv_strong(label: &str, value: impl Into<String>, label_w: usize) -> Line<'static> {
-    Line::from(vec![Span::styled(pad_right(label, label_w), style::dim()), Span::styled(value.into(), style::strong())])
+    Line::from(vec![
+        Span::styled(pad_right(label, label_w), style::dim()),
+        Span::styled(value.into(), style::strong()),
+    ])
 }
 
 /// One bordered section of the dashboard. The card carries only lines; the
@@ -102,7 +116,10 @@ struct Card {
 
 impl Card {
     fn new(title: impl Into<String>) -> Self {
-        Self { title: title.into(), lines: Vec::new() }
+        Self {
+            title: title.into(),
+            lines: Vec::new(),
+        }
     }
 
     fn push(&mut self, line: Line<'static>) -> &mut Self {
@@ -145,7 +162,10 @@ impl Card {
             spans.push(Span::styled(" │", style::border()));
             out.push(Line::from(spans));
         }
-        out.push(Line::from(Span::styled(format!("╰{}╯", "─".repeat(w.saturating_sub(2))), style::border())));
+        out.push(Line::from(Span::styled(
+            format!("╰{}╯", "─".repeat(w.saturating_sub(2))),
+            style::border(),
+        )));
         out
     }
 
@@ -182,7 +202,13 @@ fn fit_spans(line: Line<'static>, room: usize) -> Line<'static> {
 }
 
 /// Put two rendered cards side by side, leaving `gap` columns between them.
-fn pair(left: &Card, right: &Card, left_w: usize, right_w: usize, gap: usize) -> Vec<Line<'static>> {
+fn pair(
+    left: &Card,
+    right: &Card,
+    left_w: usize,
+    right_w: usize,
+    gap: usize,
+) -> Vec<Line<'static>> {
     let rows = left.lines.len().max(right.lines.len());
     let left = left.render_with(left_w, rows);
     let right = right.render_with(right_w, rows);
@@ -274,7 +300,12 @@ struct Group {
 /// true so the first estimated bill is the one that turns it off.
 impl Default for Group {
     fn default() -> Self {
-        Self { cost: Cost::default(), nano: 0, all_actual: true, unit: None }
+        Self {
+            cost: Cost::default(),
+            nano: 0,
+            all_actual: true,
+            unit: None,
+        }
     }
 }
 
@@ -324,7 +355,11 @@ impl App {
             _ => return false,
         };
         let total = self.telemetry_total.get();
-        let total = if total == 0 { self.telemetry_body(now_millis(), 100).len() } else { total };
+        let total = if total == 0 {
+            self.telemetry_body(now_millis(), 100).len()
+        } else {
+            total
+        };
         let page = self.telemetry_page.get().max(1);
         let last = total.saturating_sub(page);
         self.telemetry_at = ((self.telemetry_at as isize + line).max(0) as usize).min(last);
@@ -334,7 +369,12 @@ impl App {
     /// One bill priced at the hour it landed, the house that billed it and the
     /// model that was asked for. `None` when no card can price it. Shared with
     /// the status row's windows so the two readings cannot disagree.
-    pub(super) fn priced_charge(&self, charge: &Charge, house: &str, current_model: &str) -> Option<(u64, bool, Option<String>)> {
+    pub(super) fn priced_charge(
+        &self,
+        charge: &Charge,
+        house: &str,
+        current_model: &str,
+    ) -> Option<(u64, bool, Option<String>)> {
         if charge.cost.rounds == 0 {
             return None;
         }
@@ -344,7 +384,8 @@ impl App {
         let billed_house = charge.house.as_deref().unwrap_or(house);
         let asked_model = charge.model.as_deref().unwrap_or(current_model);
         let card = self.card_for(billed_house, asked_model)?;
-        let nano = pearl_price::estimate_nano(card, &price_usage(&charge.cost), charge.at).unwrap_or(0);
+        let nano =
+            pearl_price::estimate_nano(card, &price_usage(&charge.cost), charge.at).unwrap_or(0);
         Some((nano, false, Some(card.currency.clone())))
     }
 
@@ -362,7 +403,11 @@ impl App {
             let mut priced = true;
             let mut unit: Option<String> = None;
             let mut any = false;
-            for charge in windows[i].iter().filter(|c| c.house.as_deref().is_none_or(|h| h == house)).filter(|c| c.cost.rounds > 0) {
+            for charge in windows[i]
+                .iter()
+                .filter(|c| c.house.as_deref().is_none_or(|h| h == house))
+                .filter(|c| c.cost.rounds > 0)
+            {
                 any = true;
                 match self.priced_charge(charge, &house, &current_model) {
                     Some((part, actual, billed_unit)) => {
@@ -377,7 +422,11 @@ impl App {
                     None => priced = false,
                 }
             }
-            let text = if !any || !priced || nano == 0 { String::from("—") } else { money(nano, all_actual, unit.as_deref()) };
+            let text = if !any || !priced || nano == 0 {
+                String::from("—")
+            } else {
+                money(nano, all_actual, unit.as_deref())
+            };
             (labels[i], text)
         })
     }
@@ -387,10 +436,18 @@ impl App {
         let model = self.settings.chosen().model;
         let charges = self.gauge.charges();
         let nodes = self.queue.all_nodes();
-        let currency = self.card_for(&house, &model).map(|card| card.currency.clone()).unwrap_or_else(|| String::from("USD"));
-        let mut groups: std::collections::BTreeMap<String, Group> = std::collections::BTreeMap::new();
+        let currency = self
+            .card_for(&house, &model)
+            .map(|card| card.currency.clone())
+            .unwrap_or_else(|| String::from("USD"));
+        let mut groups: std::collections::BTreeMap<String, Group> =
+            std::collections::BTreeMap::new();
         for charge in &charges {
-            let key = format!("{}/{}", charge.house.as_deref().unwrap_or(&house), charge.model.as_deref().unwrap_or(&model),);
+            let key = format!(
+                "{}/{}",
+                charge.house.as_deref().unwrap_or(&house),
+                charge.model.as_deref().unwrap_or(&model),
+            );
             let group = groups.entry(key).or_default();
             group.cost.add(charge.cost);
             if let Some((nano, actual, unit)) = self.priced_charge(charge, &house, &model) {
@@ -402,10 +459,25 @@ impl App {
             }
         }
         let mut groups: Vec<(String, Group)> = groups.into_iter().collect();
-        groups.sort_by(|a, b| b.1.nano.cmp(&a.1.nano).then_with(|| b.1.cost.rounds.cmp(&a.1.cost.rounds)));
+        groups.sort_by(|a, b| {
+            b.1.nano
+                .cmp(&a.1.nano)
+                .then_with(|| b.1.cost.rounds.cmp(&a.1.cost.rounds))
+        });
         let mut recent: Vec<Charge> = charges.clone();
         recent.sort_by_key(|charge| std::cmp::Reverse(charge.at));
-        Board { now, house, model, charges, total: self.gauge.cost(), nodes, currency, span: self.telemetry_horizon, groups, recent }
+        Board {
+            now,
+            house,
+            model,
+            charges,
+            total: self.gauge.cost(),
+            nodes,
+            currency,
+            span: self.telemetry_horizon,
+            groups,
+            recent,
+        }
     }
 
     /// The dashboard body: cards fitted to the glass, two columns on a wide
@@ -461,7 +533,8 @@ impl App {
         let mut any = false;
         let mut units: BTreeSet<String> = BTreeSet::new();
         for charge in &data.charges {
-            if let Some((part, actual, unit)) = self.priced_charge(charge, &data.house, &data.model) {
+            if let Some((part, actual, unit)) = self.priced_charge(charge, &data.house, &data.model)
+            {
                 any = true;
                 nano = nano.saturating_add(part);
                 all_actual &= actual;
@@ -479,7 +552,11 @@ impl App {
     }
 
     fn group_price(group: &Group) -> String {
-        if group.nano == 0 { String::from("—") } else { money(group.nano, group.all_actual, group.unit.as_deref()) }
+        if group.nano == 0 {
+            String::from("—")
+        } else {
+            money(group.nano, group.all_actual, group.unit.as_deref())
+        }
     }
 
     fn spend_card(&self, data: &Board, inner: usize) -> Card {
@@ -504,32 +581,56 @@ impl App {
         } else {
             card.dim(pad_right("windows", 10));
             for (label, value) in &windows {
-                card.push(Line::from(vec![Span::raw(format!("  {}", pad_right(label, 4))), Span::styled(value.clone(), style::strong())]));
+                card.push(Line::from(vec![
+                    Span::raw(format!("  {}", pad_right(label, 4))),
+                    Span::styled(value.clone(), style::strong()),
+                ]));
             }
         }
         if !data.groups.is_empty() {
             let key_w = inner.saturating_sub(30).clamp(8, 30);
             for (i, (key, group)) in data.groups.iter().take(3).enumerate() {
                 let priced = Self::group_price(group);
-                let round_word = if group.cost.rounds == 1 { "round" } else { "rounds" };
+                let round_word = if group.cost.rounds == 1 {
+                    "round"
+                } else {
+                    "rounds"
+                };
                 card.push(Line::from(vec![
-                    Span::styled(pad_right(if i == 0 { "by model" } else { "" }, 10), style::dim()),
+                    Span::styled(
+                        pad_right(if i == 0 { "by model" } else { "" }, 10),
+                        style::dim(),
+                    ),
                     Span::raw(pad_right(&cut_mid(key, key_w), key_w)),
                     Span::styled(pad_left(&priced, 10), style::strong()),
-                    Span::styled(format!("  {} {round_word}", group.cost.rounds), style::dim()),
+                    Span::styled(
+                        format!("  {} {round_word}", group.cost.rounds),
+                        style::dim(),
+                    ),
                 ]));
             }
         }
         let span_label = data.span.label();
         let cols = inner.max(1);
-        let series = buckets(&data.charges, data.now, data.span.span_ms(), cols, |charge| {
-            self.priced_charge(charge, &data.house, &data.model).map(|(nano, _, _)| nano)
-        });
+        let series = buckets(
+            &data.charges,
+            data.now,
+            data.span.span_ms(),
+            cols,
+            |charge| {
+                self.priced_charge(charge, &data.house, &data.model)
+                    .map(|(nano, _, _)| nano)
+            },
+        );
         let peak = series.iter().copied().max().unwrap_or(0);
         card.push(Line::from(vec![
             Span::styled(format!("spend · last {span_label}"), style::dim()),
             Span::styled(
-                if peak > 0 { format!("   peak {}", money(peak, false, Some(&data.currency))) } else { String::new() },
+                if peak > 0 {
+                    format!("   peak {}", money(peak, false, Some(&data.currency)))
+                } else {
+                    String::new()
+                },
                 style::dim(),
             ),
         ]));
@@ -546,11 +647,25 @@ impl App {
 
     fn flow_card(&self, data: &Board, inner: usize) -> Card {
         let mut card = Card::new("Flow");
-        let avg = if data.total.rounds == 0 { 0.0 } else { data.total.ms as f64 / f64::from(data.total.rounds) };
-        let cache = self.gauge.cache_rate().map(|rate| format!("{rate}%")).unwrap_or_else(|| String::from("—"));
+        let avg = if data.total.rounds == 0 {
+            0.0
+        } else {
+            data.total.ms as f64 / f64::from(data.total.rounds)
+        };
+        let cache = self
+            .gauge
+            .cache_rate()
+            .map(|rate| format!("{rate}%"))
+            .unwrap_or_else(|| String::from("—"));
         let timing = timing_summary(&data.charges);
-        let ttft = timing.ttft_ms.map(duration_label).unwrap_or_else(|| String::from("—"));
-        let tpot = timing.tpot_ms.map(|ms| format!("{ms:.0}ms")).unwrap_or_else(|| String::from("—"));
+        let ttft = timing
+            .ttft_ms
+            .map(duration_label)
+            .unwrap_or_else(|| String::from("—"));
+        let tpot = timing
+            .tpot_ms
+            .map(|ms| format!("{ms:.0}ms"))
+            .unwrap_or_else(|| String::from("—"));
         let metrics = [
             ("rounds", data.total.rounds.to_string()),
             ("avg round", format!("{avg:.0}ms")),
@@ -573,7 +688,10 @@ impl App {
                     let room = if i == 0 {
                         half.saturating_sub(label_w)
                     } else {
-                        inner.saturating_sub(half).saturating_sub(2).saturating_sub(label_w)
+                        inner
+                            .saturating_sub(half)
+                            .saturating_sub(2)
+                            .saturating_sub(label_w)
                     };
                     spans.push(Span::styled(cut(value, room.max(1)), style::strong()));
                 }
@@ -588,31 +706,72 @@ impl App {
         let gap = 2usize;
         let min_spark = 12usize;
         let series_at = |cols: usize| -> Vec<(&'static str, Vec<f64>)> {
-            let tokens: Vec<f64> = buckets(&data.charges, data.now, data.span.span_ms(), cols, |charge| {
-                Some(u64::from(charge.cost.up) + u64::from(charge.cost.down))
-            })
+            let tokens: Vec<f64> = buckets(
+                &data.charges,
+                data.now,
+                data.span.span_ms(),
+                cols,
+                |charge| Some(u64::from(charge.cost.up) + u64::from(charge.cost.down)),
+            )
             .into_iter()
             .map(|value| value as f64)
             .collect();
-            let latency = buckets_f(&data.charges, data.now, data.span.span_ms(), cols, |charge| {
-                if charge.cost.rounds == 0 { 0.0 } else { charge.cost.ms as f64 / f64::from(charge.cost.rounds) }
-            });
-            let cache = buckets_f(&data.charges, data.now, data.span.span_ms(), cols, |charge| {
-                if charge.cost.up == 0 {
-                    0.0
-                } else {
-                    f64::from(charge.cost.cached.min(charge.cost.up)) * 100.0 / f64::from(charge.cost.up)
-                }
-            });
-            let ttft = buckets_ratio(&data.charges, data.now, data.span.span_ms(), cols, |charge| {
-                charge.cost.ttft_ms.map(|ms| (ms as f64, f64::from(charge.cost.rounds.max(1))))
-            });
-            let tpot =
-                buckets_ratio(&data.charges, data.now, data.span.span_ms(), cols, |charge| match (charge.cost.gen_ms, charge.cost.down) {
+            let latency = buckets_f(
+                &data.charges,
+                data.now,
+                data.span.span_ms(),
+                cols,
+                |charge| {
+                    if charge.cost.rounds == 0 {
+                        0.0
+                    } else {
+                        charge.cost.ms as f64 / f64::from(charge.cost.rounds)
+                    }
+                },
+            );
+            let cache = buckets_f(
+                &data.charges,
+                data.now,
+                data.span.span_ms(),
+                cols,
+                |charge| {
+                    if charge.cost.up == 0 {
+                        0.0
+                    } else {
+                        f64::from(charge.cost.cached.min(charge.cost.up)) * 100.0
+                            / f64::from(charge.cost.up)
+                    }
+                },
+            );
+            let ttft = buckets_ratio(
+                &data.charges,
+                data.now,
+                data.span.span_ms(),
+                cols,
+                |charge| {
+                    charge
+                        .cost
+                        .ttft_ms
+                        .map(|ms| (ms as f64, f64::from(charge.cost.rounds.max(1))))
+                },
+            );
+            let tpot = buckets_ratio(
+                &data.charges,
+                data.now,
+                data.span.span_ms(),
+                cols,
+                |charge| match (charge.cost.gen_ms, charge.cost.down) {
                     (Some(decode), down) if down > 0 => Some((decode as f64, f64::from(down))),
                     _ => None,
-                });
-            vec![("tokens", tokens), ("latency", latency), ("ttft", ttft), ("tpot", tpot), ("cache %", cache)]
+                },
+            );
+            vec![
+                ("tokens", tokens),
+                ("latency", latency),
+                ("ttft", ttft),
+                ("tpot", tpot),
+                ("cache %", cache),
+            ]
         };
         let peak_text = |label: &str, values: &[f64]| -> String {
             let peak = values.iter().copied().fold(0.0f64, f64::max);
@@ -625,12 +784,21 @@ impl App {
             };
             format!("peak {said}")
         };
-        let measure =
-            |cols: usize| -> usize { series_at(cols).iter().map(|(label, values)| width(&peak_text(label, values))).max().unwrap_or(0) };
+        let measure = |cols: usize| -> usize {
+            series_at(cols)
+                .iter()
+                .map(|(label, values)| width(&peak_text(label, values)))
+                .max()
+                .unwrap_or(0)
+        };
         let fallback_cols = inner.saturating_sub(label_w).max(1);
         let mut stat_w = measure(inner.saturating_sub(label_w + gap).max(1));
         let mut show_scale = inner >= label_w + min_spark + gap + stat_w;
-        let mut spark_cols = if show_scale { inner - label_w - gap - stat_w } else { fallback_cols };
+        let mut spark_cols = if show_scale {
+            inner - label_w - gap - stat_w
+        } else {
+            fallback_cols
+        };
         while show_scale && spark_cols >= min_spark {
             let need = measure(spark_cols);
             if need <= stat_w {
@@ -649,7 +817,8 @@ impl App {
             spark_cols = fallback_cols;
         }
         for (label, values) in series_at(spark_cols) {
-            let mut spans: Vec<Span<'static>> = vec![Span::styled(pad_right(label, label_w), style::dim())];
+            let mut spans: Vec<Span<'static>> =
+                vec![Span::styled(pad_right(label, label_w), style::dim())];
             spans.extend(sparkline_spans(&values));
             if show_scale {
                 let peak = peak_text(label, &values);
@@ -673,9 +842,18 @@ impl App {
         let fold = self.settings.working_at();
         let fill = self.gauge.prompt_tokens();
         let bar_w = inner.clamp(10, 64);
-        let fill_cells = if window == 0 { 0 } else { (u64::from(fill) * bar_w as u64 / u64::from(window)) as usize }.min(bar_w);
-        let fold_cell =
-            if window == 0 { 0 } else { (u64::from(fold) * bar_w as u64 / u64::from(window)) as usize }.min(bar_w.saturating_sub(1));
+        let fill_cells = if window == 0 {
+            0
+        } else {
+            (u64::from(fill) * bar_w as u64 / u64::from(window)) as usize
+        }
+        .min(bar_w);
+        let fold_cell = if window == 0 {
+            0
+        } else {
+            (u64::from(fold) * bar_w as u64 / u64::from(window)) as usize
+        }
+        .min(bar_w.saturating_sub(1));
         let mut bar: Vec<Span<'static>> = Vec::new();
         for i in 0..bar_w {
             if i < fill_cells {
@@ -687,7 +865,11 @@ impl App {
             }
         }
         card.push(Line::from(bar));
-        let pct = if window == 0 { 0 } else { u64::from(fill) * 100 / u64::from(window) };
+        let pct = if window == 0 {
+            0
+        } else {
+            u64::from(fill) * 100 / u64::from(window)
+        };
         card.push(Line::from(vec![
             Span::styled(pad_right("window", 10), style::dim()),
             Span::styled(self.gauge.fill_and_fold(window, fold), style::strong()),
@@ -704,12 +886,26 @@ impl App {
             None => String::from("—"),
         };
         card.push(kv_strong("cached", cached, 10));
-        card.push(kv_strong("memory", self.footprint.clone().unwrap_or_else(|| String::from("—")), 10));
-        let balance =
-            self.balance_item_at(data.now).map(|item| item.trim_start_matches("bal ").to_string()).unwrap_or_else(|| String::from("—"));
+        card.push(kv_strong(
+            "memory",
+            self.footprint.clone().unwrap_or_else(|| String::from("—")),
+            10,
+        ));
+        let balance = self
+            .balance_item_at(data.now)
+            .map(|item| item.trim_start_matches("bal ").to_string())
+            .unwrap_or_else(|| String::from("—"));
         card.push(kv_strong("balance", balance, 10));
-        let scope = self.scope_items().first().cloned().unwrap_or_else(|| String::from("default"));
-        card.push(kv("keys", format!("{}  ·  scope {scope}", self.settings.keys().as_str()), 10));
+        let scope = self
+            .scope_items()
+            .first()
+            .cloned()
+            .unwrap_or_else(|| String::from("default"));
+        card.push(kv(
+            "keys",
+            format!("{}  ·  scope {scope}", self.settings.keys().as_str()),
+            10,
+        ));
         card
     }
 
@@ -721,31 +917,75 @@ impl App {
         let endpoint = {
             let endpoint = self.settings.endpoint();
             if endpoint.trim().is_empty() {
-                if self.launch.is_empty() { String::from("—") } else { self.launch.clone() }
+                if self.launch.is_empty() {
+                    String::from("—")
+                } else {
+                    self.launch.clone()
+                }
             } else {
                 endpoint
             }
         };
-        card.push(kv("endpoint", cut_mid(&endpoint, inner.saturating_sub(label_w)), label_w));
-        let dialect = self.settings.stated_dialect().map(|d| d.as_str().to_string()).unwrap_or_else(|| String::from("auto"));
+        card.push(kv(
+            "endpoint",
+            cut_mid(&endpoint, inner.saturating_sub(label_w)),
+            label_w,
+        ));
+        let dialect = self
+            .settings
+            .stated_dialect()
+            .map(|d| d.as_str().to_string())
+            .unwrap_or_else(|| String::from("auto"));
         let effort = self.settings.effort().map(|e| e.as_str()).unwrap_or("auto");
-        card.push(kv("dialect", format!("{dialect}  ·  effort {effort}"), label_w));
+        card.push(kv(
+            "dialect",
+            format!("{dialect}  ·  effort {effort}"),
+            label_w,
+        ));
         let window = self.settings.window();
         let fold = self.settings.working_at();
         card.push(kv(
             "window",
-            format!("{}  ·  fold {}", self.gauge.fill_and_fold(window, fold), self.gauge.fold_share(window, fold)),
+            format!(
+                "{}  ·  fold {}",
+                self.gauge.fill_and_fold(window, fold),
+                self.gauge.fold_share(window, fold)
+            ),
             label_w,
         ));
         if let Some(rate_card) = self.card_for(&data.house, &data.model) {
-            let pm = |rate: u64| format!("{}/M", pearl_price::money(&format!("{:.4}", rate as f64 / 1000.0), &rate_card.currency));
-            card.push(kv("price", format!("in {}  ·  out {}", pm(rate_card.rate.prompt), pm(rate_card.rate.completion)), label_w));
+            let pm = |rate: u64| {
+                format!(
+                    "{}/M",
+                    pearl_price::money(
+                        &format!("{:.4}", rate as f64 / 1000.0),
+                        &rate_card.currency
+                    )
+                )
+            };
             card.push(kv(
-                "cached",
-                format!("{}  ·  vision {}", pm(rate_card.rate.cached), if rate_card.vision { "yes" } else { "no" }),
+                "price",
+                format!(
+                    "in {}  ·  out {}",
+                    pm(rate_card.rate.prompt),
+                    pm(rate_card.rate.completion)
+                ),
                 label_w,
             ));
-            card.push(kv("source", cut_mid(&rate_card.source, inner.saturating_sub(label_w)), label_w));
+            card.push(kv(
+                "cached",
+                format!(
+                    "{}  ·  vision {}",
+                    pm(rate_card.rate.cached),
+                    if rate_card.vision { "yes" } else { "no" }
+                ),
+                label_w,
+            ));
+            card.push(kv(
+                "source",
+                cut_mid(&rate_card.source, inner.saturating_sub(label_w)),
+                label_w,
+            ));
         } else {
             card.push(kv("price", "no rate card for this model", label_w));
         }
@@ -753,7 +993,11 @@ impl App {
     }
 
     fn queue_card(&self, data: &Board, inner: usize) -> Card {
-        let nodes_word = if data.nodes.len() == 1 { "node" } else { "nodes" };
+        let nodes_word = if data.nodes.len() == 1 {
+            "node"
+        } else {
+            "nodes"
+        };
         let mut card = Card::new(format!("Queue · {} {nodes_word}", data.nodes.len()));
         let mut counts = [0usize; 7];
         for node in &data.nodes {
@@ -768,12 +1012,16 @@ impl App {
             NodeState::Failed,
             NodeState::Cancelled,
         ];
-        let mut entries: Vec<(NodeState, usize)> =
-            order.into_iter().map(|state| (state, counts[state_index(state)])).filter(|(_, count)| *count > 0).collect();
+        let mut entries: Vec<(NodeState, usize)> = order
+            .into_iter()
+            .map(|state| (state, counts[state_index(state)]))
+            .filter(|(_, count)| *count > 0)
+            .collect();
         if entries.is_empty() {
             card.dim("queue is empty");
         } else {
-            let rows: Vec<Vec<(NodeState, usize)>> = vec![entries.drain(..entries.len().min(4)).collect(), entries];
+            let rows: Vec<Vec<(NodeState, usize)>> =
+                vec![entries.drain(..entries.len().min(4)).collect(), entries];
             for row in rows {
                 if row.is_empty() {
                     continue;
@@ -783,25 +1031,46 @@ impl App {
                     if i > 0 {
                         spans.push(Span::raw("   "));
                     }
-                    spans.push(Span::styled(format!("{} {count}", crate::view::badge(*state)), state_style(*state)));
-                    spans.push(Span::styled(format!(" {}", state_word(*state)), style::dim()));
+                    spans.push(Span::styled(
+                        format!("{} {count}", crate::view::badge(*state)),
+                        state_style(*state),
+                    ));
+                    spans.push(Span::styled(
+                        format!(" {}", state_word(*state)),
+                        style::dim(),
+                    ));
                 }
                 card.push(Line::from(spans));
             }
         }
         card.dim("top tasks · by tokens");
-        let mut spenders: Vec<&Node> = data.nodes.iter().filter(|node| !node.cost.is_empty()).collect();
+        let mut spenders: Vec<&Node> = data
+            .nodes
+            .iter()
+            .filter(|node| !node.cost.is_empty())
+            .collect();
         spenders.sort_by(|a, b| {
             let tokens = |node: &Node| u64::from(node.cost.up) + u64::from(node.cost.down);
-            tokens(b).cmp(&tokens(a)).then_with(|| b.cost.ms.cmp(&a.cost.ms))
+            tokens(b)
+                .cmp(&tokens(a))
+                .then_with(|| b.cost.ms.cmp(&a.cost.ms))
         });
         if spenders.is_empty() {
             card.dim("  no billed task yet");
             return card;
         }
-        let cost_texts: Vec<String> = spenders.iter().take(4).map(|node| node.cost.describe()).collect();
+        let cost_texts: Vec<String> = spenders
+            .iter()
+            .take(4)
+            .map(|node| node.cost.describe())
+            .collect();
         let room = inner.saturating_sub(2);
-        let bill_w = cost_texts.iter().map(|text| width(text)).max().unwrap_or(0).min(room.saturating_sub(10));
+        let bill_w = cost_texts
+            .iter()
+            .map(|text| width(text))
+            .max()
+            .unwrap_or(0)
+            .min(room.saturating_sub(10));
         let title_w = room.saturating_sub(bill_w + 2);
         for (node, cost) in spenders.iter().take(4).zip(cost_texts.iter()) {
             let badge = crate::view::badge_of(node, self.queue.guarded(node.id));
@@ -832,11 +1101,29 @@ impl App {
             })
             .collect();
         let full: Vec<String> = rows.iter().map(|c| c.cost.describe()).collect();
-        let compact: Vec<String> =
-            rows.iter().map(|c| format!("↑{} ↓{}", pearl_cost::tokens(c.cost.up), pearl_cost::tokens(c.cost.down))).collect();
+        let compact: Vec<String> = rows
+            .iter()
+            .map(|c| {
+                format!(
+                    "↑{} ↓{}",
+                    pearl_cost::tokens(c.cost.up),
+                    pearl_cost::tokens(c.cost.down)
+                )
+            })
+            .collect();
         let ages: Vec<String> = rows.iter().map(|c| age(data.now, c.at)).collect();
-        let age_w = ages.iter().map(|text| width(text)).max().unwrap_or(0).max(3);
-        let cost_w = priced.iter().map(|text| width(text)).max().unwrap_or(0).max(4);
+        let age_w = ages
+            .iter()
+            .map(|text| width(text))
+            .max()
+            .unwrap_or(0)
+            .max(3);
+        let cost_w = priced
+            .iter()
+            .map(|text| width(text))
+            .max()
+            .unwrap_or(0)
+            .max(4);
         let full_w = full.iter().map(|text| width(text)).max().unwrap_or(0);
         let compact_w = compact.iter().map(|text| width(text)).max().unwrap_or(0);
         let min_model = 10usize;
@@ -848,7 +1135,9 @@ impl App {
             (Vec::new(), 0)
         };
         let gaps = if detail_w > 0 { 6 } else { 4 };
-        let model_w = inner.saturating_sub(age_w + cost_w + detail_w + gaps).max(4);
+        let model_w = inner
+            .saturating_sub(age_w + cost_w + detail_w + gaps)
+            .max(4);
         let mut head = vec![
             Span::styled(pad_left("AGE", age_w), style::dim()),
             Span::raw("  "),
@@ -856,13 +1145,20 @@ impl App {
         ];
         if detail_w > 0 {
             head.push(Span::raw("  "));
-            head.push(Span::styled(pad_right("TOKENS / TIME", detail_w), style::dim()));
+            head.push(Span::styled(
+                pad_right("TOKENS / TIME", detail_w),
+                style::dim(),
+            ));
         }
         head.push(Span::raw("  "));
         head.push(Span::styled(pad_left("COST", cost_w), style::dim()));
         card.push(Line::from(head));
         for (i, charge) in rows.iter().enumerate() {
-            let model = format!("{}/{}", charge.house.as_deref().unwrap_or(&data.house), charge.model.as_deref().unwrap_or(&data.model));
+            let model = format!(
+                "{}/{}",
+                charge.house.as_deref().unwrap_or(&data.house),
+                charge.model.as_deref().unwrap_or(&data.model)
+            );
             let mut spans = vec![
                 Span::styled(pad_left(&ages[i], age_w), style::dim()),
                 Span::raw("  "),
@@ -873,7 +1169,10 @@ impl App {
                 spans.push(Span::raw(pad_right(&cut(&detail[i], detail_w), detail_w)));
             }
             spans.push(Span::raw("  "));
-            spans.push(Span::styled(pad_left(&cut(&priced[i], cost_w), cost_w), style::strong()));
+            spans.push(Span::styled(
+                pad_left(&cut(&priced[i], cost_w), cost_w),
+                style::strong(),
+            ));
             card.push(Line::from(spans));
         }
         card
@@ -913,7 +1212,13 @@ fn age(now: i64, at: i64) -> String {
 }
 
 /// Put charges into equal time buckets ending at `now`, newest at the right.
-fn buckets(charges: &[Charge], now: i64, span: i64, cols: usize, value: impl Fn(&Charge) -> Option<u64>) -> Vec<u64> {
+fn buckets(
+    charges: &[Charge],
+    now: i64,
+    span: i64,
+    cols: usize,
+    value: impl Fn(&Charge) -> Option<u64>,
+) -> Vec<u64> {
     let cols = cols.max(1);
     let mut out = vec![0u64; cols];
     for charge in charges {
@@ -927,7 +1232,13 @@ fn buckets(charges: &[Charge], now: i64, span: i64, cols: usize, value: impl Fn(
     out
 }
 
-fn buckets_f(charges: &[Charge], now: i64, span: i64, cols: usize, value: impl Fn(&Charge) -> f64) -> Vec<f64> {
+fn buckets_f(
+    charges: &[Charge],
+    now: i64,
+    span: i64,
+    cols: usize,
+    value: impl Fn(&Charge) -> f64,
+) -> Vec<f64> {
     let cols = cols.max(1);
     let mut sum = vec![0.0f64; cols];
     let mut weight = vec![0.0f64; cols];
@@ -939,7 +1250,10 @@ fn buckets_f(charges: &[Charge], now: i64, span: i64, cols: usize, value: impl F
         sum[index] += value(charge) * w;
         weight[index] += w;
     }
-    sum.into_iter().zip(weight).map(|(sum, weight)| if weight > 0.0 { sum / weight } else { 0.0 }).collect()
+    sum.into_iter()
+        .zip(weight)
+        .map(|(sum, weight)| if weight > 0.0 { sum / weight } else { 0.0 })
+        .collect()
 }
 
 fn bucket_index(now: i64, at: i64, span: i64, cols: usize) -> Option<usize> {
@@ -953,7 +1267,11 @@ fn bucket_index(now: i64, at: i64, span: i64, cols: usize) -> Option<usize> {
 
 /// A duration as a chart label: milliseconds under a second, seconds after.
 pub(crate) fn duration_label(ms: f64) -> String {
-    if ms >= 1000.0 { format!("{:.1}s", ms / 1000.0) } else { format!("{ms:.0}ms") }
+    if ms >= 1000.0 {
+        format!("{:.1}s", ms / 1000.0)
+    } else {
+        format!("{ms:.0}ms")
+    }
 }
 
 /// How the measured charges spent their streaming time. A charge written
@@ -993,7 +1311,13 @@ pub(crate) fn timing_summary(charges: &[Charge]) -> TimingSummary {
 
 /// Buckets that hold a ratio of two summed weights (a per-round average, a
 /// per-token time), leaving a bucket with no measured charge at zero.
-fn buckets_ratio(charges: &[Charge], now: i64, span: i64, cols: usize, value: impl Fn(&Charge) -> Option<(f64, f64)>) -> Vec<f64> {
+fn buckets_ratio(
+    charges: &[Charge],
+    now: i64,
+    span: i64,
+    cols: usize,
+    value: impl Fn(&Charge) -> Option<(f64, f64)>,
+) -> Vec<f64> {
     let cols = cols.max(1);
     let mut sum = vec![0.0f64; cols];
     let mut weight = vec![0.0f64; cols];
@@ -1010,7 +1334,10 @@ fn buckets_ratio(charges: &[Charge], now: i64, span: i64, cols: usize, value: im
         sum[index] += v;
         weight[index] += w;
     }
-    sum.into_iter().zip(weight).map(|(sum, weight)| if weight > 0.0 { sum / weight } else { 0.0 }).collect()
+    sum.into_iter()
+        .zip(weight)
+        .map(|(sum, weight)| if weight > 0.0 { sum / weight } else { 0.0 })
+        .collect()
 }
 
 /// Eight rising blocks, from one eighth to a whole cell.

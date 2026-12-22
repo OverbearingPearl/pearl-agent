@@ -6,10 +6,14 @@ use rstest::rstest;
 
 #[rstest]
 fn given_a_block_with_two_moves_of_one_kind_when_it_is_read_then_no_key_takes_them() {
-    let answer = "done\n\n```next\nleft: the retry loop\nfix: tighten the loop\nfix: drop the loop\n```";
+    let answer =
+        "done\n\n```next\nleft: the retry loop\nfix: tighten the loop\nfix: drop the loop\n```";
     let (said, offer) = split(answer);
     assert!(offer.is_empty(), "a repeated kind was offered: {offer:?}");
-    assert!(said.contains("fix: tighten the loop"), "the block's words were dropped:\n{said}");
+    assert!(
+        said.contains("fix: tighten the loop"),
+        "the block's words were dropped:\n{said}"
+    );
 }
 
 #[rstest]

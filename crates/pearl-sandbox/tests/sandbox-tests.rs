@@ -17,28 +17,72 @@ use tempfile::TempDir;
 /// A shell command that writes `text` into `target`, as (program, args) per OS.
 fn write_cmd(target: &str, text: &str) -> (String, Vec<String>) {
     if cfg!(windows) {
-        (String::from("cmd"), vec![String::from("/C"), format!("echo {text}> {target}")])
+        (
+            String::from("cmd"),
+            vec![String::from("/C"), format!("echo {text}> {target}")],
+        )
     } else {
-        (String::from("sh"), vec![String::from("-c"), format!("printf %s '{text}' > '{target}'")])
+        (
+            String::from("sh"),
+            vec![
+                String::from("-c"),
+                format!("printf %s '{text}' > '{target}'"),
+            ],
+        )
     }
 }
 
 /// Run `command` in the platform's own shell, from `root`, and wait.
 fn run_shell(command: &str, policy: Policy, network: Network, root: &str) -> Option<i32> {
-    let (program, flag) = if cfg!(windows) { ("cmd", "/C") } else { ("sh", "-c") };
-    let mut child = spawn(program, &[flag.into(), command.into()], policy, network, root, Sink::None).expect("spawn");
+    let (program, flag) = if cfg!(windows) {
+        ("cmd", "/C")
+    } else {
+        ("sh", "-c")
+    };
+    let mut child = spawn(
+        program,
+        &[flag.into(), command.into()],
+        policy,
+        network,
+        root,
+        Sink::None,
+    )
+    .expect("spawn");
     child.wait_code().expect("wait")
 }
 
 /// Run `command` with its words kept, and wait: the refusal has to be read.
-fn run_shell_saying(command: &str, policy: Policy, root: &str, said: &std::path::Path) -> Option<i32> {
+fn run_shell_saying(
+    command: &str,
+    policy: Policy,
+    root: &str,
+    said: &std::path::Path,
+) -> Option<i32> {
     run_shell_saying_net(command, policy, Network::Loopback, root, said)
 }
 
 /// Run `command` under `network` with its words kept, and wait.
-fn run_shell_saying_net(command: &str, policy: Policy, network: Network, root: &str, said: &std::path::Path) -> Option<i32> {
-    let (program, flag) = if cfg!(windows) { ("cmd", "/C") } else { ("sh", "-c") };
-    let mut child = spawn(program, &[flag.into(), command.into()], policy, network, root, Sink::File(said)).expect("spawn");
+fn run_shell_saying_net(
+    command: &str,
+    policy: Policy,
+    network: Network,
+    root: &str,
+    said: &std::path::Path,
+) -> Option<i32> {
+    let (program, flag) = if cfg!(windows) {
+        ("cmd", "/C")
+    } else {
+        ("sh", "-c")
+    };
+    let mut child = spawn(
+        program,
+        &[flag.into(), command.into()],
+        policy,
+        network,
+        root,
+        Sink::File(said),
+    )
+    .expect("spawn");
     child.wait_code().expect("wait")
 }
 
@@ -46,13 +90,25 @@ fn run_shell_saying_net(command: &str, policy: Policy, network: Network, root: &
 /// directly under the temp dir, so `..` names the scratch root without a path
 /// that would have to survive two parsers.
 fn scratch(relative: &str) -> String {
-    if cfg!(windows) { format!("..\\{relative}") } else { format!("../{relative}") }
+    if cfg!(windows) {
+        format!("..\\{relative}")
+    } else {
+        format!("../{relative}")
+    }
 }
 
 /// Spawn the command under `policy` with `root` as the workspace, and wait.
 fn run(target: &str, text: &str, policy: Policy, root: &str) {
     let (program, args) = write_cmd(target, text);
-    let mut child = sandbox::spawn(&program, &args, policy, Network::Loopback, root, sandbox::Sink::None).expect("spawn");
+    let mut child = sandbox::spawn(
+        &program,
+        &args,
+        policy,
+        Network::Loopback,
+        root,
+        sandbox::Sink::None,
+    )
+    .expect("spawn");
     child.wait_code().expect("wait");
 }
 
@@ -61,7 +117,8 @@ fn given_workspace_write_when_writing_inside_root_then_the_file_lands() {
     let root = TempDir::new().unwrap();
     let root_str = root.path().to_str().unwrap();
     run("inside.txt", "hello", Policy::WorkspaceWrite, root_str);
-    let written = std::fs::read_to_string(root.path().join("inside.txt")).expect("a write inside the workspace must succeed");
+    let written = std::fs::read_to_string(root.path().join("inside.txt"))
+        .expect("a write inside the workspace must succeed");
     assert_eq!(written.trim_end(), "hello");
 }
 
@@ -69,7 +126,9 @@ fn given_workspace_write_when_writing_inside_root_then_the_file_lands() {
 fn given_workspace_write_when_writing_outside_root_then_the_write_is_denied() {
     let root = TempDir::new().unwrap();
     let root_str = root.path().to_str().unwrap();
-    let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).expect("a home");
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .expect("a home");
     let escape = format!(".pearl-escape-{}.txt", std::process::id());
     let outside = std::path::Path::new(&home).join(&escape);
     let target = outside.to_string_lossy().replace('\\', "/");
@@ -78,7 +137,10 @@ fn given_workspace_write_when_writing_outside_root_then_the_write_is_denied() {
     if landed {
         let _ = std::fs::remove_file(&outside);
     }
-    assert!(!landed, "a write outside the workspace must be confined away");
+    assert!(
+        !landed,
+        "a write outside the workspace must be confined away"
+    );
 }
 
 #[test]
@@ -86,7 +148,10 @@ fn given_read_only_when_writing_inside_root_then_the_write_is_denied() {
     let root = TempDir::new().unwrap();
     let root_str = root.path().to_str().unwrap();
     run("readonly.txt", "nope", Policy::ReadOnly, root_str);
-    assert!(!root.path().join("readonly.txt").exists(), "read-only must deny even a write inside the workspace");
+    assert!(
+        !root.path().join("readonly.txt").exists(),
+        "read-only must deny even a write inside the workspace"
+    );
 }
 
 #[test]
@@ -94,19 +159,35 @@ fn given_full_policy_when_writing_inside_root_then_the_file_lands() {
     let root = TempDir::new().unwrap();
     let root_str = root.path().to_str().unwrap();
     run("full.txt", "free", Policy::Full, root_str);
-    assert!(root.path().join("full.txt").exists(), "full policy runs as the user");
+    assert!(
+        root.path().join("full.txt").exists(),
+        "full policy runs as the user"
+    );
 }
 
 /// Run a command and keep what it said, so a refusal is a sentence rather
 /// than a number: the exit code alone cannot say which half of a two-part
 /// command failed.
-fn capture_shell(command: &str, policy: Policy, root: &str, capture: &std::path::Path) -> Option<i32> {
+fn capture_shell(
+    command: &str,
+    policy: Policy,
+    root: &str,
+    capture: &std::path::Path,
+) -> Option<i32> {
     let (program, args) = if cfg!(windows) {
         ("cmd", vec!["/C".to_string(), command.to_string()])
     } else {
         ("sh", vec!["-c".to_string(), command.to_string()])
     };
-    let mut child = pearl_sandbox::spawn(program, &args, policy, Network::Loopback, root, pearl_sandbox::Sink::File(capture)).unwrap();
+    let mut child = pearl_sandbox::spawn(
+        program,
+        &args,
+        policy,
+        Network::Loopback,
+        root,
+        pearl_sandbox::Sink::File(capture),
+    )
+    .unwrap();
     child.wait_code().unwrap()
 }
 
@@ -114,7 +195,11 @@ fn capture_shell(command: &str, policy: Policy, root: &str, capture: &std::path:
 fn given_a_temp_script_when_the_agent_runs_it_then_it_runs() {
     let dir = TempDir::new().unwrap();
     let root = dir.path().to_str().unwrap();
-    let script = std::env::temp_dir().join(if cfg!(windows) { "pearl-scratch-probe.cmd" } else { "pearl-scratch-probe.sh" });
+    let script = std::env::temp_dir().join(if cfg!(windows) {
+        "pearl-scratch-probe.cmd"
+    } else {
+        "pearl-scratch-probe.sh"
+    });
     let path = script.display();
     let command = if cfg!(windows) {
         format!("echo @echo off> {path} && echo echo scratch-ok>> {path} && call {path}")
@@ -125,7 +210,11 @@ fn given_a_temp_script_when_the_agent_runs_it_then_it_runs() {
     let code = capture_shell(&command, Policy::WorkspaceWrite, root, &capture);
     let said = std::fs::read_to_string(&capture).unwrap_or_default();
     let _ = std::fs::remove_file(&script);
-    assert_eq!(code, Some(0), "the agent could not run a temp script: {command} said {said:?}");
+    assert_eq!(
+        code,
+        Some(0),
+        "the agent could not run a temp script: {command} said {said:?}"
+    );
 }
 
 #[rstest]
@@ -141,8 +230,16 @@ fn given_a_temp_log_when_the_agent_appends_to_it_then_it_is_written() {
     let said = std::fs::read_to_string(&capture).unwrap_or_default();
     let text = std::fs::read_to_string(&log).unwrap_or_default();
     let _ = std::fs::remove_file(&log);
-    assert_eq!(code, Some(0), "a temp log could not be appended to: {command} said {said:?}");
-    assert_eq!(text.lines().count(), 2, "a temp log could not be appended to: {command} said {said:?}");
+    assert_eq!(
+        code,
+        Some(0),
+        "a temp log could not be appended to: {command} said {said:?}"
+    );
+    assert_eq!(
+        text.lines().count(),
+        2,
+        "a temp log could not be appended to: {command} said {said:?}"
+    );
 }
 
 #[rstest]
@@ -162,7 +259,9 @@ fn given_the_scratch_roots_when_they_are_listed_then_the_temp_dir_is_among_them(
     let tmp = std::env::temp_dir();
     let canonical = std::fs::canonicalize(&tmp).unwrap_or(tmp);
     assert!(
-        roots.iter().any(|r| std::fs::canonicalize(r).map(|c| c == canonical).unwrap_or(false)),
+        roots.iter().any(|r| std::fs::canonicalize(r)
+            .map(|c| c == canonical)
+            .unwrap_or(false)),
         "the system temp dir was not a scratch root: {roots:?}"
     );
 }
@@ -170,7 +269,9 @@ fn given_the_scratch_roots_when_they_are_listed_then_the_temp_dir_is_among_them(
 #[rstest]
 #[case::workspace_write(Policy::WorkspaceWrite)]
 #[cfg_attr(not(windows), case::read_only(Policy::ReadOnly))]
-fn given_a_command_that_throws_its_errors_away_when_it_runs_then_it_still_runs(#[case] policy: Policy) {
+fn given_a_command_that_throws_its_errors_away_when_it_runs_then_it_still_runs(
+    #[case] policy: Policy,
+) {
     let dir = TempDir::new().unwrap();
     let root = dir.path().to_str().unwrap();
     let command = if cfg!(windows) {
@@ -181,7 +282,11 @@ fn given_a_command_that_throws_its_errors_away_when_it_runs_then_it_still_runs(#
     let said = dir.path().join("said.txt");
     let code = run_shell_saying(&command, policy, root, &said);
     let words = std::fs::read_to_string(&said).unwrap_or_default();
-    assert_eq!(code, Some(0), "a command writing to the null device was refused: {command:?} said {words:?}");
+    assert_eq!(
+        code,
+        Some(0),
+        "a command writing to the null device was refused: {command:?} said {words:?}"
+    );
 }
 
 #[test]
@@ -189,11 +294,21 @@ fn given_a_capture_when_the_shell_cannot_read_the_command_then_it_says_so_in_the
     let root = TempDir::new().unwrap();
     let capture = root.path().join("said.txt");
     let args = vec!["-c".to_string(), "echo )".to_string()];
-    let mut child =
-        sandbox::spawn("sh", &args, Policy::Full, Network::Loopback, root.path().to_str().unwrap(), Sink::File(&capture)).expect("spawn");
+    let mut child = sandbox::spawn(
+        "sh",
+        &args,
+        Policy::Full,
+        Network::Loopback,
+        root.path().to_str().unwrap(),
+        Sink::File(&capture),
+    )
+    .expect("spawn");
     child.wait_code().expect("wait");
     let said = std::fs::read_to_string(&capture).unwrap_or_default();
-    assert!(said.to_lowercase().contains("syntax error"), "the capture held {said:?}");
+    assert!(
+        said.to_lowercase().contains("syntax error"),
+        "the capture held {said:?}"
+    );
 }
 
 #[test]
@@ -201,8 +316,15 @@ fn given_a_capture_when_a_command_speaks_then_the_words_land_in_it() {
     let root = TempDir::new().unwrap();
     let capture = root.path().join("said.txt");
     let args = vec!["-c".to_string(), "echo hello; echo oops >&2".to_string()];
-    let mut child =
-        sandbox::spawn("sh", &args, Policy::Full, Network::Loopback, root.path().to_str().unwrap(), Sink::File(&capture)).expect("spawn");
+    let mut child = sandbox::spawn(
+        "sh",
+        &args,
+        Policy::Full,
+        Network::Loopback,
+        root.path().to_str().unwrap(),
+        Sink::File(&capture),
+    )
+    .expect("spawn");
     child.wait_code().expect("wait");
     let said = std::fs::read_to_string(&capture).unwrap_or_default();
     assert!(said.contains("hello"), "stdout was not captured: {said:?}");
@@ -217,7 +339,10 @@ fn given_a_command_that_says_something_when_it_runs_then_the_capture_holds_it() 
     let code = run_shell_saying("echo said-and-done", Policy::ReadOnly, root, &said);
     let words = std::fs::read_to_string(&said).unwrap_or_default();
     assert_eq!(code, Some(0), "the command did not run: {words:?}");
-    assert!(words.contains("said-and-done"), "the capture did not keep the words: {words:?}");
+    assert!(
+        words.contains("said-and-done"),
+        "the capture did not keep the words: {words:?}"
+    );
 }
 
 #[test]
@@ -225,12 +350,22 @@ fn given_read_only_when_a_write_is_refused_then_the_words_are_read_as_the_sandbo
     let root = TempDir::new().unwrap();
     let capture = root.path().join("said.txt");
     let (program, args) = write_cmd("inside.txt", "x");
-    let mut child =
-        sandbox::spawn(&program, &args, Policy::ReadOnly, Network::Loopback, root.path().to_str().unwrap(), Sink::File(&capture))
-            .expect("spawn");
+    let mut child = sandbox::spawn(
+        &program,
+        &args,
+        Policy::ReadOnly,
+        Network::Loopback,
+        root.path().to_str().unwrap(),
+        Sink::File(&capture),
+    )
+    .expect("spawn");
     let code = child.wait_code().expect("wait");
     let said = std::fs::read_to_string(&capture).unwrap_or_default();
-    assert_ne!(code, Some(0), "a read-only policy let a write land: {said:?}");
+    assert_ne!(
+        code,
+        Some(0),
+        "a read-only policy let a write land: {said:?}"
+    );
     assert!(
         sandbox::refusal(Policy::ReadOnly, &said).is_some(),
         "the refusal was not recognised, so nobody can be told about it: {said:?}"
@@ -244,13 +379,19 @@ fn given_a_reading_of_the_words_when_no_path_precedes_them_then_no_refusal_is_na
         "- refusals arrive as `Permission denied` on some systems\n",
         "note: Read-only file system\n",
     ] {
-        assert!(sandbox::refusal(Policy::WorkspaceWrite, prose).is_none(), "prose was read as a refusal: {prose:?}");
+        assert!(
+            sandbox::refusal(Policy::WorkspaceWrite, prose).is_none(),
+            "prose was read as a refusal: {prose:?}"
+        );
     }
 }
 
 #[test]
 fn given_a_line_in_the_shells_shape_when_it_is_read_then_the_refusal_is_named() {
-    let said = sandbox::refusal(Policy::WorkspaceWrite, "sh: /etc/hosts: Operation not permitted\n");
+    let said = sandbox::refusal(
+        Policy::WorkspaceWrite,
+        "sh: /etc/hosts: Operation not permitted\n",
+    );
     assert_eq!(said, Some("Operation not permitted"));
 }
 
@@ -259,25 +400,45 @@ fn given_workspace_write_when_the_write_lands_then_nothing_is_read_as_a_refusal(
     let root = TempDir::new().unwrap();
     let capture = root.path().join("said.txt");
     let (program, args) = write_cmd("inside.txt", "x");
-    let mut child =
-        sandbox::spawn(&program, &args, Policy::WorkspaceWrite, Network::Loopback, root.path().to_str().unwrap(), Sink::File(&capture))
-            .expect("spawn");
+    let mut child = sandbox::spawn(
+        &program,
+        &args,
+        Policy::WorkspaceWrite,
+        Network::Loopback,
+        root.path().to_str().unwrap(),
+        Sink::File(&capture),
+    )
+    .expect("spawn");
     let code = child.wait_code().expect("wait");
     let said = std::fs::read_to_string(&capture).unwrap_or_default();
     assert_eq!(code, Some(0), "a write inside the root failed: {said:?}");
-    assert!(sandbox::refusal(Policy::WorkspaceWrite, &said).is_none(), "a write that landed was called a refusal: {said:?}");
+    assert!(
+        sandbox::refusal(Policy::WorkspaceWrite, &said).is_none(),
+        "a write that landed was called a refusal: {said:?}"
+    );
 }
 
 #[rstest]
 fn given_a_confined_command_when_it_is_run_twice_then_both_start_and_exit() {
     let dir = TempDir::new().unwrap();
     let root = dir.path().to_str().unwrap();
-    let (program, flag, command) = if cfg!(windows) { ("cmd", "/C", "rem") } else { ("sh", "-c", "true") };
+    let (program, flag, command) = if cfg!(windows) {
+        ("cmd", "/C", "rem")
+    } else {
+        ("sh", "-c", "true")
+    };
     let mut took = Vec::new();
     for _ in 0..2 {
         let start = std::time::Instant::now();
-        let mut child =
-            spawn(program, &[flag.into(), command.into()], Policy::WorkspaceWrite, Network::Loopback, root, Sink::None).expect("spawn");
+        let mut child = spawn(
+            program,
+            &[flag.into(), command.into()],
+            Policy::WorkspaceWrite,
+            Network::Loopback,
+            root,
+            Sink::None,
+        )
+        .expect("spawn");
         let code = child.wait_code().expect("wait");
         assert_eq!(code, Some(0), "a confined command did not run");
         took.push(start.elapsed());
@@ -296,7 +457,11 @@ fn given_a_confined_command_when_it_runs_cat_then_it_reads_the_file() {
     let said = dir.path().join("cat-report.txt");
     let code = run_shell_saying("cat work.txt", Policy::WorkspaceWrite, root, &said);
     let words = std::fs::read_to_string(&said).unwrap_or_default();
-    assert_eq!(code, Some(0), "a confined command could not run cat: {words:?}");
+    assert_eq!(
+        code,
+        Some(0),
+        "a confined command could not run cat: {words:?}"
+    );
     assert!(words.contains("the words of the file"), "{words:?}");
 }
 
@@ -328,12 +493,20 @@ fn given_a_program_the_container_cannot_start_when_it_dies_then_the_code_is_one_
 /// The human reads the report, not the number, so the report has to say that
 /// the program never started and what to run instead.
 #[rstest]
-fn given_a_loader_exit_code_when_the_refusal_is_read_then_the_program_that_never_started_is_named() {
+fn given_a_loader_exit_code_when_the_refusal_is_read_then_the_program_that_never_started_is_named()
+{
     let said = sandbox::startup_refusal(-1073741502).expect("a loader code is a refusal");
     assert!(said.contains("never started"), "{said}");
     assert!(said.contains("0xC0000142"), "{said}");
-    assert!(said.contains("type"), "the words name what to run instead: {said}");
-    assert_eq!(sandbox::startup_refusal(1), None, "an ordinary failure is the command's own");
+    assert!(
+        said.contains("type"),
+        "the words name what to run instead: {said}"
+    );
+    assert_eq!(
+        sandbox::startup_refusal(1),
+        None,
+        "an ordinary failure is the command's own"
+    );
     assert_eq!(sandbox::startup_refusal(0), None);
 }
 
@@ -358,7 +531,10 @@ fn given_a_command_that_runs_a_program_outside_the_root_when_it_runs_then_it_sta
              unconfined it exited {loose:?} saying {loose_said:?}"
         );
     }
-    assert!(said.contains("git version"), "the program ran but its words were not read: {said:?}");
+    assert!(
+        said.contains("git version"),
+        "the program ran but its words were not read: {said:?}"
+    );
 }
 
 /// A grant is a descriptor on the disk, and something else can take it away:
@@ -374,16 +550,41 @@ fn given_a_grant_the_machine_lost_when_a_command_runs_then_the_file_is_written_a
     let kept = root.path().join("kept.txt");
     std::fs::write(&kept, "").unwrap();
 
-    run_shell("echo one>> kept.txt", Policy::WorkspaceWrite, Network::Loopback, root_str);
+    run_shell(
+        "echo one>> kept.txt",
+        Policy::WorkspaceWrite,
+        Network::Loopback,
+        root_str,
+    );
     let first = std::fs::read_to_string(&kept).unwrap();
-    assert!(first.contains("one"), "the first write did not land: {first}");
+    assert!(
+        first.contains("one"),
+        "the first write did not land: {first}"
+    );
 
-    let reset = std::process::Command::new("icacls").arg(root_str).arg("/reset").arg("/T").output().expect("icacls");
-    assert!(reset.status.success(), "the story could not take the grant away: {}", String::from_utf8_lossy(&reset.stderr));
+    let reset = std::process::Command::new("icacls")
+        .arg(root_str)
+        .arg("/reset")
+        .arg("/T")
+        .output()
+        .expect("icacls");
+    assert!(
+        reset.status.success(),
+        "the story could not take the grant away: {}",
+        String::from_utf8_lossy(&reset.stderr)
+    );
 
-    run_shell("echo two>> kept.txt", Policy::WorkspaceWrite, Network::Loopback, root_str);
+    run_shell(
+        "echo two>> kept.txt",
+        Policy::WorkspaceWrite,
+        Network::Loopback,
+        root_str,
+    );
     let second = std::fs::read_to_string(&kept).unwrap();
-    assert!(second.contains("two"), "the grant was not written again after the machine lost it: {second}");
+    assert!(
+        second.contains("two"),
+        "the grant was not written again after the machine lost it: {second}"
+    );
 }
 
 /// A workspace is a tree a person actually has, and granting it write means
@@ -400,14 +601,24 @@ fn given_a_workspace_of_ten_thousand_files_when_a_command_runs_then_it_answers_i
     }
     let root_str = root.path().to_str().unwrap();
     let first = std::time::Instant::now();
-    run_shell("echo one", Policy::WorkspaceWrite, Network::Loopback, root_str);
+    run_shell(
+        "echo one",
+        Policy::WorkspaceWrite,
+        Network::Loopback,
+        root_str,
+    );
     assert!(
         first.elapsed() < std::time::Duration::from_secs(60),
         "the first command in a ten thousand file workspace took {:?}",
         first.elapsed()
     );
     let second = std::time::Instant::now();
-    run_shell("echo two", Policy::WorkspaceWrite, Network::Loopback, root_str);
+    run_shell(
+        "echo two",
+        Policy::WorkspaceWrite,
+        Network::Loopback,
+        root_str,
+    );
     assert!(
         second.elapsed() < std::time::Duration::from_secs(5),
         "the second command took {:?}, so the tree was walked again",
@@ -419,7 +630,9 @@ fn given_a_workspace_of_ten_thousand_files_when_a_command_runs_then_it_answers_i
 /// has and no project has to install.
 #[cfg(unix)]
 fn binds_a_port() -> String {
-    String::from("python3 -c \"import socket;s=socket.socket();s.bind(('127.0.0.1',0));print('bound')\"")
+    String::from(
+        "python3 -c \"import socket;s=socket.socket();s.bind(('127.0.0.1',0));print('bound')\"",
+    )
 }
 
 /// The network a story that binds a port runs under.
@@ -430,7 +643,11 @@ fn binds_a_port() -> String {
 /// default is enough.
 #[cfg(unix)]
 fn port_network() -> Network {
-    if cfg!(target_os = "linux") { Network::Any } else { Network::Loopback }
+    if cfg!(target_os = "linux") {
+        Network::Any
+    } else {
+        Network::Loopback
+    }
 }
 
 /// A run is often asked to make the project's own tests pass, and a test that
@@ -444,9 +661,18 @@ fn given_a_confined_command_when_it_binds_a_loopback_port_then_it_is_answered() 
     let dir = TempDir::new().unwrap();
     let root = dir.path().to_str().unwrap();
 
-    let code = run_shell(&binds_a_port(), Policy::WorkspaceWrite, port_network(), root);
+    let code = run_shell(
+        &binds_a_port(),
+        Policy::WorkspaceWrite,
+        port_network(),
+        root,
+    );
 
-    assert_eq!(code, Some(0), "a confined run cannot bind 127.0.0.1, so a project's own tests cannot run inside one");
+    assert_eq!(
+        code,
+        Some(0),
+        "a confined run cannot bind 127.0.0.1, so a project's own tests cannot run inside one"
+    );
 }
 
 /// A directory outside both the write root and the scratch roots. `TempDir`
@@ -458,7 +684,9 @@ fn given_a_confined_command_when_it_binds_a_loopback_port_then_it_is_answered() 
 fn loose(name: &str) -> std::path::PathBuf {
     let base = std::env::var_os("CARGO_TARGET_TMPDIR")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp"));
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp")
+        });
     let dir = base.join(format!("{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -495,11 +723,24 @@ fn git_command() -> std::process::Command {
 fn git(dir: &std::path::Path, args: &[&str]) {
     let out = git_command()
         .current_dir(dir)
-        .args(["-c", "user.email=a@b", "-c", "user.name=a", "-c", "protocol.file.allow=always", "-c", "init.defaultBranch=main"])
+        .args([
+            "-c",
+            "user.email=a@b",
+            "-c",
+            "user.name=a",
+            "-c",
+            "protocol.file.allow=always",
+            "-c",
+            "init.defaultBranch=main",
+        ])
         .args(args)
         .output()
         .expect("git is needed for this story");
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 /// `git init --separate-git-dir` gives a checkout the shape a submodule has:
@@ -516,12 +757,24 @@ fn given_a_tree_whose_repository_lives_outside_it_when_a_command_commits_then_th
     let tree = TempDir::new().unwrap();
     let outside = loose("repository-outside");
     let repo = outside.join("the.git");
-    let init = format!("git init -q -b main --separate-git-dir '{}' .", repo.display());
+    let init = format!(
+        "git init -q -b main --separate-git-dir '{}' .",
+        repo.display()
+    );
     assert!(
-        std::process::Command::new("sh").arg("-c").arg(&init).current_dir(tree.path()).status().expect("git init").success(),
+        std::process::Command::new("sh")
+            .arg("-c")
+            .arg(&init)
+            .current_dir(tree.path())
+            .status()
+            .expect("git init")
+            .success(),
         "the shape could not be built"
     );
-    assert!(tree.path().join(".git").is_file(), "the repository is meant to be a pointer, not a directory");
+    assert!(
+        tree.path().join(".git").is_file(),
+        "the repository is meant to be a pointer, not a directory"
+    );
 
     let root = tree.path().to_str().unwrap();
     let code = run_shell(
@@ -538,8 +791,14 @@ fn given_a_tree_whose_repository_lives_outside_it_when_a_command_commits_then_th
         "a confined command cannot commit in the tree's own repository when that \
          repository lives outside the tree"
     );
-    let log = git_command().args(["-C", root, "log", "--format=%s"]).output().unwrap();
-    assert!(String::from_utf8_lossy(&log.stdout).contains("first"), "the commit is not in the history");
+    let log = git_command()
+        .args(["-C", root, "log", "--format=%s"])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&log.stdout).contains("first"),
+        "the commit is not in the history"
+    );
 }
 
 /// The case the row actually hit: pearl launched in a superproject, the work
@@ -548,13 +807,25 @@ fn given_a_tree_whose_repository_lives_outside_it_when_a_command_commits_then_th
 /// repository has to be found from the gitlinks the superproject records.
 #[rstest]
 #[cfg(unix)]
-fn given_a_submodule_whose_repository_lives_outside_the_tree_when_a_command_commits_in_it_then_the_commit_lands() {
+fn given_a_submodule_whose_repository_lives_outside_the_tree_when_a_command_commits_in_it_then_the_commit_lands()
+ {
     let tree = TempDir::new().unwrap();
     let outside = loose("submodule-outside");
     let child = tree.path().join("child");
     std::fs::create_dir(&child).unwrap();
-    let init = format!("git init -q -b main --separate-git-dir '{}' .", outside.join("child.git").display());
-    assert!(std::process::Command::new("sh").arg("-c").arg(&init).current_dir(&child).status().expect("git init").success());
+    let init = format!(
+        "git init -q -b main --separate-git-dir '{}' .",
+        outside.join("child.git").display()
+    );
+    assert!(
+        std::process::Command::new("sh")
+            .arg("-c")
+            .arg(&init)
+            .current_dir(&child)
+            .status()
+            .expect("git init")
+            .success()
+    );
     std::fs::write(child.join("c.txt"), "one").unwrap();
     git(&child, &["add", "c.txt"]);
     git(&child, &["commit", "-qm", "first"]);
@@ -577,8 +848,14 @@ fn given_a_submodule_whose_repository_lives_outside_the_tree_when_a_command_comm
         "a confined command cannot commit inside a submodule: its repository is \
          outside the tree pearl was launched in"
     );
-    let log = git_command().args(["-C", child.to_str().unwrap(), "log", "--format=%s"]).output().unwrap();
-    assert!(String::from_utf8_lossy(&log.stdout).contains("second"), "the commit is not in the submodule's history");
+    let log = git_command()
+        .args(["-C", child.to_str().unwrap(), "log", "--format=%s"])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&log.stdout).contains("second"),
+        "the commit is not in the submodule's history"
+    );
 }
 
 /// The list is the repositories this tree is part of, not every repository
@@ -595,8 +872,19 @@ fn given_a_tree_with_a_submodule_when_its_repositories_are_listed_then_only_its_
 
     let child = tree.path().join("child");
     std::fs::create_dir(&child).unwrap();
-    let init = format!("git init -q -b main --separate-git-dir '{}' .", outside.join("child.git").display());
-    assert!(std::process::Command::new("sh").arg("-c").arg(&init).current_dir(&child).status().expect("git init").success());
+    let init = format!(
+        "git init -q -b main --separate-git-dir '{}' .",
+        outside.join("child.git").display()
+    );
+    assert!(
+        std::process::Command::new("sh")
+            .arg("-c")
+            .arg(&init)
+            .current_dir(&child)
+            .status()
+            .expect("git init")
+            .success()
+    );
     std::fs::write(child.join("c.txt"), "one").unwrap();
     git(&child, &["add", "c.txt"]);
     git(&child, &["commit", "-qm", "first"]);
@@ -610,7 +898,10 @@ fn given_a_tree_with_a_submodule_when_its_repositories_are_listed_then_only_its_
         listed.contains(&std::fs::canonicalize(outside.join("child.git")).unwrap()),
         "the submodule's repository is not in the write root: {listed:?}"
     );
-    assert!(!listed.iter().any(|dir| dir.starts_with(elsewhere.path())), "a sibling checkout was granted: {listed:?}");
+    assert!(
+        !listed.iter().any(|dir| dir.starts_with(elsewhere.path())),
+        "a sibling checkout was granted: {listed:?}"
+    );
 }
 
 /// A line runs in its own linked worktree and its end is a merge back into the
@@ -629,22 +920,56 @@ fn given_a_linked_worktree_when_a_command_commits_in_its_main_working_tree_then_
     let line = TempDir::new().unwrap();
     let linked = line.path().join("topic");
     let real_main = std::fs::canonicalize(&main).unwrap();
-    git(&main, &["worktree", "add", "-q", "-b", "side", linked.to_str().unwrap()]);
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "side",
+            linked.to_str().unwrap(),
+        ],
+    );
     let linked = std::fs::canonicalize(&linked).unwrap();
 
     let listed = sandbox::repository_dirs(&linked);
-    assert!(listed.contains(&real_main), "the main working tree a line merges back into is not in the write root: {listed:?}");
+    assert!(
+        listed.contains(&real_main),
+        "the main working tree a line merges back into is not in the write root: {listed:?}"
+    );
 
     let command = format!(
         "printf two >> '{}/a.txt' && git -c user.email=a@b -c user.name=a -C '{}' commit -qam second",
         real_main.display(),
         real_main.display()
     );
-    let code = run_shell(&command, Policy::WorkspaceWrite, Network::Loopback, linked.to_str().unwrap());
+    let code = run_shell(
+        &command,
+        Policy::WorkspaceWrite,
+        Network::Loopback,
+        linked.to_str().unwrap(),
+    );
 
-    assert_eq!(code, Some(0), "a confined command cannot merge back into the branch the human has checked out");
-    let log = git_command().args(["-C", real_main.to_str().unwrap(), "log", "-1", "--format=%s"]).output().unwrap();
-    assert!(String::from_utf8_lossy(&log.stdout).contains("second"), "the merge is not in the main working tree's history");
+    assert_eq!(
+        code,
+        Some(0),
+        "a confined command cannot merge back into the branch the human has checked out"
+    );
+    let log = git_command()
+        .args([
+            "-C",
+            real_main.to_str().unwrap(),
+            "log",
+            "-1",
+            "--format=%s",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&log.stdout).contains("second"),
+        "the merge is not in the main working tree's history"
+    );
 }
 
 /// The same story one level in, the shape a superproject with submodules has: a
@@ -654,7 +979,8 @@ fn given_a_linked_worktree_when_a_command_commits_in_its_main_working_tree_then_
 /// checkout and the merge is refused again.
 #[rstest]
 #[cfg(unix)]
-fn given_a_linked_worktree_of_a_submodule_when_a_command_commits_in_its_main_working_tree_then_the_commit_lands() {
+fn given_a_linked_worktree_of_a_submodule_when_a_command_commits_in_its_main_working_tree_then_the_commit_lands()
+ {
     let superproject = loose("submodule-super");
     git(&superproject, &["init", "-q", "-b", "main"]);
     let origin = loose("submodule-origin");
@@ -662,29 +988,66 @@ fn given_a_linked_worktree_of_a_submodule_when_a_command_commits_in_its_main_wor
     std::fs::write(origin.join("a.txt"), "one").unwrap();
     git(&origin, &["add", "a.txt"]);
     git(&origin, &["commit", "-qm", "first"]);
-    git(&superproject, &["submodule", "add", "-q", origin.to_str().unwrap(), "child"]);
+    git(
+        &superproject,
+        &["submodule", "add", "-q", origin.to_str().unwrap(), "child"],
+    );
     git(&superproject, &["commit", "-qm", "the child"]);
     let checkout = superproject.join("child");
 
     let line = TempDir::new().unwrap();
     let linked = line.path().join("topic");
-    git(&checkout, &["worktree", "add", "-q", "-b", "side", linked.to_str().unwrap()]);
+    git(
+        &checkout,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "side",
+            linked.to_str().unwrap(),
+        ],
+    );
     let real_checkout = std::fs::canonicalize(&checkout).unwrap();
     let linked = std::fs::canonicalize(&linked).unwrap();
 
     let listed = sandbox::repository_dirs(&linked);
-    assert!(listed.contains(&real_checkout), "the submodule checkout a line merges back into is not in the write root: {listed:?}");
+    assert!(
+        listed.contains(&real_checkout),
+        "the submodule checkout a line merges back into is not in the write root: {listed:?}"
+    );
 
     let command = format!(
         "printf two >> '{}/a.txt' && git -c user.email=a@b -c user.name=a -C '{}' commit -qam second",
         real_checkout.display(),
         real_checkout.display()
     );
-    let code = run_shell(&command, Policy::WorkspaceWrite, Network::Loopback, linked.to_str().unwrap());
+    let code = run_shell(
+        &command,
+        Policy::WorkspaceWrite,
+        Network::Loopback,
+        linked.to_str().unwrap(),
+    );
 
-    assert_eq!(code, Some(0), "a confined command cannot merge back into a submodule's checkout");
-    let log = git_command().args(["-C", real_checkout.to_str().unwrap(), "log", "-1", "--format=%s"]).output().unwrap();
-    assert!(String::from_utf8_lossy(&log.stdout).contains("second"), "the merge is not in the submodule checkout's history");
+    assert_eq!(
+        code,
+        Some(0),
+        "a confined command cannot merge back into a submodule's checkout"
+    );
+    let log = git_command()
+        .args([
+            "-C",
+            real_checkout.to_str().unwrap(),
+            "log",
+            "-1",
+            "--format=%s",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&log.stdout).contains("second"),
+        "the merge is not in the submodule checkout's history"
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -694,9 +1057,18 @@ fn given_the_network_is_open_when_the_profile_is_written_then_it_names_any_addre
 
     let profile = sandbox::seatbelt_profile(Policy::WorkspaceWrite, Network::Any, root.path());
 
-    assert!(profile.contains("(allow network-outbound)"), "an open launch still cannot send: {profile}");
-    assert!(!profile.contains("localhost"), "an open launch is still held to this machine: {profile}");
-    assert!(profile.contains("(deny default)"), "the profile stopped denying by default: {profile}");
+    assert!(
+        profile.contains("(allow network-outbound)"),
+        "an open launch still cannot send: {profile}"
+    );
+    assert!(
+        !profile.contains("localhost"),
+        "an open launch is still held to this machine: {profile}"
+    );
+    assert!(
+        profile.contains("(deny default)"),
+        "the profile stopped denying by default: {profile}"
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -706,8 +1078,14 @@ fn given_the_network_is_shut_when_the_profile_is_written_then_it_names_only_this
 
     let profile = sandbox::seatbelt_profile(Policy::WorkspaceWrite, Network::Loopback, root.path());
 
-    assert!(profile.contains("localhost:*"), "a launch nobody opened lost the loopback it always had: {profile}");
-    assert!(!profile.contains("(allow network-outbound)"), "a launch nobody opened may send anywhere: {profile}");
+    assert!(
+        profile.contains("localhost:*"),
+        "a launch nobody opened lost the loopback it always had: {profile}"
+    );
+    assert!(
+        !profile.contains("(allow network-outbound)"),
+        "a launch nobody opened may send anywhere: {profile}"
+    );
 }
 
 #[cfg(target_os = "linux")]
@@ -725,7 +1103,10 @@ fn given_the_network_is_shut_when_the_ruleset_is_built_then_it_handles_the_netwo
 #[cfg(target_os = "linux")]
 #[rstest]
 fn given_the_network_is_open_when_the_ruleset_is_built_then_it_does_not_handle_the_network() {
-    assert!(sandbox::net_access(Network::Any).is_empty(), "an open launch is still confined to whatever the kernel allows");
+    assert!(
+        sandbox::net_access(Network::Any).is_empty(),
+        "an open launch is still confined to whatever the kernel allows"
+    );
 }
 
 /// The price of a kernel that cannot name an address (ADR 87): a launch nobody
@@ -737,9 +1118,18 @@ fn given_the_network_is_shut_when_a_confined_command_binds_a_loopback_port_then_
     let dir = TempDir::new().unwrap();
     let root = dir.path().to_str().unwrap();
 
-    let code = run_shell(&binds_a_port(), Policy::WorkspaceWrite, Network::Loopback, root);
+    let code = run_shell(
+        &binds_a_port(),
+        Policy::WorkspaceWrite,
+        Network::Loopback,
+        root,
+    );
 
-    assert_ne!(code, Some(0), "a launch nobody opened bound a port, so nothing is confining the network");
+    assert_ne!(
+        code,
+        Some(0),
+        "a launch nobody opened bound a port, so nothing is confining the network"
+    );
 }
 
 #[cfg(target_os = "windows")]
@@ -755,7 +1145,10 @@ fn given_the_network_is_open_when_the_capabilities_are_chosen_then_the_internet_
 #[cfg(target_os = "windows")]
 #[rstest]
 fn given_the_network_is_shut_when_the_capabilities_are_chosen_then_none_is_named() {
-    assert!(sandbox::capabilities(Network::Loopback).is_empty(), "a launch nobody opened was handed a capability that opens the network");
+    assert!(
+        sandbox::capabilities(Network::Loopback).is_empty(),
+        "a launch nobody opened was handed a capability that opens the network"
+    );
 }
 
 /// An address past this machine.
@@ -773,12 +1166,19 @@ const BEYOND: &str = "https://example.com";
 /// reaches a service on another machine. What the human reads is the answer.
 #[cfg(target_os = "windows")]
 #[rstest]
-fn given_the_network_is_open_when_a_confined_command_reaches_past_this_machine_then_it_is_answered() {
+fn given_the_network_is_open_when_a_confined_command_reaches_past_this_machine_then_it_is_answered()
+{
     let dir = TempDir::new().unwrap();
     let root = dir.path().to_str().unwrap();
     let said = dir.path().join("reach-report.txt");
 
-    let code = run_shell_saying_net(&format!("curl.exe -s -S -m 20 {BEYOND}"), Policy::WorkspaceWrite, Network::Any, root, &said);
+    let code = run_shell_saying_net(
+        &format!("curl.exe -s -S -m 20 {BEYOND}"),
+        Policy::WorkspaceWrite,
+        Network::Any,
+        root,
+        &said,
+    );
 
     let words = std::fs::read_to_string(&said).unwrap_or_default();
     assert_eq!(
@@ -798,12 +1198,19 @@ fn given_the_network_is_open_when_a_confined_command_reaches_past_this_machine_t
 /// and the report does not carry an answer it never received.
 #[cfg(target_os = "windows")]
 #[rstest]
-fn given_the_network_is_shut_when_a_confined_command_reaches_past_this_machine_then_it_is_refused() {
+fn given_the_network_is_shut_when_a_confined_command_reaches_past_this_machine_then_it_is_refused()
+{
     let dir = TempDir::new().unwrap();
     let root = dir.path().to_str().unwrap();
     let said = dir.path().join("reach-report.txt");
 
-    let code = run_shell_saying_net(&format!("curl.exe -s -S -m 20 {BEYOND}"), Policy::WorkspaceWrite, Network::Loopback, root, &said);
+    let code = run_shell_saying_net(
+        &format!("curl.exe -s -S -m 20 {BEYOND}"),
+        Policy::WorkspaceWrite,
+        Network::Loopback,
+        root,
+        &said,
+    );
 
     let words = std::fs::read_to_string(&said).unwrap_or_default();
     assert_ne!(
@@ -816,19 +1223,31 @@ fn given_the_network_is_shut_when_a_confined_command_reaches_past_this_machine_t
 
 #[cfg(target_os = "macos")]
 #[rstest]
-fn given_a_scratch_only_policy_when_the_profile_is_written_then_it_grants_only_the_private_scratch() {
+fn given_a_scratch_only_policy_when_the_profile_is_written_then_it_grants_only_the_private_scratch()
+{
     let root = TempDir::new().unwrap();
     let scratch = TempDir::new().unwrap();
     let scratch = std::fs::canonicalize(scratch.path()).unwrap();
 
-    let profile = sandbox::seatbelt_profile_with_scratch(Policy::ScratchOnly, Network::Loopback, root.path(), Some(&scratch));
+    let profile = sandbox::seatbelt_profile_with_scratch(
+        Policy::ScratchOnly,
+        Network::Loopback,
+        root.path(),
+        Some(&scratch),
+    );
 
     assert!(
-        profile.contains(&format!("(allow file-write* (subpath \"{}\"))", scratch.display())),
+        profile.contains(&format!(
+            "(allow file-write* (subpath \"{}\"))",
+            scratch.display()
+        )),
         "a scratch-only line cannot write its own scratch: {profile}"
     );
     assert!(
-        !profile.contains(&format!("(allow file-write* (subpath \"{}\"))", root.path().display())),
+        !profile.contains(&format!(
+            "(allow file-write* (subpath \"{}\"))",
+            root.path().display()
+        )),
         "a scratch-only line can write the trunk: {profile}"
     );
 }
@@ -840,8 +1259,14 @@ fn given_a_scratch_only_policy_when_the_profile_is_written_then_it_grants_only_t
 fn given_the_tool_caches_when_they_are_listed_then_pre_commit_and_cargo_are_among_them() {
     let roots = pearl_sandbox::cache_dirs();
     let named = |word: &str| roots.iter().any(|r| r.to_string_lossy().contains(word));
-    assert!(named("pre-commit"), "the pre-commit cache was not a writable cache dir: {roots:?}");
-    assert!(named(".package-cache") || named(".cargo"), "the cargo cache was not a writable cache dir: {roots:?}");
+    assert!(
+        named("pre-commit"),
+        "the pre-commit cache was not a writable cache dir: {roots:?}"
+    );
+    assert!(
+        named(".package-cache") || named(".cargo"),
+        "the cargo cache was not a writable cache dir: {roots:?}"
+    );
 }
 
 /// The profile a WorkspaceWrite line is run under names the tool caches, so a
@@ -850,7 +1275,14 @@ fn given_the_tool_caches_when_they_are_listed_then_pre_commit_and_cargo_are_amon
 #[test]
 fn given_a_workspace_write_profile_when_it_is_written_then_the_tool_caches_are_in_it() {
     let dir = TempDir::new().unwrap();
-    let profile = pearl_sandbox::seatbelt_profile(Policy::WorkspaceWrite, Network::Loopback, dir.path());
-    assert!(profile.contains("pre-commit"), "the pre-commit cache is not writable under WorkspaceWrite: {profile}");
-    assert!(profile.contains("cargo"), "the cargo cache is not writable under WorkspaceWrite: {profile}");
+    let profile =
+        pearl_sandbox::seatbelt_profile(Policy::WorkspaceWrite, Network::Loopback, dir.path());
+    assert!(
+        profile.contains("pre-commit"),
+        "the pre-commit cache is not writable under WorkspaceWrite: {profile}"
+    );
+    assert!(
+        profile.contains("cargo"),
+        "the cargo cache is not writable under WorkspaceWrite: {profile}"
+    );
 }

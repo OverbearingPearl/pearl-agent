@@ -16,7 +16,10 @@ fn typed(app: &mut App, text: &str) {
 fn bound_app() -> App {
     let queue = Queue::new();
     queue.set_default_line("/work/rust", "/work/rust", "main", "abc123");
-    App::new(queue).with_line_repos(vec![("rust".into(), "/work/rust".into()), ("pearl-agent".into(), "/work/rust/pearl-agent".into())])
+    App::new(queue).with_line_repos(vec![
+        ("rust".into(), "/work/rust".into()),
+        ("pearl-agent".into(), "/work/rust/pearl-agent".into()),
+    ])
 }
 
 gwt! {

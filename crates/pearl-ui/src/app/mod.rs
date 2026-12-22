@@ -61,14 +61,22 @@ fn group_names(group: &str) -> (&'static str, &'static str) {
 /// encoding carries it and a legacy one drops it, where the same page back is
 /// the capital letter under Alt.
 fn emacs_page(capable: bool) -> (&'static str, &'static str) {
-    if capable { ("C-M-v", "C-M-S-v") } else { ("C-M-v", "M-P") }
+    if capable {
+        ("C-M-v", "C-M-S-v")
+    } else {
+        ("C-M-v", "M-P")
+    }
 }
 
 /// The report's ends, spelled the way this terminal can send them. A control
 /// byte has no room for a shift and a bracket has no control byte, so `C-M-<`
 /// exists only where the encoding names the modifiers instead.
 fn emacs_ends(capable: bool) -> (&'static str, &'static str) {
-    if capable { ("C-M-<", "C-M->") } else { ("M-<", "M->") }
+    if capable {
+        ("C-M-<", "C-M->")
+    } else {
+        ("M-<", "M->")
+    }
 }
 
 struct Motion {
@@ -78,8 +86,18 @@ struct Motion {
     zh: &'static str,
 }
 
-fn motion(window: &'static str, keys: impl Into<String>, en: &'static str, zh: &'static str) -> Motion {
-    Motion { window, keys: keys.into(), en, zh }
+fn motion(
+    window: &'static str,
+    keys: impl Into<String>,
+    en: &'static str,
+    zh: &'static str,
+) -> Motion {
+    Motion {
+        window,
+        keys: keys.into(),
+        en,
+        zh,
+    }
 }
 
 /// The two windows' rules in the style the human chose, in the order a hand
@@ -93,30 +111,75 @@ fn motions(style: Keys, capable: bool) -> Vec<Motion> {
         Keys::Plain => vec![
             motion("queue", "⇧⇩", "one task", "上下一个任务"),
             motion("queue", "PgUp|PgDn", "one screen of them", "翻一屏"),
-            motion("queue", "Home|End", "the first task and the last", "第一个任务和最后一个"),
+            motion(
+                "queue",
+                "Home|End",
+                "the first task and the last",
+                "第一个任务和最后一个",
+            ),
             motion("report", "Alt+⇧⇩", "one line", "上下滚动一行"),
             motion("report", "Alt+PgUp|PgDn", "one screen", "翻一屏"),
-            motion("report", "Alt+Home|End", "the oldest line and back to the newest", "最旧的一行和回到最新"),
+            motion(
+                "report",
+                "Alt+Home|End",
+                "the oldest line and back to the newest",
+                "最旧的一行和回到最新",
+            ),
         ],
         Keys::Vim => vec![
             motion("queue", "j|k", "one task", "上下一个任务"),
             motion("queue", "f|b", "one screen of them", "翻一屏"),
             motion("queue", "C-d|C-u", "half a screen", "翻半屏"),
-            motion("queue", "gg|G", "the first task and the last", "第一个任务和最后一个"),
+            motion(
+                "queue",
+                "gg|G",
+                "the first task and the last",
+                "第一个任务和最后一个",
+            ),
             motion("report", "M-j|M-k", "one line", "上下滚动一行"),
             motion("report", "M-f|M-b", "one screen", "翻一屏"),
             motion("report", "M-C-d|M-C-u", "half a screen", "翻半屏"),
-            motion("report", "M-gg|M-G", "the oldest line and back to the newest", "最旧的一行和回到最新"),
+            motion(
+                "report",
+                "M-gg|M-G",
+                "the oldest line and back to the newest",
+                "最旧的一行和回到最新",
+            ),
         ],
         Keys::Emacs => vec![
             motion("queue", "C-n|C-p", "one task", "上下一个任务"),
             motion("queue", "C-v|M-v", "one screen of them", "翻一屏"),
-            motion("queue", "M-/|M-\\", "the first task and the last", "第一个任务和最后一个"),
+            motion(
+                "queue",
+                "M-/|M-\\",
+                "the first task and the last",
+                "第一个任务和最后一个",
+            ),
             motion("report", "M-n|M-p", "one line", "上下滚动一行"),
-            motion("report", format!("{page_down}|{page_up}"), "one screen", "翻一屏"),
-            motion("report", format!("{oldest}|{newest}"), "the oldest line and back to the newest", "最旧的一行和回到最新"),
-            motion("report", "C-l", "in a report, jump back to the newest", "报告里直接回到最新"),
-            motion("look", "C-l", "in a draft, the caret's row mid, top and bottom", "草稿里光标行居中、顶、底"),
+            motion(
+                "report",
+                format!("{page_down}|{page_up}"),
+                "one screen",
+                "翻一屏",
+            ),
+            motion(
+                "report",
+                format!("{oldest}|{newest}"),
+                "the oldest line and back to the newest",
+                "最旧的一行和回到最新",
+            ),
+            motion(
+                "report",
+                "C-l",
+                "in a report, jump back to the newest",
+                "报告里直接回到最新",
+            ),
+            motion(
+                "look",
+                "C-l",
+                "in a draft, the caret's row mid, top and bottom",
+                "草稿里光标行居中、顶、底",
+            ),
         ],
     }
 }
@@ -539,9 +602,15 @@ pub enum Lang {
 impl Lang {
     pub fn header(self, keys: Keys) -> &'static str {
         match (self, keys) {
-            (Lang::En, Keys::Plain) => "keys  (Tab Eng|中, ⇧⇩|PgUp|PgDn scroll, any other key closes)",
-            (Lang::En, Keys::Vim) => "keys  (Tab Eng|中, j|k|PgUp|PgDn scroll, any other key closes)",
-            (Lang::En, Keys::Emacs) => "keys  (Tab Eng|中, C-n|C-p|C-v|PgUp|PgDn scroll, any other key closes)",
+            (Lang::En, Keys::Plain) => {
+                "keys  (Tab Eng|中, ⇧⇩|PgUp|PgDn scroll, any other key closes)"
+            }
+            (Lang::En, Keys::Vim) => {
+                "keys  (Tab Eng|中, j|k|PgUp|PgDn scroll, any other key closes)"
+            }
+            (Lang::En, Keys::Emacs) => {
+                "keys  (Tab Eng|中, C-n|C-p|C-v|PgUp|PgDn scroll, any other key closes)"
+            }
             (Lang::Zh, Keys::Plain) => "按键  (Tab Eng|中, ⇧⇩|PgUp|PgDn 滚动, 其它键关闭)",
             (Lang::Zh, Keys::Vim) => "按键  (Tab Eng|中, j|k|PgUp|PgDn 滚动, 其它键关闭)",
             (Lang::Zh, Keys::Emacs) => "按键  (Tab Eng|中, C-n|C-p|C-v|PgUp|PgDn 滚动, 其它键关闭)",
@@ -593,7 +662,9 @@ impl std::fmt::Debug for ClipboardHandle {
 /// A clipboard that answers only the picture question, from a closure. Used
 /// by `with_picture_probe` so a picture-only story keeps working and cannot
 /// accidentally exercise the words path.
-struct PictureOnlyClipboard(std::sync::Arc<dyn Fn() -> Option<pearl_clipboard::ClipboardPicture> + Send + Sync + 'static>);
+struct PictureOnlyClipboard(
+    std::sync::Arc<dyn Fn() -> Option<pearl_clipboard::ClipboardPicture> + Send + Sync + 'static>,
+);
 
 impl std::fmt::Debug for PictureOnlyClipboard {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -644,7 +715,13 @@ pub struct Input {
 
 impl Input {
     pub fn new(kind: InputKind, text: impl Into<String>) -> Self {
-        Self { kind, draft: Buffer::new(text), pictures: Vec::new(), killed: String::new(), focused: true }
+        Self {
+            kind,
+            draft: Buffer::new(text),
+            pictures: Vec::new(),
+            killed: String::new(),
+            focused: true,
+        }
     }
 }
 
@@ -676,7 +753,10 @@ pub enum InputKind {
     Endpoint(Option<usize>),
     /// The id side of a candidate row, against an address already chosen.
     /// An empty address is the launch endpoint, which the grammar calls `-`.
-    ModelOf { row: Option<usize>, endpoint: String },
+    ModelOf {
+        row: Option<usize>,
+        endpoint: String,
+    },
     /// A path the human wants back in discovery though git ignores it.
     Scope,
 }
@@ -1106,7 +1186,9 @@ impl App {
             self.balance_at = None;
             return;
         }
-        self.balance_at = matches!(state, BalanceState::Ready(_) | BalanceState::Stale(_)).then_some(at).or(self.balance_at);
+        self.balance_at = matches!(state, BalanceState::Ready(_) | BalanceState::Stale(_))
+            .then_some(at)
+            .or(self.balance_at);
         self.balance = Some(state);
     }
 
@@ -1143,7 +1225,11 @@ impl App {
     /// derivation the balance fetcher uses.
     fn house_for_selection(&self) -> String {
         let endpoint = self.settings.endpoint();
-        let endpoint = if endpoint.trim().is_empty() { pearl_settings::catalog::normalize_endpoint(&self.launch) } else { endpoint };
+        let endpoint = if endpoint.trim().is_empty() {
+            pearl_settings::catalog::normalize_endpoint(&self.launch)
+        } else {
+            endpoint
+        };
         self.house(&endpoint)
     }
 
@@ -1155,7 +1241,9 @@ impl App {
         if let Some(pinned) = &self.rate {
             return Some(pinned);
         }
-        self.cards.iter().find(|card| card.house == house && (card.key == model || card.key.rsplit('/').next() == Some(model)))
+        self.cards.iter().find(|card| {
+            card.house == house && (card.key == model || card.key.rsplit('/').next() == Some(model))
+        })
     }
 
     /// The balance as one status item, or nothing for a house that has no
@@ -1165,7 +1253,8 @@ impl App {
         if let Some(slot) = &self.balance_slot {
             if let Ok(guard) = slot.lock() {
                 if let Some((_, state, at)) = guard.as_ref() {
-                    return (state != &BalanceState::Unsupported).then(|| self.balance_line(state, *at, now));
+                    return (state != &BalanceState::Unsupported)
+                        .then(|| self.balance_line(state, *at, now));
                 }
             }
         }
@@ -1178,10 +1267,20 @@ impl App {
 
     fn balance_line(&self, state: &BalanceState, at: i64, now: i64) -> String {
         const LOW_BALANCE: f64 = 10.0;
-        let warn = |value: &str| -> bool { value.trim().replace(',', "").parse::<f64>().is_ok_and(|v| v < LOW_BALANCE) };
+        let warn = |value: &str| -> bool {
+            value
+                .trim()
+                .replace(',', "")
+                .parse::<f64>()
+                .is_ok_and(|v| v < LOW_BALANCE)
+        };
         let when = || -> String {
             let left = pearl_balance::TTL_MS - now.saturating_sub(at);
-            if left > 0 { format!("{}s", left / 1000) } else { String::from("due") }
+            if left > 0 {
+                format!("{}s", left / 1000)
+            } else {
+                String::from("due")
+            }
         };
         match state {
             BalanceState::Unsupported => String::new(),
@@ -1219,8 +1318,11 @@ impl App {
         let names = ["5m", "1h", "1d"];
         let mut groups: Vec<(String, u64, bool, Option<String>)> = Vec::new();
         for (name, charges) in names.into_iter().zip(self.gauge.window_charges(now)) {
-            let selected: Vec<_> =
-                charges.iter().filter(|c| c.house.as_deref().is_none_or(|h| h == house)).filter(|c| c.cost.rounds > 0).collect();
+            let selected: Vec<_> = charges
+                .iter()
+                .filter(|c| c.house.as_deref().is_none_or(|h| h == house))
+                .filter(|c| c.cost.rounds > 0)
+                .collect();
             if selected.is_empty() {
                 continue;
             }
@@ -1245,7 +1347,10 @@ impl App {
             if !priced || nano == 0 {
                 continue;
             }
-            if let Some((label, _, _, _)) = groups.iter_mut().find(|(_, held, actual, _)| *held == nano && *actual == all_actual) {
+            if let Some((label, _, _, _)) = groups
+                .iter_mut()
+                .find(|(_, held, actual, _)| *held == nano && *actual == all_actual)
+            {
                 label.push('/');
                 label.push_str(name);
             } else {
@@ -1269,7 +1374,11 @@ impl App {
 
     /// Say where the work lands and under which sandbox, so the surface can
     /// name the ground rather than leave the human to guess it.
-    pub fn with_place(mut self, root: impl Into<std::path::PathBuf>, policy: pearl_sandbox::Policy) -> Self {
+    pub fn with_place(
+        mut self,
+        root: impl Into<std::path::PathBuf>,
+        policy: pearl_sandbox::Policy,
+    ) -> Self {
         self.workspace = root.into();
         self.policy = policy;
         self
@@ -1314,8 +1423,13 @@ impl App {
     /// Install a clipboard that answers only the picture question. Kept for
     /// the picture stories written before the shared clipboard; new callers
     /// should use `with_clipboard`.
-    pub fn with_picture_probe(mut self, probe: impl Fn() -> Option<crate::picture::ClipboardPicture> + Send + Sync + 'static) -> Self {
-        self.clipboard = Some(ClipboardHandle(std::sync::Arc::new(PictureOnlyClipboard(std::sync::Arc::new(probe)))));
+    pub fn with_picture_probe(
+        mut self,
+        probe: impl Fn() -> Option<crate::picture::ClipboardPicture> + Send + Sync + 'static,
+    ) -> Self {
+        self.clipboard = Some(ClipboardHandle(std::sync::Arc::new(PictureOnlyClipboard(
+            std::sync::Arc::new(probe),
+        ))));
         self
     }
 
@@ -1350,7 +1464,10 @@ impl App {
     /// Say a key cannot act on this task, before it asks for words it cannot
     /// use: the queue's own wording, so the two refusals never disagree.
     fn refused(&mut self, said: &str, verb: pearl_core::Verb, id: NodeId, found: NodeState) {
-        self.notice = Some(format!("{said}: {}", self.reason(&verb.wrong_state(id, found))));
+        self.notice = Some(format!(
+            "{said}: {}",
+            self.reason(&verb.wrong_state(id, found))
+        ));
     }
 
     fn did<T>(&mut self, verb: &str, outcome: Result<T, QueueError>) -> Option<T> {
@@ -1413,7 +1530,11 @@ impl App {
         }
         let len = self.report_len.get();
         let seen = self.report_seen.get();
-        let held = if len >= seen { self.report_back.saturating_add(len - seen) } else { self.report_back.saturating_sub(seen - len) };
+        let held = if len >= seen {
+            self.report_back.saturating_add(len - seen)
+        } else {
+            self.report_back.saturating_sub(seen - len)
+        };
         match self.report_room() {
             None => held,
             Some(room) => held.min(room),
@@ -1445,7 +1566,11 @@ impl App {
     pub fn scroll_report(&mut self, lines: isize) {
         let rested = !self.report_moved && self.report_back == 0;
         self.report_moved = true;
-        self.report_back = if rested { self.report_rest() } else { self.report_held() };
+        self.report_back = if rested {
+            self.report_rest()
+        } else {
+            self.report_held()
+        };
         self.report_seen.set(self.report_len.get());
         if self.report_back == usize::MAX {
             self.report_back = self.report_room().unwrap_or(0);
@@ -1513,11 +1638,18 @@ impl App {
     /// The line a landing leaves behind: where the row went, and the one key
     /// it is owed when it is stopped.
     fn landed(&self, said: &str, _level: Option<NodeId>, waits: bool) -> String {
-        if waits { format!("{said}; ␠ runs it") } else { said.to_string() }
+        if waits {
+            format!("{said}; ␠ runs it")
+        } else {
+            said.to_string()
+        }
     }
 
     fn title_of(&self, id: NodeId) -> String {
-        self.queue.get(id).map(|n| n.title.clone()).unwrap_or_else(|| String::from("that row"))
+        self.queue
+            .get(id)
+            .map(|n| n.title.clone())
+            .unwrap_or_else(|| String::from("that row"))
     }
 
     /// The line whose worktree the focused row works in, falling back to the
@@ -1540,7 +1672,10 @@ impl App {
 
     /// The newly created line while its one-second flash is still alive.
     pub fn flashing_line(&self) -> Option<NodeId> {
-        self.flash.active().and_then(|key| key.strip_prefix("line:")).and_then(|id| id.parse().ok())
+        self.flash
+            .active()
+            .and_then(|key| key.strip_prefix("line:"))
+            .and_then(|id| id.parse().ok())
     }
 
     /// A short line marker for the queue rule: focused line, plus the active
@@ -1554,17 +1689,34 @@ impl App {
         } else if shown.path.is_empty() {
             String::from("launch root")
         } else {
-            let mut tail: String = shown.path.chars().rev().take(28).collect::<String>().chars().rev().collect();
+            let mut tail: String = shown
+                .path
+                .chars()
+                .rev()
+                .take(28)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect();
             if shown.path.chars().count() > 28 {
                 tail = format!("…{tail}");
             }
             tail
         };
         let mark = |line: &pearl_core::Line| {
-            format!("⑂ line:{} · ⎇ {} · ▣ {}", line.name, line.branch, if pending { "pending" } else { &worktree })
+            format!(
+                "⑂ line:{} · ⎇ {} · ▣ {}",
+                line.name,
+                line.branch,
+                if pending { "pending" } else { &worktree }
+            )
         };
         let total = self.queue.lines().len();
-        let more = if total > 1 { format!(" · {total} lines") } else { String::new() };
+        let more = if total > 1 {
+            format!(" · {total} lines")
+        } else {
+            String::new()
+        };
         Some(match target {
             Some(t) if t.id != shown.id => format!("{} → line:{}*{}", mark(&shown), t.name, more),
             _ if self.active_line == Some(shown.id) => format!("{}*{}", mark(&shown), more),
@@ -1652,10 +1804,18 @@ impl App {
     /// are settled here, once a frame, so no path that moves the cursor has to
     /// remember to repair it.
     fn carry_cursor(&mut self) {
-        let settled = |state: NodeState| matches!(state, NodeState::Done | NodeState::Failed | NodeState::Cancelled);
+        let settled = |state: NodeState| {
+            matches!(
+                state,
+                NodeState::Done | NodeState::Failed | NodeState::Cancelled
+            )
+        };
         fn first_below(queue: &Queue, id: NodeId, waited: bool) -> Option<NodeId> {
             let node = queue.get(id)?;
-            let over = matches!(node.state, NodeState::Done | NodeState::Failed | NodeState::Cancelled);
+            let over = matches!(
+                node.state,
+                NodeState::Done | NodeState::Failed | NodeState::Cancelled
+            );
             if over || (node.held && !waited) {
                 return None;
             }
@@ -1672,7 +1832,11 @@ impl App {
             && visible == Some(id)
         {
             let changed = matches!(self.seen, Some((seen, was)) if seen == id && was != state);
-            let wrote = changed && settled(state) && self.queue.with_task(id, |node| node.and_then(|n| n.result.as_ref()).is_some());
+            let wrote = changed
+                && settled(state)
+                && self
+                    .queue
+                    .with_task(id, |node| node.and_then(|n| n.result.as_ref()).is_some());
             if !changed || !settled(state) || wrote {
                 if let Some(at) = self.queue.position_in(scope, id) {
                     self.cursor_at = Some((id, at));
@@ -1684,13 +1848,21 @@ impl App {
             // next shown row that still has work.
             let ids = self.queue.shown_ids(scope);
             if let Some(at) = ids.iter().position(|row| *row == id) {
-                let below = ids[at + 1..].iter().find_map(|row| first_movable(&self.queue, *row));
-                let above = ids[..at].iter().rev().find_map(|row| first_movable(&self.queue, *row));
+                let below = ids[at + 1..]
+                    .iter()
+                    .find_map(|row| first_movable(&self.queue, *row));
+                let above = ids[..at]
+                    .iter()
+                    .rev()
+                    .find_map(|row| first_movable(&self.queue, *row));
                 if let Some(next) = below.or(above) {
                     let _ = self.queue.focus_on(next);
                 }
             }
-            self.seen = self.queue.focus().and_then(|id| self.queue.get(id).map(|n| (id, n.state)));
+            self.seen = self
+                .queue
+                .focus()
+                .and_then(|id| self.queue.get(id).map(|n| (id, n.state)));
             return;
         }
         // No row under the cursor, or the line view hides the one that was.
@@ -1712,15 +1884,25 @@ impl App {
                 let at = at.min(ids.len().saturating_sub(1));
                 (at..ids.len())
                     .find_map(|i| first_movable(&self.queue, ids[i]))
-                    .or_else(|| (0..at).rev().find_map(|i| first_movable(&self.queue, ids[i])))
+                    .or_else(|| {
+                        (0..at)
+                            .rev()
+                            .find_map(|i| first_movable(&self.queue, ids[i]))
+                    })
                     .or_else(|| ids.get(at).copied())
             }
-            None => ids.iter().find_map(|row| first_movable(&self.queue, *row)).or_else(|| ids.first().copied()),
+            None => ids
+                .iter()
+                .find_map(|row| first_movable(&self.queue, *row))
+                .or_else(|| ids.first().copied()),
         };
         if let Some(next) = next {
             let _ = self.queue.focus_on(next);
         }
-        self.seen = self.queue.focus().and_then(|id| self.queue.get(id).map(|n| (id, n.state)));
+        self.seen = self
+            .queue
+            .focus()
+            .and_then(|id| self.queue.get(id).map(|n| (id, n.state)));
     }
 
     /// Close what is open, or leave when nothing is. The order is the order a
@@ -1790,7 +1972,11 @@ fn ime(key: KeyEvent) -> KeyEvent {
         _ => None,
     };
     match ascii {
-        Some(ascii) => KeyEvent { code: KeyCode::Char(ascii), modifiers: key.modifiers - KeyModifiers::SHIFT, ..key },
+        Some(ascii) => KeyEvent {
+            code: KeyCode::Char(ascii),
+            modifiers: key.modifiers - KeyModifiers::SHIFT,
+            ..key
+        },
         None => key,
     }
 }
@@ -1805,7 +1991,11 @@ fn spelled(key: KeyEvent) -> KeyEvent {
     let Some(symbol) = shifted(c) else {
         return key;
     };
-    KeyEvent { code: KeyCode::Char(symbol), modifiers: key.modifiers - KeyModifiers::SHIFT, ..key }
+    KeyEvent {
+        code: KeyCode::Char(symbol),
+        modifiers: key.modifiers - KeyModifiers::SHIFT,
+        ..key
+    }
 }
 
 /// What Shift makes of a key. Not every keyboard puts these where this table
@@ -1865,7 +2055,14 @@ fn move_key(key: KeyEvent) -> Option<usize> {
 /// will read and not in one that is filling in a field -- a sentence about what
 /// to do next pasted into a model id is an answer to nothing.
 fn takes_a_move(kind: &InputKind) -> bool {
-    matches!(kind, InputKind::Append | InputKind::InsertNow | InputKind::Steer(_) | InputKind::Answer(_) | InputKind::Redirect(_))
+    matches!(
+        kind,
+        InputKind::Append
+            | InputKind::InsertNow
+            | InputKind::Steer(_)
+            | InputKind::Answer(_)
+            | InputKind::Redirect(_)
+    )
 }
 
 fn meta(modifiers: KeyModifiers) -> bool {
@@ -1896,7 +2093,9 @@ impl App {
     /// place that holds it, and one sentence cannot say both.
     fn reason(&self, why: &QueueError) -> String {
         match why {
-            QueueError::WrongState { found, expected, .. } => {
+            QueueError::WrongState {
+                found, expected, ..
+            } => {
                 format!("this task is {}, needs {expected}", state_word(*found))
             }
             QueueError::Terminal(_) => String::from("this task already settled; it cannot change"),
@@ -1904,7 +2103,9 @@ impl App {
             QueueError::SteeringNeedsTarget => String::from("steering needs a task to aim at"),
             QueueError::Empty => String::from("a task needs a word"),
             QueueError::TooManyImages => String::from("a row carries at most four pictures"),
-            QueueError::ImageBytes => String::from("a row carries at most ten megabytes of pictures"),
+            QueueError::ImageBytes => {
+                String::from("a row carries at most ten megabytes of pictures")
+            }
         }
     }
 }
@@ -1927,7 +2128,10 @@ fn state_word(state: pearl_core::NodeState) -> &'static str {
 /// editors, which is why the editors do not depend on one.
 /// A key as the help screen writes it: `C-j`, `M-⏎`, `S-⏎`, `⏎`.
 pub(crate) fn now_millis() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 fn speak(key: &Key) -> String {
@@ -1975,7 +2179,8 @@ fn as_key(key: KeyEvent, ctrl: bool, alt: bool) -> Key {
         KeyCode::Esc => Code::Escape,
         _ => Code::Other,
     };
-    let shift = !matches!(key.code, KeyCode::Char(_)) && key.modifiers.contains(KeyModifiers::SHIFT);
+    let shift =
+        !matches!(key.code, KeyCode::Char(_)) && key.modifiers.contains(KeyModifiers::SHIFT);
     let mut key = Key::new(code);
     if shift {
         key = key.shift();

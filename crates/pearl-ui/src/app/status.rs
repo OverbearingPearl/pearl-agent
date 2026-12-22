@@ -29,7 +29,9 @@ impl App {
     /// the key both ask this, so the word the row shows is always the act the
     /// key performs.
     pub(super) fn c_verb(&self, id: NodeId) -> Option<pearl_core::Verb> {
-        [pearl_core::Verb::Cancel, pearl_core::Verb::Drop].into_iter().find(|verb| self.queue.can(id, *verb))
+        [pearl_core::Verb::Cancel, pearl_core::Verb::Drop]
+            .into_iter()
+            .find(|verb| self.queue.can(id, *verb))
     }
 
     /// What the row calls this key, given the task the cursor is on.
@@ -43,11 +45,22 @@ impl App {
     ///
     /// With nothing focused there is no task to describe, so the row falls back
     /// to what a queued task offers -- the shape the human meets first.
-    fn row_label(&self, verb: &Verb, focused: Option<(NodeState, bool)>, resume_stopped: bool) -> Option<String> {
+    fn row_label(
+        &self,
+        verb: &Verb,
+        focused: Option<(NodeState, bool)>,
+        resume_stopped: bool,
+    ) -> Option<String> {
         use pearl_core::Verb as Act;
         let Some(row) = verb.row else { return None };
         let key = styled_key(verb, self.settings.keys());
-        let spell = |said: &str| -> String { if key == verb.keys { String::from(said) } else { said.replacen(verb.keys, key, 1) } };
+        let spell = |said: &str| -> String {
+            if key == verb.keys {
+                String::from(said)
+            } else {
+                said.replacen(verb.keys, key, 1)
+            }
+        };
         let Some((state, held)) = focused else {
             return match verb.keys {
                 "a" | "i" | "l" | "L" | "d" | "/" | "T" | "S" | ":" | "1|2|3" => Some(spell(row)),
@@ -93,7 +106,9 @@ impl App {
     /// resume, under one read of the queue. Every key on the legend asks these
     /// questions; asking once avoids copying the focused node per verb.
     fn key_facts(&self) -> (Option<(NodeState, bool)>, bool) {
-        let focused = self.queue.with_focused_task_in(self.focus_scope(), |node| node.map(|n| (n.state, n.held)));
+        let focused = self
+            .queue
+            .with_focused_task_in(self.focus_scope(), |node| node.map(|n| (n.state, n.held)));
         (focused, self.queue.can_resume_stopped())
     }
 
@@ -127,7 +142,12 @@ impl App {
     pub fn tail_items(&self) -> Vec<String> {
         let mut items = vec![String::from("? keys")];
         if self.running_tasks() == 0 {
-            items.extend(VERBS.iter().filter(|v| v.tail).filter_map(|v| v.row.map(String::from)));
+            items.extend(
+                VERBS
+                    .iter()
+                    .filter(|v| v.tail)
+                    .filter_map(|v| v.row.map(String::from)),
+            );
         }
         items
     }
@@ -155,7 +175,11 @@ impl App {
     }
 
     pub fn help_groups(&self) -> Vec<(&'static str, &'static str, Vec<HelpRow>)> {
-        let row = |k: &str, en: &str, zh: &str| HelpRow { keys: String::from(k), en: String::from(en), zh: String::from(zh) };
+        let row = |k: &str, en: &str, zh: &str| HelpRow {
+            keys: String::from(k),
+            en: String::from(en),
+            zh: String::from(zh),
+        };
         let rules = motions(self.settings.keys(), self.keys_capable);
         let mut look: Vec<HelpRow> = Vec::new();
         for window in ["queue", "report"] {
@@ -180,7 +204,11 @@ impl App {
             match groups.iter_mut().find(|(name, _, _)| *name == en) {
                 Some((_, _, rows)) => rows.push(row(&keys, verb.en, verb.zh)),
                 None => {
-                    let mut rows = if en == "look" { look.clone() } else { Vec::new() };
+                    let mut rows = if en == "look" {
+                        look.clone()
+                    } else {
+                        Vec::new()
+                    };
                     rows.push(row(&keys, verb.en, verb.zh));
                     groups.push((en, zh, rows));
                 }
@@ -198,12 +226,20 @@ impl App {
             Keys::Vim => pearl_vim::help()
                 .into_iter()
                 .zip(pearl_vim::help_zh())
-                .map(|((keys, meaning), (_, zh))| HelpRow { keys: String::from(keys), en: String::from(meaning), zh: String::from(zh) })
+                .map(|((keys, meaning), (_, zh))| HelpRow {
+                    keys: String::from(keys),
+                    en: String::from(meaning),
+                    zh: String::from(zh),
+                })
                 .collect(),
             Keys::Emacs => pearl_emacs::help()
                 .into_iter()
                 .zip(pearl_emacs::help_zh())
-                .map(|((keys, meaning), (_, zh))| HelpRow { keys: String::from(keys), en: String::from(meaning), zh: String::from(zh) })
+                .map(|((keys, meaning), (_, zh))| HelpRow {
+                    keys: String::from(keys),
+                    en: String::from(meaning),
+                    zh: String::from(zh),
+                })
                 .collect(),
         };
         if !editor_rows.is_empty() {
@@ -252,7 +288,9 @@ impl App {
     /// caller knows the human is still reading rather than leaving.
     /// The request in front of the cursor, which is what the queue row cuts.
     pub fn request_text(&self) -> String {
-        self.queue.with_focused_task_in(self.focus_scope(), |node| node.map(|n| n.title.clone()).unwrap_or_default())
+        self.queue.with_focused_task_in(self.focus_scope(), |node| {
+            node.map(|n| n.title.clone()).unwrap_or_default()
+        })
     }
 
     /// How far the request screen may move. The wrapped height is only known
@@ -326,7 +364,11 @@ impl App {
     /// they keep a bar. A draft that is not open has no shape to name -- the
     /// surface hides the cursor and parks it instead.
     pub fn caret_shape(&self) -> pearl_vim::CursorShape {
-        if self.settings.keys() == pearl_settings::Keys::Vim { self.vim.cursor_shape() } else { pearl_vim::CursorShape::Bar }
+        if self.settings.keys() == pearl_settings::Keys::Vim {
+            self.vim.cursor_shape()
+        } else {
+            pearl_vim::CursorShape::Bar
+        }
     }
 
     /// Put one picture into the aimed draft, under its next label. Every
@@ -335,14 +377,21 @@ impl App {
     /// asked once. The same bytes on the same draft are one picture; bytes
     /// already sent on a row get staged but are named as a repeat, because
     /// sending them again is billable and the human should know (ADR 113).
-    pub(super) fn stage_picture_bytes(&mut self, bytes: Vec<u8>, path: std::path::PathBuf, scaled: bool) -> String {
+    pub(super) fn stage_picture_bytes(
+        &mut self,
+        bytes: Vec<u8>,
+        path: std::path::PathBuf,
+        scaled: bool,
+    ) -> String {
         let Mode::Input(input) = &self.mode else {
             return String::from("no draft open: press s on the row first");
         };
         if input.pictures.len() >= pearl_image::MAX_PER_ROW {
             return String::from("a row carries at most four pictures");
         }
-        let used = input.pictures.iter().fold(0usize, |sum, picture| sum.saturating_add(picture.bytes.len()));
+        let used = input.pictures.iter().fold(0usize, |sum, picture| {
+            sum.saturating_add(picture.bytes.len())
+        });
         if used.saturating_add(bytes.len()) > pearl_image::MAX_BYTES_PER_ROW {
             return String::from("a row carries at most ten megabytes of pictures");
         }
@@ -350,15 +399,28 @@ impl App {
         let Some(reference) = pearl_image::ImageRef::new(&label, &path, &bytes) else {
             return String::from("that is not a picture PEARL can read");
         };
-        let repeated = self.queue.image_origin(reference.fingerprint, reference.size).is_some();
+        let repeated = self
+            .queue
+            .image_origin(reference.fingerprint, reference.size)
+            .is_some();
         let name = reference.name.clone();
-        let Mode::Input(input) = &mut self.mode else { unreachable!() };
+        let Mode::Input(input) = &mut self.mode else {
+            unreachable!()
+        };
         if input.pictures.iter().any(|p| p.reference.matches(&bytes)) {
             return String::from("that picture is already on this draft");
         }
         input.pictures.push(StagedImage { reference, bytes });
-        let base = if scaled { format!("scaled {name} to fit the row's guard") } else { format!("attached {name} to this draft") };
-        if repeated { format!("{base}; this picture was already attached to an earlier row") } else { base }
+        let base = if scaled {
+            format!("scaled {name} to fit the row's guard")
+        } else {
+            format!("attached {name} to this draft")
+        };
+        if repeated {
+            format!("{base}; this picture was already attached to an earlier row")
+        } else {
+            base
+        }
     }
 
     /// Take pasted text as text. One break is one break: `\r\n` is how
@@ -371,26 +433,37 @@ impl App {
             self.notice = Some(String::from("no draft open: press s on the row first"));
             return;
         }
-        let text = text.replace("\r\n", "\n").replace('\r', "\n").replace('\t', " ");
+        let text = text
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .replace('\t', " ");
         let path = text.trim().to_string();
         let is_file = !path.is_empty() && std::path::Path::new(&path).is_file();
         let house = self.house_for_selection();
         let model = self.settings.model();
-        let vision = self.card_for(&house, &model).is_some_and(|card| card.vision);
+        let vision = self
+            .card_for(&house, &model)
+            .is_some_and(|card| card.vision);
         let mut notice = None;
         let mut staged = None;
         {
-            let Mode::Input(input) = &mut self.mode else { unreachable!() };
+            let Mode::Input(input) = &mut self.mode else {
+                unreachable!()
+            };
             if !is_file {
                 input.draft.insert(&text);
             } else if input.kind.aim().is_none() {
                 notice = Some(String::from("pictures need a row: press s on it first"));
             } else if !vision {
-                notice = Some(format!("{model} cannot read pictures; choose a model with image input"));
+                notice = Some(format!(
+                    "{model} cannot read pictures; choose a model with image input"
+                ));
             } else if input.pictures.len() >= pearl_image::MAX_PER_ROW {
                 notice = Some(String::from("a row carries at most four pictures"));
             } else {
-                let used = input.pictures.iter().fold(0usize, |sum, picture| sum.saturating_add(picture.bytes.len()));
+                let used = input.pictures.iter().fold(0usize, |sum, picture| {
+                    sum.saturating_add(picture.bytes.len())
+                });
                 let room = pearl_image::MAX_BYTES_PER_ROW.saturating_sub(used).max(1);
                 match std::fs::read(&path) {
                     Ok(bytes) if bytes.len() <= room => {
@@ -402,7 +475,9 @@ impl App {
                             staged = Some((fit.bytes, png, true));
                         }
                         None => {
-                            notice = Some(String::from("that file is not a picture PEARL can read or fit"));
+                            notice = Some(String::from(
+                                "that file is not a picture PEARL can read or fit",
+                            ));
                         }
                     },
                     Err(why) => {
@@ -432,7 +507,9 @@ impl App {
         }
         let house = self.house_for_selection();
         let model = self.settings.model();
-        let vision = self.card_for(&house, &model).is_some_and(|card| card.vision);
+        let vision = self
+            .card_for(&house, &model)
+            .is_some_and(|card| card.vision);
         let aim = match &self.mode {
             Mode::Input(input) => input.kind.aim(),
             _ => None,
@@ -440,7 +517,9 @@ impl App {
         let notice = if aim.is_none() {
             Some(String::from("pictures need a row: press s on it first"))
         } else if !vision {
-            Some(format!("{model} cannot read pictures; choose a model with image input"))
+            Some(format!(
+                "{model} cannot read pictures; choose a model with image input"
+            ))
         } else {
             let clipboard = self.clipboard.clone();
             match clipboard.and_then(|handle| (handle.0).read_picture()) {
@@ -457,17 +536,27 @@ impl App {
     /// draft's next label. The checks are the ones a pasted path gets; the
     /// caller has already refused a closed or unaimed draft and a text-only
     /// model, so this only decides whether the bytes fit (ADR 108, ADR 110).
-    pub(super) fn stage_clipboard_picture(&mut self, clip: pearl_clipboard::ClipboardPicture) -> String {
+    pub(super) fn stage_clipboard_picture(
+        &mut self,
+        clip: pearl_clipboard::ClipboardPicture,
+    ) -> String {
         let name = clip.name().to_string();
         if clip.bytes.len() > pearl_clipboard::MAX_CLIPBOARD_BYTES {
             let room = match &self.mode {
-                Mode::Input(input) => pearl_image::MAX_BYTES_PER_ROW
-                    .saturating_sub(input.pictures.iter().fold(0usize, |sum, picture| sum.saturating_add(picture.bytes.len()))),
+                Mode::Input(input) => pearl_image::MAX_BYTES_PER_ROW.saturating_sub(
+                    input.pictures.iter().fold(0usize, |sum, picture| {
+                        sum.saturating_add(picture.bytes.len())
+                    }),
+                ),
                 _ => pearl_image::MAX_BYTES_PER_ROW,
             }
             .max(1);
             return match pearl_image::shrink_to_fit(&clip.bytes, room) {
-                Some(fit) => self.stage_picture_bytes(fit.bytes, std::path::PathBuf::from("clipboard.png"), true),
+                Some(fit) => self.stage_picture_bytes(
+                    fit.bytes,
+                    std::path::PathBuf::from("clipboard.png"),
+                    true,
+                ),
                 None => String::from("that picture is over ten megabytes and cannot be fitted"),
             };
         }
@@ -488,7 +577,10 @@ impl App {
             && matches!(&self.mode, Mode::Input(_))
             && matches!(
                 vim_mode,
-                pearl_vim::Mode::Normal | pearl_vim::Mode::Visual | pearl_vim::Mode::VisualLine | pearl_vim::Mode::VisualBlock
+                pearl_vim::Mode::Normal
+                    | pearl_vim::Mode::Visual
+                    | pearl_vim::Mode::VisualLine
+                    | pearl_vim::Mode::VisualBlock
             )
             && self.vim.named_register().is_none()
             && matches!(key.code, KeyCode::Char('p' | 'P'))
@@ -516,11 +608,15 @@ impl App {
             };
             let house = self.house_for_selection();
             let model = self.settings.model();
-            let vision = self.card_for(&house, &model).is_some_and(|card| card.vision);
+            let vision = self
+                .card_for(&house, &model)
+                .is_some_and(|card| card.vision);
             if aim.is_none() {
                 self.notice = Some(String::from("pictures need a row: press s on it first"));
             } else if !vision {
-                self.notice = Some(format!("{model} cannot read pictures; choose a model with image input"));
+                self.notice = Some(format!(
+                    "{model} cannot read pictures; choose a model with image input"
+                ));
             } else {
                 self.notice = Some(self.stage_clipboard_picture(clip));
             }
@@ -551,7 +647,12 @@ impl App {
                 let killed = self.emacs.killed();
                 (!killed.is_empty()).then(|| killed.to_string())
             }
-            Keys::Vim => self.vim.registers().get(&'"').and_then(pearl_vim::Register::text).map(str::to_string),
+            Keys::Vim => self
+                .vim
+                .registers()
+                .get(&'"')
+                .and_then(pearl_vim::Register::text)
+                .map(str::to_string),
         };
         current.filter(|w| !w.is_empty())
     }
@@ -563,7 +664,12 @@ impl App {
     /// outside PEARL. A repeated yank of the same words still writes, because
     /// `before` alone cannot tell a second `yy` from a motion over an old
     /// register -- `vim_yank` carries that signal in.
-    pub(super) fn mirror_yank_to_clipboard(&mut self, style: Keys, before: Option<&str>, vim_yank: bool) {
+    pub(super) fn mirror_yank_to_clipboard(
+        &mut self,
+        style: Keys,
+        before: Option<&str>,
+        vim_yank: bool,
+    ) {
         let Some(handle) = self.clipboard.clone() else {
             return;
         };
@@ -574,8 +680,9 @@ impl App {
         if !changed && !vim_yank {
             return;
         }
-        let still_shared =
-            (handle.0).read_text().is_some_and(|on| on.trim_end_matches(['\n', '\r']) == words.trim_end_matches(['\n', '\r']));
+        let still_shared = (handle.0).read_text().is_some_and(|on| {
+            on.trim_end_matches(['\n', '\r']) == words.trim_end_matches(['\n', '\r'])
+        });
         if self.last_mirrored_yank.as_deref() == Some(words.as_str()) && still_shared {
             return;
         }
@@ -594,7 +701,9 @@ impl App {
             self.notice = Some(String::from("no draft open: press s on the row first"));
             return;
         }
-        let Mode::Input(input) = &mut self.mode else { unreachable!() };
+        let Mode::Input(input) = &mut self.mode else {
+            unreachable!()
+        };
         let said = match input.pictures.pop() {
             Some(_) => {
                 let left = input.pictures.len();
@@ -632,7 +741,10 @@ impl App {
 
     /// The single line of keys: the groups flattened in their own order.
     pub fn key_items(&self) -> Vec<String> {
-        self.key_groups().into_iter().flat_map(|(_, items)| items).collect()
+        self.key_groups()
+            .into_iter()
+            .flat_map(|(_, items)| items)
+            .collect()
     }
 
     /// The model as the header names it. A candidate that names its own
@@ -654,7 +766,11 @@ impl App {
     /// invisible widening of what the agent may read.
     pub fn scope_items(&self) -> Vec<String> {
         let n = self.scope.exceptions().len();
-        if n == 0 { Vec::new() } else { vec![format!("scope+{n}")] }
+        if n == 0 {
+            Vec::new()
+        } else {
+            vec![format!("scope+{n}")]
+        }
     }
 
     pub fn settings_items(&self) -> Vec<String> {
@@ -673,7 +789,11 @@ impl App {
                     pearl_settings::Flow::Cautious => "caut",
                 }
             ),
-            format!("{} (w|W)", self.gauge.fill_and_fold(self.settings.window(), self.settings.working_at())),
+            format!(
+                "{} (w|W)",
+                self.gauge
+                    .fill_and_fold(self.settings.window(), self.settings.working_at())
+            ),
             format!("{}(\\)", self.settings.keys().as_str()),
         ];
         items.extend(self.gauge.beside(self.focused()));
@@ -712,12 +832,22 @@ impl App {
 
     /// The action legend without the motions: what the hands do to the work.
     pub fn action_items(&self) -> Vec<String> {
-        self.key_groups().into_iter().filter(|(name, _)| *name != "look").flat_map(|(_, items)| items).collect()
+        self.key_groups()
+            .into_iter()
+            .filter(|(name, _)| *name != "look")
+            .flat_map(|(_, items)| items)
+            .collect()
     }
 
     /// The ground row as whole items: where, under what, on which branch.
     pub fn place_items(&self) -> Vec<String> {
-        self.place.as_deref().unwrap_or("").split("  ").map(String::from).filter(|s| !s.is_empty()).collect()
+        self.place
+            .as_deref()
+            .unwrap_or("")
+            .split("  ")
+            .map(String::from)
+            .filter(|s| !s.is_empty())
+            .collect()
     }
 
     /// The one-line spelling, used where there is no column budget to fit
@@ -742,7 +872,8 @@ impl App {
         }
         format!(
             "{model} (m|M){sep}{effort} (e|E){sep}{} (w|W){sep}{}(\\){beside}{sep}mem {mem}{balance}{total}",
-            self.gauge.fill_and_fold(self.settings.window(), self.settings.working_at()),
+            self.gauge
+                .fill_and_fold(self.settings.window(), self.settings.working_at()),
             self.settings.keys().as_str()
         )
     }
@@ -810,9 +941,10 @@ impl App {
     #[allow(clippy::type_complexity)]
     pub fn endpoint_examples(&self) -> Option<[(&'static str, &'static str, &'static str); 2]> {
         match &self.mode {
-            Mode::Input(input) if matches!(&input.kind, InputKind::Endpoint(_)) => {
-                Some([("https://", "openrouter.ai/api/v1", "/chat/completions"), ("http://", "localhost:11434/v1", "/chat/completions")])
-            }
+            Mode::Input(input) if matches!(&input.kind, InputKind::Endpoint(_)) => Some([
+                ("https://", "openrouter.ai/api/v1", "/chat/completions"),
+                ("http://", "localhost:11434/v1", "/chat/completions"),
+            ]),
             _ => None,
         }
     }
@@ -838,7 +970,9 @@ impl App {
                     InputKind::Redirect(_) => String::from("rewrite: "),
                     InputKind::Config => String::from("set: "),
                     InputKind::Scope => String::from("scope: "),
-                    InputKind::Endpoint(None) => String::from("new model: address (underlined part only) "),
+                    InputKind::Endpoint(None) => {
+                        String::from("new model: address (underlined part only) ")
+                    }
                     InputKind::Endpoint(Some(n)) => {
                         format!("edit model {}: address (underlined part only) ", n + 1)
                     }
@@ -848,14 +982,20 @@ impl App {
                     }
                 };
                 if !input.pictures.is_empty() {
-                    label.push_str(&format!("{} attached · C-M-i add · C-M-k drop · ", input.pictures.len()));
+                    label.push_str(&format!(
+                        "{} attached · C-M-i add · C-M-k drop · ",
+                        input.pictures.len()
+                    ));
                 }
                 (label, body)
             }
             Mode::Normal => {
                 let sep = pearl_core::FIELD_SEP;
                 let tail = self.tail_items().join(sep);
-                (String::new(), format!("{}{sep}{tail}", self.key_items().join(sep)))
+                (
+                    String::new(),
+                    format!("{}{sep}{tail}", self.key_items().join(sep)),
+                )
             }
         }
     }

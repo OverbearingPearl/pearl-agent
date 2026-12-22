@@ -155,7 +155,11 @@ fn named(said: &str, names: &[String], width: usize) -> Vec<String> {
     let mut lines = vec![String::from(said)];
     let mut first = true;
     for name in names {
-        let piece = if first { format!(" {name}") } else { format!(", {name}") };
+        let piece = if first {
+            format!(" {name}")
+        } else {
+            format!(", {name}")
+        };
         let line = lines.last_mut().expect("the label is a line");
         if crate::fit::width_of(line) + crate::fit::width_of(&piece) <= width.max(1) {
             line.push_str(&piece);
@@ -181,7 +185,10 @@ fn chrome_round(text: String, dim: Style) -> Line<'static> {
         let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
         let at = "round ".len() + digits;
         if digits > 0 && text[at..].starts_with("  ") {
-            return Line::from(vec![Span::styled(text[..at].to_string(), style::key()), Span::styled(text[at..].to_string(), dim)]);
+            return Line::from(vec![
+                Span::styled(text[..at].to_string(), style::key()),
+                Span::styled(text[at..].to_string(), dim),
+            ]);
         }
     }
     Line::styled(text, dim)
@@ -207,7 +214,13 @@ const KINDS_WIDTH: usize = 6;
 /// taking them costs have to say that cost on the line the human compares:
 /// `fix` writes, `check` runs, `read` looks, `commit` lands. A move the model
 /// wrote without a kind leaves the column blank rather than guessing one.
-fn move_rows(number: usize, mv: &pearl_core::next::Move, width: usize, dim: Style, keys: Keys) -> Vec<Line<'static>> {
+fn move_rows(
+    number: usize,
+    mv: &pearl_core::next::Move,
+    width: usize,
+    dim: Style,
+    keys: Keys,
+) -> Vec<Line<'static>> {
     let badge = match mv.kind {
         Some(kind) => format!("{kind:<width$} ", width = KINDS_WIDTH),
         None => " ".repeat(KINDS_WIDTH + 1),
@@ -241,7 +254,13 @@ pub fn key_name(keys: Keys) -> &'static str {
 
 fn round_line(number: usize, note: &str, cost: &str, width: usize) -> String {
     let laid = lay_round(number, note, cost, width);
-    format!("{}{}{}{}", laid.lead, laid.note, " ".repeat(laid.gap), laid.cost)
+    format!(
+        "{}{}{}{}",
+        laid.lead,
+        laid.note,
+        " ".repeat(laid.gap),
+        laid.cost
+    )
 }
 
 /// A round's line in pieces: the `round 3` at the head, the note cut to its
@@ -260,10 +279,16 @@ fn lay_round(number: usize, note: &str, cost: &str, width: usize) -> RoundBox {
     /// against the arrow, and `;}EOF↑5.0k` reads as one word.
     const GAP: usize = 2;
     let lead = format!("round {number}  ");
-    let room = width.saturating_sub(2 + GAP + crate::fit::width_of(&lead) + crate::fit::width_of(cost));
+    let room =
+        width.saturating_sub(2 + GAP + crate::fit::width_of(&lead) + crate::fit::width_of(cost));
     let note = crate::fit::middle(&pearl_core::one_line(note), room);
     let gap = GAP + room.saturating_sub(crate::fit::width_of(&note));
-    RoundBox { lead, note, gap, cost: cost.to_string() }
+    RoundBox {
+        lead,
+        note,
+        gap,
+        cost: cost.to_string(),
+    }
 }
 
 /// The round's bill as a drawn line.
@@ -310,7 +335,11 @@ fn bill_line(number: usize, paid: &Bill, width: usize) -> Line<'static> {
 /// has billed yet: the number is the human's wait, not a charge.
 fn live_line(number: usize, ms: u64, first: Option<u64>, width: usize) -> String {
     let seconds = ms / 1_000;
-    let time = if seconds < 60 { format!("{seconds}s") } else { format!("{}m{:02}s", seconds / 60, seconds % 60) };
+    let time = if seconds < 60 {
+        format!("{seconds}s")
+    } else {
+        format!("{}m{:02}s", seconds / 60, seconds % 60)
+    };
     let reading = match first {
         Some(ttft) => format!("{time} so far · first {:.1}s", ttft as f64 / 1000.0),
         None => format!("{time} so far"),
@@ -329,8 +358,11 @@ pub fn pane_rows(app: &App, height: u16, width: u16) -> (u16, u16) {
         if !multi {
             return (false, view.len(), 0);
         }
-        let running: Vec<pearl_core::NodeId> =
-            view.nodes().filter(|n| n.state == NodeState::Running).filter_map(|n| view.line(n.id).map(|line| line.id)).collect();
+        let running: Vec<pearl_core::NodeId> = view
+            .nodes()
+            .filter(|n| n.state == NodeState::Running)
+            .filter_map(|n| view.line(n.id).map(|line| line.id))
+            .collect();
         let expanded = match app.line_view {
             crate::app::LineView::Auto => view.expanded_line_in(app.focus_scope(), app.active_line),
             _ => None,
@@ -338,7 +370,9 @@ pub fn pane_rows(app: &App, height: u16, width: u16) -> (u16, u16) {
         let mut distinct: Vec<pearl_core::NodeId> = Vec::new();
         let mut shown = 0usize;
         for node in view.nodes() {
-            let Some(line) = view.line(node.id) else { continue };
+            let Some(line) = view.line(node.id) else {
+                continue;
+            };
             let keep = match app.line_view {
                 crate::app::LineView::Auto => Some(line.id) == expanded,
                 crate::app::LineView::All => true,
@@ -355,7 +389,11 @@ pub fn pane_rows(app: &App, height: u16, width: u16) -> (u16, u16) {
     });
     let strip = usize::from(multi);
     let _ = width;
-    let need = if multi { (rows_shown + strip + groups).max(2) } else { rows_shown };
+    let need = if multi {
+        (rows_shown + strip + groups).max(2)
+    } else {
+        rows_shown
+    };
     let content_needed = u16::try_from(need).unwrap_or(u16::MAX);
     let half = (height / 2).max(2);
     let rows = match app.panes {
@@ -392,7 +430,10 @@ fn rule_title(title: &str) -> Line<'static> {
         return Line::default();
     }
     if let Some(rest) = title.strip_prefix(RULE_STUB) {
-        Line::from(vec![Span::styled(RULE_STUB, style::border()), Span::styled(rest.to_string(), style::strong())])
+        Line::from(vec![
+            Span::styled(RULE_STUB, style::border()),
+            Span::styled(rest.to_string(), style::strong()),
+        ])
     } else {
         Line::styled(title.to_string(), style::strong())
     }
@@ -498,7 +539,10 @@ impl std::fmt::Write for Folding<'_> {
 fn fold_id(hash: u64, id: pearl_core::NodeId) -> u64 {
     let mut buf = [0u8; 64];
     let at = {
-        let mut sink = Folding { buf: &mut buf, at: 0 };
+        let mut sink = Folding {
+            buf: &mut buf,
+            at: 0,
+        };
         let _ = std::fmt::Write::write_fmt(&mut sink, format_args!("{id}"));
         sink.at
     };
@@ -548,7 +592,10 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
         let mut digest = 0xcbf2_9ce4_8422_2325;
         digest = fold(digest, &width.to_le_bytes());
         digest = fold(digest, &[u8::from(app.show_thinking)]);
-        digest = fold(digest, crate::view::key_name(app.settings.keys()).as_bytes());
+        digest = fold(
+            digest,
+            crate::view::key_name(app.settings.keys()).as_bytes(),
+        );
         // Two rows can read alike; the report still belongs to the one under
         // the cursor, and a hidden cursor has no report at all.
         digest = fold(digest, &[u8::from(focus_id.is_some())]);
@@ -561,9 +608,17 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
             digest = fold(digest, &[u8::from(guarded)]);
             digest = fold(digest, &n.changed.unwrap_or(0).to_le_bytes());
             digest = fold(digest, &n.commits.unwrap_or(0).to_le_bytes());
-            digest = fold(digest, &n.round_ms().unwrap_or(0).div_euclid(1_000).to_le_bytes());
+            digest = fold(
+                digest,
+                &n.round_ms().unwrap_or(0).div_euclid(1_000).to_le_bytes(),
+            );
             digest = fold(digest, &(n.bills.len() as u64).to_le_bytes());
-            for words in [n.result.as_deref(), n.error.as_deref(), n.activity.as_deref(), n.reasoning.as_deref()] {
+            for words in [
+                n.result.as_deref(),
+                n.error.as_deref(),
+                n.activity.as_deref(),
+                n.reasoning.as_deref(),
+            ] {
                 digest = fold(digest, words.unwrap_or("").as_bytes());
             }
             for bill in &n.bills {
@@ -599,7 +654,10 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
             if let Some(line) = n.line {
                 digest = fold(digest, line.to_string().as_bytes());
             }
-            if let Some(line) = n.line.and_then(|lid| known_lines.iter().find(|line| line.id == lid)) {
+            if let Some(line) = n
+                .line
+                .and_then(|lid| known_lines.iter().find(|line| line.id == lid))
+            {
                 digest = fold(digest, line.name.as_bytes());
                 digest = fold(digest, line.path.as_bytes());
                 digest = fold(digest, line.branch.as_bytes());
@@ -619,7 +677,11 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
         let (lines, answer) = lay_out(app, node, &known_lines, width);
         let lines = std::sync::Arc::new(lines);
         drop(laid);
-        *app.report.borrow_mut() = Some(Laid { digest, lines: std::sync::Arc::clone(&lines), answer });
+        *app.report.borrow_mut() = Some(Laid {
+            digest,
+            lines: std::sync::Arc::clone(&lines),
+            answer,
+        });
         lines
     })
 }
@@ -628,7 +690,10 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
 /// whole document, not only the window the glass showed: a snapshot hands
 /// the pages past the pane to a reader with no terminal to scroll.
 pub(crate) fn cached_report_lines(app: &App) -> Option<std::sync::Arc<Vec<Line<'static>>>> {
-    app.report.borrow().as_ref().map(|laid| std::sync::Arc::clone(&laid.lines))
+    app.report
+        .borrow()
+        .as_ref()
+        .map(|laid| std::sync::Arc::clone(&laid.lines))
 }
 
 /// The rows themselves, from the node as it stood when they were asked for.
@@ -657,7 +722,12 @@ fn lay_out(
         && !n.images.is_empty()
     {
         for image in &n.images {
-            let said = format!("📎 {} {} · {} KB", image.label, image.name, image.size.saturating_add(512) / 1024);
+            let said = format!(
+                "📎 {} {} · {} KB",
+                image.label,
+                image.name,
+                image.size.saturating_add(512) / 1024
+            );
             for piece in wrap(&said, width) {
                 lines.push(Line::styled(piece, dim));
             }
@@ -677,17 +747,37 @@ fn lay_out(
         lines.push(Line::default());
     }
     if let Some(n) = node {
-        if let Some(line) = n.line.and_then(|lid| known_lines.iter().find(|line| line.id == lid)) {
-            let path = if line.path.is_empty() { "worktree pending (first run)" } else { &line.path };
+        if let Some(line) = n
+            .line
+            .and_then(|lid| known_lines.iter().find(|line| line.id == lid))
+        {
+            let path = if line.path.is_empty() {
+                "worktree pending (first run)"
+            } else {
+                &line.path
+            };
             let default = known_lines.first().is_some_and(|d| d.id == line.id);
-            let merge = if default || line.branch.is_empty() { String::new() } else { format!(" · merge: git merge {}", line.branch) };
+            let merge = if default || line.branch.is_empty() {
+                String::new()
+            } else {
+                format!(" · merge: git merge {}", line.branch)
+            };
             lines.push(Line::from(vec![
                 Span::styled("line", style::key()),
-                Span::styled(format!("  ⑂ {} · worktree ▣ {} · branch ⎇ {}{}", line.name, path, line.branch, merge), dim),
+                Span::styled(
+                    format!(
+                        "  ⑂ {} · worktree ▣ {} · branch ⎇ {}{}",
+                        line.name, path, line.branch, merge
+                    ),
+                    dim,
+                ),
             ]));
         }
         if let Some(plan) = n.plan {
-            lines.push(Line::from(vec![Span::styled("promised", style::key()), Span::styled(format!(" {plan}"), dim)]));
+            lines.push(Line::from(vec![
+                Span::styled("promised", style::key()),
+                Span::styled(format!(" {plan}"), dim),
+            ]));
         }
         for (i, bill) in n.bills.iter().enumerate() {
             lines.push(bill_line(i + 1, bill, width));
@@ -695,7 +785,10 @@ fn lay_out(
         if n.state == pearl_core::NodeState::Running
             && let Some(ms) = n.round_ms()
         {
-            lines.push(chrome_round(live_line(n.bills.len() + 1, ms, n.round_ttft_ms(), width), dim));
+            lines.push(chrome_round(
+                live_line(n.bills.len() + 1, ms, n.round_ttft_ms(), width),
+                dim,
+            ));
         }
         if !n.bills.is_empty() || n.round_ms().is_some() {
             lines.push(Line::default());
@@ -704,7 +797,10 @@ fn lay_out(
     if let Some(n) = node
         && let Some(ledger) = n.cost.ledger()
     {
-        lines.push(Line::from(vec![Span::styled("ledger", style::key()), Span::styled(format!("  {ledger}"), dim)]));
+        lines.push(Line::from(vec![
+            Span::styled("ledger", style::key()),
+            Span::styled(format!("  {ledger}"), dim),
+        ]));
         lines.push(Line::default());
     }
     if let Some(n) = node
@@ -738,7 +834,10 @@ fn lay_out(
             && let Some(plan) = n.plan
             && plan.rounds > n.cost.rounds
         {
-            said.push_str(&format!("; promised ~{} rounds, spent {}", plan.rounds, n.cost.rounds));
+            said.push_str(&format!(
+                "; promised ~{} rounds, spent {}",
+                plan.rounds, n.cost.rounds
+            ));
         }
         for line in named(&said, &names, width) {
             for piece in wrap(&line, width) {
@@ -772,7 +871,11 @@ fn lay_out(
         lines.push(Line::styled(String::from("answer"), style::strong()));
     }
     let failed = node.is_some_and(|n| n.state == NodeState::Failed);
-    let ink = if failed { style::strong() } else { Style::default() };
+    let ink = if failed {
+        style::strong()
+    } else {
+        Style::default()
+    };
     let settled = node.is_some_and(|n| n.is_settled());
     let fitted = crate::tables::fit(&answer, width);
     lines.extend(crate::marks::lines(&fitted, width, ink));
@@ -797,7 +900,8 @@ pub fn report_offset(app: &App, height: usize, len: usize) -> usize {
     {
         return answer.min(room);
     }
-    len.saturating_sub(app.report_held().min(room)).saturating_sub(height)
+    len.saturating_sub(app.report_held().min(room))
+        .saturating_sub(height)
 }
 
 /// Where a settled task's answer begins in the report's rows, when the pane is
@@ -807,9 +911,10 @@ pub fn report_answer(app: &App) -> Option<usize> {
 }
 
 fn render_report(app: &App, frame: &mut Frame, area: Rect) {
-    let thought_lines = app
-        .queue
-        .with_focused_task_in(app.focus_scope(), |node| node.and_then(|n| n.reasoning.as_deref()).map(|text| text.lines().count()));
+    let thought_lines = app.queue.with_focused_task_in(app.focus_scope(), |node| {
+        node.and_then(|n| n.reasoning.as_deref())
+            .map(|text| text.lines().count())
+    });
     let pane = Region::new(area).border(Insets::new(0, 0, 1, 0));
     let inner = pane.content();
     let lines = report_lines(app, pane.width());
@@ -832,11 +937,18 @@ fn render_report(app: &App, frame: &mut Frame, area: Rect) {
     }
     let (_, motions) = app.motion_hints();
     let title_line = rule_title(&title);
-    let hint_line = hint_that_fits(area, &title, motions).map(|hint| rule_hint(&hint).right_aligned());
+    let hint_line =
+        hint_that_fits(area, &title, motions).map(|hint| rule_hint(&hint).right_aligned());
     let page_lines = &lines[start..end];
     frame.render_widget(
         Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
-            paint::bottom_rule(&mut *buf, area, &title_line, hint_line.as_ref(), style::border());
+            paint::bottom_rule(
+                &mut *buf,
+                area,
+                &title_line,
+                hint_line.as_ref(),
+                style::border(),
+            );
             paint::paragraph_lines(buf, inner, page_lines, Style::default());
         }),
         pane.border_box(),
@@ -852,14 +964,21 @@ pub fn list_lines(queue: &Queue, width: usize) -> Vec<String> {
 
 /// The rows the list draws, in order, one string per task.
 pub fn list_rows(queue: &Queue, width: usize) -> Vec<String> {
-    queue.with_view_rows(|view| list_rows_in(&view, width).into_iter().map(|row| row.text).collect())
+    queue.with_view_rows(|view| {
+        list_rows_in(&view, width)
+            .into_iter()
+            .map(|row| row.text)
+            .collect()
+    })
 }
 
 /// The same rows from the borrowed view, so a frame that draws the list once
 /// clones no node out of the queue.
 fn list_rows_in(view: &ViewRows, width: usize) -> Vec<RowView> {
     let focus = view.focus();
-    view.nodes().map(|node| row_view(view, node, width, focus)).collect()
+    view.nodes()
+        .map(|node| row_view(view, node, width, focus))
+        .collect()
 }
 
 /// One drawn row, laid out and ready to paint.
@@ -911,7 +1030,12 @@ struct Shown {
 /// Every field a drawn row is made of, as one number. Two rows with the same
 /// key lay out to the same cells and wear the same weights, so the drawn one
 /// is handed back without being built again.
-fn row_key(view: &ViewRows, node: &pearl_core::Node, width: usize, focus: Option<pearl_core::NodeId>) -> u64 {
+fn row_key(
+    view: &ViewRows,
+    node: &pearl_core::Node,
+    width: usize,
+    focus: Option<pearl_core::NodeId>,
+) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     hash = fold_u64(hash, width as u64);
     hash = fold_id(hash, node.id);
@@ -920,16 +1044,35 @@ fn row_key(view: &ViewRows, node: &pearl_core::Node, width: usize, focus: Option
     hash = fold(hash, badge_of(node, guarded).as_bytes());
     hash = fold(
         hash,
-        &[state_tag(node.state), u8::from(at_focus), u8::from(guarded), u8::from(node.held), u8::from(node.opened_after.is_some())],
+        &[
+            state_tag(node.state),
+            u8::from(at_focus),
+            u8::from(guarded),
+            u8::from(node.held),
+            u8::from(node.opened_after.is_some()),
+        ],
     );
     hash = fold(hash, node.title.as_bytes());
-    hash = fold(hash, view.line(node.id).map(worktree_mark).unwrap_or_default().as_bytes());
+    hash = fold(
+        hash,
+        view.line(node.id)
+            .map(worktree_mark)
+            .unwrap_or_default()
+            .as_bytes(),
+    );
     hash = fold_u32(hash, node.changed.unwrap_or(0));
     hash = fold_u32(hash, node.commits.unwrap_or(0));
     hash = fold_u32(hash, node.steering.len() as u32);
     hash = fold(hash, node.question.as_deref().unwrap_or("").as_bytes());
     hash = fold_cost(hash, &node.cost);
-    hash = fold_u64(hash, if node.state == NodeState::Running { node.worked_ms().div_euclid(1_000) } else { 0 });
+    hash = fold_u64(
+        hash,
+        if node.state == NodeState::Running {
+            node.worked_ms().div_euclid(1_000)
+        } else {
+            0
+        },
+    );
     hash = fold_u64(hash, node.bills.len() as u64);
     for bill in &node.bills {
         hash = fold_cost(hash, &bill.cost);
@@ -951,7 +1094,11 @@ fn shown(app: &App, width: usize) -> Shown {
         && listed.width == width
         && listed.scope == scope
     {
-        return Shown { rows: std::sync::Arc::clone(&listed.rows), nodes_len: listed.nodes_len, focus_row: listed.focus_row };
+        return Shown {
+            rows: std::sync::Arc::clone(&listed.rows),
+            nodes_len: listed.nodes_len,
+            focus_row: listed.focus_row,
+        };
     }
     let previous = app.list.borrow().clone();
     // A view switch keeps the laid-out rows; only the cursor differs. The
@@ -973,7 +1120,9 @@ fn shown(app: &App, width: usize) -> Shown {
             });
             ids.push(node.id);
             keys.push(key);
-            node_rows.push(kept.unwrap_or_else(|| std::sync::Arc::new(drawn_row(&view, node, width, focus))));
+            node_rows.push(
+                kept.unwrap_or_else(|| std::sync::Arc::new(drawn_row(&view, node, width, focus))),
+            );
         }
         let rows: Vec<std::sync::Arc<DrawnRow>> = node_rows.clone();
         (ids, keys, node_rows, rows, nodes_len, focus_row)
@@ -992,7 +1141,11 @@ fn shown(app: &App, width: usize) -> Shown {
         nodes_len,
         focus_row,
     });
-    Shown { rows, nodes_len, focus_row }
+    Shown {
+        rows,
+        nodes_len,
+        focus_row,
+    }
 }
 
 /// The list as text, from the same rows the pane draws, flattened once per
@@ -1004,7 +1157,14 @@ pub(crate) fn cached_list_text(app: &App, width: usize) -> std::sync::Arc<String
     {
         return std::sync::Arc::clone(text);
     }
-    let text = std::sync::Arc::new(shown.rows.iter().map(|drawn| drawn.row.text.as_str()).collect::<Vec<_>>().join("\n"));
+    let text = std::sync::Arc::new(
+        shown
+            .rows
+            .iter()
+            .map(|drawn| drawn.row.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
     if let Some(listed) = app.list.borrow().as_ref() {
         *listed.text.borrow_mut() = Some(std::sync::Arc::clone(&text));
     }
@@ -1014,17 +1174,39 @@ pub(crate) fn cached_list_text(app: &App, width: usize) -> std::sync::Arc<String
 /// One row's words and weights. The cursor and the dim of a row the work
 /// opened are decided here, where the node is already in hand, so the frame
 /// that draws the row needs no second read of the tree.
-fn drawn_row(view: &ViewRows, node: &pearl_core::Node, width: usize, focus: Option<pearl_core::NodeId>) -> DrawnRow {
+fn drawn_row(
+    view: &ViewRows,
+    node: &pearl_core::Node,
+    width: usize,
+    focus: Option<pearl_core::NodeId>,
+) -> DrawnRow {
     let row = row_view(view, node, width, focus);
     let at_focus = Some(node.id) == focus;
-    let base = if at_focus { crate::style::cursor() } else { Style::default() };
+    let base = if at_focus {
+        crate::style::cursor()
+    } else {
+        Style::default()
+    };
     let mine = node.opened_after.is_some()
-        && !matches!(node.state, NodeState::Running | NodeState::Failed | NodeState::AwaitingInput)
+        && !matches!(
+            node.state,
+            NodeState::Running | NodeState::Failed | NodeState::AwaitingInput
+        )
         && !at_focus;
-    let badge = if mine { style::dim() } else { badge_style(node, view.guarded(node.id)) };
+    let badge = if mine {
+        style::dim()
+    } else {
+        badge_style(node, view.guarded(node.id))
+    };
     let base = if mine { style::dim() } else { base };
     let spans = row_spans(&row, Some(badge));
-    DrawnRow { row, line: view.line(node.id).map(|line| line.id), running: node.state == NodeState::Running, base, spans }
+    DrawnRow {
+        row,
+        line: view.line(node.id).map(|line| line.id),
+        running: node.state == NodeState::Running,
+        base,
+        spans,
+    }
 }
 
 /// One drawn row and the cells the surface paints differently: the state
@@ -1043,14 +1225,26 @@ pub fn worktree_mark(line: &pearl_core::Line) -> String {
     if !line.name.is_empty() {
         return format!("⑂ line:{}", line.name);
     }
-    let name = pearl_git::worktree::cached_worktree_label(std::path::Path::new(&line.path), std::path::Path::new(&line.repo));
+    let name = pearl_git::worktree::cached_worktree_label(
+        std::path::Path::new(&line.path),
+        std::path::Path::new(&line.repo),
+    );
     format!("⑂ line:{name}")
 }
 
-fn row_view(view: &ViewRows, node: &pearl_core::Node, width: usize, focus: Option<pearl_core::NodeId>) -> RowView {
+fn row_view(
+    view: &ViewRows,
+    node: &pearl_core::Node,
+    width: usize,
+    focus: Option<pearl_core::NodeId>,
+) -> RowView {
     let cursor = if Some(node.id) == focus { "❯ " } else { "  " };
     let badge = badge_of(node, view.guarded(node.id));
-    let head_of_row = if badge.is_empty() { cursor.to_string() } else { format!("{cursor}{badge} ") };
+    let head_of_row = if badge.is_empty() {
+        cursor.to_string()
+    } else {
+        format!("{cursor}{badge} ")
+    };
     let room = width.saturating_sub(2 + crate::fit::width_of(&head_of_row));
     let mut tail = String::new();
     if !node.steering.is_empty() {
@@ -1071,13 +1265,21 @@ fn row_view(view: &ViewRows, node: &pearl_core::Node, width: usize, focus: Optio
     }
     if let (NodeState::AwaitingInput, Some(question)) = (node.state, &node.question) {
         tail.push_str("  ");
-        tail.push_str(&format!("? {}", question.lines().next().unwrap_or_default()));
+        tail.push_str(&format!(
+            "? {}",
+            question.lines().next().unwrap_or_default()
+        ));
     }
     let first = node.title.lines().next().unwrap_or_default().to_string();
     let shortened = node.title.lines().count() > 1;
-    let title = if shortened { format!("{first}…") } else { first };
+    let title = if shortened {
+        format!("{first}…")
+    } else {
+        first
+    };
     let mut hint = "";
-    if shortened || crate::fit::width_of(&title) > room.saturating_sub(crate::fit::width_of(&tail)) {
+    if shortened || crate::fit::width_of(&title) > room.saturating_sub(crate::fit::width_of(&tail))
+    {
         const SAID: &str = "  (v shows it all)";
         if crate::fit::width_of(&tail) + crate::fit::width_of(SAID) + 8 <= room {
             hint = SAID;
@@ -1089,15 +1291,29 @@ fn row_view(view: &ViewRows, node: &pearl_core::Node, width: usize, focus: Optio
         String::new()
     } else {
         " ".repeat(
-            room.saturating_sub(crate::fit::width_of(&head) + crate::fit::width_of(hint)).saturating_sub(crate::fit::width_of(&tail)),
+            room.saturating_sub(crate::fit::width_of(&head) + crate::fit::width_of(hint))
+                .saturating_sub(crate::fit::width_of(&tail)),
         )
     };
     let text = format!("{head_of_row}{head}{hint}{gap}{tail}");
-    let badge_at = if badge.is_empty() { None } else { Some(cursor.chars().count()) };
+    let badge_at = if badge.is_empty() {
+        None
+    } else {
+        Some(cursor.chars().count())
+    };
     let hint_len = hint.chars().count();
     let hint_at = head_of_row.chars().count() + head.chars().count();
-    let tail_at = if tail.is_empty() { None } else { Some(hint_at + hint_len + gap.chars().count()) };
-    RowView { text, badge_at, hint: (hint_len > 0).then_some((hint_at, hint_len)), tail_at }
+    let tail_at = if tail.is_empty() {
+        None
+    } else {
+        Some(hint_at + hint_len + gap.chars().count())
+    };
+    RowView {
+        text,
+        badge_at,
+        hint: (hint_len > 0).then_some((hint_at, hint_len)),
+        tail_at,
+    }
 }
 
 /// The spans of one row: raw text by default, the badge in its state's
@@ -1145,9 +1361,13 @@ fn row_spans(row: &RowView, badge: Option<Style>) -> Vec<Span<'static>> {
 /// idle, neutral held), never identity.
 fn state_ink(running: usize, waiting: usize, held: usize) -> Style {
     if running > 0 {
-        Style::default().fg(Color::Indexed(78)).add_modifier(Modifier::BOLD)
+        Style::default()
+            .fg(Color::Indexed(78))
+            .add_modifier(Modifier::BOLD)
     } else if waiting > 0 {
-        Style::default().fg(Color::Indexed(179)).add_modifier(Modifier::BOLD)
+        Style::default()
+            .fg(Color::Indexed(179))
+            .add_modifier(Modifier::BOLD)
     } else if held == 0 {
         style::dim()
     } else {
@@ -1160,23 +1380,33 @@ fn line_overview(app: &App, width: usize) -> Line<'static> {
     let focused = app.focused().and_then(|id| queue.line_of(id));
     let active = app.active_line;
     let mut lines = queue.lines();
-    let stats: std::collections::HashMap<pearl_core::NodeId, (usize, usize, usize, u64, u64)> = queue.with_view_rows(|view| {
-        let mut stats: std::collections::HashMap<_, _> = lines.iter().map(|line| (line.id, (0usize, 0usize, 0usize, 0u64, 0u64))).collect();
-        for n in view.nodes() {
-            let Some(line) = view.line(n.id).map(|line| line.id) else { continue };
-            let Some((running, waiting, held, serial, activity)) = stats.get_mut(&line) else { continue };
-            *serial = (*serial).max(n.serial);
-            *activity = activity.saturating_add(n.cost.rounds as u64).saturating_add(n.bills.len() as u64);
-            match n.state {
-                NodeState::Running => *running += 1,
-                NodeState::Queued if !n.held => *waiting += 1,
-                NodeState::Paused | NodeState::AwaitingInput => *held += 1,
-                _ if n.held => *held += 1,
-                _ => {}
+    let stats: std::collections::HashMap<pearl_core::NodeId, (usize, usize, usize, u64, u64)> =
+        queue.with_view_rows(|view| {
+            let mut stats: std::collections::HashMap<_, _> = lines
+                .iter()
+                .map(|line| (line.id, (0usize, 0usize, 0usize, 0u64, 0u64)))
+                .collect();
+            for n in view.nodes() {
+                let Some(line) = view.line(n.id).map(|line| line.id) else {
+                    continue;
+                };
+                let Some((running, waiting, held, serial, activity)) = stats.get_mut(&line) else {
+                    continue;
+                };
+                *serial = (*serial).max(n.serial);
+                *activity = activity
+                    .saturating_add(n.cost.rounds as u64)
+                    .saturating_add(n.bills.len() as u64);
+                match n.state {
+                    NodeState::Running => *running += 1,
+                    NodeState::Queued if !n.held => *waiting += 1,
+                    NodeState::Paused | NodeState::AwaitingInput => *held += 1,
+                    _ if n.held => *held += 1,
+                    _ => {}
+                }
             }
-        }
-        stats
-    });
+            stats
+        });
     lines.sort_by_key(|l| {
         let (running, waiting, _, serial, activity) = stats.get(&l.id).copied().unwrap_or_default();
         let focus = usize::from(Some(l.id) != active && Some(l.id) != focused);
@@ -1210,7 +1440,10 @@ fn line_overview(app: &App, width: usize) -> Line<'static> {
         } else {
             ""
         };
-        (format!("{mark}⑂ line:{}{counts}", line.name), state_ink(running, waiting, held))
+        (
+            format!("{mark}⑂ line:{}{counts}", line.name),
+            state_ink(running, waiting, held),
+        )
     };
     let prefix = "lines ";
     let avail = width.saturating_sub(crate::fit::width_of(prefix));
@@ -1232,17 +1465,35 @@ fn line_overview(app: &App, width: usize) -> Line<'static> {
         shown += 1;
     }
     if lines.len() > shown {
-        spans.push(Span::styled(format!("  +{} more · l list", lines.len() - shown), style::dim()));
+        spans.push(Span::styled(
+            format!("  +{} more · l list", lines.len() - shown),
+            style::dim(),
+        ));
     }
     Line::from(spans)
 }
 
 fn group_header(line: &pearl_core::Line, rows: usize, active: bool) -> Line<'static> {
-    let tail = if rows == 0 { String::from(" · empty · a adds a task here") } else { format!(" · {rows} row(s) serial queue") };
+    let tail = if rows == 0 {
+        String::from(" · empty · a adds a task here")
+    } else {
+        format!(" · {rows} row(s) serial queue")
+    };
     Line::from(vec![
-        Span::styled(format!("{}▾ ⑂ line:{}", if active { "* " } else { "" }, line.name), style::strong()),
         Span::styled(
-            format!(" · ⎇ {} · ▣ {}{tail}", line.branch, if line.path.is_empty() { "pending" } else { line.path.as_str() }),
+            format!("{}▾ ⑂ line:{}", if active { "* " } else { "" }, line.name),
+            style::strong(),
+        ),
+        Span::styled(
+            format!(
+                " · ⎇ {} · ▣ {}{tail}",
+                line.branch,
+                if line.path.is_empty() {
+                    "pending"
+                } else {
+                    line.path.as_str()
+                }
+            ),
             style::dim(),
         ),
     ])
@@ -1270,7 +1521,11 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     app.queue_page.set(rows.max(1));
     let laid = shown(app, content.width as usize);
     let running_lines: Vec<pearl_core::NodeId> = if app.line_view == crate::app::LineView::Running {
-        laid.rows.iter().filter(|row| row.running).filter_map(|row| row.line).collect()
+        laid.rows
+            .iter()
+            .filter(|row| row.running)
+            .filter_map(|row| row.line)
+            .collect()
     } else {
         Vec::new()
     };
@@ -1279,7 +1534,8 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         Row(usize),
     }
     let mut items: Vec<Item> = Vec::new();
-    let mut counts: std::collections::HashMap<pearl_core::NodeId, usize> = std::collections::HashMap::new();
+    let mut counts: std::collections::HashMap<pearl_core::NodeId, usize> =
+        std::collections::HashMap::new();
     let expanded = app.expanded_line();
     let mut total = 0usize;
     let mut last = None;
@@ -1305,7 +1561,14 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         }
         items.push(Item::Row(at));
     }
-    let focus_item = laid.focus_row.and_then(|at| items.iter().position(|item| matches!(item, Item::Row(row) if *row == at))).unwrap_or(0);
+    let focus_item = laid
+        .focus_row
+        .and_then(|at| {
+            items
+                .iter()
+                .position(|item| matches!(item, Item::Row(row) if *row == at))
+        })
+        .unwrap_or(0);
     let mut start = app.list_top.get().min(items.len().saturating_sub(rows));
     if focus_item < start {
         start = focus_item;
@@ -1331,7 +1594,11 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
             Item::Header(id) => {
                 if let Some(line) = queue.line(id) {
                     let rows = *counts.get(&id).unwrap_or(&0);
-                    visible.push(Visible::Header(group_header(&line, rows, Some(id) == app.active_line)));
+                    visible.push(Visible::Header(group_header(
+                        &line,
+                        rows,
+                        Some(id) == app.active_line,
+                    )));
                 }
             }
             Item::Row(at) => {
@@ -1343,16 +1610,27 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     let range = if laid.nodes_len == 0 {
         String::from("queue")
     } else if !multi || app.line_view == crate::app::LineView::Auto {
-        let line_total = counts.get(&expanded.unwrap_or_default()).copied().unwrap_or(0);
+        let line_total = counts
+            .get(&expanded.unwrap_or_default())
+            .copied()
+            .unwrap_or(0);
         if in_rows == 0 {
             format!("queue 0 of {line_total}")
         } else {
-            format!("queue {}-{} of {line_total}", before_rows + 1, before_rows + in_rows)
+            format!(
+                "queue {}-{} of {line_total}",
+                before_rows + 1,
+                before_rows + in_rows
+            )
         }
     } else if in_rows == 0 {
         format!("queue 0 of {total}")
     } else {
-        format!("queue {}-{} of {total}", before_rows + 1, before_rows + in_rows)
+        format!(
+            "queue {}-{} of {total}",
+            before_rows + 1,
+            before_rows + in_rows
+        )
     };
     let mut parts = vec![range];
     if multi || app.line_view != crate::app::LineView::Auto {
@@ -1384,7 +1662,11 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     }
     let shown = format!("{RULE_STUB}{} ", parts.join(" · "));
     let (motions, _) = app.motion_hints();
-    let phase = if queue.running() && !app.is_prompting() { app.pulse.get() } else { 0 };
+    let phase = if queue.running() && !app.is_prompting() {
+        app.pulse.get()
+    } else {
+        0
+    };
     let title_line = match shown.strip_prefix(RULE_STUB) {
         Some(rest) => {
             let mut spans = vec![Span::styled("─ ", style::border())];
@@ -1397,7 +1679,8 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         }
         None => rule_title(&shown),
     };
-    let hint_line = hint_that_fits(area, &shown, motions).map(|hint| rule_hint(&hint).right_aligned());
+    let hint_line =
+        hint_that_fits(area, &shown, motions).map(|hint| rule_hint(&hint).right_aligned());
     frame.render_widget(
         Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
             paint::rounded_box(buf, area, &title_line, hint_line.as_ref(), style::border())
@@ -1411,14 +1694,28 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         let width = crate::fit::width_of(&badge).min(area.width.saturating_sub(1) as usize) as u16;
         let badge_line = Line::from(Span::styled(badge, style::marked()));
         frame.render_widget(
-            Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| paint::paragraph_line(buf, area, &badge_line, Style::default())),
-            Rect { x: area.x.saturating_add(1), y: area.y, width, height: 1 },
+            Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+                paint::paragraph_line(buf, area, &badge_line, Style::default())
+            }),
+            Rect {
+                x: area.x.saturating_add(1),
+                y: area.y,
+                width,
+                height: 1,
+            },
         );
     }
     if let Some(overview) = overview {
-        let overview_rect = Rect { x: inner.x, y: inner.y, width: inner.width, height: 1 };
+        let overview_rect = Rect {
+            x: inner.x,
+            y: inner.y,
+            width: inner.width,
+            height: 1,
+        };
         frame.render_widget(
-            Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| paint::paragraph_line(buf, area, &overview, Style::default())),
+            Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+                paint::paragraph_line(buf, area, &overview, Style::default())
+            }),
             overview_rect,
         );
     }
@@ -1428,7 +1725,12 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
                 if i as u16 >= content.height {
                     break;
                 }
-                let rect = Rect { x: content.x, y: content.y + i as u16, width: content.width, height: 1 };
+                let rect = Rect {
+                    x: content.x,
+                    y: content.y + i as u16,
+                    width: content.width,
+                    height: 1,
+                };
                 match item {
                     Visible::Header(line) => paint::line(buf, rect, line),
                     Visible::Row(at) => {

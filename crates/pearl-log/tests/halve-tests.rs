@@ -11,10 +11,20 @@ fn barely_compressible() -> String {
     let mut state = 7u64;
     let mut body = String::with_capacity(600);
     for i in 0..600 {
-        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         let pick = (state >> 33) as usize;
-        let byte = if i % 100 < 50 { b'a' + (pick % 8) as u8 } else { b' ' + (pick % 90) as u8 };
-        body.push(if byte == b'"' || byte == b'\\' { b'x' } else { byte } as char);
+        let byte = if i % 100 < 50 {
+            b'a' + (pick % 8) as u8
+        } else {
+            b' ' + (pick % 90) as u8
+        };
+        body.push(if byte == b'"' || byte == b'\\' {
+            b'x'
+        } else {
+            byte
+        } as char);
     }
     body
 }

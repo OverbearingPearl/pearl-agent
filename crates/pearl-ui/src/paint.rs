@@ -64,7 +64,8 @@ fn fill(buf: &mut Buffer, area: Rect, style: Style) {
     }
     let stride = buf.area.width as usize;
     for y in area.top()..area.bottom() {
-        let start = (y - buf.area.top()) as usize * stride + (area.left() - buf.area.left()) as usize;
+        let start =
+            (y - buf.area.top()) as usize * stride + (area.left() - buf.area.left()) as usize;
         for cell in &mut buf.content[start..start + area.width as usize] {
             cell.set_style(style);
         }
@@ -73,7 +74,11 @@ fn fill(buf: &mut Buffer, area: Rect, style: Style) {
 
 #[inline]
 const fn indent_x(area: Rect, offset: u16) -> Rect {
-    Rect { x: area.x.saturating_add(offset), width: area.width.saturating_sub(offset), ..area }
+    Rect {
+        x: area.x.saturating_add(offset),
+        width: area.width.saturating_sub(offset),
+        ..area
+    }
 }
 
 /// Suffix of `s` that fits in `max_width`, with the width it actually uses.
@@ -194,7 +199,10 @@ pub(crate) fn row(buf: &mut Buffer, area: Rect, base: Style, spans: &[Span<'_>])
         return;
     }
     fill(buf, area, base);
-    let line_width: usize = spans.iter().map(|span| UnicodeWidthStr::width(span.content.as_ref())).sum();
+    let line_width: usize = spans
+        .iter()
+        .map(|span| UnicodeWidthStr::width(span.content.as_ref()))
+        .sum();
     if line_width == 0 {
         return;
     }
@@ -331,7 +339,13 @@ pub(crate) fn paragraph_text(buf: &mut Buffer, area: Rect, text: &str, para_styl
                 if cur >= area.width {
                     break;
                 }
-                put(buf, area.x.saturating_add(cur), y, &raw[i..=i], Style::default());
+                put(
+                    buf,
+                    area.x.saturating_add(cur),
+                    y,
+                    &raw[i..=i],
+                    Style::default(),
+                );
                 cur += 1;
             }
         } else {
@@ -347,7 +361,13 @@ pub(crate) fn paragraph_text(buf: &mut Buffer, area: Rect, text: &str, para_styl
                     break;
                 }
                 if width > 0 {
-                    put(buf, area.x.saturating_add(cur), y, grapheme, Style::default());
+                    put(
+                        buf,
+                        area.x.saturating_add(cur),
+                        y,
+                        grapheme,
+                        Style::default(),
+                    );
                 }
                 cur += width;
             }
@@ -374,7 +394,13 @@ fn titles(buf: &mut Buffer, span: Rect, title: &Line<'_>, hint: Option<&Line<'_>
 
 /// The queue's rounded frame with its top rule. Same cells as a rounded
 /// `Block` with `Borders::ALL`, without the area-wide style sweep.
-pub(crate) fn rounded_box(buf: &mut Buffer, area: Rect, title: &Line<'_>, hint: Option<&Line<'_>>, edge: Style) {
+pub(crate) fn rounded_box(
+    buf: &mut Buffer,
+    area: Rect,
+    title: &Line<'_>,
+    hint: Option<&Line<'_>>,
+    edge: Style,
+) {
     let area = area.intersection(buf.area);
     if area.is_empty() {
         return;
@@ -399,13 +425,24 @@ pub(crate) fn rounded_box(buf: &mut Buffer, area: Rect, title: &Line<'_>, hint: 
     put(buf, right, top, "\u{256e}", edge);
     put(buf, left, bottom, "\u{2570}", edge);
     put(buf, left, top, "\u{256d}", edge);
-    let span = Rect { x: left.saturating_add(1), y: top, width: area.width.saturating_sub(2), height: 1 };
+    let span = Rect {
+        x: left.saturating_add(1),
+        y: top,
+        width: area.width.saturating_sub(2),
+        height: 1,
+    };
     titles(buf, span, title, hint);
 }
 
 /// The report's bottom rule with its heading. Same cells as a
 /// bottom-bordered `Block`, without the area-wide style sweep.
-pub(crate) fn bottom_rule(buf: &mut Buffer, area: Rect, title: &Line<'_>, hint: Option<&Line<'_>>, edge: Style) {
+pub(crate) fn bottom_rule(
+    buf: &mut Buffer,
+    area: Rect,
+    title: &Line<'_>,
+    hint: Option<&Line<'_>>,
+    edge: Style,
+) {
     let area = area.intersection(buf.area);
     if area.is_empty() {
         return;
@@ -414,5 +451,15 @@ pub(crate) fn bottom_rule(buf: &mut Buffer, area: Rect, title: &Line<'_>, hint: 
     for x in area.left()..area.right() {
         put(buf, x, y, "\u{2500}", edge);
     }
-    titles(buf, Rect { x: area.x, y, width: area.width, height: 1 }, title, hint);
+    titles(
+        buf,
+        Rect {
+            x: area.x,
+            y,
+            width: area.width,
+            height: 1,
+        },
+        title,
+        hint,
+    );
 }

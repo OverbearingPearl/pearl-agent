@@ -21,7 +21,16 @@ const MIB: u64 = 1024 * 1024;
 /// does not depend on and has no reason to.
 macro_rules! rows_text {
     ($rows:expr) => {
-        $rows.iter().map(|line| line.spans.iter().map(|span| span.content.as_ref()).collect::<String>()).collect::<Vec<String>>().join("\n")
+        $rows
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect::<String>()
+            })
+            .collect::<Vec<String>>()
+            .join("\n")
     };
 }
 
@@ -45,7 +54,8 @@ unsafe impl GlobalAlloc for Held {
         ASKED.fetch_add(1, Ordering::SeqCst);
         let at = unsafe { System.alloc(layout) };
         if !at.is_null() {
-            let live = LIVE.fetch_add(layout.size() as u64, Ordering::SeqCst) + layout.size() as u64;
+            let live =
+                LIVE.fetch_add(layout.size() as u64, Ordering::SeqCst) + layout.size() as u64;
             PEAK.fetch_max(live, Ordering::SeqCst);
         }
         at
@@ -106,14 +116,28 @@ async fn given_a_large_work_file_when_many_shell_ops_run_then_the_process_holds_
 
     let before = held();
     for i in 0..12 {
-        let out = tools.call("bash", json!({"command": format!("echo {i} >> work.txt")})).await;
+        let out = tools
+            .call("bash", json!({"command": format!("echo {i} >> work.txt")}))
+            .await;
         assert!(!out.is_error, "the command did not run: {}", out.content);
     }
     let after = grew(before);
 
-    assert!(after < 32 * MIB, "something is holding a copy per op: mem grew {} MiB over 12 commands", after / MIB);
-    assert!(fs::read_to_string(dir.path().join("work.txt")).unwrap().starts_with("original"), "the commands did not land");
-    assert_eq!(fs::metadata(dir.path().join("big.bin")).unwrap().len(), 8 * MIB);
+    assert!(
+        after < 32 * MIB,
+        "something is holding a copy per op: mem grew {} MiB over 12 commands",
+        after / MIB
+    );
+    assert!(
+        fs::read_to_string(dir.path().join("work.txt"))
+            .unwrap()
+            .starts_with("original"),
+        "the commands did not land"
+    );
+    assert_eq!(
+        fs::metadata(dir.path().join("big.bin")).unwrap().len(),
+        8 * MIB
+    );
 }
 
 fn noise(n: usize, seed: u32) -> String {
@@ -131,9 +155,14 @@ fn noise(n: usize, seed: u32) -> String {
 /// A snapshot as an older window wrote it: every row carrying its answer.
 fn fat(snapshot: &str, answer: &str) -> String {
     let mut tree: serde_json::Value = serde_json::from_str(snapshot).unwrap();
-    let nodes = tree["nodes"].as_object_mut().expect("a snapshot carries its nodes as an object");
+    let nodes = tree["nodes"]
+        .as_object_mut()
+        .expect("a snapshot carries its nodes as an object");
     for (i, node) in nodes.values_mut().enumerate() {
-        let varied: String = answer.bytes().map(|b| char::from(33 + (b.wrapping_add((i as u8).wrapping_mul(37)) % 90))).collect();
+        let varied: String = answer
+            .bytes()
+            .map(|b| char::from(33 + (b.wrapping_add((i as u8).wrapping_mul(37)) % 90)))
+            .collect();
         node["result"] = json!(varied);
     }
     tree.to_string()
@@ -149,13 +178,17 @@ impl pearl_provider::Provider for Answerer {
         _request: pearl_provider::CompletionRequest,
         _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
     ) -> Result<pearl_provider::Completion, pearl_provider::ProviderError> {
-        Ok(pearl_provider::Completion::text("here is what I found", "mock"))
+        Ok(pearl_provider::Completion::text(
+            "here is what I found",
+            "mock",
+        ))
     }
 }
 
 #[rstest]
 #[tokio::test]
-async fn given_a_night_of_list_snapshots_when_the_next_question_is_asked_then_the_window_does_not_hold_the_list() {
+async fn given_a_night_of_list_snapshots_when_the_next_question_is_asked_then_the_window_does_not_hold_the_list()
+ {
     let _log = alone();
     use pearl_core::Queue;
     use pearl_log::Role;
@@ -177,25 +210,41 @@ async fn given_a_night_of_list_snapshots_when_the_next_question_is_asked_then_th
     let (busy, _) = night.append("the one still running");
     night.start(busy).unwrap();
     for round in 0..200 {
-        night.note(busy, format!("asking the model, pass {round}")).unwrap();
+        night
+            .note(busy, format!("asking the model, pass {round}"))
+            .unwrap();
         store.append_queue(fat(&night.snapshot(), &answer)).unwrap();
     }
     let _ = ids;
-    store.append(Role::User, "and what did you find out?").unwrap();
+    store
+        .append(Role::User, "and what did you find out?")
+        .unwrap();
     let logged = fs::metadata(&path).unwrap().len();
-    assert!(logged > 16 * MIB, "the fixture is not a night of work: {logged} bytes");
+    assert!(
+        logged > 16 * MIB,
+        "the fixture is not a night of work: {logged} bytes"
+    );
 
-    let mut runner = pearl_runner::Runner::new(Queue::new(), Answerer, store, "mock").with_settings(Settings::new("mock"));
+    let mut runner = pearl_runner::Runner::new(Queue::new(), Answerer, store, "mock")
+        .with_settings(Settings::new("mock"));
     runner.queue.append("summarize the night");
 
     let before = held();
     runner.run().await.unwrap();
     let after = grew(before);
 
-    assert!(after < 4 * MIB, "asking one question cost {} MiB over a {} MiB log", after / MIB, logged / MIB);
+    assert!(
+        after < 4 * MIB,
+        "asking one question cost {} MiB over a {} MiB log",
+        after / MIB,
+        logged / MIB
+    );
 
     let view = runner.queue.view();
-    let done = view.iter().find(|t| t.title == "summarize the night").expect("the task is gone");
+    let done = view
+        .iter()
+        .find(|t| t.title == "summarize the night")
+        .expect("the task is gone");
     assert_eq!(done.result.as_deref(), Some("here is what I found"));
     assert_eq!(fs::metadata(&path).unwrap().len() >= logged, true);
 }
@@ -210,8 +259,18 @@ fn a_folded_night(path: &std::path::Path, body: &str) -> pearl_log::Store {
     for i in 0..3_000 {
         store.append(Role::Tool, format!("{i} {body}")).unwrap();
     }
-    let last = store.read_for_view().unwrap().last().map(|entry| entry.seq).unwrap_or(1);
-    store.append_fold(String::from("the night folded into one page"), Coverage { first: 1, last }).unwrap();
+    let last = store
+        .read_for_view()
+        .unwrap()
+        .last()
+        .map(|entry| entry.seq)
+        .unwrap_or(1);
+    store
+        .append_fold(
+            String::from("the night folded into one page"),
+            Coverage { first: 1, last },
+        )
+        .unwrap();
     store
 }
 
@@ -241,27 +300,41 @@ async fn given_a_folded_night_when_the_next_question_is_asked_then_the_window_do
     use pearl_settings::Settings;
 
     let dir = TempDir::new().unwrap();
-    let store = a_folded_night(&dir.path().join("night.jsonl"), &noise(8 * 1024, 0x5555_6666));
-    let log = std::fs::metadata(dir.path().join("night.jsonl")).unwrap().len();
+    let store = a_folded_night(
+        &dir.path().join("night.jsonl"),
+        &noise(8 * 1024, 0x5555_6666),
+    );
+    let log = std::fs::metadata(dir.path().join("night.jsonl"))
+        .unwrap()
+        .len();
     assert!(log > 16 * MIB, "the night is not the size the story needs");
 
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let queue = Queue::new();
     let mut runner =
-        pearl_runner::Runner::new(queue.clone(), Note { seen: seen.clone() }, store, "mock").with_settings(Settings::new("mock"));
+        pearl_runner::Runner::new(queue.clone(), Note { seen: seen.clone() }, store, "mock")
+            .with_settings(Settings::new("mock"));
 
     let before = held();
     queue.append("what did the night come to?");
     runner.step().await.unwrap();
     let after = grew(before);
 
-    assert!(after < 8 * MIB, "one question over a folded night cost {} MiB", after / MIB);
+    assert!(
+        after < 8 * MIB,
+        "one question over a folded night cost {} MiB",
+        after / MIB
+    );
     let asked = seen.lock().unwrap().join("\n");
-    assert!(asked.contains("the night folded into one page"), "the question was asked without the summary that stands in for the night");
+    assert!(
+        asked.contains("the night folded into one page"),
+        "the question was asked without the summary that stands in for the night"
+    );
 }
 #[rstest]
 #[tokio::test]
-async fn given_a_large_file_when_it_is_rewritten_many_times_then_the_process_holds_no_copy_of_each() {
+async fn given_a_large_file_when_it_is_rewritten_many_times_then_the_process_holds_no_copy_of_each()
+{
     let _log = alone();
     let dir = TempDir::new().unwrap();
     let body = "line\n".repeat(400_000); // two megabytes
@@ -270,18 +343,28 @@ async fn given_a_large_file_when_it_is_rewritten_many_times_then_the_process_hol
 
     let before = held();
     for i in 0..20 {
-        let out = tools.call("write", json!({"path": "big.txt", "content": format!("{body}edit {i}\n")})).await;
+        let out = tools
+            .call(
+                "write",
+                json!({"path": "big.txt", "content": format!("{body}edit {i}\n")}),
+            )
+            .await;
         assert!(!out.is_error, "the write did not run: {}", out.content);
     }
     let after = grew(before);
-    assert!(after < 24 * MIB, "something is holding a copy per write: mem grew {} MiB", after / MIB);
+    assert!(
+        after < 24 * MIB,
+        "something is holding a copy per write: mem grew {} MiB",
+        after / MIB
+    );
     let now = fs::read_to_string(dir.path().join("big.txt")).unwrap();
     assert!(now.ends_with("edit 19\n"), "the last write did not land");
 }
 
 #[rstest]
 #[tokio::test]
-async fn given_a_night_of_tool_results_when_the_window_comes_back_then_the_list_comes_back_without_the_night() {
+async fn given_a_night_of_tool_results_when_the_window_comes_back_then_the_list_comes_back_without_the_night()
+ {
     let _log = alone();
     use pearl_core::Queue;
     use pearl_cost::{Bill, Cost};
@@ -300,7 +383,9 @@ async fn given_a_night_of_tool_results_when_the_window_comes_back_then_the_list_
         store.in_task(Some(id.to_string()));
         store.append(Role::Assistant, answer).unwrap();
         let bill = Bill::doing(Cost::round(10, 5, 7), "asking the model");
-        store.append(Role::Bill, serde_json::to_string(&bill).unwrap()).unwrap();
+        store
+            .append(Role::Bill, serde_json::to_string(&bill).unwrap())
+            .unwrap();
         store.in_task(None);
     }
     let body = noise(8192, 0x1111_2222);
@@ -309,23 +394,39 @@ async fn given_a_night_of_tool_results_when_the_window_comes_back_then_the_list_
     }
     store.append_queue(night.snapshot()).unwrap();
     let logged = fs::metadata(&path).unwrap().len();
-    assert!(logged > 16 * MIB, "the fixture is not a night of work: {logged} bytes");
+    assert!(
+        logged > 16 * MIB,
+        "the fixture is not a night of work: {logged} bytes"
+    );
 
     let queue = Queue::new();
     let before = held();
     pearl_agent::restore_queue(&store, &queue).unwrap();
     let after = grew(before);
-    assert!(after < 4 * MIB, "coming back held {} MiB of a {} MiB night", after / MIB, logged / MIB);
+    assert!(
+        after < 4 * MIB,
+        "coming back held {} MiB of a {} MiB night",
+        after / MIB,
+        logged / MIB
+    );
 
     let view = queue.view();
-    let task = view.iter().find(|t| t.title == "task 3").expect("the list did not come back");
+    let task = view
+        .iter()
+        .find(|t| t.title == "task 3")
+        .expect("the list did not come back");
     assert_eq!(task.result.as_deref(), Some("answer 3"));
-    assert_eq!(task.bills.len(), 1, "the bill for the round did not come back");
+    assert_eq!(
+        task.bills.len(),
+        1,
+        "the bill for the round did not come back"
+    );
 }
 
 #[rstest]
 #[tokio::test]
-async fn given_a_night_of_tool_results_when_the_window_opens_then_the_ground_is_set_without_the_night() {
+async fn given_a_night_of_tool_results_when_the_window_opens_then_the_ground_is_set_without_the_night()
+ {
     let _log = alone();
     use pearl_log::Role;
 
@@ -337,13 +438,27 @@ async fn given_a_night_of_tool_results_when_the_window_opens_then_the_ground_is_
         store.append(Role::Tool, format!("{i} {body}")).unwrap();
     }
     let logged = fs::metadata(&path).unwrap().len();
-    assert!(logged > 16 * MIB, "the fixture is not a night of work: {logged} bytes");
+    assert!(
+        logged > 16 * MIB,
+        "the fixture is not a night of work: {logged} bytes"
+    );
 
     let before = held();
-    let said = pearl_agent::ground(&store, dir.path(), Policy::WorkspaceWrite, Network::Loopback).unwrap();
+    let said = pearl_agent::ground(
+        &store,
+        dir.path(),
+        Policy::WorkspaceWrite,
+        Network::Loopback,
+    )
+    .unwrap();
     let after = grew(before);
     assert!(said, "the ground was not said on a log that never said it");
-    assert!(after < 4 * MIB, "opening held {} MiB of a {} MiB night", after / MIB, logged / MIB);
+    assert!(
+        after < 4 * MIB,
+        "opening held {} MiB of a {} MiB night",
+        after / MIB,
+        logged / MIB
+    );
 }
 
 #[rstest]
@@ -357,8 +472,14 @@ fn given_a_large_file_when_it_is_written_then_the_process_keeps_no_copy_of_it() 
     let before = held();
     ws.write("big.txt", &new).unwrap();
     let kept = LIVE.load(Ordering::SeqCst).saturating_sub(before);
-    assert!(kept < 2 * MIB, "writing kept a copy of the file it replaced: held {kept} bytes after");
-    assert_eq!(std::fs::read_to_string(dir.path().join("big.txt")).unwrap(), new);
+    assert!(
+        kept < 2 * MIB,
+        "writing kept a copy of the file it replaced: held {kept} bytes after"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("big.txt")).unwrap(),
+        new
+    );
 }
 
 /// A provider that does one round of shell work and then answers, so a story
@@ -389,21 +510,32 @@ impl pearl_provider::Provider for Rower {
                 usage: Default::default(),
             });
         }
-        Ok(pearl_provider::Completion::text("I appended a line to work.txt and read what was there", "mock"))
+        Ok(pearl_provider::Completion::text(
+            "I appended a line to work.txt and read what was there",
+            "mock",
+        ))
     }
 }
 
 #[rstest]
 #[tokio::test]
-async fn given_a_list_of_work_when_it_all_runs_then_the_window_grows_with_the_rows_and_not_the_steps() {
+async fn given_a_list_of_work_when_it_all_runs_then_the_window_grows_with_the_rows_and_not_the_steps()
+ {
     let _log = alone();
     let dir = TempDir::new().unwrap();
     fs::write(dir.path().join("work.txt"), "start\n").unwrap();
     let store = pearl_log::Store::open(dir.path().join("pearl-log.jsonl")).unwrap();
     let queue = pearl_core::Queue::new();
-    let mut runner = pearl_runner::Runner::new(queue.clone(), Rower { said: AtomicU64::new(0) }, store, "mock")
-        .with_settings(pearl_settings::Settings::new("mock"))
-        .with_tools(dir.path(), Policy::WorkspaceWrite);
+    let mut runner = pearl_runner::Runner::new(
+        queue.clone(),
+        Rower {
+            said: AtomicU64::new(0),
+        },
+        store,
+        "mock",
+    )
+    .with_settings(pearl_settings::Settings::new("mock"))
+    .with_tools(dir.path(), Policy::WorkspaceWrite);
     for i in 0..40 {
         queue.append(format!("task {i}"));
     }
@@ -416,7 +548,10 @@ async fn given_a_list_of_work_when_it_all_runs_then_the_window_grows_with_the_ro
     let ran = runner.run().await.unwrap();
     assert_eq!(ran, 40, "the second forty rows did not all run");
     let after = grew(before);
-    assert!(after < 400 * 1024, "forty more rows cost {after} bytes, which is the steps and not the rows");
+    assert!(
+        after < 400 * 1024,
+        "forty more rows cost {after} bytes, which is the steps and not the rows"
+    );
 }
 
 #[rstest]
@@ -430,7 +565,11 @@ fn given_an_answer_on_screen_when_the_same_screen_is_drawn_again_then_it_is_not_
     let app = pearl_ui::App::new(queue);
 
     let laid = pearl_ui::report_lines(&app, 100);
-    assert!(laid.len() > 100, "the answer did not lay out into rows: {} rows", laid.len());
+    assert!(
+        laid.len() > 100,
+        "the answer did not lay out into rows: {} rows",
+        laid.len()
+    );
 
     let before = asked();
     for _ in 0..10 {
@@ -438,7 +577,10 @@ fn given_an_answer_on_screen_when_the_same_screen_is_drawn_again_then_it_is_not_
         assert_eq!(again.len(), laid.len());
     }
     let spent = asked() - before;
-    assert!(spent < 200, "ten idle frames laid the answer out again: {spent} allocations");
+    assert!(
+        spent < 200,
+        "ten idle frames laid the answer out again: {spent} allocations"
+    );
 }
 
 #[rstest]
@@ -447,22 +589,33 @@ fn given_an_answer_on_screen_when_the_task_says_more_then_the_rows_follow_it() {
     let queue = pearl_core::Queue::new();
     let (id, _) = queue.append("summarize the project");
     queue.start(id).unwrap();
-    queue.note(id, "the sandbox refused a write to /etc").unwrap();
+    queue
+        .note(id, "the sandbox refused a write to /etc")
+        .unwrap();
     let app = pearl_ui::App::new(queue.clone());
 
     let first = rows_text!(pearl_ui::report_lines(&app, 100));
     assert!(first.contains("the sandbox refused a write"), "{first}");
 
-    queue.complete(id, "the first answer, in enough words to wrap").unwrap();
+    queue
+        .complete(id, "the first answer, in enough words to wrap")
+        .unwrap();
     let second = rows_text!(pearl_ui::report_lines(&app, 100));
-    assert!(second.contains("the first answer, in enough words to wrap"), "the rows did not follow the task:\n{second}");
+    assert!(
+        second.contains("the first answer, in enough words to wrap"),
+        "the rows did not follow the task:\n{second}"
+    );
 
     let narrow = rows_text!(pearl_ui::report_lines(&app, 20));
-    assert!(narrow.lines().count() > second.lines().count(), "a narrower window laid out the same rows:\n{narrow}");
+    assert!(
+        narrow.lines().count() > second.lines().count(),
+        "a narrower window laid out the same rows:\n{narrow}"
+    );
 }
 
 #[rstest]
-fn given_a_table_too_wide_for_the_pane_when_the_answer_is_laid_out_then_the_table_is_drawn_and_not_its_pipes() {
+fn given_a_table_too_wide_for_the_pane_when_the_answer_is_laid_out_then_the_table_is_drawn_and_not_its_pipes()
+ {
     let _log = alone();
     let queue = pearl_core::Queue::new();
     let (id, _) = queue.append("report the numbers");
@@ -472,15 +625,24 @@ fn given_a_table_too_wide_for_the_pane_when_the_answer_is_laid_out_then_the_tabl
     let app = pearl_ui::App::new(queue);
 
     let laid = rows_text!(pearl_ui::report_lines(&app, 40));
-    assert!(!laid.contains("|---|"), "the dash row reached the glass:\n{laid}");
+    assert!(
+        !laid.contains("|---|"),
+        "the dash row reached the glass:\n{laid}"
+    );
     // The rows the answer made, not the chrome above it: the line row is the
     // pane's own and is fitted by its own rule.
     let answer_rows: Vec<&str> = laid.lines().filter(|l| !l.starts_with("line ")).collect();
     for line in &answer_rows {
-        assert!(pearl_ui::fit::width_of(line) <= 40, "{line:?} runs past the pane");
+        assert!(
+            pearl_ui::fit::width_of(line) <= 40,
+            "{line:?} runs past the pane"
+        );
     }
     for column in ["axis", "baseline", "command", "code"] {
         assert!(laid.contains(column), "column {column} missing:\n{laid}");
     }
-    assert!(laid.contains('…'), "nothing was cut and the table does not fit:\n{laid}");
+    assert!(
+        laid.contains('…'),
+        "nothing was cut and the table does not fit:\n{laid}"
+    );
 }

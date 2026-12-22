@@ -29,14 +29,30 @@ fn main() {
 /// A task's history at the size a long row reaches: system prompt at the top,
 /// then rounds of thinking, answers and tool output.
 fn history(rounds: usize) -> Vec<Entry> {
-    let mut entries = vec![Entry::new(0, Role::System, "you work inside the workspace root")];
+    let mut entries = vec![Entry::new(
+        0,
+        Role::System,
+        "you work inside the workspace root",
+    )];
     let mut seq = 1;
     for n in 0..rounds {
-        entries.push(Entry::new(seq, Role::Assistant, format!("thinking about step {n}")));
+        entries.push(Entry::new(
+            seq,
+            Role::Assistant,
+            format!("thinking about step {n}"),
+        ));
         seq += 1;
-        entries.push(Entry::new(seq, Role::Assistant, format!("step {n} of the work is done")));
+        entries.push(Entry::new(
+            seq,
+            Role::Assistant,
+            format!("step {n} of the work is done"),
+        ));
         seq += 1;
-        entries.push(Entry::new(seq, Role::Tool, format!("read crates/pearl-core/src/node.rs  {n} lines")));
+        entries.push(Entry::new(
+            seq,
+            Role::Tool,
+            format!("read crates/pearl-core/src/node.rs  {n} lines"),
+        ));
         seq += 1;
     }
     entries
@@ -54,7 +70,10 @@ fn report(name: &str, mut body: impl FnMut()) {
     }
     let mean = started.elapsed().as_nanos() as f64 / f64::from(ROUNDS);
     println!("{name:<32} {mean:>12.1} ns");
-    let dir = workspace_root().join("target/criterion").join(name).join("new");
+    let dir = workspace_root()
+        .join("target/criterion")
+        .join(name)
+        .join("new");
     if std::fs::create_dir_all(&dir).is_ok() {
         let json = format!("{{\"mean\":{{\"point_estimate\":{mean}}}}}");
         let _ = std::fs::write(dir.join("estimates.json"), json);

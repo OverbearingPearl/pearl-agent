@@ -44,13 +44,41 @@ pub struct Rule {
 /// Configuration paths are not in this list: a project may want to commit
 /// its own settings.
 pub const RULES: &[Rule] = &[
-    Rule { probe: ".pearl-out-43/msg.txt", line: ".pearl-*", kind: Kind::Scratch },
-    Rule { probe: "pearl-log.jsonl", line: "pearl-log.jsonl", kind: Kind::Record },
-    Rule { probe: "pearl-log.before-fresh.20260101T000000.jsonl", line: "pearl-log.before-fresh.*.jsonl", kind: Kind::Record },
-    Rule { probe: "pearl-log.lock", line: "pearl-log.lock", kind: Kind::Record },
-    Rule { probe: "pearl-state.jsonl", line: "pearl-state.jsonl", kind: Kind::Record },
-    Rule { probe: "pearl-log.jsonl.idx", line: "pearl-*.jsonl.idx", kind: Kind::Record },
-    Rule { probe: "pearl-other.jsonl.state", line: "pearl-*.jsonl.state", kind: Kind::Record },
+    Rule {
+        probe: ".pearl-out-43/msg.txt",
+        line: ".pearl-*",
+        kind: Kind::Scratch,
+    },
+    Rule {
+        probe: "pearl-log.jsonl",
+        line: "pearl-log.jsonl",
+        kind: Kind::Record,
+    },
+    Rule {
+        probe: "pearl-log.before-fresh.20260101T000000.jsonl",
+        line: "pearl-log.before-fresh.*.jsonl",
+        kind: Kind::Record,
+    },
+    Rule {
+        probe: "pearl-log.lock",
+        line: "pearl-log.lock",
+        kind: Kind::Record,
+    },
+    Rule {
+        probe: "pearl-state.jsonl",
+        line: "pearl-state.jsonl",
+        kind: Kind::Record,
+    },
+    Rule {
+        probe: "pearl-log.jsonl.idx",
+        line: "pearl-*.jsonl.idx",
+        kind: Kind::Record,
+    },
+    Rule {
+        probe: "pearl-other.jsonl.state",
+        line: "pearl-*.jsonl.state",
+        kind: Kind::Record,
+    },
 ];
 
 /// The commit message Pearl writes when the human asks for a `.gitignore`
@@ -79,7 +107,12 @@ pub struct Missing {
 /// whether the file happens to be tracked already, and `--quiet` turns the
 /// answer into an exit status.
 pub fn ignored(repo_root: &Path, probe: &str) -> bool {
-    let out = crate::command().arg("-C").arg(repo_root).args(["check-ignore", "--no-index", "--quiet", "--"]).arg(probe).output();
+    let out = crate::command()
+        .arg("-C")
+        .arg(repo_root)
+        .args(["check-ignore", "--no-index", "--quiet", "--"])
+        .arg(probe)
+        .output();
     matches!(out, Ok(out) if out.status.success())
 }
 
@@ -88,13 +121,26 @@ pub fn ignored(repo_root: &Path, probe: &str) -> bool {
 pub fn missing(root: &Path) -> Vec<Missing> {
     let mut repos = Vec::new();
     let mut seen = HashSet::new();
-    let name = root.file_name().map(|n| n.to_string_lossy().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| String::from("root"));
+    let name = root
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| String::from("root"));
     collect(&name, root, &mut seen, &mut repos);
     repos
         .into_iter()
         .filter_map(|(name, path)| {
-            let lines: Vec<&'static str> = RULES.iter().filter(|rule| !ignored(&path, rule.probe)).map(|rule| rule.line).collect();
-            (!lines.is_empty()).then(|| Missing { name, gitignore: path.join(".gitignore"), root: path, lines })
+            let lines: Vec<&'static str> = RULES
+                .iter()
+                .filter(|rule| !ignored(&path, rule.probe))
+                .map(|rule| rule.line)
+                .collect();
+            (!lines.is_empty()).then(|| Missing {
+                name,
+                gitignore: path.join(".gitignore"),
+                root: path,
+                lines,
+            })
         })
         .collect()
 }
@@ -167,11 +213,23 @@ pub fn offer<R: BufRead, W: Write>(root: &Path, input: &mut R, out: &mut W) -> i
     if gaps.is_empty() {
         return Ok(());
     }
-    writeln!(out, "Pearl runtime files are not ignored in these repositories:")?;
+    writeln!(
+        out,
+        "Pearl runtime files are not ignored in these repositories:"
+    )?;
     for gap in &gaps {
-        writeln!(out, "  {}  (missing: {})", gap.root.display(), gap.lines.join(", "))?;
+        writeln!(
+            out,
+            "  {}  (missing: {})",
+            gap.root.display(),
+            gap.lines.join(", ")
+        )?;
     }
-    if !yes(input, out, "Add the missing lines to their .gitignore files? [y/N] ")? {
+    if !yes(
+        input,
+        out,
+        "Add the missing lines to their .gitignore files? [y/N] ",
+    )? {
         return Ok(());
     }
     let mut updated = Vec::new();
@@ -188,19 +246,39 @@ pub fn offer<R: BufRead, W: Write>(root: &Path, input: &mut R, out: &mut W) -> i
     if updated.is_empty() {
         return Ok(());
     }
-    if !yes(input, out, "Commit each .gitignore change as its own commit? [y/N] ")? {
+    if !yes(
+        input,
+        out,
+        "Commit each .gitignore change as its own commit? [y/N] ",
+    )? {
         return Ok(());
     }
     for gap in updated {
         match commit(&gap.root) {
             Ok(CommitOutcome::Committed { head, .. }) => {
-                writeln!(out, "committed .gitignore in {} ({})", gap.root.display(), &head[..head.len().min(7)])?;
+                writeln!(
+                    out,
+                    "committed .gitignore in {} ({})",
+                    gap.root.display(),
+                    &head[..head.len().min(7)]
+                )?;
             }
-            Ok(CommitOutcome::Empty) => writeln!(out, "nothing to commit in {}", gap.root.display())?,
+            Ok(CommitOutcome::Empty) => {
+                writeln!(out, "nothing to commit in {}", gap.root.display())?
+            }
             Ok(CommitOutcome::Conflicts(paths)) => {
-                writeln!(out, "not committed: {} has unmerged paths: {}", gap.root.display(), paths.join(", "))?;
+                writeln!(
+                    out,
+                    "not committed: {} has unmerged paths: {}",
+                    gap.root.display(),
+                    paths.join(", ")
+                )?;
             }
-            Err(e) => writeln!(out, "could not commit .gitignore in {}: {e}", gap.root.display())?,
+            Err(e) => writeln!(
+                out,
+                "could not commit .gitignore in {}: {e}",
+                gap.root.display()
+            )?,
         }
     }
     Ok(())

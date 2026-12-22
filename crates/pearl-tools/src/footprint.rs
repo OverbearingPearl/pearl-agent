@@ -15,7 +15,11 @@ pub fn rss_bytes() -> Option<u64> {
 pub fn describe() -> Option<String> {
     let bytes = rss_bytes()?;
     let mb = bytes as f64 / (1024.0 * 1024.0);
-    if mb >= 1024.0 { Some(format!("{:.1}G", mb / 1024.0)) } else { Some(format!("{}M", mb.round() as u64)) }
+    if mb >= 1024.0 {
+        Some(format!("{:.1}G", mb / 1024.0))
+    } else {
+        Some(format!("{}M", mb.round() as u64))
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -46,7 +50,12 @@ mod imp {
 
     unsafe extern "C" {
         static mut mach_task_self_: u32;
-        fn task_info(target: u32, flavor: u32, info: *mut MachTaskBasicInfo, count: *mut u32) -> i32;
+        fn task_info(
+            target: u32,
+            flavor: u32,
+            info: *mut MachTaskBasicInfo,
+            count: *mut u32,
+        ) -> i32;
     }
 
     const MACH_TASK_BASIC_INFO: u32 = 20;
@@ -67,7 +76,9 @@ mod imp {
 
 #[cfg(target_os = "windows")]
 mod imp {
-    use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows_sys::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+    };
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
     pub fn rss_bytes() -> Option<u64> {

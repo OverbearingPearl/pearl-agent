@@ -37,7 +37,11 @@ pub fn view_in(entries: &[Entry], topic: Option<&str>) -> Vec<Entry> {
 /// stamped when the entry was written. Moving a finished task under another
 /// topic therefore moves its record with it — the alternative is a
 /// conversation that answers with entries it can no longer show.
-pub fn view_in_owned(entries: &[Entry], topic: Option<&str>, owners: &std::collections::HashMap<String, String>) -> Vec<Entry> {
+pub fn view_in_owned(
+    entries: &[Entry],
+    topic: Option<&str>,
+    owners: &std::collections::HashMap<String, String>,
+) -> Vec<Entry> {
     view_in_owned_scoped(entries, topic, owners, None)
 }
 
@@ -54,7 +58,16 @@ pub fn view_in_owned_scoped(
 ) -> Vec<Entry> {
     let entries: Vec<Entry> = entries
         .iter()
-        .filter(|entry| keeps(entry.role, entry.task.as_deref(), entry.topic.as_deref(), topic, owners, allowed))
+        .filter(|entry| {
+            keeps(
+                entry.role,
+                entry.task.as_deref(),
+                entry.topic.as_deref(),
+                topic,
+                owners,
+                allowed,
+            )
+        })
         .cloned()
         .collect();
     view_of(&entries)
@@ -66,8 +79,13 @@ pub fn view_in_owned_scoped(
 /// `owners` is what makes moving a finished task under another topic move its
 /// record with it, rather than leaving a conversation answering with entries it
 /// can no longer show.
-pub fn here(task: Option<&str>, topic: Option<&str>, owners: &std::collections::HashMap<String, String>) -> Option<String> {
-    task.and_then(|task| owners.get(task).cloned()).or_else(|| topic.map(str::to_string))
+pub fn here(
+    task: Option<&str>,
+    topic: Option<&str>,
+    owners: &std::collections::HashMap<String, String>,
+) -> Option<String> {
+    task.and_then(|task| owners.get(task).cloned())
+        .or_else(|| topic.map(str::to_string))
 }
 
 /// Whether one record belongs in the view of `asked`.
@@ -86,7 +104,11 @@ pub fn keeps(
     if NOT_MESSAGES.contains(&role) {
         return false;
     }
-    let row = if role == Role::Fold { None } else { task.zip(allowed) };
+    let row = if role == Role::Fold {
+        None
+    } else {
+        task.zip(allowed)
+    };
     if row.is_some_and(|(task, allowed)| !allowed.contains(task)) {
         return false;
     }
@@ -102,7 +124,10 @@ pub fn keeps(
 /// Asking every entry to scan every other entry was quadratic in the length
 /// of the run.
 pub fn folds<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Vec<(u64, Coverage)> {
-    entries.into_iter().filter_map(|e| e.covers.map(|c| (e.seq, c))).collect()
+    entries
+        .into_iter()
+        .filter_map(|e| e.covers.map(|c| (e.seq, c)))
+        .collect()
 }
 
 /// Whether a summary later in the log stands in for the record at `seq`.
@@ -165,10 +190,17 @@ pub const NOT_MESSAGES: &[Role] = &[Role::Queue, Role::Bill, Role::Usage];
 
 fn view_of(entries: &[Entry]) -> Vec<Entry> {
     let entries = conversation(entries);
-    let kept: Vec<&Entry> = entries.iter().filter(|entry| !NOT_MESSAGES.contains(&entry.role)).collect();
+    let kept: Vec<&Entry> = entries
+        .iter()
+        .filter(|entry| !NOT_MESSAGES.contains(&entry.role))
+        .collect();
     let folds = folds(kept.iter().copied());
     let gone = Covered::of(&folds);
-    let mut shown: Vec<Entry> = kept.iter().filter(|e| !gone.holds(e.seq)).map(|e| (*e).clone()).collect();
+    let mut shown: Vec<Entry> = kept
+        .iter()
+        .filter(|e| !gone.holds(e.seq))
+        .map(|e| (*e).clone())
+        .collect();
     shown.sort_by_key(Entry::accounts_from);
     shown
 }

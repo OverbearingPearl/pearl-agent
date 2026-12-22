@@ -17,7 +17,10 @@ pub use tool::{Tool, ToolError, ToolOutput};
 use serde_json::Value;
 
 fn arg_str(args: &Value, key: &str) -> Result<String, ToolError> {
-    args.get(key).and_then(Value::as_str).map(str::to_string).ok_or_else(|| ToolError::Rejected(format!("missing argument `{key}`")))
+    args.get(key)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| ToolError::Rejected(format!("missing argument `{key}`")))
 }
 
 /// Read a run of lines from a file inside the workspace.
@@ -55,7 +58,9 @@ impl Tool for ReadTool<'_> {
     async fn call(&mut self, args: Value) -> Result<ToolOutput, ToolError> {
         let paths = asked_paths(&args)?;
         let offset = arg_num(&args, "offset").unwrap_or(1).max(1);
-        let limit = arg_num(&args, "limit").unwrap_or(READ_LINES).clamp(1, READ_LINES);
+        let limit = arg_num(&args, "limit")
+            .unwrap_or(READ_LINES)
+            .clamp(1, READ_LINES);
         if paths.len() == 1 {
             let path = paths.into_iter().next().expect("one path");
             return Ok(ToolOutput::ok(self.show(&path, offset, limit)?));
@@ -94,7 +99,10 @@ impl ReadTool<'_> {
             return Ok(format!("{path} is empty\n"));
         }
         if window.from > window.total {
-            return Err(ToolError::Rejected(format!("{path} has {} lines; offset {} is past the end", window.total, window.from)));
+            return Err(ToolError::Rejected(format!(
+                "{path} has {} lines; offset {} is past the end",
+                window.total, window.from
+            )));
         }
         let mut out = String::new();
         for (n, line) in window.lines.iter().enumerate() {
@@ -109,7 +117,11 @@ impl ReadTool<'_> {
         }
         let next = window.from + window.lines.len();
         if next <= window.total {
-            let why = if window.bytes { "byte budget" } else { "line limit" };
+            let why = if window.bytes {
+                "byte budget"
+            } else {
+                "line limit"
+            };
             out.push_str(&format!(
                 "\u{2026} {} more lines of {} ({why}); read again with offset {next}\n",
                 window.total - next + 1,
@@ -129,7 +141,9 @@ fn asked_paths(args: &Value) -> Result<Vec<String>, ToolError> {
                 match item.as_str() {
                     Some(path) => paths.push(path.to_string()),
                     None => {
-                        return Err(ToolError::Rejected(String::from("`paths` is a list of paths")));
+                        return Err(ToolError::Rejected(String::from(
+                            "`paths` is a list of paths",
+                        )));
                     }
                 }
             }
@@ -138,7 +152,9 @@ fn asked_paths(args: &Value) -> Result<Vec<String>, ToolError> {
             }
             Ok(paths)
         }
-        Some(_) => Err(ToolError::Rejected(String::from("`paths` is a list of paths"))),
+        Some(_) => Err(ToolError::Rejected(String::from(
+            "`paths` is a list of paths",
+        ))),
         None => Ok(vec![arg_str(args, "path")?]),
     }
 }
@@ -165,8 +181,10 @@ impl Tool for EditTool<'_> {
         if let Some(batch) = args.get("edits").and_then(Value::as_array) {
             let mut pairs = Vec::new();
             for edit in batch {
-                let anchor =
-                    edit.get("anchor").and_then(Value::as_str).ok_or_else(|| ToolError::Rejected("each edit needs an `anchor`".into()))?;
+                let anchor = edit
+                    .get("anchor")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| ToolError::Rejected("each edit needs an `anchor`".into()))?;
                 let replacement = edit
                     .get("replacement")
                     .and_then(Value::as_str)
@@ -175,7 +193,9 @@ impl Tool for EditTool<'_> {
             }
             let said = pairs.len();
             self.workspace.edit_many(&path, &pairs)?;
-            return Ok(ToolOutput::ok(format!("edited {path}: {said} anchors replaced")));
+            return Ok(ToolOutput::ok(format!(
+                "edited {path}: {said} anchors replaced"
+            )));
         }
         let anchor = arg_str(&args, "anchor")?;
         let replacement = arg_str(&args, "replacement")?;
@@ -208,21 +228,36 @@ impl Tool for SearchTool<'_> {
     async fn call(&mut self, args: Value) -> Result<ToolOutput, ToolError> {
         let pattern = arg_str(&args, "text")?;
         let within = args.get("path").and_then(Value::as_str).map(str::to_string);
-        let ignore_case = args.get("ignore_case").and_then(Value::as_bool).unwrap_or(false);
+        let ignore_case = args
+            .get("ignore_case")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let names = args.get("glob").and_then(Value::as_str).map(str::to_string);
-        let found =
-            search::lines_with_scope(self.workspace.root(), within.as_deref(), &pattern, ignore_case, names.as_deref(), &self.scope)?;
+        let found = search::lines_with_scope(
+            self.workspace.root(),
+            within.as_deref(),
+            &pattern,
+            ignore_case,
+            names.as_deref(),
+            &self.scope,
+        )?;
         if found.total == 0 {
             let among = match &names {
                 Some(glob) => format!(" in files named {glob:?}"),
                 None => String::new(),
             };
-            return Ok(ToolOutput::ok(format!("no lines contain {pattern:?}{among} ({} files searched)", found.files)));
+            return Ok(ToolOutput::ok(format!(
+                "no lines contain {pattern:?}{among} ({} files searched)",
+                found.files
+            )));
         }
         let mut out = found.hits.join("\n");
         out.push('\n');
         if found.total > found.hits.len() {
-            out.push_str(&format!("\u{2026} {} more matches; narrow the text or search one path\n", found.total - found.hits.len()));
+            out.push_str(&format!(
+                "\u{2026} {} more matches; narrow the text or search one path\n",
+                found.total - found.hits.len()
+            ));
         }
         Ok(ToolOutput::ok(out))
     }

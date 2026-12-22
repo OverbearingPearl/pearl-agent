@@ -37,7 +37,15 @@ impl Provider for Slow {
         tokio::time::sleep(Duration::from_millis(80)).await;
         self.active.fetch_sub(1, Ordering::SeqCst);
         self.calls.fetch_add(1, Ordering::SeqCst);
-        let line = if request.messages.iter().any(|m| m.content.contains("second line work")) { "b" } else { "a" };
+        let line = if request
+            .messages
+            .iter()
+            .any(|m| m.content.contains("second line work"))
+        {
+            "b"
+        } else {
+            "a"
+        };
         if request.messages.iter().any(|m| m.tool_call_id.is_some()) {
             return Ok(Completion::text("done", "mock"));
         }
@@ -48,7 +56,10 @@ impl Provider for Slow {
             tool_calls: vec![ToolCall {
                 id: format!("c{line}"),
                 kind: "function".into(),
-                function: Function { name: "write".into(), arguments: format!(r#"{{"path":"{line}.txt","content":"row {line}"}}"#) },
+                function: Function {
+                    name: "write".into(),
+                    arguments: format!(r#"{{"path":"{line}.txt","content":"row {line}"}}"#),
+                },
             }],
             usage: Default::default(),
         })
@@ -64,7 +75,8 @@ fn runner(dir: &TempDir, slow: Slow) -> Runner<Arc<Slow>> {
 
 #[rstest]
 #[tokio::test]
-async fn given_two_fixed_lines_when_the_lines_are_driven_then_their_rows_run_together_in_own_worktrees() {
+async fn given_two_fixed_lines_when_the_lines_are_driven_then_their_rows_run_together_in_own_worktrees()
+ {
     let dir = repo();
     let slow = Slow::default();
     let mut runner = runner(&dir, slow.clone());
@@ -77,19 +89,45 @@ async fn given_two_fixed_lines_when_the_lines_are_driven_then_their_rows_run_tog
         &pearl_git::worktree::head_sha(dir.path()).unwrap_or_default(),
         true,
     ));
-    let (a, _) = runner.queue.place(Request::task("first line work"), Position::Last).unwrap();
-    runner.queue.place(Request::task("second line work").with_line(line_b), Position::Last).unwrap();
+    let (a, _) = runner
+        .queue
+        .place(Request::task("first line work"), Position::Last)
+        .unwrap();
+    runner
+        .queue
+        .place(
+            Request::task("second line work").with_line(line_b),
+            Position::Last,
+        )
+        .unwrap();
 
     runner.run_lanes(2).await.unwrap();
 
-    assert!(slow.most.load(Ordering::SeqCst) >= 2, "two lines were answered one after another");
-    assert!(dir.path().join("a.txt").exists(), "the first line's committed work is missing");
-    assert!(dir.path().join("a.txt").exists() && path_b.join("b.txt").exists(), "one line's work landed in the other line's worktree");
+    assert!(
+        slow.most.load(Ordering::SeqCst) >= 2,
+        "two lines were answered one after another"
+    );
+    assert!(
+        dir.path().join("a.txt").exists(),
+        "the first line's committed work is missing"
+    );
+    assert!(
+        dir.path().join("a.txt").exists() && path_b.join("b.txt").exists(),
+        "one line's work landed in the other line's worktree"
+    );
     let state = runner.queue.get(a).map(|n| n.state);
     assert_eq!(state, Some(pearl_core::NodeState::Done));
     for (where_, branch) in [(dir.path(), "main"), (path_b.as_path(), "line-b")] {
-        let out = Command::new("git").arg("-C").arg(where_).args(["log", "--format=%s", "-1"]).output().unwrap();
-        assert!(String::from_utf8_lossy(&out.stdout).contains(branch) || out.status.success(), "no commit on {branch}");
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(where_)
+            .args(["log", "--format=%s", "-1"])
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains(branch) || out.status.success(),
+            "no commit on {branch}"
+        );
     }
 }
 
@@ -104,7 +142,11 @@ async fn given_two_rows_on_one_line_when_the_lines_are_driven_then_they_run_one_
 
     runner.run_lanes(2).await.unwrap();
 
-    assert_eq!(slow.most.load(Ordering::SeqCst), 1, "one line ran two rows at once");
+    assert_eq!(
+        slow.most.load(Ordering::SeqCst),
+        1,
+        "one line ran two rows at once"
+    );
 }
 
 #[rstest]
@@ -122,8 +164,14 @@ async fn given_a_line_waiting_to_merge_when_the_lines_are_served_then_the_merge_
         &pearl_git::worktree::head_sha(dir.path()).unwrap_or_default(),
         true,
     ));
-    assert!(queue.request_merge(line_b), "a line in the queue takes a merge request");
-    assert!(queue.merge_ready(), "an idle line with a merge request is ready to drain");
+    assert!(
+        queue.request_merge(line_b),
+        "a line in the queue takes a merge request"
+    );
+    assert!(
+        queue.merge_ready(),
+        "an idle line with a merge request is ready to drain"
+    );
 
     let (tx, rx) = tokio::sync::watch::channel(false);
     let serving = tokio::spawn(async move { runner.serve_lanes(rx, 2).await });
@@ -136,6 +184,9 @@ async fn given_a_line_waiting_to_merge_when_the_lines_are_served_then_the_merge_
     tx.send(true).unwrap();
     let result = serving.await.unwrap();
 
-    assert!(drained.is_ok(), "the merge request stayed pending while the lines were served");
+    assert!(
+        drained.is_ok(),
+        "the merge request stayed pending while the lines were served"
+    );
     result.unwrap();
 }

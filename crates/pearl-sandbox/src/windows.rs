@@ -12,21 +12,26 @@ use std::io;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree, WAIT_OBJECT_0};
 use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
 use windows_sys::Win32::Security::Authorization::{
-    ConvertStringSidToSidW, EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW, SE_FILE_OBJECT, SetEntriesInAclW,
-    SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
+    ConvertStringSidToSidW, EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW, SE_FILE_OBJECT,
+    SetEntriesInAclW, SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
 };
-use windows_sys::Win32::Security::Isolation::{CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName};
+use windows_sys::Win32::Security::Isolation::{
+    CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
+};
 use windows_sys::Win32::Security::{
-    ACCESS_ALLOWED_ACE, ACL, DACL_SECURITY_INFORMATION, EqualSid, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-    SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+    ACCESS_ALLOWED_ACE, ACL, DACL_SECURITY_INFORMATION, EqualSid,
+    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES,
+    SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
 };
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JobObjectExtendedLimitInformation, SetInformationJobObject,
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+    SetInformationJobObject,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateProcessW, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
-    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess,
+    CreateProcessW, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE,
+    InitializeProcThreadAttributeList, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+    PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess,
     UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
@@ -114,7 +119,11 @@ impl WinChild {
             if GetExitCodeProcess(self.process, &mut code) == 0 {
                 return Err(io::Error::last_os_error());
             }
-            if code == 259 { Ok(None) } else { Ok(Some(code)) }
+            if code == 259 {
+                Ok(None)
+            } else {
+                Ok(Some(code))
+            }
         }
     }
 }
@@ -230,12 +239,19 @@ pub fn spawn_confined(
                 return Err(last_error());
             }
             made.0.push(capability);
-            attributes.push(SID_AND_ATTRIBUTES { Sid: capability, Attributes: SE_GROUP_ENABLED });
+            attributes.push(SID_AND_ATTRIBUTES {
+                Sid: capability,
+                Attributes: SE_GROUP_ENABLED,
+            });
         }
 
         let mut caps = SECURITY_CAPABILITIES {
             AppContainerSid: sid,
-            Capabilities: if attributes.is_empty() { std::ptr::null_mut() } else { attributes.as_mut_ptr() },
+            Capabilities: if attributes.is_empty() {
+                std::ptr::null_mut()
+            } else {
+                attributes.as_mut_ptr()
+            },
             CapabilityCount: attributes.len() as u32,
             Reserved: 0,
         };
@@ -303,7 +319,11 @@ pub fn spawn_confined(
             return Err(said);
         }
         CloseHandle(pi.hThread);
-        Ok(WinChild { process: pi.hProcess, job, pid: pi.dwProcessId })
+        Ok(WinChild {
+            process: pi.hProcess,
+            job,
+            pid: pi.dwProcessId,
+        })
     }
 }
 
@@ -319,7 +339,8 @@ pub fn spawn_confined(
 /// every policy, for the same reason the null device is.
 /// What has already been granted, so the ACL is written once per path.
 fn granted() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
-    static GRANTED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    static GRANTED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
     GRANTED.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
 }
 
@@ -329,7 +350,8 @@ fn granted() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
 /// call: doing either on every command made a Windows run of the suite take
 /// minutes longer than the work it measured.
 fn sid_for(root: &str) -> io::Result<*mut core::ffi::c_void> {
-    static SIDS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, usize>>> = std::sync::OnceLock::new();
+    static SIDS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, usize>>> =
+        std::sync::OnceLock::new();
     let cache = SIDS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
     if let Some(found) = cache.lock().unwrap().get(root) {
         return Ok(*found as *mut core::ffi::c_void);
@@ -337,11 +359,20 @@ fn sid_for(root: &str) -> io::Result<*mut core::ffi::c_void> {
     unsafe {
         let name = wide(&profile_name(root));
         let mut sid = std::ptr::null_mut();
-        let hr = CreateAppContainerProfile(name.as_ptr(), name.as_ptr(), name.as_ptr(), std::ptr::null(), 0, &mut sid);
+        let hr = CreateAppContainerProfile(
+            name.as_ptr(),
+            name.as_ptr(),
+            name.as_ptr(),
+            std::ptr::null(),
+            0,
+            &mut sid,
+        );
         if hr < 0 || sid.is_null() {
             let hr = DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut sid);
             if hr < 0 || sid.is_null() {
-                return Err(io::Error::other(format!("AppContainer sid failed: {hr:#x}")));
+                return Err(io::Error::other(format!(
+                    "AppContainer sid failed: {hr:#x}"
+                )));
             }
         }
         cache.lock().unwrap().insert(root.to_string(), sid as usize);
@@ -361,7 +392,12 @@ pub fn permit_report(root: &str, paths: &[&std::path::Path]) -> io::Result<()> {
 
 /// Grant once per path: a second identical ACL write changes nothing and
 /// costs a system call per command.
-fn granted_path(sid: *mut core::ffi::c_void, path: &str, write: bool, inherit: bool) -> io::Result<()> {
+fn granted_path(
+    sid: *mut core::ffi::c_void,
+    path: &str,
+    write: bool,
+    inherit: bool,
+) -> io::Result<()> {
     let key = format!("{sid:p}:{write}:{inherit}:{path}");
     static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _writing = WRITING.lock().unwrap();
@@ -420,7 +456,9 @@ fn already_granted(sid: *mut core::ffi::c_void, path: &str, write: bool, inherit
 }
 
 fn profile_name(root: &str) -> String {
-    let hash = root.bytes().fold(0u64, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u64));
+    let hash = root
+        .bytes()
+        .fold(0u64, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u64));
     format!("pearl.sandbox.{hash:016x}")
 }
 
@@ -496,7 +534,12 @@ fn read_roots(root: &str) -> Vec<String> {
 /// not trees: an inheritable ACE is written to every object under the path it
 /// is set on, and granting `Git` or `.rustup` whole cost minutes per launch.
 
-fn grant_path(sid: *mut core::ffi::c_void, root: &str, write: bool, inherit: bool) -> io::Result<()> {
+fn grant_path(
+    sid: *mut core::ffi::c_void,
+    root: &str,
+    write: bool,
+    inherit: bool,
+) -> io::Result<()> {
     if already_granted(sid, root, write, inherit) {
         return Ok(());
     }
@@ -531,7 +574,11 @@ fn grant_path(sid: *mut core::ffi::c_void, root: &str, write: bool, inherit: boo
         if rc != 0 {
             return Err(io::Error::other(format!("SetEntriesInAcl: {rc}")));
         }
-        let info = if inherit { DACL_SECURITY_INFORMATION } else { DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION };
+        let info = if inherit {
+            DACL_SECURITY_INFORMATION
+        } else {
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION
+        };
         let rc = SetNamedSecurityInfoW(
             path.as_ptr(),
             SE_FILE_OBJECT,
@@ -559,7 +606,9 @@ fn grant_path(sid: *mut core::ffi::c_void, root: &str, write: bool, inherit: boo
 /// `usr\\bin` beside it -- so those are named when they exist.
 fn program_dir(program: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    let system = std::env::var("SystemRoot").unwrap_or_default().to_lowercase();
+    let system = std::env::var("SystemRoot")
+        .unwrap_or_default()
+        .to_lowercase();
     let mut push = |dir: String| {
         if dir.is_empty() || dir.to_lowercase().starts_with(&system) {
             return;

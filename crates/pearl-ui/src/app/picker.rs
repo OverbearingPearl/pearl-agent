@@ -29,16 +29,38 @@ impl App {
                 }
                 rows
             }
-            Pick::Window => Settings::windows().iter().map(|w| format!("{}k", w / 1000)).collect(),
+            Pick::Window => Settings::windows()
+                .iter()
+                .map(|w| format!("{}k", w / 1000))
+                .collect(),
             Pick::Lines => {
                 let mut rows = vec![
-                    format!("{}view: all lines (parallel queues)", if self.line_view == LineView::All { "*" } else { " " }),
-                    format!("{}view: running lines only", if self.line_view == LineView::Running { "*" } else { " " }),
+                    format!(
+                        "{}view: all lines (parallel queues)",
+                        if self.line_view == LineView::All {
+                            "*"
+                        } else {
+                            " "
+                        }
+                    ),
+                    format!(
+                        "{}view: running lines only",
+                        if self.line_view == LineView::Running {
+                            "*"
+                        } else {
+                            " "
+                        }
+                    ),
                 ];
                 rows.extend(self.queue.lines().into_iter().map(|line| {
                     let default = Some(line.id) == Some(self.queue.default_line());
                     let active = self.active_line == Some(line.id);
-                    let mine: Vec<_> = self.queue.view().into_iter().filter(|n| n.line == Some(line.id)).collect();
+                    let mine: Vec<_> = self
+                        .queue
+                        .view()
+                        .into_iter()
+                        .filter(|n| n.line == Some(line.id))
+                        .collect();
                     let rows = mine.len();
                     let settled = mine.iter().filter(|n| n.is_settled()).count();
                     let topic = mine
@@ -49,7 +71,11 @@ impl App {
                         .map(|title| {
                             let room = 32;
                             let short: String = title.chars().take(room).collect();
-                            if title.chars().count() > room { format!("{short}...") } else { short }
+                            if title.chars().count() > room {
+                                format!("{short}...")
+                            } else {
+                                short
+                            }
                         })
                         .unwrap_or_else(|| String::from("(no rows yet)"));
                     format!(
@@ -68,8 +94,16 @@ impl App {
             }
             Pick::Model => self.model_rows(),
             Pick::Endpoint(_) => {
-                let rows: Vec<(String, String, Option<&str>)> = self.endpoint_choices().iter().map(|e| self.endpoint_row(e)).collect();
-                let width = rows.iter().map(|(house, _, _)| crate::fit::width_of(house)).max().unwrap_or(0);
+                let rows: Vec<(String, String, Option<&str>)> = self
+                    .endpoint_choices()
+                    .iter()
+                    .map(|e| self.endpoint_row(e))
+                    .collect();
+                let width = rows
+                    .iter()
+                    .map(|(house, _, _)| crate::fit::width_of(house))
+                    .max()
+                    .unwrap_or(0);
                 let mut lines: Vec<String> = rows
                     .iter()
                     .map(|(house, address, note)| {
@@ -129,10 +163,18 @@ impl App {
             let launch = pearl_settings::catalog::normalize_endpoint(&self.launch);
             return match launch.is_empty() {
                 true => (String::from("-"), String::from("the launch endpoint"), None),
-                false => (self.house(&launch), pearl_settings::catalog::wire_url(&launch), Some("the launch endpoint")),
+                false => (
+                    self.house(&launch),
+                    pearl_settings::catalog::wire_url(&launch),
+                    Some("the launch endpoint"),
+                ),
             };
         }
-        (self.house(endpoint), pearl_settings::catalog::wire_url(endpoint), None)
+        (
+            self.house(endpoint),
+            pearl_settings::catalog::wire_url(endpoint),
+            None,
+        )
     }
 
     /// The house an address belongs to, as one word the human already meets in
@@ -147,14 +189,25 @@ impl App {
     /// the first press a jump.
     pub(crate) fn picker_start(&self) -> usize {
         match self.pick_kind {
-            Pick::Model => self.settings.candidates().iter().position(|c| *c == self.settings.chosen()).unwrap_or(0),
+            Pick::Model => self
+                .settings
+                .candidates()
+                .iter()
+                .position(|c| *c == self.settings.chosen())
+                .unwrap_or(0),
             Pick::Effort => {
                 let word = self.settings.effort().map(|e| e.as_str()).unwrap_or("auto");
-                self.picker_rows().iter().position(|r| r.split_whitespace().next() == Some(word)).unwrap_or(0)
+                self.picker_rows()
+                    .iter()
+                    .position(|r| r.split_whitespace().next() == Some(word))
+                    .unwrap_or(0)
             }
             Pick::Window => {
                 let now = self.settings.window();
-                Settings::windows().iter().position(|w| *w == now).unwrap_or(0)
+                Settings::windows()
+                    .iter()
+                    .position(|w| *w == now)
+                    .unwrap_or(0)
             }
             // The cursor starts on the line new tasks go to whatever the queue
             // view is: `L` leaves the all-lines view behind, and `l` must still
@@ -164,11 +217,24 @@ impl App {
             Pick::Lines => {
                 let lines = self.queue.lines();
                 let chosen = self.target_line();
-                chosen.and_then(|id| lines.iter().position(|l| l.id == id)).unwrap_or(0) + 2
+                chosen
+                    .and_then(|id| lines.iter().position(|l| l.id == id))
+                    .unwrap_or(0)
+                    + 2
             }
             Pick::Endpoint(row) => {
-                let now = row.and_then(|n| self.settings.candidates().get(n).map(|c| c.endpoint.clone())).unwrap_or_default();
-                self.endpoint_choices().iter().position(|e| *e == now).unwrap_or(0)
+                let now = row
+                    .and_then(|n| {
+                        self.settings
+                            .candidates()
+                            .get(n)
+                            .map(|c| c.endpoint.clone())
+                    })
+                    .unwrap_or_default();
+                self.endpoint_choices()
+                    .iter()
+                    .position(|e| *e == now)
+                    .unwrap_or(0)
             }
         }
     }
@@ -188,7 +254,11 @@ impl App {
                     (Some(probe), false) => (probe.0)(&c.endpoint),
                     _ => true,
                 };
-                if found { c.label() } else { format!("{}  (no key)", c.label()) }
+                if found {
+                    c.label()
+                } else {
+                    format!("{}  (no key)", c.label())
+                }
             })
             .collect()
     }
@@ -201,15 +271,23 @@ impl App {
         let style = self.settings.keys();
         let up = matches!(key.code, KeyCode::Up)
             || (style == Keys::Vim && key.code == KeyCode::Char('k'))
-            || (style == Keys::Emacs && key.code == KeyCode::Char('p') && key.modifiers.contains(KeyModifiers::CONTROL));
+            || (style == Keys::Emacs
+                && key.code == KeyCode::Char('p')
+                && key.modifiers.contains(KeyModifiers::CONTROL));
         let down = matches!(key.code, KeyCode::Down)
             || (style == Keys::Vim && key.code == KeyCode::Char('j'))
-            || (style == Keys::Emacs && key.code == KeyCode::Char('n') && key.modifiers.contains(KeyModifiers::CONTROL));
+            || (style == Keys::Emacs
+                && key.code == KeyCode::Char('n')
+                && key.modifiers.contains(KeyModifiers::CONTROL));
         self.notice = None;
         let page = matches!(key.code, KeyCode::PageDown)
-            || (style != Keys::Plain && key.modifiers.contains(KeyModifiers::CONTROL) && matches!(key.code, KeyCode::Char('d')));
+            || (style != Keys::Plain
+                && key.modifiers.contains(KeyModifiers::CONTROL)
+                && matches!(key.code, KeyCode::Char('d')));
         let back = matches!(key.code, KeyCode::PageUp)
-            || (style != Keys::Plain && key.modifiers.contains(KeyModifiers::CONTROL) && matches!(key.code, KeyCode::Char('u')));
+            || (style != Keys::Plain
+                && key.modifiers.contains(KeyModifiers::CONTROL)
+                && matches!(key.code, KeyCode::Char('u')));
         match key.code {
             _ if up => self.picker = Some(if at == 0 { rows - 1 } else { at - 1 }),
             _ if down => self.picker = Some((at + 1) % rows),
@@ -231,7 +309,11 @@ impl App {
                     }
                     Pick::Lines => {
                         if at < 2 {
-                            self.switch_line_view(if at == 0 { LineView::All } else { LineView::Running });
+                            self.switch_line_view(if at == 0 {
+                                LineView::All
+                            } else {
+                                LineView::Running
+                            });
                             self.notice = Some(format!("queue view: {}", self.line_view.as_str()));
                         } else if let Some(line) = self.queue.lines().into_iter().nth(at - 2) {
                             let first = self.queue.first_shown_in(RowsShown::Line(line.id));
@@ -246,7 +328,8 @@ impl App {
                                 // target_line() falls through to the chosen one.
                                 self.auto_placed = self.queue.focus();
                             }
-                            self.notice = Some(format!("focused line:{}; new tasks go there", line.name));
+                            self.notice =
+                                Some(format!("focused line:{}; new tasks go there", line.name));
                         }
                         Ok(String::new())
                     }
@@ -279,10 +362,18 @@ impl App {
                 self.open_picker(Pick::Endpoint(Some(at)));
             }
             KeyCode::Char('m') if self.pick_kind == Pick::Lines => {
-                let line = at.checked_sub(2).and_then(|i| self.queue.lines().into_iter().nth(i));
+                let line = at
+                    .checked_sub(2)
+                    .and_then(|i| self.queue.lines().into_iter().nth(i));
                 if let (Some(line), Some(id)) = (line, self.focused()) {
-                    if self.queue.get(id).is_some_and(|n| n.state == NodeState::Running) {
-                        self.notice = Some(String::from("line: a running row cannot move; wait for it to settle first"));
+                    if self
+                        .queue
+                        .get(id)
+                        .is_some_and(|n| n.state == NodeState::Running)
+                    {
+                        self.notice = Some(String::from(
+                            "line: a running row cannot move; wait for it to settle first",
+                        ));
                     } else {
                         match self.queue.assign_line(id, line.id) {
                             Ok(()) => {
@@ -322,7 +413,9 @@ impl App {
     /// The second stage of a candidate row: the id, typed by hand, against
     /// the address just chosen. An empty address is the launch endpoint.
     pub(super) fn open_model_stage(&mut self, row: Option<usize>, endpoint: String) {
-        let model = row.and_then(|n| self.settings.candidates().get(n).map(|c| c.model.clone())).unwrap_or_default();
+        let model = row
+            .and_then(|n| self.settings.candidates().get(n).map(|c| c.model.clone()))
+            .unwrap_or_default();
         let wire;
         let where_ = if endpoint.is_empty() {
             "the launch endpoint"
@@ -339,18 +432,33 @@ impl App {
 
     /// The first stage, typed: an address the list did not have.
     pub(super) fn open_endpoint_stage(&mut self, row: Option<usize>) {
-        let endpoint = row.and_then(|n| self.settings.candidates().get(n).map(|c| c.endpoint.clone())).unwrap_or_default();
-        self.notice = Some(String::from("the address this row sends requests to -- two examples:"));
+        let endpoint = row
+            .and_then(|n| {
+                self.settings
+                    .candidates()
+                    .get(n)
+                    .map(|c| c.endpoint.clone())
+            })
+            .unwrap_or_default();
+        self.notice = Some(String::from(
+            "the address this row sends requests to -- two examples:",
+        ));
         self.mode = Mode::Input(Input::new(InputKind::Endpoint(row), endpoint));
     }
 
     pub(super) fn prompt(&mut self, kind: InputKind) {
         if matches!(self.mode, Mode::Input(_)) {
-            self.notice = Some(String::from("a draft is open: Tab back to it, or ␛ to drop it"));
+            self.notice = Some(String::from(
+                "a draft is open: Tab back to it, or ␛ to drop it",
+            ));
             return;
         }
         let buffer = match &kind {
-            InputKind::Redirect(id) => self.queue.get(*id).map(|n| n.title.clone()).unwrap_or_default(),
+            InputKind::Redirect(id) => self
+                .queue
+                .get(*id)
+                .map(|n| n.title.clone())
+                .unwrap_or_default(),
             _ => String::new(),
         };
         self.mode = Mode::Input(Input::new(kind, buffer));
@@ -370,7 +478,11 @@ impl App {
             self.keep_draft(kind, text);
             return;
         }
-        self.keep_draft_saying(InputKind::Append, text, "the words are kept as a new task: Tab back, Enter adds it");
+        self.keep_draft_saying(
+            InputKind::Append,
+            text,
+            "the words are kept as a new task: Tab back, Enter adds it",
+        );
     }
 
     /// Put words back on the line, put down, after the queue refused them.
@@ -405,7 +517,12 @@ impl App {
     pub(super) fn attach_staged(&mut self, id: NodeId, pictures: Vec<StagedImage>) -> usize {
         let mut attached = Vec::new();
         for staged in pictures {
-            let path = std::env::temp_dir().join(format!("pearl-image-{}-{}-{}", std::process::id(), id, staged.reference.label));
+            let path = std::env::temp_dir().join(format!(
+                "pearl-image-{}-{}-{}",
+                std::process::id(),
+                id,
+                staged.reference.label
+            ));
             if std::fs::write(&path, &staged.bytes).is_ok() {
                 let mut reference = staged.reference;
                 reference.path = path;
@@ -417,7 +534,11 @@ impl App {
         }
         let count = attached.len();
         let outcome = self.queue.attach_images(id, attached);
-        if self.did("attach", outcome).is_some() { count } else { 0 }
+        if self.did("attach", outcome).is_some() {
+            count
+        } else {
+            0
+        }
     }
 
     /// Switch the queue's line view while keeping the cursor on the line it
@@ -440,7 +561,10 @@ impl App {
     /// One-key `L`: fork a numbered sibling from the active/focused line with
     /// no prompt. Naming, branch and lazy worktree are all rule-generated.
     pub(super) fn create_line(&mut self) {
-        let base = self.focused().and_then(|id| self.queue.line_of(id)).or_else(|| Some(self.queue.default_line()));
+        let base = self
+            .focused()
+            .and_then(|id| self.queue.line_of(id))
+            .or_else(|| Some(self.queue.default_line()));
         let Some(target) = base.and_then(|id| self.queue.line(id)) else {
             self.notice = Some(String::from("line: nothing to fork yet"));
             return;
@@ -457,7 +581,9 @@ impl App {
         // empty target is the thing the human already sees when `a` fires.
         self.line_view = LineView::All;
         self.flash.flash(format!("line:{id}"));
-        self.notice = Some(format!("created line:{name} · branch ⎇ {branch} · wt pending (first run) · a adds a task there"));
+        self.notice = Some(format!(
+            "created line:{name} · branch ⎇ {branch} · wt pending (first run) · a adds a task there"
+        ));
     }
 
     fn fork_line(&mut self, target: &pearl_core::Line) -> (NodeId, String, String) {
@@ -469,7 +595,10 @@ impl App {
         }
         let branch = self.unique_branch(&format!("pearl/{}", self.auto_slug(&name)));
         let repo = if target.repo.is_empty() {
-            self.line_repos.first().map(|(_, p)| p.to_string_lossy().to_string()).unwrap_or_default()
+            self.line_repos
+                .first()
+                .map(|(_, p)| p.to_string_lossy().to_string())
+                .unwrap_or_default()
         } else {
             target.repo.clone()
         };
@@ -492,12 +621,20 @@ impl App {
     /// the target line already is that repository.
     fn route_submodule(&mut self, hit: &(String, String)) -> Option<(NodeId, String)> {
         let (name, repo) = hit;
-        let target_repo = self.target_line().and_then(|id| self.queue.line(id)).map(|line| line.repo).unwrap_or_default();
+        let target_repo = self
+            .target_line()
+            .and_then(|id| self.queue.line(id))
+            .map(|line| line.repo)
+            .unwrap_or_default();
         if target_repo == *repo {
             return None;
         }
         let (id, branch, created) = self.queue.ensure_pending_line(name, repo);
-        if created { Some((id, format!("auto line:{name} · branch ⎇ {branch}"))) } else { Some((id, format!("auto line:{name}"))) }
+        if created {
+            Some((id, format!("auto line:{name} · branch ⎇ {branch}")))
+        } else {
+            Some((id, format!("auto line:{name}")))
+        }
     }
 
     /// A busy inherited line forks a numbered sibling; an explicit line
@@ -508,19 +645,38 @@ impl App {
             return None;
         }
         let target = self.target_line().and_then(|id| self.queue.line(id))?;
-        let busy = self.queue.view().iter().any(|n| n.line == Some(target.id) && n.state == NodeState::Running);
+        let busy = self
+            .queue
+            .view()
+            .iter()
+            .any(|n| n.line == Some(target.id) && n.state == NodeState::Running);
         if !busy || self.active_line.is_some() {
             return None;
         }
         let (id, name, _) = self.fork_line(&target);
-        Some((id, format!("line:{} is running: forked line:{name}", target.name)))
+        Some((
+            id,
+            format!("line:{} is running: forked line:{name}", target.name),
+        ))
     }
 
     fn auto_slug(&self, name: &str) -> String {
-        let slug: String =
-            name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c.to_ascii_lowercase() } else { '-' }).collect();
+        let slug: String = name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
+            .collect();
         let slug = slug.trim_matches('-').to_string();
-        if slug.is_empty() { String::from("line") } else { slug }
+        if slug.is_empty() {
+            String::from("line")
+        } else {
+            slug
+        }
     }
 
     fn unique_branch(&self, wanted: &str) -> String {
@@ -541,17 +697,29 @@ impl App {
     pub(super) fn commit_input(&mut self) {
         self.completion = None;
         self.picture_picker = false;
-        let repeat_notice = self.notice.clone().filter(|said| said.contains("earlier row"));
+        let repeat_notice = self
+            .notice
+            .clone()
+            .filter(|said| said.contains("earlier row"));
         let Mode::Input(input) = std::mem::replace(&mut self.mode, Mode::Normal) else {
             return;
         };
         let aim = input.kind.aim();
         let pictures = input.pictures.clone();
         let answering = matches!(input.kind, InputKind::Answer(_));
-        let early = if answering { aim.map(|id| self.attach_staged(id, pictures.clone())).unwrap_or(0) } else { 0 };
+        let early = if answering {
+            aim.map(|id| self.attach_staged(id, pictures.clone()))
+                .unwrap_or(0)
+        } else {
+            0
+        };
         let mut text = input.draft.into_text();
         if answering && text.trim().is_empty() && !pictures.is_empty() {
-            let names = pictures.iter().map(|p| format!("图{} {}", p.reference.label, p.reference.name)).collect::<Vec<_>>().join(", ");
+            let names = pictures
+                .iter()
+                .map(|p| format!("图{} {}", p.reference.label, p.reference.name))
+                .collect::<Vec<_>>()
+                .join(", ");
             text = format!("here is the picture: {names}");
         }
         match input.kind {
@@ -567,7 +735,11 @@ impl App {
                             format!("line:{name} ⎇ {branch}")
                         })
                         .collect();
-                    let kind = if append { InputKind::Append } else { InputKind::InsertNow };
+                    let kind = if append {
+                        InputKind::Append
+                    } else {
+                        InputKind::InsertNow
+                    };
                     let mut kept = Input::new(kind, text);
                     kept.pictures = pictures;
                     self.mode = Mode::Input(kept);
@@ -586,9 +758,20 @@ impl App {
                     None
                 };
                 let mut request = Request::task(text);
-                request.line = auto.as_ref().map(|(id, _)| *id).or_else(|| self.target_line());
+                request.line = auto
+                    .as_ref()
+                    .map(|(id, _)| *id)
+                    .or_else(|| self.target_line());
                 let was_auto = auto.is_some();
-                self.place_in_view(if append { "append" } else { "insert" }, request, if append { Position::After } else { Position::Now });
+                self.place_in_view(
+                    if append { "append" } else { "insert" },
+                    request,
+                    if append {
+                        Position::After
+                    } else {
+                        Position::Now
+                    },
+                );
                 self.auto_placed = if was_auto { self.focused() } else { None };
                 if let Some((_, said)) = auto
                     && let Some(note) = self.notice.take()
@@ -642,26 +825,28 @@ impl App {
             InputKind::Endpoint(row) if text.trim().is_empty() || text.trim() == "-" => {
                 self.open_model_stage(row, String::new());
             }
-            InputKind::Endpoint(row) => match pearl_settings::catalog::complete_endpoint(text.trim()) {
-                Err(why) => {
-                    self.notice = Some(why);
-                    self.open_picker(Pick::Endpoint(row));
-                }
-                Ok(done) => match pearl_settings::catalog::protocol_complaint(&done.endpoint) {
-                    Some(why) => {
+            InputKind::Endpoint(row) => {
+                match pearl_settings::catalog::complete_endpoint(text.trim()) {
+                    Err(why) => {
                         self.notice = Some(why);
                         self.open_picker(Pick::Endpoint(row));
                     }
-                    None => {
-                        let note = done.note;
-                        self.open_model_stage(row, done.endpoint);
-                        if let Some(note) = note {
-                            let asked = self.notice.take().unwrap_or_default();
-                            self.notice = Some(format!("{note}; {asked}"));
+                    Ok(done) => match pearl_settings::catalog::protocol_complaint(&done.endpoint) {
+                        Some(why) => {
+                            self.notice = Some(why);
+                            self.open_picker(Pick::Endpoint(row));
                         }
-                    }
-                },
-            },
+                        None => {
+                            let note = done.note;
+                            self.open_model_stage(row, done.endpoint);
+                            if let Some(note) = note {
+                                let asked = self.notice.take().unwrap_or_default();
+                                self.notice = Some(format!("{note}; {asked}"));
+                            }
+                        }
+                    },
+                }
+            }
             InputKind::ModelOf { row, endpoint } => {
                 if text.trim().is_empty() {
                     self.notice = Some(String::from("a candidate needs a model id"));
@@ -715,7 +900,9 @@ impl App {
         let landed = outcome.as_ref().ok().map(|(id, _)| *id);
         if let Some(id) = landed {
             let _ = self.queue.focus_on(id);
-            if self.line_view == LineView::Running && self.queue.focus_in(RowsShown::Running).is_none() {
+            if self.line_view == LineView::Running
+                && self.queue.focus_in(RowsShown::Running).is_none()
+            {
                 // The row landed on an idle line. Keeping the running-only
                 // view would make the task the human just typed vanish, so
                 // fall back to Auto, which expands the line it landed on.
@@ -723,7 +910,9 @@ impl App {
             }
         }
         let waits = landed.and_then(|id| self.queue.get(id)).is_some_and(|n| {
-            n.state == NodeState::Paused || (n.state == NodeState::Queued && n.held) || n.state == NodeState::AwaitingInput
+            n.state == NodeState::Paused
+                || (n.state == NodeState::Queued && n.held)
+                || n.state == NodeState::AwaitingInput
         });
         let said = match verb {
             "append" => "added",

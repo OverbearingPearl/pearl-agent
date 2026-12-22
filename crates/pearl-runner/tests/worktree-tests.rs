@@ -51,23 +51,44 @@ async fn given_a_row_that_writes_then_fails_when_it_settles_then_its_work_is_com
     let root = dir.path();
     let queue = Queue::new();
     let store = Store::open(root.join("pearl-log.jsonl")).unwrap();
-    let mut runner = Runner::new(queue.clone(), WritesThenFails { calls: AtomicUsize::new(0) }, store, "mock")
-        .with_settings(Settings::new("mock"))
-        .with_tools(root, Policy::WorkspaceWrite);
+    let mut runner = Runner::new(
+        queue.clone(),
+        WritesThenFails {
+            calls: AtomicUsize::new(0),
+        },
+        store,
+        "mock",
+    )
+    .with_settings(Settings::new("mock"))
+    .with_tools(root, Policy::WorkspaceWrite);
     let (id, _) = queue.append("write and fail");
 
     runner.run().await.unwrap();
 
     let row = queue.get(id).unwrap();
     assert_eq!(row.state, NodeState::Failed);
-    assert_eq!(std::fs::read_to_string(root.join("shared.txt")).unwrap(), "written work", "the failed row's work was lost");
-    let status = Command::new("git").arg("-C").arg(root).args(["status", "--porcelain"]).output().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.join("shared.txt")).unwrap(),
+        "written work",
+        "the failed row's work was lost"
+    );
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["status", "--porcelain"])
+        .output()
+        .unwrap();
     assert!(
         String::from_utf8_lossy(&status.stdout).trim().is_empty(),
         "the failed row's work was left uncommitted: {}",
         String::from_utf8_lossy(&status.stdout)
     );
-    let log = Command::new("git").arg("-C").arg(root).args(["log", "-1", "--format=%s"]).output().unwrap();
+    let log = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["log", "-1", "--format=%s"])
+        .output()
+        .unwrap();
     assert!(
         String::from_utf8_lossy(&log.stdout).contains("write and fail"),
         "no commit named the row: {}",

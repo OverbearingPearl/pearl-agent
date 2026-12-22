@@ -33,7 +33,10 @@ impl Provider for Reader {
                 tool_calls: vec![ToolCall {
                     id: format!("c{round}"),
                     kind: "function".into(),
-                    function: Function { name: "read".into(), arguments: r#"{"path":"big.txt"}"#.into() },
+                    function: Function {
+                        name: "read".into(),
+                        arguments: r#"{"path":"big.txt"}"#.into(),
+                    },
                 }],
                 usage: Default::default(),
             });
@@ -44,7 +47,11 @@ impl Provider for Reader {
 
 #[rstest]
 fn given_a_runtime_statement_when_it_is_written_then_it_is_short_and_has_no_flow_script() {
-    let words = ground::words(std::path::Path::new("/tmp/tree"), Policy::WorkspaceWrite, Network::Loopback);
+    let words = ground::words(
+        std::path::Path::new("/tmp/tree"),
+        Policy::WorkspaceWrite,
+        Network::Loopback,
+    );
     assert!(words.starts_with("You are a coding agent"));
     assert!(words.contains("/tmp/tree"));
     assert!(words.contains("calls no tool"));
@@ -52,7 +59,10 @@ fn given_a_runtime_statement_when_it_is_written_then_it_is_short_and_has_no_flow
     assert!(estimate < 900, "runtime statement estimate: {estimate}");
     assert!(words.contains("```plan"));
     for forbidden in ["subagent", "still owed"] {
-        assert!(!words.contains(forbidden), "flow script remained: {forbidden}");
+        assert!(
+            !words.contains(forbidden),
+            "flow script remained: {forbidden}"
+        );
     }
 }
 
@@ -60,9 +70,16 @@ fn given_a_runtime_statement_when_it_is_written_then_it_is_short_and_has_no_flow
 #[tokio::test]
 async fn given_repeated_large_reads_when_the_requests_are_compared_then_every_prefix_is_stable() {
     let dir = TempDir::new().unwrap();
-    std::fs::write(dir.path().join("big.txt"), format!("{}\n", "x".repeat(100)).repeat(OUTPUT_LIMIT / 30)).unwrap();
+    std::fs::write(
+        dir.path().join("big.txt"),
+        format!("{}\n", "x".repeat(100)).repeat(OUTPUT_LIMIT / 30),
+    )
+    .unwrap();
     let store = Store::open(dir.path().join("log.jsonl")).unwrap();
-    let provider = Reader { rounds: AtomicUsize::new(0), asked: Mutex::new(Vec::new()) };
+    let provider = Reader {
+        rounds: AtomicUsize::new(0),
+        asked: Mutex::new(Vec::new()),
+    };
     let asked = {
         let mut runner = Runner::new(Queue::new(), provider, store, "mock")
             .with_settings(Settings::new("mock"))
@@ -73,16 +90,34 @@ async fn given_repeated_large_reads_when_the_requests_are_compared_then_every_pr
         std::mem::take(&mut *runner.provider().asked.lock().unwrap())
     };
     assert!(asked.len() >= 4);
-    let truncated =
-        asked[1].messages.iter().find(|m| m.content.contains("chars truncated")).expect("the large tool result was not bounded");
+    let truncated = asked[1]
+        .messages
+        .iter()
+        .find(|m| m.content.contains("chars truncated"))
+        .expect("the large tool result was not bounded");
     assert!(truncated.content.chars().count() < OUTPUT_LIMIT + 100);
     for (round, pair) in asked.windows(2).enumerate() {
         let before: Vec<_> = pair[0].messages.iter().map(|m| format!("{m:?}")).collect();
         let after: Vec<_> = pair[1].messages.iter().map(|m| format!("{m:?}")).collect();
         let stable = &before[..before.len().saturating_sub(1)];
-        assert!(after.len() >= stable.len(), "round {round} lost its inherited messages");
-        assert_eq!(&after[..stable.len()], stable, "round {round} moved the cached prefix");
-        assert!(pair[0].messages.last().unwrap().content.starts_with("[harness] turn"), "the status line does not sit at the tail");
+        assert!(
+            after.len() >= stable.len(),
+            "round {round} lost its inherited messages"
+        );
+        assert_eq!(
+            &after[..stable.len()],
+            stable,
+            "round {round} moved the cached prefix"
+        );
+        assert!(
+            pair[0]
+                .messages
+                .last()
+                .unwrap()
+                .content
+                .starts_with("[harness] turn"),
+            "the status line does not sit at the tail"
+        );
     }
 }
 

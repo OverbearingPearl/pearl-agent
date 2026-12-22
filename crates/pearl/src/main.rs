@@ -28,11 +28,29 @@ async fn main() -> Result<()> {
         Err(e) => e.exit(),
     };
     match plan {
-        pearl_agent::Plan::Run { task, model, log, root, resumed, named, network } => {
-            run(task, model, log, root, resumed, named, network).await
-        }
-        pearl_agent::Plan::Surface { log, root, resumed, named, network } => surface(log, root, resumed, named, network),
-        pearl_agent::Plan::Render { log, root, width, height, part } => render(log, root, width, height, &part),
+        pearl_agent::Plan::Run {
+            task,
+            model,
+            log,
+            root,
+            resumed,
+            named,
+            network,
+        } => run(task, model, log, root, resumed, named, network).await,
+        pearl_agent::Plan::Surface {
+            log,
+            root,
+            resumed,
+            named,
+            network,
+        } => surface(log, root, resumed, named, network),
+        pearl_agent::Plan::Render {
+            log,
+            root,
+            width,
+            height,
+            part,
+        } => render(log, root, width, height, &part),
         pearl_agent::Plan::Usage { log } => usage(&log),
         pearl_agent::Plan::Compact { log } => compact(&log),
         pearl_agent::Plan::Price {} => price_refresh().await,
@@ -44,7 +62,8 @@ async fn main() -> Result<()> {
 /// the prompt is how a model came to spend its first rounds guessing where
 /// it was.
 fn absolute_root(root: PathBuf) -> Result<PathBuf> {
-    let path = std::fs::canonicalize(&root).with_context(|| format!("opening workspace root {}", root.display()))?;
+    let path = std::fs::canonicalize(&root)
+        .with_context(|| format!("opening workspace root {}", root.display()))?;
     if !path.is_dir() {
         anyhow::bail!("--root {} is not a directory", root.display());
     }
@@ -77,7 +96,8 @@ fn check_ignored(root: &std::path::Path) {
 fn render(path: PathBuf, root: PathBuf, width: u16, height: u16, part: &str) -> Result<()> {
     let root = absolute_root(root)?;
     let queue = Queue::new();
-    pearl_agent::restore_queue_at(&path, &queue).with_context(|| format!("reading {}", path.display()))?;
+    pearl_agent::restore_queue_at(&path, &queue)
+        .with_context(|| format!("reading {}", path.display()))?;
     let house = pearl_provider::auth::provider_name(&pearl_provider::auth::host_of(&base_url()));
     let settings = pearl_agent::knobs("deepseek-flash", &house);
     let app = App::new(queue)
@@ -94,14 +114,19 @@ fn render(path: PathBuf, root: PathBuf, width: u16, height: u16, part: &str) -> 
 
 /// Rewrite the log smaller and report the bytes saved.
 fn compact(path: &std::path::Path) -> Result<()> {
-    let mut store = pearl_log::Store::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let mut store =
+        pearl_log::Store::open(path).with_context(|| format!("opening {}", path.display()))?;
     let (before, after) = store.compact()?;
     println!(
         "{}: {} -> {} bytes ({:.0}% smaller)",
         path.display(),
         before,
         after,
-        if before > 0 { (before.saturating_sub(after)) as f64 * 100.0 / before as f64 } else { 0.0 }
+        if before > 0 {
+            (before.saturating_sub(after)) as f64 * 100.0 / before as f64
+        } else {
+            0.0
+        }
     );
     Ok(())
 }
@@ -181,7 +206,11 @@ fn usage(path: &std::path::Path) -> Result<()> {
             println!("  {group:<7} {}", keys.join(", "));
         }
     }
-    let outside: Vec<&str> = counts.keys().map(String::as_str).filter(|pressed| !offered.iter().any(|(_, key)| key == *pressed)).collect();
+    let outside: Vec<&str> = counts
+        .keys()
+        .map(String::as_str)
+        .filter(|pressed| !offered.iter().any(|(_, key)| key == *pressed))
+        .collect();
     if !outside.is_empty() {
         println!("pressed, not a key the screen names: {}", outside.join(" "));
     }
@@ -201,7 +230,9 @@ fn usage(path: &std::path::Path) -> Result<()> {
 /// refused rather than written over one that worked.
 async fn price_refresh() -> Result<()> {
     let dir = pearl_price::config_dir();
-    let count = pearl_price::refresh_catalog(&dir).await.context("refreshing the price snapshot")?;
+    let count = pearl_price::refresh_catalog(&dir)
+        .await
+        .context("refreshing the price snapshot")?;
     println!(
         "kept {count} rate card(s) from each house's own source in {}; refresh again when prices change",
         dir.join("prices.json").display()
@@ -213,7 +244,13 @@ async fn price_refresh() -> Result<()> {
 ///
 /// One runner serves the queue on a background task; the surface keeps the
 /// terminal and the same queue.
-fn surface(path: PathBuf, root: PathBuf, resumed: bool, named: bool, network: Network) -> Result<()> {
+fn surface(
+    path: PathBuf,
+    root: PathBuf,
+    resumed: bool,
+    named: bool,
+    network: Network,
+) -> Result<()> {
     let root = absolute_root(root)?;
     check_ignored(&root);
     announce_large_log(&path);
@@ -231,7 +268,8 @@ fn surface(path: PathBuf, root: PathBuf, resumed: bool, named: bool, network: Ne
             let chosen = live.endpoint();
             let houses = Houses::new(base_url(), move || chosen.clone());
             let endpoint = houses.endpoint();
-            let house = pearl_settings::catalog::house_of(&endpoint).unwrap_or_else(|| String::from("local"));
+            let house = pearl_settings::catalog::house_of(&endpoint)
+                .unwrap_or_else(|| String::from("local"));
             let key = houses.credential().map(|c| c.key);
             (house, key)
         }),
@@ -259,21 +297,33 @@ fn surface(path: PathBuf, root: PathBuf, resumed: bool, named: bool, network: Ne
     }
     app = app
         .with_suggested_endpoints(suggested_endpoints())
-        .with_key_probe(|endpoint| Houses::new(endpoint.to_string(), String::new).credential().is_some())
+        .with_key_probe(|endpoint| {
+            Houses::new(endpoint.to_string(), String::new)
+                .credential()
+                .is_some()
+        })
         .with_clipboard(std::sync::Arc::new(pearl_clipboard::SystemClipboard));
-    let kept = if resumed { None } else { pearl_agent::keep_before_fresh(&path).context("keeping the log before a fresh start")? };
+    let kept = if resumed {
+        None
+    } else {
+        pearl_agent::keep_before_fresh(&path).context("keeping the log before a fresh start")?
+    };
     let (store, resumed) = match pearl_agent::log(&path, resumed, network) {
         Ok(store) => (store, resumed),
         Err(pearl_log::StoreError::Nothing { .. }) if resumed && named => {
             return Err(no_log(&path));
         }
-        Err(pearl_log::StoreError::Nothing { .. }) if resumed => {
-            (pearl_agent::log(&path, false, network).context("opening a fresh log")?, false)
-        }
+        Err(pearl_log::StoreError::Nothing { .. }) if resumed => (
+            pearl_agent::log(&path, false, network).context("opening a fresh log")?,
+            false,
+        ),
         Err(e) => return Err(e).context("opening the log"),
     };
     {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
         let bills: Vec<pearl_cost::Bill> = store
             .contents_of(pearl_log::Role::Bill)
             .unwrap_or_default()
@@ -290,7 +340,10 @@ fn surface(path: PathBuf, root: PathBuf, resumed: bool, named: bool, network: Ne
         Err(e) => app.notice = Some(format!("the ground could not be written: {e}")),
     }
     if let Some(kept) = kept {
-        let said = format!("fresh: the run before this mark is kept at {}; `--log` it to go back", kept.display());
+        let said = format!(
+            "fresh: the run before this mark is kept at {}; `--log` it to go back",
+            kept.display()
+        );
         app.notice = Some(match app.notice.take() {
             Some(problem) => format!("{problem}; {said}"),
             None => said,
@@ -299,7 +352,9 @@ fn surface(path: PathBuf, root: PathBuf, resumed: bool, named: bool, network: Ne
     if resumed {
         match pearl_agent::restore_queue(&store, &queue) {
             Ok(Some(count)) if count > 0 => {
-                app.notice = Some(format!("restored {count} task(s) from the last run; none of them run until you say so",));
+                app.notice = Some(format!(
+                    "restored {count} task(s) from the last run; none of them run until you say so",
+                ));
             }
             Ok(_) => {}
             Err(e) => app.notice = Some(format!("the last queue could not be read: {e}")),
@@ -326,7 +381,10 @@ fn surface(path: PathBuf, root: PathBuf, resumed: bool, named: bool, network: Ne
     );
     let saved = settings.clone();
     let save = move || {
-        saved.save(pearl_agent::config_path()).map(|()| pearl_agent::config_path().display().to_string()).map_err(|e| e.to_string())
+        saved
+            .save(pearl_agent::config_path())
+            .map(|()| pearl_agent::config_path().display().to_string())
+            .map_err(|e| e.to_string())
     };
     let listed = queue.clone();
     let files = move |tasks: &[String]| -> Result<String, String> {
@@ -375,7 +433,8 @@ fn surface(path: PathBuf, root: PathBuf, resumed: bool, named: bool, network: Ne
         let handle = runner_handle;
         move || handle.is_finished()
     };
-    let ran = pearl_ui::run_with_stop(&mut app, save, files, done, feed, halt, runner_done).context("running the queue surface");
+    let ran = pearl_ui::run_with_stop(&mut app, save, files, done, feed, halt, runner_done)
+        .context("running the queue surface");
     let _ = halter.send(true);
     ran
 }
@@ -386,7 +445,9 @@ fn surface(path: PathBuf, root: PathBuf, resumed: bool, named: bool, network: Ne
 /// is read per request rather than fixed at launch.
 fn houses(settings: &pearl_settings::Settings) -> Client<impl Fn() -> String + use<>> {
     let live = settings.clone();
-    Client::new(Protocol::OpenAiChatCompletions, base_url(), move || live.endpoint())
+    Client::new(Protocol::OpenAiChatCompletions, base_url(), move || {
+        live.endpoint()
+    })
 }
 
 /// The addresses the human already holds a key for, completed with the
@@ -396,7 +457,10 @@ fn suggested_endpoints() -> Vec<String> {
     let Some(path) = pearl_provider::auth::default_path() else {
         return Vec::new();
     };
-    pearl_provider::auth::machines(&path).iter().filter_map(|host| pearl_settings::catalog::base_for_host(host)).collect()
+    pearl_provider::auth::machines(&path)
+        .iter()
+        .filter_map(|host| pearl_settings::catalog::base_for_host(host))
+        .collect()
 }
 
 /// The endpoint's base URL, whether or not a key was found for it.
@@ -431,7 +495,10 @@ fn announce_large_log(path: &std::path::Path) {
     }
     let mb = meta.len() / (1024 * 1024);
     let seconds = meta.len().div_ceil(READ_BYTES_PER_SECOND).max(1);
-    eprintln!("log {} is {mb} MB: reading its history can take about {seconds} s before the screen opens", path.display());
+    eprintln!(
+        "log {} is {mb} MB: reading its history can take about {seconds} s before the screen opens",
+        path.display()
+    );
 }
 
 /// The launch a human asked to carry on, at a file that holds nothing to carry.
@@ -443,32 +510,52 @@ fn announce_large_log(path: &std::path::Path) {
 /// conversation in a place they were not looking.
 fn no_log(path: &std::path::Path) -> anyhow::Error {
     if path.exists() {
-        anyhow::anyhow!("no conversation in {}; `--fresh` starts one", path.display())
+        anyhow::anyhow!(
+            "no conversation in {}; `--fresh` starts one",
+            path.display()
+        )
     } else {
         anyhow::anyhow!("no log at {}; `--fresh` starts one", path.display())
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn run(task: String, model: String, log: PathBuf, root: PathBuf, resumed: bool, named: bool, network: Network) -> Result<()> {
+async fn run(
+    task: String,
+    model: String,
+    log: PathBuf,
+    root: PathBuf,
+    resumed: bool,
+    named: bool,
+    network: Network,
+) -> Result<()> {
     let root = absolute_root(root)?;
     check_ignored(&root);
     announce_large_log(&log);
     let house = pearl_provider::auth::provider_name(&pearl_provider::auth::host_of(&base_url()));
     let settings = pearl_agent::knobs(&model, &house);
     let provider = houses(&settings);
-    let kept = if resumed { None } else { pearl_agent::keep_before_fresh(&log).context("keeping the log before a fresh start")? };
+    let kept = if resumed {
+        None
+    } else {
+        pearl_agent::keep_before_fresh(&log).context("keeping the log before a fresh start")?
+    };
     let store = match pearl_agent::log(&log, resumed, network) {
         Ok(store) => store,
         Err(pearl_log::StoreError::Nothing { .. }) if resumed && named => {
             return Err(no_log(&log));
         }
-        Err(pearl_log::StoreError::Nothing { .. }) if resumed => pearl_agent::log(&log, false, network).context("opening a fresh log")?,
+        Err(pearl_log::StoreError::Nothing { .. }) if resumed => {
+            pearl_agent::log(&log, false, network).context("opening a fresh log")?
+        }
         Err(e) => return Err(e).context("opening the log"),
     };
     pearl_agent::ground(&store, &root, Policy::WorkspaceWrite, network).ok();
     if let Some(kept) = kept {
-        eprintln!("fresh: the run before this mark is kept at {}; `--log` it to go back", kept.display());
+        eprintln!(
+            "fresh: the run before this mark is kept at {}; `--log` it to go back",
+            kept.display()
+        );
     }
     let queue = Queue::new();
     let (id, _) = queue.place(Request::task(task), Position::Last)?;

@@ -27,13 +27,18 @@ impl Provider for Asker {
         *calls += 1;
         if *calls == 1 {
             return Ok(Completion {
-                content: String::from("pricing the row.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```"),
+                content: String::from(
+                    "pricing the row.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```",
+                ),
                 reasoning: None,
                 model: "mock".into(),
                 tool_calls: vec![ToolCall {
                     id: "call_ask".into(),
                     kind: "function".into(),
-                    function: Function { name: "ask".into(), arguments: "{\"question\":\"which crate?\"}".into() },
+                    function: Function {
+                        name: "ask".into(),
+                        arguments: "{\"question\":\"which crate?\"}".into(),
+                    },
                 }],
                 usage: Default::default(),
             });
@@ -55,14 +60,25 @@ async fn given_a_task_that_asks_when_the_human_answers_then_the_runner_carries_o
     let store = Store::open(dir.path().join("log.jsonl")).unwrap();
     let queue = Queue::new();
     let (id, _) = queue.append("which crate should hold this?");
-    let runner = Runner::new(queue.clone(), Asker { calls: Mutex::new(0) }, store, "mock");
+    let runner = Runner::new(
+        queue.clone(),
+        Asker {
+            calls: Mutex::new(0),
+        },
+        store,
+        "mock",
+    );
     let mut runner = runner;
     let watching = queue.clone();
     let answered = tokio::spawn(async move {
         for _ in 0..50 {
             if watching.get(id).map(|n| n.state) == Some(NodeState::AwaitingInput) {
                 let asked = watching.get(id).unwrap().question.clone();
-                assert_eq!(asked.as_deref(), Some("which crate?"), "the question is not on the row");
+                assert_eq!(
+                    asked.as_deref(),
+                    Some("which crate?"),
+                    "the question is not on the row"
+                );
                 watching.answer(id, "the tools one").unwrap();
                 return;
             }
@@ -76,7 +92,10 @@ async fn given_a_task_that_asks_when_the_human_answers_then_the_runner_carries_o
 
     assert_eq!(ran, 1, "the runner ran one task");
     assert_eq!(queue.get(id).unwrap().state, NodeState::Done);
-    assert_eq!(queue.get(id).unwrap().result.as_deref(), Some("the tools one, as you said"));
+    assert_eq!(
+        queue.get(id).unwrap().result.as_deref(),
+        Some("the tools one, as you said")
+    );
 }
 
 /// The human is not a machine: they read the question, then answer it. The
@@ -88,7 +107,14 @@ async fn given_a_human_who_reads_before_answering_when_they_answer_then_the_roun
     let store = Store::open(dir.path().join("log.jsonl")).unwrap();
     let queue = Queue::new();
     let (id, _) = queue.append("which crate should hold this?");
-    let runner = Runner::new(queue.clone(), Asker { calls: Mutex::new(0) }, store, "mock");
+    let runner = Runner::new(
+        queue.clone(),
+        Asker {
+            calls: Mutex::new(0),
+        },
+        store,
+        "mock",
+    );
     let mut runner = runner;
     let watching = queue.clone();
     let answered = tokio::spawn(async move {
@@ -107,8 +133,15 @@ async fn given_a_human_who_reads_before_answering_when_they_answer_then_the_roun
     answered.await.unwrap();
 
     assert_eq!(ran, 1, "the runner ran one task");
-    assert_eq!(queue.get(id).unwrap().state, NodeState::Done, "the task was left behind by its own wait");
-    assert_eq!(queue.get(id).unwrap().result.as_deref(), Some("the tools one, as you said"));
+    assert_eq!(
+        queue.get(id).unwrap().state,
+        NodeState::Done,
+        "the task was left behind by its own wait"
+    );
+    assert_eq!(
+        queue.get(id).unwrap().result.as_deref(),
+        Some("the tools one, as you said")
+    );
 }
 
 /// A provider that asks once, then remembers every message it was handed.
@@ -127,13 +160,18 @@ impl Provider for Remembering {
         *calls += 1;
         if *calls == 1 {
             return Ok(Completion {
-                content: String::from("pricing the row.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```"),
+                content: String::from(
+                    "pricing the row.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```",
+                ),
                 reasoning: None,
                 model: "mock".into(),
                 tool_calls: vec![ToolCall {
                     id: "call_ask".into(),
                     kind: "function".into(),
-                    function: Function { name: "ask".into(), arguments: "{\"question\":\"which crate?\"}".into() },
+                    function: Function {
+                        name: "ask".into(),
+                        arguments: "{\"question\":\"which crate?\"}".into(),
+                    },
                 }],
                 usage: Default::default(),
             });
@@ -152,13 +190,23 @@ impl Provider for Remembering {
 
 /// Ask, wait, and hand the row to `shape` before answering. What `shape` says
 /// on a waiting row must still reach the model that asked.
-async fn shaped_while_waiting(shape: impl FnOnce(&Queue, NodeId) + Send + 'static) -> (Vec<String>, NodeState, Option<String>) {
+async fn shaped_while_waiting(
+    shape: impl FnOnce(&Queue, NodeId) + Send + 'static,
+) -> (Vec<String>, NodeState, Option<String>) {
     let dir = TempDir::new().unwrap();
     let store = Store::open(dir.path().join("log.jsonl")).unwrap();
     let queue = Queue::new();
     let (id, _) = queue.append("which crate should hold this?");
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let mut runner = Runner::new(queue.clone(), Remembering { calls: Mutex::new(0), seen: seen.clone() }, store, "mock");
+    let mut runner = Runner::new(
+        queue.clone(),
+        Remembering {
+            calls: Mutex::new(0),
+            seen: seen.clone(),
+        },
+        store,
+        "mock",
+    );
     let watching = queue.clone();
     let answered = tokio::spawn(async move {
         for _ in 0..200 {
@@ -191,11 +239,19 @@ async fn given_a_task_that_waits_when_the_human_rewrites_it_then_the_new_objecti
 
     assert_eq!(state, NodeState::Done, "the rewrite did not strand the row");
     assert_eq!(result.as_deref(), Some("the tools one, as you said"));
-    let objective = seen.iter().position(|m| m.contains("New objective: collect the parts from the other crate"));
+    let objective = seen
+        .iter()
+        .position(|m| m.contains("New objective: collect the parts from the other crate"));
     let answer = seen.iter().position(|m| m.contains("the tools one"));
-    assert!(objective.is_some(), "the new objective never reached the model");
+    assert!(
+        objective.is_some(),
+        "the new objective never reached the model"
+    );
     assert!(answer.is_some(), "the answer never reached the model");
-    assert!(objective < answer, "the answer was read against the objective it replaced");
+    assert!(
+        objective < answer,
+        "the answer was read against the objective it replaced"
+    );
 }
 
 #[rstest]
@@ -207,7 +263,10 @@ async fn given_a_task_that_waits_when_the_human_steers_it_then_the_words_arrive(
     .await;
 
     assert_eq!(state, NodeState::Done);
-    assert!(seen.iter().any(|m| m.contains("keep it in pearl-core")), "words given to a waiting row were dropped");
+    assert!(
+        seen.iter().any(|m| m.contains("keep it in pearl-core")),
+        "words given to a waiting row were dropped"
+    );
 }
 
 /// A provider that asks one question with a numbered list of choices, then
@@ -218,7 +277,8 @@ struct Listed {
 }
 
 /// The list the human answers by number.
-const GLYPHS: &str = "which glyph reads as a cursor?\\n\\n1 \u{203a}  2 \u{276f}  3 \u{21a0}  4 \u{21a6}";
+const GLYPHS: &str =
+    "which glyph reads as a cursor?\\n\\n1 \u{203a}  2 \u{276f}  3 \u{21a0}  4 \u{21a6}";
 
 impl Provider for Listed {
     async fn stream(
@@ -226,22 +286,33 @@ impl Provider for Listed {
         request: CompletionRequest,
         _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
     ) -> Result<Completion, ProviderError> {
-        let folding = request.messages.iter().any(|m| m.content.contains("You are folding"));
+        let folding = request
+            .messages
+            .iter()
+            .any(|m| m.content.contains("You are folding"));
         self.asked.lock().unwrap().push(request);
         if folding {
-            return Ok(Completion::text("SUMMARY: the row read the file and decided things", "mock"));
+            return Ok(Completion::text(
+                "SUMMARY: the row read the file and decided things",
+                "mock",
+            ));
         }
         let mut calls = self.calls.lock().unwrap();
         *calls += 1;
         if *calls == 1 {
             return Ok(Completion {
-                content: String::from("pricing the row.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```"),
+                content: String::from(
+                    "pricing the row.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```",
+                ),
                 reasoning: None,
                 model: "mock".into(),
                 tool_calls: vec![ToolCall {
                     id: "call_ask".into(),
                     kind: "function".into(),
-                    function: Function { name: "ask".into(), arguments: format!("{{\"question\":\"{GLYPHS}\"}}") },
+                    function: Function {
+                        name: "ask".into(),
+                        arguments: format!("{{\"question\":\"{GLYPHS}\"}}"),
+                    },
                 }],
                 usage: Default::default(),
             });
@@ -258,15 +329,27 @@ impl Provider for Listed {
 
 #[rstest]
 #[tokio::test]
-async fn given_a_row_that_answered_a_question_when_its_history_folds_then_the_request_still_names_the_list() {
+async fn given_a_row_that_answered_a_question_when_its_history_folds_then_the_request_still_names_the_list()
+ {
     let dir = TempDir::new().unwrap();
     let mut store = Store::open(dir.path().join("log.jsonl")).unwrap();
     for i in 0..20 {
-        store.append(Role::Assistant, format!("round {i}: {}", "x".repeat(400))).unwrap();
+        store
+            .append(Role::Assistant, format!("round {i}: {}", "x".repeat(400)))
+            .unwrap();
     }
     let queue = Queue::new();
     let (id, _) = queue.append("give the topic a glyph that reads as a heading");
-    let runner = Runner::new(queue.clone(), Listed { calls: Mutex::new(0), asked: Mutex::new(Vec::new()) }, store, "mock").with_settings({
+    let runner = Runner::new(
+        queue.clone(),
+        Listed {
+            calls: Mutex::new(0),
+            asked: Mutex::new(Vec::new()),
+        },
+        store,
+        "mock",
+    )
+    .with_settings({
         let settings = pearl_settings::Settings::new("mock");
         settings.apply("window 1000").unwrap();
         settings
@@ -288,7 +371,11 @@ async fn given_a_row_that_answered_a_question_when_its_history_folds_then_the_re
     let asked = runner.provider().asked.lock().unwrap();
     let last = asked
         .iter()
-        .filter(|r| !r.messages.iter().any(|m| m.content.contains("You are folding")))
+        .filter(|r| {
+            !r.messages
+                .iter()
+                .any(|m| m.content.contains("You are folding"))
+        })
         .next_back()
         .expect("the run made no request of the task");
     let said = last
@@ -296,5 +383,9 @@ async fn given_a_row_that_answered_a_question_when_its_history_folds_then_the_re
         .iter()
         .find(|m| m.role == pearl_provider::Role::User && m.content.starts_with('2'))
         .unwrap_or_else(|| panic!("the human's answer is not in the request: {last:?}"));
-    assert!(said.content.contains('\u{276f}'), "the answer came without the list it chose from: {:?}", said.content);
+    assert!(
+        said.content.contains('\u{276f}'),
+        "the answer came without the list it chose from: {:?}",
+        said.content
+    );
 }

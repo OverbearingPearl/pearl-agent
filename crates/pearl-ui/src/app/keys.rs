@@ -28,8 +28,13 @@ impl App {
             let counted = named(key);
             *self.usage.entry(counted).or_insert(0) += 1;
         }
-        let plain_copy = matches!(&self.mode, Mode::Input(input) if input.focused) && self.settings.keys() == Keys::Plain;
-        if key.modifiers.contains(KeyModifiers::CONTROL) && !meta(key.modifiers) && key.code == KeyCode::Char('c') && !plain_copy {
+        let plain_copy = matches!(&self.mode, Mode::Input(input) if input.focused)
+            && self.settings.keys() == Keys::Plain;
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && !meta(key.modifiers)
+            && key.code == KeyCode::Char('c')
+            && !plain_copy
+        {
             self.back_out();
             return;
         }
@@ -86,7 +91,10 @@ impl App {
             self.take_move(n);
             return;
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.modifiers.contains(KeyModifiers::ALT) && key.code == KeyCode::Char('i') {
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && key.modifiers.contains(KeyModifiers::ALT)
+            && key.code == KeyCode::Char('i')
+        {
             self.paste_picture();
             return;
         }
@@ -105,7 +113,10 @@ impl App {
             }
             self.picture_picker = false;
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.modifiers.contains(KeyModifiers::ALT) && key.code == KeyCode::Char('k') {
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && key.modifiers.contains(KeyModifiers::ALT)
+            && key.code == KeyCode::Char('k')
+        {
             let count = match &self.mode {
                 Mode::Input(input) => input.pictures.len(),
                 _ => 0,
@@ -232,7 +243,9 @@ impl App {
                 KeyCode::Char('v') if alt_only => return self.queue_line(-qpage),
                 KeyCode::Char('v') if ctrl_alt => return self.report_line(rpage),
                 KeyCode::Char('V') if ctrl_alt => return self.report_line(-rpage),
-                KeyCode::Char('P') if alt_only && !self.keys_capable => return self.report_line(-rpage),
+                KeyCode::Char('P') if alt_only && !self.keys_capable => {
+                    return self.report_line(-rpage);
+                }
                 KeyCode::Char('n') if alt_only => return self.report_line(1),
                 KeyCode::Char('p') if alt_only => return self.report_line(-1),
                 KeyCode::Char('/') if alt_only => return self.queue_line(isize::MIN / 2),
@@ -356,12 +369,17 @@ impl App {
                 self.request_quit();
             }
             KeyCode::Char('X') => {
-                self.notice = Some(String::from("scope: name a path to take back from git's ignore rules"));
+                self.notice = Some(String::from(
+                    "scope: name a path to take back from git's ignore rules",
+                ));
                 self.prompt(InputKind::Scope);
             }
             KeyCode::Char('S') => self.save_requested = true,
             KeyCode::Char('B') => {
-                let house = self.balance_house.clone().unwrap_or_else(|| self.settings.endpoint());
+                let house = self
+                    .balance_house
+                    .clone()
+                    .unwrap_or_else(|| self.settings.endpoint());
                 let house = pearl_settings::catalog::house_of(&house).unwrap_or(house);
                 if pearl_balance::supports(&house) {
                     if let Some(signal) = &self.balance_signal {
@@ -428,7 +446,9 @@ impl App {
                 if let Some(id) = self.target("steer") {
                     match self.queue.get(id).map(|n| n.state) {
                         Some(NodeState::AwaitingInput) => self.prompt(InputKind::Answer(id)),
-                        Some(NodeState::Queued) | Some(NodeState::Running) => self.prompt(InputKind::Steer(id)),
+                        Some(NodeState::Queued) | Some(NodeState::Running) => {
+                            self.prompt(InputKind::Steer(id))
+                        }
                         Some(found) => self.refused("steer", pearl_core::Verb::Steer, id, found),
                         None => {}
                     }
@@ -448,10 +468,13 @@ impl App {
             KeyCode::Char('r') => {
                 if let Some(id) = self.target("rewrite") {
                     match self.queue.get(id).map(|n| n.state) {
-                        Some(NodeState::Queued) | Some(NodeState::Running) | Some(NodeState::Paused) | Some(NodeState::AwaitingInput) => {
-                            self.prompt(InputKind::Redirect(id))
+                        Some(NodeState::Queued)
+                        | Some(NodeState::Running)
+                        | Some(NodeState::Paused)
+                        | Some(NodeState::AwaitingInput) => self.prompt(InputKind::Redirect(id)),
+                        Some(found) => {
+                            self.refused("rewrite", pearl_core::Verb::Rewrite, id, found)
                         }
-                        Some(found) => self.refused("rewrite", pearl_core::Verb::Rewrite, id, found),
                         None => {}
                     }
                 }
@@ -465,7 +488,9 @@ impl App {
                     let why = if dialect.rungs().is_empty() {
                         dialect.describe()
                     } else {
-                        String::from("every rung this endpoint takes was refused; `refused clear` forgets them")
+                        String::from(
+                            "every rung this endpoint takes was refused; `refused clear` forgets them",
+                        )
                     };
                     self.notice = Some(format!("effort: nothing to step to -- {why}"));
                 }
@@ -476,7 +501,11 @@ impl App {
                         self.queue.get(id).map(|n| (n.state, n.held)),
                         Some((NodeState::Paused, _)) | Some((NodeState::Queued, true))
                     );
-                    let outcome = if stopped { self.queue.run(id) } else { self.queue.hold(id, "") };
+                    let outcome = if stopped {
+                        self.queue.run(id)
+                    } else {
+                        self.queue.hold(id, "")
+                    };
                     self.did("pause", outcome);
                 }
             }
@@ -540,7 +569,9 @@ impl App {
         if style == Keys::Vim && vim != pearl_vim::Mode::Insert {
             return map;
         }
-        map.bind(Key::shift_enter(), Command::Break).bind(Key::enter().ctrl(), Command::Break).bind(Key::ch('j').ctrl(), Command::Break)
+        map.bind(Key::shift_enter(), Command::Break)
+            .bind(Key::enter().ctrl(), Command::Break)
+            .bind(Key::ch('j').ctrl(), Command::Break)
     }
 
     /// A key while the caret is in the draft. The style decides what the keys
@@ -549,7 +580,10 @@ impl App {
     /// the bargain: it hands the key over, and it does the two things an
     /// editor cannot do alone -- hand the form in, put it down when told.
     pub(super) fn handle_input_key(&mut self, key: KeyEvent) {
-        if key.modifiers.intersects(KeyModifiers::SUPER | KeyModifiers::HYPER | KeyModifiers::META) {
+        if key
+            .modifiers
+            .intersects(KeyModifiers::SUPER | KeyModifiers::HYPER | KeyModifiers::META)
+        {
             return;
         }
         if self.try_clipboard_paste(key) {
@@ -561,7 +595,10 @@ impl App {
         let vim_jump = self.settings.keys() == Keys::Vim
             && matches!(
                 self.vim.mode(),
-                pearl_vim::Mode::Normal | pearl_vim::Mode::Visual | pearl_vim::Mode::VisualLine | pearl_vim::Mode::VisualBlock
+                pearl_vim::Mode::Normal
+                    | pearl_vim::Mode::Visual
+                    | pearl_vim::Mode::VisualLine
+                    | pearl_vim::Mode::VisualBlock
             );
         if key.code == Code::Tab && !vim_jump {
             if !self.complete_path() {
@@ -577,21 +614,29 @@ impl App {
         let before = self.register_words(style);
         let vim_yank = style == Keys::Vim
             && (self.vim.pending() == Some('y')
-                || (matches!(self.vim.mode(), pearl_vim::Mode::Visual | pearl_vim::Mode::VisualLine | pearl_vim::Mode::VisualBlock)
-                    && matches!(key.code, Code::Char('y' | 'Y'))));
+                || (matches!(
+                    self.vim.mode(),
+                    pearl_vim::Mode::Visual
+                        | pearl_vim::Mode::VisualLine
+                        | pearl_vim::Mode::VisualBlock
+                ) && matches!(key.code, Code::Char('y' | 'Y'))));
         let map = self.draft_map();
         let Mode::Input(input) = &mut self.mode else {
             return;
         };
         let outcome = match style {
-            Keys::Plain => self.plain.handle(key, &mut input.draft, &map, &mut input.killed),
+            Keys::Plain => self
+                .plain
+                .handle(key, &mut input.draft, &map, &mut input.killed),
             Keys::Emacs => self.emacs.handle(key, &mut input.draft, &map),
             Keys::Vim => self.vim.handle(key, &mut input.draft, &map),
         };
         match outcome {
             Outcome::Host(Command::Recenter) => {
                 self.recenter = Some(match self.recenter {
-                    None | Some(draft::CaretPlacement::Follow | draft::CaretPlacement::Bottom) => draft::CaretPlacement::Middle,
+                    None | Some(draft::CaretPlacement::Follow | draft::CaretPlacement::Bottom) => {
+                        draft::CaretPlacement::Middle
+                    }
                     Some(draft::CaretPlacement::Middle) => draft::CaretPlacement::Top,
                     Some(draft::CaretPlacement::Top) => draft::CaretPlacement::Bottom,
                 });
@@ -612,7 +657,10 @@ impl App {
         let Mode::Input(input) = &mut self.mode else {
             return false;
         };
-        let walking = self.completion.as_ref().is_some_and(|open| open.fits(&input.draft));
+        let walking = self
+            .completion
+            .as_ref()
+            .is_some_and(|open| open.fits(&input.draft));
         if walking {
             if let Some(open) = &mut self.completion {
                 open.cycle(&mut input.draft);
@@ -622,7 +670,8 @@ impl App {
         }
         let text = input.draft.text();
         let caret = input.draft.caret();
-        let Some(mut open) = crate::completion::Completion::offer(text, caret, &self.workspace) else {
+        let Some(mut open) = crate::completion::Completion::offer(text, caret, &self.workspace)
+        else {
             return false;
         };
         open.cycle(&mut input.draft);
@@ -649,7 +698,9 @@ impl App {
     pub(super) fn draft_holds_something(&self) -> bool {
         match &self.mode {
             Mode::Input(input) => {
-                !input.draft.text().trim().is_empty() || !input.pictures.is_empty() || matches!(input.kind, InputKind::Answer(_))
+                !input.draft.text().trim().is_empty()
+                    || !input.pictures.is_empty()
+                    || matches!(input.kind, InputKind::Answer(_))
             }
             Mode::Normal => false,
         }
@@ -672,7 +723,9 @@ impl App {
             return self.close_blank_draft();
         }
         let words = match &self.mode {
-            Mode::Input(input) => !input.draft.text().trim().is_empty() || !input.pictures.is_empty(),
+            Mode::Input(input) => {
+                !input.draft.text().trim().is_empty() || !input.pictures.is_empty()
+            }
             Mode::Normal => false,
         };
         if let Mode::Input(input) = &mut self.mode {
@@ -733,13 +786,22 @@ impl App {
     /// Whether the focused task has an answer of its own: what a move has to be
     /// taken from, and what a refusal is worth saying about.
     pub(super) fn has_answer(&self) -> bool {
-        self.queue.with_focused_task_in(self.focus_scope(), |node| node.and_then(|n| n.result.as_ref()).is_some())
+        self.queue.with_focused_task_in(self.focus_scope(), |node| {
+            node.and_then(|n| n.result.as_ref()).is_some()
+        })
     }
 
     pub fn next_moves(&self) -> Vec<String> {
-        let answer = self.queue.with_focused_task_in(self.focus_scope(), |node| node.and_then(|n| n.result.clone()));
+        let answer = self.queue.with_focused_task_in(self.focus_scope(), |node| {
+            node.and_then(|n| n.result.clone())
+        });
         match answer {
-            Some(answer) => pearl_core::next::split(&answer).1.moves.into_iter().map(|mv| mv.said).collect(),
+            Some(answer) => pearl_core::next::split(&answer)
+                .1
+                .moves
+                .into_iter()
+                .map(|mv| mv.said)
+                .collect(),
             None => Vec::new(),
         }
     }
@@ -785,19 +847,25 @@ impl App {
                 input.draft.insert(&said);
                 self.completion = None;
                 self.notice = Some(match input.focused {
-                    true => String::from("the move is in the line after your words: ⏎ sends it, ␛ drops the line"),
+                    true => String::from(
+                        "the move is in the line after your words: ⏎ sends it, ␛ drops the line",
+                    ),
                     false => String::from("the move is in the draft: Tab back to it, ␛ drops it"),
                 });
             }
             Mode::Input(_) => {
-                self.notice = Some(format!("this line answers the surface, not the model: ␛ drops it, then {key} takes the move"));
+                self.notice = Some(format!(
+                    "this line answers the surface, not the model: ␛ drops it, then {key} takes the move"
+                ));
             }
             Mode::Normal => {
                 let mut input = Input::new(InputKind::Append, said);
                 let end = input.draft.len_chars();
                 input.draft.set_caret(end);
                 self.mode = Mode::Input(input);
-                self.notice = Some(String::from("the move is in the line: ⏎ sends it, Tab takes the keys to the work"));
+                self.notice = Some(String::from(
+                    "the move is in the line: ⏎ sends it, Tab takes the keys to the work",
+                ));
             }
         }
     }
@@ -871,8 +939,16 @@ impl App {
                 Keys::Plain => Vec::new(),
             };
             if !matches.is_empty() {
-                let at = input.draft.selection().map(|(from, _)| from).unwrap_or(input.draft.caret());
-                let index = matches.iter().position(|(from, _)| *from == at).map(|found| found + 1).unwrap_or(1);
+                let at = input
+                    .draft
+                    .selection()
+                    .map(|(from, _)| from)
+                    .unwrap_or(input.draft.caret());
+                let index = matches
+                    .iter()
+                    .position(|(from, _)| *from == at)
+                    .map(|found| found + 1)
+                    .unwrap_or(1);
                 said.push_str(&format!(" [{index}/{}]", matches.len()));
             }
             let error = match self.settings.keys() {
@@ -913,7 +989,12 @@ impl App {
                     _ => "i insert",
                 };
                 if self.vim_normal()
-                    || matches!(self.vim.mode(), pearl_vim::Mode::Visual | pearl_vim::Mode::VisualLine | pearl_vim::Mode::VisualBlock)
+                    || matches!(
+                        self.vim.mode(),
+                        pearl_vim::Mode::Visual
+                            | pearl_vim::Mode::VisualLine
+                            | pearl_vim::Mode::VisualBlock
+                    )
                 {
                     return Some(String::from(mode));
                 }
@@ -942,7 +1023,13 @@ impl App {
             return Some(String::from("i insert"));
         }
         if input.draft.has_break()
-            || !matches!(input.kind, InputKind::Append | InputKind::InsertNow | InputKind::Steer(_) | InputKind::Redirect(_))
+            || !matches!(
+                input.kind,
+                InputKind::Append
+                    | InputKind::InsertNow
+                    | InputKind::Steer(_)
+                    | InputKind::Redirect(_)
+            )
         {
             return None;
         }
@@ -956,7 +1043,11 @@ impl App {
 
     /// What the terminal can tell apart, as the surface last heard it.
     pub(super) fn draft_encoding(&self) -> Encoding {
-        if self.keys_capable { Encoding::Enhanced } else { Encoding::Plain }
+        if self.keys_capable {
+            Encoding::Enhanced
+        } else {
+            Encoding::Plain
+        }
     }
 
     /// The editor keys this terminal cannot deliver, in words: empty when every
@@ -969,7 +1060,11 @@ impl App {
         if missing.is_empty() {
             return String::new();
         }
-        let said: Vec<String> = missing.iter().take(3).map(|entry| format!("{} {}", speak(&entry.key), entry.why)).collect();
+        let said: Vec<String> = missing
+            .iter()
+            .take(3)
+            .map(|entry| format!("{} {}", speak(&entry.key), entry.why))
+            .collect();
         format!("this terminal cannot send {}", said.join("; "))
     }
 
@@ -990,19 +1085,26 @@ impl App {
         let label = format!(" {label}");
         let hint = self.draft_hint();
         let (shape, found) = match self.settings.keys() {
-            Keys::Vim => (self.vim.selection_shape(&input.draft), self.vim.query_matches(&input.draft)),
+            Keys::Vim => (
+                self.vim.selection_shape(&input.draft),
+                self.vim.query_matches(&input.draft),
+            ),
             Keys::Emacs => (
                 input
                     .draft
                     .selection()
-                    .map_or(pearl_vim::SelectionShape::None, |(from, to)| pearl_vim::SelectionShape::Characters { from, to }),
+                    .map_or(pearl_vim::SelectionShape::None, |(from, to)| {
+                        pearl_vim::SelectionShape::Characters { from, to }
+                    }),
                 self.emacs.query_matches(&input.draft),
             ),
             Keys::Plain => (
                 input
                     .draft
                     .selection()
-                    .map_or(pearl_vim::SelectionShape::None, |(from, to)| pearl_vim::SelectionShape::Characters { from, to }),
+                    .map_or(pearl_vim::SelectionShape::None, |(from, to)| {
+                        pearl_vim::SelectionShape::Characters { from, to }
+                    }),
                 Vec::new(),
             ),
         };
@@ -1031,7 +1133,11 @@ fn resume_said(resumed: &pearl_core::Resumed) -> String {
         n => format!("resume: {n} rows resume"),
     };
     if resumed.dropped_questions > 0 {
-        said.push_str(if resumed.dropped_questions == 1 { "; 1 question was dropped" } else { "; questions were dropped" });
+        said.push_str(if resumed.dropped_questions == 1 {
+            "; 1 question was dropped"
+        } else {
+            "; questions were dropped"
+        });
     }
     said
 }

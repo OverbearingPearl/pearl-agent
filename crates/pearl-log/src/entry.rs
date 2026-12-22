@@ -72,7 +72,12 @@ pub struct Entry {
     /// The tool calls an assistant message asked for, as JSON on the wire.
     /// Stored as text because the log records the conversation, not the
     /// provider's types.
-    #[serde(default, skip_serializing_if = "Option::is_none", serialize_with = "pack_opt", deserialize_with = "unpack_opt")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "pack_opt",
+        deserialize_with = "unpack_opt"
+    )]
     pub calls: Option<String>,
     /// The call id a tool message answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -92,7 +97,17 @@ pub struct Entry {
 
 impl Entry {
     pub fn new(seq: u64, role: Role, content: impl Into<String>) -> Self {
-        Self { seq, role, content: content.into(), images: Vec::new(), covers: None, calls: None, call: None, topic: None, task: None }
+        Self {
+            seq,
+            role,
+            content: content.into(),
+            images: Vec::new(),
+            covers: None,
+            calls: None,
+            call: None,
+            topic: None,
+            task: None,
+        }
     }
 
     /// A fold entry: the summary of a range, written at `seq`.
@@ -168,12 +183,16 @@ impl Entry {
     /// reports the invoice. It exists so a request full of pictures folds
     /// before it reaches the window, not after.
     pub fn image_tokens(&self) -> u32 {
-        self.images.iter().fold(0u32, |n, image| n.saturating_add(image.tokens))
+        self.images
+            .iter()
+            .fold(0u32, |n, image| n.saturating_add(image.tokens))
     }
 
     /// Text, calls and pictures in one number, in the meter's own scale.
     pub fn weighed_tokens(&self) -> u32 {
-        let words = self.weighed().fold(0u32, |n, text| n.saturating_add(pearl_context::estimate_text(text)));
+        let words = self.weighed().fold(0u32, |n, text| {
+            n.saturating_add(pearl_context::estimate_text(text))
+        });
         words.saturating_add(self.image_tokens())
     }
 }
@@ -202,8 +221,15 @@ fn pack(s: &str) -> String {
             // The envelope is three marker bytes plus base64's four-for-three
             // expansion: a deflate stream smaller than the text can still be
             // larger once stored. Keep whichever form is actually shorter.
-            let packed = format!("{PACKED}{}", base64::engine::general_purpose::STANDARD.encode(gz));
-            if packed.len() < s.len() { packed } else { s.to_string() }
+            let packed = format!(
+                "{PACKED}{}",
+                base64::engine::general_purpose::STANDARD.encode(gz)
+            );
+            if packed.len() < s.len() {
+                packed
+            } else {
+                s.to_string()
+            }
         }
         Err(_) => s.to_string(),
     }
@@ -220,7 +246,10 @@ fn unpack(s: &str) -> String {
     let Ok(gz) = base64::engine::general_purpose::STANDARD.decode(encoded) else {
         return s.to_string();
     };
-    if GzDecoder::new(gz.as_slice()).read_to_string(&mut text).is_err() {
+    if GzDecoder::new(gz.as_slice())
+        .read_to_string(&mut text)
+        .is_err()
+    {
         return s.to_string();
     }
     text
@@ -241,6 +270,8 @@ fn pack_opt<S: serde::Serializer>(s: &Option<String>, serializer: S) -> Result<S
     }
 }
 
-fn unpack_opt<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+fn unpack_opt<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
     Ok(Option::<String>::deserialize(deserializer)?.map(|s| unpack(&s)))
 }

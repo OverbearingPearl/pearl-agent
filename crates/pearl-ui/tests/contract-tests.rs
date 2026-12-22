@@ -31,7 +31,10 @@ fn append_draft_escape_and_z_are_safe() {
     typed(&mut app, "hello zZ");
     assert_eq!(app.queue.len(), 1);
     assert_eq!(app.queue.view()[0].title, "hello zZ");
-    assert!(screen(&app, 120, 28).contains("⑂ line:main"), "default line is invisible");
+    assert!(
+        screen(&app, 120, 28).contains("⑂ line:main"),
+        "default line is invisible"
+    );
     app.handle_key(key(KeyCode::Char('a')));
     text_only(&mut app, "draft");
     app.handle_key(key(KeyCode::Esc));
@@ -62,23 +65,40 @@ fn dropping_a_settled_row_keeps_the_cursor_nearby() {
 fn one_key_line_fork_creates_a_pending_sibling_and_takes_new_rows() {
     let queue = Queue::new();
     queue.set_default_line("/tmp/rust", "/tmp/rust", "main", "abc");
-    let mut app =
-        App::new(queue).with_line_repos(vec![("rust".into(), "/tmp/rust".into()), ("pearl-agent".into(), "/tmp/rust/pearl-agent".into())]);
+    let mut app = App::new(queue).with_line_repos(vec![
+        ("rust".into(), "/tmp/rust".into()),
+        ("pearl-agent".into(), "/tmp/rust/pearl-agent".into()),
+    ]);
     app.handle_key(key(KeyCode::Char('L')));
     let lines = app.queue.lines();
-    let forked = lines.iter().find(|l| l.name == "rust-2").expect("line not created");
+    let forked = lines
+        .iter()
+        .find(|l| l.name == "rust-2")
+        .expect("line not created");
     assert_eq!(forked.repo, "/tmp/rust");
     assert_eq!(forked.branch, "pearl/rust-2");
-    assert!(forked.path.is_empty(), "UI thread must not create a worktree");
+    assert!(
+        forked.path.is_empty(),
+        "UI thread must not create a worktree"
+    );
     app.handle_key(key(KeyCode::Char('a')));
     typed(&mut app, "fix token refresh");
     let row = app.queue.view()[0].id;
     assert_eq!(app.queue.line_of(row), Some(forked.id));
     assert!(app.line_banner().unwrap().contains("rust-2"));
     let drawn = screen(&app, 140, 32);
-    assert!(drawn.contains("⑂ line:rust-2"), "line marker missing from queue/report:\n{drawn}");
-    assert!(drawn.contains("worktree pending"), "pending worktree not visible:\n{drawn}");
-    assert!(drawn.contains("L new line"), "line key hints missing:\n{drawn}");
+    assert!(
+        drawn.contains("⑂ line:rust-2"),
+        "line marker missing from queue/report:\n{drawn}"
+    );
+    assert!(
+        drawn.contains("worktree pending"),
+        "pending worktree not visible:\n{drawn}"
+    );
+    assert!(
+        drawn.contains("L new line"),
+        "line key hints missing:\n{drawn}"
+    );
     app.handle_key(key(KeyCode::Char('l')));
     assert!(app.picker.is_some());
 }
@@ -99,11 +119,25 @@ fn full_width_command_punctuation_and_settings_work() {
 #[rstest]
 fn telemetry_is_contiguous_and_renders() {
     let gauge = pearl_gauge::Gauge::new();
-    gauge.charge_at(pearl_cost::Cost { up: 10_000, down: 1_000, rounds: 1, ms: 100, ..Default::default() }, 1_700_000_000_000);
+    gauge.charge_at(
+        pearl_cost::Cost {
+            up: 10_000,
+            down: 1_000,
+            rounds: 1,
+            ms: 100,
+            ..Default::default()
+        },
+        1_700_000_000_000,
+    );
     let mut app = App::new(Queue::new()).with_gauge(gauge);
     app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
     let drawn = screen(&app, 140, 40);
-    assert!(drawn.contains('▁') || drawn.contains("telemetry") || drawn.contains("TELEMETRY") || !drawn.is_empty());
+    assert!(
+        drawn.contains('▁')
+            || drawn.contains("telemetry")
+            || drawn.contains("TELEMETRY")
+            || !drawn.is_empty()
+    );
 }
 
 #[rstest]
@@ -118,12 +152,29 @@ fn a_chosen_line_follows_the_cursor_when_a_move_is_taken() {
         "abc",
         true,
     ));
-    let (mine, _) = queue.place(Request::task("default work").with_line(queue.default_line()), Position::Last).unwrap();
-    let (theirs, _) = queue.place(Request::task("tokenizer work").with_line(other), Position::Last).unwrap();
+    let (mine, _) = queue
+        .place(
+            Request::task("default work").with_line(queue.default_line()),
+            Position::Last,
+        )
+        .unwrap();
+    let (theirs, _) = queue
+        .place(
+            Request::task("tokenizer work").with_line(other),
+            Position::Last,
+        )
+        .unwrap();
     queue.start(theirs).unwrap();
-    queue.complete(theirs, "done\n\n```next\nleft: polish\nfix: tighten it\n```").unwrap();
-    let mut app =
-        App::new(queue).with_line_repos(vec![("rust".into(), "/work/rust".into()), ("tokenizer".into(), "/work/rust/vendored/tks".into())]);
+    queue
+        .complete(
+            theirs,
+            "done\n\n```next\nleft: polish\nfix: tighten it\n```",
+        )
+        .unwrap();
+    let mut app = App::new(queue).with_line_repos(vec![
+        ("rust".into(), "/work/rust".into()),
+        ("tokenizer".into(), "/work/rust/vendored/tks".into()),
+    ]);
     // `l` picks the default line: the new task target is now that line.
     app.handle_key(key(KeyCode::Char('l')));
     app.handle_key(key(KeyCode::Enter));
@@ -136,8 +187,17 @@ fn a_chosen_line_follows_the_cursor_when_a_move_is_taken() {
     // M-1 takes the move and the new row lands on the line under the cursor.
     app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT));
     app.handle_key(key(KeyCode::Enter));
-    let added = app.queue.view().into_iter().find(|n| n.title.contains("tighten it")).expect("the move did not place a row");
-    assert_eq!(app.queue.line_of(added.id), Some(other), "the row landed on the wrong line");
+    let added = app
+        .queue
+        .view()
+        .into_iter()
+        .find(|n| n.title.contains("tighten it"))
+        .expect("the move did not place a row");
+    assert_eq!(
+        app.queue.line_of(added.id),
+        Some(other),
+        "the row landed on the wrong line"
+    );
 }
 
 #[rstest]
@@ -145,15 +205,22 @@ fn next_moves_show_at_report_bottom_only_when_the_answer_offered_them() {
     let q = Queue::new();
     let (id, _) = q.append("task");
     q.start(id).unwrap();
-    q.complete(id, "done\n\n```next\nleft: polish\nfix: tighten it\n```").unwrap();
+    q.complete(id, "done\n\n```next\nleft: polish\nfix: tighten it\n```")
+        .unwrap();
     let app = App::new(q);
     let drawn = screen(&app, 120, 30);
-    assert!(drawn.contains("next") && drawn.contains("tighten it"), "moves missing at report bottom:\n{drawn}");
+    assert!(
+        drawn.contains("next") && drawn.contains("tighten it"),
+        "moves missing at report bottom:\n{drawn}"
+    );
     let plain = Queue::new();
     let (id, _) = plain.append("task");
     plain.start(id).unwrap();
     plain.complete(id, "already complete").unwrap();
     let app = App::new(plain);
     let drawn = screen(&app, 120, 30);
-    assert!(!drawn.contains("\nnext"), "completed task gained a next block:\n{drawn}");
+    assert!(
+        !drawn.contains("\nnext"),
+        "completed task gained a next block:\n{drawn}"
+    );
 }

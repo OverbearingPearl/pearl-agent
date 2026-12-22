@@ -79,7 +79,11 @@ pub enum Network {
 
 /// Whether this platform confines a command natively.
 pub fn native_available() -> bool {
-    cfg!(any(target_os = "macos", target_os = "linux", target_os = "windows"))
+    cfg!(any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "windows"
+    ))
 }
 
 /// A spawned child, whether the OS gave us a `std` handle or our own.
@@ -167,7 +171,8 @@ fn stdio(cmd: &mut std::process::Command, sink: Sink<'_>) -> io::Result<()> {
     cmd.stdin(std::process::Stdio::null());
     match sink {
         Sink::None => {
-            cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            cmd.stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
         }
         Sink::File(path) => {
             let said = std::fs::File::create(path)?;
@@ -215,7 +220,14 @@ pub fn already_confined() -> bool {
 /// Spawn `program` under `policy`, confined to writes under `root` where the
 /// policy allows them and to `network` for anything it opens. Returns the
 /// running child the caller can wait on.
-pub fn spawn(program: &str, args: &[String], policy: Policy, network: Network, root: &str, sink: Sink<'_>) -> io::Result<ConfinedChild> {
+pub fn spawn(
+    program: &str,
+    args: &[String],
+    policy: Policy,
+    network: Network,
+    root: &str,
+    sink: Sink<'_>,
+) -> io::Result<ConfinedChild> {
     spawn_with_scratch(program, args, policy, network, root, None, sink)
 }
 
@@ -242,7 +254,12 @@ pub fn spawn_with_scratch(
         let resolved = std::fs::canonicalize(root).unwrap_or_else(|_| root.into());
         let profile = seatbelt_profile_with_scratch(policy, network, &resolved, scratch);
         let mut cmd = std::process::Command::new("sandbox-exec");
-        cmd.arg("-p").arg(profile).arg(program).args(args).current_dir(&resolved).env(CONFINED_ENV, "1");
+        cmd.arg("-p")
+            .arg(profile)
+            .arg(program)
+            .args(args)
+            .current_dir(&resolved)
+            .env(CONFINED_ENV, "1");
         stdio(&mut cmd, sink)?;
         return cmd.spawn().map(ConfinedChild::Std);
     }
@@ -252,11 +269,13 @@ pub fn spawn_with_scratch(
             let _ = std::fs::File::create(path);
             let _ = windows::permit_report(root, &[path]);
         }
-        return windows::spawn_confined(program, args, policy, network, root, scratch, sink).map(ConfinedChild::Win);
+        return windows::spawn_confined(program, args, policy, network, root, scratch, sink)
+            .map(ConfinedChild::Win);
     }
     #[cfg(target_os = "linux")]
     {
-        return linux::spawn_confined(program, args, policy, network, root, scratch, sink).map(ConfinedChild::Std);
+        return linux::spawn_confined(program, args, policy, network, root, scratch, sink)
+            .map(ConfinedChild::Std);
     }
     #[allow(unreachable_code)]
     {
@@ -271,7 +290,12 @@ pub fn spawn_with_scratch(
 /// The words the OS uses when it refuses a write on the sandbox's behalf.
 /// A refusal is text on stderr and nothing else -- no exit code is reserved
 /// for it -- so the recogniser reads the words the OS itself uses.
-const REFUSALS: &[&str] = &["Operation not permitted", "Permission denied", "Read-only file system", "Access is denied"];
+const REFUSALS: &[&str] = &[
+    "Operation not permitted",
+    "Permission denied",
+    "Read-only file system",
+    "Access is denied",
+];
 
 /// The phrase that shows the OS refused a write, when `policy` could have
 /// refused one. `Full` confines nothing, so a refusal there came from the
@@ -307,8 +331,12 @@ pub fn startup_refusal(code: i32) -> Option<&'static str> {
         0xC000_0142 => Some(
             "the program never started: Windows refused to initialise it              (0xC0000142). Programs built against MSYS -- cat, grep, sed --              cannot start inside the sandbox; use the shell's own commands              (type, findstr, dir) or the read and search tools",
         ),
-        0xC000_0135 => Some("the program never started: a library it needs could not be read              (0xC0000135)"),
-        0xC000_0022 => Some("the program never started: the machine refused it access              (0xC0000022)"),
+        0xC000_0135 => Some(
+            "the program never started: a library it needs could not be read              (0xC0000135)",
+        ),
+        0xC000_0022 => Some(
+            "the program never started: the machine refused it access              (0xC0000022)",
+        ),
         _ => None,
     }
 }
@@ -329,12 +357,21 @@ pub fn refused(policy: Policy, words: &str) -> Option<&'static str> {
 /// to write, and the OS's phrase at the end. `None` for any other line.
 fn diagnostic(line: &str) -> Option<&'static str> {
     #[cfg(windows)]
-    if let Some(said) = REFUSALS.iter().copied().find(|said| line.trim().trim_end_matches('.') == said.trim_end_matches('.')) {
+    if let Some(said) = REFUSALS
+        .iter()
+        .copied()
+        .find(|said| line.trim().trim_end_matches('.') == said.trim_end_matches('.'))
+    {
         return Some(said);
     }
     let line = line.trim_end().trim_end_matches(['.', '\'', '"']);
-    let said = REFUSALS.iter().copied().find(|said| line.ends_with(&format!(": {said}")))?;
-    let head = line[..line.len() - said.len()].trim_end().strip_suffix(':')?;
+    let said = REFUSALS
+        .iter()
+        .copied()
+        .find(|said| line.ends_with(&format!(": {said}")))?;
+    let head = line[..line.len() - said.len()]
+        .trim_end()
+        .strip_suffix(':')?;
     let path = head.split_whitespace().next_back()?;
     if !(path.contains('.') || path.contains('/')) {
         return None;
@@ -356,8 +393,13 @@ fn diagnostic(line: &str) -> Option<&'static str> {
 pub fn denied_program(output: &str) -> Option<String> {
     output.lines().find_map(|line| {
         let line = line.trim_end().trim_end_matches(['.', '\'', '"']);
-        let said = REFUSALS.iter().copied().find(|said| line.ends_with(&format!(": {said}")))?;
-        let head = line[..line.len() - said.len()].trim_end().strip_suffix(':')?;
+        let said = REFUSALS
+            .iter()
+            .copied()
+            .find(|said| line.ends_with(&format!(": {said}")))?;
+        let head = line[..line.len() - said.len()]
+            .trim_end()
+            .strip_suffix(':')?;
         let path = head.split_whitespace().next_back()?;
         let named = std::path::Path::new(path);
         if !named.is_file() {
@@ -417,7 +459,9 @@ pub fn scratch_dirs() -> Vec<std::path::PathBuf> {
 /// These directories are named rather than the home being granted (ADR 128):
 /// the two tool caches, resolved, and nothing else.
 pub fn cache_dirs() -> Vec<std::path::PathBuf> {
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(std::path::PathBuf::from);
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from);
     let mut out: Vec<std::path::PathBuf> = Vec::new();
     fn add(out: &mut Vec<std::path::PathBuf>, p: std::path::PathBuf, keep_missing: bool) {
         if let Ok(real) = std::fs::canonicalize(&p)
@@ -437,7 +481,10 @@ pub fn cache_dirs() -> Vec<std::path::PathBuf> {
             }
         }
     }
-    if let Some(cargo) = std::env::var_os("CARGO_HOME").map(std::path::PathBuf::from).or_else(|| home.as_ref().map(|h| h.join(".cargo"))) {
+    if let Some(cargo) = std::env::var_os("CARGO_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| home.as_ref().map(|h| h.join(".cargo")))
+    {
         add(&mut out, cargo.join(".package-cache"), false);
         add(&mut out, cargo.join("registry"), false);
         add(&mut out, cargo.join("git"), false);
@@ -463,8 +510,9 @@ pub fn cache_dirs() -> Vec<std::path::PathBuf> {
 /// Cached per root: the answer costs processes, and this sits on the spawn
 /// path where the policy was measured in milliseconds.
 pub fn repository_dirs(root: &std::path::Path) -> Vec<std::path::PathBuf> {
-    static ASKED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Vec<std::path::PathBuf>>>> =
-        std::sync::OnceLock::new();
+    static ASKED: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Vec<std::path::PathBuf>>>,
+    > = std::sync::OnceLock::new();
     let asked = ASKED.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
     let key = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     if let Some(found) = asked.lock().ok().and_then(|seen| seen.get(&key).cloned()) {
@@ -523,12 +571,21 @@ fn repositories_of(tree: &std::path::Path) -> Vec<std::path::PathBuf> {
 /// that is what git prints. A grant on that path names no file a merge
 /// writes, so the entry is resolved to the directory it is checked out in.
 fn main_worktree_of(tree: &std::path::Path) -> Option<std::path::PathBuf> {
-    let out = crate::git_command().arg("-C").arg(tree).args(["worktree", "list", "--porcelain"]).output().ok()?;
+    let out = crate::git_command()
+        .arg("-C")
+        .arg(tree)
+        .args(["worktree", "list", "--porcelain"])
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
-    let first =
-        String::from_utf8_lossy(&out.stdout).lines().find_map(|line| line.strip_prefix("worktree ").map(|path| path.trim().to_string()))?;
+    let first = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("worktree ")
+                .map(|path| path.trim().to_string())
+        })?;
     let real = checkout_of(std::path::Path::new(&first))?;
     (real != tree).then_some(real)
 }
@@ -540,7 +597,12 @@ fn main_worktree_of(tree: &std::path::Path) -> Option<std::path::PathBuf> {
 /// a submodule under the superproject's `.git/modules/...` -- and only the
 /// checkout is a directory a merge writes into.
 fn checkout_of(entry: &std::path::Path) -> Option<std::path::PathBuf> {
-    let out = crate::git_command().arg("-C").arg(entry).args(["rev-parse", "--path-format=absolute", "--show-toplevel"]).output().ok()?;
+    let out = crate::git_command()
+        .arg("-C")
+        .arg(entry)
+        .args(["rev-parse", "--path-format=absolute", "--show-toplevel"])
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -555,7 +617,12 @@ fn git_dirs_of(tree: &std::path::Path) -> Vec<std::path::PathBuf> {
     let out = crate::git_command()
         .arg("-C")
         .arg(tree)
-        .args(["rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir"])
+        .args([
+            "rev-parse",
+            "--path-format=absolute",
+            "--absolute-git-dir",
+            "--git-common-dir",
+        ])
         .output();
     let Ok(out) = out else {
         return Vec::new();
@@ -584,7 +651,11 @@ fn git_dirs_of(tree: &std::path::Path) -> Vec<std::path::PathBuf> {
 /// the index, and nothing else in it is a directory that lives in another
 /// repository.
 fn gitlinks_of(tree: &std::path::Path) -> Vec<std::path::PathBuf> {
-    let out = crate::git_command().arg("-C").arg(tree).args(["ls-files", "-s", "-z"]).output();
+    let out = crate::git_command()
+        .arg("-C")
+        .arg(tree)
+        .args(["ls-files", "-s", "-z"])
+        .output();
     let Ok(out) = out else {
         return Vec::new();
     };
@@ -619,16 +690,27 @@ pub fn seatbelt_profile(policy: Policy, network: Network, root: &std::path::Path
 /// `ScratchOnly`. Seatbelt matches resolved paths, so the scratch root is
 /// canonicalised the same way the workspace root is at spawn.
 #[cfg(target_os = "macos")]
-pub fn seatbelt_profile_with_scratch(policy: Policy, network: Network, root: &std::path::Path, scratch: Option<&Path>) -> String {
+pub fn seatbelt_profile_with_scratch(
+    policy: Policy,
+    network: Network,
+    root: &std::path::Path,
+    scratch: Option<&Path>,
+) -> String {
     let mut profile = String::from("(version 1)(deny default)(allow process*)(allow file-read*)");
     if policy == Policy::ScratchOnly {
         if let Some(dir) = scratch {
             let real = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-            profile.push_str(&format!("(allow file-write* (subpath \"{}\"))", real.to_string_lossy()));
+            profile.push_str(&format!(
+                "(allow file-write* (subpath \"{}\"))",
+                real.to_string_lossy()
+            ));
         }
     }
     if policy == Policy::WorkspaceWrite {
-        profile.push_str(&format!("(allow file-write* (subpath \"{}\"))", root.to_string_lossy()));
+        profile.push_str(&format!(
+            "(allow file-write* (subpath \"{}\"))",
+            root.to_string_lossy()
+        ));
         for dir in repository_dirs(root) {
             let d = dir.to_string_lossy();
             profile.push_str(&format!("(allow file-write* (subpath \"{d}\"))"));
@@ -652,7 +734,9 @@ pub fn seatbelt_profile_with_scratch(policy: Policy, network: Network, root: &st
              (allow network-inbound (local ip \"localhost:*\"))\
              (allow network-outbound (remote ip \"localhost:*\"))",
         ),
-        Network::Any => profile.push_str("(allow network-bind)(allow network-inbound)(allow network-outbound)"),
+        Network::Any => {
+            profile.push_str("(allow network-bind)(allow network-inbound)(allow network-outbound)")
+        }
     }
     profile.push_str("(allow sysctl-read)(allow mach-lookup)");
     profile
