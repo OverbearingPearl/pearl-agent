@@ -928,3 +928,30 @@ fn given_a_pending_line_for_a_repo_spelled_with_a_trailing_slash_when_it_is_ensu
         "matching the same repo invalidated every cached view"
     );
 }
+
+#[rstest]
+fn reading_a_line_or_a_task_does_not_invalidate_cached_views() {
+    let q = Queue::new();
+    let default = q.default_line();
+    let (id, _) = q.append("work");
+    let before = q.revision();
+
+    assert!(q.has_line(default), "the default line was not found");
+    assert!(
+        !q.has_line(pearl_core::NodeId::new()),
+        "an unplaced id read as a line"
+    );
+    assert_eq!(
+        q.with_task(id, |node| node.map(|n| n.state)),
+        Some(NodeState::Queued)
+    );
+    assert!(
+        q.with_task(pearl_core::NodeId::new(), |node| node.is_none()),
+        "a missing task read as present"
+    );
+    assert_eq!(
+        q.revision(),
+        before,
+        "reading a line or a task invalidated every cached view"
+    );
+}

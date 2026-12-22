@@ -1620,7 +1620,9 @@ impl App {
             self.notice = Some(String::from("thinking: nothing is focused"));
             return;
         };
-        let has = self.queue.get(id).and_then(|n| n.reasoning).is_some();
+        let has = self
+            .queue
+            .with_task(id, |node| node.is_some_and(|n| n.reasoning.is_some()));
         if !has {
             self.notice = Some(String::from("no thinking recorded for this task"));
             return;
@@ -1660,10 +1662,10 @@ impl App {
     }
 
     fn title_of(&self, id: NodeId) -> String {
-        self.queue
-            .get(id)
-            .map(|n| n.title.clone())
-            .unwrap_or_else(|| String::from("that row"))
+        self.queue.with_task(id, |node| {
+            node.map(|n| n.title.clone())
+                .unwrap_or_else(|| String::from("that row"))
+        })
     }
 
     /// The line whose worktree the focused row works in, falling back to the
@@ -1680,7 +1682,7 @@ impl App {
     pub fn expanded_line(&self) -> Option<NodeId> {
         self.focused()
             .and_then(|id| self.queue.line_of(id))
-            .or_else(|| self.active_line.filter(|id| self.queue.line(*id).is_some()))
+            .or_else(|| self.active_line.filter(|id| self.queue.has_line(*id)))
             .or_else(|| Some(self.queue.default_line()))
     }
 
@@ -1759,7 +1761,7 @@ impl App {
         self.focused()
             .filter(|id| self.auto_placed != Some(*id))
             .and_then(|id| self.queue.line_of(id))
-            .or_else(|| self.active_line.filter(|id| self.queue.line(*id).is_some()))
+            .or_else(|| self.active_line.filter(|id| self.queue.has_line(*id)))
             .or_else(|| Some(self.queue.default_line()))
     }
 
@@ -1834,22 +1836,25 @@ impl App {
             )
         };
         fn first_below(queue: &Queue, id: NodeId, waited: bool) -> Option<NodeId> {
-            let node = queue.get(id)?;
-            let over = matches!(
-                node.state,
-                NodeState::Done | NodeState::Failed | NodeState::Cancelled
-            );
-            if over || (node.held && !waited) {
-                return None;
-            }
-            Some(id)
+            queue.with_task(id, |node| {
+                let node = node?;
+                let over = matches!(
+                    node.state,
+                    NodeState::Done | NodeState::Failed | NodeState::Cancelled
+                );
+                if over || (node.held && !waited) {
+                    return None;
+                }
+                Some(id)
+            })
         }
         fn first_movable(queue: &Queue, id: NodeId) -> Option<NodeId> {
             first_below(queue, id, false).or_else(|| first_below(queue, id, true))
         }
         let scope = self.focus_scope();
         let focus = self.queue.focus();
-        let current = focus.and_then(|id| self.queue.get(id).map(|n| (id, n.state)));
+        let current =
+            focus.and_then(|id| self.queue.with_task(id, |node| node.map(|n| (id, n.state))));
         let visible = self.queue.focus_in(scope);
         if let Some((id, state)) = current
             && visible == Some(id)
@@ -1885,7 +1890,7 @@ impl App {
             self.seen = self
                 .queue
                 .focus()
-                .and_then(|id| self.queue.get(id).map(|n| (id, n.state)));
+                .and_then(|id| self.queue.with_task(id, |node| node.map(|n| (id, n.state))));
             return;
         }
         // No row under the cursor, or the line view hides the one that was.
@@ -1925,7 +1930,7 @@ impl App {
         self.seen = self
             .queue
             .focus()
-            .and_then(|id| self.queue.get(id).map(|n| (id, n.state)));
+            .and_then(|id| self.queue.with_task(id, |node| node.map(|n| (id, n.state))));
     }
 
     /// Close what is open, or leave when nothing is. The order is the order a

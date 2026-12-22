@@ -431,6 +431,11 @@ impl Queue {
         self.tree().lines.iter().find(|line| line.id == id).cloned()
     }
 
+    /// Whether a fixed work line with this id exists, without copying it.
+    pub fn has_line(&self, id: NodeId) -> bool {
+        self.tree().lines.iter().any(|line| line.id == id)
+    }
+
     /// Add a fixed work line, or replace the one with its id.
     pub fn add_line(&self, line: Line) -> NodeId {
         let mut tree = self.tree();

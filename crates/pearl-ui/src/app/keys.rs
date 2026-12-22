@@ -507,7 +507,7 @@ impl App {
             KeyCode::Char('l') => self.open_picker(Pick::Lines),
             KeyCode::Char('s') => {
                 if let Some(id) = self.target("steer") {
-                    match self.queue.get(id).map(|n| n.state) {
+                    match self.queue.with_task(id, |node| node.map(|n| n.state)) {
                         Some(NodeState::AwaitingInput) => self.prompt(InputKind::Answer(id)),
                         Some(NodeState::Queued) | Some(NodeState::Running) => {
                             self.prompt(InputKind::Steer(id))
@@ -533,7 +533,7 @@ impl App {
             }
             KeyCode::Char('r') => {
                 if let Some(id) = self.target("rewrite") {
-                    match self.queue.get(id).map(|n| n.state) {
+                    match self.queue.with_task(id, |node| node.map(|n| n.state)) {
                         Some(NodeState::Queued)
                         | Some(NodeState::Running)
                         | Some(NodeState::Paused)
@@ -563,10 +563,11 @@ impl App {
             }
             KeyCode::Char(' ') => {
                 if let Some(id) = self.target("pause") {
-                    let stopped = matches!(
-                        self.queue.get(id).map(|n| (n.state, n.held)),
-                        Some((NodeState::Paused, _)) | Some((NodeState::Queued, true))
-                    );
+                    let stopped = self.queue.with_task(id, |node| {
+                        node.is_some_and(|n| {
+                            n.state == NodeState::Paused || (n.state == NodeState::Queued && n.held)
+                        })
+                    });
                     let outcome = if stopped {
                         self.queue.run(id)
                     } else {
@@ -987,22 +988,25 @@ impl App {
         let Some(id) = self.target(verb) else {
             return;
         };
-        let Some(node) = self.queue.get(id) else {
+        let Some(doc) = self.queue.with_task(id, |node| {
+            let node = node?;
+            let mut doc = String::new();
+            doc.push_str(&node.title);
+            doc.push('\n');
+            for notice in &node.notices {
+                doc.push_str("note: ");
+                doc.push_str(notice);
+                doc.push('\n');
+            }
+            if let Some(result) = &node.result {
+                doc.push('\n');
+                doc.push_str(pearl_core::next::split(result).0);
+                doc.push('\n');
+            }
+            Some(doc)
+        }) else {
             return;
         };
-        let mut doc = String::new();
-        doc.push_str(&node.title);
-        doc.push('\n');
-        for notice in &node.notices {
-            doc.push_str("note: ");
-            doc.push_str(notice);
-            doc.push('\n');
-        }
-        if let Some(result) = &node.result {
-            doc.push('\n');
-            doc.push_str(pearl_core::next::split(result).0);
-            doc.push('\n');
-        }
         self.pending_copy = Some(doc);
         self.notice = Some(String::from("copying..."));
     }

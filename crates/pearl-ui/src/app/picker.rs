@@ -462,11 +462,10 @@ impl App {
             ));
             return;
         };
-        if self
-            .queue
-            .get(id)
-            .is_some_and(|node| node.state == NodeState::Running)
-        {
+        let running = self.queue.with_task(id, |node| {
+            node.is_some_and(|n| n.state == NodeState::Running)
+        });
+        if running {
             self.notice = Some(String::from(
                 "line: a running row cannot move; wait for it to settle first",
             ));
@@ -575,7 +574,9 @@ impl App {
         text: String,
         pictures: Vec<StagedImage>,
     ) {
-        let settled = self.queue.get(aim).map(|n| n.is_settled()).unwrap_or(true);
+        let settled = self
+            .queue
+            .with_task(aim, |node| node.map(|n| n.is_settled()).unwrap_or(true));
         if !settled {
             self.keep_draft(kind, text, pictures);
             return;
@@ -1114,10 +1115,14 @@ impl App {
                 self.line_view = LineView::Auto;
             }
         }
-        let waits = landed.and_then(|id| self.queue.get(id)).is_some_and(|n| {
-            n.state == NodeState::Paused
-                || (n.state == NodeState::Queued && n.held)
-                || n.state == NodeState::AwaitingInput
+        let waits = landed.is_some_and(|id| {
+            self.queue.with_task(id, |node| {
+                node.is_some_and(|n| {
+                    n.state == NodeState::Paused
+                        || (n.state == NodeState::Queued && n.held)
+                        || n.state == NodeState::AwaitingInput
+                })
+            })
         });
         let said = match verb {
             "append" => "added",
