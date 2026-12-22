@@ -2048,6 +2048,17 @@ fn help_and_telemetry_open_over_a_put_down_draft() {
 }
 
 #[rstest]
+fn modified_question_mark_does_not_open_the_key_screen() {
+    let mut app = app_with_keys(Keys::Vim, Queue::new());
+    app.handle_key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::CONTROL));
+    assert!(!app.help, "C-? opened the key screen");
+    app.handle_key(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::ALT));
+    assert!(!app.help, "M-? opened the key screen");
+    app.handle_key(key(KeyCode::Char('?')));
+    assert!(app.help, "bare ? stopped opening the key screen");
+}
+
+#[rstest]
 fn question_mark_and_d_stay_text_in_a_focused_draft() {
     let mut app = App::new(Queue::new());
     app.handle_key(key(KeyCode::Char('a')));

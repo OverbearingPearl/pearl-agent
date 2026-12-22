@@ -88,7 +88,11 @@ impl App {
         // A put-down draft leaves the keys on the queue, so help and
         // telemetry open over it just as they do with no draft at all.
         let queue_keys = !matches!(&self.mode, Mode::Input(input) if input.focused);
-        if key.code == KeyCode::Char('?') && queue_keys {
+        if key.code == KeyCode::Char('?')
+            && !key.modifiers.contains(KeyModifiers::CONTROL)
+            && !meta(key.modifiers)
+            && queue_keys
+        {
             self.abandon_chord();
             self.help = true;
             self.help_at = 0;
