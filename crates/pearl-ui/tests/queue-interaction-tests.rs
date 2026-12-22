@@ -674,6 +674,28 @@ fn typing_after_the_picture_picker_takes_its_prompt_down() {
 }
 
 #[rstest]
+fn a_new_line_flash_uses_the_line_marker_glyph() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char('L')));
+    let drawn = screen(&app, 100, 30);
+    let flash_line = drawn
+        .lines()
+        .find(|line| line.contains('\u{26a1}'))
+        .expect("the new-line flash is not on screen");
+    assert!(
+        flash_line.contains("\u{2442} line:"),
+        "the new-line flash lost the line marker glyph: {flash_line:?}"
+    );
+    assert!(
+        !flash_line.contains('\u{2382}'),
+        "the new-line flash used the wrong glyph: {flash_line:?}"
+    );
+}
+
+#[rstest]
 fn an_unbound_default_line_does_not_show_an_empty_branch_or_pending_worktree() {
     let mut app = App::new(Queue::new());
     app.handle_key(key(KeyCode::Char('a')));

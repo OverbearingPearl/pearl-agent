@@ -1696,7 +1696,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     if let Some(id) = app.flashing_line()
         && let Some(line) = queue.line(id)
     {
-        let badge = format!(" ⚡ ⎂ line:{} ", line.name);
+        let badge = format!(" ⚡ ⑂ line:{} ", line.name);
         let width = crate::fit::width_of(&badge).min(area.width.saturating_sub(1) as usize) as u16;
         let badge_line = Line::from(Span::styled(badge, style::marked()));
         frame.render_widget(
