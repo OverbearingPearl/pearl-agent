@@ -1860,11 +1860,11 @@ dependencies = [
 
 [[package]]
 name = "pearl-input"
-version = "0.1.0"
+version = "0.13.0"
 dependencies = [
  "pearl-text",
  "pearl-tui",
- "pearl-vim",
+ "pearl-vim 0.2.5",
  "unicode-width",
 ]
 
@@ -2004,9 +2004,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "pearl-terminal"
+version = "0.1.1"
+source = "git+https://github.com/OverbearingPearl/pearl-terminal.git?rev=7a9bd5e05ef197fa0242a0f02e2b38fdc0341034#7a9bd5e05ef197fa0242a0f02e2b38fdc0341034"
+dependencies = [
+ "crossterm",
+ "futures",
+ "libc",
+]
+
+[[package]]
 name = "pearl-text"
-version = "0.1.5"
-source = "git+https://github.com/OverbearingPearl/pearl-text.git#ba53ade13f135a27cd541048cc3a87e3389ef516"
+version = "0.1.6"
+source = "git+https://github.com/OverbearingPearl/pearl-text.git#3a1aa16145bad313e72d2c433aa301cbadaccbdd"
 
 [[package]]
 name = "pearl-tools"
@@ -2023,10 +2033,10 @@ dependencies = [
 
 [[package]]
 name = "pearl-tui"
-version = "0.1.0"
+version = "0.13.0"
 dependencies = [
  "crossterm",
- "pearl-terminal",
+ "pearl-terminal 0.1.1",
  "ratatui",
  "unicode-width",
 ]
@@ -2049,11 +2059,11 @@ dependencies = [
  "pearl-price",
  "pearl-sandbox",
  "pearl-settings",
- "pearl-terminal",
+ "pearl-terminal 0.1.0",
  "pearl-text",
  "pearl-tools",
  "pearl-tui",
- "pearl-vim",
+ "pearl-vim 0.2.4",
  "ratatui",
  "rstest",
  "serde_json",
@@ -2066,6 +2076,15 @@ dependencies = [
 name = "pearl-vim"
 version = "0.2.4"
 source = "git+https://github.com/OverbearingPearl/pearl-vim.git?rev=6e108028212ba16ff3dcf4d7e35f149d27b14e5f#6e108028212ba16ff3dcf4d7e35f149d27b14e5f"
+dependencies = [
+ "pearl-text",
+ "unicode-width",
+]
+
+[[package]]
+name = "pearl-vim"
+version = "0.2.5"
+source = "git+https://github.com/OverbearingPearl/pearl-vim.git?rev=7ab05eb14c650970a14dccc0274ea705840603cd#7ab05eb14c650970a14dccc0274ea705840603cd"
 dependencies = [
  "pearl-text",
  "unicode-width",
