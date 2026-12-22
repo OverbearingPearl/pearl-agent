@@ -380,3 +380,31 @@ fn given_focus_elsewhere_when_a_row_continues_another_then_it_lands_directly_aft
     assert_eq!(ids, vec![first, next, second, third]);
     assert_eq!(q.get(next).unwrap().opened_after, Some(first));
 }
+
+#[rstest]
+fn given_blank_steering_when_steered_then_it_is_refused_without_touching_the_row(running: (Queue, pearl_core::NodeId)) {
+    let (q, id) = running;
+    let refused = q.steer(id, "   \n\t");
+    assert!(matches!(refused, Err(QueueError::Empty)), "blank steering was accepted: {refused:?}");
+    assert!(q.get(id).unwrap().steering.is_empty(), "blank steering reached the row");
+}
+
+#[rstest]
+fn given_blank_redirect_when_a_queued_row_is_rewritten_then_it_keeps_its_words(empty: Queue) {
+    let (id, _) = empty.append("the words");
+    let refused = empty.redirect(id, "  ");
+    assert!(matches!(refused, Err(QueueError::Empty)), "blank redirect was accepted: {refused:?}");
+    assert_eq!(empty.get(id).unwrap().title, "the words", "a refused redirect changed the title");
+}
+
+#[rstest]
+fn given_blank_answer_when_a_question_is_waiting_then_the_question_still_waits(running: (Queue, pearl_core::NodeId)) {
+    let (q, id) = running;
+    q.ask(id, "which file?").unwrap();
+    let refused = q.answer(id, "\t ");
+    assert!(matches!(refused, Err(QueueError::Empty)), "blank answer was accepted: {refused:?}");
+    let node = q.get(id).unwrap();
+    assert_eq!(node.state, NodeState::AwaitingInput, "a refused answer resumed the task");
+    assert_eq!(node.question.as_deref(), Some("which file?"), "a refused answer dropped the question");
+    assert!(node.steering.is_empty(), "a refused answer reached steering");
+}

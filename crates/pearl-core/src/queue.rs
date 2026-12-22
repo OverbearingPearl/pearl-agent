@@ -1132,7 +1132,11 @@ impl Tree {
         if !Verb::Steer.accepts(state, false) {
             return Err(Verb::Steer.wrong_state(id, state));
         }
-        self.node_mut(id)?.steering.push(Steering { text: text.into() });
+        let text = text.into();
+        if text.trim().is_empty() {
+            return Err(QueueError::Empty);
+        }
+        self.node_mut(id)?.steering.push(Steering { text });
         Ok(vec![])
     }
 
@@ -1183,20 +1187,21 @@ impl Tree {
 
     fn redirect(&mut self, id: NodeId, new_title: impl Into<String>) -> Result<Vec<Event>> {
         let state = self.node(id)?.state;
-        let new_title = new_title.into();
-        match state {
-            NodeState::Queued => {
-                self.node_mut(id)?.title = new_title.clone();
-                Ok(vec![Event::Redirected { id, title: new_title }])
-            }
-            NodeState::Running | NodeState::Paused | NodeState::AwaitingInput => {
-                let n = self.node_mut(id)?;
-                n.title = new_title.clone();
-                n.steering.push(Steering { text: format!("New objective: {new_title}. Re-plan around it, keeping completed work.") });
-                Ok(vec![Event::Redirected { id, title: new_title }])
-            }
-            _ => Err(Verb::Rewrite.wrong_state(id, state)),
+        if !Verb::Rewrite.accepts(state, false) {
+            return Err(Verb::Rewrite.wrong_state(id, state));
         }
+        let new_title = new_title.into();
+        if new_title.trim().is_empty() {
+            return Err(QueueError::Empty);
+        }
+        if state == NodeState::Queued {
+            self.node_mut(id)?.title = new_title.clone();
+            return Ok(vec![Event::Redirected { id, title: new_title }]);
+        }
+        let n = self.node_mut(id)?;
+        n.title = new_title.clone();
+        n.steering.push(Steering { text: format!("New objective: {new_title}. Re-plan around it, keeping completed work.") });
+        Ok(vec![Event::Redirected { id, title: new_title }])
     }
 
     fn start(&mut self, id: NodeId) -> Result<Vec<Event>> {
@@ -1256,6 +1261,10 @@ impl Tree {
 
     fn answer(&mut self, id: NodeId, text: impl Into<String>) -> Result<Vec<Event>> {
         self.expect(id, NodeState::AwaitingInput, "awaiting-input")?;
+        let text = text.into();
+        if text.trim().is_empty() {
+            return Err(QueueError::Empty);
+        }
         self.node_mut(id)?.question = None;
         let mut events = vec![self.set_state(id, NodeState::Running)?];
         events.extend(self.steer(id, text)?);
