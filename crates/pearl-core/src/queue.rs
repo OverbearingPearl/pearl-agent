@@ -133,6 +133,11 @@ impl<'a> ViewRows<'a> {
         self.ids.len()
     }
 
+    /// How many fixed work lines the queue carries, borrowed under the view.
+    pub fn line_count(&self) -> usize {
+        self.tree.lines.len()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.ids.is_empty()
     }
@@ -180,6 +185,18 @@ impl<'a> ViewRows<'a> {
         let at = self.tree.nodes.get(&id)?.line.or(self.tree.default_line)?;
         self.tree.lines.iter().find(|line| line.id == at)
     }
+
+    /// The line whose serial queue the overview expands: the focused row's
+    /// line, else the active target, else the default line.
+    pub fn expanded_line(&self, active: Option<NodeId>) -> Option<NodeId> {
+        let default = self.tree.default_line.or_else(|| self.tree.lines.first().map(|line| line.id));
+        self.tree
+            .focus
+            .and_then(|id| self.tree.nodes.get(&id))
+            .and_then(|node| node.line.or(self.tree.default_line))
+            .or_else(|| active.filter(|id| self.tree.lines.iter().any(|line| line.id == *id)))
+            .or(default)
+    }
 }
 
 impl Queue {
@@ -214,6 +231,17 @@ impl Queue {
         let tree: &Tree = &guard;
         let ids = tree.visible_ids();
         read(ViewRows { tree, ids })
+    }
+
+    /// Read the focused node under the tree lock, if the cursor is on one.
+    pub fn with_focused_task<R>(&self, read: impl FnOnce(Option<&Node>) -> R) -> R {
+        let tree = self.tree();
+        read(tree.focus.and_then(|id| tree.nodes.get(&id)))
+    }
+
+    /// How many fixed work lines the queue carries.
+    pub fn line_count(&self) -> usize {
+        self.tree().lines.len()
     }
 
     /// The last `last` settled rows that spent a round, priced or not.
@@ -1020,7 +1048,7 @@ impl Tree {
             None => default,
         };
         let id = NodeId::new();
-        let title = request.title.clone();
+        let title = request.title;
         let mut node = Node::new(id, Some(line), title.clone());
         node.key = request.key.clone();
         node.serial = self.stamped();
