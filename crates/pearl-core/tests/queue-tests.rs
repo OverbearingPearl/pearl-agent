@@ -408,3 +408,55 @@ fn given_blank_answer_when_a_question_is_waiting_then_the_question_still_waits(r
     assert_eq!(node.question.as_deref(), Some("which file?"), "a refused answer dropped the question");
     assert!(node.steering.is_empty(), "a refused answer reached steering");
 }
+
+#[rstest]
+fn given_a_cancelled_held_row_when_retried_then_it_is_dispatchable_again() {
+    let q = Queue::new();
+    let (id, _) = q.place_held(Request::task("the held work"), Position::Last).unwrap();
+    q.cancel(id).unwrap();
+    q.retry(id).unwrap();
+    let node = q.get(id).unwrap();
+    assert_eq!(node.state, NodeState::Queued);
+    assert!(!node.held, "a retried row stayed held and the scheduler skipped it");
+    assert_eq!(q.next_queued(), Some(id));
+}
+
+#[rstest]
+fn given_a_cancelled_paused_row_when_retried_then_stale_run_state_is_cleared() {
+    let q = Queue::new();
+    let (id, _) = q.append("the work");
+    q.start(id).unwrap();
+    q.note(id, "old activity").unwrap();
+    q.hold(id, "halfway").unwrap();
+    q.leave(id, "old handover").unwrap();
+    q.cancel(id).unwrap();
+    q.retry(id).unwrap();
+    let node = q.get(id).unwrap();
+    assert!(node.frame.is_none(), "a retried row kept its old frame");
+    assert!(node.activity.is_none(), "a retried row kept its old activity");
+    assert!(node.handover.is_none(), "a retried row kept its old handover");
+}
+
+#[rstest]
+fn given_a_cancelled_waiting_row_when_retried_then_the_old_question_is_gone() {
+    let q = Queue::new();
+    let (id, _) = q.append("the work");
+    q.start(id).unwrap();
+    q.ask(id, "which file?").unwrap();
+    q.cancel(id).unwrap();
+    q.retry(id).unwrap();
+    assert!(q.get(id).unwrap().question.is_none(), "a retried row kept the old question");
+}
+
+#[rstest]
+fn given_a_cancelled_queued_row_with_steering_when_retried_then_old_steering_is_gone() {
+    let q = Queue::new();
+    let (id, _) = q.append("the work");
+    q.steer(id, "old direction").unwrap();
+    q.cancel(id).unwrap();
+    q.retry(id).unwrap();
+    assert!(
+        q.get(id).unwrap().steering.is_empty(),
+        "a retried row replayed steering that belonged to the cancelled run"
+    );
+}

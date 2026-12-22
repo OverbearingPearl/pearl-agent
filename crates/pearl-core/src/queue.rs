@@ -1322,6 +1322,12 @@ impl Tree {
         let n = self.node_mut(id)?;
         n.error = None;
         n.result = None;
+        n.held = false;
+        n.steering.clear();
+        n.frame = None;
+        n.question = None;
+        n.activity = None;
+        n.handover = None;
         Ok(vec![self.set_state(id, NodeState::Queued)?])
     }
 
