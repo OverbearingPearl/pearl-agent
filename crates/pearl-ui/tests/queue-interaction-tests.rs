@@ -2456,3 +2456,34 @@ fn ending_the_key_screen_leaves_scroll_where_the_glass_can_return() {
     app.handle_key(key(KeyCode::Home));
     assert_eq!(app.help_at, 0, "Home did not return to the top of help");
 }
+
+#[rstest]
+fn a_taller_glass_does_not_swallow_the_first_step_back_up_telemetry() {
+    let mut app = App::new(Queue::new());
+    app.telemetry = true;
+
+    let _ = screen(&app, 120, 10);
+    let total = app.telemetry_total.get();
+    let page = app.telemetry_page.get();
+    let last = total.saturating_sub(page);
+    assert!(last > 2, "fixture dashboard must scroll");
+    app.handle_key(key(KeyCode::End));
+    assert_eq!(app.telemetry_at, last, "End did not reach the last page");
+
+    // Grow the glass while the dashboard is open. The stored offset is now
+    // past the new end; the first Up must move from what the glass shows.
+    let _ = screen(&app, 120, 20);
+    let total = app.telemetry_total.get();
+    let page = app.telemetry_page.get();
+    let taller = total.saturating_sub(page);
+    assert!(
+        taller > 2 && taller < last,
+        "fixture must still scroll and have a shorter last page"
+    );
+    app.handle_key(key(KeyCode::Up));
+    assert_eq!(
+        app.telemetry_at,
+        taller - 1,
+        "a taller glass swallowed the first Up after End"
+    );
+}

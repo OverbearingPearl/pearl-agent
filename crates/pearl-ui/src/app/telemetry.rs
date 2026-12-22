@@ -362,7 +362,11 @@ impl App {
         };
         let page = self.telemetry_page.get().max(1);
         let last = total.saturating_sub(page);
-        self.telemetry_at = ((self.telemetry_at as isize + line).max(0) as usize).min(last);
+        // Clamp the stored offset before moving, too: the glass may have grown
+        // since the last draw, and a raw offset past the new end would swallow
+        // the first step back up.
+        let current = self.telemetry_at.min(last);
+        self.telemetry_at = ((current as isize + line).max(0) as usize).min(last);
         true
     }
 
