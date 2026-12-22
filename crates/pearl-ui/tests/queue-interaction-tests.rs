@@ -2309,3 +2309,67 @@ fn v_without_a_visible_focused_row_does_not_open_an_empty_reader() {
     app.handle_key(key(KeyCode::Char('v')));
     assert!(!app.read, "v read a row hidden by the running-lines view");
 }
+
+/// Type a draft made of eight rows and leave the caret in the middle, so
+/// Emacs `C-l` ("middle") and the ordinary following view land on different
+/// rows and the difference is visible through `draft_placed`.
+fn draft_ready_to_recenter(app: &mut App) {
+    app.handle_key(key(KeyCode::Char('a')));
+    for n in 0..8 {
+        if n > 0 {
+            app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL));
+        }
+        type_text(app, &format!("zzq{n}"));
+    }
+    for _ in 0..4 {
+        app.handle_key(key(KeyCode::Up));
+    }
+}
+
+#[rstest]
+fn c_l_placement_does_not_leak_past_the_key_or_the_draft() {
+    let (queue, ids) = rows(&["first"]);
+    queue.focus_on(ids[0]).unwrap();
+    let mut app = app_with_keys(Keys::Emacs, queue);
+
+    draft_ready_to_recenter(&mut app);
+    app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
+    let placed = app.draft_placed(40, 4).expect("draft is open");
+    assert_eq!(
+        placed.caret.0, 2,
+        "C-l did not put the caret's row in the middle"
+    );
+
+    // Any other key returns the view to following the caret.
+    app.handle_key(key(KeyCode::Left));
+    let placed = app.draft_placed(40, 4).expect("draft is open");
+    assert_eq!(
+        placed.caret.0, 3,
+        "the view kept the old placement after another key"
+    );
+
+    // End the draft with Enter. A draft opened next must start following the
+    // caret, not inherit this one's placement. Seed the next draft directly
+    // so no typed key can hide a stale placement by resetting it as a side
+    // effect: a prefilled draft is where a leak would be seen.
+    app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
+    assert_eq!(app.draft_placed(40, 4).unwrap().caret.0, 2);
+    app.handle_key(key(KeyCode::Enter));
+    app.mode = Mode::Input(Input::new(InputKind::Append, "a\nb\nc\nd\ne\nf\ng\nh"));
+    if let Mode::Input(input) = &mut app.mode {
+        input.draft.set_caret(6);
+    }
+    let placed = app.draft_placed(40, 4).expect("fresh draft is open");
+    assert_eq!(placed.caret.0, 3, "the placement leaked across a submit");
+
+    // The same must hold when the draft is only put down and taken back.
+    app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
+    assert_eq!(app.draft_placed(40, 4).unwrap().caret.0, 2);
+    app.handle_key(key(KeyCode::Esc));
+    app.handle_key(key(KeyCode::Tab));
+    let placed = app.draft_placed(40, 4).expect("draft is back");
+    assert_eq!(
+        placed.caret.0, 3,
+        "the placement leaked across put-down and Tab"
+    );
+}

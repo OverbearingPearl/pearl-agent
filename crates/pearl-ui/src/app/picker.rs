@@ -521,6 +521,7 @@ impl App {
             None => format!("model id {where_} serves"),
         });
         self.mode = Mode::Input(Input::new(InputKind::ModelOf { row, endpoint }, model));
+        self.recenter = None;
     }
 
     /// The first stage, typed: an address the list did not have.
@@ -537,6 +538,7 @@ impl App {
             "the address this row sends requests to -- two examples:",
         ));
         self.mode = Mode::Input(Input::new(InputKind::Endpoint(row), endpoint));
+        self.recenter = None;
     }
 
     pub(super) fn prompt(&mut self, kind: InputKind) {
@@ -555,6 +557,7 @@ impl App {
             _ => String::new(),
         };
         self.mode = Mode::Input(Input::new(kind, buffer));
+        self.recenter = None;
     }
 
     /// Hold a refused sentence -- as a task of its own, if the row has settled.
@@ -616,6 +619,7 @@ impl App {
         input.pictures = pictures;
         input.focused = false;
         self.mode = Mode::Input(input);
+        self.recenter = None;
         self.notice = Some(match self.notice.take() {
             Some(notice) if !notice.contains(said) => format!("{notice} -- {said}"),
             Some(notice) => notice,
@@ -853,6 +857,7 @@ impl App {
     pub(super) fn commit_input(&mut self) {
         self.completion = None;
         self.picture_picker = false;
+        self.recenter = None;
         let repeat_notice = self
             .notice
             .clone()

@@ -22,6 +22,12 @@ impl App {
     /// ends at `handle_key`, which is where the page learns whether the
     /// task under it is still the same task.
     pub(super) fn answer_key(&mut self, key: KeyEvent) {
+        // A placement belongs to the key that asked for it. Taking it here,
+        // before any branch can consume the key, is what makes "any other key
+        // returns the view to following the caret" true for the host verbs
+        // and the early paths too -- a draft that ends or is put down cannot
+        // hand its placement to the next one.
+        let recenter = self.recenter.take();
         let mut key = spelled(key);
         if !matches!(&self.mode, Mode::Input(input) if input.focused) {
             key = super::ime(key);
@@ -137,7 +143,7 @@ impl App {
             return;
         }
         match &mut self.mode {
-            Mode::Input(input) if input.focused => self.handle_input_key(key),
+            Mode::Input(input) if input.focused => self.handle_input_key(key, recenter),
             _ => self.handle_normal_key(key),
         }
     }
@@ -607,7 +613,11 @@ impl App {
     /// `pearl-emacs` and `pearl-vim`, and this function is the host's half of
     /// the bargain: it hands the key over, and it does the two things an
     /// editor cannot do alone -- hand the form in, put it down when told.
-    pub(super) fn handle_input_key(&mut self, key: KeyEvent) {
+    pub(super) fn handle_input_key(
+        &mut self,
+        key: KeyEvent,
+        recenter: Option<draft::CaretPlacement>,
+    ) {
         if key
             .modifiers
             .intersects(KeyModifiers::SUPER | KeyModifiers::HYPER | KeyModifiers::META)
@@ -661,7 +671,7 @@ impl App {
         };
         match outcome {
             Outcome::Host(Command::Recenter) => {
-                self.recenter = Some(match self.recenter {
+                self.recenter = Some(match recenter {
                     None | Some(draft::CaretPlacement::Follow | draft::CaretPlacement::Bottom) => {
                         draft::CaretPlacement::Middle
                     }
@@ -751,6 +761,7 @@ impl App {
     pub(super) fn close_blank_draft(&mut self) {
         if matches!(self.mode, Mode::Input(_)) {
             self.mode = Mode::Normal;
+            self.recenter = None;
             self.notice = None;
             self.completion = None;
             self.picture_picker = false;
@@ -775,6 +786,7 @@ impl App {
         };
         self.completion = None;
         self.picture_picker = false;
+        self.recenter = None;
         if let Mode::Input(input) = &mut self.mode {
             input.focused = false;
             if let InputKind::Answer(id) = input.kind
@@ -833,6 +845,7 @@ impl App {
         }
         if let Mode::Input(input) = &mut self.mode {
             input.focused = false;
+            self.recenter = None;
             self.notice = None;
             self.completion = None;
             self.picture_picker = false;
@@ -926,6 +939,7 @@ impl App {
                 let end = input.draft.len_chars();
                 input.draft.set_caret(end);
                 self.mode = Mode::Input(input);
+                self.recenter = None;
                 self.notice = Some(String::from(
                     "the move is in the line: ⏎ sends it, Tab takes the keys to the work",
                 ));
