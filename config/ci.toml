@@ -19,7 +19,7 @@ order = ["runtime", "core", "log", "adapters", "product"]
 runtime = ["pearl-context", "pearl-runtime"]
 core = ["pearl-core", "pearl-cost", "pearl-gauge", "pearl-settings", "pearl-image"]
 log = ["pearl-log"]
-adapters = ["pearl-sandbox", "pearl-tools"]
+adapters = ["pearl-sandbox", "pearl-git", "pearl-tools"]
 product = ["pearl-runner", "pearl-ui", "pearl-host", "pearl-agent"]
 
 # A stray debug macro is a thing to remove before committing, not a style.

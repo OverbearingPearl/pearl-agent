@@ -29,6 +29,7 @@ pearl-provider.workspace = true
 pearl-protocols.workspace = true
 pearl-runner.workspace = true
 pearl-host.workspace = true
+pearl-git.workspace = true
 pearl-tools.workspace = true
 pearl-sandbox.workspace = true
 pearl-ui.workspace = true

@@ -6,44 +6,15 @@
 
 pub mod footprint;
 pub mod fs;
-pub mod place;
 pub mod scope;
 pub mod search;
 pub mod tool;
-pub mod worktree;
 
 pub use fs::{Window, Workspace};
 pub use scope::Scope;
 pub use tool::{Tool, ToolError, ToolOutput};
 
 use serde_json::Value;
-
-/// A git call aimed at the directory pearl was given.
-///
-/// An inherited `GIT_DIR` or worktree override would name the repository of
-/// whoever launched pearl rather than the tree pearl is working in. Every
-/// call here passes its own `-C` or directory, so those overrides are dropped.
-pub(crate) fn git_command() -> std::process::Command {
-    let mut command = std::process::Command::new("git");
-    for key in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_COMMON_DIR",
-        "GIT_CONFIG_PARAMETERS",
-        "GIT_CONFIG_COUNT",
-    ] {
-        command.env_remove(key);
-    }
-    for (key, _) in std::env::vars() {
-        if key.starts_with("GIT_CONFIG_KEY_") || key.starts_with("GIT_CONFIG_VALUE_") {
-            command.env_remove(key);
-        }
-    }
-    command
-}
 
 fn arg_str(args: &Value, key: &str) -> Result<String, ToolError> {
     args.get(key).and_then(Value::as_str).map(str::to_string).ok_or_else(|| ToolError::Rejected(format!("missing argument `{key}`")))

@@ -1696,6 +1696,7 @@ dependencies = [
  "pearl-core",
  "pearl-cost",
  "pearl-gauge",
+ "pearl-git",
  "pearl-gwt",
  "pearl-host",
  "pearl-log",
@@ -1804,6 +1805,15 @@ dependencies = [
  "pearl-provider",
  "reqwest",
  "serde_json",
+]
+
+[[package]]
+name = "pearl-git"
+version = "0.13.0"
+dependencies = [
+ "pearl-sandbox",
+ "rstest",
+ "tempfile",
 ]
 
 [[package]]
@@ -1939,6 +1949,7 @@ dependencies = [
  "pearl-core",
  "pearl-cost",
  "pearl-gauge",
+ "pearl-git",
  "pearl-gwt",
  "pearl-image",
  "pearl-log",
@@ -2001,7 +2012,7 @@ source = "git+https://github.com/OverbearingPearl/pearl-text.git#ba53ade13f135a2
 name = "pearl-tools"
 version = "0.13.0"
 dependencies = [
- "pearl-sandbox",
+ "pearl-git",
  "rstest",
  "serde",
  "serde_json",
@@ -2031,6 +2042,7 @@ dependencies = [
  "pearl-cost",
  "pearl-emacs",
  "pearl-gauge",
+ "pearl-git",
  "pearl-gwt",
  "pearl-image",
  "pearl-input",

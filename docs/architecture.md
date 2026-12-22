@@ -25,7 +25,8 @@ claim nobody has built.
 | `pearl-image` | core | Multimodal evidence: a row-held reference and a wire-ready picture part. |
 | `pearl-log` | log | Append-only JSONL log; fold as a projection. |
 | `pearl-sandbox` | adapters | Per-OS confinement for the shell: policy, spawning, Seatbelt/Landlock/AppContainer, and the refusal vocabulary. |
-| `pearl-tools` | adapters | Read, anchored edit, write; the discovery scope, confined shell helpers and the git worktree helpers. |
+| `pearl-git` | adapters | Git facts: worktrees, places, ignore rules and commits that hold only a row's paths. |
+| `pearl-tools` | adapters | Read, anchored edit, write; the discovery scope, search and confined shell helpers. |
 | `pearl-runner` | product | The loop: dispatch, call, drain steering, persist. |
 | `pearl-host` | product | The embedding face: open a log, ground it, place one keyed task, run it, return a structured outcome. |
 | `pearl-ui` | product | The PEARL product surface: queue list, report, keys, telemetry, snapshots and the live host adapter. A line is a fixed git worktree/branch; rows are flat. |
@@ -120,7 +121,7 @@ flowchart TD
     gwt["their own repositories:<br/>pearl-gwt, pearl-gwt-macros"] --> core[core: pearl-core, pearl-cost, pearl-gauge, pearl-settings, pearl-image]
     runtime[runtime: pearl-context, pearl-runtime] --> core
     core --> log[log: pearl-log]
-    log --> adapters[adapters: pearl-sandbox, pearl-tools]
+    log --> adapters[adapters: pearl-sandbox, pearl-git, pearl-tools]
     adapters --> product[product: pearl-runner, pearl-ui, pearl]
     editors["their own repositories:<br/>pearl-text, pearl-emacs, pearl-vim"] --> product
     tui["pearl-tui repository:<br/>pearl-tui, pearl-input"] --> product

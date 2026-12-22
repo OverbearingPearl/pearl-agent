@@ -202,16 +202,16 @@ impl ToolRegistry {
         if paths.is_empty() {
             return ToolOutput::ok(String::from("nothing to commit: this row has not changed any path"));
         }
-        match pearl_tools::worktree::commit_paths(&root, &message, &paths) {
-            Ok(pearl_tools::worktree::CommitOutcome::Empty) => ToolOutput::ok(String::from("nothing to commit: the tree matches HEAD")),
-            Ok(pearl_tools::worktree::CommitOutcome::Committed { head, paths }) => {
+        match pearl_git::worktree::commit_paths(&root, &message, &paths) {
+            Ok(pearl_git::worktree::CommitOutcome::Empty) => ToolOutput::ok(String::from("nothing to commit: the tree matches HEAD")),
+            Ok(pearl_git::worktree::CommitOutcome::Committed { head, paths }) => {
                 self.commits += 1;
                 for path in &paths {
                     self.touch(path.clone());
                 }
                 ToolOutput::ok(format!("committed {} path(s) as {}: {}", paths.len(), head, paths.join(", ")))
             }
-            Ok(pearl_tools::worktree::CommitOutcome::Conflicts(paths)) => {
+            Ok(pearl_git::worktree::CommitOutcome::Conflicts(paths)) => {
                 ToolOutput::err(format!("cannot commit while these paths are unmerged: {}", paths.join(", ")))
             }
             Err(e) => ToolOutput::err(format!("cannot commit: {e}")),
@@ -244,7 +244,7 @@ impl ToolRegistry {
     /// Everything git reports as changed under the registry's root.
     fn touch_dirty(&mut self) {
         let root = self.workspace.root().to_path_buf();
-        for path in pearl_tools::worktree::dirty_paths(&root) {
+        for path in pearl_git::worktree::dirty_paths(&root) {
             let full = root.join(&path);
             if self.ignored.iter().any(|ignored| same_path(&full, ignored)) {
                 continue;
@@ -323,7 +323,7 @@ impl ToolRegistry {
         self.task = task;
         self.touched.clear();
         let root = self.workspace.root().to_path_buf();
-        self.base_dirty = pearl_tools::worktree::dirty_paths(&root)
+        self.base_dirty = pearl_git::worktree::dirty_paths(&root)
             .into_iter()
             .map(|path| {
                 let at = stamp(&root.join(&path));

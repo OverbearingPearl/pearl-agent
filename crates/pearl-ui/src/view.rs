@@ -1070,7 +1070,7 @@ pub fn worktree_mark(line: &pearl_core::Line) -> String {
     if !line.name.is_empty() {
         return format!("⑂ line:{}", line.name);
     }
-    let name = pearl_tools::worktree::cached_worktree_label(std::path::Path::new(&line.path), std::path::Path::new(&line.repo));
+    let name = pearl_git::worktree::cached_worktree_label(std::path::Path::new(&line.path), std::path::Path::new(&line.repo));
     format!("⑂ line:{name}")
 }
 

@@ -35,7 +35,7 @@ const PLACEHOLDER_EMAIL: &str = "pearl@localhost";
 
 fn identity(dir: &Path) -> (String, String) {
     let read = |key: &str| -> Option<String> {
-        let out = crate::git_command().arg("-C").arg(dir).args(["config", "--get", key]).output().ok()?;
+        let out = crate::command().arg("-C").arg(dir).args(["config", "--get", key]).output().ok()?;
         let said = text(&out);
         if said.is_empty() { None } else { Some(said) }
     };
@@ -44,7 +44,7 @@ fn identity(dir: &Path) -> (String, String) {
 
 fn git_in(dir: &Path) -> std::process::Command {
     let (name, email) = identity(dir);
-    let mut command = crate::git_command();
+    let mut command = crate::command();
     command.arg("-c").arg(format!("user.name={name}")).arg("-c").arg(format!("user.email={email}")).arg("-C").arg(dir);
     command
 }

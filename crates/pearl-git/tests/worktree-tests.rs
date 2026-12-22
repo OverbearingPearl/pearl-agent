@@ -4,7 +4,7 @@
 
 #![cfg(not(windows))]
 
-use pearl_tools::worktree::{
+use pearl_git::worktree::{
     CommitOutcome, commit_paths, commit_worktree, conflict_paths, dirty_paths, discover, head_sha, in_merge, require,
 };
 use rstest::rstest;
@@ -186,9 +186,9 @@ fn given_submodules_when_paths_are_read_then_the_submodule_is_named() {
     git(dir.path(), &["submodule", "add", "-q", "./sub", "deps/sub"]);
     git(dir.path(), &["commit", "-qm", "add submodule"]);
 
-    let label = pearl_tools::worktree::remember_worktree_label_from_paths(dir.path(), dir.path(), &[String::from("deps/sub/s.txt")]);
+    let label = pearl_git::worktree::remember_worktree_label_from_paths(dir.path(), dir.path(), &[String::from("deps/sub/s.txt")]);
     assert_eq!(label.as_deref(), Some("deps/sub"));
-    let other = pearl_tools::worktree::remember_worktree_label_from_paths(dir.path(), dir.path(), &[String::from("a.txt")]);
+    let other = pearl_git::worktree::remember_worktree_label_from_paths(dir.path(), dir.path(), &[String::from("a.txt")]);
     assert_eq!(other, None, "a path outside every submodule named one");
 }
 
@@ -199,7 +199,7 @@ fn given_a_superproject_with_a_submodule_when_repositories_are_listed_then_the_s
     let sub_text = sub.path().to_string_lossy().to_string();
     git(sup.path(), &["submodule", "add", "-q", &sub_text, "libs/sub"]);
     git(sup.path(), &["commit", "-qm", "add sub"]);
-    let repos = pearl_tools::worktree::repositories(sup.path());
+    let repos = pearl_git::worktree::repositories(sup.path());
     assert_eq!(repos[0].0, sup.path().file_name().unwrap().to_string_lossy());
     assert_eq!(repos[0].1, std::fs::canonicalize(sup.path()).unwrap());
     let found = repos.iter().find(|(name, _)| name == "sub").expect("submodule missing");
@@ -216,8 +216,7 @@ fn given_changed_paths_including_a_submodule_when_committed_then_the_gitlink_is_
     let before = git_tip(sup.path(), &["rev-parse", "HEAD:sub"]);
     std::fs::write(sup.path().join("own.txt"), "row work").unwrap();
     std::fs::write(sup.path().join("sub/a.txt"), "inner work").unwrap();
-    let outcome =
-        pearl_tools::worktree::commit_paths(sup.path(), "row: own only", &[String::from("sub"), String::from("own.txt")]).unwrap();
+    let outcome = pearl_git::worktree::commit_paths(sup.path(), "row: own only", &[String::from("sub"), String::from("own.txt")]).unwrap();
     let CommitOutcome::Committed { paths, .. } = outcome else {
         panic!("expected commit, got {outcome:?}");
     };

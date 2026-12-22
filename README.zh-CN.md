@@ -116,6 +116,7 @@ story crate 各自独立成库，这样宿主可以只取用自己需要的部�
 | `pearl-host` | 场景宿主的嵌入门面：一次运行与结构化结果 | 本工作区 |
 | `pearl-tools` | 读、编辑、写、受限 shell | 本工作区 |
 | `pearl-sandbox` | shell 的 OS 沙箱隔离 | 本工作区 |
+| `pearl-git` | worktree、工作位置、忽略规则与行提交 | 本工作区 |
 | `pearl-ui` | PEARL 产品界面：队列列表、报告、按键与遥测 | 本工作区 |
 | [`pearl-price`](https://github.com/OverbearingPearl/pearl-money) | 模型定价、折扣与花费估算 | money 工作区 |
 | [`pearl-balance`](https://github.com/OverbearingPearl/pearl-money) | 账户余额与积分查询 | money 工作区 |
@@ -168,6 +169,7 @@ flowchart TB
 
     subgraph adapters_layer["adapters"]
         direction LR
+        git("pearl-git")
         sandbox("pearl-sandbox")
         tools("pearl-tools")
     end
@@ -181,8 +183,8 @@ flowchart TB
         core("pearl-core")
         cost("pearl-cost")
         gauge("pearl-gauge")
-        settings("pearl-settings")
         image("pearl-image")
+        settings("pearl-settings")
     end
 
     subgraph runtime_layer["runtime"]
@@ -199,6 +201,7 @@ flowchart TB
     gemini_generate_content("pearl-gemini-generate-content")
     gwt("pearl-gwt")
     gwt_macros("pearl-gwt-macros")
+    input("pearl-input")
     jira("pearl-jira")
     keys_playground("pearl-keys-playground")
     money("pearl-money")
@@ -207,7 +210,6 @@ flowchart TB
     price("pearl-price")
     protocols("pearl-protocols")
     provider("pearl-provider")
-    input("pearl-input")
     terminal("pearl-terminal")
     text("pearl-text")
     tui("pearl-tui")
@@ -219,13 +221,15 @@ flowchart TB
     style core_layer fill:transparent,stroke-width:1.2px
     style runtime_layer fill:transparent,stroke-width:1.2px
 
-    class agent,context,core,cost,gauge,host,image,log,runner,runtime,sandbox,settings,tools,ui crate;
+    class agent,context,core,cost,gauge,git,host,image,log,runner,runtime,sandbox,settings,tools,ui crate;
     class anthropic_messages,balance,chat,clipboard,emacs,gemini_generate_content,gwt,gwt_macros,input,jira,keys_playground,money,openai_chat_completions,openai_responses,price,protocols,provider,terminal,text,tui,vim external;
 
     agent --> adapters_layer
     agent --> balance
     agent --> clipboard
     agent --> core
+    agent --> cost
+    agent --> gauge
     agent --> host
     agent --> log_layer
     agent --> price
@@ -233,6 +237,7 @@ flowchart TB
     agent --> provider
     agent --> runner
     agent --> runtime
+    agent --> settings
     agent --> ui
     anthropic_messages --> provider
     chat --> price
@@ -240,20 +245,23 @@ flowchart TB
     chat --> provider
     core --> cost
     core --> image
-    core --> provider
     core --> runtime
+    emacs --> text
     gauge --> core
     gauge --> cost
     gauge --> runtime
-    settings --> provider
-    settings --> runtime
-    emacs --> text
     gemini_generate_content --> provider
+    git --> sandbox
     gwt --> gwt_macros
     host --> core
+    host --> cost
     host --> log_layer
     host --> provider
     host --> runner
+    host --> settings
+    input --> text
+    input --> tui
+    input --> vim
     jira --> host
     jira --> protocols
     jira --> provider
@@ -280,11 +288,10 @@ flowchart TB
     runner --> log_layer
     runner --> provider
     runner --> runtime_layer
-    tools --> sandbox
+    settings --> provider
+    settings --> runtime
+    tools --> git
     tui --> terminal
-    input --> text
-    input --> tui
-    input --> vim
     ui --> adapters_layer
     ui --> balance
     ui --> clipboard
@@ -298,9 +305,14 @@ flowchart TB
     ui --> vim
     vim --> text
     agent -. stories .-> gwt
+    core -. stories .-> gauge
     core -. stories .-> gwt
+    core -. stories .-> settings
+    cost -. stories .-> core
+    cost -. stories .-> gauge
     keys_playground -. stories .-> gwt
     runner -. stories .-> gwt
+    ui -. stories .-> gwt
     linkStyle default stroke-width:1.2px;
 ```
 <!-- pearl-deps:end -->
@@ -314,7 +326,8 @@ flowchart TB
 `pearl-clipboard` 是封装系统剪贴板与终端复制机制的独立适配器；
 `pearl-chat` 是建立在 provider crate 与 `pearl-price` 之上的独立程序，
 `pearl-keys-playground` 是建立在编辑器与剪贴板 crate 之上的独立演示程序，
-它们都不属于本工作区。
+它们都不属于本工作区。`pearl-git` 负责 git 事实——worktree、工作位置、忽略规则
+与按行路径提交——让工具层和产品共用同一套 git 调用封装。
 
 ## 文档索引
 

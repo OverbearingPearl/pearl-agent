@@ -125,7 +125,7 @@ impl Scope {
             return;
         }
         let mut set = HashSet::new();
-        if let Ok(out) = crate::git_command()
+        if let Ok(out) = pearl_git::command()
             .arg("-C")
             .arg(&self.root)
             .args(["status", "--porcelain=v1", "--ignored=matching", "--untracked-files=all", "-z"])

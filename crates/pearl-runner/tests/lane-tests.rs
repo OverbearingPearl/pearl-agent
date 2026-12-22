@@ -103,7 +103,7 @@ async fn given_two_fixed_lines_when_the_lines_are_driven_then_their_rows_run_tog
         dir.path().to_string_lossy(),
         path_b.to_string_lossy(),
         "line-b",
-        &pearl_tools::worktree::head_sha(dir.path()).unwrap_or_default(),
+        &pearl_git::worktree::head_sha(dir.path()).unwrap_or_default(),
         true,
     ));
     let (a, _) = runner.queue.place(Request::task("first line work"), Position::Last).unwrap();

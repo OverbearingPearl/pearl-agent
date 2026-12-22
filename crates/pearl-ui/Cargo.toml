@@ -28,6 +28,7 @@ pearl-balance.workspace = true
 pearl-text.workspace = true
 pearl-emacs.workspace = true
 pearl-vim.workspace = true
+pearl-git.workspace = true
 pearl-tools.workspace = true
 pearl-sandbox.workspace = true
 ratatui.workspace = true

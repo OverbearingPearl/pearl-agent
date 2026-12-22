@@ -264,7 +264,7 @@ pub fn run_with_stop(
                 let mut last = String::new();
                 let mut tick = 0u32;
                 while !stop.load(Ordering::SeqCst) {
-                    let place = pearl_tools::place::Place::read(&workspace, policy, net, tick % 5 == 0);
+                    let place = pearl_git::place::Place::read(&workspace, policy, net, tick % 5 == 0);
                     let described = place.describe();
                     if described != last {
                         last = described.clone();

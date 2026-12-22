@@ -45,7 +45,7 @@ pub type SurfaceRead = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>
 
 /// The branch a directory is on, for a commit message that names its work.
 pub fn branch_label(dir: &Path) -> Option<String> {
-    pearl_tools::worktree::discover(dir).and_then(|repo| repo.current_branch())
+    pearl_git::worktree::discover(dir).and_then(|repo| repo.current_branch())
 }
 fn wants_ask(c: &pearl_provider::Completion) -> bool {
     c.tool_calls.iter().any(|t| t.function.name == ASK || t.function.name == REQUEST_IMAGE || t.function.name == SURFACE)
@@ -341,10 +341,10 @@ impl<P: Provider + Sync> Runner<P> {
         let root = root.as_ref();
         self.root = Some(root.to_path_buf());
         let path = root.to_string_lossy().into_owned();
-        let repo = pearl_tools::worktree::discover(root);
+        let repo = pearl_git::worktree::discover(root);
         let repo_root = repo.as_ref().map(|r| r.root.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
         let branch = repo.as_ref().and_then(|r| r.current_branch()).unwrap_or_else(|| String::from("main"));
-        let base = pearl_tools::worktree::head_sha(root).unwrap_or_default();
+        let base = pearl_git::worktree::head_sha(root).unwrap_or_default();
         self.queue.set_default_line(&repo_root, &path, &branch, &base);
         let tools = ToolRegistry::new(&root, policy)
             .with_net(self.net)
@@ -982,7 +982,7 @@ impl<P: Provider + Sync> Runner<P> {
         if !root.is_dir() {
             return Ok(());
         }
-        if pearl_tools::worktree::discover(&root).is_none() {
+        if pearl_git::worktree::discover(&root).is_none() {
             return Ok(());
         }
         let title = self.queue.get(id).map(|n| n.title.lines().next().unwrap_or("row").to_string()).unwrap_or_else(|| String::from("row"));
@@ -1001,7 +1001,7 @@ impl<P: Provider + Sync> Runner<P> {
             tools.for_root(&root);
             self.tools = Some(tools);
         }
-        for link in pearl_tools::worktree::gitlink_paths(&root) {
+        for link in pearl_git::worktree::gitlink_paths(&root) {
             if changed.iter().any(|p| *p == link) {
                 let name = link.rsplit('/').next().unwrap_or(&link);
                 let _ = self.queue.notice_topic(
@@ -1012,9 +1012,9 @@ impl<P: Provider + Sync> Runner<P> {
             }
         }
         let _ = self.queue.changed_to(id, changed.clone());
-        match pearl_tools::worktree::commit_paths(&root, &message, &changed) {
-            Ok(pearl_tools::worktree::CommitOutcome::Empty) => {}
-            Ok(pearl_tools::worktree::CommitOutcome::Committed { head, paths }) => {
+        match pearl_git::worktree::commit_paths(&root, &message, &changed) {
+            Ok(pearl_git::worktree::CommitOutcome::Empty) => {}
+            Ok(pearl_git::worktree::CommitOutcome::Committed { head, paths }) => {
                 let short: String = head.chars().take(7).collect();
                 let _ = self.queue.notice_topic(id, 0, format!("git: committed {} path(s) on {} as {short}", paths.len(), line.branch));
                 let before = self.queue.get(id).and_then(|n| n.commits).unwrap_or(0);
@@ -1027,7 +1027,7 @@ impl<P: Provider + Sync> Runner<P> {
                 }
                 let _ = self.queue.changed_to(id, all);
             }
-            Ok(pearl_tools::worktree::CommitOutcome::Conflicts(paths)) => {
+            Ok(pearl_git::worktree::CommitOutcome::Conflicts(paths)) => {
                 let list = paths.join(", ");
                 let opened = self.queue.continue_after(id, format!("Resolve merge conflicts: {list}")).map(|(next, _)| next).ok();
                 let _ = self.queue.notice_topic(
@@ -1056,7 +1056,7 @@ impl<P: Provider + Sync> Runner<P> {
             return;
         };
         let paths = tools.paths_of(&id.to_string());
-        pearl_tools::worktree::remember_worktree_label_from_paths(Path::new(&line.path), Path::new(&line.repo), &paths);
+        pearl_git::worktree::remember_worktree_label_from_paths(Path::new(&line.path), Path::new(&line.repo), &paths);
     }
 
     fn keep_facts(&mut self, id: NodeId) -> Result<(), RunnerError> {
@@ -1126,7 +1126,7 @@ impl<P: Provider + Sync> Runner<P> {
                 .collect();
             let slug = slug.trim_matches('-');
             let slug = if slug.is_empty() { "line" } else { slug };
-            match pearl_tools::worktree::create_worktree(&repo, slug, &held.branch, &held.base) {
+            match pearl_git::worktree::create_worktree(&repo, slug, &held.branch, &held.base) {
                 Ok(path) => {
                     let repo_text = repo.to_string_lossy().to_string();
                     let path_text = path.to_string_lossy().to_string();

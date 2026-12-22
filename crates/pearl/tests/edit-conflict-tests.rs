@@ -74,7 +74,7 @@ async fn given_a_line_row_writes_a_file_when_it_settles_then_the_worktree_commit
         root.to_string_lossy(),
         wt.to_string_lossy(),
         "line",
-        &pearl_tools::worktree::head_sha(root).unwrap_or_default(),
+        &pearl_git::worktree::head_sha(root).unwrap_or_default(),
         true,
     ));
     let store = Store::open(root.join("pearl-log.jsonl")).unwrap();

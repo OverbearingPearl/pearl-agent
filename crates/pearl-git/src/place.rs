@@ -127,7 +127,7 @@ fn git_dir(root: &Path) -> Option<PathBuf> {
 /// How many paths git reports changed. Untracked files count: a file the agent
 /// created is a change to the tree even before anyone adds it.
 fn dirty_count(root: &Path) -> Option<usize> {
-    let out = crate::git_command().arg("-C").arg(root).arg("status").arg("--porcelain").output().ok()?;
+    let out = crate::command().arg("-C").arg(root).arg("status").arg("--porcelain").output().ok()?;
     if !out.status.success() {
         return None;
     }

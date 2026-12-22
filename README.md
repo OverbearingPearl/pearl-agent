@@ -110,6 +110,7 @@ repositories of their own so a host can take only what it needs.
 | `pearl-host` | embedding face for scenario hosts: one run, structured outcome | this workspace |
 | `pearl-tools` | read, edit, write, confined shell | this workspace |
 | `pearl-sandbox` | OS confinement for the shell | this workspace |
+| `pearl-git` | worktrees, places, ignore rules and row commits | this workspace |
 | `pearl-ui` | the PEARL product surface: queue list, report, keys, telemetry | this workspace |
 | [`pearl-price`](https://github.com/OverbearingPearl/pearl-money) | model prices, discounts, bill estimates | money workspace |
 | [`pearl-balance`](https://github.com/OverbearingPearl/pearl-money) | account balances and credits | money workspace |
@@ -163,6 +164,7 @@ flowchart TB
 
     subgraph adapters_layer["adapters"]
         direction LR
+        git("pearl-git")
         sandbox("pearl-sandbox")
         tools("pearl-tools")
     end
@@ -176,8 +178,8 @@ flowchart TB
         core("pearl-core")
         cost("pearl-cost")
         gauge("pearl-gauge")
-        settings("pearl-settings")
         image("pearl-image")
+        settings("pearl-settings")
     end
 
     subgraph runtime_layer["runtime"]
@@ -194,6 +196,7 @@ flowchart TB
     gemini_generate_content("pearl-gemini-generate-content")
     gwt("pearl-gwt")
     gwt_macros("pearl-gwt-macros")
+    input("pearl-input")
     jira("pearl-jira")
     keys_playground("pearl-keys-playground")
     money("pearl-money")
@@ -202,7 +205,6 @@ flowchart TB
     price("pearl-price")
     protocols("pearl-protocols")
     provider("pearl-provider")
-    input("pearl-input")
     terminal("pearl-terminal")
     text("pearl-text")
     tui("pearl-tui")
@@ -214,13 +216,15 @@ flowchart TB
     style core_layer fill:transparent,stroke-width:1.2px
     style runtime_layer fill:transparent,stroke-width:1.2px
 
-    class agent,context,core,cost,gauge,host,image,log,runner,runtime,sandbox,settings,tools,ui crate;
+    class agent,context,core,cost,gauge,git,host,image,log,runner,runtime,sandbox,settings,tools,ui crate;
     class anthropic_messages,balance,chat,clipboard,emacs,gemini_generate_content,gwt,gwt_macros,input,jira,keys_playground,money,openai_chat_completions,openai_responses,price,protocols,provider,terminal,text,tui,vim external;
 
     agent --> adapters_layer
     agent --> balance
     agent --> clipboard
     agent --> core
+    agent --> cost
+    agent --> gauge
     agent --> host
     agent --> log_layer
     agent --> price
@@ -228,6 +232,7 @@ flowchart TB
     agent --> provider
     agent --> runner
     agent --> runtime
+    agent --> settings
     agent --> ui
     anthropic_messages --> provider
     chat --> price
@@ -235,20 +240,23 @@ flowchart TB
     chat --> provider
     core --> cost
     core --> image
-    core --> provider
     core --> runtime
+    emacs --> text
     gauge --> core
     gauge --> cost
     gauge --> runtime
-    settings --> provider
-    settings --> runtime
-    emacs --> text
     gemini_generate_content --> provider
+    git --> sandbox
     gwt --> gwt_macros
     host --> core
+    host --> cost
     host --> log_layer
     host --> provider
     host --> runner
+    host --> settings
+    input --> text
+    input --> tui
+    input --> vim
     jira --> host
     jira --> protocols
     jira --> provider
@@ -275,11 +283,10 @@ flowchart TB
     runner --> log_layer
     runner --> provider
     runner --> runtime_layer
-    tools --> sandbox
+    settings --> provider
+    settings --> runtime
+    tools --> git
     tui --> terminal
-    input --> text
-    input --> tui
-    input --> vim
     ui --> adapters_layer
     ui --> balance
     ui --> clipboard
@@ -293,9 +300,14 @@ flowchart TB
     ui --> vim
     vim --> text
     agent -. stories .-> gwt
+    core -. stories .-> gauge
     core -. stories .-> gwt
+    core -. stories .-> settings
+    cost -. stories .-> core
+    cost -. stories .-> gauge
     keys_playground -. stories .-> gwt
     runner -. stories .-> gwt
+    ui -. stories .-> gwt
     linkStyle default stroke-width:1.2px;
 ```
 <!-- pearl-deps:end -->
@@ -315,6 +327,9 @@ over the provider crates and `pearl-price`; `pearl-keys-playground` is a
 separate demo over the editor, clipboard and generic TUI crates, and none is
 part of this workspace. The product surface crate `pearl-ui` is in this
 workspace and builds on the generic `pearl-tui` and `pearl-input` crates.
+`pearl-git` owns the git facts — worktrees, places, ignore rules and the
+row-path commits — so the tools layer and the product share one git command
+wrapper.
 
 ## Details
 

@@ -47,7 +47,7 @@ fn absolute_root(root: PathBuf) -> Result<PathBuf> {
     if !path.is_dir() {
         anyhow::bail!("--root {} is not a directory", root.display());
     }
-    pearl_tools::worktree::require(&path).map_err(anyhow::Error::new)?;
+    pearl_git::worktree::require(&path).map_err(anyhow::Error::new)?;
     Ok(path)
 }
 
@@ -227,7 +227,7 @@ fn surface(path: PathBuf, root: PathBuf, resumed: bool, named: bool, network: Ne
         std::sync::Arc::new(move |part: &str| feed.read(part))
     };
     let mut app = App::new(queue.clone())
-        .with_line_repos(pearl_tools::worktree::repositories(&root))
+        .with_line_repos(pearl_git::worktree::repositories(&root))
         .with_scope(scope.clone())
         .with_settings(settings.clone())
         .with_launch(base_url())
@@ -287,7 +287,7 @@ fn surface(path: PathBuf, root: PathBuf, resumed: bool, named: bool, network: Ne
             Err(e) => app.notice = Some(format!("the last queue could not be read: {e}")),
         }
     }
-    let added_lines = pearl_agent::auto_lines(&queue, &pearl_tools::worktree::repositories(&root));
+    let added_lines = pearl_agent::auto_lines(&queue, &pearl_git::worktree::repositories(&root));
     if added_lines > 0 {
         app.notice = Some(match app.notice.take() {
             Some(prev) => format!("{prev}; auto-discovered {added_lines} submodule line(s)"),
