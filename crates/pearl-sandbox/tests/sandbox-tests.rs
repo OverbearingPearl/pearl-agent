@@ -613,6 +613,40 @@ fn given_a_tree_with_a_submodule_when_its_repositories_are_listed_then_only_its_
     assert!(!listed.iter().any(|dir| dir.starts_with(elsewhere.path())), "a sibling checkout was granted: {listed:?}");
 }
 
+/// A line runs in its own linked worktree and its end is a merge back into the
+/// branch the human has checked out, which lives in the repository's main
+/// working tree. The write root names that tree too, so the merge lands
+/// without the human running a command by hand.
+#[rstest]
+#[cfg(unix)]
+fn given_a_linked_worktree_when_a_command_commits_in_its_main_working_tree_then_the_commit_lands() {
+    let main = loose("worktree-main");
+    git(&main, &["init", "-q", "-b", "main"]);
+    std::fs::write(main.join("a.txt"), "one").unwrap();
+    git(&main, &["add", "a.txt"]);
+    git(&main, &["commit", "-qm", "first"]);
+
+    let line = TempDir::new().unwrap();
+    let linked = line.path().join("topic");
+    let real_main = std::fs::canonicalize(&main).unwrap();
+    git(&main, &["worktree", "add", "-q", "-b", "side", linked.to_str().unwrap()]);
+    let linked = std::fs::canonicalize(&linked).unwrap();
+
+    let listed = sandbox::repository_dirs(&linked);
+    assert!(listed.contains(&real_main), "the main working tree a line merges back into is not in the write root: {listed:?}");
+
+    let command = format!(
+        "printf two >> '{}/a.txt' && git -c user.email=a@b -c user.name=a -C '{}' commit -qam second",
+        real_main.display(),
+        real_main.display()
+    );
+    let code = run_shell(&command, Policy::WorkspaceWrite, Network::Loopback, linked.to_str().unwrap());
+
+    assert_eq!(code, Some(0), "a confined command cannot merge back into the branch the human has checked out");
+    let log = git_command().args(["-C", real_main.to_str().unwrap(), "log", "-1", "--format=%s"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&log.stdout).contains("second"), "the merge is not in the main working tree's history");
+}
+
 #[cfg(target_os = "macos")]
 #[rstest]
 fn given_the_network_is_open_when_the_profile_is_written_then_it_names_any_address() {
