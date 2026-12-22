@@ -41,14 +41,17 @@ impl App {
             && key.code == KeyCode::Char('c')
             && !plain_copy
         {
+            self.abandon_chord();
             self.back_out();
             return;
         }
         if self.picker.is_some() && !matches!(&self.mode, Mode::Input(input) if input.focused) {
+            self.abandon_chord();
             self.handle_picker_key(key);
             return;
         }
         if self.help {
+            self.abandon_chord();
             if !self.scroll_help(key) {
                 self.help = false;
                 self.help_at = 0;
@@ -56,6 +59,7 @@ impl App {
             return;
         }
         if self.telemetry {
+            self.abandon_chord();
             if !self.scroll_telemetry(key) {
                 self.telemetry = false;
                 self.telemetry_at = 0;
@@ -63,6 +67,7 @@ impl App {
             return;
         }
         if self.read {
+            self.abandon_chord();
             if key.code == KeyCode::Char('y') && key.modifiers.is_empty() {
                 let doc = match &self.read_text {
                     Some(text) => text.clone(),
@@ -84,6 +89,7 @@ impl App {
         // telemetry open over it just as they do with no draft at all.
         let queue_keys = !matches!(&self.mode, Mode::Input(input) if input.focused);
         if key.code == KeyCode::Char('?') && queue_keys {
+            self.abandon_chord();
             self.help = true;
             self.help_at = 0;
             return;
@@ -93,12 +99,14 @@ impl App {
             && !meta(key.modifiers)
             && queue_keys
         {
+            self.abandon_chord();
             self.telemetry = true;
             self.telemetry_at = 0;
             return;
         }
         if self.picture_picker {
             if key.code == KeyCode::Esc && key.modifiers.is_empty() {
+                self.abandon_chord();
                 self.picture_picker = false;
                 self.notice = Some(String::from("kept every picture on this draft"));
                 return;
@@ -107,6 +115,7 @@ impl App {
                 && key.modifiers.is_empty()
                 && digit.is_ascii_digit()
             {
+                self.abandon_chord();
                 self.take_numbered_picture(digit.to_digit(10).unwrap_or(0) as usize);
                 return;
             }
@@ -114,8 +123,10 @@ impl App {
             // move chord or a paste cannot leave the list armed to eat a later
             // digit the human meant for the draft.
             self.close_picture_picker();
+            self.abandon_chord();
         }
         if let Some(n) = move_key(key) {
+            self.abandon_chord();
             self.take_move(n);
             return;
         }
@@ -123,6 +134,7 @@ impl App {
             && key.modifiers.contains(KeyModifiers::ALT)
             && key.code == KeyCode::Char('i')
         {
+            self.abandon_chord();
             self.paste_picture();
             return;
         }
@@ -130,6 +142,7 @@ impl App {
             && key.modifiers.contains(KeyModifiers::ALT)
             && key.code == KeyCode::Char('k')
         {
+            self.abandon_chord();
             let count = match &self.mode {
                 Mode::Input(input) if input.focused => input.pictures.len(),
                 _ => 0,
@@ -144,9 +157,22 @@ impl App {
             return;
         }
         match &mut self.mode {
-            Mode::Input(input) if input.focused => self.handle_input_key(key, recenter),
+            Mode::Input(input) if input.focused => {
+                self.abandon_chord();
+                self.handle_input_key(key, recenter);
+            }
             _ => self.handle_normal_key(key),
         }
+    }
+
+    /// A half-typed chord belongs to the key that completes it, and to no
+    /// other. Every early key path -- an overlay, a picker, a paste, a picture
+    /// action, a prompt -- consumes the key without reaching `handle_motion`,
+    /// so it must take the chord down with it or the next `g` or `2` would
+    /// finish a chord the human already moved on from.
+    fn abandon_chord(&mut self) {
+        self.pending_g = None;
+        self.chord_x = false;
     }
 
     /// Motion, in the keyboard the human chose. Returns true when the key was

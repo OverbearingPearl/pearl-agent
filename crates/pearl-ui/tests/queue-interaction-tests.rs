@@ -45,6 +45,58 @@ fn a_vim_half_chord_is_cancelled_by_an_unrelated_key() {
 }
 
 #[rstest]
+fn an_early_key_cancels_a_half_typed_chord() {
+    let (queue, ids) = rows(&["first", "second"]);
+    queue.focus_on(ids[1]).unwrap();
+    let mut app = app_with_keys(Keys::Vim, queue);
+
+    app.handle_key(key(KeyCode::Char('g')));
+    app.handle_key(key(KeyCode::Char('?')));
+    assert!(app.help, "? did not open the key screen");
+    app.handle_key(key(KeyCode::Esc));
+    assert!(!app.help, "Esc did not close the key screen");
+    app.handle_key(key(KeyCode::Char('g')));
+    assert_eq!(
+        app.queue.focus(),
+        Some(ids[1]),
+        "a half-typed g survived the key screen"
+    );
+    app.handle_key(key(KeyCode::Char('g')));
+    assert_eq!(
+        app.queue.focus(),
+        Some(ids[0]),
+        "a fresh gg did not jump to the top"
+    );
+
+    let (queue, ids) = rows(&["first", "second"]);
+    queue.focus_on(ids[1]).unwrap();
+    let mut app = app_with_keys(Keys::Vim, queue);
+    app.handle_key(key(KeyCode::Char('g')));
+    app.handle_key(key(KeyCode::Char('d')));
+    assert!(app.telemetry, "d did not open telemetry");
+    app.handle_key(key(KeyCode::Esc));
+    assert!(!app.telemetry, "Esc did not close telemetry");
+    app.handle_key(key(KeyCode::Char('g')));
+    assert_eq!(
+        app.queue.focus(),
+        Some(ids[1]),
+        "a half-typed g survived telemetry"
+    );
+
+    let (queue, ids) = rows(&["first", "second"]);
+    queue.focus_on(ids[1]).unwrap();
+    let mut app = app_with_keys(Keys::Vim, queue);
+    app.handle_key(key(KeyCode::Char('g')));
+    app.handle_key(ctrl_alt('i'));
+    app.handle_key(key(KeyCode::Char('g')));
+    assert_eq!(
+        app.queue.focus(),
+        Some(ids[1]),
+        "a half-typed g survived the paste-picture action"
+    );
+}
+
+#[rstest]
 fn a_vim_control_g_does_not_arm_the_g_chord() {
     let (queue, ids) = rows(&["first", "second"]);
     queue.focus_on(ids[1]).unwrap();
