@@ -156,15 +156,16 @@ impl App {
                 let now = self.settings.window();
                 Settings::windows().iter().position(|w| *w == now).unwrap_or(0)
             }
-            Pick::Lines => match self.line_view {
-                LineView::All => 0,
-                LineView::Running => 1,
-                LineView::Auto => {
-                    let lines = self.queue.lines();
-                    let chosen = self.focused().and_then(|id| self.queue.line_of(id)).or(self.active_line);
-                    chosen.and_then(|id| lines.iter().position(|l| l.id == id)).unwrap_or(0) + 2
-                }
-            },
+            // The cursor starts on the line new tasks go to whatever the queue
+            // view is: `L` leaves the all-lines view behind, and `l` must still
+            // open on the line that was just created rather than on the view
+            // toggles above it. Which line that is, is target_line()'s answer --
+            // asking it here is what keeps the mark and the cursor agreeing.
+            Pick::Lines => {
+                let lines = self.queue.lines();
+                let chosen = self.target_line();
+                chosen.and_then(|id| lines.iter().position(|l| l.id == id)).unwrap_or(0) + 2
+            }
             Pick::Endpoint(row) => {
                 let now = row.and_then(|n| self.settings.candidates().get(n).map(|c| c.endpoint.clone())).unwrap_or_default();
                 self.endpoint_choices().iter().position(|e| *e == now).unwrap_or(0)
@@ -455,9 +456,17 @@ impl App {
         };
         let (id, name, branch) = self.fork_line(&target);
         self.active_line = Some(id);
-        self.auto_placed = None;
+        // The cursor is still on the row the fork came from, and that row's
+        // line would otherwise hand itself down as the target of the next `a`
+        // -- the human just asked for a new line, so the new line answers.
+        self.auto_placed = self.focused();
+        // Aiming at a line that has no rows yet: Auto would keep expanding the
+        // focused row's line and the new line would exist nowhere on screen
+        // until the first task landed in it. Show every line instead, so the
+        // empty target is the thing the human already sees when `a` fires.
+        self.line_view = LineView::All;
         self.flash.flash(format!("line:{id}"));
-        self.notice = Some(format!("created line:{name} · branch ⎇ {branch} · wt pending (first run)"));
+        self.notice = Some(format!("created line:{name} · branch ⎇ {branch} · wt pending (first run) · a adds a task there"));
     }
 
     fn fork_line(&mut self, target: &pearl_core::Line) -> (NodeId, String, String) {

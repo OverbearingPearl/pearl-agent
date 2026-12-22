@@ -1227,7 +1227,15 @@ fn line_overview(app: &App, width: usize) -> Line<'static> {
         if held > 0 {
             counts.push_str(&format!(" ⋄{held}"));
         }
-        let mark = if Some(line.id) == active || Some(line.id) == focused { "*" } else { "" };
+        // Two different readings: `*` is where new tasks go, `›` is the line
+        // the cursor is on. Before, both were `*` and two lines could wear it.
+        let mark = if Some(line.id) == active {
+            "*"
+        } else if Some(line.id) == focused {
+            "›"
+        } else {
+            ""
+        };
         (format!("{mark}⑂ line:{}{counts}", line.name), state_ink(running, waiting, held))
     };
     let prefix = "lines ";
@@ -1255,15 +1263,12 @@ fn line_overview(app: &App, width: usize) -> Line<'static> {
     Line::from(spans)
 }
 
-fn group_header(line: &pearl_core::Line, rows: usize) -> Line<'static> {
+fn group_header(line: &pearl_core::Line, rows: usize, active: bool) -> Line<'static> {
+    let tail = if rows == 0 { String::from(" · empty · a adds a task here") } else { format!(" · {rows} row(s) serial queue") };
     Line::from(vec![
-        Span::styled(format!("▾ ⑂ line:{}", line.name), style::strong()),
+        Span::styled(format!("{}▾ ⑂ line:{}", if active { "* " } else { "" }, line.name), style::strong()),
         Span::styled(
-            format!(
-                " · ⎇ {} · ▣ {} · {rows} row(s) serial queue",
-                line.branch,
-                if line.path.is_empty() { "pending" } else { line.path.as_str() }
-            ),
+            format!(" · ⎇ {} · ▣ {}{tail}", line.branch, if line.path.is_empty() { "pending" } else { line.path.as_str() }),
             style::dim(),
         ),
     ])
@@ -1349,7 +1354,8 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         match *item {
             Item::Header(id) => {
                 if let Some(line) = queue.line(id) {
-                    visible.push(ListItem::new(group_header(&line, *counts.get(&id).unwrap_or(&0))));
+                    let rows = *counts.get(&id).unwrap_or(&0);
+                    visible.push(ListItem::new(group_header(&line, rows, Some(id) == app.active_line)));
                 }
             }
             Item::Row(at) => {
@@ -1388,8 +1394,18 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     if waiting > 0 {
         parts.push(format!("{waiting} waiting"));
     }
-    if !multi && let Some(banner) = app.line_banner() {
-        parts.push(banner);
+    // With several lines the `lines` overview above already says which line
+    // the cursor is on (`›`) and which one takes new tasks (`*`); the banner
+    // is added only when the two differ, because that arrow is the one thing
+    // the overview cannot say. It is dropped when there is no room for it.
+    if let Some(banner) = app.line_banner() {
+        let wanted = !multi || banner.contains('→');
+        let already = parts.iter().any(|p| p.contains("⑂ line:"));
+        let room = area.width as usize;
+        let used = crate::fit::width_of(&parts.join(" · ")) + crate::fit::width_of(&banner) + 4;
+        if wanted && !already && (!multi || used < room) {
+            parts.push(banner);
+        }
     }
     let shown = format!("{RULE_STUB}{} ", parts.join(" · "));
     let (motions, _) = app.motion_hints();

@@ -62,6 +62,30 @@ gwt! {
 }
 
 gwt! {
+    given "a task already sits on the default line and the cursor is on it"
+    when "the user presses L to fork a new line and then adds a task"
+    then "the empty new line is already on screen, and `a` lands in it without a jump" {
+        let mut app = bound_app();
+        app.handle_key(key(KeyCode::Char('a')));
+        typed(&mut app, "first task on main");
+        app.handle_key(key(KeyCode::Char('L')));
+        assert_eq!(app.line_view.as_str(), "all lines");
+        let after_l = screen(&app, 150, 34);
+        assert!(after_l.contains("line:rust-2"), "the new line is nowhere on screen after L:\n{after_l}");
+        assert!(app.notice.as_deref().unwrap_or_default().contains("a adds a task there"), "empty target line has no hint: {:?}", app.notice);
+        assert!(after_l.contains("view:all lines"), "the queue did not show every line:\n{after_l}");
+        assert!(after_l.contains("*⑂ line:rust-2") || after_l.contains("* ▾ ⑂ line:rust-2"), "the target line is not marked as where new work goes:\n{after_l}");
+        app.handle_key(key(KeyCode::Char('a')));
+        typed(&mut app, "second task on the fork");
+        let rows = app.queue.view();
+        let second = rows.iter().find(|n| n.title == "second task on the fork").expect("second row");
+        assert_eq!(app.queue.line(second.line.unwrap()).expect("line").name, "rust-2");
+        let after_a = screen(&app, 150, 34);
+        assert!(after_a.contains("second task on the fork"), "the new row vanished:\n{after_a}");
+    }
+}
+
+gwt! {
     given "two work lines exist and a docs row is focused"
     when "the user opens the line picker and moves that row onto main"
     then "the picker lists both lines with worktree/merge hints and the row changes line" {
