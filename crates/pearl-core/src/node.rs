@@ -64,6 +64,18 @@ impl Line {
     }
 }
 
+/// A line asking for its branch to be merged back into the repository's
+/// current branch. Queued when a row on the line commits, drained on the
+/// default line once that line has nothing unsettled.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeRequest {
+    /// The line whose branch is waiting to merge.
+    pub line: NodeId,
+    /// How many resolve rows this request has already had.
+    #[serde(default)]
+    pub attempts: u32,
+}
+
 /// A unit of intent the human places on the queue.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {

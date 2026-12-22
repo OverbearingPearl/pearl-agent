@@ -29,7 +29,7 @@ use thiserror::Error;
 
 use crate::event::Event;
 use crate::id::NodeId;
-use crate::node::{Frame, Line, Node, NodeState, Position, Request, Steering};
+use crate::node::{Frame, Line, MergeRequest, Node, NodeState, Position, Request, Steering};
 use crate::verb::Verb;
 
 /// An illegal transition or a reference to a node that is not there.
@@ -110,6 +110,9 @@ struct Tree {
     default_line: Option<NodeId>,
     #[serde(default)]
     serial: u64,
+    /// Lines whose branch is waiting to merge back, in the order they asked.
+    #[serde(default)]
+    merges: Vec<MergeRequest>,
     focus: Option<NodeId>,
 }
 
@@ -430,6 +433,69 @@ impl Queue {
     /// Append a new task on the default line. It enters `Queued`.
     pub fn append(&self, title: impl Into<String>) -> (NodeId, Vec<Event>) {
         self.tree().append(title.into()).unwrap_or_else(|_| (NodeId::new(), Vec::new()))
+    }
+
+    /// Open the row immediately before a row, on the row's own line: the row
+    /// it waits for runs first and the row that needed it runs after.
+    pub fn resolve_before(&self, row: NodeId, title: impl Into<String>) -> Result<NodeId> {
+        let mut tree = self.tree();
+        let line = tree.line_of_node(row).ok_or(QueueError::Unknown(row))?;
+        tree.open_resolve(line, title.into(), Some(row))
+    }
+
+    /// Open a resolve row on the default line, ahead of that line's first
+    /// unsettled row so it runs next there -- and never in front of another
+    /// line's rows.
+    pub fn resolve_on_default_line(&self, title: impl Into<String>) -> Result<NodeId> {
+        let mut tree = self.tree();
+        let line = tree.default_line_id();
+        tree.open_resolve(line, title.into(), None)
+    }
+
+    /// Ask for a line's branch to be merged back into the repository's current
+    /// branch once the line has nothing unsettled. Idempotent per line.
+    pub fn request_merge(&self, line: NodeId) -> bool {
+        let mut tree = self.tree();
+        if tree.lines.iter().all(|l| l.id != line) {
+            return false;
+        }
+        if !tree.merges.iter().any(|m| m.line == line) {
+            tree.merges.push(MergeRequest { line, attempts: 0 });
+        }
+        true
+    }
+
+    /// The oldest merge request whose line has no queued or running row.
+    pub fn next_merge(&self) -> Option<MergeRequest> {
+        let tree = self.tree();
+        tree.merges.iter().find(|m| tree.line_idle(m.line)).cloned()
+    }
+
+    pub fn merge_ready(&self) -> bool {
+        self.next_merge().is_some() && self.default_idle()
+    }
+
+    /// Whether the default line has nothing waiting on it: no queued or running
+    /// row. Merges drain only then, so a resolve row on the default line always
+    /// goes first.
+    pub fn default_idle(&self) -> bool {
+        let tree = self.tree();
+        match tree.default_line.or_else(|| tree.lines.first().map(|l| l.id)) {
+            Some(line) => tree.line_idle(line),
+            None => true,
+        }
+    }
+
+    /// Drop a merge request: the branch is in, or Pearl gave up on it.
+    pub fn drop_merge(&self, line: NodeId) {
+        self.tree().merges.retain(|m| m.line != line);
+    }
+
+    /// Remember how many resolve rows a still-waiting request has had.
+    pub fn retry_merge(&self, line: NodeId, attempts: u32) {
+        if let Some(m) = self.tree().merges.iter_mut().find(|m| m.line == line) {
+            m.attempts = attempts;
+        }
     }
 
     /// Open the row after a row, on the same line.
@@ -972,6 +1038,54 @@ impl Tree {
 
     fn append(&mut self, title: String) -> Result<(NodeId, Vec<Event>)> {
         self.place(Request::task(title), Position::Last, Landing::Free)
+    }
+
+    /// Whether a line has nothing waiting on it: no queued row, no running row.
+    fn default_line_id(&self) -> NodeId {
+        self.default_line
+            .filter(|id| self.lines.iter().any(|l| l.id == *id))
+            .or_else(|| self.lines.first().map(|l| l.id))
+            .unwrap_or_else(NodeId::new)
+    }
+
+    fn line_idle(&self, line: NodeId) -> bool {
+        !self.nodes.values().any(|node| {
+            self.line_of_node(node.id) == Some(line)
+                && match node.state {
+                    NodeState::Running => true,
+                    NodeState::Queued => !node.held,
+                    _ => false,
+                }
+        })
+    }
+
+    /// Open a row Pearl itself asked for: before `before` when given, otherwise
+    /// ahead of the line's first unsettled row.
+    fn open_resolve(&mut self, line: NodeId, title: String, before: Option<NodeId>) -> Result<NodeId> {
+        if title.trim().is_empty() {
+            return Err(QueueError::Empty);
+        }
+        let id = NodeId::new();
+        let mut node = Node::new(id, Some(line), title);
+        node.serial = self.stamped();
+        self.nodes.insert(id, node);
+        let at = match before {
+            Some(row) => self.order.iter().position(|r| *r == row).unwrap_or(self.order.len()),
+            None => {
+                let ahead = self
+                    .order
+                    .iter()
+                    .position(|r| self.line_of_node(*r) == Some(line) && self.nodes.get(r).is_some_and(|n| !n.is_settled()));
+                ahead.unwrap_or_else(|| {
+                    self.order.iter().rposition(|r| self.line_of_node(*r) == Some(line)).map(|i| i + 1).unwrap_or(self.order.len())
+                })
+            }
+        };
+        self.order.insert(at, id);
+        if self.focus.is_none() {
+            self.focus = Some(id);
+        }
+        Ok(id)
     }
 
     fn steer(&mut self, id: NodeId, text: impl Into<String>) -> Result<Vec<Event>> {

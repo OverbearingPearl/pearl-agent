@@ -6,6 +6,7 @@
 
 pub mod ignore;
 pub mod place;
+pub mod testkit;
 pub mod worktree;
 
 /// A git call aimed at the directory pearl was given.

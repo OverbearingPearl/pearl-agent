@@ -688,8 +688,11 @@ takes them. Each move opens with one of four kinds -- `fix` writes, `check` runs
 own between the key and the sentence, so three offers that differ only in what
 taking one costs say that cost where the human compares them. A move written
 without a kind leaves the column blank rather than guessing one; a word before a
-colon that is not one of the four is part of the sentence. The rounds' own
-hard-limit continuation opens a row only from a block that named its gap.
+colon that is not one of the four is part of the sentence. No two moves in a
+block wear the same kind: two `fix:` offers ask the human to choose between two
+lines the surface draws alike, so a block that repeats a kind is no offer and
+its lines stay in the answer as words. The rounds' own hard-limit continuation
+opens a row only from a block that named its gap.
 
 ### A row is flat, and a line is a git worktree
 

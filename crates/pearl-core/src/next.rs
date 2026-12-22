@@ -120,8 +120,18 @@ fn block(answer: &str) -> Option<(usize, usize, Offer)> {
     let told = lines_of(&answer[body.min(end)..body_end.min(end)]);
     let mut it = told.into_iter();
     let left = left_of(&it.next()?)?;
-    let moves = it.map(|line| move_of(&line)).take(MOST).collect();
+    let moves: Vec<Move> = it.map(|line| move_of(&line)).take(MOST).collect();
+    if repeats(&moves) {
+        return None;
+    }
     Some((start, end, Offer { left, moves }))
+}
+
+/// Whether two moves wear the same kind: two `fix:` lines ask the human to pick
+/// between offers the surface draws alike, so a block that repeats one is no
+/// offer at all and its lines stay in the answer as words.
+fn repeats(moves: &[Move]) -> bool {
+    KINDS.iter().any(|kind| moves.iter().filter(|mv| mv.kind == Some(kind)).count() > 1)
 }
 
 /// The gap a block's first line names, if it names one: the text after

@@ -4,41 +4,10 @@
 #![cfg(not(windows))]
 
 use pearl_git::ignore::{COMMIT_MESSAGE, Kind, RULES, add, commit, ignored, missing, offer};
+use pearl_git::testkit::{commit_count, git, repo};
 use pearl_git::worktree::CommitOutcome;
 use rstest::rstest;
 use std::io::Cursor;
-use std::path::Path;
-use std::process::Command;
-use tempfile::TempDir;
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args(["-c", "protocol.file.allow=always"])
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .env("GIT_AUTHOR_NAME", "tester")
-        .env("GIT_AUTHOR_EMAIL", "tester@example.com")
-        .env("GIT_COMMITTER_NAME", "tester")
-        .env("GIT_COMMITTER_EMAIL", "tester@example.com")
-        .output()
-        .expect("git");
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
-
-fn repo() -> TempDir {
-    let dir = TempDir::new().unwrap();
-    git(dir.path(), &["init", "-q", "-b", "main"]);
-    std::fs::write(dir.path().join("a.txt"), "base").unwrap();
-    git(dir.path(), &["add", "a.txt"]);
-    git(dir.path(), &["commit", "-qm", "base"]);
-    dir
-}
-
-fn commit_count(dir: &Path) -> usize {
-    git(dir, &["rev-list", "--count", "HEAD"]).parse().unwrap()
-}
 
 fn all_lines() -> Vec<&'static str> {
     RULES.iter().map(|rule| rule.line).collect()

@@ -2,13 +2,12 @@
 //! together, while rows on one line still go one at a time.
 
 use pearl_core::{Position, Queue, Request};
+use pearl_git::testkit::{repo, worktree};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError};
 use pearl_runner::{Policy, Runner};
 use pearl_settings::Settings;
 use rstest::rstest;
-use std::path::Path;
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -34,35 +33,6 @@ impl Provider for Slow {
         self.active.fetch_sub(1, Ordering::SeqCst);
         Ok(Completion::text("done", "mock"))
     }
-}
-
-fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .env("GIT_AUTHOR_NAME", "tester")
-        .env("GIT_AUTHOR_EMAIL", "tester@example.com")
-        .env("GIT_COMMITTER_NAME", "tester")
-        .env("GIT_COMMITTER_EMAIL", "tester@example.com")
-        .output()
-        .expect("git");
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-}
-
-fn repo() -> TempDir {
-    let dir = TempDir::new().unwrap();
-    git(dir.path(), &["init", "-q", "-b", "main"]);
-    std::fs::write(dir.path().join("a.txt"), "base").unwrap();
-    git(dir.path(), &["add", "a.txt"]);
-    git(dir.path(), &["commit", "-qm", "base"]);
-    dir
-}
-
-fn worktree(dir: &TempDir, name: &str) -> std::path::PathBuf {
-    let path = dir.path().parent().unwrap().join(format!("{}-{name}", dir.path().file_name().unwrap().to_string_lossy()));
-    git(dir.path(), &["worktree", "add", "-q", "-b", name, path.to_str().unwrap()]);
-    path
 }
 
 fn runner(dir: &TempDir, slow: Slow) -> Runner<Arc<Slow>> {
