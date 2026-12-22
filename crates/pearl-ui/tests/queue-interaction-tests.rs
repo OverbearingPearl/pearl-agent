@@ -411,6 +411,83 @@ fn paste_does_not_fill_a_put_down_draft() {
 }
 
 #[rstest]
+fn pasting_a_picture_file_still_stages_it_in_an_aimed_vision_draft() {
+    let tmp = tempfile::tempdir().unwrap();
+    let picture = tmp.path().join("shot.png");
+    std::fs::write(&picture, solid_png(2, 2)).unwrap();
+    let (queue, ids) = rows(&["first"]);
+    let mut app = App::new(queue).with_rate(vision_card());
+    app.mode = Mode::Input(Input::new(InputKind::Steer(ids[0]), "see "));
+
+    app.paste(&picture.to_string_lossy());
+
+    let Mode::Input(input) = &app.mode else {
+        panic!("the draft vanished");
+    };
+    assert_eq!(
+        input.pictures.len(),
+        1,
+        "a real picture path was not staged: {:?}",
+        app.notice
+    );
+    assert_eq!(input.draft.text(), "see ");
+}
+
+#[rstest]
+fn pasting_an_existing_non_picture_file_inserts_its_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let note = tmp.path().join("notes.txt");
+    std::fs::write(&note, "hello").unwrap();
+    let path = note.to_string_lossy().into_owned();
+    let mut app = App::new(Queue::new());
+    app.handle_key(key(KeyCode::Char('a')));
+
+    app.paste(&path);
+
+    let Mode::Input(input) = &app.mode else {
+        panic!("the draft vanished");
+    };
+    assert_eq!(
+        input.draft.text(),
+        path,
+        "an existing non-picture path became a picture refusal"
+    );
+    assert!(input.pictures.is_empty());
+    assert!(
+        app.notice.is_none(),
+        "pasting a text file path left a refusal: {:?}",
+        app.notice
+    );
+}
+
+#[rstest]
+fn pasting_a_picture_path_into_a_new_task_still_asks_for_a_row() {
+    let tmp = tempfile::tempdir().unwrap();
+    let picture = tmp.path().join("shot.png");
+    std::fs::write(&picture, solid_png(2, 2)).unwrap();
+    let mut app = App::new(Queue::new());
+    app.handle_key(key(KeyCode::Char('a')));
+
+    app.paste(&picture.to_string_lossy());
+
+    let Mode::Input(input) = &app.mode else {
+        panic!("the draft vanished");
+    };
+    assert!(
+        input.draft.text().is_empty(),
+        "a picture path was inserted as words into a new-task draft"
+    );
+    assert!(input.pictures.is_empty());
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("pictures need a row")),
+        "a picture path in a new-task draft did not explain the aim: {:?}",
+        app.notice
+    );
+}
+
+#[rstest]
 fn picture_keys_do_not_mutate_a_put_down_draft() {
     let (queue, ids) = rows(&["first"]);
     let mut app = App::new(queue)

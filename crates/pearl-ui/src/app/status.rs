@@ -440,20 +440,28 @@ impl App {
             .replace("\r\n", "\n")
             .replace('\r', "\n")
             .replace('\t', " ");
-        let path = text.trim().to_string();
-        let is_file = !path.is_empty() && std::path::Path::new(&path).is_file();
-        let house = self.house_for_selection();
-        let model = self.settings.model();
-        let vision = self
-            .card_for(&house, &model)
-            .is_some_and(|card| card.vision);
+        let path = text.trim();
+        let path_obj = std::path::Path::new(path);
+        let is_picture = !path.is_empty()
+            && pearl_image::ImageMime::from_path(path_obj).is_some()
+            && path_obj.is_file();
+        let (model, vision) = if is_picture {
+            let house = self.house_for_selection();
+            let model = self.settings.model();
+            let vision = self
+                .card_for(&house, &model)
+                .is_some_and(|card| card.vision);
+            (model, vision)
+        } else {
+            (String::new(), false)
+        };
         let mut notice = None;
         let mut staged = None;
         {
             let Mode::Input(input) = &mut self.mode else {
                 unreachable!()
             };
-            if !is_file {
+            if !is_picture {
                 input.draft.insert(&text);
             } else if input.kind.aim().is_none() {
                 notice = Some(String::from("pictures need a row: press s on it first"));
@@ -468,13 +476,13 @@ impl App {
                     sum.saturating_add(picture.bytes.len())
                 });
                 let room = pearl_image::MAX_BYTES_PER_ROW.saturating_sub(used).max(1);
-                match std::fs::read(&path) {
+                match std::fs::read(path) {
                     Ok(bytes) if bytes.len() <= room => {
-                        staged = Some((bytes, std::path::PathBuf::from(&path), false));
+                        staged = Some((bytes, std::path::PathBuf::from(path), false));
                     }
                     Ok(bytes) => match pearl_image::shrink_to_fit(&bytes, room) {
                         Some(fit) => {
-                            let png = std::path::Path::new(&path).with_extension("png");
+                            let png = path_obj.with_extension("png");
                             staged = Some((fit.bytes, png, true));
                         }
                         None => {
