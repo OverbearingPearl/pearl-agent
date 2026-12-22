@@ -1862,6 +1862,8 @@ dependencies = [
 name = "pearl-log"
 version = "0.13.0"
 dependencies = [
+ "base64 0.22.1",
+ "flate2",
  "pearl-context",
  "pearl-image",
  "rstest",

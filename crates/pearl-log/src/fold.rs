@@ -37,11 +37,7 @@ pub fn view_in(entries: &[Entry], topic: Option<&str>) -> Vec<Entry> {
 /// stamped when the entry was written. Moving a finished task under another
 /// topic therefore moves its record with it — the alternative is a
 /// conversation that answers with entries it can no longer show.
-pub fn view_in_owned(
-    entries: &[Entry],
-    topic: Option<&str>,
-    owners: &std::collections::HashMap<String, String>,
-) -> Vec<Entry> {
+pub fn view_in_owned(entries: &[Entry], topic: Option<&str>, owners: &std::collections::HashMap<String, String>) -> Vec<Entry> {
     view_in_owned_scoped(entries, topic, owners, None)
 }
 
@@ -56,21 +52,9 @@ pub fn view_in_owned_scoped(
     owners: &std::collections::HashMap<String, String>,
     allowed: Option<&std::collections::HashSet<String>>,
 ) -> Vec<Entry> {
-    // The roles a view drops are dropped before anything is copied. A night
-    // of list snapshots is most of a long log, and copying them on the way to
-    // throwing them away cost one question 48 MiB over a 21 MiB log.
     let entries: Vec<Entry> = entries
         .iter()
-        .filter(|entry| {
-            keeps(
-                entry.role,
-                entry.task.as_deref(),
-                entry.topic.as_deref(),
-                topic,
-                owners,
-                allowed,
-            )
-        })
+        .filter(|entry| keeps(entry.role, entry.task.as_deref(), entry.topic.as_deref(), topic, owners, allowed))
         .cloned()
         .collect();
     view_of(&entries)
@@ -82,13 +66,8 @@ pub fn view_in_owned_scoped(
 /// `owners` is what makes moving a finished task under another topic move its
 /// record with it, rather than leaving a conversation answering with entries it
 /// can no longer show.
-pub fn here(
-    task: Option<&str>,
-    topic: Option<&str>,
-    owners: &std::collections::HashMap<String, String>,
-) -> Option<String> {
-    task.and_then(|task| owners.get(task).cloned())
-        .or_else(|| topic.map(str::to_string))
+pub fn here(task: Option<&str>, topic: Option<&str>, owners: &std::collections::HashMap<String, String>) -> Option<String> {
+    task.and_then(|task| owners.get(task).cloned()).or_else(|| topic.map(str::to_string))
 }
 
 /// Whether one record belongs in the view of `asked`.
@@ -107,23 +86,12 @@ pub fn keeps(
     if NOT_MESSAGES.contains(&role) {
         return false;
     }
-    // A summary is the line's, not the row's that happened to ask for it. The
-    // stretch it stands in for was read before the row in hand existed, and a
-    // later row is exactly who needs it; filtering it by the row in hand drops
-    // the summary and the ranges it covers together, and the next request buys
-    // the same summary a second time.
-    let row = if role == Role::Fold {
-        None
-    } else {
-        task.zip(allowed)
-    };
+    let row = if role == Role::Fold { None } else { task.zip(allowed) };
     if row.is_some_and(|(task, allowed)| !allowed.contains(task)) {
         return false;
     }
     match (here(task, topic, owners), asked) {
         (Some(own), Some(topic)) => own == topic,
-        // The shared line: entries that belong to no topic, and the reader
-        // that asked for no topic either.
         (None, _) => true,
         (Some(_), None) => false,
     }
@@ -134,10 +102,7 @@ pub fn keeps(
 /// Asking every entry to scan every other entry was quadratic in the length
 /// of the run.
 pub fn folds<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Vec<(u64, Coverage)> {
-    entries
-        .into_iter()
-        .filter_map(|e| e.covers.map(|c| (e.seq, c)))
-        .collect()
+    entries.into_iter().filter_map(|e| e.covers.map(|c| (e.seq, c))).collect()
 }
 
 /// Whether a summary later in the log stands in for the record at `seq`.
@@ -145,8 +110,6 @@ pub fn folds<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Vec<(u64, Cove
 /// A summary counts only for records written before it: the fold was taken
 /// over what existed then, and folds after it may cover a wider stretch.
 pub fn covered(seq: u64, folds: &[(u64, Coverage)]) -> bool {
-    // A summary covers what came before it, so `at > seq` is implied by
-    // `seq <= last < at` and the test is the range alone.
     folds.iter().any(|(_, c)| c.first <= seq && seq <= c.last)
 }
 
@@ -170,7 +133,6 @@ impl Covered {
         let mut merged: Vec<(u64, u64)> = Vec::with_capacity(ranges.len());
         for (first, last) in ranges {
             match merged.last_mut() {
-                // Overlapping or touching: one range covers both.
                 Some(open) if first <= open.1.saturating_add(1) => {
                     open.1 = open.1.max(last);
                 }
@@ -182,7 +144,6 @@ impl Covered {
 
     /// Whether a summary already stands in for this record.
     pub fn holds(&self, seq: u64) -> bool {
-        // The last range that starts at or before `seq`, if any, decides it.
         let at = self.ranges.partition_point(|(first, _)| *first <= seq);
         at > 0 && seq <= self.ranges[at - 1].1
     }
@@ -203,23 +164,11 @@ impl Covered {
 pub const NOT_MESSAGES: &[Role] = &[Role::Queue, Role::Bill, Role::Usage];
 
 fn view_of(entries: &[Entry]) -> Vec<Entry> {
-    // A queue snapshot is not a message and not a token: it is the human's
-    // list, read by the surface rather than by the model (ADR 29).
     let entries = conversation(entries);
-    let kept: Vec<&Entry> = entries
-        .iter()
-        .filter(|entry| !NOT_MESSAGES.contains(&entry.role))
-        .collect();
+    let kept: Vec<&Entry> = entries.iter().filter(|entry| !NOT_MESSAGES.contains(&entry.role)).collect();
     let folds = folds(kept.iter().copied());
     let gone = Covered::of(&folds);
-    let mut shown: Vec<Entry> = kept
-        .iter()
-        .filter(|e| !gone.holds(e.seq))
-        .map(|e| (*e).clone())
-        .collect();
-    // A summary stands where the range it covers stood, not where it was
-    // appended: appending happens at the end, which would put the old entries'
-    // digest after the new ones it is supposed to come before.
+    let mut shown: Vec<Entry> = kept.iter().filter(|e| !gone.holds(e.seq)).map(|e| (*e).clone()).collect();
     shown.sort_by_key(Entry::accounts_from);
     shown
 }
