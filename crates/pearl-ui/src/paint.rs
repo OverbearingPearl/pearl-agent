@@ -52,6 +52,19 @@ fn put(buf: &mut Buffer, x: u16, y: u16, symbol: &str, style: Style) {
     }
 }
 
+/// Write one grapheme and clear the trailing cells a wide glyph covers, the
+/// way `Span::render` does. Leaving the hidden cells alone would let an
+/// underlying border or title show through after the glyph.
+#[inline]
+fn put_grapheme(buf: &mut Buffer, x: u16, y: u16, symbol: &str, width: u16, style: Style) {
+    put(buf, x, y, symbol, style);
+    for hidden in 1..width {
+        if let Some(i) = at(buf, x.saturating_add(hidden), y) {
+            buf.content[i].reset();
+        }
+    }
+}
+
 /// Fill `area` with `style`. A default style is already the buffer's reset
 /// state, so only a non-default style pays for the sweep.
 fn fill(buf: &mut Buffer, area: Rect, style: Style) {
@@ -285,7 +298,7 @@ fn paragraph_line_at(buf: &mut Buffer, area: Rect, y: u16, line: &Line<'_>, alig
                 }
                 if width > 0 {
                     let x = area.x.saturating_add(offset).saturating_add(cur);
-                    put(buf, x, y, grapheme, style);
+                    put_grapheme(buf, x, y, grapheme, width, style);
                 }
                 cur += width;
             }
@@ -361,11 +374,12 @@ pub(crate) fn paragraph_text(buf: &mut Buffer, area: Rect, text: &str, para_styl
                     break;
                 }
                 if width > 0 {
-                    put(
+                    put_grapheme(
                         buf,
                         area.x.saturating_add(cur),
                         y,
                         grapheme,
+                        width,
                         Style::default(),
                     );
                 }

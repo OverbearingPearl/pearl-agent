@@ -696,6 +696,29 @@ fn a_new_line_flash_uses_the_line_marker_glyph() {
 }
 
 #[rstest]
+fn a_wide_flash_glyph_clears_the_cell_it_covers() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char('L')));
+    let drawn = screen(&app, 100, 30);
+    let flash_line = drawn
+        .lines()
+        .find(|line| line.contains('\u{26a1}'))
+        .expect("the new-line flash is not on screen");
+    let glyph = flash_line.find('\u{26a1}').unwrap();
+    let marker = flash_line
+        .find("\u{2442} line:")
+        .expect("the new-line flash lost its line marker");
+    let gap = &flash_line[glyph + '\u{26a1}'.len_utf8()..marker];
+    assert!(
+        gap.chars().all(|c| c == ' '),
+        "the wide flash glyph left a stale character underneath it: {flash_line:?}"
+    );
+}
+
+#[rstest]
 fn an_unbound_default_line_does_not_show_an_empty_branch_or_pending_worktree() {
     let mut app = App::new(Queue::new());
     app.handle_key(key(KeyCode::Char('a')));
