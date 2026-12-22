@@ -7,6 +7,7 @@
 //! into the same ring the panes use.
 
 use super::*;
+use crate::paint::{self, Paint};
 
 /// One frame of the surface: the queue and its report, then a line for each
 /// thing the human is owed -- a side answer, a refused key, and the keys.
@@ -67,18 +68,34 @@ pub(crate) fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     header.extend(s.iter().skip(4).cloned());
     header.extend(meter_items);
     let head = header_row(&header, money.as_deref(), inner);
-    frame.render_widget(Paragraph::new(styled_header(&head, &app.flash)), surface.row(chunks[0]));
+    let head_line = styled_header(&head, &app.flash);
+    frame.render_widget(
+        Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+            paint::paragraph_line(buf, area, &head_line, ratatui::style::Style::default());
+        }),
+        surface.row(chunks[0]),
+    );
     let body = 1;
     render(app, frame, chunks[body]);
     let mut row = body + 1;
     if let Some(line) = &app.notice {
-        let widget = Paragraph::new(line.clone()).style(style::notice());
-        frame.render_widget(widget, surface.row(chunks[row]));
+        let notice = line.clone();
+        frame.render_widget(
+            Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+                paint::paragraph_text(buf, area, &notice, style::notice());
+            }),
+            surface.row(chunks[row]),
+        );
         row += 1;
     }
     if let Some(examples) = app.endpoint_examples() {
         for (i, line) in endpoint_example_lines(&examples).into_iter().enumerate() {
-            frame.render_widget(Paragraph::new(line), surface.line(chunks[row], i as u16));
+            frame.render_widget(
+                Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+                    paint::paragraph_line(buf, area, &line, ratatui::style::Style::default());
+                }),
+                surface.line(chunks[row], i as u16),
+            );
         }
         row += 1;
     }
@@ -92,7 +109,13 @@ pub(crate) fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
                 let last_row = placed.lines.len().saturating_sub(1);
                 for (i, line) in placed.lines.iter().enumerate() {
                     let rail = Rect { x: area.x, y: chunks[row].y.saturating_add(i as u16), width: 1, height: 1 };
-                    frame.render_widget(Paragraph::new(Span::styled("▌", if focused { style::cursor() } else { style::dim() })), rail);
+                    let rail_line = Line::from(Span::styled("▌", if focused { style::cursor() } else { style::dim() }));
+                    frame.render_widget(
+                        Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+                            paint::paragraph_line(buf, area, &rail_line, ratatui::style::Style::default());
+                        }),
+                        rail,
+                    );
                     let spans = draft_spans(
                         line,
                         i,
@@ -102,7 +125,13 @@ pub(crate) fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
                         if i == 0 { label_chars } else { 0 },
                         if i == last_row { hint.as_deref() } else { None },
                     );
-                    frame.render_widget(Paragraph::new(Line::from(spans)), surface.line(chunks[row], i as u16));
+                    let line = Line::from(spans);
+                    frame.render_widget(
+                        Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+                            paint::paragraph_line(buf, area, &line, ratatui::style::Style::default());
+                        }),
+                        surface.line(chunks[row], i as u16),
+                    );
                 }
                 if focused {
                     let (at_row, at_col) = placed.caret;
@@ -118,7 +147,13 @@ pub(crate) fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
                 let (x, y) = surface.point(chunks[row], caret, 0);
                 frame.set_cursor_position((x, y));
                 let rail = Rect { x: area.x, y: chunks[row].y, width: 1, height: 1 };
-                frame.render_widget(Paragraph::new(Span::styled("▌", style::cursor())), rail);
+                let rail_line = Line::from(Span::styled("▌", style::cursor()));
+                frame.render_widget(
+                    Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+                        paint::paragraph_line(buf, area, &rail_line, ratatui::style::Style::default());
+                    }),
+                    rail,
+                );
                 lit(frame, line, surface.row(chunks[row]));
             }
         }
@@ -129,14 +164,24 @@ pub(crate) fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
             pearl_core::FIELD_SEP,
             &format!("{}{}", pearl_core::FIELD_SEP, app.tail_items().join(pearl_core::FIELD_SEP)),
         );
-        frame.render_widget(Paragraph::new(styled_legend(&legend)), surface.row(chunks[row]));
+        let legend_line = styled_legend(&legend);
+        frame.render_widget(
+            Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+                paint::paragraph_line(buf, area, &legend_line, ratatui::style::Style::default());
+            }),
+            surface.row(chunks[row]),
+        );
     }
 }
 
 /// A row the human is working on, in the colour of the work.
 fn lit(frame: &mut ratatui::Frame, text: String, at: Rect) {
-    let widget = Paragraph::new(text);
-    frame.render_widget(widget, at);
+    frame.render_widget(
+        Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+            paint::paragraph_text(buf, area, &text, ratatui::style::Style::default());
+        }),
+        at,
+    );
 }
 
 /// The wordmark's own columns, which the rest of the header yields to.

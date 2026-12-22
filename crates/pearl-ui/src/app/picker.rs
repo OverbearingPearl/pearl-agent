@@ -747,7 +747,7 @@ impl App {
     /// `q` and `C-c` read this so neither can walk out on a runner that is
     /// working.
     pub(super) fn running_tasks(&self) -> usize {
-        self.queue.view().iter().filter(|n| n.state == NodeState::Running).count()
+        self.queue.running_tasks()
     }
 
     /// Leave now when nothing is in flight; otherwise the first press starts

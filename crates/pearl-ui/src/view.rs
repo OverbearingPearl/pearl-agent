@@ -6,6 +6,7 @@
 
 use crate::app::{App, Panes};
 use crate::frame::{Insets, Region, Surface};
+use crate::paint::{self, Paint};
 use crate::style;
 use pearl_core::{NodeState, Queue, ViewRows};
 use pearl_cost::Bill;
@@ -14,7 +15,6 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, Paragraph};
 use unicode_width::UnicodeWidthChar;
 
 /// A status badge: awareness at a glance, no attention demanded.
@@ -324,37 +324,35 @@ fn live_line(number: usize, ms: u64, first: Option<u64>, width: usize) -> String
 /// jumps a different number of rows than the window shows is a page key that
 /// lies about what a page is.
 pub fn pane_rows(app: &App, height: u16, width: u16) -> (u16, u16) {
-    let multi = app.queue.lines().len() > 1;
-    let ids = app.queue.view_ids();
-    let (rows_shown, groups) = if !multi {
-        (ids.len(), 0)
-    } else {
-        let rows = app.queue.view();
-        let running: Vec<pearl_core::NodeId> = app
-            .queue
-            .lines()
-            .into_iter()
-            .map(|l| l.id)
-            .filter(|id| rows.iter().any(|n| n.line == Some(*id) && n.state == NodeState::Running))
-            .collect();
-        let shown: Vec<pearl_core::NodeId> = ids
-            .iter()
-            .filter_map(|id| app.queue.line_of(*id))
-            .filter(|line| match app.line_view {
-                crate::app::LineView::Auto => Some(*line) == app.expanded_line(),
-                crate::app::LineView::All => true,
-                crate::app::LineView::Running => running.contains(line),
-            })
-            .collect();
+    let (multi, rows_shown, groups) = app.queue.with_view_rows(|view| {
+        let multi = view.line_count() > 1;
+        if !multi {
+            return (false, view.len(), 0);
+        }
+        let running: Vec<pearl_core::NodeId> = view.nodes().filter(|n| n.state == NodeState::Running).filter_map(|n| n.line).collect();
+        let expanded = match app.line_view {
+            crate::app::LineView::Auto => view.expanded_line(app.active_line),
+            _ => None,
+        };
         let mut distinct: Vec<pearl_core::NodeId> = Vec::new();
-        for line in &shown {
-            if !distinct.contains(line) {
-                distinct.push(*line);
+        let mut shown = 0usize;
+        for node in view.nodes() {
+            let Some(line) = view.line(node.id) else { continue };
+            let keep = match app.line_view {
+                crate::app::LineView::Auto => Some(line.id) == expanded,
+                crate::app::LineView::All => true,
+                crate::app::LineView::Running => running.contains(&line.id),
+            };
+            if keep {
+                shown += 1;
+                if !distinct.contains(&line.id) {
+                    distinct.push(line.id);
+                }
             }
         }
-        (shown.len(), distinct.len())
-    };
-    let strip = usize::from(multi && !app.queue.lines().is_empty());
+        (true, shown, distinct.len())
+    });
+    let strip = usize::from(multi);
     let _ = width;
     let need = if multi { (rows_shown + strip + groups).max(2) } else { rows_shown };
     let content_needed = u16::try_from(need).unwrap_or(u16::MAX);
@@ -386,30 +384,6 @@ pub fn render(app: &App, frame: &mut Frame, area: Rect) {
 /// way frames what the rule labels instead of leaving the left end bare.
 /// The leading column is the surface's now, not a space in this string.
 const RULE_STUB: &str = "── ";
-
-/// A pane whose rule also carries the keys that move the window it heads.
-///
-/// The hint sits at the rule's right end, opposite the name of what the window
-/// shows, so the two read as one line: what this is on the left, what moves it
-/// on the right. A window too narrow for both keeps the name and drops the
-/// hint whole -- a caption cut mid-key teaches half a key, and `?` still has
-/// the sentence. The row paid for these keys out of the width its operations
-/// needed; the rule has the width anyway, because it is drawn either way.
-///
-/// Both ends breathe: a space between the name and its rule, two cells between
-/// the rule and the hint, and two characters of rule left at the far corner,
-/// because a hint that runs into the edge reads as a line that was severed
-/// rather than one that ends. The gap is two cells rather than one: a rule's
-/// own glyph bleeds into the cell beside it in most monospace fonts, and a
-/// single space between `─` and a key is a space nobody can see.
-fn headed(title: String, hint: Option<String>) -> Block<'static> {
-    let mut block = Block::default().borders(Borders::BOTTOM).border_style(style::border());
-    block = block.title_bottom(rule_title(&title));
-    if let Some(hint) = hint {
-        block = block.title_bottom(rule_hint(&hint).right_aligned());
-    }
-    block
-}
 
 /// A rule's opening name: the short dash stub is rule, the name is a heading.
 fn rule_title(title: &str) -> Line<'static> {
@@ -453,34 +427,6 @@ fn rule_hint(hint: &str) -> Line<'static> {
         spans.push(Span::styled(tail.to_string(), style::border()));
     }
     Line::from(spans)
-}
-
-/// The queue's frame: a rounded box around the working list. The report
-/// stays unboxed so a pointer can select across its lines; the queue is the
-/// one pane that is a discrete list and earns a card of its own.
-/// The queue's title is the one light the surface moves: `phase` is the event
-/// loop's pulse while work is running and zero when it rests, so the sweep
-/// says "something is going" in the pane that says it, and the wordmark, the
-/// header and the rows all stay still. Its stub is one dash rather than the
-/// report's two, so the rounded corner reads as the frame it is.
-fn queue_block(title: String, hint: Option<String>, phase: u64) -> Block<'static> {
-    let title = match title.strip_prefix(RULE_STUB) {
-        Some(rest) => {
-            let mut spans = vec![Span::styled("─ ", style::border())];
-            if phase > 0 {
-                spans.extend(style::shimmer_spans(rest, style::dim(), phase));
-            } else {
-                spans.push(Span::styled(rest.to_string(), style::strong()));
-            }
-            Line::from(spans)
-        }
-        None => rule_title(&title),
-    };
-    let mut block = Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).border_style(style::border()).title_top(title);
-    if let Some(hint) = hint {
-        block = block.title_top(rule_hint(&hint).right_aligned());
-    }
-    block
 }
 
 /// The hint, dressed for the rule: padded by a space at each end and closed by
@@ -854,7 +800,7 @@ pub fn report_answer(app: &App) -> Option<usize> {
 }
 
 fn render_report(app: &App, frame: &mut Frame, area: Rect) {
-    let thought = app.queue.focus().map(|id| app.queue.with_task(id, |node| node.and_then(|n| n.reasoning.clone()))).unwrap_or_default();
+    let thought_lines = app.queue.with_focused_task(|node| node.and_then(|n| n.reasoning.as_deref()).map(|text| text.lines().count()));
     let pane = Region::new(area).border(Insets::new(0, 0, 1, 0));
     let inner = pane.content();
     let lines = report_lines(app, pane.width());
@@ -865,21 +811,27 @@ fn render_report(app: &App, frame: &mut Frame, area: Rect) {
     let end = (start + page).min(lines.len());
     let back = lines.len().saturating_sub(end);
     let mut title = format!("{RULE_STUB}report ");
-    if let Some(t) = &thought {
+    if let Some(lines) = thought_lines {
         title = if app.show_thinking {
             format!("{RULE_STUB}report (thinking open) ")
         } else {
-            format!("{RULE_STUB}report (+thinking, {} lines) ", t.lines().count())
+            format!("{RULE_STUB}report (+thinking, {lines} lines) ")
         };
     }
     if back > 0 {
         title = format!("{title}(+{back} newer) ");
     }
     let (_, motions) = app.motion_hints();
-    let block = headed(title.clone(), hint_that_fits(area, &title, motions));
-    let shown: Vec<Line> = lines[start..end].to_vec();
-    frame.render_widget(block, pane.border_box());
-    frame.render_widget(Paragraph::new(shown), inner);
+    let title_line = rule_title(&title);
+    let hint_line = hint_that_fits(area, &title, motions).map(|hint| rule_hint(&hint).right_aligned());
+    let page_lines = &lines[start..end];
+    frame.render_widget(
+        Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+            paint::bottom_rule(&mut *buf, area, &title_line, hint_line.as_ref(), style::border());
+            paint::paragraph_lines(buf, inner, page_lines, Style::default());
+        }),
+        pane.border_box(),
+    );
 }
 
 /// The queue as the pane draws it: one row per task, in order, whether or not
@@ -909,8 +861,8 @@ struct DrawnRow {
     /// The weight the whole line wears: the cursor's, the dim of a place the
     /// work opened, or none.
     base: Style,
-    /// The badge's own weight, when the row has one.
-    badge: Option<Style>,
+    /// The row's styled spans, cut once when the row is laid out.
+    spans: Vec<Span<'static>>,
 }
 
 /// The list's rows and the readings they were laid out from.
@@ -1052,7 +1004,8 @@ fn drawn_row(view: &ViewRows, node: &pearl_core::Node, width: usize, focus: Opti
         && !at_focus;
     let badge = if mine { style::dim() } else { badge_style(node, view.guarded(node.id)) };
     let base = if mine { style::dim() } else { base };
-    DrawnRow { row, line: view.line(node.id).map(|line| line.id), base, badge: Some(badge) }
+    let spans = row_spans(&row, Some(badge));
+    DrawnRow { row, line: view.line(node.id).map(|line| line.id), base, spans }
 }
 
 /// One drawn row and the cells the surface paints differently: the state
@@ -1277,9 +1230,14 @@ fn group_header(line: &pearl_core::Line, rows: usize, active: bool) -> Line<'sta
 
 fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     let queue = &app.queue;
-    let measuring = queue_block(String::new(), None, 0);
-    let inner = measuring.inner(area);
-    let multi = queue.lines().len() > 1;
+    // The rounded frame's inner area: Borders::ALL with no padding.
+    let inner = Rect {
+        x: area.x.saturating_add(1).min(area.right()),
+        y: area.y.saturating_add(1).min(area.bottom()),
+        width: area.width.saturating_sub(2),
+        height: area.height.saturating_sub(2),
+    };
+    let multi = queue.line_count() > 1;
     let overview = (multi && inner.height >= 2).then(|| line_overview(app, inner.width as usize));
     let strip_rows = usize::from(overview.is_some());
     let rows = (inner.height as usize).saturating_sub(strip_rows).max(1);
@@ -1344,7 +1302,11 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     start = start.min(items.len().saturating_sub(rows));
     app.list_top.set(start);
     let end = start.saturating_add(rows).min(items.len());
-    let mut visible: Vec<ListItem> = Vec::with_capacity(end.saturating_sub(start));
+    enum Visible {
+        Header(Line<'static>),
+        Row(usize),
+    }
+    let mut visible: Vec<Visible> = Vec::with_capacity(end.saturating_sub(start));
     let (mut before_rows, mut in_rows) = (0usize, 0usize);
     for item in &items[..start] {
         if matches!(item, Item::Row(_)) {
@@ -1356,12 +1318,11 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
             Item::Header(id) => {
                 if let Some(line) = queue.line(id) {
                     let rows = *counts.get(&id).unwrap_or(&0);
-                    visible.push(ListItem::new(group_header(&line, rows, Some(id) == app.active_line)));
+                    visible.push(Visible::Header(group_header(&line, rows, Some(id) == app.active_line)));
                 }
             }
             Item::Row(at) => {
-                let row = &laid.rows[at];
-                visible.push(ListItem::new(Line::from(row_spans(&row.row, row.badge))).style(row.base));
+                visible.push(Visible::Row(at));
                 in_rows += 1;
             }
         }
@@ -1411,20 +1372,59 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     let shown = format!("{RULE_STUB}{} ", parts.join(" · "));
     let (motions, _) = app.motion_hints();
     let phase = if queue.running() && !app.is_prompting() { app.pulse.get() } else { 0 };
-    let block = queue_block(shown.clone(), hint_that_fits(area, &shown, motions), phase);
-    frame.render_widget(block, area);
+    let title_line = match shown.strip_prefix(RULE_STUB) {
+        Some(rest) => {
+            let mut spans = vec![Span::styled("─ ", style::border())];
+            if phase > 0 {
+                spans.extend(style::shimmer_spans(rest, style::dim(), phase));
+            } else {
+                spans.push(Span::styled(rest.to_string(), style::strong()));
+            }
+            Line::from(spans)
+        }
+        None => rule_title(&shown),
+    };
+    let hint_line = hint_that_fits(area, &shown, motions).map(|hint| rule_hint(&hint).right_aligned());
+    frame.render_widget(
+        Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+            paint::rounded_box(buf, area, &title_line, hint_line.as_ref(), style::border())
+        }),
+        area,
+    );
     if let Some(id) = app.flashing_line()
         && let Some(line) = queue.line(id)
     {
-        let badge = format!(" ⚡ ⑂ line:{} ", line.name);
+        let badge = format!(" ⚡ ⎂ line:{} ", line.name);
         let width = crate::fit::width_of(&badge).min(area.width.saturating_sub(1) as usize) as u16;
+        let badge_line = Line::from(Span::styled(badge, style::marked()));
         frame.render_widget(
-            Paragraph::new(Span::styled(badge, style::marked())),
+            Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| paint::paragraph_line(buf, area, &badge_line, Style::default())),
             Rect { x: area.x.saturating_add(1), y: area.y, width, height: 1 },
         );
     }
     if let Some(overview) = overview {
-        frame.render_widget(Paragraph::new(overview), Rect { x: inner.x, y: inner.y, width: inner.width, height: 1 });
+        let overview_rect = Rect { x: inner.x, y: inner.y, width: inner.width, height: 1 };
+        frame.render_widget(
+            Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| paint::paragraph_line(buf, area, &overview, Style::default())),
+            overview_rect,
+        );
     }
-    frame.render_widget(List::new(visible), content);
+    frame.render_widget(
+        Paint(|_: Rect, buf: &mut ratatui::buffer::Buffer| {
+            for (i, item) in visible.iter().enumerate() {
+                if i as u16 >= content.height {
+                    break;
+                }
+                let rect = Rect { x: content.x, y: content.y + i as u16, width: content.width, height: 1 };
+                match item {
+                    Visible::Header(line) => paint::line(buf, rect, line),
+                    Visible::Row(at) => {
+                        let row = &laid.rows[*at];
+                        paint::row(buf, rect, row.base, &row.spans);
+                    }
+                }
+            }
+        }),
+        content,
+    );
 }

@@ -34,6 +34,7 @@ pearl-sandbox.workspace = true
 ratatui.workspace = true
 crossterm.workspace = true
 unicode-width = "0.2"
+unicode-segmentation = "1"
 
 [dev-dependencies]
 pearl-gwt.workspace = true

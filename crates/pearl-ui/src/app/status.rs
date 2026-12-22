@@ -43,47 +43,58 @@ impl App {
     ///
     /// With nothing focused there is no task to describe, so the row falls back
     /// to what a queued task offers -- the shape the human meets first.
-    pub(super) fn row_label(&self, verb: &Verb) -> Option<String> {
-        use pearl_core::{NodeState, Verb as Act};
+    fn row_label(&self, verb: &Verb, focused: Option<(NodeState, bool)>, resume_stopped: bool) -> Option<String> {
+        use pearl_core::Verb as Act;
         let Some(row) = verb.row else { return None };
         let key = styled_key(verb, self.settings.keys());
         let spell = |said: &str| -> String { if key == verb.keys { String::from(said) } else { said.replacen(verb.keys, key, 1) } };
-        let Some(id) = self.focused() else {
+        let Some((state, held)) = focused else {
             return match verb.keys {
                 "a" | "i" | "l" | "L" | "d" | "/" | "T" | "S" | ":" | "1|2|3" => Some(spell(row)),
-                "!" => self.queue.can_resume_stopped().then(|| spell(row)),
+                "!" => resume_stopped.then(|| spell(row)),
                 _ => None,
             };
         };
-        let found = self.queue.get(id);
         let label = match verb.keys {
             "␛" => None,
-            "s" => match found.map(|n| n.state) {
-                Some(NodeState::AwaitingInput) => Some("s answer"),
-                _ if self.queue.can(id, Act::Steer) => Some("s steer"),
+            "s" => match state {
+                NodeState::AwaitingInput => Some("s answer"),
+                _ if Act::Steer.accepts(state, held) => Some("s steer"),
                 _ => None,
             },
-            "r" => self.queue.can(id, Act::Rewrite).then_some("r rewrite"),
-            "c" => match self.c_verb(id) {
-                Some(Act::Drop) => Some("c drop"),
-                Some(_) => Some("c cancel"),
-                None => None,
-            },
+            "r" => Act::Rewrite.accepts(state, held).then_some("r rewrite"),
+            "c" => {
+                if Act::Cancel.accepts(state, held) {
+                    Some("c cancel")
+                } else if Act::Drop.accepts(state, held) {
+                    Some("c drop")
+                } else {
+                    None
+                }
+            }
             "␠" => {
-                if self.queue.can(id, Act::Run) {
+                if Act::Run.accepts(state, held) {
                     Some("␠ run")
-                } else if self.queue.can(id, Act::Hold) {
+                } else if Act::Hold.accepts(state, held) {
                     Some("␠ pause")
                 } else {
                     None
                 }
             }
-            "R" => self.queue.can(id, Act::Retry).then_some(row),
-            "!" => self.queue.can_resume_stopped().then_some(row),
+            "R" => Act::Retry.accepts(state, held).then_some(row),
+            "!" => resume_stopped.then_some(row),
             "⏎|u" => None,
             _ => Some(row),
         };
         label.map(spell)
+    }
+
+    /// The focused row's state and held flag, and whether any stopped row can
+    /// resume, under one read of the queue. Every key on the legend asks these
+    /// questions; asking once avoids copying the focused node per verb.
+    fn key_facts(&self) -> (Option<(NodeState, bool)>, bool) {
+        let focused = self.queue.with_focused_task(|node| node.map(|n| (n.state, n.held)));
+        (focused, self.queue.can_resume_stopped())
     }
 
     /// The keys in the order a hand reaches for them, grouped by what the hand
@@ -95,10 +106,14 @@ impl App {
     /// its key beside the reading it changes, which is a better place to learn
     /// it than a list of letters.
     pub fn key_groups(&self) -> Vec<(&'static str, Vec<String>)> {
+        let (focused, resume_stopped) = self.key_facts();
         let mut groups: Vec<(&'static str, Vec<String>)> = Vec::new();
         for group in ROW_GROUPS {
-            let items: Vec<String> =
-                VERBS.iter().filter(|verb| !verb.tail && verb.group == group).filter_map(|verb| self.row_label(verb)).collect();
+            let items: Vec<String> = VERBS
+                .iter()
+                .filter(|verb| !verb.tail && verb.group == group)
+                .filter_map(|verb| self.row_label(verb, focused, resume_stopped))
+                .collect();
             if !items.is_empty() {
                 groups.push((group, items));
             }

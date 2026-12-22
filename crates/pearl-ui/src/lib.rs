@@ -8,6 +8,7 @@
 //! terminal.
 
 mod app;
+mod paint;
 pub mod picture;
 pub mod snapshot;
 mod surface;
@@ -45,6 +46,7 @@ pub use picture::{ClipboardPicture, MAX_CLIPBOARD_BYTES};
 pub use snapshot::{Snapshot, SurfaceFeed, snapshot, snapshot_text};
 pub use view::{CHANGED, COMMITTED, HELD, badge, badge_of, list_lines, pane_rows, render, report_lines, report_offset, worktree_mark};
 
+use std::cell::RefCell;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -53,6 +55,8 @@ use std::time::{Duration, Instant};
 use crossterm::cursor::SetCursorStyle;
 use crossterm::event::{KeyEvent, MouseEvent};
 use pearl_tui::{Host, RunConfig};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
@@ -78,20 +82,69 @@ pub fn endpoint_example_lines(examples: &[(&'static str, &'static str, &'static 
         .collect()
 }
 
+thread_local! {
+    /// A drawing terminal kept per thread and reused while the size stays the
+    /// same. Building a `TestBackend` allocates a buffer of cells and a second
+    /// terminal buffer; a story or a benchmark that draws many frames at one
+    /// size should pay for that once, not on every frame. The draw callback
+    /// paints the whole frame, so a reused backend holds exactly the same
+    /// cells a fresh one would.
+    static DRAW_TERMINAL: RefCell<Option<(u16, u16, Terminal<TestBackend>)>> = const { RefCell::new(None) };
+}
+
+/// Draw one full frame at `width` x `height` on the thread-local terminal and
+/// hand the rendered buffer to `read`.
+///
+/// A snapshot needs the cells of the frame, not a terminal diff. Painting the
+/// frame directly through `Frame::render_widget` and reading the same buffer
+/// skips the diff and backend flush the live loop pays for, while producing
+/// exactly the cells the live loop would show. The buffer is reset before each
+/// paint, so no cell survives from the previous frame.
+fn draw_frame<R>(width: u16, height: u16, paint: impl FnOnce(&mut ratatui::Frame), read: impl FnOnce(&ratatui::buffer::Buffer) -> R) -> R {
+    DRAW_TERMINAL.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let reusable = matches!(slot.as_ref(), Some((w, h, _)) if *w == width && *h == height);
+        if !reusable {
+            *slot = Some((width, height, test_terminal(width, height)));
+        }
+        let terminal = &mut slot.as_mut().expect("test terminal").2;
+        terminal.current_buffer_mut().reset();
+        {
+            let mut frame = terminal.get_frame();
+            paint(&mut frame);
+        }
+        read(terminal.current_buffer_mut())
+    })
+}
+
+/// The cells of a drawn frame as rows of text, without cloning the buffer.
+fn buffer_text_of(buffer: &ratatui::buffer::Buffer, width: u16, height: u16) -> String {
+    let width = usize::from(width);
+    let height = usize::from(height);
+    let mut out = String::with_capacity((width + 1) * height);
+    if width == 0 {
+        out.extend(std::iter::repeat_n('\n', height));
+        return out;
+    }
+    for row in buffer.content.chunks_exact(width) {
+        for cell in row {
+            out.push_str(cell.symbol());
+        }
+        out.push('\n');
+    }
+    out
+}
+
 /// Render the queue into a string at a fixed size, for tests and snapshots.
 pub fn render_to_string(queue: &pearl_core::Queue, width: u16, height: u16) -> String {
     let app = App::new(queue.clone());
-    let mut terminal = test_terminal(width, height);
-    terminal.draw(|frame| render(&app, frame, frame.area())).expect("draw");
-    buffer_text(&terminal, width, height)
+    draw_frame(width, height, |frame| render(&app, frame, frame.area()), |buffer| buffer_text_of(buffer, width, height))
 }
 
 /// The whole surface as the human sees it -- queue, report, notice, prompt --
 /// so a story can assert what reached the eye and not only what the data holds.
 pub fn screen(app: &App, width: u16, height: u16) -> String {
-    let mut terminal = test_terminal(width, height);
-    terminal.draw(|frame| draw(app, frame)).expect("draw");
-    buffer_text(&terminal, width, height)
+    draw_frame(width, height, |frame| draw(app, frame), |buffer| buffer_text_of(buffer, width, height))
 }
 
 /// The style of the first letter drawn in one row, so a story can say that
