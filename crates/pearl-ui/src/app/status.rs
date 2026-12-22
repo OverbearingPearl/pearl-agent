@@ -347,7 +347,7 @@ impl App {
         let ctrl_only = ctrl && !alt;
         let alt_only = alt && !ctrl;
         let line = match key.code {
-            KeyCode::Tab => {
+            KeyCode::Tab if bare => {
                 self.help_lang = match self.help_lang {
                     Lang::En => Lang::Zh,
                     Lang::Zh => Lang::En,

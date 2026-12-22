@@ -2828,3 +2828,59 @@ fn vim_page_keys_scroll_the_key_screen_instead_of_closing_it() {
         "b must page the key screen back up"
     );
 }
+
+#[rstest]
+fn modified_tab_does_not_toggle_overlay_state() {
+    let (queue, ids) = rows(&["first"]);
+    queue.focus_on(ids[0]).unwrap();
+    let mut app = App::new(queue);
+
+    app.help = true;
+    let before = app.help_lang;
+    app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::CONTROL));
+    assert!(
+        !app.help,
+        "C-Tab must close the key screen instead of toggling its language"
+    );
+    assert_eq!(app.help_lang, before, "C-Tab changed the help language");
+
+    app.help = true;
+    let before = app.help_lang;
+    app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::ALT));
+    assert!(
+        !app.help,
+        "M-Tab must close the key screen instead of toggling its language"
+    );
+    assert_eq!(app.help_lang, before, "M-Tab changed the help language");
+
+    app.help = true;
+    let before = app.help_lang;
+    app.handle_key(key(KeyCode::Tab));
+    assert!(app.help, "bare Tab must keep the key screen open");
+    assert_ne!(
+        app.help_lang, before,
+        "bare Tab must still toggle the help language"
+    );
+
+    let mut app = App::new(Queue::new());
+    app.telemetry = true;
+    let before = app.telemetry_horizon;
+    app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::CONTROL));
+    assert!(
+        !app.telemetry,
+        "C-Tab must close telemetry instead of switching its span"
+    );
+    assert_eq!(
+        app.telemetry_horizon, before,
+        "C-Tab changed the telemetry span"
+    );
+
+    app.telemetry = true;
+    let before = app.telemetry_horizon;
+    app.handle_key(key(KeyCode::Tab));
+    assert!(app.telemetry, "bare Tab must keep telemetry open");
+    assert_ne!(
+        app.telemetry_horizon, before,
+        "bare Tab must still switch the telemetry span"
+    );
+}

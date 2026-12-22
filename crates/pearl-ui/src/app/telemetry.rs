@@ -330,7 +330,7 @@ impl App {
         let style = self.settings.keys();
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = meta(key.modifiers);
-        if key.code == KeyCode::Tab {
+        if key.code == KeyCode::Tab && !ctrl && !alt {
             self.telemetry_horizon = self.telemetry_horizon.next();
             self.telemetry_at = 0;
             return true;
