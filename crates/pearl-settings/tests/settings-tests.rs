@@ -51,6 +51,41 @@ fn given_a_settings_line_when_the_trigger_is_named_then_the_fold_point_moves() {
     assert_eq!(settings.fold_at(), 64_000);
 }
 
+/// The point in force is the smaller of the window's share and the working
+/// budget (ADR 123). At the defaults the budget is what binds, so a reading
+/// that named the window's share would name a number nothing acts on.
+#[rstest]
+fn given_the_defaults_when_the_work_point_is_read_then_the_budget_is_what_binds() {
+    let settings = Settings::new("m");
+    assert_eq!(settings.fold_at(), 112_000, "the window's own share");
+    assert_eq!(settings.working_at(), 32_000, "the budget, not the share");
+}
+
+#[rstest]
+fn given_a_window_small_enough_to_fold_below_the_budget_when_the_work_point_is_read_then_the_share_binds() {
+    let settings = Settings::new("m");
+    settings.apply("window 16000").unwrap();
+    settings.apply("trigger 0.5").unwrap();
+    assert_eq!(settings.working_at(), 8_000, "the share is under the 32k budget");
+}
+
+#[rstest]
+fn given_the_trigger_is_named_when_it_answers_then_it_names_the_point_in_force() {
+    let settings = Settings::new("m");
+    let said = settings.apply("trigger 0.5").unwrap();
+    assert!(said.contains("32000"), "{said}");
+    let said = settings.apply("window 16000").unwrap();
+    assert!(said.contains("8000"), "{said}");
+}
+
+#[rstest]
+fn given_a_settings_when_it_is_described_then_the_work_point_is_the_number_in_force() {
+    let settings = Settings::new("m");
+    let line = settings.describe();
+    assert!(line.contains("trigger 88%"), "{line}");
+    assert!(line.contains("work at 32000"), "{line}");
+}
+
 #[rstest]
 #[case("effort enormous")]
 #[case("window wide")]

@@ -219,20 +219,24 @@ impl Gauge {
     }
 
     /// The same climb, told with what the page is measured against: `22k/128k
-    /// ⅜` says how near the history is to folding, which is what a person
-    /// watching a night of work acts on, and it names both numbers that decide
-    /// it -- the window `w` and `W` change, and the share of it the trigger
-    /// sets. The share is spelled against the window rather than as a token
-    /// count so that the knob beside the reading is the one the reading is
-    /// about. A space between the two figures keeps the share inside one
-    /// reading; `⋮ ` is reserved for another field.
+    /// ⅞` says how near the history is to context work, which is what a person
+    /// watching a night of work acts on, and it names both numbers behind it --
+    /// the window `w` and `W` change, and the share of it the work point sits
+    /// at. The point is the smaller of that share and the working budget, so
+    /// the share reads `¼` when the budget is what binds and the trigger's own
+    /// glyph when the window's share is.
+    ///
+    /// The share is spelled against the window rather than as a token count so
+    /// that the reading names a knob the human can see. A space between the two
+    /// figures keeps the share inside one reading; `⋮ ` is reserved for
+    /// another field.
     pub fn fill_and_fold(&self, window: u32, fold: u32) -> String {
         let r = self.reading();
         format!("{}k/{}k {}", r.prompt_tokens / 1000, window / 1000, share(fold, window))
     }
 
-    /// The fold trigger as the fraction the setting spells (`⅜`), so two
-    /// cards showing the same knob cannot disagree about how to say it.
+    /// The work point as the fraction of the window it sits at (`¼`), so two
+    /// cards showing the same number cannot disagree about how to say it.
     pub fn fold_share(&self, window: u32, fold: u32) -> String {
         share(fold, window)
     }

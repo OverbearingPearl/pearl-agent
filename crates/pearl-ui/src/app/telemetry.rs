@@ -670,7 +670,7 @@ impl App {
     fn context_card(&self, data: &Board, inner: usize) -> Card {
         let mut card = Card::new("Context");
         let window = self.settings.window();
-        let fold = self.settings.fold_at();
+        let fold = self.settings.working_at();
         let fill = self.gauge.prompt_tokens();
         let bar_w = inner.clamp(10, 64);
         let fill_cells = if window == 0 { 0 } else { (u64::from(fill) * bar_w as u64 / u64::from(window)) as usize }.min(bar_w);
@@ -731,7 +731,7 @@ impl App {
         let effort = self.settings.effort().map(|e| e.as_str()).unwrap_or("auto");
         card.push(kv("dialect", format!("{dialect}  ·  effort {effort}"), label_w));
         let window = self.settings.window();
-        let fold = self.settings.fold_at();
+        let fold = self.settings.working_at();
         card.push(kv(
             "window",
             format!("{}  ·  fold {}", self.gauge.fill_and_fold(window, fold), self.gauge.fold_share(window, fold)),

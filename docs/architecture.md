@@ -994,7 +994,7 @@ for an answer that is still unwritten.
 
 ### A refusal moves the fold point
 
-The fold point is `window × trigger`, and the window is the human's to set for
+The point in force is `min(window × trigger, budget)` (ADR 123), and the window is the human's to set for
 a model that cannot be asked how much it takes without spending a request on
 the question. So a window set too large is not a preference the loop can
 honour: it is a request that comes back refused, after the whole prompt has been
@@ -1270,9 +1270,9 @@ from the left, and everything after it used to fall off the end with it -- but
 it does yield to the names: a row with no room for both keeps the window and the way
 out of a mode, gives up the bill's time before the bill, and the bill before
 either name. The window is stated as what it is: `48k/128k` is how full the page
-is against the ceiling `w` and `W` change, and the share `⅞` is the share of that ceiling
-the history folds at, which is the trigger's own value spelled as the fraction
-it is. Told as `48k→96k` the row read as two ceilings and left the key that
+is against the ceiling `w` and `W` change, and the share is where the
+context work starts against that ceiling -- the smaller of the trigger's own
+share and the working budget -- spelled as the fraction it is. Told as `48k→96k` the row read as two ceilings and left the key that
 moves one of them pointing at a number it does not move; a person reading `128k`
 beside `w/W` knows which number the key is for. The share is a fraction rather
 than a percentage because the trigger is typed as a decimal -- `⅞` is `0.875`
@@ -1440,21 +1440,25 @@ is scaled to the window in force so a small window can still reclaim room. A
 status line above the keys names the model, the effort, and the window with
 the share of it the history folds at.
 
-The default fraction is 0.875, so a 128k window asks for a page at 112k. The
-point is late because a stable prefix is cheap to carry through a provider
-cache, while rewriting the conversation head is paid in full; the window still
-keeps a reserve for the answer and the next round.
+The default fraction is 0.875, so a 128k window's own share is 112k, and the
+default budget of 32k is what binds: context work starts at 32k. The share is
+late because a stable prefix is cheap to carry through a provider cache, while
+rewriting the conversation head is paid in full; the window still keeps a
+reserve for the answer and the next round. The reading on the row states the
+point in force as a share of the window -- `¼` at the defaults -- so the
+number the human sees is the number the loop folds and trims at.
 
 A row is not stopped by a count, a bill, or an estimate. The loop had four of
 those -- `rounds`, `budget`, `plan`, `ceiling` -- and each one was a number a
 machine wrote about work it could not measure, paid for with a keypress the
 human made without knowing what the next round would do. The knob that remains
 is the window: `w` and `W` move it, `trigger` sets the share the history folds
-at, and the fold point is the product of the two.
+at, and the point in force is the smaller of that product and the `budget`
+ADR 123 keeps as a working-context target.
 
-`plan <n>`, `rounds <n>`, `budget <n>`, `fold <model>` and `timeout <n>` are
-gone, and the file that named them is read by a launch that ignores what it
-does not know. The harness no longer asks a row to price itself or retries an answer without a plan. The first message is the work and its answer is the answer.
+`plan <n>`, `rounds <n>`, `fold <model>` and `timeout <n>` are gone, and the
+file that named them is read by a launch that ignores what it does not know.
+`budget <n>` came back with ADR 123 as the working-context target. The harness no longer asks a row to price itself or retries an answer without a plan. The first message is the work and its answer is the answer.
 
 
 A command still has a bound, because a shell command can run for a day:

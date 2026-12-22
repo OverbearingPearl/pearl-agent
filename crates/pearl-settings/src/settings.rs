@@ -114,10 +114,10 @@ pub struct Settings {
 
 impl Settings {
     /// Defaults for a DeepSeek-shaped endpoint: its chat model, no effort
-    /// preference, and a 128k window whose carry is asked for only near the
-    /// edge (112k). Compression rewrites history, so it is delayed until the
-    /// context genuinely needs it; the stable prefix is what the cache pays
-    /// for.
+    /// preference, a 128k window whose fold point is 112k, and a 32k working
+    /// budget. Context work starts at the smaller of the two, so the budget
+    /// is the number in force until a window small enough to fold below it is
+    /// chosen.
     pub fn new(model: impl Into<String>) -> Self {
         Self {
             knobs: Shared::new(Knobs {
@@ -231,14 +231,17 @@ impl Settings {
 
     /// Where context work actually starts: the smaller of the model-window
     /// fold point and the working budget. A one-million-token window does not
-    /// mean a one-million-token prompt should be sent every round.
+    /// mean a one-million-token prompt should be sent every round. This is the
+    /// number every surface draws and every limit is taken from: the fold
+    /// mark, the room line, the page seam and the overflow drop.
     pub fn working_at(&self) -> u32 {
         let k = self.knobs();
         Self::fold_point_of(&k).min(k.budget)
     }
 
-    /// The prompt size at which the oldest messages fold into the carry: the
-    /// window's share, which is the only number besides the window itself.
+    /// The window's own share, `window x trigger`, before the budget is taken
+    /// into account. It is what the `window` and `trigger` lines move; the
+    /// point in force is `working_at`, which is never above it.
     pub fn fold_at(&self) -> u32 {
         Self::fold_point_of(&self.knobs())
     }
@@ -335,7 +338,7 @@ impl Settings {
                     return Err(String::from("window is at least 1000 tokens"));
                 }
                 k.window = n;
-                Ok(format!("window {n}, folds at {}", Self::fold_point_of(&k)))
+                Ok(format!("window {n}, context work at {}", Self::fold_point_of(&k).min(k.budget)))
             }
             "trigger" => {
                 let f: f64 = value.parse().map_err(|_| "trigger is a fraction like 0.6")?;
@@ -343,7 +346,7 @@ impl Settings {
                     return Err(String::from("trigger is between 0.1 and 0.95"));
                 }
                 k.trigger = f;
-                Ok(format!("trigger {f}, folds at {}", Self::fold_point_of(&k)))
+                Ok(format!("trigger {f}, context work at {}", Self::fold_point_of(&k).min(k.budget)))
             }
             "budget" => {
                 let n: u32 = value.parse().map_err(|_| "budget is a number of tokens")?;
@@ -680,7 +683,7 @@ impl Settings {
         let k = self.knobs();
         let effort = k.effort.map(Effort::as_str).unwrap_or("auto");
         format!(
-            "{} | effort {effort} | window {} | fold {:.0}% | budget {}",
+            "{} | effort {effort} | window {} | trigger {:.0}% | work at {}",
             k.candidates[k.chosen].label(),
             k.window,
             k.trigger * 100.0,
