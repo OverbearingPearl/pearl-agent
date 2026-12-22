@@ -106,3 +106,36 @@ async fn given_two_rows_on_one_line_when_the_lines_are_driven_then_they_run_one_
 
     assert_eq!(slow.most.load(Ordering::SeqCst), 1, "one line ran two rows at once");
 }
+
+#[rstest]
+#[tokio::test]
+async fn given_a_line_waiting_to_merge_when_the_lines_are_served_then_the_merge_drains() {
+    let dir = repo();
+    let mut runner = runner(&dir, Slow::default());
+    let queue = runner.queue.clone();
+    let path_b = worktree(&dir, "line-b");
+    let line_b = queue.add_line(pearl_core::Line::new(
+        "line-b",
+        dir.path().to_string_lossy(),
+        path_b.to_string_lossy(),
+        "line-b",
+        &pearl_git::worktree::head_sha(dir.path()).unwrap_or_default(),
+        true,
+    ));
+    assert!(queue.request_merge(line_b), "a line in the queue takes a merge request");
+    assert!(queue.merge_ready(), "an idle line with a merge request is ready to drain");
+
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let serving = tokio::spawn(async move { runner.serve_lanes(rx, 2).await });
+    let drained = tokio::time::timeout(Duration::from_secs(5), async {
+        while queue.next_merge().is_some() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    tx.send(true).unwrap();
+    let result = serving.await.unwrap();
+
+    assert!(drained.is_ok(), "the merge request stayed pending while the lines were served");
+    result.unwrap();
+}

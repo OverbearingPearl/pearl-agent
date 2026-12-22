@@ -972,6 +972,34 @@ impl<P: Provider + Sync> Runner<P> {
             }
             return ran;
         }
+        // No queued row is free, but a line may be waiting to merge back.
+        // Drain it while holding the default line, the same line `ready`
+        // checked as free; without the claim two serving runners would merge
+        // at once, and without this a serving runner would see `merge_ready`
+        // and spin because nothing here took the request.
+        if let Some(claims) = self.claims.clone() {
+            if self.queue.merge_ready() {
+                let default = self.queue.default_line();
+                if claims.claim(Some(default)) {
+                    let ran = self.drain_merges();
+                    claims.put(Some(default));
+                    return ran;
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Merge whatever the default line can take right now. Returns the row
+    /// opened to resolve a conflict, if any.
+    fn drain_merges(&mut self) -> Result<Option<NodeId>, RunnerError> {
+        while self.queue.merge_ready() {
+            let Some(request) = self.queue.next_merge() else { break };
+            match self.drain_merge(request)? {
+                Some(ran) => return Ok(Some(ran)),
+                None => continue,
+            }
+        }
         Ok(None)
     }
 
@@ -981,11 +1009,9 @@ impl<P: Provider + Sync> Runner<P> {
         }
         // A line waiting to merge drains on the default line while that line
         // has nothing unsettled, so a resolve row it opens always runs first.
-        while chosen.is_none() && self.queue.merge_ready() {
-            let Some(request) = self.queue.next_merge() else { break };
-            match self.drain_merge(request)? {
-                Some(ran) => return Ok(Some(ran)),
-                None => continue,
+        if chosen.is_none() {
+            if let Some(ran) = self.drain_merges()? {
+                return Ok(Some(ran));
             }
         }
         let id = match chosen.or_else(|| self.queue.next_queued()) {
@@ -2428,11 +2454,17 @@ impl<P: Provider + Send + Sync + 'static> Worker for Runner<P> {
     type Error = RunnerError;
 
     fn ready(&self) -> bool {
-        self.queue.merge_ready()
-            || match &self.claims {
-                Some(claims) => claims.has_free(&self.queue),
-                None => self.queue.next_queued().is_some(),
-            }
+        if self.queue.merge_ready() {
+            return match &self.claims {
+                // A merge drains only while the default line is free to claim.
+                Some(claims) => !claims.is_held(Some(self.queue.default_line())),
+                None => true,
+            };
+        }
+        match &self.claims {
+            Some(claims) => claims.has_free(&self.queue),
+            None => self.queue.next_queued().is_some(),
+        }
     }
 
     fn advance(&mut self) -> impl std::future::Future<Output = Result<bool, RunnerError>> + Send {

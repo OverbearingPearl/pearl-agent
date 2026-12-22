@@ -63,6 +63,11 @@ pub async fn serve<W: Worker>(worker: &mut W, mut stop: watch::Receiver<bool>) -
         }
         if worker.advance().await? {
             count += 1;
+        } else {
+            tokio::select! {
+                _ = stop.changed() => break,
+                _ = tokio::time::sleep(IDLE_POLL) => {}
+            }
         }
     }
     Ok(count)
@@ -113,6 +118,11 @@ where
                 }
                 if worker.advance().await.map_err(WorkerError::Worker)? {
                     ran += 1;
+                } else {
+                    tokio::select! {
+                        _ = stop.changed() => break,
+                        _ = tokio::time::sleep(IDLE_POLL) => {}
+                    }
                 }
             }
             Ok::<usize, WorkerError<W::Error>>(ran)

@@ -1,9 +1,14 @@
 //! Stories for the runtime primitives: shared handles share one value, and
 //! line claims hand each line to one worker at a time.
 
-use pearl_runtime::{LineClaims, LineQueue, Shared};
+use pearl_runtime::{LineClaims, LineQueue, Shared, Worker, serve_lanes};
 use rstest::rstest;
+use std::convert::Infallible;
+use std::future::Future;
+use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 #[rstest]
 fn given_two_clones_of_a_shared_value_when_one_writes_then_the_other_reads_it() {
@@ -54,4 +59,41 @@ fn given_one_line_held_when_another_worker_claims_then_it_gets_a_row_from_anothe
     assert!(claims.take(&queue).is_none());
     claims.put(queue.line_of(first));
     assert_eq!(claims.take(&queue).unwrap(), first);
+}
+
+/// A worker that always says it has work but never runs any.
+struct Stuck {
+    asked: Arc<AtomicUsize>,
+}
+
+impl Worker for Stuck {
+    type Error = Infallible;
+
+    fn ready(&self) -> bool {
+        true
+    }
+
+    fn advance(&mut self) -> impl Future<Output = Result<bool, Self::Error>> + Send {
+        let asked = Arc::clone(&self.asked);
+        async move {
+            asked.fetch_add(1, Ordering::SeqCst);
+            Ok(false)
+        }
+    }
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_worker_that_says_ready_but_runs_nothing_when_served_then_it_waits_instead_of_spinning() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let worker = Stuck { asked: Arc::clone(&asked) };
+    let serving = tokio::spawn(async move { serve_lanes(vec![worker], rx).await });
+
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    tx.send(true).unwrap();
+    serving.await.unwrap().unwrap();
+
+    let calls = asked.load(Ordering::SeqCst);
+    assert!(calls <= 4, "a worker whose advance ran nothing was asked {calls} times in 120ms");
 }
