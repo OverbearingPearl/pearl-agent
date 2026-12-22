@@ -139,3 +139,7 @@
 | 0140 | [Why the generic TUI toolkit is a repository of its own](0140-why-the-generic-tui-toolkit-is-a-repository-of-its-own.md) | Accepted. Amends [27](0027-why-the-editors-are-crates-of-their-own.md) |
 | 0141 | [Why the side question is gone and the surface is two panes](0141-why-the-side-question-is-gone-and-the-surface-is-two-panes.md) | Accepted. Supersedes [14](0014-why-an-aside-is-not-a-queue-node.md) |
 | 0142 | [Why a line may write the main working tree it merges back into](0142-why-a-line-may-write-the-main-working-tree-it-merges-into.md) | Accepted. Amends [138](0138-why-rows-are-flat-and-a-line-is-a-fixed-worktree.md); restores the merge half of [132](0132-why-every-topic-owns-a-git-worktree.md) that [139](0139-why-there-is-no-merge-queue-and-no-drop-check.md) dropped |
+| 0143 | [Why replay reads the log in one plan](0143-why-replay-reads-the-log-in-one-plan.md) | Accepted |
+| 0144 | [Why a log entry is packed only when the stored form is shorter](0144-why-a-log-entry-is-packed-only-when-the-stored-form-is-shorter.md) | Accepted |
+| 0145 | [Why a node id is minted from a process-local seed](0145-why-a-node-id-is-minted-from-a-process-local-seed.md) | Accepted |
+| 0146 | [Why the surface paints cells directly on its hot path](0146-why-the-surface-paints-cells-directly-on-its-hot-path.md) | Accepted |

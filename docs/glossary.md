@@ -23,11 +23,26 @@ in for if it is a fold. An entry names the task it was spoken for, so a row's
 report reads the entries spoken for it. A tool call and its result are two
 entries.
 
+### Packed entry
+
+An entry whose large text is stored as `z1:` plus the base64 of a gzip stream.
+The pack guard keeps that form only when the whole stored string is shorter than
+the plain text, so an entry never expands on disk; a missing marker means plain
+and a corrupt envelope falls back to the original (ADR 144).
+
 ### Message
 
 One thing said on the wire: what `replay` builds from the entries a request may
 carry. Not every entry is a message -- thinking, a queue snapshot, a bill and a
 fold's page are the log's, not the model's (ADR 36).
+
+### Replay plan
+
+The one-pass reading of a task's entries that replay builds before it draws
+messages: the newest system sequence, the answered and asked tool-call ids, and
+each entry's parsed calls by index. The message pass then parses nothing and
+clones only the text that survives; the rules for dropping stale, unanswered and
+unasked entries are unchanged (ADR 143).
 
 ### Queue
 
@@ -47,6 +62,14 @@ One entry in the queue, with an id (`NodeId`), a state, a steering log, an
 optional frame, an optional question, and the fixed line it belongs to
 (`line`). Every node is a task now: there is no parent or child.
 
+### Node id
+
+The `NodeId` a node carries: a UUID v4 string minted from one 128-bit seed drawn
+per process and an atomic serial, with the version and variant nibbles set so
+every reader sees an ordinary random UUID. It names a row in one local queue and
+log, survives a resume, and is never a credential: the serial is predictable
+after one id is seen (ADR 145).
+
 ### Task
 
 A node that runs, is priced, and settles. `a` and `Request::task` make one;
@@ -61,6 +84,14 @@ of work. The screen's words say row because the screen is what the human sees;
 holds. "Add a task at
 the cursor's row" is two true words: the new entry is a task, and the place it
 lands is a row.
+
+### Direct paint
+
+The surface's cell-level drawing path: `paint::Paint` wraps a closure over
+`(Rect, &mut Buffer)` as a `Widget`, and helpers write cells for rows, rules,
+frames and paragraphs without a widget's full-area style sweep and per-frame
+grapheme segmentation. ASCII takes a byte loop; non-ASCII delegates to
+ratatui's `Span::render`; overlays keep `Paragraph` (ADR 146).
 
 ### Handover
 

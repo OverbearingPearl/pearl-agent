@@ -340,6 +340,7 @@ flowchart TB
 | [docs/testing.md](docs/testing.md) | 故事要求与测试层次 |
 | [docs/glossary.md](docs/glossary.md) | 本设计使用的词汇 |
 | [docs/roadmap.md](docs/roadmap.md) | 承诺，以及用来证明承诺的验收 |
+| [docs/perf.md](docs/perf.md) | 度量方法、命令与减半目标 |
 | [docs/decisions/decisions.md](docs/decisions/decisions.md) | 已定下的决策 |
 | [AGENTS.md](AGENTS.md) | 项目事实与必须遵守的约束 |
 

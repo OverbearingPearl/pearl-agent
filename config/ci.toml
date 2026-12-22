@@ -36,3 +36,14 @@ skip = ["^//", "^use ", "^#\\["]
 
 [coverage]
 directories = ["crates"]
+
+# Performance budgets, read by `make perf-check` (the nightly gate). The halve
+# pass set each ceiling at half the measured baseline, in nanoseconds.
+[perf.queue_place_request]
+max = 580.8
+
+[perf.runner_replay_history]
+max = 56093.7
+
+[perf.surface_key_to_screen]
+max = 175541.7

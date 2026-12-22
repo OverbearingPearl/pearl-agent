@@ -227,6 +227,21 @@ call the view no longer carries is left out too, because a view can begin
 mid-round at a fold's boundary. The log keeps the call: what happened is a call
 that was never answered, and the human can read it.
 
+### Replay reads the log in one plan
+
+Every request rebuilds its conversation from the task's entries, and the log is
+append-only, so the replay is read-only and repeated. It used to make four
+passes -- newest system, answered calls, asked calls, then messages -- parsing
+each `calls` field twice and cloning text the borrowed path could have read.
+Now `ReplayPlan::build` makes one pass: it records the newest `System` sequence,
+the answered and asked call ids, and each entry's parsed calls by index. The
+message pass then walks the entries once and parses nothing; the borrowed
+replay clones only the text that survives into a message, the owned replay moves
+it (ADR 143). The filtering rules did not move: reasoning and queue entries are
+dropped, an old system entry is dropped, a call with no answer loses the call
+but keeps its words, and a result whose call is no longer in the view is left
+out.
+
 ### A launch begins a conversation
 
 The file is every run in a directory; a request is one conversation. Coming back
@@ -728,6 +743,22 @@ its own -- hands the cursor to the next row that still has work. A human who
 walked back to a finished task keeps it there: a walk is not a queue move. `Tab` cycles split → report
 → queue, which is the switch between watching the model and reviewing the work.
 
+### The hot path paints cells, not widget trees
+
+A key press redraws the screen, and the draw path used to pass every frame
+through ratatui's `Paragraph`, `List` and `Block`, each of which swept its area
+with `Buffer::set_style`, allocated lines and segmented spans into graphemes
+before writing cells. The hot paths in `view.rs` and `surface.rs` now paint
+cells directly through `paint::Paint`, a `Widget` over a closure that receives
+the rectangle and the buffer (ADR 146). ASCII spans write one cell per byte;
+non-ASCII text still delegates to ratatui's `Span::render` so wide cells keep
+the widget's own semantics, and the layout arithmetic the surface depends on --
+truncation, alignment, borders and title fitting -- is kept exact. A default
+style is not filled, because the buffer is already reset. Overlays keep
+`Paragraph`. The snapshot and test path reuses one thread-local
+`Terminal<TestBackend>` per size and resets its buffer before each paint, so the
+cells read by a story are the cells a fresh terminal would hold.
+
 ### Selection is the terminal's
 
 Pearl does not take the mouse. Selection, the scrollback it reaches into,
@@ -829,6 +860,18 @@ A line an interrupted append left behind is put right when the log opens, and
 only what the file's own invariant decides: a record whose newline never landed
 is kept by writing it, half a record is dropped because it was never one, and a
 tail that is neither is reported rather than guessed at (ADR 46).
+
+### A packed entry is stored only when it is shorter
+
+An entry's large text is stored as `z1:` plus the base64 of a gzip stream. The
+packer used to keep that form whenever the *deflate stream* was shorter than
+the plain text, but base64 grows four bytes for every three and the marker adds
+three more, so a deflate stream can be shorter and the stored envelope still
+longer. `pack` now builds the whole envelope and keeps it only when the stored
+form is shorter than the plain text; `unpack` treats a missing marker as plain
+and a corrupt envelope as the original, so both forms read the same (ADR 144).
+The log is never rewritten on read. `pearl compact` repacks an existing file,
+so a log written before the guard can still shrink.
 
 ### The window is visible while it fills
 
@@ -1290,6 +1333,14 @@ house's, and a fold threshold is a share of whichever one is chosen. `S` keeps e
 written in the same lines the `:` prompt takes -- a second grammar for the same
 knobs is how a file and a prompt disagree.
 
+The legend never asks the queue the same question once per key:
+`App::key_facts` takes the focused row's state and held flag and whether any
+stopped row can resume under one read, and each label is decided from those
+facts through `Verb::accepts`, the same table the queue uses to allow the move.
+The report's thinking count and the pane line count likewise come from one
+borrowed read (`with_focused_task`, `ViewRows::line_count`) rather than a
+snapshot cloned per row.
+
 ### Configuration is a live edit
 
 `Settings` is a handle like the queue: the surface and the runner hold the
@@ -1478,6 +1529,18 @@ A row is not stopped by its round count, and a row that stops leaves a line.
 The stop that used to exist here bought one more round to say what it was for
 and then ended a row that was still working; what is left is the human's key
 and the line the row writes when it settles.
+
+### One seed and one serial mint an id
+
+`NodeId` is a newtype over a `Uuid` with the same serde form as before. Placing
+a node used to call `Uuid::new_v4()` per placement, paying for an OS random draw
+each time. `crates/pearl-core/src/id.rs` now draws one 128-bit seed per process
+into a `OnceLock`, takes the next number from an `AtomicU64` serial, mixes the
+two through the splitmix64 finalizer, and sets the version-4 and RFC 4122
+variant nibbles (ADR 145). The id is still a valid UUID v4 string that logs and
+queues read and write unchanged. It is a handle for the program, never a
+secret: the serial is predictable after one id is seen, and nothing in PEARL
+uses a node id as a capability.
 
 ### Editing the queue
 
