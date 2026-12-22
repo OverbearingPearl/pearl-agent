@@ -22,12 +22,3 @@ rustc-ice-*.txt
 #  and can be added to the global gitignore or merged into this file.  For a more nuclear
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
-
-# Pearl runtime state and scratch output
-.pearl*
-pearl-log.jsonl
-pearl-log.before-fresh.*.jsonl
-pearl-log.lock
-pearl-state.jsonl
-pearl-*.jsonl.idx
-pearl-*.jsonl.state
