@@ -4,6 +4,7 @@
 
 #![cfg(not(windows))]
 
+use pearl_git::testkit::{commit_count, git, repo};
 use pearl_git::worktree::{
     CommitOutcome, commit_paths, commit_worktree, conflict_paths, dirty_paths, discover, head_sha, in_merge, require,
 };
@@ -11,41 +12,6 @@ use rstest::rstest;
 use std::path::Path;
 use std::process::Command;
 use tempfile::TempDir;
-
-fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .args(["-c", "protocol.file.allow=always"])
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .env("GIT_AUTHOR_NAME", "tester")
-        .env("GIT_AUTHOR_EMAIL", "tester@example.com")
-        .env("GIT_COMMITTER_NAME", "tester")
-        .env("GIT_COMMITTER_EMAIL", "tester@example.com")
-        .output()
-        .expect("git");
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-}
-
-fn repo() -> TempDir {
-    let dir = TempDir::new().unwrap();
-    git(dir.path(), &["init", "-q", "-b", "main"]);
-    std::fs::write(dir.path().join("a.txt"), "base").unwrap();
-    git(dir.path(), &["add", "a.txt"]);
-    git(dir.path(), &["commit", "-qm", "base"]);
-    dir
-}
-
-fn commit_count(dir: &Path) -> usize {
-    let out = Command::new("git")
-        .args(["-c", "protocol.file.allow=always"])
-        .arg("-C")
-        .arg(dir)
-        .args(["rev-list", "--count", "HEAD"])
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
-}
 
 #[rstest]
 fn given_a_plain_directory_when_it_is_required_then_it_is_refused() {
