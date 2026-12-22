@@ -26,26 +26,19 @@ pub(crate) fn confine(root: &Path, rel: &str) -> Result<PathBuf, ToolError> {
         match name.strip_prefix(root) {
             Ok(inside) => inside,
             Err(_) => {
-                return Err(ToolError::Rejected(format!(
-                    "path escapes the root: {rel} (workspace root is {})",
-                    root.display()
-                )));
+                return Err(ToolError::Rejected(format!("path escapes the root: {rel} (workspace root is {})", root.display())));
             }
         }
     } else {
         name
     };
-    // Reject any component that climbs out of the root.
     let mut depth: i32 = 0;
     for comp in inside.components() {
         match comp {
             std::path::Component::ParentDir => {
                 depth -= 1;
                 if depth < 0 {
-                    return Err(ToolError::Rejected(format!(
-                        "path escapes the root: {rel} (workspace root is {})",
-                        root.display()
-                    )));
+                    return Err(ToolError::Rejected(format!("path escapes the root: {rel} (workspace root is {})", root.display())));
                 }
             }
             std::path::Component::Normal(_) => depth += 1,
@@ -81,9 +74,7 @@ const READ_BYTES: usize = 16 * 1024;
 
 impl Workspace {
     pub fn new(root: impl AsRef<Path>) -> Self {
-        Self {
-            root: root.as_ref().to_path_buf(),
-        }
+        Self { root: root.as_ref().to_path_buf() }
     }
 
     pub fn root(&self) -> &Path {
@@ -144,9 +135,7 @@ impl Workspace {
                 Ok(0) => break,
                 Ok(_) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
-                    return Err(ToolError::Rejected(format!(
-                        "{rel} is not text; this reads text files"
-                    )));
+                    return Err(ToolError::Rejected(format!("{rel} is not text; this reads text files")));
                 }
                 Err(e) => return Err(ToolError::Io(e)),
             }
@@ -160,12 +149,7 @@ impl Workspace {
             held += line.len();
             lines.push(line);
         }
-        Ok(Window {
-            lines,
-            total,
-            from,
-            bytes: held >= READ_BYTES,
-        })
+        Ok(Window { lines, total, from, bytes: held >= READ_BYTES })
     }
 
     /// Replace a unique anchor text with new text.

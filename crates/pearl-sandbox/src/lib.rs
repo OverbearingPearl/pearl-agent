@@ -79,11 +79,7 @@ pub enum Network {
 
 /// Whether this platform confines a command natively.
 pub fn native_available() -> bool {
-    cfg!(any(
-        target_os = "macos",
-        target_os = "linux",
-        target_os = "windows"
-    ))
+    cfg!(any(target_os = "macos", target_os = "linux", target_os = "windows"))
 }
 
 /// A spawned child, whether the OS gave us a `std` handle or our own.
@@ -171,8 +167,7 @@ fn stdio(cmd: &mut std::process::Command, sink: Sink<'_>) -> io::Result<()> {
     cmd.stdin(std::process::Stdio::null());
     match sink {
         Sink::None => {
-            cmd.stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null());
+            cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
         }
         Sink::File(path) => {
             let said = std::fs::File::create(path)?;
@@ -220,14 +215,7 @@ pub fn already_confined() -> bool {
 /// Spawn `program` under `policy`, confined to writes under `root` where the
 /// policy allows them and to `network` for anything it opens. Returns the
 /// running child the caller can wait on.
-pub fn spawn(
-    program: &str,
-    args: &[String],
-    policy: Policy,
-    network: Network,
-    root: &str,
-    sink: Sink<'_>,
-) -> io::Result<ConfinedChild> {
+pub fn spawn(program: &str, args: &[String], policy: Policy, network: Network, root: &str, sink: Sink<'_>) -> io::Result<ConfinedChild> {
     spawn_with_scratch(program, args, policy, network, root, None, sink)
 }
 
@@ -242,9 +230,6 @@ pub fn spawn_with_scratch(
     scratch: Option<&Path>,
     sink: Sink<'_>,
 ) -> io::Result<ConfinedChild> {
-    // No confinement when the policy asks for none, and none when this
-    // process is already inside one: a boundary cannot be applied twice, and
-    // the outer one bounds the child regardless of what this call would add.
     if policy == Policy::Full || already_confined() {
         let mut cmd = std::process::Command::new(program);
         cmd.args(args).current_dir(root);
@@ -254,38 +239,24 @@ pub fn spawn_with_scratch(
     }
     #[cfg(target_os = "macos")]
     {
-        // Seatbelt matches resolved paths (/var -> /private/var); the profile
-        // must name the canonical root or the subpath will not match.
         let resolved = std::fs::canonicalize(root).unwrap_or_else(|_| root.into());
         let profile = seatbelt_profile_with_scratch(policy, network, &resolved, scratch);
         let mut cmd = std::process::Command::new("sandbox-exec");
-        cmd.arg("-p")
-            .arg(profile)
-            .arg(program)
-            .args(args)
-            .current_dir(&resolved)
-            .env(CONFINED_ENV, "1");
+        cmd.arg("-p").arg(profile).arg(program).args(args).current_dir(&resolved).env(CONFINED_ENV, "1");
         stdio(&mut cmd, sink)?;
         return cmd.spawn().map(ConfinedChild::Std);
     }
     #[cfg(target_os = "windows")]
     {
-        // CreateProcessW is called with bInheritHandles = 0 and no
-        // STARTF_USESTDHANDLES, so an AppContainer child inherits no std
-        // handle at all and cannot reach the glass. Its capture is the batch
-        // file's own redirect, made inside the caller -- so the capture is
-        // ours to make writable, whatever the policy says about the tree.
         if let Sink::File(path) = sink {
             let _ = std::fs::File::create(path);
             let _ = windows::permit_report(root, &[path]);
         }
-        return windows::spawn_confined(program, args, policy, network, root, scratch, sink)
-            .map(ConfinedChild::Win);
+        return windows::spawn_confined(program, args, policy, network, root, scratch, sink).map(ConfinedChild::Win);
     }
     #[cfg(target_os = "linux")]
     {
-        return linux::spawn_confined(program, args, policy, network, root, scratch, sink)
-            .map(ConfinedChild::Std);
+        return linux::spawn_confined(program, args, policy, network, root, scratch, sink).map(ConfinedChild::Std);
     }
     #[allow(unreachable_code)]
     {
@@ -300,15 +271,7 @@ pub fn spawn_with_scratch(
 /// The words the OS uses when it refuses a write on the sandbox's behalf.
 /// A refusal is text on stderr and nothing else -- no exit code is reserved
 /// for it -- so the recogniser reads the words the OS itself uses.
-const REFUSALS: &[&str] = &[
-    // Seatbelt on macOS, and the same errno through a POSIX shell on Linux.
-    "Operation not permitted",
-    // Landlock on Linux, and a read-only mount.
-    "Permission denied",
-    "Read-only file system",
-    // AppContainer on Windows.
-    "Access is denied",
-];
+const REFUSALS: &[&str] = &["Operation not permitted", "Permission denied", "Read-only file system", "Access is denied"];
 
 /// The phrase that shows the OS refused a write, when `policy` could have
 /// refused one. `Full` confines nothing, so a refusal there came from the
@@ -344,12 +307,8 @@ pub fn startup_refusal(code: i32) -> Option<&'static str> {
         0xC000_0142 => Some(
             "the program never started: Windows refused to initialise it              (0xC0000142). Programs built against MSYS -- cat, grep, sed --              cannot start inside the sandbox; use the shell's own commands              (type, findstr, dir) or the read and search tools",
         ),
-        0xC000_0135 => Some(
-            "the program never started: a library it needs could not be read              (0xC0000135)",
-        ),
-        0xC000_0022 => Some(
-            "the program never started: the machine refused it access              (0xC0000022)",
-        ),
+        0xC000_0135 => Some("the program never started: a library it needs could not be read              (0xC0000135)"),
+        0xC000_0022 => Some("the program never started: the machine refused it access              (0xC0000022)"),
         _ => None,
     }
 }
@@ -369,33 +328,13 @@ pub fn refused(policy: Policy, words: &str) -> Option<&'static str> {
 /// The shell's report of one denial: a program's name, the path it was told
 /// to write, and the OS's phrase at the end. `None` for any other line.
 fn diagnostic(line: &str) -> Option<&'static str> {
-    // `cmd` reports a denial as the phrase alone -- no program, no path -- so
-    // on Windows a line that is nothing but the phrase is the report itself.
-    // It is read only for a command that failed, which is what keeps a file
-    // about the sandbox from being mistaken for one.
     #[cfg(windows)]
-    if let Some(said) = REFUSALS
-        .iter()
-        .copied()
-        .find(|said| line.trim().trim_end_matches('.') == said.trim_end_matches('.'))
-    {
+    if let Some(said) = REFUSALS.iter().copied().find(|said| line.trim().trim_end_matches('.') == said.trim_end_matches('.')) {
         return Some(said);
     }
-    // A shell may close its sentence with a period or a quote; the phrase is
-    // still the OS's, and the reader should not care which.
     let line = line.trim_end().trim_end_matches(['.', '\'', '"']);
-    let said = REFUSALS
-        .iter()
-        .copied()
-        .find(|said| line.ends_with(&format!(": {said}")))?;
-    let head = line[..line.len() - said.len()]
-        .trim_end()
-        .strip_suffix(':')?;
-    // The path is the last word the program named: every shell writes the
-    // phrase after it, and what comes before can be a line number
-    // (`sh: 1: cannot create inside.txt: Read-only file system`). A word is a
-    // path when it carries a dot or a slash, which is what separates the
-    // shell's report from a sentence about one.
+    let said = REFUSALS.iter().copied().find(|said| line.ends_with(&format!(": {said}")))?;
+    let head = line[..line.len() - said.len()].trim_end().strip_suffix(':')?;
     let path = head.split_whitespace().next_back()?;
     if !(path.contains('.') || path.contains('/')) {
         return None;
@@ -417,13 +356,8 @@ fn diagnostic(line: &str) -> Option<&'static str> {
 pub fn denied_program(output: &str) -> Option<String> {
     output.lines().find_map(|line| {
         let line = line.trim_end().trim_end_matches(['.', '\'', '"']);
-        let said = REFUSALS
-            .iter()
-            .copied()
-            .find(|said| line.ends_with(&format!(": {said}")))?;
-        let head = line[..line.len() - said.len()]
-            .trim_end()
-            .strip_suffix(':')?;
+        let said = REFUSALS.iter().copied().find(|said| line.ends_with(&format!(": {said}")))?;
+        let head = line[..line.len() - said.len()].trim_end().strip_suffix(':')?;
         let path = head.split_whitespace().next_back()?;
         let named = std::path::Path::new(path);
         if !named.is_file() {
@@ -465,9 +399,6 @@ pub fn scratch_dirs() -> Vec<std::path::PathBuf> {
     #[cfg(unix)]
     {
         push(std::path::PathBuf::from("/tmp"));
-        // Not all of /var/folders: TMPDIR is the per-user, per-login leaf
-        // under it, and granting the whole tree would hand over every other
-        // application's scratch as well.
     }
     out.into_iter().filter(|p| p.is_dir()).collect()
 }
@@ -486,9 +417,7 @@ pub fn scratch_dirs() -> Vec<std::path::PathBuf> {
 /// These directories are named rather than the home being granted (ADR 128):
 /// the two tool caches, resolved, and nothing else.
 pub fn cache_dirs() -> Vec<std::path::PathBuf> {
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(std::path::PathBuf::from);
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(std::path::PathBuf::from);
     let mut out: Vec<std::path::PathBuf> = Vec::new();
     let mut push = |p: std::path::PathBuf| {
         if let Ok(real) = std::fs::canonicalize(&p)
@@ -500,7 +429,6 @@ pub fn cache_dirs() -> Vec<std::path::PathBuf> {
             out.push(p);
         }
     };
-    // pre-commit: the patch it stashes before a hook and its own log.
     match std::env::var_os("PRE_COMMIT_HOME") {
         Some(dir) => push(std::path::PathBuf::from(dir)),
         None => {
@@ -509,12 +437,7 @@ pub fn cache_dirs() -> Vec<std::path::PathBuf> {
             }
         }
     }
-    // cargo: the package lock a build takes on every invocation, and the two
-    // trees a fetch writes into.
-    if let Some(cargo) = std::env::var_os("CARGO_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| home.as_ref().map(|h| h.join(".cargo")))
-    {
+    if let Some(cargo) = std::env::var_os("CARGO_HOME").map(std::path::PathBuf::from).or_else(|| home.as_ref().map(|h| h.join(".cargo"))) {
         push(cargo.join(".package-cache"));
         push(cargo.join("registry"));
         push(cargo.join("git"));
@@ -540,9 +463,8 @@ pub fn cache_dirs() -> Vec<std::path::PathBuf> {
 /// Cached per root: the answer costs processes, and this sits on the spawn
 /// path where the policy was measured in milliseconds.
 pub fn repository_dirs(root: &std::path::Path) -> Vec<std::path::PathBuf> {
-    static ASKED: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Vec<std::path::PathBuf>>>,
-    > = std::sync::OnceLock::new();
+    static ASKED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Vec<std::path::PathBuf>>>> =
+        std::sync::OnceLock::new();
     let asked = ASKED.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
     let key = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     if let Some(found) = asked.lock().ok().and_then(|seen| seen.get(&key).cloned()) {
@@ -583,12 +505,7 @@ fn git_dirs_of(tree: &std::path::Path) -> Vec<std::path::PathBuf> {
     let out = crate::git_command()
         .arg("-C")
         .arg(tree)
-        .args([
-            "rev-parse",
-            "--path-format=absolute",
-            "--absolute-git-dir",
-            "--git-common-dir",
-        ])
+        .args(["rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir"])
         .output();
     let Ok(out) = out else {
         return Vec::new();
@@ -617,11 +534,7 @@ fn git_dirs_of(tree: &std::path::Path) -> Vec<std::path::PathBuf> {
 /// the index, and nothing else in it is a directory that lives in another
 /// repository.
 fn gitlinks_of(tree: &std::path::Path) -> Vec<std::path::PathBuf> {
-    let out = crate::git_command()
-        .arg("-C")
-        .arg(tree)
-        .args(["ls-files", "-s", "-z"])
-        .output();
+    let out = crate::git_command().arg("-C").arg(tree).args(["ls-files", "-s", "-z"]).output();
     let Ok(out) = out else {
         return Vec::new();
     };
@@ -656,29 +569,16 @@ pub fn seatbelt_profile(policy: Policy, network: Network, root: &std::path::Path
 /// `ScratchOnly`. Seatbelt matches resolved paths, so the scratch root is
 /// canonicalised the same way the workspace root is at spawn.
 #[cfg(target_os = "macos")]
-pub fn seatbelt_profile_with_scratch(
-    policy: Policy,
-    network: Network,
-    root: &std::path::Path,
-    scratch: Option<&Path>,
-) -> String {
+pub fn seatbelt_profile_with_scratch(policy: Policy, network: Network, root: &std::path::Path, scratch: Option<&Path>) -> String {
     let mut profile = String::from("(version 1)(deny default)(allow process*)(allow file-read*)");
     if policy == Policy::ScratchOnly {
         if let Some(dir) = scratch {
             let real = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-            profile.push_str(&format!(
-                "(allow file-write* (subpath \"{}\"))",
-                real.to_string_lossy()
-            ));
+            profile.push_str(&format!("(allow file-write* (subpath \"{}\"))", real.to_string_lossy()));
         }
     }
     if policy == Policy::WorkspaceWrite {
-        profile.push_str(&format!(
-            "(allow file-write* (subpath \"{}\"))",
-            root.to_string_lossy()
-        ));
-        // A repository that lives outside the tree -- a submodule or a linked
-        // worktree -- is where a commit writes.
+        profile.push_str(&format!("(allow file-write* (subpath \"{}\"))", root.to_string_lossy()));
         for dir in repository_dirs(root) {
             let d = dir.to_string_lossy();
             profile.push_str(&format!("(allow file-write* (subpath \"{d}\"))"));
@@ -687,39 +587,22 @@ pub fn seatbelt_profile_with_scratch(
             let d = dir.to_string_lossy();
             profile.push_str(&format!("(allow file-write* (subpath \"{d}\"))"));
         }
-        // The caches a hook's own tools write: pre-commit's patch and log,
-        // cargo's lock and registry.
         for dir in cache_dirs() {
             let d = dir.to_string_lossy();
             profile.push_str(&format!("(allow file-write* (subpath \"{d}\"))"));
         }
     }
-    // The null device writes nothing, and `2>/dev/null` is the commonest
-    // redirect a shell command carries: refusing it fails work that could not
-    // have damaged anything, and does so with a message about /dev/null rather
-    // than about the command. The same goes for the descriptors a shell opens
-    // for process substitution. This is a write the policy allows on purpose,
-    // for every policy, because there is nothing on the other end of it.
     profile.push_str(
         "(allow file-write* (literal \"/dev/null\")(literal \"/dev/zero\") \
          (literal \"/dev/stdout\")(literal \"/dev/stderr\")(subpath \"/dev/fd\"))",
     );
-    // A run is often asked to make the project's own tests pass, and a test
-    // that brings a server up binds a port. The sandbox was never about the
-    // network: it bounds what a command writes. Loopback only -- the machine's
-    // own ears, not the world's -- until a human opens the launch, and then
-    // the same three operations with no address on them. The write rules
-    // above are not touched by either: this flag is the network axis and
-    // nothing else.
     match network {
         Network::Loopback => profile.push_str(
             "(allow network-bind (local ip \"localhost:*\"))\
              (allow network-inbound (local ip \"localhost:*\"))\
              (allow network-outbound (remote ip \"localhost:*\"))",
         ),
-        Network::Any => {
-            profile.push_str("(allow network-bind)(allow network-inbound)(allow network-outbound)")
-        }
+        Network::Any => profile.push_str("(allow network-bind)(allow network-inbound)(allow network-outbound)"),
     }
     profile.push_str("(allow sysctl-read)(allow mach-lookup)");
     profile

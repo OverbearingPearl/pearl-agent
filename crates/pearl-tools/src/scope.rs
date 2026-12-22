@@ -14,19 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// Directories never discovered, whatever git's rules say. Version control
 /// and build output are machinery, not work, and pearl's own scratch is the
 /// record of the conversation rather than part of it.
-const SKIP_DIRS: &[&str] = &[
-    ".git",
-    "target",
-    "node_modules",
-    "dist",
-    ".cache",
-    // A cargo target directory named inside the workspace: every build
-    // rewrites thousands of files under it, and none of them is work.
-    ".cargo-check-target",
-    // A verification target directory a previous run left in the workspace:
-    // cargo rewrites its build output far faster than the human's work.
-    ".pearl-verify-target",
-];
+const SKIP_DIRS: &[&str] = &[".git", "target", "node_modules", "dist", ".cache", ".cargo-check-target", ".pearl-verify-target"];
 
 /// Files an operating system writes to hold folder view state. They are not
 /// work, and they turn up even where git's ignore rules do not reach -- a
@@ -75,10 +63,7 @@ impl Scope {
     pub fn new(root: impl AsRef<Path>) -> Self {
         let root = root.as_ref();
         let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        Self {
-            root,
-            inner: Arc::new(Mutex::new(Inner::default())),
-        }
+        Self { root, inner: Arc::new(Mutex::new(Inner::default())) }
     }
 
     /// The workspace this scope reads.
@@ -108,8 +93,7 @@ impl Scope {
     /// but never over the vault of version control itself: `.git` is not a
     /// place a search can be pointed at from the keyboard.
     pub fn include(&self, path: impl AsRef<Path>) -> Result<String, String> {
-        let rel = Self::relative(path.as_ref())
-            .ok_or_else(|| String::from("a scope exception must be a path inside the workspace"))?;
+        let rel = Self::relative(path.as_ref()).ok_or_else(|| String::from("a scope exception must be a path inside the workspace"))?;
         if rel.starts_with(".git") {
             return Err(String::from(".git is not part of the workspace's work"));
         }
@@ -121,12 +105,7 @@ impl Scope {
 
     /// The exceptions as the human reads them, in a stable order.
     pub fn exceptions(&self) -> Vec<String> {
-        let mut out: Vec<String> = self
-            .lock()
-            .exceptions
-            .iter()
-            .map(|p| p.display().to_string())
-            .collect();
+        let mut out: Vec<String> = self.lock().exceptions.iter().map(|p| p.display().to_string()).collect();
         out.sort();
         out
     }
@@ -135,11 +114,7 @@ impl Scope {
     /// paths the human put back into it.
     pub fn label(&self) -> String {
         let n = self.lock().exceptions.len();
-        if n == 0 {
-            String::from("scope:gitignore")
-        } else {
-            format!("scope:gitignore+{n}")
-        }
+        if n == 0 { String::from("scope:gitignore") } else { format!("scope:gitignore+{n}") }
     }
 
     /// Read git's ignored paths once. `status` knows about nested ignore
@@ -153,13 +128,7 @@ impl Scope {
         if let Ok(out) = crate::git_command()
             .arg("-C")
             .arg(&self.root)
-            .args([
-                "status",
-                "--porcelain=v1",
-                "--ignored=matching",
-                "--untracked-files=all",
-                "-z",
-            ])
+            .args(["status", "--porcelain=v1", "--ignored=matching", "--untracked-files=all", "-z"])
             .output()
         {
             if out.status.success() {
@@ -186,24 +155,16 @@ impl Scope {
             return true;
         };
         let mut guard = self.lock();
-        // The human named this path, or a directory holding it, or a file in
-        // a directory they named: all three are the same act of saying "look
-        // here" from a different side of the walk.
         if guard.exceptions.iter().any(|e| related(e, &rel)) {
             return false;
         }
-        if rel
-            .components()
-            .any(|c| c.as_os_str().to_str().is_some_and(skip_name))
-        {
+        if rel.components().any(|c| c.as_os_str().to_str().is_some_and(skip_name)) {
             return true;
         }
         self.refresh(&mut guard);
         let ignored = guard.ignored.get(&self.root);
         ignored.is_some_and(|set| {
-            set.contains(&rel)
-                || rel.ancestors().skip(1).any(|a| set.contains(a))
-                || set.iter().any(|p| p.starts_with(&rel))
+            set.contains(&rel) || rel.ancestors().skip(1).any(|a| set.contains(a)) || set.iter().any(|p| p.starts_with(&rel))
         })
     }
 }

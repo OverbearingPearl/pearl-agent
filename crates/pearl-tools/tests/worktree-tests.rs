@@ -4,10 +4,7 @@
 
 #![cfg(not(windows))]
 
-use pearl_tools::worktree::{
-    CommitOutcome, commit_worktree, conflict_paths, dirty_paths, discover, head_sha, in_merge,
-    require,
-};
+use pearl_tools::worktree::{CommitOutcome, commit_worktree, conflict_paths, dirty_paths, discover, head_sha, in_merge, require};
 use rstest::rstest;
 use std::path::Path;
 use std::process::Command;
@@ -25,11 +22,7 @@ fn git(dir: &Path, args: &[&str]) {
         .env("GIT_COMMITTER_EMAIL", "tester@example.com")
         .output()
         .expect("git");
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
 fn repo() -> TempDir {
@@ -74,16 +67,9 @@ fn given_a_subdirectory_of_a_repository_when_it_is_required_then_it_is_refused()
 fn given_a_repository_when_discovered_then_its_root_and_branch_are_read() {
     let dir = repo();
     let found = discover(dir.path()).expect("no repository found");
-    assert_eq!(
-        std::fs::canonicalize(&found.root).unwrap(),
-        std::fs::canonicalize(dir.path()).unwrap()
-    );
+    assert_eq!(std::fs::canonicalize(&found.root).unwrap(), std::fs::canonicalize(dir.path()).unwrap());
     assert_eq!(found.current_branch().as_deref(), Some("main"));
-    assert_eq!(
-        found.current_head(),
-        head_sha(dir.path()),
-        "the branch's head and the commit disagree"
-    );
+    assert_eq!(found.current_head(), head_sha(dir.path()), "the branch's head and the commit disagree");
     let sha = head_sha(dir.path()).unwrap();
     assert_eq!(sha.len(), 40, "head is not a full commit id: {sha}");
 }
@@ -115,10 +101,7 @@ fn given_staged_unstaged_and_untracked_changes_when_read_then_all_real_paths_are
 #[rstest]
 fn given_a_clean_worktree_when_committed_then_there_is_nothing_to_commit() {
     let dir = repo();
-    assert_eq!(
-        commit_worktree(dir.path(), "line: row").unwrap(),
-        CommitOutcome::Empty
-    );
+    assert_eq!(commit_worktree(dir.path(), "line: row").unwrap(), CommitOutcome::Empty);
     assert_eq!(commit_count(dir.path()), 1);
 }
 
@@ -138,16 +121,8 @@ fn given_changes_when_a_line_commits_then_the_commit_holds_every_path() {
     assert_eq!(paths, ["a.txt", "b.txt"]);
     assert_eq!(Some(head), head_sha(dir.path()));
     assert_eq!(commit_count(dir.path()), 2);
-    let log = Command::new("git")
-        .arg("-C")
-        .arg(dir.path())
-        .args(["log", "-1", "--format=%s"])
-        .output()
-        .unwrap();
-    assert_eq!(
-        String::from_utf8_lossy(&log.stdout).trim(),
-        "main: change the files"
-    );
+    let log = Command::new("git").arg("-C").arg(dir.path()).args(["log", "-1", "--format=%s"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&log.stdout).trim(), "main: change the files");
 }
 
 #[rstest]
@@ -159,39 +134,22 @@ fn given_a_merge_conflict_when_committed_then_the_paths_are_named_and_nothing_la
     git(dir.path(), &["checkout", "-q", "main"]);
     std::fs::write(dir.path().join("a.txt"), "main side").unwrap();
     git(dir.path(), &["commit", "-qam", "main"]);
-    let merge = Command::new("git")
-        .arg("-C")
-        .arg(dir.path())
-        .args(["merge", "other"])
-        .output()
-        .unwrap();
+    let merge = Command::new("git").arg("-C").arg(dir.path()).args(["merge", "other"]).output().unwrap();
     assert!(!merge.status.success(), "the merge did not conflict");
     assert!(in_merge(dir.path()));
     assert_eq!(conflict_paths(dir.path()), ["a.txt"]);
 
     let outcome = commit_worktree(dir.path(), "main: merged").unwrap();
-    assert_eq!(
-        outcome,
-        CommitOutcome::Conflicts(vec![String::from("a.txt")])
-    );
-    assert!(
-        in_merge(dir.path()),
-        "the conflicted merge was committed away"
-    );
+    assert_eq!(outcome, CommitOutcome::Conflicts(vec![String::from("a.txt")]));
+    assert!(in_merge(dir.path()), "the conflicted merge was committed away");
 
     std::fs::write(dir.path().join("a.txt"), "resolved").unwrap();
     git(dir.path(), &["add", "a.txt"]);
     assert!(conflict_paths(dir.path()).is_empty());
     let outcome = commit_worktree(dir.path(), "main: merged").unwrap();
-    assert!(
-        matches!(outcome, CommitOutcome::Committed { .. }),
-        "the resolved merge did not commit: {outcome:?}"
-    );
+    assert!(matches!(outcome, CommitOutcome::Committed { .. }), "the resolved merge did not commit: {outcome:?}");
     assert!(!in_merge(dir.path()));
-    assert_eq!(
-        std::fs::read_to_string(dir.path().join("a.txt")).unwrap(),
-        "resolved"
-    );
+    assert_eq!(std::fs::read_to_string(dir.path().join("a.txt")).unwrap(), "resolved");
 }
 
 #[rstest]
@@ -199,30 +157,55 @@ fn given_submodules_when_paths_are_read_then_the_submodule_is_named() {
     let dir = repo();
     std::fs::create_dir_all(dir.path().join("sub")).unwrap();
     git(dir.path(), &["init", "-q", "-b", "main", "sub"]);
-    git(
-        dir.path().join("sub").as_path(),
-        &["config", "user.name", "tester"],
-    );
-    git(
-        dir.path().join("sub").as_path(),
-        &["config", "user.email", "tester@example.com"],
-    );
+    git(dir.path().join("sub").as_path(), &["config", "user.name", "tester"]);
+    git(dir.path().join("sub").as_path(), &["config", "user.email", "tester@example.com"]);
     std::fs::write(dir.path().join("sub/s.txt"), "sub").unwrap();
     git(dir.path().join("sub").as_path(), &["add", "s.txt"]);
     git(dir.path().join("sub").as_path(), &["commit", "-qm", "sub"]);
     git(dir.path(), &["submodule", "add", "-q", "./sub", "deps/sub"]);
     git(dir.path(), &["commit", "-qm", "add submodule"]);
 
-    let label = pearl_tools::worktree::remember_worktree_label_from_paths(
-        dir.path(),
-        dir.path(),
-        &[String::from("deps/sub/s.txt")],
-    );
+    let label = pearl_tools::worktree::remember_worktree_label_from_paths(dir.path(), dir.path(), &[String::from("deps/sub/s.txt")]);
     assert_eq!(label.as_deref(), Some("deps/sub"));
-    let other = pearl_tools::worktree::remember_worktree_label_from_paths(
-        dir.path(),
-        dir.path(),
-        &[String::from("a.txt")],
-    );
+    let other = pearl_tools::worktree::remember_worktree_label_from_paths(dir.path(), dir.path(), &[String::from("a.txt")]);
     assert_eq!(other, None, "a path outside every submodule named one");
+}
+
+#[rstest]
+fn given_a_superproject_with_a_submodule_when_repositories_are_listed_then_the_submodule_is_its_own_target() {
+    let sub = repo();
+    let sup = repo();
+    let sub_text = sub.path().to_string_lossy().to_string();
+    git(sup.path(), &["submodule", "add", "-q", &sub_text, "libs/sub"]);
+    git(sup.path(), &["commit", "-qm", "add sub"]);
+    let repos = pearl_tools::worktree::repositories(sup.path());
+    assert_eq!(repos[0].0, sup.path().file_name().unwrap().to_string_lossy());
+    assert_eq!(repos[0].1, std::fs::canonicalize(sup.path()).unwrap());
+    let found = repos.iter().find(|(name, _)| name == "sub").expect("submodule missing");
+    assert_eq!(found.1, std::fs::canonicalize(sup.path().join("libs/sub")).unwrap());
+}
+
+#[rstest]
+fn given_changed_paths_including_a_submodule_when_committed_then_the_gitlink_is_not_staged() {
+    let sub = repo();
+    let sup = repo();
+    let sub_text = sub.path().to_string_lossy().to_string();
+    git(sup.path(), &["submodule", "add", "-q", &sub_text, "sub"]);
+    git(sup.path(), &["commit", "-qm", "add sub"]);
+    let before = git_tip(sup.path(), &["rev-parse", "HEAD:sub"]);
+    std::fs::write(sup.path().join("own.txt"), "row work").unwrap();
+    std::fs::write(sup.path().join("sub/a.txt"), "inner work").unwrap();
+    let outcome =
+        pearl_tools::worktree::commit_paths(sup.path(), "row: own only", &[String::from("sub"), String::from("own.txt")]).unwrap();
+    let CommitOutcome::Committed { paths, .. } = outcome else {
+        panic!("expected commit, got {outcome:?}");
+    };
+    assert_eq!(paths, ["own.txt"]);
+    assert_eq!(git_tip(sup.path(), &["rev-parse", "HEAD:sub"]), before);
+    assert!(dirty_paths(sup.path()).iter().any(|p| p == "sub"));
+}
+
+fn git_tip(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
 }

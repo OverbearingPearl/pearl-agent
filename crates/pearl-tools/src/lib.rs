@@ -46,10 +46,7 @@ pub(crate) fn git_command() -> std::process::Command {
 }
 
 fn arg_str(args: &Value, key: &str) -> Result<String, ToolError> {
-    args.get(key)
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .ok_or_else(|| ToolError::Rejected(format!("missing argument `{key}`")))
+    args.get(key).and_then(Value::as_str).map(str::to_string).ok_or_else(|| ToolError::Rejected(format!("missing argument `{key}`")))
 }
 
 /// Read a run of lines from a file inside the workspace.
@@ -87,9 +84,7 @@ impl Tool for ReadTool<'_> {
     async fn call(&mut self, args: Value) -> Result<ToolOutput, ToolError> {
         let paths = asked_paths(&args)?;
         let offset = arg_num(&args, "offset").unwrap_or(1).max(1);
-        let limit = arg_num(&args, "limit")
-            .unwrap_or(READ_LINES)
-            .clamp(1, READ_LINES);
+        let limit = arg_num(&args, "limit").unwrap_or(READ_LINES).clamp(1, READ_LINES);
         if paths.len() == 1 {
             let path = paths.into_iter().next().expect("one path");
             return Ok(ToolOutput::ok(self.show(&path, offset, limit)?));
@@ -101,9 +96,6 @@ impl Tool for ReadTool<'_> {
                 left = paths[n..].iter().collect();
                 break;
             }
-            // One file that could not be read does not fail the round: the
-            // others were asked for in the same breath, and a round costs the
-            // conversation again. The answer says which file, and why.
             let said = match self.show(path, offset, limit) {
                 Ok(said) => said,
                 Err(why) => format!("{why}\n"),
@@ -112,8 +104,6 @@ impl Tool for ReadTool<'_> {
             left = paths[n + 1..].iter().collect();
         }
         if !left.is_empty() {
-            // The budget is the answer's, not the file's: what did not fit is
-            // named so the next round can ask for exactly it.
             let names: Vec<&str> = left.iter().map(|p| p.as_str()).collect();
             out.push_str(&format!(
                 "\u{2026} {} more file(s) did not fit this answer: {}; read them with `paths`\n",
@@ -133,10 +123,7 @@ impl ReadTool<'_> {
             return Ok(format!("{path} is empty\n"));
         }
         if window.from > window.total {
-            return Err(ToolError::Rejected(format!(
-                "{path} has {} lines; offset {} is past the end",
-                window.total, window.from
-            )));
+            return Err(ToolError::Rejected(format!("{path} has {} lines; offset {} is past the end", window.total, window.from)));
         }
         let mut out = String::new();
         for (n, line) in window.lines.iter().enumerate() {
@@ -151,14 +138,7 @@ impl ReadTool<'_> {
         }
         let next = window.from + window.lines.len();
         if next <= window.total {
-            // The cut says what is left and how to get it. A truncation that
-            // only says "truncated" leaves the reader to guess an offset, and
-            // guessing is what a shell one-liner was doing by hand.
-            let why = if window.bytes {
-                "byte budget"
-            } else {
-                "line limit"
-            };
+            let why = if window.bytes { "byte budget" } else { "line limit" };
             out.push_str(&format!(
                 "\u{2026} {} more lines of {} ({why}); read again with offset {next}\n",
                 window.total - next + 1,
@@ -178,9 +158,7 @@ fn asked_paths(args: &Value) -> Result<Vec<String>, ToolError> {
                 match item.as_str() {
                     Some(path) => paths.push(path.to_string()),
                     None => {
-                        return Err(ToolError::Rejected(String::from(
-                            "`paths` is a list of paths",
-                        )));
+                        return Err(ToolError::Rejected(String::from("`paths` is a list of paths")));
                     }
                 }
             }
@@ -189,9 +167,7 @@ fn asked_paths(args: &Value) -> Result<Vec<String>, ToolError> {
             }
             Ok(paths)
         }
-        Some(_) => Err(ToolError::Rejected(String::from(
-            "`paths` is a list of paths",
-        ))),
+        Some(_) => Err(ToolError::Rejected(String::from("`paths` is a list of paths"))),
         None => Ok(vec![arg_str(args, "path")?]),
     }
 }
@@ -215,17 +191,11 @@ impl Tool for EditTool<'_> {
     }
     async fn call(&mut self, args: Value) -> Result<ToolOutput, ToolError> {
         let path = arg_str(&args, "path")?;
-        // Several changes to one file are one call: each is an anchor and a
-        // replacement, applied in order, all or nothing. A round per change
-        // re-sends the whole conversation to learn what one read of the file
-        // already knew.
         if let Some(batch) = args.get("edits").and_then(Value::as_array) {
             let mut pairs = Vec::new();
             for edit in batch {
-                let anchor = edit
-                    .get("anchor")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| ToolError::Rejected("each edit needs an `anchor`".into()))?;
+                let anchor =
+                    edit.get("anchor").and_then(Value::as_str).ok_or_else(|| ToolError::Rejected("each edit needs an `anchor`".into()))?;
                 let replacement = edit
                     .get("replacement")
                     .and_then(Value::as_str)
@@ -234,9 +204,7 @@ impl Tool for EditTool<'_> {
             }
             let said = pairs.len();
             self.workspace.edit_many(&path, &pairs)?;
-            return Ok(ToolOutput::ok(format!(
-                "edited {path}: {said} anchors replaced"
-            )));
+            return Ok(ToolOutput::ok(format!("edited {path}: {said} anchors replaced")));
         }
         let anchor = arg_str(&args, "anchor")?;
         let replacement = arg_str(&args, "replacement")?;
@@ -269,36 +237,21 @@ impl Tool for SearchTool<'_> {
     async fn call(&mut self, args: Value) -> Result<ToolOutput, ToolError> {
         let pattern = arg_str(&args, "text")?;
         let within = args.get("path").and_then(Value::as_str).map(str::to_string);
-        let ignore_case = args
-            .get("ignore_case")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let ignore_case = args.get("ignore_case").and_then(Value::as_bool).unwrap_or(false);
         let names = args.get("glob").and_then(Value::as_str).map(str::to_string);
-        let found = search::lines_with_scope(
-            self.workspace.root(),
-            within.as_deref(),
-            &pattern,
-            ignore_case,
-            names.as_deref(),
-            &self.scope,
-        )?;
+        let found =
+            search::lines_with_scope(self.workspace.root(), within.as_deref(), &pattern, ignore_case, names.as_deref(), &self.scope)?;
         if found.total == 0 {
             let among = match &names {
                 Some(glob) => format!(" in files named {glob:?}"),
                 None => String::new(),
             };
-            return Ok(ToolOutput::ok(format!(
-                "no lines contain {pattern:?}{among} ({} files searched)",
-                found.files
-            )));
+            return Ok(ToolOutput::ok(format!("no lines contain {pattern:?}{among} ({} files searched)", found.files)));
         }
         let mut out = found.hits.join("\n");
         out.push('\n');
         if found.total > found.hits.len() {
-            out.push_str(&format!(
-                "\u{2026} {} more matches; narrow the text or search one path\n",
-                found.total - found.hits.len()
-            ));
+            out.push_str(&format!("\u{2026} {} more matches; narrow the text or search one path\n", found.total - found.hits.len()));
         }
         Ok(ToolOutput::ok(out))
     }

@@ -28,19 +28,11 @@ pub struct ToolOutput {
 
 impl ToolOutput {
     pub fn ok(content: impl Into<String>) -> Self {
-        Self {
-            content: content.into(),
-            is_error: false,
-            notice: None,
-        }
+        Self { content: content.into(), is_error: false, notice: None }
     }
 
     pub fn err(content: impl Into<String>) -> Self {
-        Self {
-            content: content.into(),
-            is_error: true,
-            notice: None,
-        }
+        Self { content: content.into(), is_error: true, notice: None }
     }
 }
 
@@ -49,8 +41,5 @@ impl ToolOutput {
 pub trait Tool {
     fn name(&self) -> &str;
     fn description(&self) -> &str;
-    fn call(
-        &mut self,
-        args: serde_json::Value,
-    ) -> impl std::future::Future<Output = Result<ToolOutput, ToolError>> + Send;
+    fn call(&mut self, args: serde_json::Value) -> impl std::future::Future<Output = Result<ToolOutput, ToolError>> + Send;
 }

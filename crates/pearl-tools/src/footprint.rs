@@ -15,11 +15,7 @@ pub fn rss_bytes() -> Option<u64> {
 pub fn describe() -> Option<String> {
     let bytes = rss_bytes()?;
     let mb = bytes as f64 / (1024.0 * 1024.0);
-    if mb >= 1024.0 {
-        Some(format!("{:.1}G", mb / 1024.0))
-    } else {
-        Some(format!("{}M", mb.round() as u64))
-    }
+    if mb >= 1024.0 { Some(format!("{:.1}G", mb / 1024.0)) } else { Some(format!("{}M", mb.round() as u64)) }
 }
 
 #[cfg(target_os = "linux")]
@@ -36,8 +32,6 @@ mod imp {
 
 #[cfg(target_os = "macos")]
 mod imp {
-    // Declared here rather than pulled in: libSystem is already linked, and a
-    // reading of one number does not earn a dependency.
     #[repr(C)]
     #[derive(Default)]
     struct MachTaskBasicInfo {
@@ -52,24 +46,14 @@ mod imp {
 
     unsafe extern "C" {
         static mut mach_task_self_: u32;
-        fn task_info(
-            target: u32,
-            flavor: u32,
-            info: *mut MachTaskBasicInfo,
-            count: *mut u32,
-        ) -> i32;
+        fn task_info(target: u32, flavor: u32, info: *mut MachTaskBasicInfo, count: *mut u32) -> i32;
     }
 
-    // MACH_TASK_BASIC_INFO, not TASK_BASIC_INFO_64: the latter answers with
-    // the 32-bit layout and a success code, so the read looks fine and every
-    // field after the first is garbage.
     const MACH_TASK_BASIC_INFO: u32 = 20;
 
     pub fn rss_bytes() -> Option<u64> {
         let mut info = MachTaskBasicInfo::default();
         let mut count = (std::mem::size_of::<MachTaskBasicInfo>() / 4) as u32;
-        // SAFETY: the pointer is to a live, correctly sized struct, the count
-        // is its size in integers, and the task port is our own.
         let kr = unsafe {
             let port = *std::ptr::addr_of!(mach_task_self_);
             task_info(port, MACH_TASK_BASIC_INFO, &mut info, &mut count)
@@ -83,17 +67,12 @@ mod imp {
 
 #[cfg(target_os = "windows")]
 mod imp {
-    use windows_sys::Win32::System::ProcessStatus::{
-        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
-    };
+    use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
     pub fn rss_bytes() -> Option<u64> {
-        // windows-sys structs are plain C layouts without Default.
         let mut counters: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
         counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
-        // SAFETY: the struct is live and its cb field tells the API its size;
-        // the handle is the current process pseudo-handle.
         let ok = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
         if ok == 0 {
             return None;

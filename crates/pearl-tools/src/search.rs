@@ -45,19 +45,9 @@ fn reading(pattern: &str) -> Result<(bool, &str), ToolError> {
         None => (false, pattern),
     };
     if rest.is_empty() {
-        return Err(ToolError::Rejected(String::from(
-            "search needs something to look for",
-        )));
+        return Err(ToolError::Rejected(String::from("search needs something to look for")));
     }
-    // A dot is left alone: `queue.get` and `Cargo.toml` are text people search
-    // for far more often than they are a wildcard, and refusing them would
-    // send most searches back to the shell this exists to replace.
-    if rest.chars().any(|c| {
-        matches!(
-            c,
-            '$' | '[' | ']' | '(' | ')' | '|' | '*' | '+' | '?' | '{' | '}' | '\\'
-        )
-    }) {
+    if rest.chars().any(|c| matches!(c, '$' | '[' | ']' | '(' | ')' | '|' | '*' | '+' | '?' | '{' | '}' | '\\')) {
         return Err(ToolError::Rejected(format!(
             "this searches text, not a regular expression ({pattern}); \
              use bash grep for a pattern"
@@ -67,12 +57,7 @@ fn reading(pattern: &str) -> Result<(bool, &str), ToolError> {
 }
 
 /// Find the lines naming `pattern` under `root`, or under `within` when given.
-pub fn lines(
-    root: &Path,
-    within: Option<&str>,
-    pattern: &str,
-    ignore_case: bool,
-) -> Result<Found, ToolError> {
+pub fn lines(root: &Path, within: Option<&str>, pattern: &str, ignore_case: bool) -> Result<Found, ToolError> {
     lines_with_scope(root, within, pattern, ignore_case, None, &Scope::new(root))
 }
 
@@ -89,9 +74,6 @@ fn named(path: &Path, glob: &str) -> bool {
     };
     let (glob, name) = (glob.as_bytes(), name.as_bytes());
     let (mut g, mut n) = (0usize, 0usize);
-    // The last star seen, and where the name had got to when it was passed:
-    // the two marks that let one star stand for several runs without a
-    // recursive matcher for a pattern this small.
     let (mut star, mut mark) = (usize::MAX, 0usize);
     while n < name.len() {
         if g < glob.len() && (glob[g] == b'?' || glob[g] == name[n]) {
@@ -126,16 +108,8 @@ pub fn lines_with_scope(
     scope: &Scope,
 ) -> Result<Found, ToolError> {
     let (anchored, text) = reading(pattern)?;
-    let needle = if ignore_case {
-        text.to_lowercase()
-    } else {
-        text.to_string()
-    };
+    let needle = if ignore_case { text.to_lowercase() } else { text.to_string() };
     let start = match within {
-        // The same boundary `read` and `write` keep: a name that points inside
-        // the root is the file the model means, however it spelled it, and a
-        // name that points outside is refused with the root in the refusal so
-        // the next round can correct it rather than guess.
         Some(rel) => crate::fs::confine(root, rel)?,
         None => root.to_path_buf(),
     };
@@ -144,21 +118,11 @@ pub fn lines_with_scope(
     let mut stack = vec![start];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
-            // A file rather than a directory is a search of one file, which is
-            // what `grep pattern file` was asking for.
             if dir.is_file() {
                 if names.is_some_and(|glob| !named(&dir, glob)) {
                     continue;
                 }
-                read_one(
-                    root,
-                    &dir,
-                    &needle,
-                    anchored,
-                    ignore_case,
-                    &mut found,
-                    &mut held,
-                );
+                read_one(root, &dir, &needle, anchored, ignore_case, &mut found, &mut held);
             }
             continue;
         };
@@ -178,30 +142,14 @@ pub fn lines_with_scope(
             if names.is_some_and(|glob| !named(&path, glob)) {
                 continue;
             }
-            read_one(
-                root,
-                &path,
-                &needle,
-                anchored,
-                ignore_case,
-                &mut found,
-                &mut held,
-            );
+            read_one(root, &path, &needle, anchored, ignore_case, &mut found, &mut held);
         }
     }
     Ok(found)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn read_one(
-    root: &Path,
-    path: &Path,
-    needle: &str,
-    anchored: bool,
-    ignore_case: bool,
-    found: &mut Found,
-    held: &mut usize,
-) {
+fn read_one(root: &Path, path: &Path, needle: &str, anchored: bool, ignore_case: bool, found: &mut Found, held: &mut usize) {
     let Ok(meta) = path.metadata() else { return };
     if meta.len() > FILE_BYTES {
         return;
@@ -210,16 +158,8 @@ fn read_one(
         return;
     };
     found.files += 1;
-    // Written with the separator the rest of pearl writes: a Windows walk
-    // yields `src\lib.rs`, and a hit whose path cannot be pasted back into a
-    // command is a hit the model has to repair before it can use it.
-    let rel = path
-        .strip_prefix(root)
-        .unwrap_or(path)
-        .components()
-        .map(|part| part.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/");
+    let rel =
+        path.strip_prefix(root).unwrap_or(path).components().map(|part| part.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
     let mut reader = std::io::BufReader::new(file);
     let mut number = 0usize;
     loop {
@@ -227,24 +167,14 @@ fn read_one(
         match reader.read_line(&mut line) {
             Ok(0) => break,
             Ok(_) => {}
-            // A file that is not text is not a search's business, and one bad
-            // byte does not make the whole search fail.
             Err(_) => return,
         }
         number += 1;
         while line.ends_with('\n') || line.ends_with('\r') {
             line.pop();
         }
-        let hay = if ignore_case {
-            line.to_lowercase()
-        } else {
-            line.clone()
-        };
-        let hit = if anchored {
-            hay.starts_with(needle)
-        } else {
-            hay.contains(needle)
-        };
+        let hay = if ignore_case { line.to_lowercase() } else { line.clone() };
+        let hit = if anchored { hay.starts_with(needle) } else { hay.contains(needle) };
         if !hit {
             continue;
         }

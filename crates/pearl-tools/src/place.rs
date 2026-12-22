@@ -27,29 +27,11 @@ impl Place {
     /// Read the place. `dirty` asks git, so a caller that refreshes often
     /// should pass `false` and ask for it only now and then.
     pub fn read(root: &Path, policy: Policy, net: Network, ask_git: bool) -> Self {
-        // The line names a boundary, and a boundary that moves with the
-        // shell's idea of where it stands is not one: `../elisp` says nothing
-        // to a person reading the status line two hours later, and it says a
-        // different tree on every run. Resolved here rather than by the
-        // caller, so the path drawn is the one the sandbox resolves (`~` can
-        // then shorten it, and `..` never reaches the glass). A root that does
-        // not resolve keeps the words it was given: a boundary nobody can
-        // resolve is still worth naming.
         let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         let root = root.as_path();
         let branch = branch_of(root);
-        let dirty = if ask_git && branch.is_some() {
-            dirty_count(root)
-        } else {
-            None
-        };
-        Self {
-            path: root.to_path_buf(),
-            policy,
-            net,
-            branch,
-            dirty,
-        }
+        let dirty = if ask_git && branch.is_some() { dirty_count(root) } else { None };
+        Self { path: root.to_path_buf(), policy, net, branch, dirty }
     }
 
     /// A short line: `~/proj  git:main*3  sandbox:write`.
@@ -63,18 +45,11 @@ impl Place {
     pub fn items(&self) -> Vec<String> {
         let here = shorten(&self.path);
         let mut out = match self.policy {
-            // The scratch roots are writable too, but they are writable on
-            // every such launch: a field that never changes says nothing the
-            // reader can act on, and costs the row the columns git and the
-            // money need. The boundary that matters is the tree, and the
-            // ground the model is born with names the scratch grant.
             Policy::WorkspaceWrite => vec![format!("write:{here}")],
             Policy::ScratchOnly => vec![here.clone(), String::from("scratch-only")],
             Policy::ReadOnly => vec![here.clone(), String::from("read-only")],
             Policy::Full => vec![here.clone(), String::from("full-access")],
         };
-        // Beside the write boundary, because the two are read together: what
-        // this launch may change here, and what it may send from here.
         if self.net == Network::Any {
             out.push(String::from("net:on"));
         }
@@ -105,10 +80,6 @@ pub fn policy_name(policy: Policy) -> &'static str {
 /// root before it got here.
 fn shorten(path: &Path) -> String {
     let mut text = path.to_string_lossy().into_owned();
-    // Windows resolves a path to its verbatim form, `\\?\C:\...`, and that
-    // prefix is an accident of the call that resolved it, not part of the
-    // boundary a person reads: it makes an ordinary tree look like a network
-    // path and keeps `$HOME` from being recognised under it.
     if cfg!(windows) {
         if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
             text = format!(r"\\{rest}");
@@ -150,30 +121,15 @@ fn git_dir(root: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(&dot).ok()?;
     let target = text.trim().strip_prefix("gitdir: ")?;
     let path = PathBuf::from(target);
-    Some(if path.is_absolute() {
-        path
-    } else {
-        root.join(path)
-    })
+    Some(if path.is_absolute() { path } else { root.join(path) })
 }
 
 /// How many paths git reports changed. Untracked files count: a file the agent
 /// created is a change to the tree even before anyone adds it.
 fn dirty_count(root: &Path) -> Option<usize> {
-    let out = crate::git_command()
-        .arg("-C")
-        .arg(root)
-        .arg("status")
-        .arg("--porcelain")
-        .output()
-        .ok()?;
+    let out = crate::git_command().arg("-C").arg(root).arg("status").arg("--porcelain").output().ok()?;
     if !out.status.success() {
         return None;
     }
-    Some(
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .count(),
-    )
+    Some(String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.trim().is_empty()).count())
 }
