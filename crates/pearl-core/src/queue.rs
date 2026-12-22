@@ -1336,12 +1336,18 @@ impl Tree {
         if !node.is_settled() {
             return Err(Verb::Drop.wrong_state(id, node.state));
         }
-        let at = self.order.iter().position(|row| *row == id);
+        let shown = self.visible_ids();
+        let at = shown.iter().position(|row| *row == id);
         self.order.retain(|row| *row != id);
         self.nodes.remove(&id);
         if self.focus == Some(id) {
             self.focus = at
-                .and_then(|i| self.order.get(i).or_else(|| self.order.get(i.saturating_sub(1))).copied())
+                .and_then(|i| {
+                    shown
+                        .get(i + 1)
+                        .or_else(|| i.checked_sub(1).and_then(|before| shown.get(before)))
+                        .copied()
+                })
                 .or_else(|| self.order.last().copied());
         }
         Ok(vec![Event::Withdrawn { id }])

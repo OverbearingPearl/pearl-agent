@@ -2,7 +2,7 @@
 //! given, one action is the when, and the assertions are the then. The story is
 //! the specification; it has to fail without the feature it names.
 
-use pearl_core::{Event, NodeState, Position, Queue, QueueError, Request, Scheduler};
+use pearl_core::{Event, Line, NodeState, Position, Queue, QueueError, Request, Scheduler};
 use rstest::{fixture, rstest};
 
 /// Given an empty queue.
@@ -459,4 +459,26 @@ fn given_a_cancelled_queued_row_with_steering_when_retried_then_old_steering_is_
         q.get(id).unwrap().steering.is_empty(),
         "a retried row replayed steering that belonged to the cancelled run"
     );
+}
+
+#[rstest]
+fn given_rows_grouped_by_line_when_the_focused_row_is_withdrawn_then_focus_takes_the_next_displayed_row() {
+    let q = Queue::new();
+    let default = q.default_line();
+    let other = q.add_line(Line::new("other", "/r", "/r-other", "pearl/other", "", true));
+    let (first, _) = q.place(Request::task("first").with_line(default), Position::Last).unwrap();
+    let (third, _) = q.place(Request::task("other work").with_line(other), Position::Last).unwrap();
+    let (second, _) = q.place(Request::task("second").with_line(default), Position::Last).unwrap();
+    for row in [first, third, second] {
+        q.start(row).unwrap();
+        q.complete(row, "done").unwrap();
+    }
+    q.focus_on(first).unwrap();
+    q.withdraw(first).unwrap();
+    assert_eq!(
+        q.focus(),
+        Some(second),
+        "the cursor jumped to a raw-order row outside the displayed group instead of the next shown row"
+    );
+    assert!(q.shows(third), "a row on another line disappeared");
 }
