@@ -65,6 +65,7 @@ pub fn status(
     point: u32,
     spent: pearl_cost::Cost,
     anchor: Option<&str>,
+    asking_price: bool,
 ) -> String {
     let mut line = format!(
         "[harness] turn {round}/{hard} | context {} / {} fold | spent {} up ({}% cached) {} down, {:.1}s",
@@ -81,6 +82,9 @@ pub fn status(
     {
         line.push_str(" | ");
         line.push_str(anchor);
+    }
+    if asking_price {
+        line.push_str(" | this row has no price yet: include one ```plan block (rounds: N, tokens: N, minutes: N) in this answer");
     }
     if round >= hard {
         line.push_str(" | hard turn limit reached: answer now without tools");
@@ -152,6 +156,23 @@ pub fn price_anchor(
         minutes,
         calibration
     ))
+}
+
+/// The price the harness puts on a row the model left unpriced: the median of
+/// the rows settled before it, marked as the estimate it is.
+///
+/// A row that never says what it will cost still has to face the human with
+/// some number, or the promised line flickers in and out with the model's
+/// mood. A guess read as a guess is honest; a missing line is not.
+pub fn estimated_plan(rows: &[(String, Option<&'static str>, Option<pearl_core::Plan>, pearl_cost::Cost)]) -> Option<pearl_core::Plan> {
+    let rows: Vec<_> = rows.iter().filter(|r| r.3.rounds > 0).collect();
+    if rows.is_empty() {
+        return None;
+    }
+    let rounds = median_u32(rows.iter().map(|r| r.3.rounds).collect());
+    let up = median_u32(rows.iter().map(|r| r.3.up).collect());
+    let minutes = median_u32(rows.iter().map(|r| ((r.3.ms as f64) / 60_000.0).round() as u32).collect());
+    Some(pearl_core::Plan::estimate(rounds, up, minutes))
 }
 
 fn median_u32(mut values: Vec<u32>) -> u32 {

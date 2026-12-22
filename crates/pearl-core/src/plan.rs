@@ -24,6 +24,16 @@ pub struct Plan {
     pub rounds: u32,
     pub tokens: u32,
     pub minutes: u32,
+    /// True when the harness priced the row from the settled rows before it
+    /// because the row itself never said. The number is still a promise the
+    /// human can hold the row to; it is marked so nobody reads it as the
+    /// row's own word.
+    #[serde(default, skip_serializing_if = "not_estimated")]
+    pub estimated: bool,
+}
+
+fn not_estimated(estimated: &bool) -> bool {
+    !*estimated
 }
 
 impl Plan {
@@ -32,6 +42,18 @@ impl Plan {
             rounds,
             tokens,
             minutes,
+            estimated: false,
+        }
+    }
+
+    /// The price the harness puts on a row that named none: the median of the
+    /// rows settled before it, marked as the guess it is.
+    pub fn estimate(rounds: u32, tokens: u32, minutes: u32) -> Self {
+        Self {
+            rounds,
+            tokens,
+            minutes,
+            estimated: true,
         }
     }
 
@@ -190,6 +212,10 @@ impl fmt::Display for Plan {
             self.rounds,
             pearl_cost::tokens(self.tokens),
             self.minutes
-        )
+        )?;
+        if self.estimated {
+            write!(f, " (estimated from settled rows)")?;
+        }
+        Ok(())
     }
 }

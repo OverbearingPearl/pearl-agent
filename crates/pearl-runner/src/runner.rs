@@ -1741,6 +1741,11 @@ impl<P: Provider + Sync> Runner<P> {
         } else {
             None
         };
+        let guess = if base_rounds == 0 {
+            facts::estimated_plan(&self.queue.settled(5))
+        } else {
+            None
+        };
 
         let mut rounds = 0;
         let mut taught = false;
@@ -1830,6 +1835,7 @@ impl<P: Provider + Sync> Runner<P> {
                     self.fold_at(),
                     self.queue.get(id).map(|n| n.cost).unwrap_or_default(),
                     anchor.as_deref(),
+                    total_rounds == 1 && self.queue.plan(id).is_none(),
                 ),
             ));
             let request = CompletionRequest {
@@ -1903,7 +1909,18 @@ impl<P: Provider + Sync> Runner<P> {
                 }
             };
             let mut plan_only = false;
-            if let Some(plan) = pearl_core::Plan::parse(&completion.content) {
+            let priced = pearl_core::Plan::parse(&completion.content);
+            if priced.is_none()
+                && total_rounds == 1
+                && self.queue.plan(id).is_none()
+                && let Some(guess) = guess
+            {
+                // The first round went by without a price. The human still
+                // gets a number to hold the row to, marked as the estimate it
+                // is, so the promised line never flickers out.
+                self.queue.plan_the_row(id, guess)?;
+            }
+            if let Some(plan) = priced {
                 if self.queue.plan(id).is_none() {
                     self.queue.plan_the_row(id, plan)?;
                 }
