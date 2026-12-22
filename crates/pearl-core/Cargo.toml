@@ -22,8 +22,6 @@ thiserror.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-pearl-gauge.workspace = true
-pearl-settings.workspace = true
 serde_json.workspace = true
 pearl-gwt.workspace = true
 rstest.workspace = true

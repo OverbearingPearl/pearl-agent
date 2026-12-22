@@ -73,3 +73,11 @@ fn given_a_bill_older_than_a_day_when_the_ledger_is_read_then_the_session_keeps_
     let windows = gauge.window_charges(now);
     assert!(windows.iter().all(|window| window.is_empty()), "a bill older than a day landed in a spend window");
 }
+
+#[rstest]
+fn given_a_directory_of_two_tasks_when_the_gauge_is_read_then_it_holds_both() {
+    let g = Gauge::new();
+    g.charge(pearl_cost::Cost::round(1000, 100, 500));
+    g.charge(pearl_cost::Cost::round(2000, 200, 1500));
+    assert_eq!(g.cost(), pearl_cost::Cost { up: 3000, down: 300, ms: 2000, rounds: 2, cached: 0, ..pearl_cost::Cost::default() });
+}

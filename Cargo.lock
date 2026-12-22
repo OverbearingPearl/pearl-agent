@@ -1718,7 +1718,7 @@ dependencies = [
 [[package]]
 name = "pearl-anthropic-messages"
 version = "0.7.0"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=b4aa9036077921c62fc06add888189666eaf28ef#b4aa9036077921c62fc06add888189666eaf28ef"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=caae5290319fac560b942ff645b1eb943a7966ac#caae5290319fac560b942ff645b1eb943a7966ac"
 dependencies = [
  "futures-util",
  "pearl-provider",
@@ -1728,8 +1728,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-balance"
-version = "0.6.0"
-source = "git+https://github.com/OverbearingPearl/pearl-money.git?rev=962b665e172b462fdd65ef385736192c6f24b0fc#962b665e172b462fdd65ef385736192c6f24b0fc"
+version = "0.6.2"
+source = "git+https://github.com/OverbearingPearl/pearl-money.git?rev=498836c346b4502a8228326713356a803e11d186#498836c346b4502a8228326713356a803e11d186"
 dependencies = [
  "reqwest",
  "serde_json",
@@ -1738,8 +1738,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-clipboard"
-version = "0.7.0"
-source = "git+https://github.com/OverbearingPearl/pearl-clipboard.git?rev=7b765d85c0c77b900317002ba2b17e06ac6fd551#7b765d85c0c77b900317002ba2b17e06ac6fd551"
+version = "0.7.1"
+source = "git+https://github.com/OverbearingPearl/pearl-clipboard.git?rev=d1407b134e61422babdfae4447e95d3fb54ac34f#d1407b134e61422babdfae4447e95d3fb54ac34f"
 
 [[package]]
 name = "pearl-context"
@@ -1753,11 +1753,9 @@ name = "pearl-core"
 version = "0.13.0"
 dependencies = [
  "pearl-cost",
- "pearl-gauge",
  "pearl-gwt",
  "pearl-image",
  "pearl-runtime",
- "pearl-settings",
  "rstest",
  "serde",
  "serde_json",
@@ -1770,8 +1768,6 @@ dependencies = [
 name = "pearl-cost"
 version = "0.13.0"
 dependencies = [
- "pearl-core",
- "pearl-gauge",
  "rstest",
  "serde",
  "serde_json",
@@ -1779,8 +1775,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-emacs"
-version = "0.2.7"
-source = "git+https://github.com/OverbearingPearl/pearl-emacs.git?rev=503a22bc4e7afbc828deef93f621cd81243feb05#503a22bc4e7afbc828deef93f621cd81243feb05"
+version = "0.2.8"
+source = "git+https://github.com/OverbearingPearl/pearl-emacs.git?rev=70092e988d6923fdd3aaf6054e34863bd47fb68f#70092e988d6923fdd3aaf6054e34863bd47fb68f"
 dependencies = [
  "pearl-text",
  "unicode-width",
@@ -1799,7 +1795,7 @@ dependencies = [
 [[package]]
 name = "pearl-gemini-generate-content"
 version = "0.7.0"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=b4aa9036077921c62fc06add888189666eaf28ef#b4aa9036077921c62fc06add888189666eaf28ef"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=caae5290319fac560b942ff645b1eb943a7966ac#caae5290319fac560b942ff645b1eb943a7966ac"
 dependencies = [
  "futures-util",
  "pearl-provider",
@@ -1818,16 +1814,16 @@ dependencies = [
 
 [[package]]
 name = "pearl-gwt"
-version = "0.1.0"
-source = "git+https://github.com/OverbearingPearl/pearl-gwt.git#fd9858f49521a456d3b37c4e93f52811d7bf83f6"
+version = "0.1.1"
+source = "git+https://github.com/OverbearingPearl/pearl-gwt.git#1e8d84672e85399cf2e9fa5993bd8fb2f124af98"
 dependencies = [
  "pearl-gwt-macros",
 ]
 
 [[package]]
 name = "pearl-gwt-macros"
-version = "0.1.0"
-source = "git+https://github.com/OverbearingPearl/pearl-gwt.git#fd9858f49521a456d3b37c4e93f52811d7bf83f6"
+version = "0.1.1"
+source = "git+https://github.com/OverbearingPearl/pearl-gwt.git#1e8d84672e85399cf2e9fa5993bd8fb2f124af98"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1861,6 +1857,7 @@ dependencies = [
 [[package]]
 name = "pearl-input"
 version = "0.13.0"
+source = "git+https://github.com/OverbearingPearl/pearl-tui.git?rev=6a4b2fdea9a60a3e9b3c7444af9795aa8038c9fc#6a4b2fdea9a60a3e9b3c7444af9795aa8038c9fc"
 dependencies = [
  "pearl-text",
  "pearl-tui",
@@ -1886,7 +1883,7 @@ dependencies = [
 [[package]]
 name = "pearl-openai-chat-completions"
 version = "0.7.0"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=b4aa9036077921c62fc06add888189666eaf28ef#b4aa9036077921c62fc06add888189666eaf28ef"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=caae5290319fac560b942ff645b1eb943a7966ac#caae5290319fac560b942ff645b1eb943a7966ac"
 dependencies = [
  "futures-util",
  "pearl-provider",
@@ -1898,7 +1895,7 @@ dependencies = [
 [[package]]
 name = "pearl-openai-responses"
 version = "0.7.0"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=b4aa9036077921c62fc06add888189666eaf28ef#b4aa9036077921c62fc06add888189666eaf28ef"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=caae5290319fac560b942ff645b1eb943a7966ac#caae5290319fac560b942ff645b1eb943a7966ac"
 dependencies = [
  "futures-util",
  "pearl-provider",
@@ -1908,8 +1905,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-price"
-version = "0.6.0"
-source = "git+https://github.com/OverbearingPearl/pearl-money.git?rev=962b665e172b462fdd65ef385736192c6f24b0fc#962b665e172b462fdd65ef385736192c6f24b0fc"
+version = "0.6.2"
+source = "git+https://github.com/OverbearingPearl/pearl-money.git?rev=498836c346b4502a8228326713356a803e11d186#498836c346b4502a8228326713356a803e11d186"
 dependencies = [
  "anyhow",
  "reqwest",
@@ -1920,7 +1917,7 @@ dependencies = [
 [[package]]
 name = "pearl-protocols"
 version = "0.7.0"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=b4aa9036077921c62fc06add888189666eaf28ef#b4aa9036077921c62fc06add888189666eaf28ef"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=caae5290319fac560b942ff645b1eb943a7966ac#caae5290319fac560b942ff645b1eb943a7966ac"
 dependencies = [
  "pearl-anthropic-messages",
  "pearl-gemini-generate-content",
@@ -1932,7 +1929,7 @@ dependencies = [
 [[package]]
 name = "pearl-provider"
 version = "0.7.0"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=b4aa9036077921c62fc06add888189666eaf28ef#b4aa9036077921c62fc06add888189666eaf28ef"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=caae5290319fac560b942ff645b1eb943a7966ac#caae5290319fac560b942ff645b1eb943a7966ac"
 dependencies = [
  "serde",
  "serde_json",
@@ -1995,16 +1992,6 @@ dependencies = [
 
 [[package]]
 name = "pearl-terminal"
-version = "0.1.0"
-source = "git+https://github.com/OverbearingPearl/pearl-terminal.git?rev=5fa8866a12a688032d4006b50aaed5af53461fdc#5fa8866a12a688032d4006b50aaed5af53461fdc"
-dependencies = [
- "crossterm",
- "futures",
- "libc",
-]
-
-[[package]]
-name = "pearl-terminal"
 version = "0.1.1"
 source = "git+https://github.com/OverbearingPearl/pearl-terminal.git?rev=7a9bd5e05ef197fa0242a0f02e2b38fdc0341034#7a9bd5e05ef197fa0242a0f02e2b38fdc0341034"
 dependencies = [
@@ -2034,9 +2021,10 @@ dependencies = [
 [[package]]
 name = "pearl-tui"
 version = "0.13.0"
+source = "git+https://github.com/OverbearingPearl/pearl-tui.git?rev=6a4b2fdea9a60a3e9b3c7444af9795aa8038c9fc#6a4b2fdea9a60a3e9b3c7444af9795aa8038c9fc"
 dependencies = [
  "crossterm",
- "pearl-terminal 0.1.1",
+ "pearl-terminal",
  "ratatui",
  "unicode-width",
 ]
@@ -2059,7 +2047,7 @@ dependencies = [
  "pearl-price",
  "pearl-sandbox",
  "pearl-settings",
- "pearl-terminal 0.1.0",
+ "pearl-terminal",
  "pearl-text",
  "pearl-tools",
  "pearl-tui",

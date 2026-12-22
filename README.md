@@ -309,11 +309,7 @@ flowchart TB
     ui --> vim
     vim --> text
     agent -. stories .-> gwt
-    core -. stories .-> gauge
     core -. stories .-> gwt
-    core -. stories .-> settings
-    cost -. stories .-> core
-    cost -. stories .-> gauge
     keys_playground -. stories .-> gwt
     runner -. stories .-> gwt
     ui -. stories .-> gwt
