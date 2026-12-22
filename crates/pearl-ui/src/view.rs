@@ -1410,17 +1410,23 @@ fn line_overview(app: &App, width: usize) -> Line<'static> {
             }
             stats
         });
-    lines.sort_by_key(|l| {
-        let (running, waiting, _, serial, activity) = stats.get(&l.id).copied().unwrap_or_default();
-        let focus = usize::from(Some(l.id) != active && Some(l.id) != focused);
-        (
-            std::cmp::Reverse(running),
-            std::cmp::Reverse(waiting),
-            std::cmp::Reverse(activity),
-            std::cmp::Reverse(serial),
-            focus,
-            l.name.clone(),
-        )
+    // Compare borrowed names instead of cloning one per key extraction: this
+    // runs whenever the queue cache rebuilds, and the order must stay exactly
+    // `(running, waiting, activity, serial, focus, name)`.
+    lines.sort_by(|a, b| {
+        let key = |l: &pearl_core::Line| {
+            let (running, waiting, _, serial, activity) =
+                stats.get(&l.id).copied().unwrap_or_default();
+            let focus = usize::from(Some(l.id) != active && Some(l.id) != focused);
+            (
+                std::cmp::Reverse(running),
+                std::cmp::Reverse(waiting),
+                std::cmp::Reverse(activity),
+                std::cmp::Reverse(serial),
+                focus,
+            )
+        };
+        key(a).cmp(&key(b)).then_with(|| a.name.cmp(&b.name))
     });
     let token = |line: &pearl_core::Line| {
         let (running, waiting, held, _, _) = stats.get(&line.id).copied().unwrap_or_default();
