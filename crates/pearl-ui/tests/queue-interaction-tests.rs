@@ -2487,3 +2487,152 @@ fn a_taller_glass_does_not_swallow_the_first_step_back_up_telemetry() {
         "a taller glass swallowed the first Up after End"
     );
 }
+
+#[rstest]
+fn chords_do_not_scroll_the_request_reader() {
+    let (queue, ids) = rows(&["first"]);
+    queue.focus_on(ids[0]).unwrap();
+    let mut app = app_with_keys(Keys::Emacs, queue);
+    app.read = true;
+    app.read_text = Some(
+        (1..=60)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+    let _ = screen(&app, 80, 10);
+
+    app.handle_key(ctrl_alt('v'));
+    assert!(
+        !app.read,
+        "C-M-v must close the request reader instead of paging it"
+    );
+
+    app.read = true;
+    app.read_at = 0;
+    app.handle_key(ctrl_alt('n'));
+    assert!(
+        !app.read,
+        "C-M-n must close the request reader instead of scrolling it"
+    );
+
+    app.read = true;
+    app.read_at = 0;
+    app.read_text = Some(
+        (1..=60)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+    app.handle_key(ctrl('n'));
+    assert!(
+        app.read && app.read_at == 1,
+        "bare C-n must still scroll the request reader"
+    );
+    app.read_at = 20;
+    app.handle_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::ALT));
+    assert!(
+        app.read && app.read_at == 10,
+        "M-v must still page the request reader back up"
+    );
+
+    let (queue, ids) = rows(&["first"]);
+    queue.focus_on(ids[0]).unwrap();
+    let mut app = app_with_keys(Keys::Vim, queue);
+    app.read = true;
+    let _ = screen(&app, 80, 10);
+    app.handle_key(ctrl('j'));
+    assert!(
+        !app.read,
+        "C-j must close the request reader instead of scrolling it"
+    );
+
+    app.read = true;
+    app.read_at = 0;
+    app.read_text = Some(
+        (1..=60)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+    let _ = screen(&app, 80, 10);
+    app.handle_key(key(KeyCode::Char('f')));
+    assert!(
+        app.read && app.read_at == 10,
+        "bare f must still page the request reader down"
+    );
+    app.handle_key(key(KeyCode::Char('b')));
+    assert!(
+        app.read && app.read_at == 0,
+        "bare b must still page the request reader up"
+    );
+}
+
+#[rstest]
+fn chords_do_not_scroll_the_key_screen() {
+    let (queue, ids) = rows(&["first"]);
+    queue.focus_on(ids[0]).unwrap();
+    let mut app = app_with_keys(Keys::Emacs, queue);
+    app.help = true;
+    let _ = screen(&app, 100, 10);
+
+    app.handle_key(ctrl_alt('v'));
+    assert!(
+        !app.help,
+        "C-M-v must close the key screen instead of paging it"
+    );
+
+    app.help = true;
+    app.help_at = 0;
+    app.handle_key(ctrl_alt('n'));
+    assert!(
+        !app.help,
+        "C-M-n must close the key screen instead of scrolling it"
+    );
+
+    app.help = true;
+    app.help_at = 0;
+    app.handle_key(ctrl('n'));
+    assert!(
+        app.help && app.help_at == 1,
+        "bare C-n must still scroll the key screen"
+    );
+    app.help_at = 20;
+    app.handle_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::ALT));
+    assert!(
+        app.help && app.help_at == 10,
+        "M-v must still page the key screen back up"
+    );
+
+    let (queue, ids) = rows(&["first"]);
+    queue.focus_on(ids[0]).unwrap();
+    let mut app = app_with_keys(Keys::Vim, queue);
+    app.help = true;
+    let _ = screen(&app, 100, 10);
+    app.handle_key(ctrl('j'));
+    assert!(
+        !app.help,
+        "C-j must close the key screen instead of scrolling it"
+    );
+}
+
+#[rstest]
+fn chords_do_not_scroll_telemetry() {
+    let mut app = app_with_keys(Keys::Vim, Queue::new());
+    app.telemetry = true;
+    let _ = screen(&app, 120, 10);
+    app.handle_key(ctrl('j'));
+    assert!(
+        !app.telemetry,
+        "C-j must close telemetry instead of scrolling it"
+    );
+
+    app.telemetry = true;
+    app.telemetry_at = 0;
+    let _ = screen(&app, 120, 10);
+    app.handle_key(key(KeyCode::Char('j')));
+    assert!(
+        app.telemetry && app.telemetry_at == 1,
+        "bare j must still scroll telemetry"
+    );
+}
