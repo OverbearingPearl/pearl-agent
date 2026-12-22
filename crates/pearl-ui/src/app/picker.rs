@@ -472,6 +472,10 @@ impl App {
             return;
         }
         if self.queue.line_of(id) == Some(line.id) {
+            // The human pointed at the line the row is already on; that is an
+            // explicit choice too, so do not let an earlier automatic placement
+            // keep hiding the row's line from `target_line`.
+            self.auto_placed = None;
             self.notice = Some(format!(
                 "line: focused row is already on line {}",
                 line.name
@@ -480,6 +484,9 @@ impl App {
         }
         match self.queue.assign_line(id, line.id) {
             Ok(()) => {
+                // Membership was chosen by hand, so the focused row's line now
+                // answers for new tasks instead of an earlier automatic target.
+                self.auto_placed = None;
                 self.notice = Some(format!(
                     "moved focused row to line {} (queue only; git commits stay on the old branch)",
                     line.name

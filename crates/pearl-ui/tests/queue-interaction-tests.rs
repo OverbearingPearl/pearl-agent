@@ -1690,3 +1690,124 @@ fn a_submodule_repo_spelled_differently_does_not_create_or_route_to_a_duplicate_
         "a duplicate line appeared after reusing the submodule line"
     );
 }
+
+#[rstest]
+fn moving_an_automatically_placed_row_aims_new_tasks_at_its_new_line() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let other = queue.add_line(pearl_core::Line::new(
+        "tokenizer",
+        "/work/rust/vendored/tks",
+        "/work/rust/vendored/tks",
+        "pearl/tokenizer",
+        "abc",
+        true,
+    ));
+    let (row, _) = queue
+        .place(
+            pearl_core::Request::task("default work").with_line(queue.default_line()),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    queue.focus_on(row).unwrap();
+    let mut app = App::new(queue).with_line_repos(vec![
+        ("rust".into(), "/work/rust".into()),
+        ("tokenizer".into(), "/work/rust/vendored/tks".into()),
+        ("parser".into(), "/work/rust/vendored/parser".into()),
+    ]);
+
+    app.handle_key(key(KeyCode::Char('a')));
+    type_text(&mut app, "fix vendored/parser/src/lib.rs");
+    app.handle_key(key(KeyCode::Enter));
+    let routed = app
+        .queue
+        .view()
+        .into_iter()
+        .find(|n| n.title == "fix vendored/parser/src/lib.rs")
+        .expect("routed row");
+    assert_ne!(
+        app.queue.line_of(routed.id),
+        Some(other),
+        "the routed row did not start on its own submodule line"
+    );
+
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Down));
+    app.handle_key(key(KeyCode::Char('m')));
+    assert_eq!(
+        app.queue.line_of(routed.id),
+        Some(other),
+        "the picked line did not become the row's line"
+    );
+
+    app.handle_key(key(KeyCode::Char('a')));
+    type_text(&mut app, "next plain task");
+    app.handle_key(key(KeyCode::Enter));
+    let next = app
+        .queue
+        .view()
+        .into_iter()
+        .find(|n| n.title == "next plain task")
+        .expect("next row");
+    assert_eq!(
+        app.queue.line_of(next.id),
+        Some(other),
+        "a new task ignored the line the human moved the focused row onto"
+    );
+}
+
+#[rstest]
+fn confirming_the_same_line_by_hand_clears_an_automatic_target() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let (row, _) = queue
+        .place(
+            pearl_core::Request::task("default work").with_line(queue.default_line()),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    queue.focus_on(row).unwrap();
+    let mut app = App::new(queue).with_line_repos(vec![
+        ("rust".into(), "/work/rust".into()),
+        ("parser".into(), "/work/rust/vendored/parser".into()),
+    ]);
+
+    app.handle_key(key(KeyCode::Char('a')));
+    type_text(&mut app, "fix vendored/parser/src/lib.rs");
+    app.handle_key(key(KeyCode::Enter));
+    let routed = app
+        .queue
+        .view()
+        .into_iter()
+        .find(|n| n.title == "fix vendored/parser/src/lib.rs")
+        .expect("routed row");
+    let parser_line = app.queue.line_of(routed.id).expect("routed line");
+
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::End));
+    app.handle_key(key(KeyCode::Char('m')));
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("already on line")),
+        "the same-line move did not explain itself: {:?}",
+        app.notice
+    );
+    assert_eq!(app.queue.line_of(routed.id), Some(parser_line));
+    app.handle_key(key(KeyCode::Esc));
+
+    app.handle_key(key(KeyCode::Char('a')));
+    type_text(&mut app, "next plain task");
+    app.handle_key(key(KeyCode::Enter));
+    let next = app
+        .queue
+        .view()
+        .into_iter()
+        .find(|n| n.title == "next plain task")
+        .expect("next row");
+    assert_eq!(
+        app.queue.line_of(next.id),
+        Some(parser_line),
+        "confirming the row's own line by hand did not make it the target"
+    );
+}
