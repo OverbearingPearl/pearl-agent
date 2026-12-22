@@ -3,7 +3,7 @@
 A check suite for Rust workspaces, shared between projects as a git subtree.
 It is the Rust sibling of [ci-elisp](https://github.com/OverbearingPearl/ci-elisp):
 the same ownership model, the same generated check table, the same
-report-versus-gate contract, the same commit-message rules. What changes is
+report-versus-gate contract. What changes is
 the tooling underneath — `cargo`, `clippy`, `rustfmt`, `cargo-deny`,
 `cargo-audit`, `cargo-llvm-cov`, criterion — and a small Rust helper,
 `ci-tools`, that does the parsing the shell should not.
@@ -23,7 +23,7 @@ runs `ci/bootstrap.sh` once. After that:
 
 So a project keeps its own targets in `config/targets.mk` (which the template
 `Makefile` includes), its own policy in `config/ci.toml` (deep-merged over
-`ci/config.toml`), and its own prose commit rules in `.pi/ai-git-commit.json`.
+`ci/config.toml`), and its own commit-message style notes in `.pi/ai-git-commit.json`, which no hook or check reads.
 A pull can bring new checks and new templates; it cannot take any of that away.
 
 ## Quick start
@@ -54,7 +54,7 @@ ci/bootstrap.sh             # reports template drift; replaces nothing it owns
 | `make coverage` | `cargo llvm-cov` summary | no |
 | `make dist` | build release binaries / package crates into `dist/` | no |
 | `make release-check` | the git tag must match the declared crate version | yes |
-| `make hooks` | install the pre-commit, commit-msg and pre-push hooks | — |
+| `make hooks` | install the pre-commit and pre-push hooks | — |
 
 `lint` and `test` are the gates a commit and a push must pass. `perf-check` is
 the strict form, run nightly where a stray red mark costs nobody a merge.
@@ -70,7 +70,7 @@ The suite is the mechanism; the facts about a project are the project's, and
   `17-project-neutral` exists to keep such facts out of `ci/`.
 - **`config/targets.mk`** holds targets of your own; the `Makefile` is
   replaced by a pull, so nothing of yours belongs in it.
-- **`.pi/ai-git-commit.json`** is the prose half of the message rules.
+- **`.pi/ai-git-commit.json`** is the project's own commit-message style notes; no hook or check reads it.
 
 Everything that is a mechanism belongs in the suite instead: the workflow
 shape, the test matrix, the release job, the hooks. If a project finds itself
@@ -197,13 +197,12 @@ what each check wants.
 
 ## Commit messages
 
-Two halves. The shape is mechanical and checked by `check-commit-message.sh`:
-a capital imperative subject, no `feat:`-style prefix, no trailing period, 60
-columns soft and 80 hard, body lines within 80, no forbidden line-openers, no
-emoji. The prose is the project's, in `.pi/ai-git-commit.json`: narrative,
-first person where natural, explain the why and the trade-offs, no marketing
-words, no AI attribution. The default prose rules are Linus Torvalds' uEmacs
-style.
+The gate does not check commit messages: their style and content belong to the
+project and to whatever external tooling the human points at them, not to a
+hook that refuses a commit. There is no commit-message check in `ci`,
+`bootstrap.sh` installs none, and the style notes in `.pi/ai-git-commit.json`
+are the project's own to rewrite or delete. A project that wants a rule
+enforced keeps its own hook.
 
 ## Layout
 
@@ -218,7 +217,6 @@ run-coverage.sh         coverage report
 run-size.sh             size report
 build-dist.sh           release artifacts
 check-version-tag.sh    tag agrees with the crate version
-check-commit-message.sh the mechanical commit rules
 config-export.sh        resolved config as CI_* variables
 deps.sh                 install the external cargo tools, build ci-tools
 config.toml             generic default policy
