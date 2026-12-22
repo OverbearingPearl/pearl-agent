@@ -29,9 +29,7 @@ test:
 	@env -u GIT_DIR -u GIT_WORK_TREE ci/run-tests.sh
 
 hooks:
-	@pre-commit install
-	@pre-commit install --hook-type commit-msg
-	@pre-commit install --hook-type pre-push
+	@ci/install-hooks.sh
 
 perf:
 	@ci/run-perf.sh --report
