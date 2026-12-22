@@ -286,6 +286,14 @@ impl Queue {
     /// The line a row takes when it names none.
     pub fn default_line(&self) -> NodeId {
         let mut tree = self.tree();
+        {
+            let read: &Tree = &tree;
+            if let Some(id) = read.default_line
+                && read.lines.iter().any(|line| line.id == id)
+            {
+                return id;
+            }
+        }
         tree.ensure_default_line()
     }
 
@@ -369,8 +377,15 @@ impl Queue {
     /// Put a row on another fixed work line.
     pub fn assign_line(&self, id: NodeId, line: NodeId) -> Result<()> {
         let mut tree = self.tree();
-        if !tree.lines.iter().any(|held| held.id == line) {
-            return Err(QueueError::Unknown(line));
+        {
+            let read: &Tree = &tree;
+            if !read.lines.iter().any(|held| held.id == line) {
+                return Err(QueueError::Unknown(line));
+            }
+            let node = read.nodes.get(&id).ok_or(QueueError::Unknown(id))?;
+            if node.line.or(read.default_line) == Some(line) {
+                return Ok(());
+            }
         }
         tree.node_mut(id)?.line = Some(line);
         Ok(())
@@ -378,25 +393,35 @@ impl Queue {
 
     pub fn attach_images(&self, id: NodeId, add: Vec<pearl_image::ImageRef>) -> Result<()> {
         let mut tree = self.tree();
-        let node = tree.nodes.get_mut(&id).ok_or(QueueError::Unknown(id))?;
-        let count = node.images.len().saturating_add(add.len());
-        if count > pearl_image::MAX_PER_ROW {
-            return Err(QueueError::TooManyImages);
+        {
+            let read: &Tree = &tree;
+            let node = read.nodes.get(&id).ok_or(QueueError::Unknown(id))?;
+            let count = node.images.len().saturating_add(add.len());
+            if count > pearl_image::MAX_PER_ROW {
+                return Err(QueueError::TooManyImages);
+            }
+            let bytes = node.images.iter().chain(add.iter()).fold(0u64, |n, image| n.saturating_add(image.size));
+            if bytes > pearl_image::MAX_BYTES_PER_ROW as u64 {
+                return Err(QueueError::ImageBytes);
+            }
         }
-        let bytes = node.images.iter().chain(add.iter()).fold(0u64, |n, image| n.saturating_add(image.size));
-        if bytes > pearl_image::MAX_BYTES_PER_ROW as u64 {
-            return Err(QueueError::ImageBytes);
-        }
-        node.images.extend(add);
+        tree.node_mut(id)?.images.extend(add);
         Ok(())
     }
 
     pub fn detach_image(&self, id: NodeId, label: &str) -> Result<()> {
         let mut tree = self.tree();
-        let node = tree.nodes.get_mut(&id).ok_or(QueueError::Unknown(id))?;
-        let before = node.images.len();
-        node.images.retain(|image| image.label != label);
-        (node.images.len() < before).then_some(()).ok_or(QueueError::Unknown(id))
+        {
+            let read: &Tree = &tree;
+            let node = read.nodes.get(&id).ok_or(QueueError::Unknown(id))?;
+            if !node.images.iter().any(|image| image.label == label) {
+                return Err(QueueError::Unknown(id));
+            }
+        }
+        if let Some(node) = tree.nodes.get_mut(&id) {
+            node.images.retain(|image| image.label != label);
+        }
+        Ok(())
     }
 
     pub fn images(&self, id: NodeId) -> Vec<pearl_image::ImageRef> {
@@ -804,7 +829,15 @@ impl Queue {
     }
 
     pub fn focus_on(&self, id: NodeId) -> Result<()> {
-        self.tree().focus_on(id)
+        let mut tree = self.tree();
+        {
+            let read: &Tree = &tree;
+            read.node(id)?;
+            if read.focus == Some(id) {
+                return Ok(());
+            }
+        }
+        tree.focus_on(id)
     }
 
     pub fn view(&self) -> Vec<Node> {
@@ -820,7 +853,18 @@ impl Queue {
     }
 
     pub fn focus_step(&mut self, delta: isize) -> Option<NodeId> {
-        self.tree().focus_step(delta)
+        let mut tree = self.tree();
+        let rows = tree.visible_ids();
+        if rows.is_empty() {
+            return None;
+        }
+        let current = tree.focus.and_then(|id| rows.iter().position(|row| *row == id)).unwrap_or(0);
+        let next = (current as isize + delta).clamp(0, rows.len() as isize - 1) as usize;
+        let id = rows[next];
+        if tree.focus != Some(id) {
+            tree.focus = Some(id);
+        }
+        Some(id)
     }
 
     pub fn shows(&self, id: NodeId) -> bool {
@@ -1365,18 +1409,6 @@ impl Tree {
         self.node(id)?;
         self.focus = Some(id);
         Ok(())
-    }
-
-    fn focus_step(&mut self, delta: isize) -> Option<NodeId> {
-        let rows = self.visible_ids();
-        if rows.is_empty() {
-            return None;
-        }
-        let current = self.focus.and_then(|f| rows.iter().position(|id| *id == f)).unwrap_or(0);
-        let next = (current as isize + delta).clamp(0, rows.len() as isize - 1) as usize;
-        let id = rows[next];
-        self.focus = Some(id);
-        Some(id)
     }
 
     fn visible_ids(&self) -> Vec<NodeId> {

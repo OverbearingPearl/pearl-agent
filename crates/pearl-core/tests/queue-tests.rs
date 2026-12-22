@@ -482,3 +482,66 @@ fn given_rows_grouped_by_line_when_the_focused_row_is_withdrawn_then_focus_takes
     );
     assert!(q.shows(third), "a row on another line disappeared");
 }
+
+#[rstest]
+fn given_an_established_default_line_when_it_is_read_then_the_revision_does_not_move() {
+    let q = Queue::new();
+    q.set_default_line("/r", "/r", "main", "abc");
+    let before = q.revision();
+    for _ in 0..3 {
+        let _ = q.default_line();
+    }
+    assert_eq!(q.revision(), before, "reading the default line invalidated every cached view");
+}
+
+#[rstest]
+fn given_the_focused_row_when_it_is_focused_again_then_the_revision_does_not_move() {
+    let q = Queue::new();
+    let (id, _) = q.append("work");
+    assert_eq!(q.focus(), Some(id));
+    let before = q.revision();
+    q.focus_on(id).unwrap();
+    assert_eq!(q.revision(), before, "refocusing the same row invalidated every cached view");
+}
+
+#[rstest]
+fn given_a_single_row_when_focus_steps_past_the_end_then_the_revision_does_not_move() {
+    let mut q = Queue::new();
+    let (id, _) = q.append("work");
+    let before = q.revision();
+    assert_eq!(q.focus_step(1), Some(id));
+    assert_eq!(q.revision(), before, "a clamped focus step invalidated every cached view");
+}
+
+#[rstest]
+fn given_a_refused_picture_attach_when_nothing_changes_then_the_revision_does_not_move() {
+    let q = Queue::new();
+    let (id, _) = q.append("work");
+    let too_many: Vec<_> = (0..=pearl_image::MAX_PER_ROW)
+        .map(|n| pearl_image::ImageRef::new(format!("p{n}"), format!("/tmp/p{n}.png"), b"bytes").unwrap())
+        .collect();
+    let before = q.revision();
+    assert!(matches!(q.attach_images(id, too_many), Err(QueueError::TooManyImages)));
+    assert_eq!(q.revision(), before, "a refused attach invalidated every cached view");
+}
+
+#[rstest]
+fn given_no_matching_picture_when_it_is_detached_then_the_revision_does_not_move() {
+    let q = Queue::new();
+    let (id, _) = q.append("work");
+    let image = pearl_image::ImageRef::new("p0", "/tmp/p0.png", b"bytes").unwrap();
+    q.attach_images(id, vec![image]).unwrap();
+    let before = q.revision();
+    assert!(q.detach_image(id, "missing").is_err());
+    assert_eq!(q.revision(), before, "a refused detach invalidated every cached view");
+}
+
+#[rstest]
+fn given_a_row_already_on_a_line_when_it_is_assigned_there_again_then_the_revision_does_not_move() {
+    let q = Queue::new();
+    let (id, _) = q.append("work");
+    let line = q.default_line();
+    let before = q.revision();
+    q.assign_line(id, line).unwrap();
+    assert_eq!(q.revision(), before, "moving a row to its own line invalidated every cached view");
+}
