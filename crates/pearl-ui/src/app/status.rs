@@ -383,8 +383,11 @@ impl App {
         path: std::path::PathBuf,
         scaled: bool,
     ) -> String {
+        if let Some(refusal) = self.draft_refusal() {
+            return String::from(refusal);
+        }
         let Mode::Input(input) = &self.mode else {
-            return String::from("no draft open: press s on the row first");
+            unreachable!()
         };
         if input.pictures.len() >= pearl_image::MAX_PER_ROW {
             return String::from("a row carries at most four pictures");
@@ -429,8 +432,8 @@ impl App {
     /// prompt open there is nothing a paste is an answer to, so it places
     /// nothing.
     pub fn paste(&mut self, text: &str) {
-        if !matches!(self.mode, Mode::Input(_)) {
-            self.notice = Some(String::from("no draft open: press s on the row first"));
+        if let Some(refusal) = self.draft_refusal() {
+            self.notice = Some(String::from(refusal));
             return;
         }
         let text = text
@@ -501,8 +504,8 @@ impl App {
     /// a stable synthetic name carries the MIME to `ImageRef`; the bytes land
     /// in scratch only on `Enter` (ADR 108).
     pub fn paste_picture(&mut self) {
-        if !matches!(self.mode, Mode::Input(_)) {
-            self.notice = Some(String::from("no draft open: press s on the row first"));
+        if let Some(refusal) = self.draft_refusal() {
+            self.notice = Some(String::from(refusal));
             return;
         }
         let house = self.house_for_selection();
@@ -540,6 +543,9 @@ impl App {
         &mut self,
         clip: pearl_clipboard::ClipboardPicture,
     ) -> String {
+        if let Some(refusal) = self.draft_refusal() {
+            return String::from(refusal);
+        }
         let name = clip.name().to_string();
         if clip.bytes.len() > pearl_clipboard::MAX_CLIPBOARD_BYTES {
             let room = match &self.mode {
@@ -697,8 +703,8 @@ impl App {
     /// the picture goes -- the words stay, and nothing has reached the row,
     /// so no scratch file has been written to clean up (ADR 109).
     pub fn drop_picture(&mut self) {
-        if !matches!(self.mode, Mode::Input(_)) {
-            self.notice = Some(String::from("no draft open: press s on the row first"));
+        if let Some(refusal) = self.draft_refusal() {
+            self.notice = Some(String::from(refusal));
             return;
         }
         let Mode::Input(input) = &mut self.mode else {
@@ -724,17 +730,22 @@ impl App {
     /// means (ADR 113).
     pub(super) fn take_numbered_picture(&mut self, number: usize) {
         self.picture_picker = false;
-        let said = match &mut self.mode {
-            Mode::Input(input) if number > 0 && number <= input.pictures.len() => {
-                input.pictures.remove(number - 1);
-                for (index, picture) in input.pictures.iter_mut().enumerate() {
-                    picture.reference.label = (index + 1).to_string();
-                }
-                let left = input.pictures.len();
-                format!("removed picture {number} from this draft ({left} left)")
+        if let Some(refusal) = self.draft_refusal() {
+            self.notice = Some(String::from(refusal));
+            return;
+        }
+        let Mode::Input(input) = &mut self.mode else {
+            unreachable!()
+        };
+        let said = if number > 0 && number <= input.pictures.len() {
+            input.pictures.remove(number - 1);
+            for (index, picture) in input.pictures.iter_mut().enumerate() {
+                picture.reference.label = (index + 1).to_string();
             }
-            Mode::Input(_) => format!("no picture {number} on this draft"),
-            _ => String::from("no draft open: press s on the row first"),
+            let left = input.pictures.len();
+            format!("removed picture {number} from this draft ({left} left)")
+        } else {
+            format!("no picture {number} on this draft")
         };
         self.notice = Some(said);
     }

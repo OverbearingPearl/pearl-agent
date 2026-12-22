@@ -87,17 +87,6 @@ impl App {
             self.telemetry_at = 0;
             return;
         }
-        if let Some(n) = move_key(key) {
-            self.take_move(n);
-            return;
-        }
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && key.modifiers.contains(KeyModifiers::ALT)
-            && key.code == KeyCode::Char('i')
-        {
-            self.paste_picture();
-            return;
-        }
         if self.picture_picker {
             if key.code == KeyCode::Esc && key.modifiers.is_empty() {
                 self.picture_picker = false;
@@ -111,17 +100,31 @@ impl App {
                 self.take_numbered_picture(digit.to_digit(10).unwrap_or(0) as usize);
                 return;
             }
+            // Any other key closes the choose-one list before it acts, so a
+            // move chord or a paste cannot leave the list armed to eat a later
+            // digit the human meant for the draft.
             self.picture_picker = false;
+        }
+        if let Some(n) = move_key(key) {
+            self.take_move(n);
+            return;
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && key.modifiers.contains(KeyModifiers::ALT)
+            && key.code == KeyCode::Char('i')
+        {
+            self.paste_picture();
+            return;
         }
         if key.modifiers.contains(KeyModifiers::CONTROL)
             && key.modifiers.contains(KeyModifiers::ALT)
             && key.code == KeyCode::Char('k')
         {
             let count = match &self.mode {
-                Mode::Input(input) => input.pictures.len(),
+                Mode::Input(input) if input.focused => input.pictures.len(),
                 _ => 0,
             };
-            if count > 2 && matches!(self.mode, Mode::Input(_)) {
+            if count > 2 {
                 self.picture_picker = true;
                 self.notice = Some(format!("which picture should go? choose 1..{count}"));
             } else {
@@ -697,6 +700,18 @@ impl App {
     /// exception -- the line is the whole of the question, so `Tab` back does
     /// find something there even before a word is typed. Nothing being written
     /// is not a draft either: the keys have nothing to set aside.
+    /// Why a draft-editing action cannot touch the caret's draft right now, if
+    /// it cannot: no draft is open, or the draft was put down and waits behind
+    /// `Tab`. A put-down draft keeps its words and pictures, so a stray paste
+    /// or picture key must not edit it unseen.
+    pub(super) fn draft_refusal(&self) -> Option<&'static str> {
+        match &self.mode {
+            Mode::Input(input) if input.focused => None,
+            Mode::Input(_) => Some("the draft is put down: Tab back to it"),
+            Mode::Normal => Some("no draft open: press s on the row first"),
+        }
+    }
+
     pub(super) fn draft_holds_something(&self) -> bool {
         match &self.mode {
             Mode::Input(input) => {

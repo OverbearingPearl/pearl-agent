@@ -4,7 +4,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pearl_core::Queue;
 use pearl_settings::Keys;
-use pearl_ui::{App, Mode, Panes, key};
+use pearl_ui::{App, ClipboardPicture, Input, InputKind, Mode, Panes, key};
 use rstest::rstest;
 
 fn app_with_keys(keys: Keys, queue: Queue) -> App {
@@ -276,6 +276,164 @@ fn a_question_declined_once_is_offered_again_when_it_asks_anew() {
         app.notice.as_deref(),
         Some("asker asks: second? (s answers)"),
         "a stale declined id hid the task's next question"
+    );
+}
+
+fn ctrl_alt(letter: char) -> KeyEvent {
+    KeyEvent::new(
+        KeyCode::Char(letter),
+        KeyModifiers::CONTROL | KeyModifiers::ALT,
+    )
+}
+
+fn vision_card() -> pearl_price::Card {
+    pearl_price::Card {
+        house: String::from("deepseek"),
+        key: String::from("deepseek-chat"),
+        currency: String::from("USD"),
+        rate: pearl_price::Rate::default(),
+        overrides: Vec::new(),
+        source: String::from("test"),
+        checked_at: None,
+        vision: true,
+    }
+}
+
+/// A focused draft aimed at the first row, carrying three staged pictures.
+fn aimed_app_with_pictures(names: &[&str]) -> App {
+    let (queue, ids) = rows(names);
+    let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut app = App::new(queue)
+        .with_rate(vision_card())
+        .with_picture_probe(move || {
+            let n = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(ClipboardPicture::png(format!("picture-{n}").into_bytes()))
+        });
+    app.mode = Mode::Input(Input::new(InputKind::Steer(ids[0]), "draft"));
+    for _ in 0..3 {
+        app.paste_picture();
+    }
+    assert!(
+        matches!(&app.mode, Mode::Input(input) if input.pictures.len() == 3),
+        "test setup could not stage three pictures: {:?}",
+        app.notice
+    );
+    app
+}
+
+fn parked_draft(app: &mut App) {
+    app.handle_key(key(KeyCode::Char('a')));
+    type_text(app, "draft");
+    app.handle_key(key(KeyCode::Esc));
+    assert!(matches!(&app.mode, Mode::Input(input) if !input.focused));
+}
+
+#[rstest]
+fn paste_does_not_fill_a_put_down_draft() {
+    let mut app = App::new(Queue::new());
+    parked_draft(&mut app);
+    app.paste("more words");
+    let Mode::Input(input) = &app.mode else {
+        panic!("the parked draft vanished");
+    };
+    assert_eq!(input.draft.text(), "draft", "paste changed a parked draft");
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("put down")),
+        "paste into a parked draft did not say why it was refused: {:?}",
+        app.notice
+    );
+}
+
+#[rstest]
+fn picture_keys_do_not_mutate_a_put_down_draft() {
+    let (queue, ids) = rows(&["first"]);
+    let mut app = App::new(queue)
+        .with_rate(vision_card())
+        .with_picture_probe(|| Some(ClipboardPicture::png(b"clipboard-picture".to_vec())));
+    app.mode = Mode::Input(Input::new(InputKind::Steer(ids[0]), "draft"));
+    app.handle_key(key(KeyCode::Tab));
+    assert!(matches!(&app.mode, Mode::Input(input) if !input.focused));
+
+    app.handle_key(ctrl_alt('i'));
+    let Mode::Input(input) = &app.mode else {
+        panic!("the parked draft vanished");
+    };
+    assert!(
+        input.pictures.is_empty(),
+        "C-M-i attached a clipboard picture to a parked draft"
+    );
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("put down")),
+        "C-M-i on a parked draft did not say why it was refused: {:?}",
+        app.notice
+    );
+
+    let mut app = aimed_app_with_pictures(&["first"]);
+    app.handle_key(key(KeyCode::Tab));
+    assert!(matches!(&app.mode, Mode::Input(input) if !input.focused));
+    app.handle_key(ctrl_alt('k'));
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("put down")),
+        "C-M-k on a parked draft did not say why it was refused: {:?}",
+        app.notice
+    );
+    app.handle_key(key(KeyCode::Char('1')));
+    let Mode::Input(input) = &app.mode else {
+        panic!("the parked draft vanished");
+    };
+    assert_eq!(
+        input.pictures.len(),
+        3,
+        "C-M-k removed a picture from a parked draft"
+    );
+}
+
+#[rstest]
+fn the_picture_picker_closes_when_another_action_is_taken() {
+    let mut app = aimed_app_with_pictures(&["first", "second"]);
+
+    app.handle_key(ctrl_alt('k'));
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("which picture")),
+        "C-M-k with three pictures did not open the picker"
+    );
+
+    app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT));
+    app.handle_key(key(KeyCode::Char('1')));
+    let Mode::Input(input) = &app.mode else {
+        panic!("the draft vanished");
+    };
+    assert_eq!(
+        input.pictures.len(),
+        3,
+        "a move chord left the picture picker armed"
+    );
+}
+
+#[rstest]
+fn blurring_a_draft_cancels_its_picture_picker() {
+    let mut app = aimed_app_with_pictures(&["first"]);
+
+    app.handle_key(ctrl_alt('k'));
+    app.handle_key(key(KeyCode::Tab));
+    assert!(matches!(&app.mode, Mode::Input(input) if !input.focused));
+    app.handle_key(key(KeyCode::Tab));
+    app.handle_key(key(KeyCode::Char('1')));
+    let Mode::Input(input) = &app.mode else {
+        panic!("the draft vanished");
+    };
+    assert_eq!(
+        input.pictures.len(),
+        3,
+        "a stale picture picker survived Tab and ate a typed digit"
     );
 }
 
