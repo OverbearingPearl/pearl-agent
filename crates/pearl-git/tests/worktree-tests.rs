@@ -427,3 +427,35 @@ fn given_two_branches_that_conflict_when_merged_then_the_merge_commit_carries_th
     assert_eq!(said, "Merge branch 'side' into main");
     assert_eq!(said.lines().count(), 1);
 }
+
+#[rstest]
+fn given_overlapping_submodule_names_when_a_task_names_one_then_only_that_one_is_found() {
+    let root = std::path::PathBuf::from("/work/super");
+    let repos = vec![
+        ("super".to_string(), root.clone()),
+        ("parser".to_string(), root.join("vendored/parser")),
+        ("parser-core".to_string(), root.join("vendored/parser-core")),
+        ("sub".to_string(), root.join("libs/sub")),
+        ("sub2".to_string(), root.join("libs/sub2")),
+    ];
+    assert_eq!(
+        pearl_git::worktree::named_submodules(&repos, "fix parser-core lexer"),
+        vec![2],
+        "a longer sibling name also matched the shorter submodule name"
+    );
+    assert_eq!(
+        pearl_git::worktree::named_submodules(&repos, "touch vendored/parser-core/src/lib.rs"),
+        vec![2],
+        "a longer sibling path also matched the shorter submodule path"
+    );
+    assert_eq!(
+        pearl_git::worktree::named_submodules(&repos, "touch libs/sub2/file.rs"),
+        vec![4],
+        "sub2 matched the prefix path of sub"
+    );
+    assert_eq!(
+        pearl_git::worktree::named_submodules(&repos, "fix parser and parser-core"),
+        vec![1, 2],
+        "a task naming both submodules must still report both"
+    );
+}

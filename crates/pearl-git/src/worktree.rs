@@ -512,19 +512,38 @@ pub fn named_submodules(repos: &[(String, PathBuf)], text: &str) -> Vec<usize> {
     let mut hits = Vec::new();
     for (i, (name, path)) in repos.iter().enumerate().skip(1) {
         let name = name.to_lowercase();
-        let by_name = !name.is_empty() && lower.contains(&name);
+        let by_name = mentions_at_boundary(&lower, &name);
         let rel = path
             .strip_prefix(root)
             .ok()
             .map(|p| p.to_string_lossy().replace('\\', "/").to_lowercase());
         let by_path = rel
             .as_deref()
-            .is_some_and(|r| !r.is_empty() && lower.contains(r));
+            .is_some_and(|r| mentions_at_boundary(&lower, r));
         if by_name || by_path {
             hits.push(i);
         }
     }
     hits
+}
+
+/// Whether `haystack` mentions `needle` without running into a neighbouring
+/// identifier character. This keeps `parser` from matching inside
+/// `parser-core` and `libs/sub` from matching inside `libs/sub2`, while a
+/// trailing `/` still lets a submodule path match a file below it.
+fn mentions_at_boundary(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    haystack.match_indices(needle).any(|(at, _)| {
+        let before = haystack[..at].chars().next_back();
+        let after = haystack[at + needle.len()..].chars().next();
+        !before.is_some_and(is_identifier_char) && !after.is_some_and(is_identifier_char)
+    })
+}
+
+fn is_identifier_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '-'
 }
 
 /// The repositories a launch can cut a work line from: the superproject's
