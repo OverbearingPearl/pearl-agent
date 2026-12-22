@@ -35,19 +35,11 @@ pub use pearl_clipboard::osc52;
 /// Hand the text over, and say what happened.
 pub fn deliver(text: &str) -> Delivery {
     if blind() {
-        return std::fs::write(store_path(), text)
-            .map(|_| Delivery::Filed(store_path()))
-            .unwrap_or(Delivery::Copied);
+        return std::fs::write(store_path(), text).map(|_| Delivery::Filed(store_path())).unwrap_or(Delivery::Copied);
     }
     let mut out = std::io::stdout();
-    if out
-        .write_all(osc52(text).as_bytes())
-        .and_then(|_| out.flush())
-        .is_err()
-    {
-        return std::fs::write(store_path(), text)
-            .map(|_| Delivery::Filed(store_path()))
-            .unwrap_or(Delivery::Copied);
+    if out.write_all(osc52(text).as_bytes()).and_then(|_| out.flush()).is_err() {
+        return std::fs::write(store_path(), text).map(|_| Delivery::Filed(store_path())).unwrap_or(Delivery::Copied);
     }
     Delivery::Copied
 }
@@ -62,8 +54,5 @@ pub fn store_path() -> PathBuf {
 /// purpose: it is a guess about someone else's program, and a wrong guess that
 /// hides a working copy is worse than a try that fails loudly.
 fn blind() -> bool {
-    matches!(
-        std::env::var("TERM_PROGRAM").as_deref(),
-        Ok("Apple_Terminal")
-    )
+    matches!(std::env::var("TERM_PROGRAM").as_deref(), Ok("Apple_Terminal"))
 }

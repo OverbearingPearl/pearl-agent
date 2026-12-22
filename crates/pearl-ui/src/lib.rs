@@ -36,19 +36,13 @@ pub mod draft {
 /// key screen and `pearl --version` cannot name different releases.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub use app::{
-    App, BalanceSlot, BalanceState, HelpRow, Input, InputKind, Lang, Mode, Panes, Pick, key,
-    offered_keys, steering, wordmark,
-};
+pub use app::{App, BalanceSlot, BalanceState, HelpRow, Input, InputKind, Lang, Mode, Panes, Pick, key, offered_keys, steering, wordmark};
 pub use draft::Placed;
 /// How many columns a piece of text takes on the glass.
 pub use pearl_tui::columns;
 pub use picture::{ClipboardPicture, MAX_CLIPBOARD_BYTES};
 pub use snapshot::{Snapshot, SurfaceFeed, snapshot, snapshot_text};
-pub use view::{
-    CHANGED, COMMITTED, HELD, badge, badge_of, list_lines, pane_rows, render, report_lines,
-    report_offset, worktree_mark,
-};
+pub use view::{CHANGED, COMMITTED, HELD, badge, badge_of, list_lines, pane_rows, render, report_lines, report_offset, worktree_mark};
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -67,9 +61,7 @@ use unicode_width::UnicodeWidthStr;
 /// The scheme and the path are drawn as furniture and the base between them
 /// carries weight, because the base is the whole of what the human has to
 /// produce -- the rest is what PEARL writes around it.
-pub fn endpoint_example_lines(
-    examples: &[(&'static str, &'static str, &'static str); 2],
-) -> Vec<Line<'static>> {
+pub fn endpoint_example_lines(examples: &[(&'static str, &'static str, &'static str); 2]) -> Vec<Line<'static>> {
     examples
         .iter()
         .enumerate()
@@ -89,9 +81,7 @@ pub fn endpoint_example_lines(
 pub fn render_to_string(queue: &pearl_core::Queue, width: u16, height: u16) -> String {
     let app = App::new(queue.clone());
     let mut terminal = test_terminal(width, height);
-    terminal
-        .draw(|frame| render(&app, frame, frame.area()))
-        .expect("draw");
+    terminal.draw(|frame| render(&app, frame, frame.area())).expect("draw");
     buffer_text(&terminal, width, height)
 }
 
@@ -107,12 +97,7 @@ pub fn screen(app: &App, width: u16, height: u16) -> String {
 /// what the human is typing is not furniture. Weight and dimness are the
 /// surface's only vocabulary (`style`), and a terminal's palette is not
 /// something a story here can or should know.
-pub fn row_style(
-    app: &App,
-    width: u16,
-    height: u16,
-    row: u16,
-) -> (ratatui::style::Color, ratatui::style::Modifier) {
+pub fn row_style(app: &App, width: u16, height: u16, row: u16) -> (ratatui::style::Color, ratatui::style::Modifier) {
     let mut terminal = test_terminal(width, height);
     terminal.draw(|frame| draw(app, frame)).expect("draw");
     let buffer = terminal.backend().buffer().clone();
@@ -122,10 +107,7 @@ pub fn row_style(
             return (cell.fg, cell.modifier);
         }
     }
-    (
-        ratatui::style::Color::Reset,
-        ratatui::style::Modifier::empty(),
-    )
+    (ratatui::style::Color::Reset, ratatui::style::Modifier::empty())
 }
 
 /// The words the surface drew in italic, in reading order, so a story can say
@@ -140,10 +122,6 @@ pub fn italic_words(app: &App, width: u16, height: u16) -> Vec<String> {
     for y in 0..height {
         for x in 0..width {
             let cell = &buffer[(x, y)];
-            // The second cell of a wide character is a space the terminal
-            // never draws, so it neither ends a word nor adds one: the words
-            // of a language written in wide characters would otherwise be one
-            // letter each.
             let wide = x > 0 && buffer[(x - 1, y)].symbol().width() == 2;
             if wide {
                 continue;
@@ -168,11 +146,7 @@ pub fn italic_words(app: &App, width: u16, height: u16) -> Vec<String> {
 /// Every cell's two colours on a drawn frame, so a story can prove the
 /// surface owns no palette: a terminal's colours are the human's, and a fg or
 /// bg that is not `Reset` is a guess about a theme we have never seen.
-pub fn cell_colours(
-    app: &App,
-    width: u16,
-    height: u16,
-) -> Vec<(ratatui::style::Color, ratatui::style::Color)> {
+pub fn cell_colours(app: &App, width: u16, height: u16) -> Vec<(ratatui::style::Color, ratatui::style::Color)> {
     let mut terminal = test_terminal(width, height);
     terminal.draw(|frame| draw(app, frame)).expect("draw");
     let buffer = terminal.backend().buffer().clone();
@@ -220,10 +194,7 @@ pub fn run(app: App) -> io::Result<()> {
 }
 
 /// Run the live surface with a save for the knobs.
-pub fn run_with_save(
-    mut app: App,
-    mut save: impl FnMut() -> Result<String, String>,
-) -> io::Result<()> {
+pub fn run_with_save(mut app: App, mut save: impl FnMut() -> Result<String, String>) -> io::Result<()> {
     let mut files = |_: &[String]| Err(String::from("no ledger attached"));
     run_with_files(&mut app, &mut save, &mut files)
 }
@@ -278,8 +249,6 @@ pub fn run_with_stop(
     mut halt: impl FnMut(),
     mut runner_done: impl FnMut() -> bool,
 ) -> io::Result<()> {
-    // The place thread reads git facts on its own thread: a subprocess must
-    // never stand between a key and the frame that answers it.
     let slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let stop = Arc::new(AtomicBool::new(false));
     let place_thread = {
@@ -295,8 +264,7 @@ pub fn run_with_stop(
                 let mut last = String::new();
                 let mut tick = 0u32;
                 while !stop.load(Ordering::SeqCst) {
-                    let place =
-                        pearl_tools::place::Place::read(&workspace, policy, net, tick % 5 == 0);
+                    let place = pearl_tools::place::Place::read(&workspace, policy, net, tick % 5 == 0);
                     let described = place.describe();
                     if described != last {
                         last = described.clone();
@@ -375,8 +343,7 @@ where
     }
 
     fn resized(&mut self, columns: u16, _rows: u16) {
-        self.app
-            .set_draft_width((columns as usize).saturating_sub(2));
+        self.app.set_draft_width((columns as usize).saturating_sub(2));
     }
 
     fn before_frame(&mut self) {
@@ -390,8 +357,6 @@ where
         if self.app.quit {
             return;
         }
-        // The kernel's own figure, refreshed when it is old enough to be a
-        // status line and not a census.
         let now = Instant::now();
         if now.duration_since(self.last_footprint) >= Duration::from_secs(1) {
             self.last_footprint = now;
@@ -400,11 +365,7 @@ where
         if let Some(place) = self.slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
             self.app.place = Some(place);
         }
-        // A task the runner finished hands the cursor on before the frame is
-        // drawn, or the frame describes work that is over.
         self.app.follow();
-        // A question the model asked is news, never a modal: it never takes
-        // the cursor or the caret.
         self.app.offer_question();
         if self.app.busy() {
             self.app.pulse.set(self.app.pulse.get().wrapping_add(1));
@@ -416,31 +377,29 @@ where
     }
 
     fn moving(&self) -> bool {
-        self.app.stopping || self.app.queue.moving()
+        true
+    }
+
+    fn tick(&self) -> Duration {
+        if self.app.stopping || self.app.queue.moving() { pearl_tui::BUSY_TICK } else { Duration::from_secs(1) }
     }
 
     fn caret(&self) -> Option<SetCursorStyle> {
-        self.app
-            .is_prompting()
-            .then(|| cursor_style(self.app.caret_shape()))
+        self.app.is_prompting().then(|| cursor_style(self.app.caret_shape()))
     }
 
     fn settle(&mut self) -> bool {
         let mut touched = false;
-        // Hand a copied document to the terminal, which owns the clipboard.
         if let Some(text) = self.app.pending_copy.take() {
             let delivery = terminal_copy::deliver(&text);
             self.app.notice = Some(delivery.words(text.chars().count()));
             touched = true;
         }
-        // Keep the knobs through the caller, who owns the config file.
         if self.app.save_requested {
             let outcome = (self.save)();
             self.app.settle_save(outcome);
             touched = true;
         }
-        // Ask the caller what this task touched, and show its words on the
-        // read screen: the files live with the repository, not the surface.
         if let Some(id) = self.app.files_requested.take() {
             let line = vec![id.to_string()];
             self.app.read_text = Some(match (self.files)(&line) {

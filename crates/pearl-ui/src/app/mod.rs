@@ -61,22 +61,14 @@ fn group_names(group: &str) -> (&'static str, &'static str) {
 /// encoding carries it and a legacy one drops it, where the same page back is
 /// the capital letter under Alt.
 fn emacs_page(capable: bool) -> (&'static str, &'static str) {
-    if capable {
-        ("C-M-v", "C-M-S-v")
-    } else {
-        ("C-M-v", "M-P")
-    }
+    if capable { ("C-M-v", "C-M-S-v") } else { ("C-M-v", "M-P") }
 }
 
 /// The report's ends, spelled the way this terminal can send them. A control
 /// byte has no room for a shift and a bracket has no control byte, so `C-M-<`
 /// exists only where the encoding names the modifiers instead.
 fn emacs_ends(capable: bool) -> (&'static str, &'static str) {
-    if capable {
-        ("C-M-<", "C-M->")
-    } else {
-        ("M-<", "M->")
-    }
+    if capable { ("C-M-<", "C-M->") } else { ("M-<", "M->") }
 }
 
 struct Motion {
@@ -86,18 +78,8 @@ struct Motion {
     zh: &'static str,
 }
 
-fn motion(
-    window: &'static str,
-    keys: impl Into<String>,
-    en: &'static str,
-    zh: &'static str,
-) -> Motion {
-    Motion {
-        window,
-        keys: keys.into(),
-        en,
-        zh,
-    }
+fn motion(window: &'static str, keys: impl Into<String>, en: &'static str, zh: &'static str) -> Motion {
+    Motion { window, keys: keys.into(), en, zh }
 }
 
 /// The two windows' rules in the style the human chose, in the order a hand
@@ -111,75 +93,30 @@ fn motions(style: Keys, capable: bool) -> Vec<Motion> {
         Keys::Plain => vec![
             motion("queue", "⇧⇩", "one task", "上下一个任务"),
             motion("queue", "PgUp|PgDn", "one screen of them", "翻一屏"),
-            motion(
-                "queue",
-                "Home|End",
-                "the first task and the last",
-                "第一个任务和最后一个",
-            ),
+            motion("queue", "Home|End", "the first task and the last", "第一个任务和最后一个"),
             motion("report", "Alt+⇧⇩", "one line", "上下滚动一行"),
             motion("report", "Alt+PgUp|PgDn", "one screen", "翻一屏"),
-            motion(
-                "report",
-                "Alt+Home|End",
-                "the oldest line and back to the newest",
-                "最旧的一行和回到最新",
-            ),
+            motion("report", "Alt+Home|End", "the oldest line and back to the newest", "最旧的一行和回到最新"),
         ],
         Keys::Vim => vec![
             motion("queue", "j|k", "one task", "上下一个任务"),
             motion("queue", "f|b", "one screen of them", "翻一屏"),
             motion("queue", "C-d|C-u", "half a screen", "翻半屏"),
-            motion(
-                "queue",
-                "gg|G",
-                "the first task and the last",
-                "第一个任务和最后一个",
-            ),
+            motion("queue", "gg|G", "the first task and the last", "第一个任务和最后一个"),
             motion("report", "M-j|M-k", "one line", "上下滚动一行"),
             motion("report", "M-f|M-b", "one screen", "翻一屏"),
             motion("report", "M-C-d|M-C-u", "half a screen", "翻半屏"),
-            motion(
-                "report",
-                "M-gg|M-G",
-                "the oldest line and back to the newest",
-                "最旧的一行和回到最新",
-            ),
+            motion("report", "M-gg|M-G", "the oldest line and back to the newest", "最旧的一行和回到最新"),
         ],
         Keys::Emacs => vec![
             motion("queue", "C-n|C-p", "one task", "上下一个任务"),
             motion("queue", "C-v|M-v", "one screen of them", "翻一屏"),
-            motion(
-                "queue",
-                "M-/|M-\\",
-                "the first task and the last",
-                "第一个任务和最后一个",
-            ),
+            motion("queue", "M-/|M-\\", "the first task and the last", "第一个任务和最后一个"),
             motion("report", "M-n|M-p", "one line", "上下滚动一行"),
-            motion(
-                "report",
-                format!("{page_down}|{page_up}"),
-                "one screen",
-                "翻一屏",
-            ),
-            motion(
-                "report",
-                format!("{oldest}|{newest}"),
-                "the oldest line and back to the newest",
-                "最旧的一行和回到最新",
-            ),
-            motion(
-                "report",
-                "C-l",
-                "in a report, jump back to the newest",
-                "报告里直接回到最新",
-            ),
-            motion(
-                "look",
-                "C-l",
-                "in a draft, the caret's row mid, top and bottom",
-                "草稿里光标行居中、顶、底",
-            ),
+            motion("report", format!("{page_down}|{page_up}"), "one screen", "翻一屏"),
+            motion("report", format!("{oldest}|{newest}"), "the oldest line and back to the newest", "最旧的一行和回到最新"),
+            motion("report", "C-l", "in a report, jump back to the newest", "报告里直接回到最新"),
+            motion("look", "C-l", "in a draft, the caret's row mid, top and bottom", "草稿里光标行居中、顶、底"),
         ],
     }
 }
@@ -203,16 +140,10 @@ pub fn offered_keys(style: Keys, capable: bool) -> Vec<(&'static str, String)> {
     let mut offered: Vec<(&'static str, String)> = Vec::new();
     for verb in VERBS {
         let (group, _) = group_names(verb.group);
-        // Through `counted`, because a verb's row is written for a hand too:
-        // `Alt+1|2|3` is the screen's way of saying the three keys the log
-        // counts as `M-1`, `M-2`, `M-3`, and `--usage` reads the log.
         for name in counted(styled_key(verb, style)) {
             offered.push((group, name));
         }
     }
-    // `?` is the row's too, though the table does not carry it: `tail_items`
-    // adds it by hand. It rides with the tail's `q`, so a press of it is never
-    // called a key the row lacks.
     if let Some(tail) = VERBS.iter().find(|verb| verb.tail) {
         offered.push((group_names(tail.group).0, String::from("?")));
     }
@@ -221,9 +152,6 @@ pub fn offered_keys(style: Keys, capable: bool) -> Vec<(&'static str, String)> {
             offered.push(("look", name));
         }
     }
-    // The arrows move every window in every style; a rule names its own keys
-    // and leaves these to the hand that already knows them, so they are
-    // offered once here rather than three times in rules that do not say so.
     for arrow in ["⇧", "⇩", "⇦", "⇨"] {
         offered.push(("look", String::from(arrow)));
     }
@@ -263,8 +191,6 @@ fn verb_keys(verb: &Verb, style: Keys) -> String {
 /// translation is three rules long and lives here, beside `named()`, because
 /// the two spellings are two halves of one key.
 fn counted(keys: &str) -> Vec<String> {
-    // One `Alt+` at the head of a rule covers both halves: the screen writes
-    // `Alt+PgUp|PgDn` for two keys that both want Alt.
     let alt = keys.starts_with("Alt+");
     let mut names = Vec::new();
     for key in keys.split('|') {
@@ -284,8 +210,6 @@ fn counted(keys: &str) -> Vec<String> {
         };
         for piece in pieces(rest) {
             let name = format!("{prefix}{piece}");
-            // The screen writes Alt-Ctrl the way vim does; the counter writes
-            // the modifiers in the order it tests them.
             names.push(match name.strip_prefix("M-C-") {
                 Some(rest) => format!("C-M-{rest}"),
                 None => name,
@@ -321,9 +245,6 @@ const VERBS: &[Verb] = &[
         en: "add a task after the focused row; the row waits for ␠ to start it",
         zh: "在光标所在行之后加一个任务；新行等着，按 ␠ 才开始",
     },
-    // The way out of a move is the way back to where it started, so it sits
-    // with the keys that make a move and not with the settings: the row after
-    // a lift reads in the order a hand reaches for it.
     Verb {
         group: "start",
         keys: "␛",
@@ -390,6 +311,30 @@ const VERBS: &[Verb] = &[
     },
     Verb {
         group: "work",
+        keys: "l",
+        row: Some("l lines"),
+        tail: false,
+        en: "open the work-line list: Enter aims new tasks at a line, `m` moves the focused row onto it; shows worktree, branch, row count and merge hint",
+        zh: "打开工作线列表：回车把新任务指向该线，`m` 把当前行移动到该线；列表显示 worktree、分支、行数和合并提示",
+    },
+    Verb {
+        group: "work",
+        keys: "L",
+        row: Some("L new line"),
+        tail: false,
+        en: "create a work line: enter a name, optionally `name @ submodule`; the runner creates its worktree on first use and never on the UI thread",
+        zh: "新建工作线：输入名字，可写 `名字 @ 子模块`；runner 在首次运行时创建 worktree，UI 线程不做 git/IO",
+    },
+    Verb {
+        group: "set",
+        keys: "A",
+        row: None,
+        tail: false,
+        en: "toggle flow mode between aggressive (long autonomous runs, automatic line routing/forking) and cautious (half round budget, no automatic line changes)",
+        zh: "在 aggressive（更长自主运行、自动路由/分叉线）与 cautious（轮次预算减半、关闭自动改线）之间切换",
+    },
+    Verb {
+        group: "work",
         keys: "r",
         row: Some("r rewrite"),
         tail: false,
@@ -436,9 +381,6 @@ const VERBS: &[Verb] = &[
         en: "the row names it for the row at hand: `c cancel` stops a live task, `c drop` takes a finished row off the list; the work stays in git",
         zh: "底行按当前那一行换词：`c cancel` 停掉还在的任务，`c drop` 把已结束的那一行从列表去掉；工作都在 git 里",
     },
-    // The moves are the answer's, not the row's: the report prints each one on
-    // its key directly under the words it belongs to, so the tail does not
-    // repeat them and a row with no answer yet offers nothing.
     Verb {
         group: "work",
         keys: "Alt+1|2|3",
@@ -463,10 +405,6 @@ const VERBS: &[Verb] = &[
         en: "show or hide the model's reasoning under each answer",
         zh: "显示或隐藏模型在每个回答下面的思考过程",
     },
-    // The header prints each knob beside its reading, and the row does not
-    // repeat it: a key whose job is to change a number printed three columns
-    // away is taught once, where the number sits. Help still names it, so the
-    // screen that lists every key stays the one place that does.
     Verb {
         group: "set",
         keys: "m|M",
@@ -557,11 +495,35 @@ pub enum Pick {
     Model,
     Effort,
     Window,
+    /// Work lines to switch to or move the focused row onto.
+    Lines,
     /// The addresses a candidate row can point at, for the row at this index
     /// or for a new one. A candidate is two fields, and the address is picked
     /// from what is already in use before an id is typed against it -- an
     /// endpoint is the half a human reuses.
     Endpoint(Option<usize>),
+}
+
+/// What the queue shows when several lines exist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LineView {
+    /// Parallel line overview plus the focused line's expanded serial queue.
+    #[default]
+    Auto,
+    /// Every line's serial queue, grouped by line, on one screen.
+    All,
+    /// Only lines with a running row, grouped by line.
+    Running,
+}
+
+impl LineView {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LineView::Auto => "auto",
+            LineView::All => "all lines",
+            LineView::Running => "running lines",
+        }
+    }
 }
 
 /// Which language the key screen speaks. Two, because the screen is the one
@@ -577,15 +539,9 @@ pub enum Lang {
 impl Lang {
     pub fn header(self, keys: Keys) -> &'static str {
         match (self, keys) {
-            (Lang::En, Keys::Plain) => {
-                "keys  (Tab Eng|中, ⇧⇩|PgUp|PgDn scroll, any other key closes)"
-            }
-            (Lang::En, Keys::Vim) => {
-                "keys  (Tab Eng|中, j|k|PgUp|PgDn scroll, any other key closes)"
-            }
-            (Lang::En, Keys::Emacs) => {
-                "keys  (Tab Eng|中, C-n|C-p|C-v|PgUp|PgDn scroll, any other key closes)"
-            }
+            (Lang::En, Keys::Plain) => "keys  (Tab Eng|中, ⇧⇩|PgUp|PgDn scroll, any other key closes)",
+            (Lang::En, Keys::Vim) => "keys  (Tab Eng|中, j|k|PgUp|PgDn scroll, any other key closes)",
+            (Lang::En, Keys::Emacs) => "keys  (Tab Eng|中, C-n|C-p|C-v|PgUp|PgDn scroll, any other key closes)",
             (Lang::Zh, Keys::Plain) => "按键  (Tab Eng|中, ⇧⇩|PgUp|PgDn 滚动, 其它键关闭)",
             (Lang::Zh, Keys::Vim) => "按键  (Tab Eng|中, j|k|PgUp|PgDn 滚动, 其它键关闭)",
             (Lang::Zh, Keys::Emacs) => "按键  (Tab Eng|中, C-n|C-p|C-v|PgUp|PgDn 滚动, 其它键关闭)",
@@ -637,9 +593,7 @@ impl std::fmt::Debug for ClipboardHandle {
 /// A clipboard that answers only the picture question, from a closure. Used
 /// by `with_picture_probe` so a picture-only story keeps working and cannot
 /// accidentally exercise the words path.
-struct PictureOnlyClipboard(
-    std::sync::Arc<dyn Fn() -> Option<pearl_clipboard::ClipboardPicture> + Send + Sync + 'static>,
-);
+struct PictureOnlyClipboard(std::sync::Arc<dyn Fn() -> Option<pearl_clipboard::ClipboardPicture> + Send + Sync + 'static>);
 
 impl std::fmt::Debug for PictureOnlyClipboard {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -690,13 +644,7 @@ pub struct Input {
 
 impl Input {
     pub fn new(kind: InputKind, text: impl Into<String>) -> Self {
-        Self {
-            kind,
-            draft: Buffer::new(text),
-            pictures: Vec::new(),
-            killed: String::new(),
-            focused: true,
-        }
+        Self { kind, draft: Buffer::new(text), pictures: Vec::new(), killed: String::new(), focused: true }
     }
 }
 
@@ -728,10 +676,7 @@ pub enum InputKind {
     Endpoint(Option<usize>),
     /// The id side of a candidate row, against an address already chosen.
     /// An empty address is the launch endpoint, which the grammar calls `-`.
-    ModelOf {
-        row: Option<usize>,
-        endpoint: String,
-    },
+    ModelOf { row: Option<usize>, endpoint: String },
     /// A path the human wants back in discovery though git ignores it.
     Scope,
 }
@@ -780,9 +725,6 @@ fn named(key: KeyEvent) -> String {
         KeyCode::Down => name.push('⇩'),
         KeyCode::Left => name.push('⇦'),
         KeyCode::Right => name.push('⇨'),
-        // The row and the help write `PgUp` because that is the word on the
-        // key; the counter writes the same word, so a report cannot call one
-        // key two names.
         KeyCode::PageUp => name.push_str("PgUp"),
         KeyCode::PageDown => name.push_str("PgDn"),
         other => name.push_str(&format!("{other:?}")),
@@ -1011,6 +953,19 @@ pub struct App {
     /// frame. A task that settles has to be noticed once: noticed twice it
     /// would drag the cursor off the answer the human is reading.
     seen: Option<(NodeId, pearl_core::NodeState)>,
+    /// The line new tasks go to; `None` follows the focused row.
+    pub active_line: Option<NodeId>,
+    /// Repositories a new line can target: (name, absolute path).
+    pub line_repos: Vec<(String, std::path::PathBuf)>,
+    /// Which queued-row layout line groups are shown in.
+    pub line_view: LineView,
+    /// Short-lived change flashes (new line, model, effort, flow).
+    pub flash: pearl_tui::Flash,
+    /// Last visible position of the focused row, for a row removed elsewhere.
+    cursor_at: Option<(NodeId, usize)>,
+    /// Row focused by an automatic (text-routed or forked) placement; the next
+    /// plain `a` does not inherit this line until the user navigates.
+    auto_placed: Option<NodeId>,
     pub quit: bool,
     /// The human asked to leave while a row was still running: the runner
     /// stops taking new work and this surface exits once the row in flight
@@ -1049,7 +1004,7 @@ impl App {
             notice: None,
             completion: None,
             launch: String::new(),
-            settings: Settings::new("deepseek-chat"),
+            settings: Settings::new("deepseek-flash"),
             provider: None,
             picker: None,
             pick_kind: Pick::Model,
@@ -1113,6 +1068,12 @@ impl App {
             cards: Vec::new(),
             keys_capable: false,
             seen: None,
+            active_line: None,
+            line_repos: Vec::new(),
+            line_view: LineView::Auto,
+            flash: pearl_tui::Flash::default(),
+            cursor_at: None,
+            auto_placed: None,
             quit: false,
             stopping: false,
         }
@@ -1145,9 +1106,7 @@ impl App {
             self.balance_at = None;
             return;
         }
-        self.balance_at = matches!(state, BalanceState::Ready(_) | BalanceState::Stale(_))
-            .then_some(at)
-            .or(self.balance_at);
+        self.balance_at = matches!(state, BalanceState::Ready(_) | BalanceState::Stale(_)).then_some(at).or(self.balance_at);
         self.balance = Some(state);
     }
 
@@ -1184,11 +1143,7 @@ impl App {
     /// derivation the balance fetcher uses.
     fn house_for_selection(&self) -> String {
         let endpoint = self.settings.endpoint();
-        let endpoint = if endpoint.trim().is_empty() {
-            pearl_settings::catalog::normalize_endpoint(&self.launch)
-        } else {
-            endpoint
-        };
+        let endpoint = if endpoint.trim().is_empty() { pearl_settings::catalog::normalize_endpoint(&self.launch) } else { endpoint };
         self.house(&endpoint)
     }
 
@@ -1200,9 +1155,7 @@ impl App {
         if let Some(pinned) = &self.rate {
             return Some(pinned);
         }
-        self.cards.iter().find(|card| {
-            card.house == house && (card.key == model || card.key.rsplit('/').next() == Some(model))
-        })
+        self.cards.iter().find(|card| card.house == house && (card.key == model || card.key.rsplit('/').next() == Some(model)))
     }
 
     /// The balance as one status item, or nothing for a house that has no
@@ -1212,8 +1165,7 @@ impl App {
         if let Some(slot) = &self.balance_slot {
             if let Ok(guard) = slot.lock() {
                 if let Some((_, state, at)) = guard.as_ref() {
-                    return (state != &BalanceState::Unsupported)
-                        .then(|| self.balance_line(state, *at, now));
+                    return (state != &BalanceState::Unsupported).then(|| self.balance_line(state, *at, now));
                 }
             }
         }
@@ -1225,23 +1177,11 @@ impl App {
     }
 
     fn balance_line(&self, state: &BalanceState, at: i64, now: i64) -> String {
-        // A reading below this many units is marked as low. There is no knob:
-        // a warning that requires configuration is a warning nobody sees.
         const LOW_BALANCE: f64 = 10.0;
-        let warn = |value: &str| -> bool {
-            value
-                .trim()
-                .replace(',', "")
-                .parse::<f64>()
-                .is_ok_and(|v| v < LOW_BALANCE)
-        };
+        let warn = |value: &str| -> bool { value.trim().replace(',', "").parse::<f64>().is_ok_and(|v| v < LOW_BALANCE) };
         let when = || -> String {
             let left = pearl_balance::TTL_MS - now.saturating_sub(at);
-            if left > 0 {
-                format!("{}s", left / 1000)
-            } else {
-                String::from("due")
-            }
+            if left > 0 { format!("{}s", left / 1000) } else { String::from("due") }
         };
         match state {
             BalanceState::Unsupported => String::new(),
@@ -1277,20 +1217,10 @@ impl App {
         let house = self.house_for_selection();
         let current_model = self.settings.chosen().model;
         let names = ["5m", "1h", "1d"];
-        // Price each bill at the hour it landed, the house that billed it and
-        // the model it asked for, then add the amounts inside a window. The
-        // card is chosen per bill: switching model inside one house cannot
-        // reprice work the earlier model already answered. A bill whose house
-        // or model is unknown (a test charge, or an old log entry) falls back
-        // to this row's values so it still prices; a bill from another house
-        // is left for that row.
         let mut groups: Vec<(String, u64, bool, Option<String>)> = Vec::new();
         for (name, charges) in names.into_iter().zip(self.gauge.window_charges(now)) {
-            let selected: Vec<_> = charges
-                .iter()
-                .filter(|c| c.house.as_deref().is_none_or(|h| h == house))
-                .filter(|c| c.cost.rounds > 0)
-                .collect();
+            let selected: Vec<_> =
+                charges.iter().filter(|c| c.house.as_deref().is_none_or(|h| h == house)).filter(|c| c.cost.rounds > 0).collect();
             if selected.is_empty() {
                 continue;
             }
@@ -1315,10 +1245,7 @@ impl App {
             if !priced || nano == 0 {
                 continue;
             }
-            if let Some((label, _, _, _)) = groups
-                .iter_mut()
-                .find(|(_, held, actual, _)| *held == nano && *actual == all_actual)
-            {
+            if let Some((label, _, _, _)) = groups.iter_mut().find(|(_, held, actual, _)| *held == nano && *actual == all_actual) {
                 label.push('/');
                 label.push_str(name);
             } else {
@@ -1342,11 +1269,7 @@ impl App {
 
     /// Say where the work lands and under which sandbox, so the surface can
     /// name the ground rather than leave the human to guess it.
-    pub fn with_place(
-        mut self,
-        root: impl Into<std::path::PathBuf>,
-        policy: pearl_sandbox::Policy,
-    ) -> Self {
+    pub fn with_place(mut self, root: impl Into<std::path::PathBuf>, policy: pearl_sandbox::Policy) -> Self {
         self.workspace = root.into();
         self.policy = policy;
         self
@@ -1377,6 +1300,12 @@ impl App {
         self
     }
 
+    /// Repositories offered when creating a work line.
+    pub fn with_line_repos(mut self, repos: Vec<(String, std::path::PathBuf)>) -> Self {
+        self.line_repos = repos;
+        self
+    }
+
     pub fn with_key_probe(mut self, probe: impl Fn(&str) -> bool + Send + Sync + 'static) -> Self {
         self.key_probe = Some(KeyProbe(std::sync::Arc::new(probe)));
         self
@@ -1385,13 +1314,8 @@ impl App {
     /// Install a clipboard that answers only the picture question. Kept for
     /// the picture stories written before the shared clipboard; new callers
     /// should use `with_clipboard`.
-    pub fn with_picture_probe(
-        mut self,
-        probe: impl Fn() -> Option<crate::picture::ClipboardPicture> + Send + Sync + 'static,
-    ) -> Self {
-        self.clipboard = Some(ClipboardHandle(std::sync::Arc::new(PictureOnlyClipboard(
-            std::sync::Arc::new(probe),
-        ))));
+    pub fn with_picture_probe(mut self, probe: impl Fn() -> Option<crate::picture::ClipboardPicture> + Send + Sync + 'static) -> Self {
+        self.clipboard = Some(ClipboardHandle(std::sync::Arc::new(PictureOnlyClipboard(std::sync::Arc::new(probe)))));
         self
     }
 
@@ -1426,23 +1350,13 @@ impl App {
     /// Say a key cannot act on this task, before it asks for words it cannot
     /// use: the queue's own wording, so the two refusals never disagree.
     fn refused(&mut self, said: &str, verb: pearl_core::Verb, id: NodeId, found: NodeState) {
-        self.notice = Some(format!(
-            "{said}: {}",
-            self.reason(&verb.wrong_state(id, found))
-        ));
+        self.notice = Some(format!("{said}: {}", self.reason(&verb.wrong_state(id, found))));
     }
 
     fn did<T>(&mut self, verb: &str, outcome: Result<T, QueueError>) -> Option<T> {
         match outcome {
             Ok(value) => {
                 self.notice = None;
-                // A verb that ends the row under the cursor -- `c cancel` or
-                // `c drop`, an answer that closes the row's work -- hands the
-                // cursor on in the same keystroke. The rule
-                // is the frame loop's `follow`, not a second one: a settle the
-                // human asked for is the same settle the runner makes, and
-                // leaving it to the next frame meant the page under the cursor
-                // described a task that had already been stopped.
                 self.follow();
                 Some(value)
             }
@@ -1499,14 +1413,8 @@ impl App {
         }
         let len = self.report_len.get();
         let seen = self.report_seen.get();
-        let held = if len >= seen {
-            self.report_back.saturating_add(len - seen)
-        } else {
-            self.report_back.saturating_sub(seen - len)
-        };
+        let held = if len >= seen { self.report_back.saturating_add(len - seen) } else { self.report_back.saturating_sub(seen - len) };
         match self.report_room() {
-            // Nothing has been drawn yet, so nothing knows how tall a page is
-            // and there is no far end to clamp against.
             None => held,
             Some(room) => held.min(room),
         }
@@ -1535,27 +1443,11 @@ impl App {
     /// window shorter than the pane. Clamped at both ends: at the newest line,
     /// and at that first screen, so a page key at the top stays full.
     pub fn scroll_report(&mut self, lines: isize) {
-        // Whether the window was resting at the answer, which is a place the
-        // held distance does not name: an empty `report_back` means either
-        // "the newest line" or "the answer, halfway down a settled task", and
-        // the two are a whole document apart. One step from the answer has to
-        // start there, or the first press lands at the end of the text.
         let rested = !self.report_moved && self.report_back == 0;
-        // The human has asked for a place, so the resting place is no longer
-        // what they are looking at: the bottom stays reachable from here.
         self.report_moved = true;
-        // A page moves from where the page actually is, not from where it was
-        // when the human last pressed a key: the rounds that landed since are
-        // exactly what the held distance already carries.
-        self.report_back = if rested {
-            self.report_rest()
-        } else {
-            self.report_held()
-        };
+        self.report_back = if rested { self.report_rest() } else { self.report_held() };
         self.report_seen.set(self.report_len.get());
         if self.report_back == usize::MAX {
-            // Standing at the far end, the distance back is whatever the last
-            // drawing measured; a page forward from there is a real page.
             self.report_back = self.report_room().unwrap_or(0);
         }
         if lines < 0 {
@@ -1586,12 +1478,7 @@ impl App {
     /// Open or fold the thinking of the focused task. A task that never
     /// thought says so, rather than leaving the key looking broken.
     pub fn toggle_thinking(&mut self) {
-        let has = self
-            .queue
-            .focus()
-            .and_then(|id| self.queue.get(id))
-            .and_then(|n| n.reasoning)
-            .is_some();
+        let has = self.queue.focus().and_then(|id| self.queue.get(id)).and_then(|n| n.reasoning).is_some();
         if !has {
             self.notice = Some(String::from("no thinking recorded for this task"));
             return;
@@ -1622,21 +1509,79 @@ impl App {
     /// The line a landing leaves behind: where the row went, and the one key
     /// it is owed when it is stopped.
     fn landed(&self, said: &str, _level: Option<NodeId>, waits: bool) -> String {
-        if waits {
-            format!("{said}; ␠ runs it")
-        } else {
-            said.to_string()
-        }
+        if waits { format!("{said}; ␠ runs it") } else { said.to_string() }
     }
 
     fn title_of(&self, id: NodeId) -> String {
-        self.queue
-            .get(id)
-            .map(|n| n.title.clone())
-            .unwrap_or_else(|| String::from("that row"))
+        self.queue.get(id).map(|n| n.title.clone()).unwrap_or_else(|| String::from("that row"))
     }
 
     /// The focused node's id, if the focus is on a node in the current view.
+    /// The line a new task joins: the explicitly chosen line while it exists,
+    /// else the focused row's line, else the default line.
+    /// The line whose worktree the focused row works in, falling back to the
+    /// active line when nothing is focused.
+    pub fn display_line(&self) -> Option<pearl_core::Line> {
+        self.focused()
+            .and_then(|id| self.queue.line_of(id))
+            .and_then(|id| self.queue.line(id))
+            .or_else(|| self.active_line.and_then(|id| self.queue.line(id)))
+    }
+
+    /// The line whose serial queue is expanded under the parallel overview:
+    /// the focused row's line, else the active target, else the default line.
+    pub fn expanded_line(&self) -> Option<NodeId> {
+        self.queue
+            .focus()
+            .and_then(|id| self.queue.line_of(id))
+            .or_else(|| self.active_line.filter(|id| self.queue.line(*id).is_some()))
+            .or_else(|| Some(self.queue.default_line()))
+    }
+
+    /// The newly created line while its one-second flash is still alive.
+    pub fn flashing_line(&self) -> Option<NodeId> {
+        self.flash.active().and_then(|key| key.strip_prefix("line:")).and_then(|id| id.parse().ok())
+    }
+
+    /// A short line marker for the queue rule: focused line, plus the active
+    /// target when new tasks are aimed at a different line.
+    pub fn line_banner(&self) -> Option<String> {
+        let shown = self.display_line()?;
+        let target = self.target_line().and_then(|id| self.queue.line(id));
+        let pending = shown.path.is_empty() && !shown.branch.is_empty();
+        let worktree = if pending {
+            String::from("pending")
+        } else if shown.path.is_empty() {
+            String::from("launch root")
+        } else {
+            let mut tail: String = shown.path.chars().rev().take(28).collect::<String>().chars().rev().collect();
+            if shown.path.chars().count() > 28 {
+                tail = format!("…{tail}");
+            }
+            tail
+        };
+        let mark = |line: &pearl_core::Line| {
+            format!("⑂ line:{} · ⎇ {} · ▣ {}", line.name, line.branch, if pending { "pending" } else { &worktree })
+        };
+        let total = self.queue.lines().len();
+        let more = if total > 1 { format!(" · {total} lines") } else { String::new() };
+        Some(match target {
+            Some(t) if t.id != shown.id => format!("{} → line:{}*{}", mark(&shown), t.name, more),
+            _ if self.active_line == Some(shown.id) => format!("{}*{}", mark(&shown), more),
+            _ => format!("{}{}", mark(&shown), more),
+        })
+    }
+
+    fn target_line(&self) -> Option<NodeId> {
+        self.active_line
+            .filter(|id| self.queue.line(*id).is_some())
+            .or_else(|| {
+                let id = self.focused()?;
+                (self.auto_placed != Some(id)).then(|| self.queue.line_of(id)).flatten()
+            })
+            .or_else(|| Some(self.queue.default_line()))
+    }
+
     fn focused(&self) -> Option<NodeId> {
         let focus = self.queue.focus()?;
         self.queue.shows(focus).then_some(focus)
@@ -1644,9 +1589,7 @@ impl App {
 
     /// Move the focus by `delta` within the flat view, clamped to the ends.
     fn move_focus(&mut self, delta: isize) {
-        // The walk and the move happen under the queue's one lock: a key that
-        // copied every id out of the lock to find its neighbour charged the
-        // human for the length of the whole list on every press.
+        self.auto_placed = None;
         self.queue.focus_step(delta);
     }
 
@@ -1674,27 +1617,10 @@ impl App {
     /// are settled here, once a frame, so no path that moves the cursor has to
     /// remember to repair it.
     fn carry_cursor(&mut self) {
-        let settled = |state: NodeState| {
-            matches!(
-                state,
-                NodeState::Done | NodeState::Failed | NodeState::Cancelled
-            )
-        };
-        // The first row at or below `id` the cursor may stand on: work not
-        // yet over, and work that can move on its own if there is any.
-        //
-        // Held comes second, not never. A held row the human stopped is not a
-        // place to park -- the scheduler skips it, and the cursor wants the
-        // work that continues -- but every row begins held now, so a list
-        // where everything waits for the human still has a first row, and
-        // that is where the cursor belongs.
-        //
+        let settled = |state: NodeState| matches!(state, NodeState::Done | NodeState::Failed | NodeState::Cancelled);
         fn first_below(queue: &Queue, id: NodeId, waited: bool) -> Option<NodeId> {
             let node = queue.get(id)?;
-            let over = matches!(
-                node.state,
-                NodeState::Done | NodeState::Failed | NodeState::Cancelled
-            );
+            let over = matches!(node.state, NodeState::Done | NodeState::Failed | NodeState::Cancelled);
             if over || (node.held && !waited) {
                 return None;
             }
@@ -1705,72 +1631,53 @@ impl App {
         }
         let focus = self.queue.focus();
         let current = focus.and_then(|id| self.queue.get(id).map(|n| (id, n.state)));
-        // The common frame: the cursor stands on a row that has not moved.
-        // Reading it through the lock keeps a live redraw from copying the
-        // whole list out of the queue just to learn that nothing happened.
         if let Some((id, state)) = current
             && self.queue.shows(id)
         {
             let changed = matches!(self.seen, Some((seen, was)) if seen == id && was != state);
             if !changed || !settled(state) {
+                if let Some(at) = self.queue.view_ids().iter().position(|row| *row == id) {
+                    self.cursor_at = Some((id, at));
+                }
                 self.seen = Some((id, state));
                 return;
             }
-            // Only a change under the cursor moves it: a human who walked
-            // back to a finished task asked for that task, and a walk is
-            // not a queue move.
             let ids = self.queue.view_ids();
             let at = ids.iter().position(|row| *row == id);
             if let Some(at) = at {
-                // A row that wrote an answer is the thing to read, and the
-                // cursor stays on it however the work below it continues: a
-                // human who wants the next row walks to it. What the queue
-                // hands over is a cursor the human has no use for -- one on a
-                // row that stopped without an answer, a cancel or a failure
-                // with no words of its own, whose page says nothing at all.
-                let wrote = self
-                    .queue
-                    .with_task(id, |node| node.and_then(|n| n.result.as_ref()).is_some());
+                let wrote = self.queue.with_task(id, |node| node.and_then(|n| n.result.as_ref()).is_some());
                 if !wrote {
-                    // Down first, because work runs in the order the list
-                    // shows it. Below the row that just went is the work that
-                    // continues; nothing below means the work that has not run
-                    // is a screen up.
-                    let below = ids[at + 1..]
-                        .iter()
-                        .find_map(|row| first_movable(&self.queue, *row));
-                    let above = ids[..at]
-                        .iter()
-                        .rev()
-                        .find_map(|row| first_movable(&self.queue, *row));
+                    let below = ids[at + 1..].iter().find_map(|row| first_movable(&self.queue, *row));
+                    let above = ids[..at].iter().rev().find_map(|row| first_movable(&self.queue, *row));
                     if let Some(next) = below.or(above) {
                         let _ = self.queue.focus_on(next);
                     }
                 }
             }
-            self.seen = self
-                .queue
-                .focus()
-                .and_then(|id| self.queue.get(id).map(|n| (id, n.state)));
+            self.seen = self.queue.focus().and_then(|id| self.queue.get(id).map(|n| (id, n.state)));
             return;
         }
-        // The cursor is on no row: the row it stood on was taken away.
-        // Nothing on the screen can be acted on until it stands somewhere, so
-        // it takes the nearest row that still has work, else the first row
-        // there is. An empty list leaves it as it is, and the next key that
-        // adds a row puts the cursor on it.
         let ids = self.queue.view_ids();
-        if let Some(next) = ids
-            .iter()
-            .find_map(|row| first_movable(&self.queue, *row))
-            .or_else(|| ids.first().copied())
-        {
+        let anchor = focus.and_then(|id| {
+            self.cursor_at
+                .filter(|(seen, _)| *seen == id)
+                .map(|(_, at)| at)
+                .or_else(|| self.seen.and_then(|(seen, _)| (seen == id).then(|| 0)))
+        });
+        let next = match anchor {
+            Some(at) => {
+                let at = at.min(ids.len().saturating_sub(1));
+                (at..ids.len())
+                    .find_map(|i| first_movable(&self.queue, ids[i]))
+                    .or_else(|| (0..at).rev().find_map(|i| first_movable(&self.queue, ids[i])))
+                    .or_else(|| ids.get(at).copied())
+            }
+            None => ids.iter().find_map(|row| first_movable(&self.queue, *row)).or_else(|| ids.first().copied()),
+        };
+        if let Some(next) = next {
             let _ = self.queue.focus_on(next);
         }
-        self.seen = self
-            .queue
-            .focus()
-            .and_then(|id| self.queue.get(id).map(|n| (id, n.state)));
+        self.seen = self.queue.focus().and_then(|id| self.queue.get(id).map(|n| (id, n.state)));
     }
 
     /// Close what is open, or leave when nothing is. The order is the order a
@@ -1782,9 +1689,6 @@ impl App {
             return;
         }
         if matches!(self.mode, Mode::Input(_)) {
-            // A draft is put down, not thrown away: a paragraph is not
-            // something a stray `C-c` gets to delete. The notice says how to
-            // come back and how to drop it for good.
             self.put_down();
             return;
         }
@@ -1805,10 +1709,6 @@ impl App {
             self.telemetry_at = 0;
             return;
         }
-        // Nothing is open, so the chord asked to leave -- and leaving takes
-        // the runner with it, exactly as `q` does. The two doors are held by
-        // one refusal, so a human who reaches for either is told the same
-        // thing: the rows go first.
         self.request_quit();
     }
 }
@@ -1847,13 +1747,7 @@ fn ime(key: KeyEvent) -> KeyEvent {
         _ => None,
     };
     match ascii {
-        Some(ascii) => KeyEvent {
-            code: KeyCode::Char(ascii),
-            // A full-width form arrives without the Shift a US layout would
-            // carry, and a shifted symbol would fail the bare-key checks.
-            modifiers: key.modifiers - KeyModifiers::SHIFT,
-            ..key
-        },
+        Some(ascii) => KeyEvent { code: KeyCode::Char(ascii), modifiers: key.modifiers - KeyModifiers::SHIFT, ..key },
         None => key,
     }
 }
@@ -1868,11 +1762,7 @@ fn spelled(key: KeyEvent) -> KeyEvent {
     let Some(symbol) = shifted(c) else {
         return key;
     };
-    KeyEvent {
-        code: KeyCode::Char(symbol),
-        modifiers: key.modifiers - KeyModifiers::SHIFT,
-        ..key
-    }
+    KeyEvent { code: KeyCode::Char(symbol), modifiers: key.modifiers - KeyModifiers::SHIFT, ..key }
 }
 
 /// What Shift makes of a key. Not every keyboard puts these where this table
@@ -1932,14 +1822,7 @@ fn move_key(key: KeyEvent) -> Option<usize> {
 /// will read and not in one that is filling in a field -- a sentence about what
 /// to do next pasted into a model id is an answer to nothing.
 fn takes_a_move(kind: &InputKind) -> bool {
-    matches!(
-        kind,
-        InputKind::Append
-            | InputKind::InsertNow
-            | InputKind::Steer(_)
-            | InputKind::Answer(_)
-            | InputKind::Redirect(_)
-    )
+    matches!(kind, InputKind::Append | InputKind::InsertNow | InputKind::Steer(_) | InputKind::Answer(_) | InputKind::Redirect(_))
 }
 
 fn meta(modifiers: KeyModifiers) -> bool {
@@ -1970,9 +1853,7 @@ impl App {
     /// place that holds it, and one sentence cannot say both.
     fn reason(&self, why: &QueueError) -> String {
         match why {
-            QueueError::WrongState {
-                found, expected, ..
-            } => {
+            QueueError::WrongState { found, expected, .. } => {
                 format!("this task is {}, needs {expected}", state_word(*found))
             }
             QueueError::Terminal(_) => String::from("this task already settled; it cannot change"),
@@ -1980,9 +1861,7 @@ impl App {
             QueueError::SteeringNeedsTarget => String::from("steering needs a task to aim at"),
             QueueError::Empty => String::from("a task needs a word"),
             QueueError::TooManyImages => String::from("a row carries at most four pictures"),
-            QueueError::ImageBytes => {
-                String::from("a row carries at most ten megabytes of pictures")
-            }
+            QueueError::ImageBytes => String::from("a row carries at most ten megabytes of pictures"),
         }
     }
 }
@@ -2005,10 +1884,7 @@ fn state_word(state: pearl_core::NodeState) -> &'static str {
 /// editors, which is why the editors do not depend on one.
 /// A key as the help screen writes it: `C-j`, `M-⏎`, `S-⏎`, `⏎`.
 pub(crate) fn now_millis() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 fn speak(key: &Key) -> String {
@@ -2035,9 +1911,6 @@ fn speak(key: &Key) -> String {
         Code::Enter => String::from("⏎"),
         Code::Tab => String::from("Tab"),
         Code::Escape => String::from("␛"),
-        // A key `pearl-text` has not named yet: it draws as the same question
-        // mark `Code::Other` does, because a binding it cannot spell is a
-        // binding the help screen cannot promise either.
         _ => String::from("?"),
     });
     said
@@ -2059,13 +1932,7 @@ fn as_key(key: KeyEvent, ctrl: bool, alt: bool) -> Key {
         KeyCode::Esc => Code::Escape,
         _ => Code::Other,
     };
-    // Shift is kept for the keys whose identity it changes -- `⇧⏎` is a
-    // different keystroke from `⏎`, `⇧Tab` from `Tab`. For a character it is
-    // already in the character: a terminal sends `M->` as `>` wearing Shift,
-    // and asking the table to know that would make every shifted letter its
-    // own entry.
-    let shift =
-        !matches!(key.code, KeyCode::Char(_)) && key.modifiers.contains(KeyModifiers::SHIFT);
+    let shift = !matches!(key.code, KeyCode::Char(_)) && key.modifiers.contains(KeyModifiers::SHIFT);
     let mut key = Key::new(code);
     if shift {
         key = key.shift();

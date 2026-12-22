@@ -12,7 +12,7 @@ use pearl_cost::Bill;
 use pearl_settings::Keys;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::Style;
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, Paragraph};
 use unicode_width::UnicodeWidthChar;
@@ -101,10 +101,6 @@ fn badge_style(node: &pearl_core::Node, guarded: bool) -> Style {
     match node.state {
         NodeState::Running => style::running(),
         NodeState::AwaitingInput => style::asking(),
-        // A task that ended badly is weight and its `✗`, not reverse: a block
-        // of the terminal's other colour inside a list read line by line is a
-        // mark the human never reached for, and the glyph already tells this
-        // state from `Done` in a monochrome terminal.
         NodeState::Failed => style::failed(),
         NodeState::Done => style::ok(),
         NodeState::Paused => style::dim(),
@@ -135,9 +131,6 @@ pub fn wrap(text: &str, cols: usize) -> Vec<String> {
             if width + cell > glass && !current.is_empty() {
                 lines.push(std::mem::take(&mut current));
                 width = 0;
-                // The space that broke the line belongs to the line it broke:
-                // carrying it into the next one indents a wrapped sentence one
-                // column past the key it hangs under.
                 if c == ' ' {
                     continue;
                 }
@@ -162,17 +155,11 @@ fn named(said: &str, names: &[String], width: usize) -> Vec<String> {
     let mut lines = vec![String::from(said)];
     let mut first = true;
     for name in names {
-        let piece = if first {
-            format!(" {name}")
-        } else {
-            format!(", {name}")
-        };
+        let piece = if first { format!(" {name}") } else { format!(", {name}") };
         let line = lines.last_mut().expect("the label is a line");
         if crate::fit::width_of(line) + crate::fit::width_of(&piece) <= width.max(1) {
             line.push_str(&piece);
         } else {
-            // A name too long for the room left moves whole, and only a name
-            // longer than the glass is left for `wrap` to break.
             lines.push(format!("  {name}"));
         }
         first = false;
@@ -194,10 +181,7 @@ fn chrome_round(text: String, dim: Style) -> Line<'static> {
         let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
         let at = "round ".len() + digits;
         if digits > 0 && text[at..].starts_with("  ") {
-            return Line::from(vec![
-                Span::styled(text[..at].to_string(), style::key()),
-                Span::styled(text[at..].to_string(), dim),
-            ]);
+            return Line::from(vec![Span::styled(text[..at].to_string(), style::key()), Span::styled(text[at..].to_string(), dim)]);
         }
     }
     Line::styled(text, dim)
@@ -223,13 +207,7 @@ const KINDS_WIDTH: usize = 6;
 /// taking them costs have to say that cost on the line the human compares:
 /// `fix` writes, `check` runs, `read` looks, `commit` lands. A move the model
 /// wrote without a kind leaves the column blank rather than guessing one.
-fn move_rows(
-    number: usize,
-    mv: &pearl_core::next::Move,
-    width: usize,
-    dim: Style,
-    keys: Keys,
-) -> Vec<Line<'static>> {
+fn move_rows(number: usize, mv: &pearl_core::next::Move, width: usize, dim: Style, keys: Keys) -> Vec<Line<'static>> {
     let badge = match mv.kind {
         Some(kind) => format!("{kind:<width$} ", width = KINDS_WIDTH),
         None => " ".repeat(KINDS_WIDTH + 1),
@@ -263,13 +241,7 @@ pub fn key_name(keys: Keys) -> &'static str {
 
 fn round_line(number: usize, note: &str, cost: &str, width: usize) -> String {
     let laid = lay_round(number, note, cost, width);
-    format!(
-        "{}{}{}{}",
-        laid.lead,
-        laid.note,
-        " ".repeat(laid.gap),
-        laid.cost
-    )
+    format!("{}{}{}{}", laid.lead, laid.note, " ".repeat(laid.gap), laid.cost)
 }
 
 /// A round's line in pieces: the `round 3` at the head, the note cut to its
@@ -288,23 +260,10 @@ fn lay_round(number: usize, note: &str, cost: &str, width: usize) -> RoundBox {
     /// against the arrow, and `;}EOF↑5.0k` reads as one word.
     const GAP: usize = 2;
     let lead = format!("round {number}  ");
-    // The bill stands in the same column the queue's readings stand in: one
-    // margin in from the right, on every round. Numbers that start wherever
-    // the note happened to end cannot be compared down a list of rounds, and
-    // comparing rounds is what the column is for.
-    let room =
-        width.saturating_sub(2 + GAP + crate::fit::width_of(&lead) + crate::fit::width_of(cost));
-    // Reads are counted in columns, and a break in the note is no column but
-    // is still a break on the glass -- the older rows in a log carry notes
-    // written before the runner kept them to one line.
+    let room = width.saturating_sub(2 + GAP + crate::fit::width_of(&lead) + crate::fit::width_of(cost));
     let note = crate::fit::middle(&pearl_core::one_line(note), room);
     let gap = GAP + room.saturating_sub(crate::fit::width_of(&note));
-    RoundBox {
-        lead,
-        note,
-        gap,
-        cost: cost.to_string(),
-    }
+    RoundBox { lead, note, gap, cost: cost.to_string() }
 }
 
 /// The round's bill as a drawn line.
@@ -317,10 +276,6 @@ fn lay_round(number: usize, note: &str, cost: &str, width: usize) -> RoundBox {
 /// no hue left still shows the heavier glyph. A round that worked says
 /// nothing, so the page stays as quiet as it was.
 fn bill_line(number: usize, paid: &Bill, width: usize) -> Line<'static> {
-    // An estimate shown beside a bill that has already landed is a
-    // prediction read after the answer: it cannot change a decision. The
-    // bill is the reading; estimates live before the work, in the row's
-    // promised plan and the live round.
     let reading = paid.bill();
     let mark = paid.outcome.as_ref().map(|outcome| outcome.mark());
     let note = match (&mark, paid.note.is_empty()) {
@@ -332,9 +287,6 @@ fn bill_line(number: usize, paid: &Bill, width: usize) -> Line<'static> {
     let rest = format!("{}{}{}", laid.note, " ".repeat(laid.gap), laid.cost);
     let digits = laid.lead.trim_start_matches("round ").len();
     let (head, tail) = laid.lead.split_at("round ".len() + digits);
-    // The mark is at the note's tail and the cut keeps both ends, so the tail
-    // of the cut is where it survives. A note squeezed past the mark loses it
-    // and is printed plain: a `✗` on the wrong words would be a lie.
     let body = match mark.filter(|mark| rest.contains(mark.as_str())) {
         Some(mark) => {
             let at = rest.rfind(mark.as_str()).unwrap_or(0);
@@ -357,17 +309,8 @@ fn bill_line(number: usize, paid: &Bill, width: usize) -> Line<'static> {
 /// column a bill ends in, but says `so far` rather than showing tokens nobody
 /// has billed yet: the number is the human's wait, not a charge.
 fn live_line(number: usize, ms: u64, first: Option<u64>, width: usize) -> String {
-    // Whole seconds, not tenths: a report that changed ten times a second
-    // would lay itself out ten times a second for a digit nobody can read at
-    // that rate. The queue's live row counts at the same pace; a settled bill
-    // keeps its tenths. The first token is the exception: it usually lands
-    // inside the first second, where tenths are the reading.
     let seconds = ms / 1_000;
-    let time = if seconds < 60 {
-        format!("{seconds}s")
-    } else {
-        format!("{}m{:02}s", seconds / 60, seconds % 60)
-    };
+    let time = if seconds < 60 { format!("{seconds}s") } else { format!("{}m{:02}s", seconds / 60, seconds % 60) };
     let reading = match first {
         Some(ttft) => format!("{time} so far · first {:.1}s", ttft as f64 / 1000.0),
         None => format!("{time} so far"),
@@ -380,20 +323,43 @@ fn live_line(number: usize, ms: u64, first: Option<u64>, width: usize) -> String
 /// How many rows each window gets. One function, because a page key that
 /// jumps a different number of rows than the window shows is a page key that
 /// lies about what a page is.
-pub fn pane_rows(app: &App, height: u16) -> (u16, u16) {
-    // A count, not the list: the panes are decided every frame, and the ids
-    // were being walked and copied out of the queue just to be dropped the
-    // line after. The count is the same walk without the allocation.
-    let count = app.queue.view_len();
-    // A hole is a row the list draws, so the list is sized with it: a pane that
-    // counted only the queue's own rows would clip the hole it draws whenever
-    // the list filled the pane exactly -- and the hole is the way back.
-    let content_needed = u16::try_from(count).unwrap_or(u16::MAX);
+pub fn pane_rows(app: &App, height: u16, width: u16) -> (u16, u16) {
+    let multi = app.queue.lines().len() > 1;
+    let ids = app.queue.view_ids();
+    let (rows_shown, groups) = if !multi {
+        (ids.len(), 0)
+    } else {
+        let rows = app.queue.view();
+        let running: Vec<pearl_core::NodeId> = app
+            .queue
+            .lines()
+            .into_iter()
+            .map(|l| l.id)
+            .filter(|id| rows.iter().any(|n| n.line == Some(*id) && n.state == NodeState::Running))
+            .collect();
+        let shown: Vec<pearl_core::NodeId> = ids
+            .iter()
+            .filter_map(|id| app.queue.line_of(*id))
+            .filter(|line| match app.line_view {
+                crate::app::LineView::Auto => Some(*line) == app.expanded_line(),
+                crate::app::LineView::All => true,
+                crate::app::LineView::Running => running.contains(line),
+            })
+            .collect();
+        let mut distinct: Vec<pearl_core::NodeId> = Vec::new();
+        for line in &shown {
+            if !distinct.contains(line) {
+                distinct.push(*line);
+            }
+        }
+        (shown.len(), distinct.len())
+    };
+    let strip = usize::from(multi && !app.queue.lines().is_empty());
+    let _ = width;
+    let need = if multi { (rows_shown + strip + groups).max(2) } else { rows_shown };
+    let content_needed = u16::try_from(need).unwrap_or(u16::MAX);
     let half = (height / 2).max(2);
     let rows = match app.panes {
-        // The box spends two rows on its borders; the content keeps the same
-        // allowance it had under a single rule, so a full queue still shows
-        // the rows it used to and a short one lets the report keep its share.
         Panes::Split => {
             let cap = half.saturating_sub(1).max(1);
             content_needed.clamp(1, cap).saturating_add(2).min(height)
@@ -405,18 +371,10 @@ pub fn pane_rows(app: &App, height: u16) -> (u16, u16) {
 }
 
 pub fn render(app: &App, frame: &mut Frame, area: Rect) {
-    // Two rings, one owner. The surface takes the rightmost column so a
-    // character written there cannot arm the pending wrap, and each pane
-    // keeps a bottom border for its rule. The rule's name and the rows it
-    // heads are both drawn inside the surface's left column, so they line up
-    // without either string having to carry a space of its own.
     let surface = Surface::new(area);
     let area = surface.content();
-    let (rows, _) = pane_rows(app, area.height);
+    let (rows, _) = pane_rows(app, area.height, area.width);
     let parts = Layout::vertical([Constraint::Length(rows), Constraint::Min(0)]).split(area);
-    // Leave the measured windows where a wheel event can find them. The same
-    // split the panes are drawn into is the one a pointer sees, so routing a
-    // scroll by these rectangles agrees with what the eye was looking at.
     app.queue_rect.set(parts[0]);
     app.report_rect.set(parts[1]);
     render_list(app, frame, parts[0]);
@@ -445,9 +403,7 @@ const RULE_STUB: &str = "── ";
 /// own glyph bleeds into the cell beside it in most monospace fonts, and a
 /// single space between `─` and a key is a space nobody can see.
 fn headed(title: String, hint: Option<String>) -> Block<'static> {
-    let mut block = Block::default()
-        .borders(Borders::BOTTOM)
-        .border_style(style::border());
+    let mut block = Block::default().borders(Borders::BOTTOM).border_style(style::border());
     block = block.title_bottom(rule_title(&title));
     if let Some(hint) = hint {
         block = block.title_bottom(rule_hint(&hint).right_aligned());
@@ -461,10 +417,7 @@ fn rule_title(title: &str) -> Line<'static> {
         return Line::default();
     }
     if let Some(rest) = title.strip_prefix(RULE_STUB) {
-        Line::from(vec![
-            Span::styled(RULE_STUB, style::border()),
-            Span::styled(rest.to_string(), style::strong()),
-        ])
+        Line::from(vec![Span::styled(RULE_STUB, style::border()), Span::styled(rest.to_string(), style::strong())])
     } else {
         Line::styled(title.to_string(), style::strong())
     }
@@ -523,11 +476,7 @@ fn queue_block(title: String, hint: Option<String>, phase: u64) -> Block<'static
         }
         None => rule_title(&title),
     };
-    let mut block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(style::border())
-        .title_top(title);
+    let mut block = Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).border_style(style::border()).title_top(title);
     if let Some(hint) = hint {
         block = block.title_top(rule_hint(&hint).right_aligned());
     }
@@ -602,10 +551,7 @@ impl std::fmt::Write for Folding<'_> {
 fn fold_id(hash: u64, id: pearl_core::NodeId) -> u64 {
     let mut buf = [0u8; 64];
     let at = {
-        let mut sink = Folding {
-            buf: &mut buf,
-            at: 0,
-        };
+        let mut sink = Folding { buf: &mut buf, at: 0 };
         let _ = std::fmt::Write::write_fmt(&mut sink, format_args!("{id}"));
         sink.at
     };
@@ -650,60 +596,25 @@ fn fold_cost(hash: u64, cost: &pearl_cost::Cost) -> u64 {
 /// laid out once and handed back until something they were made of moves.
 pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>>> {
     let queue = &app.queue;
-    // Read the lines once, before the queue lock is taken: the report is laid
-    // out while the node is borrowed, and asking the queue for a line under
-    // that borrow would take the same lock twice.
     let known_lines = queue.lines();
-    // The node is read through the lock rather than copied out of it: a row
-    // that has run twenty rounds carries every note, the answer and the
-    // thinking, and the window asks for it ten times a second to draw the same
-    // words.
     queue.with_task_guarded(queue.focus().unwrap_or_default(), |node, guarded| {
         let mut digest = 0xcbf2_9ce4_8422_2325;
         digest = fold(digest, &width.to_le_bytes());
         digest = fold(digest, &[u8::from(app.show_thinking)]);
-        // The moves are drawn on their keys, and the keys are spelled the way
-        // the human's editor spells meta: a style changed mid-run changes the
-        // rows, or the pane would keep `Alt-1` under an emacs hand.
-        digest = fold(
-            digest,
-            crate::view::key_name(app.settings.keys()).as_bytes(),
-        );
+        digest = fold(digest, crate::view::key_name(app.settings.keys()).as_bytes());
         if let Some(n) = node {
             digest = fold(digest, n.title.as_bytes());
             digest = fold(digest, badge_of(n, guarded).as_bytes());
-            // A shut place above the row changes its badge, so the walk to
-            // the root is part of what the report is made of.
             digest = fold(digest, &[u8::from(guarded)]);
-            // The badge reads the two facts below, so a change to either has
-            // to reach the digest even when the glyph itself stays put.
             digest = fold(digest, &n.changed.unwrap_or(0).to_le_bytes());
             digest = fold(digest, &n.commits.unwrap_or(0).to_le_bytes());
-            // The live round is drawn in the report. Its clock is folded by
-            // the second: the pane asks for the same rows ten times a second,
-            // and a tick finer than the reading would lay out an unchanged
-            // answer again and again just to print the same number.
-            digest = fold(
-                digest,
-                &n.round_ms().unwrap_or(0).div_euclid(1_000).to_le_bytes(),
-            );
+            digest = fold(digest, &n.round_ms().unwrap_or(0).div_euclid(1_000).to_le_bytes());
             digest = fold(digest, &(n.bills.len() as u64).to_le_bytes());
-            for words in [
-                n.result.as_deref(),
-                n.error.as_deref(),
-                n.activity.as_deref(),
-                n.reasoning.as_deref(),
-            ] {
+            for words in [n.result.as_deref(), n.error.as_deref(), n.activity.as_deref(), n.reasoning.as_deref()] {
                 digest = fold(digest, words.unwrap_or("").as_bytes());
             }
             for bill in &n.bills {
                 digest = fold(digest, bill.note.as_bytes());
-                // Whether the round worked is written after the bill was
-                // charged -- the tools run once the completion has landed --
-                // so the note alone does not move when the runner fills this
-                // in. Tagged, so a round that failed reads differently from
-                // one that has said nothing yet, and the `✗` reaches the
-                // glass the frame it lands rather than the next change.
                 match &bill.outcome {
                     Some(outcome) => {
                         digest = fold(digest, &[1]);
@@ -712,9 +623,6 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
                     None => digest = fold(digest, &[0]),
                 }
             }
-            // The ledger is drawn from the cost's own counts, and a cost that
-            // grew without the digest growing is a row that keeps saying it
-            // never folded.
             digest = fold(digest, &n.cost.folded.to_le_bytes());
             digest = fold(digest, &n.cost.window_full.to_le_bytes());
             digest = fold(digest, &n.cost.left_out.to_le_bytes());
@@ -725,9 +633,6 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
                 digest = fold(digest, image.label.as_bytes());
                 digest = fold(digest, image.name.as_bytes());
             }
-            // The promise line is drawn above the rounds and only from a plan:
-            // an unpriced row draws none at all, so the plan landing is the
-            // one move that changes what stands above the bills.
             digest = fold(digest, &[u8::from(n.plan.is_some())]);
             if let Some(plan) = n.plan {
                 digest = fold(digest, &plan.rounds.to_le_bytes());
@@ -741,20 +646,11 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
             if let Some(line) = n.line {
                 digest = fold(digest, line.to_string().as_bytes());
             }
-            if let Some(line) = n
-                .line
-                .and_then(|lid| known_lines.iter().find(|line| line.id == lid))
-            {
+            if let Some(line) = n.line.and_then(|lid| known_lines.iter().find(|line| line.id == lid)) {
                 digest = fold(digest, line.name.as_bytes());
                 digest = fold(digest, line.path.as_bytes());
                 digest = fold(digest, line.branch.as_bytes());
             }
-            // The words the human steered with are drawn from `said`, which
-            // only moves when the boundary drains the steering -- so a second
-            // sentence read at the same length would lay out the first one's
-            // report again and the human reads back a row obeying a sentence
-            // they cannot see. Folded in order, and counted, so the same words
-            // said twice do not fold the same as once.
             digest = fold_u64(digest, n.said.len() as u64);
             for said in &n.said {
                 digest = fold(digest, said.as_bytes());
@@ -770,11 +666,7 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
         let (lines, answer) = lay_out(app, node, &known_lines, width);
         let lines = std::sync::Arc::new(lines);
         drop(laid);
-        *app.report.borrow_mut() = Some(Laid {
-            digest,
-            lines: std::sync::Arc::clone(&lines),
-            answer,
-        });
+        *app.report.borrow_mut() = Some(Laid { digest, lines: std::sync::Arc::clone(&lines), answer });
         lines
     })
 }
@@ -783,10 +675,7 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
 /// whole document, not only the window the glass showed: a snapshot hands
 /// the pages past the pane to a reader with no terminal to scroll.
 pub(crate) fn cached_report_lines(app: &App) -> Option<std::sync::Arc<Vec<Line<'static>>>> {
-    app.report
-        .borrow()
-        .as_ref()
-        .map(|laid| std::sync::Arc::clone(&laid.lines))
+    app.report.borrow().as_ref().map(|laid| std::sync::Arc::clone(&laid.lines))
 }
 
 /// The rows themselves, from the node as it stood when they were asked for.
@@ -797,10 +686,6 @@ fn lay_out(
     width: usize,
 ) -> (Vec<Line<'static>>, Option<usize>) {
     let thought = node.and_then(|n| n.reasoning.clone());
-    // The model's answer ends with the block naming its moves, and the block is
-    // not part of the answer: it is read out here, so the words are drawn as
-    // the model meant them and the moves are drawn as keys instead of as a code
-    // block nobody can press.
     let (said, moves) = match node.and_then(|n| n.result.as_deref()) {
         Some(result) => {
             let (said, offer) = pearl_core::next::split(result);
@@ -813,35 +698,19 @@ fn lay_out(
         .or_else(|| node.and_then(|n| n.error.clone()))
         .or_else(|| node.and_then(|n| n.activity.clone()))
         .unwrap_or_else(|| String::from("no report yet"));
-    // Thinking reads before the answer and dimmer than it: it is how the
-    // answer was reached, not the answer, and the eye lands on the answer.
     let dim = style::dim();
     let mut lines: Vec<Line<'static>> = Vec::new();
-    // Pictures the human handed this row. They are evidence, not part of the
-    // answer, so they read before it and in the dim style: the eye still lands
-    // on what the model said about them.
     if let Some(n) = node
         && !n.images.is_empty()
     {
         for image in &n.images {
-            let said = format!(
-                "📎 {} {} · {} KB",
-                image.label,
-                image.name,
-                image.size.saturating_add(512) / 1024
-            );
+            let said = format!("📎 {} {} · {} KB", image.label, image.name, image.size.saturating_add(512) / 1024);
             for piece in wrap(&said, width) {
                 lines.push(Line::styled(piece, dim));
             }
         }
         lines.push(Line::default());
     }
-    // What the human steered this row with, before the bills those rounds ran
-    // up: it is what the money was spent on. The words stay after the boundary
-    // has read them into the conversation, because the row is then obeying a
-    // sentence that is no longer anywhere on the screen -- a human checking
-    // whether they said "serde" or "serde_json" had no way to tell, and said
-    // it again.
     if let Some(n) = node
         && !n.said.is_empty()
     {
@@ -854,92 +723,47 @@ fn lay_out(
         }
         lines.push(Line::default());
     }
-    // Each round's own bill, before the answer it paid for. A task's total
-    // tells you what it cost; the bills tell you which round was expensive.
     if let Some(n) = node {
-        // What the row said the work would cost, above what each round has
-        // paid for it: a promise read after the spend is not a promise. Only a
-        // plan makes a promise line. An unpriced row draws none -- "estimating"
-        // and "nothing" were one absence said two ways, and the top of the
-        // report changed its words while the bills under it stood still, which
-        // reads as an estimate that moved.
-        // A single work line is the default and needs no label; with more
-        // than one, the report says which line the row belongs to.
-        if known_lines.len() > 1
-            && let Some(line) = n
-                .line
-                .and_then(|lid| known_lines.iter().find(|line| line.id == lid))
-        {
+        if let Some(line) = n.line.and_then(|lid| known_lines.iter().find(|line| line.id == lid)) {
+            let path = if line.path.is_empty() { "worktree pending (first run)" } else { &line.path };
+            let default = known_lines.first().is_some_and(|d| d.id == line.id);
+            let merge = if default || line.branch.is_empty() { String::new() } else { format!(" · merge: git merge {}", line.branch) };
             lines.push(Line::from(vec![
                 Span::styled("line", style::key()),
-                Span::styled(
-                    format!("  {} · {} · {}", line.name, line.path, line.branch),
-                    dim,
-                ),
+                Span::styled(format!("  ⑂ {} · worktree ▣ {} · branch ⎇ {}{}", line.name, path, line.branch, merge), dim),
             ]));
         }
         if let Some(plan) = n.plan {
-            lines.push(Line::from(vec![
-                Span::styled("promised", style::key()),
-                Span::styled(format!(" {plan}"), dim),
-            ]));
+            lines.push(Line::from(vec![Span::styled("promised", style::key()), Span::styled(format!(" {plan}"), dim)]));
         }
         for (i, bill) in n.bills.iter().enumerate() {
-            // The bill comes back already dressed: the round's number on its
-            // key, the note on the quiet style, and the mark of a round that
-            // did not work on its own.
             lines.push(bill_line(i + 1, bill, width));
         }
-        // A bill is written at the end of a round, so without this line the
-        // report goes quiet for the whole wait the human is living through.
-        // The activity says what the runner asked for; this says how long it
-        // has been asking, in the column the bill will occupy when it lands.
         if n.state == pearl_core::NodeState::Running
             && let Some(ms) = n.round_ms()
         {
-            lines.push(chrome_round(
-                live_line(n.bills.len() + 1, ms, n.round_ttft_ms(), width),
-                dim,
-            ));
+            lines.push(chrome_round(live_line(n.bills.len() + 1, ms, n.round_ttft_ms(), width), dim));
         }
         if !n.bills.is_empty() || n.round_ms().is_some() {
             lines.push(Line::default());
         }
     }
-    // What the row's own history cost it, said once for the whole row: the
-    // fold is invisible in every round's bill, because a folded round and an
-    // unfolded one are billed the same way and only the size differs. Two
-    // readings, both of which a person acts on -- how much of what it sent the
-    // cache had already, and whether the fold kept up with the night -- and
-    // neither printed until it has something to say.
     if let Some(n) = node
         && let Some(ledger) = n.cost.ledger()
     {
-        lines.push(Line::from(vec![
-            Span::styled("ledger", style::key()),
-            Span::styled(format!("  {ledger}"), dim),
-        ]));
+        lines.push(Line::from(vec![Span::styled("ledger", style::key()), Span::styled(format!("  {ledger}"), dim)]));
         lines.push(Line::default());
     }
-    // What the environment did to this task: a write the sandbox refused, a
-    // history folded to fit the window. Neither is the model's words, and an
-    // answer shaped by them is not the whole record without them.
     if let Some(n) = node
         && !n.notices.is_empty()
     {
         lines.push(Line::styled(String::from("noted"), style::key()));
         for notice in &n.notices {
-            // The bullet hangs two cells in, the way the round bills do, so
-            // the eye that scans the left edge finds the mark once.
             let said = format!("· {notice}");
             lines.extend(wrap(&said, width).into_iter().map(|l| Line::styled(l, dim)));
         }
         lines.push(Line::default());
     }
-    // What the row did to the tree, said before its answer: an answer is
-    // words, and the fact a human checks first is whether anything is
-    // different now. A row that ended with the tree as it found it says so,
-    // because that is the commonest way a row ends with nothing to show.
     if let Some(n) = node
         && n.state == pearl_core::NodeState::Done
         && let Some(paths) = n.changed
@@ -957,19 +781,11 @@ fn lay_out(
         if !names.is_empty() {
             said.push(':');
         }
-        // A row that promised three rounds, spent one and changed nothing is
-        // the shape of an answer that announced work instead of doing it --
-        // and of a question that was answered, which is why this states the
-        // numbers and not a judgement. The two are one line apart on the
-        // screen, which is what lets a person tell them apart at a glance.
         if paths == 0
             && let Some(plan) = n.plan
             && plan.rounds > n.cost.rounds
         {
-            said.push_str(&format!(
-                "; promised ~{} rounds, spent {}",
-                plan.rounds, n.cost.rounds
-            ));
+            said.push_str(&format!("; promised ~{} rounds, spent {}", plan.rounds, n.cost.rounds));
         }
         for line in named(&said, &names, width) {
             for piece in wrap(&line, width) {
@@ -978,10 +794,6 @@ fn lay_out(
         }
         lines.push(Line::default());
     }
-    // What the row leaves the row after it: the line a later request reads
-    // instead of these rounds. Drawn because it is a promise about what the
-    // next row will know, and a promise the human cannot read is one they
-    // cannot tell was kept.
     if let Some(n) = node
         && let Some(handover) = &n.handover
     {
@@ -991,11 +803,6 @@ fn lay_out(
         lines.push(Line::default());
     }
     let mut answer_at = lines.len();
-    // A question standing is the news. The row names it in one line; the
-    // report carries it whole -- the options a question offers are the words
-    // the answer is chosen from, and a first line alone is a question half
-    // asked. It reads before the activity under it, because answering it is
-    // what the human is here to do.
     if let Some(n) = node
         && n.state == NodeState::AwaitingInput
         && let Some(question) = n.question.as_deref()
@@ -1006,41 +813,18 @@ fn lay_out(
     }
     if let (Some(t), true) = (&thought, app.show_thinking) {
         lines.push(Line::styled(String::from("thinking"), style::key()));
-        // Thinking is drawn plainly: it is how the answer was reached, and the
-        // marks in it are the model thinking aloud rather than a document.
         lines.extend(wrap(t, width).into_iter().map(|l| Line::styled(l, dim)));
         lines.push(Line::default());
-        // The header belongs to the answer: a window that started under it
-        // would open on the first sentence without saying what it is.
         answer_at = lines.len();
         lines.push(Line::styled(String::from("answer"), style::strong()));
     }
-    // The answer is the terminal's own ink: it is what the human came to
-    // read, and a colour of its own made it dimmer than the chrome around it.
     let failed = node.is_some_and(|n| n.state == NodeState::Failed);
-    // A failed answer is not painted in a colour of ours either: the `✗` and
-    // the words carry the failure, and a red on a theme whose errors are orange
-    // is a colour that means something else.
-    let ink = if failed {
-        style::strong()
-    } else {
-        Style::default()
-    };
-    // The answer is drawn through its own marks: a heading, a list and a code
-    // block arrive as the model wrote them, and the human reads a document
-    // rather than the syntax of one. Every row still comes back no wider than
-    // the pane, because a line the terminal clips at a cell it did not choose
-    // is how a wide character loses its second half.
-    lines.extend(crate::marks::lines(&answer, width, ink));
-    // A running task has no answer to rest on: its activity line is the news,
-    // and the window keeps following the bottom until the task settles.
+    let ink = if failed { style::strong() } else { Style::default() };
     let settled = node.is_some_and(|n| n.is_settled());
-    // The moves come after the answer because that is where the reading ends:
-    // the human finishes the words and the next thing on the page is what to do
-    // with them. Each one sits on its key, so the offer is visible before it
-    // is pressed. A task still running offers nothing -- no answer is written.
+    lines.extend(crate::marks::lines(&answer, width, ink));
     if settled && !moves.is_empty() {
         lines.push(Line::default());
+        lines.push(Line::styled(String::from("next"), style::key()));
         for (i, mv) in moves.iter().enumerate() {
             lines.extend(move_rows(i + 1, mv, width, dim, app.settings.keys()));
         }
@@ -1052,24 +836,14 @@ fn lay_out(
 /// a window that starts anywhere but here is a window the selection and the
 /// drawing would disagree about.
 pub fn report_offset(app: &App, height: usize, len: usize) -> usize {
-    // A window is exactly `height` rows tall and slides over the document, so
-    // it can only sit where a whole screen still fits. Past the first screen
-    // there is no place further back: clamped as a distance from the end of
-    // the text, the window shrank as it went and finished in blank pages.
     let room = len.saturating_sub(height);
-    // A settled task is read from its answer. The rounds and the notes are how
-    // the answer was reached, and a window that opens on the last line of a
-    // long answer opens in the middle of it. Following the task while it runs
-    // still means the bottom, because there is no answer yet and the newest
-    // line is the news.
     if app.report_held() == 0
         && !app.report_moved
         && let Some(answer) = report_answer(app)
     {
         return answer.min(room);
     }
-    len.saturating_sub(app.report_held().min(room))
-        .saturating_sub(height)
+    len.saturating_sub(app.report_held().min(room)).saturating_sub(height)
 }
 
 /// Where a settled task's answer begins in the report's rows, when the pane is
@@ -1079,28 +853,11 @@ pub fn report_answer(app: &App) -> Option<usize> {
 }
 
 fn render_report(app: &App, frame: &mut Frame, area: Rect) {
-    // Only the title needs the node, and a title is one word: the node itself
-    // is read through the queue rather than copied into every frame.
-    let thought = app
-        .queue
-        .focus()
-        .map(|id| {
-            app.queue
-                .with_task(id, |node| node.and_then(|n| n.reasoning.clone()))
-        })
-        .unwrap_or_default();
-    // The pane's rule is the same whatever the title says, so the width the
-    // text wraps at is known before the title is: the count of lines decides
-    // how far back "the oldest line" is, and only the drawing can count them.
-    // The pane is a box whose bottom ring is the rule; its content is the
-    // rectangle inside that ring, with no space borrowed from the words.
+    let thought = app.queue.focus().map(|id| app.queue.with_task(id, |node| node.and_then(|n| n.reasoning.clone()))).unwrap_or_default();
     let pane = Region::new(area).border(Insets::new(0, 0, 1, 0));
     let inner = pane.content();
     let lines = report_lines(app, pane.width());
     app.report_len.set(lines.len());
-    // A page is the pane's own height, so a page key moves the window by
-    // exactly one screenful. Measured here because the drawing is the only
-    // place that knows how many rows the pane got.
     let page = (inner.height as usize).max(1);
     app.report_page.set(page);
     let start = report_offset(app, page, lines.len());
@@ -1111,10 +868,7 @@ fn render_report(app: &App, frame: &mut Frame, area: Rect) {
         title = if app.show_thinking {
             format!("{RULE_STUB}report (thinking open) ")
         } else {
-            format!(
-                "{RULE_STUB}report (+thinking, {} lines) ",
-                t.lines().count()
-            )
+            format!("{RULE_STUB}report (+thinking, {} lines) ", t.lines().count())
         };
     }
     if back > 0 {
@@ -1136,27 +890,21 @@ pub fn list_lines(queue: &Queue, width: usize) -> Vec<String> {
 
 /// The rows the list draws, in order, one string per task.
 pub fn list_rows(queue: &Queue, width: usize) -> Vec<String> {
-    queue.with_view_rows(|view| {
-        list_rows_in(&view, width)
-            .into_iter()
-            .map(|row| row.text)
-            .collect()
-    })
+    queue.with_view_rows(|view| list_rows_in(&view, width).into_iter().map(|row| row.text).collect())
 }
 
 /// The same rows from the borrowed view, so a frame that draws the list once
 /// clones no node out of the queue.
 fn list_rows_in(view: &ViewRows, width: usize) -> Vec<RowView> {
     let focus = view.focus();
-    view.nodes()
-        .map(|node| row_view(view, node, width, focus))
-        .collect()
+    view.nodes().map(|node| row_view(view, node, width, focus)).collect()
 }
 
 /// One drawn row, laid out and ready to paint.
 #[derive(Debug, Clone)]
 struct DrawnRow {
     row: RowView,
+    line: Option<pearl_core::NodeId>,
     /// The weight the whole line wears: the cursor's, the dim of a place the
     /// work opened, or none.
     base: Style,
@@ -1197,12 +945,7 @@ struct Shown {
 /// Every field a drawn row is made of, as one number. Two rows with the same
 /// key lay out to the same cells and wear the same weights, so the drawn one
 /// is handed back without being built again.
-fn row_key(
-    view: &ViewRows,
-    node: &pearl_core::Node,
-    width: usize,
-    focus: Option<pearl_core::NodeId>,
-) -> u64 {
+fn row_key(view: &ViewRows, node: &pearl_core::Node, width: usize, focus: Option<pearl_core::NodeId>) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     hash = fold_u64(hash, width as u64);
     hash = fold_id(hash, node.id);
@@ -1211,40 +954,16 @@ fn row_key(
     hash = fold(hash, badge_of(node, guarded).as_bytes());
     hash = fold(
         hash,
-        &[
-            state_tag(node.state),
-            u8::from(at_focus),
-            u8::from(guarded),
-            u8::from(node.held),
-            u8::from(node.opened_after.is_some()),
-        ],
+        &[state_tag(node.state), u8::from(at_focus), u8::from(guarded), u8::from(node.held), u8::from(node.opened_after.is_some())],
     );
     hash = fold(hash, node.title.as_bytes());
-    hash = fold(
-        hash,
-        if view.marks_lines() {
-            view.line(node.id).map(worktree_mark).unwrap_or_default()
-        } else {
-            String::new()
-        }
-        .as_bytes(),
-    );
+    hash = fold(hash, view.line(node.id).map(worktree_mark).unwrap_or_default().as_bytes());
     hash = fold_u32(hash, node.changed.unwrap_or(0));
     hash = fold_u32(hash, node.commits.unwrap_or(0));
     hash = fold_u32(hash, node.steering.len() as u32);
     hash = fold(hash, node.question.as_deref().unwrap_or("").as_bytes());
     hash = fold_cost(hash, &node.cost);
-    // A running row's wait is printed in whole seconds; its own key carries
-    // the second, and no other row's does. The list is re-laid once a second
-    // while a row runs, not ten times a second.
-    hash = fold_u64(
-        hash,
-        if node.state == NodeState::Running {
-            node.worked_ms().div_euclid(1_000)
-        } else {
-            0
-        },
-    );
+    hash = fold_u64(hash, if node.state == NodeState::Running { node.worked_ms().div_euclid(1_000) } else { 0 });
     hash = fold_u64(hash, node.bills.len() as u64);
     for bill in &node.bills {
         hash = fold_cost(hash, &bill.cost);
@@ -1264,11 +983,7 @@ fn shown(app: &App, width: usize) -> Shown {
         && listed.clock == clock
         && listed.width == width
     {
-        return Shown {
-            rows: std::sync::Arc::clone(&listed.rows),
-            nodes_len: listed.nodes_len,
-            focus_row: listed.focus_row,
-        };
+        return Shown { rows: std::sync::Arc::clone(&listed.rows), nodes_len: listed.nodes_len, focus_row: listed.focus_row };
     }
     let previous = app.list.borrow().clone();
     let reusable = previous.as_ref().filter(|listed| listed.width == width);
@@ -1287,9 +1002,7 @@ fn shown(app: &App, width: usize) -> Shown {
             });
             ids.push(node.id);
             keys.push(key);
-            node_rows.push(
-                kept.unwrap_or_else(|| std::sync::Arc::new(drawn_row(&view, node, width, focus))),
-            );
+            node_rows.push(kept.unwrap_or_else(|| std::sync::Arc::new(drawn_row(&view, node, width, focus))));
         }
         let rows: Vec<std::sync::Arc<DrawnRow>> = node_rows.clone();
         (ids, keys, node_rows, rows, nodes_len, focus_row)
@@ -1307,11 +1020,7 @@ fn shown(app: &App, width: usize) -> Shown {
         nodes_len,
         focus_row,
     });
-    Shown {
-        rows,
-        nodes_len,
-        focus_row,
-    }
+    Shown { rows, nodes_len, focus_row }
 }
 
 /// The list as text, from the same rows the pane draws, flattened once per
@@ -1323,14 +1032,7 @@ pub(crate) fn cached_list_text(app: &App, width: usize) -> std::sync::Arc<String
     {
         return std::sync::Arc::clone(text);
     }
-    let text = std::sync::Arc::new(
-        shown
-            .rows
-            .iter()
-            .map(|drawn| drawn.row.text.as_str())
-            .collect::<Vec<_>>()
-            .join("\n"),
-    );
+    let text = std::sync::Arc::new(shown.rows.iter().map(|drawn| drawn.row.text.as_str()).collect::<Vec<_>>().join("\n"));
     if let Some(listed) = app.list.borrow().as_ref() {
         *listed.text.borrow_mut() = Some(std::sync::Arc::clone(&text));
     }
@@ -1340,36 +1042,16 @@ pub(crate) fn cached_list_text(app: &App, width: usize) -> std::sync::Arc<String
 /// One row's words and weights. The cursor and the dim of a row the work
 /// opened are decided here, where the node is already in hand, so the frame
 /// that draws the row needs no second read of the tree.
-fn drawn_row(
-    view: &ViewRows,
-    node: &pearl_core::Node,
-    width: usize,
-    focus: Option<pearl_core::NodeId>,
-) -> DrawnRow {
+fn drawn_row(view: &ViewRows, node: &pearl_core::Node, width: usize, focus: Option<pearl_core::NodeId>) -> DrawnRow {
     let row = row_view(view, node, width, focus);
     let at_focus = Some(node.id) == focus;
-    let base = if at_focus {
-        crate::style::cursor()
-    } else {
-        Style::default()
-    };
+    let base = if at_focus { crate::style::cursor() } else { Style::default() };
     let mine = node.opened_after.is_some()
-        && !matches!(
-            node.state,
-            NodeState::Running | NodeState::Failed | NodeState::AwaitingInput
-        )
+        && !matches!(node.state, NodeState::Running | NodeState::Failed | NodeState::AwaitingInput)
         && !at_focus;
-    let badge = if mine {
-        style::dim()
-    } else {
-        badge_style(node, view.guarded(node.id))
-    };
+    let badge = if mine { style::dim() } else { badge_style(node, view.guarded(node.id)) };
     let base = if mine { style::dim() } else { base };
-    DrawnRow {
-        row,
-        base,
-        badge: Some(badge),
-    }
+    DrawnRow { row, line: view.line(node.id).map(|line| line.id), base, badge: Some(badge) }
 }
 
 /// One drawn row and the cells the surface paints differently: the state
@@ -1384,65 +1066,23 @@ struct RowView {
     tail_at: Option<usize>,
 }
 
-/// The line mark a row wears: the fork mark and the line's name.
-///
-/// Drawing reads the cached name and never runs git, so moving the cursor
-/// stays cheap even in a workspace with many submodules. The report beside
-/// the row spells out the repository, the directory and the branch.
 pub fn worktree_mark(line: &pearl_core::Line) -> String {
     if !line.name.is_empty() {
-        return format!("⑂ {}", line.name);
+        return format!("⑂ line:{}", line.name);
     }
-    let name = pearl_tools::worktree::cached_worktree_label(
-        std::path::Path::new(&line.path),
-        std::path::Path::new(&line.repo),
-    );
-    format!("⑂ {name}")
+    let name = pearl_tools::worktree::cached_worktree_label(std::path::Path::new(&line.path), std::path::Path::new(&line.repo));
+    format!("⑂ line:{name}")
 }
 
-fn row_view(
-    view: &ViewRows,
-    node: &pearl_core::Node,
-    width: usize,
-    focus: Option<pearl_core::NodeId>,
-) -> RowView {
-    // The gutter must not borrow a badge's glyph: a `▶` here read as the same
-    // mark as a running task's, and a row that is both told the eye two things
-    // at once. `❯` is the cursor's own.
+fn row_view(view: &ViewRows, node: &pearl_core::Node, width: usize, focus: Option<pearl_core::NodeId>) -> RowView {
     let cursor = if Some(node.id) == focus { "❯ " } else { "  " };
     let badge = badge_of(node, view.guarded(node.id));
-    let head_of_row = if badge.is_empty() {
-        cursor.to_string()
-    } else {
-        format!("{cursor}{badge} ")
-    };
-    // The readings stand at the right, one margin in from the edge: a column
-    // of bills that floats after the words is read as part of the sentence,
-    // and a column that touches the edge is read as the edge. The margin is
-    // the same one the header keeps, so the two rows line up.
+    let head_of_row = if badge.is_empty() { cursor.to_string() } else { format!("{cursor}{badge} ") };
     let room = width.saturating_sub(2 + crate::fit::width_of(&head_of_row));
-    // The bill and the child count are readings: a row that drops them
-    // to make room for a title has hidden what the task cost. So the
-    // title yields first, and yields with a mark that says it did.
     let mut tail = String::new();
-    if view.marks_lines()
-        && let Some(line) = view.line(node.id)
-    {
-        tail.push_str("  ");
-        tail.push_str(&worktree_mark(line));
-    }
-    // What the human has said and the task has not read yet. A correction that
-    // was taken but not yet read looks exactly like no correction at all on a
-    // row that says nothing, and the human says it again -- or worse, believes
-    // the direction has changed when it has not. The count disappears when the
-    // runner drains it at a round boundary, so it is also the only proof that
-    // the words arrived at all.
     if !node.steering.is_empty() {
         tail.push_str(&format!("  {} to read", node.steering.len()));
     }
-    // The last reading on a row is how long it took. While the task is
-    // at work that same reading counts up in the same place, so nothing
-    // new appears on the row and nothing has to be learned twice.
     if node.state == pearl_core::NodeState::Running {
         let mut live = node.cost;
         live.ms = node.worked_ms();
@@ -1456,76 +1096,35 @@ fn row_view(
         tail.push_str("  ");
         tail.push_str(&node.cost.describe());
     }
-    // A task waiting on the human says so on its own row, with the
-    // question: a badge that only says "waiting" makes them hunt.
     if let (NodeState::AwaitingInput, Some(question)) = (node.state, &node.question) {
         tail.push_str("  ");
-        tail.push_str(&format!(
-            "? {}",
-            question.lines().next().unwrap_or_default()
-        ));
+        tail.push_str(&format!("? {}", question.lines().next().unwrap_or_default()));
     }
-    // A row is one line tall whatever was written: a draft may hold
-    // paragraphs, and the row shows the sentence they open with. The
-    // rest is in the report and behind `v` -- the row is a place in a
-    // queue, not a page.
     let first = node.title.lines().next().unwrap_or_default().to_string();
     let shortened = node.title.lines().count() > 1;
-    let title = if shortened {
-        format!("{first}…")
-    } else {
-        first
-    };
-    // A cut row says where the rest of the sentence went. The mark
-    // alone admits the loss without offering the remedy, and a key
-    // nobody is told about is a key nobody presses. A line break cuts
-    // a title as surely as a narrow window does: its first line may
-    // fit whole while the rest wait behind `v`.
+    let title = if shortened { format!("{first}…") } else { first };
     let mut hint = "";
-    if shortened || crate::fit::width_of(&title) > room.saturating_sub(crate::fit::width_of(&tail))
-    {
+    if shortened || crate::fit::width_of(&title) > room.saturating_sub(crate::fit::width_of(&tail)) {
         const SAID: &str = "  (v shows it all)";
-        // Only where a few columns of title survive it: a row that
-        // spends its whole width explaining itself has not helped.
         if crate::fit::width_of(&tail) + crate::fit::width_of(SAID) + 8 <= room {
             hint = SAID;
         }
     }
     let title_room = room.saturating_sub(crate::fit::width_of(&tail) + crate::fit::width_of(hint));
-    // The badge sits at one column so the eye can read the states down
-    // the pane, and what is left of the row after the title is spent
-    // between the words and the readings rather than on their right.
     let head = crate::fit::head(&title, title_room);
-    // A row with no reading is not padded out to the column: trailing spaces
-    // are invisible, and a row that ends in them is one a `$` cannot see the
-    // end of.
     let gap = if tail.is_empty() {
         String::new()
     } else {
         " ".repeat(
-            room.saturating_sub(crate::fit::width_of(&head) + crate::fit::width_of(hint))
-                .saturating_sub(crate::fit::width_of(&tail)),
+            room.saturating_sub(crate::fit::width_of(&head) + crate::fit::width_of(hint)).saturating_sub(crate::fit::width_of(&tail)),
         )
     };
     let text = format!("{head_of_row}{head}{hint}{gap}{tail}");
-    let badge_at = if badge.is_empty() {
-        None
-    } else {
-        Some(cursor.chars().count())
-    };
+    let badge_at = if badge.is_empty() { None } else { Some(cursor.chars().count()) };
     let hint_len = hint.chars().count();
     let hint_at = head_of_row.chars().count() + head.chars().count();
-    let tail_at = if tail.is_empty() {
-        None
-    } else {
-        Some(hint_at + hint_len + gap.chars().count())
-    };
-    RowView {
-        text,
-        badge_at,
-        hint: (hint_len > 0).then_some((hint_at, hint_len)),
-        tail_at,
-    }
+    let tail_at = if tail.is_empty() { None } else { Some(hint_at + hint_len + gap.chars().count()) };
+    RowView { text, badge_at, hint: (hint_len > 0).then_some((hint_at, hint_len)), tail_at }
 }
 
 /// The spans of one row: raw text by default, the badge in its state's
@@ -1567,90 +1166,248 @@ fn row_spans(row: &RowView, badge: Option<Style>) -> Vec<Span<'static>> {
     spans
 }
 
+/// One-line parallel overview above the queue: up to four most relevant lines
+/// (active/focused, running, then most recently added), with a tail
+/// `+N more · l list`; colour is state (green running, yellow runnable, dim
+/// idle, neutral held), never identity.
+fn state_ink(running: usize, waiting: usize, held: usize) -> Style {
+    if running > 0 {
+        Style::default().fg(Color::Indexed(78)).add_modifier(Modifier::BOLD)
+    } else if waiting > 0 {
+        Style::default().fg(Color::Indexed(179)).add_modifier(Modifier::BOLD)
+    } else if held == 0 {
+        style::dim()
+    } else {
+        style::strong()
+    }
+}
+
+fn line_overview(app: &App, width: usize) -> Line<'static> {
+    let queue = &app.queue;
+    let nodes = queue.view();
+    let focused = queue.focus().and_then(|id| queue.line_of(id));
+    let stats = |id: pearl_core::NodeId| {
+        let (mut running, mut waiting, mut held, mut serial, mut activity) = (0, 0, 0, 0, 0u64);
+        for n in nodes.iter().filter(|n| n.line == Some(id)) {
+            serial = serial.max(n.serial);
+            activity = activity.saturating_add(n.cost.rounds as u64).saturating_add(n.bills.len() as u64);
+            match n.state {
+                NodeState::Running => running += 1,
+                NodeState::Queued if !n.held => waiting += 1,
+                NodeState::Paused | NodeState::AwaitingInput => held += 1,
+                _ if n.held => held += 1,
+                _ => {}
+            }
+        }
+        (running, waiting, held, serial, activity)
+    };
+    let active = app.active_line;
+    let mut lines = queue.lines();
+    lines.sort_by_key(|l| {
+        let (running, waiting, _, serial, activity) = stats(l.id);
+        let focus = usize::from(Some(l.id) != active && Some(l.id) != focused);
+        (
+            std::cmp::Reverse(running),
+            std::cmp::Reverse(waiting),
+            std::cmp::Reverse(activity),
+            std::cmp::Reverse(serial),
+            focus,
+            l.name.clone(),
+        )
+    });
+    let token = |line: &pearl_core::Line| {
+        let (running, waiting, held, _, _) = stats(line.id);
+        let mut counts = String::new();
+        if running > 0 {
+            counts.push_str(&format!(" ◉{running}"));
+        }
+        if waiting > 0 {
+            counts.push_str(&format!(" ◌{waiting}"));
+        }
+        if held > 0 {
+            counts.push_str(&format!(" ⋄{held}"));
+        }
+        let mark = if Some(line.id) == active || Some(line.id) == focused { "*" } else { "" };
+        (format!("{mark}⑂ line:{}{counts}", line.name), state_ink(running, waiting, held))
+    };
+    let prefix = "lines ";
+    let avail = width.saturating_sub(crate::fit::width_of(prefix));
+    let mut spans = vec![Span::styled(prefix, style::key())];
+    let mut used = 0usize;
+    let mut shown = 0usize;
+    for line in &lines {
+        let (text, ink) = token(line);
+        let tail = if lines.len() > shown + 1 { 22 } else { 0 };
+        let extra = crate::fit::width_of(&text) + usize::from(shown > 0) * 2;
+        if shown > 0 && used + extra + tail > avail {
+            break;
+        }
+        if shown > 0 {
+            spans.push(Span::raw("  "));
+        }
+        spans.push(Span::styled(text, ink));
+        used += extra;
+        shown += 1;
+    }
+    if lines.len() > shown {
+        spans.push(Span::styled(format!("  +{} more · l list", lines.len() - shown), style::dim()));
+    }
+    Line::from(spans)
+}
+
+fn group_header(line: &pearl_core::Line, rows: usize) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(format!("▾ ⑂ line:{}", line.name), style::strong()),
+        Span::styled(
+            format!(
+                " · ⎇ {} · ▣ {} · {rows} row(s) serial queue",
+                line.branch,
+                if line.path.is_empty() { "pending" } else { line.path.as_str() }
+            ),
+            style::dim(),
+        ),
+    ])
+}
+
 fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     let queue = &app.queue;
     let measuring = queue_block(String::new(), None, 0);
     let inner = measuring.inner(area);
-    let rows = inner.height as usize;
-    // One cell of air inside each vertical border, the way the telemetry
-    // cards keep theirs: a row that touches the frame reads as clipped.
+    let multi = queue.lines().len() > 1;
+    let overview = (multi && inner.height >= 2).then(|| line_overview(app, inner.width as usize));
+    let strip_rows = usize::from(overview.is_some());
+    let rows = (inner.height as usize).saturating_sub(strip_rows).max(1);
     let content = Rect {
         x: inner.x.saturating_add(1),
-        y: inner.y,
+        y: inner.y.saturating_add(strip_rows as u16),
         width: inner.width.saturating_sub(2),
-        height: inner.height,
+        height: inner.height.saturating_sub(strip_rows as u16),
     };
-    // The page is the drawn height here too: a page key that moved by any
-    // other number would not land a screen away from where the eye was.
     app.queue_page.set(rows.max(1));
-    let width = content.width as usize;
-    let laid = shown(app, width);
-    let drawn = &laid.rows;
-    let total = drawn.len();
-    // The window is fixed: it sits where the human left it and moves only
-    // when the cursor walks past an edge. Centering the cursor on every step
-    // scrolled the whole list under the eye while the human was reading it.
-    let height = rows.max(1);
-    let focus_at = laid.focus_row;
-    let mut start = app.list_top.get().min(total.saturating_sub(height));
-    if focus_at < start {
-        start = focus_at;
-    } else if focus_at >= start + height {
-        start = focus_at + 1 - height;
+    let laid = shown(app, content.width as usize);
+    let running: Vec<pearl_core::NodeId> = if app.line_view == crate::app::LineView::Running {
+        let rows = queue.view();
+        queue
+            .lines()
+            .into_iter()
+            .map(|l| l.id)
+            .filter(|id| rows.iter().any(|n| n.line == Some(*id) && n.state == NodeState::Running))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    enum Item {
+        Header(pearl_core::NodeId),
+        Row(usize),
     }
-    start = start.min(total.saturating_sub(height));
+    let mut items: Vec<Item> = Vec::new();
+    let mut counts: std::collections::HashMap<pearl_core::NodeId, usize> = std::collections::HashMap::new();
+    for row in laid.rows.iter() {
+        if let Some(line) = row.line {
+            *counts.entry(line).or_default() += 1;
+        }
+    }
+    let mut last = None;
+    for (at, row) in laid.rows.iter().enumerate() {
+        let line = row.line;
+        let keep = !multi
+            || match app.line_view {
+                crate::app::LineView::Auto => line == app.expanded_line(),
+                crate::app::LineView::All => true,
+                crate::app::LineView::Running => line.is_some_and(|id| running.contains(&id)),
+            };
+        if !keep {
+            continue;
+        }
+        if multi && line != last {
+            last = line;
+            if let Some(id) = line {
+                items.push(Item::Header(id));
+            }
+        }
+        items.push(Item::Row(at));
+    }
+    let total = counts.values().sum::<usize>();
+    let focus_item = items.iter().position(|item| matches!(item, Item::Row(at) if *at == laid.focus_row)).unwrap_or(0);
+    let mut start = app.list_top.get().min(items.len().saturating_sub(rows));
+    if focus_item < start {
+        start = focus_item;
+    } else if focus_item >= start + rows {
+        start = focus_item + 1 - rows;
+    }
+    start = start.min(items.len().saturating_sub(rows));
     app.list_top.set(start);
-    let end = start.saturating_add(rows).min(total);
-    let mut items: Vec<ListItem> = Vec::with_capacity(end.saturating_sub(start));
-    for row in drawn.iter().take(end).skip(start) {
-        let spans = row_spans(&row.row, row.badge);
-        items.push(ListItem::new(Line::from(spans)).style(row.base));
+    let end = start.saturating_add(rows).min(items.len());
+    let mut visible: Vec<ListItem> = Vec::with_capacity(end.saturating_sub(start));
+    let (mut before_rows, mut in_rows) = (0usize, 0usize);
+    for item in &items[..start] {
+        if matches!(item, Item::Row(_)) {
+            before_rows += 1;
+        }
     }
-    // Where the window sits in the whole, so a long queue is not a mystery.
-    let before = start;
-    let in_window = end - start;
-    let shown = if laid.nodes_len == 0 {
-        format!("{RULE_STUB}queue ")
-    } else {
-        if in_window == 0 {
-            format!("{RULE_STUB}queue 0 of {} ", laid.nodes_len)
+    for item in &items[start..end] {
+        match *item {
+            Item::Header(id) => {
+                if let Some(line) = queue.line(id) {
+                    visible.push(ListItem::new(group_header(&line, *counts.get(&id).unwrap_or(&0))));
+                }
+            }
+            Item::Row(at) => {
+                let row = &laid.rows[at];
+                visible.push(ListItem::new(Line::from(row_spans(&row.row, row.badge))).style(row.base));
+                in_rows += 1;
+            }
+        }
+    }
+    let range = if laid.nodes_len == 0 {
+        String::from("queue")
+    } else if !multi || app.line_view == crate::app::LineView::Auto {
+        let line_total = counts.get(&app.expanded_line().unwrap_or_default()).copied().unwrap_or(0);
+        if in_rows == 0 {
+            format!("queue 0 of {line_total}")
         } else {
-            format!(
-                "{RULE_STUB}queue {}-{} of {} ",
-                before + 1,
-                before + in_window,
-                laid.nodes_len
-            )
+            format!("queue {}-{} of {line_total}", before_rows + 1, before_rows + in_rows)
         }
-    };
-    // What the list is doing right now, beside where the eye is: how many
-    // rows the runner is carrying and how many are waiting for it. A row off
-    // the visible window still counts -- the question is about the whole
-    // list, not the ten rows on the glass -- and a still list says nothing.
-    let (running, waiting) = queue.queue_counts();
-    let shown = if running == 0 && waiting == 0 {
-        shown
+    } else if in_rows == 0 {
+        format!("queue 0 of {total}")
     } else {
-        let mut doing = Vec::new();
-        if running > 0 {
-            doing.push(format!("{running} running"));
-        }
-        if waiting > 0 {
-            doing.push(format!("{waiting} waiting"));
-        }
-        format!("{shown}· {} ", doing.join(" · "))
+        format!("queue {}-{} of {total}", before_rows + 1, before_rows + in_rows)
     };
+    let mut parts = vec![range];
+    if multi {
+        parts.push(match app.line_view {
+            crate::app::LineView::Auto => String::from("view:auto"),
+            crate::app::LineView::All => String::from("view:all lines"),
+            crate::app::LineView::Running => String::from("view:running lines"),
+        });
+    }
+    let (running_n, waiting) = queue.queue_counts();
+    if running_n > 0 {
+        parts.push(format!("{running_n} running"));
+    }
+    if waiting > 0 {
+        parts.push(format!("{waiting} waiting"));
+    }
+    if !multi && let Some(banner) = app.line_banner() {
+        parts.push(banner);
+    }
+    let shown = format!("{RULE_STUB}{} ", parts.join(" · "));
     let (motions, _) = app.motion_hints();
-    // The light, and only this: the title flows while a row is actually
-    // running (`◉`). A queued row and a row waiting for the human's answer are
-    // waiting, not working, and a light that flows over them
-    // says work is going when nothing is.
-    let phase = if queue.running() && !app.is_prompting() {
-        app.pulse.get()
-    } else {
-        0
-    };
+    let phase = if queue.running() && !app.is_prompting() { app.pulse.get() } else { 0 };
     let block = queue_block(shown.clone(), hint_that_fits(area, &shown, motions), phase);
     frame.render_widget(block, area);
-    frame.render_widget(List::new(items), content);
+    if let Some(id) = app.flashing_line()
+        && let Some(line) = queue.line(id)
+    {
+        let badge = format!(" ⚡ ⑂ line:{} ", line.name);
+        let width = crate::fit::width_of(&badge).min(area.width.saturating_sub(1) as usize) as u16;
+        frame.render_widget(
+            Paragraph::new(Span::styled(badge, style::marked())),
+            Rect { x: area.x.saturating_add(1), y: area.y, width, height: 1 },
+        );
+    }
+    if let Some(overview) = overview {
+        frame.render_widget(Paragraph::new(overview), Rect { x: inner.x, y: inner.y, width: inner.width, height: 1 });
+    }
+    frame.render_widget(List::new(visible), content);
 }

@@ -23,11 +23,6 @@ pub(crate) fn draw(app: &App, frame: &mut ratatui::Frame) {
 /// parks; this is the one place the cell is spelled out.
 pub(crate) fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     let area = frame.area();
-    // The surface owns the left and right edges. Nothing painted on it may
-    // borrow a character from either column, and no line has to spell out
-    // that rule as a space of its own. The panes are two columns narrower
-    // than the glass, so report that through the one width entry: a draw and
-    // a resize then set the editors through the same path.
     let surface = Surface::new(area);
     let inner = surface.width();
     app.set_draft_width(inner);
@@ -47,94 +42,32 @@ pub(crate) fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
         draw_read(app, frame, area);
         return;
     }
-    // Two rows of furniture, one at each edge: the header says what and where,
-    // the footer says how. Everything between them is the work.
-    // The draft takes the rows it needs before the panes see any: what the
-    // human is writing is the thing that cannot be recovered if it is cut.
     let draft = app.draft_placed(inner, app.draft_cap(area.height as usize));
     let prompt_rows = draft.as_ref().map_or(1, |placed| placed.lines.len().max(1));
-    // The windows are another reading on the same row as the balance and the
-    // total: a second furniture row for two amounts cost a whole line of the
-    // work. The meter joins the header at its end, where a narrow window
-    // drops it before it drops a key or the ground.
     let meter_items = app.meter_items();
     let mut constraints = vec![Constraint::Length(1)];
     constraints.push(Constraint::Min(2));
     if app.notice.is_some() {
         constraints.push(Constraint::Length(1));
     }
-    // The address stage is the one place a human has to produce a URL from
-    // memory, so it shows two whole ones and which part of each is theirs.
     if app.endpoint_examples().is_some() {
         constraints.push(Constraint::Length(2));
     }
     constraints.push(Constraint::Length(prompt_rows as u16));
     let chunks = Layout::vertical(constraints).split(area);
-    // The path yields from the left, because the tail of a path is what
-    // identifies a directory. Only the ground's own item: a context reading
-    // also contains a slash and is not a path.
     let money = app.money();
     let mut s = app.settings_items();
     if money.is_some() {
         s.pop();
     }
-    let mut place = app.place_items();
     let scope = app.scope_items();
-    // The money is counted here and kept out of the row's own list: it closes
-    // the row whether or not anything else fits, because a night's cost is not
-    // something a long directory name gets to hide. Each field pays for the
-    // `⋮ ` before it, whatever that mark costs in columns.
-    let sep_cols = columns(pearl_core::FIELD_SEP);
-    let money_width = money
-        .as_ref()
-        .map(|m| m.chars().count() + sep_cols)
-        .unwrap_or(0);
-    let others: usize = s
-        .iter()
-        .map(|i| i.chars().count() + sep_cols)
-        .sum::<usize>()
-        + place
-            .iter()
-            .skip(1)
-            .map(|i| i.chars().count() + sep_cols)
-            .sum::<usize>()
-        + money_width
-        + scope
-            .iter()
-            .map(|i| i.chars().count() + sep_cols)
-            .sum::<usize>()
-        + pearl_ui_wordmark_len();
-    if let Some(path) = place.first_mut() {
-        // The path is budgeted against the columns the row actually has --
-        // the surface's content, not the glass: the two cells the edges keep
-        // are not the path's to spend. Budgeting against the glass let a deep
-        // worktree path run two columns past the row and pushed `net:on` off
-        // the end of it, so a launch that may reach the network said nothing.
-        let room = (inner as usize).saturating_sub(others).max(10);
-        // Keep the policy's word: `write:` is what makes the directory
-        // a boundary rather than just a location.
-        if let Some(rest) = path.strip_prefix("write:").map(String::from) {
-            let short = fit::tail_path(&rest, room.saturating_sub(6));
-            *path = format!("write:{short}");
-        } else {
-            *path = fit::tail_path(path, room);
-        }
-    }
     let mut header = vec![wordmark().to_string()];
-    // The settings stand together, and the ground comes after them: on a row
-    // with no column to spare, `w/W` is what a person reaches for while the
-    // window is on their mind, and the directory under it is read once a day.
     header.extend(s.iter().take(4).cloned());
-    header.extend(place);
     header.extend(scope);
     header.extend(s.iter().skip(4).cloned());
     header.extend(meter_items);
-    // The surface keeps the left column of air before the furniture and the
-    // last column of every row empty: a character written into it arms the
-    // terminal's pending wrap, and the next thing written, often the input
-    // method's composition, takes the wrap and scrolls the screen.
     let head = header_row(&header, money.as_deref(), inner);
-    frame.render_widget(Paragraph::new(styled_header(&head)), surface.row(chunks[0]));
+    frame.render_widget(Paragraph::new(styled_header(&head, &app.flash)), surface.row(chunks[0]));
     let body = 1;
     render(app, frame, chunks[body]);
     let mut row = body + 1;
@@ -149,11 +82,6 @@ pub(crate) fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
         }
         row += 1;
     }
-    // Help and quit survive every width: a window that hides how to leave is
-    // a window the human has to kill. While the human is typing, the bottom row
-    // is the prompt and it is furniture no longer: a legend that covers what
-    // you are writing is a legend that ate your input, and dimming the words
-    // you are choosing is dimming the thing you are looking at.
     if app.is_prompting() {
         match draft {
             Some(placed) => {
@@ -163,29 +91,8 @@ pub(crate) fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
                 let hint = app.draft_hint();
                 let last_row = placed.lines.len().saturating_sub(1);
                 for (i, line) in placed.lines.iter().enumerate() {
-                    // The accent rail in the surface's left margin: the input
-                    // owns these rows the way the card owns its frame, and no
-                    // column of the words moves for it.
-                    let rail = Rect {
-                        x: area.x,
-                        y: chunks[row].y.saturating_add(i as u16),
-                        width: 1,
-                        height: 1,
-                    };
-                    frame.render_widget(
-                        Paragraph::new(Span::styled(
-                            "▌",
-                            if focused {
-                                style::cursor()
-                            } else {
-                                style::dim()
-                            },
-                        )),
-                        rail,
-                    );
-                    // A mark is drawn while the keys are in the draft and not
-                    // after: a selection the human cannot act on is a rule on
-                    // words they have stopped writing.
+                    let rail = Rect { x: area.x, y: chunks[row].y.saturating_add(i as u16), width: 1, height: 1 };
+                    frame.render_widget(Paragraph::new(Span::styled("▌", if focused { style::cursor() } else { style::dim() })), rail);
                     let spans = draft_spans(
                         line,
                         i,
@@ -195,16 +102,9 @@ pub(crate) fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
                         if i == 0 { label_chars } else { 0 },
                         if i == last_row { hint.as_deref() } else { None },
                     );
-                    frame.render_widget(
-                        Paragraph::new(Line::from(spans)),
-                        surface.line(chunks[row], i as u16),
-                    );
+                    frame.render_widget(Paragraph::new(Line::from(spans)), surface.line(chunks[row], i as u16));
                 }
                 if focused {
-                    // `caret` is (row within the draft, column of cells) from
-                    // the draft's own origin. The surface moves that point by
-                    // its left edge, so the caret and the words agree on where
-                    // column zero is.
                     let (at_row, at_col) = placed.caret;
                     let at_col = at_col.min(inner) as u16;
                     let (x, y) = surface.point(chunks[row], at_col, at_row as u16);
@@ -217,36 +117,19 @@ pub(crate) fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
                 let caret = fit::width_of(&line).min(inner) as u16;
                 let (x, y) = surface.point(chunks[row], caret, 0);
                 frame.set_cursor_position((x, y));
-                let rail = Rect {
-                    x: area.x,
-                    y: chunks[row].y,
-                    width: 1,
-                    height: 1,
-                };
+                let rail = Rect { x: area.x, y: chunks[row].y, width: 1, height: 1 };
                 frame.render_widget(Paragraph::new(Span::styled("▌", style::cursor())), rail);
                 lit(frame, line, surface.row(chunks[row]));
             }
         }
     } else {
-        // The surface leaves the last column of every row empty: a character
-        // written into it arms the terminal's pending wrap, and the next thing
-        // to be written -- an input method's composition, which the surface
-        // neither sees nor can hold back -- takes the wrap and scrolls the
-        // whole screen by one line.
         let legend = fit::fit_keeping(
             &app.key_items(),
             inner,
             pearl_core::FIELD_SEP,
-            &format!(
-                "{}{}",
-                pearl_core::FIELD_SEP,
-                app.tail_items().join(pearl_core::FIELD_SEP)
-            ),
+            &format!("{}{}", pearl_core::FIELD_SEP, app.tail_items().join(pearl_core::FIELD_SEP)),
         );
-        frame.render_widget(
-            Paragraph::new(styled_legend(&legend)),
-            surface.row(chunks[row]),
-        );
+        frame.render_widget(Paragraph::new(styled_legend(&legend)), surface.row(chunks[row]));
     }
 }
 
@@ -267,20 +150,9 @@ fn lit(frame: &mut ratatui::Frame, text: String, at: Rect) {
 /// columns beforehand: a row that keeps `ctx` and `plain` is a row that still
 /// says everything a hand needs, and one that does not is not.
 fn header_row(header: &[String], money: Option<&str>, width: usize) -> String {
-    let folded = header
-        .iter()
-        .find(|item| item.starts_with("folded "))
-        .cloned();
+    let folded = header.iter().find(|item| item.starts_with("folded ")).cloned();
     let mem = header.iter().find(|item| item.starts_with("mem ")).cloned();
-    // The count and the footprint ride in the protected tail with the money:
-    // the count is the only sign the window gave history up, and the footprint
-    // is what the process is costing the machine while it works. The rest of
-    // the row yields before any of them does.
-    let head: Vec<String> = header
-        .iter()
-        .filter(|item| !item.starts_with("folded ") && !item.starts_with("mem "))
-        .cloned()
-        .collect();
+    let head: Vec<String> = header.iter().filter(|item| !item.starts_with("folded ") && !item.starts_with("mem ")).cloned().collect();
     let sep = pearl_core::FIELD_SEP;
     let mut readings: Vec<String> = Vec::new();
     if let Some(mem) = &mem {
@@ -289,15 +161,7 @@ fn header_row(header: &[String], money: Option<&str>, width: usize) -> String {
     if let Some(count) = &folded {
         readings.push(count.clone());
     }
-    let join = |parts: &[String]| -> String {
-        parts
-            .iter()
-            .map(|part| format!("{sep}{part}"))
-            .collect::<String>()
-    };
-    // The two items whose key a person reaches for: the window and the way out
-    // of whatever mode they are in. Their own text is the test, so no count of
-    // separators can drift from what `fit` actually drew.
+    let join = |parts: &[String]| -> String { parts.iter().map(|part| format!("{sep}{part}")).collect::<String>() };
     let named = |row: &str| head.len() > 4 && row.contains(&head[3]) && row.contains(&head[4]);
     let with = |tail_text: &str| fit::fit_keeping(&head, width, sep, tail_text);
     let Some(money) = money else {
@@ -316,22 +180,10 @@ fn header_row(header: &[String], money: Option<&str>, width: usize) -> String {
         }
         return fit::fit(&head, width, sep);
     };
-    // Try the protected tail in order: with the bill, and then with the parts
-    // that can still be named beside the keys when the bill cannot. The bill's
-    // own time is the first thing it gives up; a path, a scope count or the
-    // metered windows never displace the footprint or the bill.
     let mut candidates: Vec<Vec<String>> = Vec::new();
-    candidates.push(
-        std::iter::once(money.to_string())
-            .chain(readings.iter().cloned())
-            .collect(),
-    );
+    candidates.push(std::iter::once(money.to_string()).chain(readings.iter().cloned()).collect());
     if let Some((shot, _time)) = money.rsplit_once(' ') {
-        candidates.push(
-            std::iter::once(shot.to_string())
-                .chain(readings.iter().cloned())
-                .collect(),
-        );
+        candidates.push(std::iter::once(shot.to_string()).chain(readings.iter().cloned()).collect());
     }
     if !readings.is_empty() {
         candidates.push(readings.clone());
@@ -347,10 +199,6 @@ fn header_row(header: &[String], money: Option<&str>, width: usize) -> String {
         }
     }
     fit::fit(&head, width, sep)
-}
-
-fn pearl_ui_wordmark_len() -> usize {
-    wordmark().chars().count() + columns(pearl_core::FIELD_SEP)
 }
 
 /// One dim row of furniture.
@@ -378,16 +226,10 @@ fn draft_spans(
         _ => 0,
     };
     let body_end = total.saturating_sub(hint_chars);
-    let marks: Vec<(usize, usize)> = marked
-        .iter()
-        .filter(|(marked_row, _, _)| *marked_row == row)
-        .map(|(_, from, to)| ((*from).min(total), (*to).min(total)))
-        .collect();
-    let finds: Vec<(usize, usize)> = found
-        .iter()
-        .filter(|(found_row, _, _)| *found_row == row)
-        .map(|(_, from, to)| ((*from).min(total), (*to).min(total)))
-        .collect();
+    let marks: Vec<(usize, usize)> =
+        marked.iter().filter(|(marked_row, _, _)| *marked_row == row).map(|(_, from, to)| ((*from).min(total), (*to).min(total))).collect();
+    let finds: Vec<(usize, usize)> =
+        found.iter().filter(|(found_row, _, _)| *found_row == row).map(|(_, from, to)| ((*from).min(total), (*to).min(total))).collect();
     let style_at = |at: usize| -> ratatui::style::Style {
         if marks.iter().any(|(from, to)| at >= *from && at < *to) {
             style::chosen()
@@ -423,12 +265,7 @@ fn draft_spans(
 /// The style of one cell of a drawn frame, so a story can say what a single
 /// character looks like: weight, dimness and the two colours the terminal
 /// swapped, and nothing about a palette this surface does not own.
-pub fn cell_style(
-    app: &App,
-    width: u16,
-    height: u16,
-    at: (u16, u16),
-) -> (ratatui::style::Color, ratatui::style::Modifier) {
+pub fn cell_style(app: &App, width: u16, height: u16, at: (u16, u16)) -> (ratatui::style::Color, ratatui::style::Modifier) {
     let mut terminal = test_terminal(width, height);
     terminal.draw(|frame| draw(app, frame)).expect("draw");
     let buffer = terminal.backend().buffer().clone();
@@ -440,26 +277,18 @@ pub fn cell_style(
 /// the money stand out; separators, paths and key hints stay quiet. The text
 /// is untouched -- a story that reads the row sees the same words it did --
 /// only the weight and the hue move.
-fn styled_header(text: &str) -> Line<'static> {
+fn styled_header(text: &str, flash: &pearl_tui::Flash) -> Line<'static> {
     let sep = pearl_core::FIELD_SEP;
     let mut spans: Vec<Span<'static>> = Vec::new();
     for (i, item) in text.split(sep).enumerate() {
         if i > 0 {
             spans.push(Span::styled(sep.to_string(), style::dim()));
         }
-        // The wordmark is furniture too: the sweep belongs to the queue's own
-        // title, which is the row that names what is running.
         let base = if i == 0 {
             style::cursor()
         } else if item.starts_with("bal !") || item.starts_with("bal ~!") {
-            // A balance under the built-in floor reads as a warning without
-            // any setting for the human to remember.
             style::failed()
-        } else if i == 1
-            || item.starts_with('↑')
-            || item.starts_with("mem ")
-            || item.starts_with("bal ")
-        {
+        } else if i == 1 || item.starts_with('↑') || item.starts_with("mem ") || item.starts_with("bal ") {
             style::strong()
         } else if item.starts_with("write:")
             || item.starts_with("git:")
@@ -472,7 +301,14 @@ fn styled_header(text: &str) -> Line<'static> {
         } else {
             ratatui::style::Style::default()
         };
-        push_hint(&mut spans, item, base);
+        let flashing = (item.contains("(m|M)") && flash.is_active("model"))
+            || (item.contains("(e|E)") && flash.is_active("effort"))
+            || (item.ends_with("(A)") && flash.is_active("flow"));
+        if flashing {
+            spans.push(Span::styled(item.to_string(), style::marked()));
+        } else {
+            push_hint(&mut spans, item, base);
+        }
     }
     Line::from(spans)
 }
@@ -502,11 +338,7 @@ fn styled_legend(text: &str) -> Line<'static> {
         if i > 0 {
             spans.push(Span::styled(sep.to_string(), style::dim()));
         }
-        if item.starts_with("in hand:")
-            || item.starts_with('→')
-            || item.starts_with('…')
-            || !item.contains(' ')
-        {
+        if item.starts_with("in hand:") || item.starts_with('→') || item.starts_with('…') || !item.contains(' ') {
             spans.push(Span::styled(item.to_string(), style::dim()));
             continue;
         }
@@ -526,58 +358,36 @@ fn styled_legend(text: &str) -> Line<'static> {
 fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
     let rows = app.picker_rows();
     let motion = app.list_motion();
-    let heading = match app.pick_kind {
-        Pick::Model => format!("models  ({motion} move  ⏎ choose  a add  e edit  d drop  ␛ close)"),
-        Pick::Effort => format!(
-            "effort  ({motion} move  ⏎ choose  ␛ close)  {}",
-            app.settings.dialect().describe()
-        ),
-        Pick::Window => {
-            format!("window  ({motion} move  ⏎ choose  ␛ close)  tokens of prompt before a fold")
-        }
-        // The list is opened from a row, and that row is behind the list: the
-        // heading is the only thing that says which row is being sent
-        // somewhere new. Adding has no row yet, so the heading says what it
-        // will be.
+    let title = match app.pick_kind {
+        Pick::Model => "models",
+        Pick::Lines => "lines",
+        Pick::Effort => "effort",
+        Pick::Window => "window",
+        Pick::Endpoint(row) => match row {
+            Some(_) => "address",
+            None => "new address",
+        },
+    };
+    let hint = match app.pick_kind {
+        Pick::Model => format!("({motion} move  ⏎ choose  a add  e edit  d drop  ␛ close)"),
+        Pick::Lines => format!("({motion} move  ⏎ choose  a all lines  r running  m move row  L new line  ␛ close)"),
+        Pick::Effort => format!("({motion} move  ⏎ choose  ␛ close)  {}", app.settings.dialect().describe()),
+        Pick::Window => format!("({motion} move  ⏎ choose  ␛ close)  tokens before a fold"),
         Pick::Endpoint(row) => match row.and_then(|n| app.settings.candidates().get(n).cloned()) {
-            Some(c) => format!(
-                "address for {}  ({motion} move  ⏎ choose  ␛ close)",
-                c.label()
-            ),
+            Some(c) => format!("address for {}  ({motion} move  ⏎ choose  ␛ close)", c.label()),
             None => format!("address for a new row  ({motion} move  ⏎ choose  ␛ close)"),
         },
     };
-    let mut lines = vec![Line::styled(heading, style::strong())];
-    // The mark and the opening cursor are the same answer, so they are read
-    // from the same place: a row marked one thing and opened on another makes
-    // the first press a jump.
-    let at_now = app.picker_start();
-    let count = rows.len().to_string().len();
-    for (i, row) in rows.into_iter().enumerate() {
-        let mark = if i == at_now { "*" } else { " " };
-        let n = i + 1;
-        let text = format!("{mark} {n:>count$}  {row}");
-        lines.push(if i == at {
-            Line::styled(text, style::marked())
-        } else {
-            Line::raw(text)
-        });
-    }
-    // What the last press did. The list owns the screen, so the sentence
-    // that says a row was dropped has to be drawn here or nowhere.
-    if let Some(note) = &app.notice {
-        lines.push(Line::styled(note.clone(), style::notice()));
-    }
-    let room = area.height as usize;
-    if lines.len() > room && room > 1 {
-        let hidden = lines.len() - (room - 1);
-        lines.truncate(room - 1);
-        lines.push(Line::styled(
-            format!("+{hidden} more -- enlarge the window"),
-            style::dim(),
-        ));
-    }
-    frame.render_widget(Paragraph::new(lines), Surface::new(area).content());
+    let chooser = pearl_tui::Chooser {
+        title,
+        rows: &rows,
+        selected: at,
+        checked: Some(app.picker_start()),
+        hint: &hint,
+        footer: app.notice.as_deref(),
+        numbered: true,
+    };
+    chooser.render(frame, Surface::new(area).content());
 }
 
 /// The request in front of the cursor, wrapped, on a screen of its own. A
@@ -591,30 +401,18 @@ fn draw_read(app: &App, frame: &mut ratatui::Frame, area: Rect) {
         None if app.read_text.is_some() => "files",
         None => "request",
     };
-    let mut lines = vec![Line::styled(
-        format!(
-            "{title}  ({} scroll, y copies, any other key closes)",
-            app.read_motion()
-        ),
-        style::strong(),
-    )];
+    let mut lines = vec![Line::styled(format!("{title}  ({} scroll, y copies, any other key closes)", app.read_motion()), style::strong())];
     let text = match &app.read_text {
         Some(text) => text.clone(),
         None => app.request_text(),
     };
-    let body: Vec<Line> = crate::view::wrap(&text, width)
-        .into_iter()
-        .map(Line::raw)
-        .collect();
+    let body: Vec<Line> = crate::view::wrap(&text, width).into_iter().map(Line::raw).collect();
     let room = area.height as usize;
     if body.len() + 2 > room && room > 2 {
         let last = body.len().saturating_sub(room - 2);
         let at = app.read_at.min(last);
         lines.extend(body.iter().skip(at).take(room - 2).cloned());
-        lines.push(Line::styled(
-            format!("{} of {} lines", at + room - 2, body.len()),
-            style::dim(),
-        ));
+        lines.push(Line::styled(format!("{} of {} lines", at + room - 2, body.len()), style::dim()));
     } else {
         lines.extend(body);
     }
@@ -628,12 +426,7 @@ fn draw_telemetry(app: &App, frame: &mut ratatui::Frame, area: Rect) {
     let surface = Surface::new(area);
     let width = surface.width();
     let content = surface.content();
-    let chunks = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Min(1),
-        Constraint::Length(1),
-    ])
-    .split(content);
+    let chunks = Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(1)]).split(content);
     let body_height = chunks[1].height as usize;
     let lines = app.telemetry_body(crate::app::now_millis(), width);
     app.telemetry_total.set(lines.len());
@@ -644,35 +437,18 @@ fn draw_telemetry(app: &App, frame: &mut ratatui::Frame, area: Rect) {
     let shown: Vec<Line<'static>> = lines.into_iter().skip(at).take(body_height).collect();
     let visible = shown.len();
     frame.render_widget(Paragraph::new(shown), chunks[1]);
-    frame.render_widget(
-        Paragraph::new(telemetry_footer(app, width, at, visible, body_height)),
-        chunks[2],
-    );
+    frame.render_widget(Paragraph::new(telemetry_footer(app, width, at, visible, body_height)), chunks[2]);
 }
 
 fn telemetry_header(app: &App, width: usize) -> Line<'static> {
     use crate::app::telemetry::Horizon;
     let zh = app.help_lang == Lang::Zh;
     let title = if zh { "◈ 遥测" } else { "◈ TELEMETRY" };
-    let tabs = [
-        ("5m", Horizon::FiveMinutes),
-        ("1h", Horizon::Hour),
-        ("24h", Horizon::Day),
-    ];
-    let mut spans: Vec<Span<'static>> = vec![
-        Span::styled(title.to_string(), style::cursor()),
-        Span::raw("  "),
-    ];
+    let tabs = [("5m", Horizon::FiveMinutes), ("1h", Horizon::Hour), ("24h", Horizon::Day)];
+    let mut spans: Vec<Span<'static>> = vec![Span::styled(title.to_string(), style::cursor()), Span::raw("  ")];
     for (label, horizon) in tabs {
         let active = app.telemetry_horizon == horizon;
-        spans.push(Span::styled(
-            format!(" {label} "),
-            if active {
-                style::marked()
-            } else {
-                style::dim()
-            },
-        ));
+        spans.push(Span::styled(format!(" {label} "), if active { style::marked() } else { style::dim() }));
         spans.push(Span::raw(" "));
     }
     let right = if zh { "◉ 实时" } else { "◉ live" };
@@ -685,33 +461,18 @@ fn telemetry_header(app: &App, width: usize) -> Line<'static> {
     Line::from(spans)
 }
 
-fn telemetry_footer(
-    app: &App,
-    width: usize,
-    at: usize,
-    visible: usize,
-    page: usize,
-) -> Line<'static> {
+fn telemetry_footer(app: &App, width: usize, at: usize, visible: usize, page: usize) -> Line<'static> {
     let zh = app.help_lang == Lang::Zh;
     let hint = format!(
         "{} {}  ·  Tab {}  ·  {}",
         app.read_motion(),
         if zh { "滚动" } else { "scroll" },
         if zh { "切换跨度" } else { "span" },
-        if zh {
-            "其它键关闭"
-        } else {
-            "any other key closes"
-        },
+        if zh { "其它键关闭" } else { "any other key closes" },
     );
     let total = app.telemetry_total.get();
     let right = if total > page {
-        format!(
-            "{}-{}/{}",
-            (at + 1).min(total),
-            (at + visible).min(total),
-            total
-        )
+        format!("{}-{}/{}", (at + 1).min(total), (at + visible).min(total), total)
     } else {
         format!("{total}{}", if zh { " 行" } else { " lines" })
     };
@@ -733,12 +494,7 @@ fn draw_help(app: &App, frame: &mut ratatui::Frame, area: Rect) {
     let surface = Surface::new(area);
     let width = surface.width();
     let content = surface.content();
-    let chunks = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Min(1),
-        Constraint::Length(1),
-    ])
-    .split(content);
+    let chunks = Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(1)]).split(content);
     let lines = help_body(app, width);
     let room = chunks[1].height as usize;
     let last = lines.len().saturating_sub(room);
@@ -747,10 +503,7 @@ fn draw_help(app: &App, frame: &mut ratatui::Frame, area: Rect) {
     let shown: Vec<Line<'static>> = lines.into_iter().skip(at).take(room).collect();
     let visible = shown.len();
     frame.render_widget(Paragraph::new(shown), chunks[1]);
-    frame.render_widget(
-        Paragraph::new(help_footer(app, width, at, visible, room)),
-        chunks[2],
-    );
+    frame.render_widget(Paragraph::new(help_footer(app, width, at, visible, room)), chunks[2]);
 }
 
 fn help_header(app: &App, width: usize) -> Line<'static> {
@@ -762,11 +515,7 @@ fn help_header(app: &App, width: usize) -> Line<'static> {
         Span::styled("Tab ", style::dim()),
         Span::styled("Eng|中", style::key()),
     ];
-    let right = if zh {
-        "其它键关闭"
-    } else {
-        "any other key closes"
-    };
+    let right = if zh { "其它键关闭" } else { "any other key closes" };
     let used: usize = spans.iter().map(|span| fit::width_of(&span.content)).sum();
     let rw = fit::width_of(right);
     if width >= used + rw + 2 {
@@ -779,18 +528,9 @@ fn help_header(app: &App, width: usize) -> Line<'static> {
 fn help_footer(app: &App, width: usize, at: usize, visible: usize, page: usize) -> Line<'static> {
     let zh = app.help_lang == Lang::Zh;
     let total = app.help_len();
-    let left = format!(
-        "{} {}",
-        app.read_motion(),
-        if zh { "滚动" } else { "scroll" }
-    );
+    let left = format!("{} {}", app.read_motion(), if zh { "滚动" } else { "scroll" });
     let right = if total > page {
-        format!(
-            "{}-{}/{total}  {}",
-            (at + 1).min(total),
-            (at + visible).min(total),
-            if zh { "⇧⇩ 更多" } else { "⇧⇩ more" }
-        )
+        format!("{}-{}/{total}  {}", (at + 1).min(total), (at + visible).min(total), if zh { "⇧⇩ 更多" } else { "⇧⇩ more" })
     } else {
         format!("{total}{}", if zh { " 行" } else { " lines" })
     };
@@ -802,8 +542,6 @@ fn help_footer(app: &App, width: usize, at: usize, visible: usize, page: usize) 
         spans.push(Span::raw(" ".repeat(width - lw - rw)));
         spans.push(Span::styled(right, style::dim()));
     } else {
-        // A narrow footer keeps the page position and the scroll hint; the
-        // motion list is already taught by the keys themselves.
         spans.push(Span::styled(fit::head(&right, width), style::dim()));
     }
     Line::from(spans)
@@ -846,11 +584,7 @@ fn about_card(lang: Lang, width: usize) -> Vec<Line<'static>> {
         Lang::En => "a queue-centric agent development environment",
         Lang::Zh => "以队列为中心的智能体开发环境",
     };
-    vec![
-        card_top(&name, width, style::cursor()),
-        card_plain(tagline, width, style::dim()),
-        card_bottom(width),
-    ]
+    vec![card_top(&name, width, style::cursor()), card_plain(tagline, width, style::dim()), card_bottom(width)]
 }
 
 /// A card's top edge: a rounded corner, the name of what the card holds, and
@@ -868,30 +602,19 @@ fn card_top(title: &str, width: usize, paint: ratatui::style::Style) -> Line<'st
 
 /// A card's bottom edge, as wide as its top.
 fn card_bottom(width: usize) -> Line<'static> {
-    Line::from(Span::styled(
-        format!("╰{}╯", "─".repeat(width.saturating_sub(2))),
-        style::border(),
-    ))
+    Line::from(Span::styled(format!("╰{}╯", "─".repeat(width.saturating_sub(2))), style::border()))
 }
 
 /// One row inside a card. The key waits in the ten-column gutter so every
 /// sentence starts on the same column; a key that fills the gutter still
 /// needs a space before its sentence, or the two read as one word.
 fn card_row(keys: &str, text: &str, inner: usize) -> Line<'static> {
-    let key_cell = if fit::width_of(keys) >= 10 {
-        format!("{keys} ")
-    } else {
-        format!("{keys:<10}")
-    };
+    let key_cell = if fit::width_of(keys) >= 10 { format!("{keys} ") } else { format!("{keys:<10}") };
     let key_cell = fit::head(&key_cell, inner);
     let key_w = fit::width_of(&key_cell);
     let body = fit::head(text, inner.saturating_sub(key_w));
     let used = key_w + fit::width_of(&body);
-    let mut spans = vec![
-        Span::styled("│ ", style::border()),
-        Span::styled(key_cell, style::key()),
-        Span::raw(body),
-    ];
+    let mut spans = vec![Span::styled("│ ", style::border()), Span::styled(key_cell, style::key()), Span::raw(body)];
     if used < inner {
         spans.push(Span::raw(" ".repeat(inner - used)));
     }
@@ -904,10 +627,7 @@ fn card_plain(text: &str, width: usize, paint: ratatui::style::Style) -> Line<'s
     let inner = width.saturating_sub(4);
     let body = fit::head(text, inner);
     let used = fit::width_of(&body);
-    let mut spans = vec![
-        Span::styled("│ ", style::border()),
-        Span::styled(body, paint),
-    ];
+    let mut spans = vec![Span::styled("│ ", style::border()), Span::styled(body, paint)];
     if used < inner {
         spans.push(Span::raw(" ".repeat(inner - used)));
     }

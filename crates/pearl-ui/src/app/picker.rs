@@ -15,9 +15,6 @@ impl App {
     pub fn picker_rows(&self) -> Vec<String> {
         match self.pick_kind {
             Pick::Effort => {
-                // A rung the endpoint refused keeps its row and gains a word.
-                // Deleting it would hide the one thing this screen knows that
-                // the human does not: why the word they want is not in force.
                 let refused = self.settings.refused();
                 let dialect = self.settings.dialect();
                 let mut rows = vec![String::from("auto")];
@@ -32,28 +29,41 @@ impl App {
                 }
                 rows
             }
-            Pick::Window => Settings::windows()
-                .iter()
-                .map(|w| format!("{}k", w / 1000))
-                .collect(),
+            Pick::Window => Settings::windows().iter().map(|w| format!("{}k", w / 1000)).collect(),
+            Pick::Lines => {
+                let mut rows = vec![
+                    format!("{}view: all lines (parallel queues)", if self.line_view == LineView::All { "*" } else { " " }),
+                    format!("{}view: running lines only", if self.line_view == LineView::Running { "*" } else { " " }),
+                ];
+                rows.extend(self.queue.lines().into_iter().map(|line| {
+                    let default = Some(line.id) == Some(self.queue.default_line());
+                    let active = self.active_line == Some(line.id);
+                    let rows = self.queue.view().iter().filter(|n| n.line == Some(line.id)).count();
+                    let worktree = if line.path.is_empty() && line.branch.is_empty() {
+                        String::from("launch root")
+                    } else if line.path.is_empty() {
+                        String::from("pending (first run)")
+                    } else {
+                        line.path.clone()
+                    };
+                    format!(
+                        "{}{} line:{} · branch ⎇ {} · wt ▣ {} · {} row(s){}{}",
+                        if active { "* " } else { "  " },
+                        if default { "default" } else { "       " },
+                        line.name,
+                        line.branch,
+                        worktree,
+                        rows,
+                        if default { "" } else { " · merge: git merge " },
+                        if default { "" } else { line.branch.as_str() },
+                    )
+                }));
+                rows
+            }
             Pick::Model => self.model_rows(),
             Pick::Endpoint(_) => {
-                // The rows are what the eye reads, so the empty address is
-                // spelled out here and read back as empty on Enter.
-                let rows: Vec<(String, String, Option<&str>)> = self
-                    .endpoint_choices()
-                    .iter()
-                    .map(|e| self.endpoint_row(e))
-                    .collect();
-                // The house is the first column and every row has one, so the
-                // column is as wide as the longest name in this list rather
-                // than a guess. Addresses line up under each other for the
-                // same reason: the eye reads a column, not a paragraph.
-                let width = rows
-                    .iter()
-                    .map(|(house, _, _)| crate::fit::width_of(house))
-                    .max()
-                    .unwrap_or(0);
+                let rows: Vec<(String, String, Option<&str>)> = self.endpoint_choices().iter().map(|e| self.endpoint_row(e)).collect();
+                let width = rows.iter().map(|(house, _, _)| crate::fit::width_of(house)).max().unwrap_or(0);
                 let mut lines: Vec<String> = rows
                     .iter()
                     .map(|(house, address, note)| {
@@ -64,8 +74,6 @@ impl App {
                         }
                     })
                     .collect();
-                // The last row is not an address at all: it is the act of
-                // naming one the list does not have.
                 lines.push(String::from("enter an address of your own"));
                 lines
             }
@@ -89,13 +97,7 @@ impl App {
             rows.push(c.endpoint.clone());
         }
         rows.push(String::new());
-        // The launch endpoint answers to the first row: offering the address it
-        // sends to a second time, under its URL, would be two rows for one
-        // place -- and the eye would have no way to know they are the same.
         let launch = pearl_settings::catalog::normalize_endpoint(&self.launch);
-        // The machines a key already exists for come before the houses the
-        // human has not paid: the list is a list of places they can go, and
-        // these are the ones they have already been to.
         for address in &self.suggested {
             if address != &launch && !rows.contains(address) {
                 rows.push(address.clone());
@@ -119,26 +121,12 @@ impl App {
     pub(super) fn endpoint_row(&self, endpoint: &str) -> (String, String, Option<&'static str>) {
         if endpoint.is_empty() {
             let launch = pearl_settings::catalog::normalize_endpoint(&self.launch);
-            // Which address the launch endpoint is, when this surface was
-            // told: a row that says only "the launch" makes the human guess.
             return match launch.is_empty() {
                 true => (String::from("-"), String::from("the launch endpoint"), None),
-                false => (
-                    self.house(&launch),
-                    pearl_settings::catalog::wire_url(&launch),
-                    Some("the launch endpoint"),
-                ),
+                false => (self.house(&launch), pearl_settings::catalog::wire_url(&launch), Some("the launch endpoint")),
             };
         }
-        // The list shows where the request goes, not the half of it the
-        // config stores: `/chat/completions` is what the provider appends,
-        // and an address the eye cannot see the end of is one it has to
-        // trust.
-        (
-            self.house(endpoint),
-            pearl_settings::catalog::wire_url(endpoint),
-            None,
-        )
+        (self.house(endpoint), pearl_settings::catalog::wire_url(endpoint), None)
     }
 
     /// The house an address belongs to, as one word the human already meets in
@@ -153,41 +141,27 @@ impl App {
     /// the first press a jump.
     pub(crate) fn picker_start(&self) -> usize {
         match self.pick_kind {
-            Pick::Model => self
-                .settings
-                .candidates()
-                .iter()
-                .position(|c| *c == self.settings.chosen())
-                .unwrap_or(0),
+            Pick::Model => self.settings.candidates().iter().position(|c| *c == self.settings.chosen()).unwrap_or(0),
             Pick::Effort => {
                 let word = self.settings.effort().map(|e| e.as_str()).unwrap_or("auto");
-                // The row may carry its reason after the word, so the word is
-                // what is compared, not the line.
-                self.picker_rows()
-                    .iter()
-                    .position(|r| r.split_whitespace().next() == Some(word))
-                    .unwrap_or(0)
+                self.picker_rows().iter().position(|r| r.split_whitespace().next() == Some(word)).unwrap_or(0)
             }
             Pick::Window => {
                 let now = self.settings.window();
-                Settings::windows()
-                    .iter()
-                    .position(|w| *w == now)
-                    .unwrap_or(0)
+                Settings::windows().iter().position(|w| *w == now).unwrap_or(0)
             }
+            Pick::Lines => match self.line_view {
+                LineView::All => 0,
+                LineView::Running => 1,
+                LineView::Auto => {
+                    let lines = self.queue.lines();
+                    let chosen = self.active_line.or_else(|| self.focused().and_then(|id| self.queue.line_of(id)));
+                    chosen.and_then(|id| lines.iter().position(|l| l.id == id)).unwrap_or(0) + 2
+                }
+            },
             Pick::Endpoint(row) => {
-                let now = row
-                    .and_then(|n| {
-                        self.settings
-                            .candidates()
-                            .get(n)
-                            .map(|c| c.endpoint.clone())
-                    })
-                    .unwrap_or_default();
-                self.endpoint_choices()
-                    .iter()
-                    .position(|e| *e == now)
-                    .unwrap_or(0)
+                let now = row.and_then(|n| self.settings.candidates().get(n).map(|c| c.endpoint.clone())).unwrap_or_default();
+                self.endpoint_choices().iter().position(|e| *e == now).unwrap_or(0)
             }
         }
     }
@@ -207,11 +181,7 @@ impl App {
                     (Some(probe), false) => (probe.0)(&c.endpoint),
                     _ => true,
                 };
-                if found {
-                    c.label()
-                } else {
-                    format!("{}  (no key)", c.label())
-                }
+                if found { c.label() } else { format!("{}  (no key)", c.label()) }
             })
             .collect()
     }
@@ -224,21 +194,22 @@ impl App {
         let style = self.settings.keys();
         let up = matches!(key.code, KeyCode::Up)
             || (style == Keys::Vim && key.code == KeyCode::Char('k'))
-            || (style == Keys::Emacs
-                && key.code == KeyCode::Char('p')
-                && key.modifiers.contains(KeyModifiers::CONTROL));
+            || (style == Keys::Emacs && key.code == KeyCode::Char('p') && key.modifiers.contains(KeyModifiers::CONTROL));
         let down = matches!(key.code, KeyCode::Down)
             || (style == Keys::Vim && key.code == KeyCode::Char('j'))
-            || (style == Keys::Emacs
-                && key.code == KeyCode::Char('n')
-                && key.modifiers.contains(KeyModifiers::CONTROL));
+            || (style == Keys::Emacs && key.code == KeyCode::Char('n') && key.modifiers.contains(KeyModifiers::CONTROL));
         self.notice = None;
+        let page = matches!(key.code, KeyCode::PageDown)
+            || (style != Keys::Plain && key.modifiers.contains(KeyModifiers::CONTROL) && matches!(key.code, KeyCode::Char('d')));
+        let back = matches!(key.code, KeyCode::PageUp)
+            || (style != Keys::Plain && key.modifiers.contains(KeyModifiers::CONTROL) && matches!(key.code, KeyCode::Char('u')));
         match key.code {
-            // The lists wrap: the address list is as long as the houses a
-            // human has heard of, and a cursor that stops at the last row
-            // makes the bottom of it the most expensive row to reach.
             _ if up => self.picker = Some(if at == 0 { rows - 1 } else { at - 1 }),
             _ if down => self.picker = Some((at + 1) % rows),
+            _ if back => self.picker = Some(at.saturating_sub(10)),
+            _ if page => self.picker = Some((at + 10).min(rows - 1)),
+            KeyCode::Home => self.picker = Some(0),
+            KeyCode::End => self.picker = Some(rows - 1),
             KeyCode::Enter => {
                 let said = match self.pick_kind {
                     Pick::Model => self.settings.choose(at + 1).map(|_| String::new()),
@@ -251,9 +222,31 @@ impl App {
                         let size = Settings::windows().get(at).copied().unwrap_or(0);
                         self.settings.apply(&format!("window {size}"))
                     }
+                    Pick::Lines => {
+                        if at < 2 {
+                            self.line_view = if at == 0 { LineView::All } else { LineView::Running };
+                            if self.line_view == LineView::Running
+                                && let Some(first) = self.queue.view_ids().into_iter().find(|id| {
+                                    self.queue.line_of(*id).is_some_and(|line| {
+                                        self.queue.view().iter().any(|n| n.line == Some(line) && n.state == NodeState::Running)
+                                    })
+                                })
+                            {
+                                let _ = self.queue.focus_on(first);
+                            }
+                            self.notice = Some(format!("queue view: {}", self.line_view.as_str()));
+                        } else if let Some(line) = self.queue.lines().into_iter().nth(at - 2) {
+                            self.active_line = Some(line.id);
+                            self.auto_placed = None;
+                            self.line_view = LineView::Auto;
+                            if let Some(first) = self.queue.view_ids().into_iter().find(|id| self.queue.line_of(*id) == Some(line.id)) {
+                                let _ = self.queue.focus_on(first);
+                            }
+                            self.notice = Some(format!("focused line:{}; new tasks go there", line.name));
+                        }
+                        Ok(String::new())
+                    }
                     Pick::Endpoint(row) => {
-                        // Choosing an address moves to the id, and the last
-                        // row is the one address the list cannot name.
                         let choices = self.endpoint_choices();
                         self.picker = None;
                         return match choices.get(at) {
@@ -272,21 +265,47 @@ impl App {
                 self.notice = Some(match said {
                     Ok(s) | Err(s) => s,
                 });
-                // The list stays open -- dropping several rows is one sitting
-                // -- but its cursor cannot point past what is left.
                 let left = self.settings.candidates().len();
                 self.picker = Some(at.min(left.saturating_sub(1)));
             }
             KeyCode::Char('a') if self.pick_kind == Pick::Model => {
-                // One thing on the screen at a time: a list drawn over the
-                // typing line ate every letter the human pressed next, which
-                // is what "a does nothing" looked like.
-                // A row is chosen in two stages: the address first, from the
-                // ones already in use or typed, then the id against it.
                 self.open_picker(Pick::Endpoint(None));
             }
             KeyCode::Char('e') if self.pick_kind == Pick::Model => {
                 self.open_picker(Pick::Endpoint(Some(at)));
+            }
+            KeyCode::Char('m') if self.pick_kind == Pick::Lines => {
+                let line = at.checked_sub(2).and_then(|i| self.queue.lines().into_iter().nth(i));
+                if let (Some(line), Some(id)) = (line, self.focused()) {
+                    if self.queue.get(id).is_some_and(|n| n.state == NodeState::Running) {
+                        self.notice = Some(String::from("line: a running row cannot move; wait for it to settle first"));
+                    } else {
+                        match self.queue.assign_line(id, line.id) {
+                            Ok(()) => {
+                                self.notice = Some(format!(
+                                    "moved focused row to line {} (queue only; git commits stay on the old branch)",
+                                    line.name
+                                ));
+                                self.picker = None;
+                            }
+                            Err(e) => self.notice = Some(format!("line: {e}")),
+                        }
+                    }
+                }
+            }
+            KeyCode::Char('L') if self.pick_kind == Pick::Lines => {
+                self.picker = None;
+                self.create_line();
+            }
+            KeyCode::Char('a') if self.pick_kind == Pick::Lines => {
+                self.line_view = LineView::All;
+                self.picker = None;
+                self.notice = Some(String::from("queue view: all lines"));
+            }
+            KeyCode::Char('r') if self.pick_kind == Pick::Lines => {
+                self.line_view = LineView::Running;
+                self.picker = None;
+                self.notice = Some(String::from("queue view: running lines"));
             }
             KeyCode::Esc | KeyCode::Char('q') => self.picker = None,
             KeyCode::Char('M') if self.pick_kind == Pick::Model => self.picker = None,
@@ -299,9 +318,7 @@ impl App {
     /// The second stage of a candidate row: the id, typed by hand, against
     /// the address just chosen. An empty address is the launch endpoint.
     pub(super) fn open_model_stage(&mut self, row: Option<usize>, endpoint: String) {
-        let model = row
-            .and_then(|n| self.settings.candidates().get(n).map(|c| c.model.clone()))
-            .unwrap_or_default();
+        let model = row.and_then(|n| self.settings.candidates().get(n).map(|c| c.model.clone())).unwrap_or_default();
         let wire;
         let where_ = if endpoint.is_empty() {
             "the launch endpoint"
@@ -318,37 +335,18 @@ impl App {
 
     /// The first stage, typed: an address the list did not have.
     pub(super) fn open_endpoint_stage(&mut self, row: Option<usize>) {
-        let endpoint = row
-            .and_then(|n| {
-                self.settings
-                    .candidates()
-                    .get(n)
-                    .map(|c| c.endpoint.clone())
-            })
-            .unwrap_or_default();
-        self.notice = Some(String::from(
-            "the address this row sends requests to -- two examples:",
-        ));
+        let endpoint = row.and_then(|n| self.settings.candidates().get(n).map(|c| c.endpoint.clone())).unwrap_or_default();
+        self.notice = Some(String::from("the address this row sends requests to -- two examples:"));
         self.mode = Mode::Input(Input::new(InputKind::Endpoint(row), endpoint));
     }
 
     pub(super) fn prompt(&mut self, kind: InputKind) {
-        // One draft at a time: a second one would replace words the human may
-        // still want, so the surface says where they are instead.
         if matches!(self.mode, Mode::Input(_)) {
-            self.notice = Some(String::from(
-                "a draft is open: Tab back to it, or ␛ to drop it",
-            ));
+            self.notice = Some(String::from("a draft is open: Tab back to it, or ␛ to drop it"));
             return;
         }
         let buffer = match &kind {
-            // Rewriting starts from what the task says now: an edit of one
-            // clause is not worth an empty line.
-            InputKind::Redirect(id) => self
-                .queue
-                .get(*id)
-                .map(|n| n.title.clone())
-                .unwrap_or_default(),
+            InputKind::Redirect(id) => self.queue.get(*id).map(|n| n.title.clone()).unwrap_or_default(),
             _ => String::new(),
         };
         self.mode = Mode::Input(Input::new(kind, buffer));
@@ -368,11 +366,7 @@ impl App {
             self.keep_draft(kind, text);
             return;
         }
-        self.keep_draft_saying(
-            InputKind::Append,
-            text,
-            "the words are kept as a new task: Tab back, Enter adds it",
-        );
+        self.keep_draft_saying(InputKind::Append, text, "the words are kept as a new task: Tab back, Enter adds it");
     }
 
     /// Put words back on the line, put down, after the queue refused them.
@@ -385,8 +379,6 @@ impl App {
     }
 
     pub(super) fn keep_draft_saying(&mut self, kind: InputKind, text: String, said: &str) {
-        // A refusal of nothing took nothing: there is no sentence to put back
-        // on the line, and the refusal's own words are the whole of the news.
         if text.trim().is_empty() {
             return;
         }
@@ -409,12 +401,7 @@ impl App {
     pub(super) fn attach_staged(&mut self, id: NodeId, pictures: Vec<StagedImage>) -> usize {
         let mut attached = Vec::new();
         for staged in pictures {
-            let path = std::env::temp_dir().join(format!(
-                "pearl-image-{}-{}-{}",
-                std::process::id(),
-                id,
-                staged.reference.label
-            ));
+            let path = std::env::temp_dir().join(format!("pearl-image-{}-{}-{}", std::process::id(), id, staged.reference.label));
             if std::fs::write(&path, &staged.bytes).is_ok() {
                 let mut reference = staged.reference;
                 reference.path = path;
@@ -426,76 +413,136 @@ impl App {
         }
         let count = attached.len();
         let outcome = self.queue.attach_images(id, attached);
-        if self.did("attach", outcome).is_some() {
-            count
+        if self.did("attach", outcome).is_some() { count } else { 0 }
+    }
+
+    /// One-key `L`: fork a numbered sibling from the active/focused line with
+    /// no prompt. Naming, branch and lazy worktree are all rule-generated.
+    pub(super) fn create_line(&mut self) {
+        let base = self.focused().and_then(|id| self.queue.line_of(id)).or_else(|| Some(self.queue.default_line()));
+        let Some(target) = base.and_then(|id| self.queue.line(id)) else {
+            self.notice = Some(String::from("line: nothing to fork yet"));
+            return;
+        };
+        let (id, name, branch) = self.fork_line(&target);
+        self.active_line = Some(id);
+        self.auto_placed = None;
+        self.flash.flash(format!("line:{id}"));
+        self.notice = Some(format!("created line:{name} · branch ⎇ {branch} · wt pending (first run)"));
+    }
+
+    fn fork_line(&mut self, target: &pearl_core::Line) -> (NodeId, String, String) {
+        let mut n = 2;
+        let mut name = format!("{}-{n}", target.name);
+        while self.queue.lines().iter().any(|l| l.name == name) {
+            n += 1;
+            name = format!("{}-{n}", target.name);
+        }
+        let branch = self.unique_branch(&format!("pearl/{}", self.auto_slug(&name)));
+        let repo = if target.repo.is_empty() {
+            self.line_repos.first().map(|(_, p)| p.to_string_lossy().to_string()).unwrap_or_default()
         } else {
-            0
+            target.repo.clone()
+        };
+        let line = pearl_core::Line::new(&name, repo, "", &branch, &target.base, false);
+        let id = self.queue.add_line(line);
+        (id, name, branch)
+    }
+
+    fn auto_line_for(&mut self, text: &str) -> Option<(NodeId, String)> {
+        if self.settings.flow() == pearl_settings::Flow::Cautious {
+            return None;
+        }
+        let lower = text.to_lowercase();
+        let named: Vec<(String, String)> = self
+            .line_repos
+            .iter()
+            .skip(1)
+            .filter(|(name, _)| lower.contains(&name.to_lowercase()))
+            .map(|(name, path)| (name.clone(), path.to_string_lossy().to_string()))
+            .collect();
+        if named.len() == 1 {
+            let (name, repo) = &named[0];
+            if let Some(line) = self.queue.lines().into_iter().find(|l| l.repo == *repo) {
+                return Some((line.id, format!("auto line:{}", line.name)));
+            }
+            let branch = self.unique_branch(&format!("pearl/{}", self.auto_slug(name)));
+            let line = pearl_core::Line::new(name, repo, "", &branch, "", false);
+            let id = self.queue.add_line(line);
+            return Some((id, format!("auto line:{name} · branch ⎇ {branch}")));
+        }
+        let target = self.target_line().and_then(|id| self.queue.line(id))?;
+        let busy = self.queue.view().iter().any(|n| n.line == Some(target.id) && n.state == NodeState::Running);
+        if !busy || self.active_line.is_some() {
+            return None;
+        }
+        let (id, name, _) = self.fork_line(&target);
+        Some((id, format!("line:{} is running: forked line:{name}", target.name)))
+    }
+
+    fn auto_slug(&self, name: &str) -> String {
+        let slug: String =
+            name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c.to_ascii_lowercase() } else { '-' }).collect();
+        let slug = slug.trim_matches('-').to_string();
+        if slug.is_empty() { String::from("line") } else { slug }
+    }
+
+    fn unique_branch(&self, wanted: &str) -> String {
+        let lines = self.queue.lines();
+        if !lines.iter().any(|l| l.branch == wanted) {
+            return wanted.to_string();
+        }
+        let mut n = 2;
+        loop {
+            let candidate = format!("{wanted}-{n}");
+            if !lines.iter().any(|l| l.branch == candidate) {
+                return candidate;
+            }
+            n += 1;
         }
     }
 
     pub(super) fn commit_input(&mut self) {
         self.completion = None;
         self.picture_picker = false;
-        // `did` clears the notice on a successful verb. A repeated picture is
-        // a fact about the bytes, not about the last key, so carry it past
-        // the commit instead of letting the ordinary attachment line bury it.
-        let repeat_notice = self
-            .notice
-            .clone()
-            .filter(|said| said.contains("earlier row"));
+        let repeat_notice = self.notice.clone().filter(|said| said.contains("earlier row"));
         let Mode::Input(input) = std::mem::replace(&mut self.mode, Mode::Normal) else {
             return;
         };
         let aim = input.kind.aim();
         let pictures = input.pictures.clone();
         let answering = matches!(input.kind, InputKind::Answer(_));
-        // An answer wakes the runner. Attach before that wake, or the round
-        // can ask for the picture in the same breath the human supplied it.
-        let early = if answering {
-            aim.map(|id| self.attach_staged(id, pictures.clone()))
-                .unwrap_or(0)
-        } else {
-            0
-        };
+        let early = if answering { aim.map(|id| self.attach_staged(id, pictures.clone())).unwrap_or(0) } else { 0 };
         let mut text = input.draft.into_text();
         if answering && text.trim().is_empty() && !pictures.is_empty() {
-            let names = pictures
-                .iter()
-                .map(|p| format!("图{} {}", p.reference.label, p.reference.name))
-                .collect::<Vec<_>>()
-                .join(", ");
+            let names = pictures.iter().map(|p| format!("图{} {}", p.reference.label, p.reference.name)).collect::<Vec<_>>().join(", ");
             text = format!("here is the picture: {names}");
         }
         match input.kind {
-            InputKind::Append => {
-                // `a` lands just after the row under the cursor (at the end
-                // when nothing is focused), on the default line.
-                self.place_in_view("append", Request::task(text), Position::After);
-            }
-            InputKind::InsertNow => {
-                // `i` puts the row at the front of the list, the place the
-                // next round will read first.
-                self.place_in_view("insert", Request::task(text), Position::Now);
+            InputKind::Append | InputKind::InsertNow => {
+                let append = matches!(input.kind, InputKind::Append);
+                let auto = if self.active_line.is_none() { self.auto_line_for(&text) } else { None };
+                let mut request = Request::task(text);
+                request.line = auto.as_ref().map(|(id, _)| *id).or_else(|| self.target_line());
+                let was_auto = auto.is_some();
+                self.place_in_view(if append { "append" } else { "insert" }, request, if append { Position::After } else { Position::Now });
+                self.auto_placed = if was_auto { self.focused() } else { None };
+                if let Some((_, said)) = auto
+                    && let Some(note) = self.notice.take()
+                {
+                    self.notice = Some(format!("{note} · {said}"));
+                }
             }
             InputKind::Steer(id) => {
                 let outcome = self.queue.steer(id, text.clone());
                 if self.did("steer", outcome).is_none() {
-                    // The task changed while the words were being typed: the
-                    // refusal is the news, not a reason to eat the sentence.
                     self.keep_aimed_draft(InputKind::Steer(id), id, text);
                 }
             }
             InputKind::Answer(id) => {
-                // Answering ends the refusal: the next question this task
-                // asks is a new one, and refusing it too would be silencing
-                // a conversation the human just joined.
                 self.declined.retain(|held| *held != id);
                 let outcome = self.queue.answer(id, text.clone());
                 if self.did("answer", outcome).is_none() {
-                    // The row moved while the answer was being written. Undo
-                    // the early attachment and put the whole draft back: a
-                    // human who pasted a picture must not have to find it
-                    // again on disk.
                     if early > 0 {
                         for staged in &pictures {
                             let _ = self.queue.detach_image(id, &staged.reference.label);
@@ -530,37 +577,28 @@ impl App {
                 }
             }
             InputKind::Endpoint(row) if text.trim().is_empty() || text.trim() == "-" => {
-                // Nothing typed is the launch endpoint: the second stage must
-                // still be reachable, because a model id alone is the row a
-                // human adds most often.
                 self.open_model_stage(row, String::new());
             }
-            InputKind::Endpoint(row) => {
-                // The address is read, not parsed: a whole request URL, a
-                // missing scheme, or another API's path all name a base, and
-                // the human is told what it became. Only an address pearl
-                // cannot speak to at all sends them back to the list.
-                match pearl_settings::catalog::complete_endpoint(text.trim()) {
-                    Err(why) => {
+            InputKind::Endpoint(row) => match pearl_settings::catalog::complete_endpoint(text.trim()) {
+                Err(why) => {
+                    self.notice = Some(why);
+                    self.open_picker(Pick::Endpoint(row));
+                }
+                Ok(done) => match pearl_settings::catalog::protocol_complaint(&done.endpoint) {
+                    Some(why) => {
                         self.notice = Some(why);
                         self.open_picker(Pick::Endpoint(row));
                     }
-                    Ok(done) => match pearl_settings::catalog::protocol_complaint(&done.endpoint) {
-                        Some(why) => {
-                            self.notice = Some(why);
-                            self.open_picker(Pick::Endpoint(row));
+                    None => {
+                        let note = done.note;
+                        self.open_model_stage(row, done.endpoint);
+                        if let Some(note) = note {
+                            let asked = self.notice.take().unwrap_or_default();
+                            self.notice = Some(format!("{note}; {asked}"));
                         }
-                        None => {
-                            let note = done.note;
-                            self.open_model_stage(row, done.endpoint);
-                            if let Some(note) = note {
-                                let asked = self.notice.take().unwrap_or_default();
-                                self.notice = Some(format!("{note}; {asked}"));
-                            }
-                        }
-                    },
-                }
-            }
+                    }
+                },
+            },
             InputKind::ModelOf { row, endpoint } => {
                 if text.trim().is_empty() {
                     self.notice = Some(String::from("a candidate needs a model id"));
@@ -571,11 +609,6 @@ impl App {
                     None => format!("add {} {}", dash(&endpoint), text.trim()),
                 };
                 match self.settings.apply(&line) {
-                    // The notice names the resolved row -- `openai/gpt-4o`
-                    // -- so the human sees what the endpoint made of it. A row
-                    // just added is the row the human meant to use: it becomes
-                    // the choice here, because the alternative is a second
-                    // trip through a list whose new row is at the bottom.
                     Ok(said) => {
                         self.notice = Some(match row {
                             None => {
@@ -592,11 +625,6 @@ impl App {
                 }
             }
         }
-        // Staged pictures become row facts only when the words land. A row
-        // that refused the steering kept its draft, so its pictures stay in
-        // memory with the words rather than being copied to disk somewhere
-        // the human cannot see. An answer attached them before the wake and
-        // is counted already.
         let attached = if early > 0 {
             early
         } else if !pictures.is_empty()
@@ -620,17 +648,13 @@ impl App {
     /// says and the cursor goes with it. Leaving the cursor behind meant the
     /// report beside the list described the task before the one just typed.
     pub(super) fn place_in_view(&mut self, verb: &str, request: Request, position: Position) {
-        // Words typed here are the human's to start: the row lands waiting so
-        // a list can be composed before any of it is paid for.
         let outcome = self.queue.place_held(request, position);
         let landed = outcome.as_ref().ok().map(|(id, _)| *id);
         if let Some(id) = landed {
             let _ = self.queue.focus_on(id);
         }
         let waits = landed.and_then(|id| self.queue.get(id)).is_some_and(|n| {
-            n.state == NodeState::Paused
-                || (n.state == NodeState::Queued && n.held)
-                || n.state == NodeState::AwaitingInput
+            n.state == NodeState::Paused || (n.state == NodeState::Queued && n.held) || n.state == NodeState::AwaitingInput
         });
         let said = match verb {
             "append" => "added",
@@ -651,11 +675,7 @@ impl App {
     /// `q` and `C-c` read this so neither can walk out on a runner that is
     /// working.
     pub(super) fn running_tasks(&self) -> usize {
-        self.queue
-            .view()
-            .iter()
-            .filter(|n| n.state == NodeState::Running)
-            .count()
+        self.queue.view().iter().filter(|n| n.state == NodeState::Running).count()
     }
 
     /// Leave now when nothing is in flight; otherwise the first press starts

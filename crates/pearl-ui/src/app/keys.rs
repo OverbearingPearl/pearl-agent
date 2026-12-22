@@ -10,9 +10,6 @@ impl App {
     /// Handle one key. Pure: mutates state, returns nothing, needs no terminal.
     /// What this run pressed, as one line of JSON.
     pub fn usage_json(&self) -> String {
-        // Serialised, not spelled: a key that contains a quote would otherwise
-        // write a line no reader can parse, and a report that cannot parse a
-        // line reports zero presses for that key without saying so.
         serde_json::to_string(&self.usage).unwrap_or_else(|_| String::from("{}"))
     }
 
@@ -26,47 +23,21 @@ impl App {
     /// task under it is still the same task.
     pub(super) fn answer_key(&mut self, key: KeyEvent) {
         let mut key = spelled(key);
-        // A key while the draft has the keyboard is a character in a sentence,
-        // not a binding: `pearl-emacs` and `pearl-vim` are the ones reading it,
-        // and counting `e` because a word contained one would make the report
-        // a census of the alphabet. It is also the one place a full-width
-        // character is text rather than a command.
         if !matches!(&self.mode, Mode::Input(input) if input.focused) {
             key = super::ime(key);
             let counted = named(key);
             *self.usage.entry(counted).or_insert(0) += 1;
         }
-        // The one chord the surface answers, and it answers it from every
-        // screen. It backs out one step before it leaves: a shell kills the
-        // line with C-c and so does an editor, and a human half-way through a
-        // title did not ask to lose the log. Nothing open means nothing
-        // to back out of, and then it quits. A focused plain field is the
-        // exception: C-c is its copy, and Esc backs out of the draft instead.
-        let plain_copy = matches!(&self.mode, Mode::Input(input) if input.focused)
-            && self.settings.keys() == Keys::Plain;
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && !meta(key.modifiers)
-            && key.code == KeyCode::Char('c')
-            && !plain_copy
-        {
+        let plain_copy = matches!(&self.mode, Mode::Input(input) if input.focused) && self.settings.keys() == Keys::Plain;
+        if key.modifiers.contains(KeyModifiers::CONTROL) && !meta(key.modifiers) && key.code == KeyCode::Char('c') && !plain_copy {
             self.back_out();
             return;
         }
-        // A list on the screen owns the keys, and a draft put down is not a
-        // draft being typed: `Tab` parks the typing line with its words kept,
-        // and the mode it leaves behind is still `Input`, only unfocused.
-        // Asking for `Mode::Normal` here let the list be drawn and every key
-        // after it fall through to the queue, so the cursor went somewhere the
-        // human could not see and `␛` closed nothing. The rule is the one the
-        // press count above already uses: a focused draft is typing, anything
-        // else is the surface.
         if self.picker.is_some() && !matches!(&self.mode, Mode::Input(input) if input.focused) {
             self.handle_picker_key(key);
             return;
         }
         if self.help {
-            // The screen is taller than the terminal, so the moving keys move
-            // through it; anything else is the human done reading.
             if !self.scroll_help(key) {
                 self.help = false;
                 self.help_at = 0;
@@ -74,8 +45,6 @@ impl App {
             return;
         }
         if self.telemetry {
-            // The dashboard is a page of readings, not a mode: its own motion
-            // keys scroll and Tab changes the span; anything else closes it.
             if !self.scroll_telemetry(key) {
                 self.telemetry = false;
                 self.telemetry_at = 0;
@@ -83,10 +52,6 @@ impl App {
             return;
         }
         if self.read {
-            // The document open on this screen is worth taking whole: a copy
-            // made from here is the words and not the keys that scrolled
-            // them. The screen stays open so the human can read and copy
-            // without opening it again.
             if key.code == KeyCode::Char('y') && key.modifiers.is_empty() {
                 let doc = match &self.read_text {
                     Some(text) => text.clone(),
@@ -117,32 +82,14 @@ impl App {
             self.telemetry_at = 0;
             return;
         }
-        // `M-1`..`M-3`: the moves the answer offered, put in the line the human
-        // sends from. Answered here rather than in `handle_normal_key` because
-        // the offer is the surface's own, like `C-c` and `Tab`: it means the
-        // same thing whether the human is reading the queue or half-way through
-        // a sentence, and a key that only worked from one of those would be a
-        // key nobody learns.
         if let Some(n) = move_key(key) {
             self.take_move(n);
             return;
         }
-        // `C-M-i` reads a picture off the clipboard. It is the host's, not an
-        // editor's: the clipboard belongs to the surface holding the human's
-        // key. Answered here, before the mode split, so a key pressed with no
-        // draft open says where to press instead of being swallowed by the
-        // queue. Checked with the raw key so a differently-spelled chord still
-        // reaches it.
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && key.modifiers.contains(KeyModifiers::ALT)
-            && key.code == KeyCode::Char('i')
-        {
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.modifiers.contains(KeyModifiers::ALT) && key.code == KeyCode::Char('i') {
             self.paste_picture();
             return;
         }
-        // A numbered removal is waiting for its label. The digit is not a
-        // word: it answers the picture the human just asked to take back, and
-        // consuming it here keeps it out of every editor's draft (ADR 113).
         if self.picture_picker {
             if key.code == KeyCode::Esc && key.modifiers.is_empty() {
                 self.picture_picker = false;
@@ -158,14 +105,7 @@ impl App {
             }
             self.picture_picker = false;
         }
-        // `C-M-k` is the undo of `C-M-i`: take the last picture back off the
-        // draft. With three or more the last is not necessarily the wrong
-        // one, so the key asks for a label first; with two or fewer the old
-        // last-in-first-out undo is still the shortest answer (ADR 109, 113).
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && key.modifiers.contains(KeyModifiers::ALT)
-            && key.code == KeyCode::Char('k')
-        {
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.modifiers.contains(KeyModifiers::ALT) && key.code == KeyCode::Char('k') {
             let count = match &self.mode {
                 Mode::Input(input) => input.pictures.len(),
                 _ => 0,
@@ -191,19 +131,10 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = meta(key.modifiers);
         let style = self.settings.keys();
-        // One rule across every style: the plain key acts on the queue and Alt
-        // acts on the report. The region is an argument of the keypress, not a
-        // mode the surface remembers. What is universal here is only what all
-        // three editors really share -- arrows and page keys. Letters belong to
-        // the style that owns them: j/k in a plain legend is a vim key wearing
-        // the wrong clothes.
         let plain = matches!(style, Keys::Plain);
         let qpage = self.queue_page.get() as isize;
         let rpage = self.report_page.get() as isize;
         match key.code {
-            // Plain, these are the three panes; under Alt they are the three
-            // moves the answer ended with, which is a different question: the
-            // layout is where you look, a move is what you say next.
             KeyCode::Char('1') if !alt => return self.take_layout(Panes::Queue),
             KeyCode::Char('2') if !alt => return self.take_layout(Panes::Report),
             KeyCode::Char('3') if !alt => return self.take_layout(Panes::Split),
@@ -211,10 +142,6 @@ impl App {
             KeyCode::Up if !alt => return self.queue_line(-1),
             KeyCode::Down if alt => return self.report_line(1),
             KeyCode::Up if alt => return self.report_line(-1),
-            // The four keys that sit outside the letters belong to the plain
-            // keyboard. Vim and emacs reach the same places from the home row
-            // -- `gg`/`G`, `M-/`/`M-\` -- and a style that taught both would
-            // be teaching a hand that never leaves the letters to leave them.
             KeyCode::PageDown if !alt && plain => return self.queue_line(qpage),
             KeyCode::PageUp if !alt && plain => return self.queue_line(-qpage),
             KeyCode::PageDown if alt && plain => return self.report_line(rpage),
@@ -246,13 +173,8 @@ impl App {
                     self.report_end();
                     return true;
                 }
-                // vim scrolls the window that holds the cursor, and the cursor
-                // is carried with it -- which is what queue_line does.
                 KeyCode::Char('d') if ctrl && !alt => return self.queue_line(qpage / 2),
                 KeyCode::Char('u') if ctrl && !alt => return self.queue_line(-qpage / 2),
-                // Bare, not under Ctrl: the row has to name the key a hand
-                // presses, and C-f/C-b would have been a second name for the
-                // same motion that the legend had no room for.
                 KeyCode::Char('f') if !alt && !ctrl => return self.queue_line(qpage),
                 KeyCode::Char('b') if !alt && !ctrl => return self.queue_line(-qpage),
                 KeyCode::Char('d') if ctrl && alt => return self.report_line(rpage / 2),
@@ -279,25 +201,13 @@ impl App {
                 KeyCode::Char('p') if ctrl => return self.queue_line(-1),
                 KeyCode::Char('v') if ctrl && !alt => return self.queue_line(qpage),
                 KeyCode::Char('v') if alt && !ctrl => return self.queue_line(-qpage),
-                // scroll-other-window: emacs already has the report's page as
-                // a command of its own rather than a focus to switch first.
-                // Down is one control byte, so this chord arrives everywhere.
                 KeyCode::Char('v') if ctrl && alt => return self.report_line(rpage),
-                // Up needs Shift beside Ctrl, which a terminal without the
-                // encoding drops. There the letter carries the shift instead,
-                // the spelling vim's report page already uses.
                 KeyCode::Char('V') if ctrl && alt => return self.report_line(-rpage),
                 KeyCode::Char('P') if alt && !self.keys_capable => return self.report_line(-rpage),
                 KeyCode::Char('n') if alt => return self.report_line(1),
                 KeyCode::Char('p') if alt => return self.report_line(-1),
-                // The queue's ends, the way nano spells them: two letters a
-                // hand already rests on, one for each end. Home and End are
-                // the plain keyboard's keys, and emacs reaches them here.
                 KeyCode::Char('/') if alt => return self.queue_line(isize::MIN / 2),
                 KeyCode::Char('\\') if alt => return self.queue_line(isize::MAX / 2),
-                // The report's ends. `C-M-<` is one keystroke only where the
-                // encoding says so; elsewhere Alt and the bracket is the same
-                // motion.
                 KeyCode::Char('<') if alt && ctrl => self.report_oldest(),
                 KeyCode::Char('>') if alt && ctrl => self.report_end(),
                 KeyCode::Char('<') if alt => self.report_oldest(),
@@ -370,9 +280,6 @@ impl App {
             MouseEventKind::ScrollUp => -1,
             _ => return false,
         };
-        // A screen that replaced the panes owns the wheel. Routing by a rect
-        // left behind by the last normal frame would scroll a window nobody
-        // can see.
         if self.help || self.read || self.telemetry || self.picker.is_some() {
             return false;
         }
@@ -407,21 +314,12 @@ impl App {
     }
 
     pub(super) fn handle_normal_key(&mut self, key: KeyEvent) {
-        // A remark is the answer to the last act, so the next key ends it. A
-        // line that waits for a particular key to clear it says the wrong
-        // thing about everything that happened in between.
         self.notice = None;
         if self.handle_motion(key) {
             return;
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = meta(key.modifiers);
-        // Every arm below is a bare key. A chord that arrives wearing a letter
-        // is not one: a terminal speaking the kitty encoding sends C-M-v as a
-        // single `Char('v')`, and read as a letter it opened the request
-        // screen; through `\\` it changed the keyboard itself, and every letter
-        // after that was typed into a prompt nobody asked for. C-c is answered
-        // before any mode is consulted, so it never reaches this point.
         if ctrl || alt {
             return;
         }
@@ -430,20 +328,12 @@ impl App {
                 self.request_quit();
             }
             KeyCode::Char('X') => {
-                self.notice = Some(String::from(
-                    "scope: name a path to take back from git's ignore rules",
-                ));
+                self.notice = Some(String::from("scope: name a path to take back from git's ignore rules"));
                 self.prompt(InputKind::Scope);
             }
             KeyCode::Char('S') => self.save_requested = true,
-            // `B` asks the house of the selected row for its balance again,
-            // ignoring the TTL. The fetcher hears it on its next tick; no key
-            // is read or held on this side of the wire.
             KeyCode::Char('B') => {
-                let house = self
-                    .balance_house
-                    .clone()
-                    .unwrap_or_else(|| self.settings.endpoint());
+                let house = self.balance_house.clone().unwrap_or_else(|| self.settings.endpoint());
                 let house = pearl_settings::catalog::house_of(&house).unwrap_or(house);
                 if pearl_balance::supports(&house) {
                     if let Some(signal) = &self.balance_signal {
@@ -454,15 +344,12 @@ impl App {
                     self.notice = Some(String::from("balance: this house publishes none"));
                 }
             }
-            KeyCode::Char('m') => self.settings.cycle_model(),
+            KeyCode::Char('m') => {
+                self.settings.cycle_model();
+                self.flash.flash("model");
+            }
             KeyCode::Char('M') => self.open_picker(Pick::Model),
             KeyCode::Char('E') => self.open_picker(Pick::Effort),
-            // The same gesture as `e`, on the other knob: a key that stays
-            // put says why, or the human presses it eight more times. The
-            // ladder has eight distinct sizes and a size set by hand joins
-            // at the front, so a ladder of one is the only way this key can
-            // stand still -- said here so a shorter ladder can never become
-            // a silent key rather than a wrongly silent one.
             KeyCode::Char('w') => {
                 let was = self.settings.window();
                 self.settings.cycle_window();
@@ -477,10 +364,6 @@ impl App {
             KeyCode::Char('T') => self.toggle_thinking(),
             KeyCode::Char('\\') => self.settings.cycle_keys(),
             KeyCode::Char(':') => self.prompt(InputKind::Config),
-            // A draft that has lost the caret is still there, and this is the
-            // key that says so. With nothing written there is nothing to go
-            // back to, and a key that pretends otherwise leaves the human
-            // pressing it.
             KeyCode::Tab => {
                 if matches!(self.mode, Mode::Input(_)) {
                     if let Mode::Input(input) = &mut self.mode {
@@ -493,43 +376,32 @@ impl App {
             }
             KeyCode::Char('y') => self.yank_document("copy"),
             KeyCode::Esc => {
-                // A question still out is a wait, and a wait is the one thing
-                // here the human can end without losing anything: nothing was
-                // queued, so nothing is thrown away. It comes before the
-                // draft's meaning, but not while words are being typed, where
-                // Escape is already the key that lets a sentence go.
                 if matches!(self.mode, Mode::Input(_)) {
-                    // A draft that lost the caret is still the human's words,
-                    // so Escape is how they are let go; nothing else on the
-                    // surface throws them away.
                     self.mode = Mode::Normal;
                     self.notice = Some(String::from("the draft was dropped"));
                 } else {
                     self.notice = None;
                 }
             }
-            // One pair of keys for one act: putting words in a place. With a
-            // task in the hand the words are the task; without one they are a
-            // line typed now.
             KeyCode::Char('a') => self.prompt(InputKind::Append),
             KeyCode::Char('i') => self.prompt(InputKind::InsertNow),
+            KeyCode::Char('L') => self.create_line(),
+            KeyCode::Char('A') => {
+                let flow = self.settings.toggle_flow();
+                self.flash.flash("flow");
+                self.notice = Some(format!("mode {}", flow.as_str()));
+            }
+            KeyCode::Char('l') => self.open_picker(Pick::Lines),
             KeyCode::Char('s') => {
                 if let Some(id) = self.target("steer") {
                     match self.queue.get(id).map(|n| n.state) {
                         Some(NodeState::AwaitingInput) => self.prompt(InputKind::Answer(id)),
-                        Some(NodeState::Queued) | Some(NodeState::Running) => {
-                            self.prompt(InputKind::Steer(id))
-                        }
+                        Some(NodeState::Queued) | Some(NodeState::Running) => self.prompt(InputKind::Steer(id)),
                         Some(found) => self.refused("steer", pearl_core::Verb::Steer, id, found),
                         None => {}
                     }
                 }
             }
-            // The row cuts a long request where the glass ends; the whole of
-            // it is one key away rather than nowhere.
-            // Vim's `f` pages the queue, so the same verb is also reachable
-            // with `F` there. The help and the row name whichever key the
-            // style can actually press.
             KeyCode::Char('f') | KeyCode::Char('F') => {
                 if let Some(id) = self.target("files") {
                     self.files_requested = Some(id);
@@ -541,36 +413,19 @@ impl App {
                 self.read_text = None;
                 self.read_title = None;
             }
-            // Rewrite the focused task where it stands: it keeps its place on
-            // the list and the work already done on it. The rename used to sit
-            // on `⏎`, which the queue's own group already means "go inside
-            // this task" -- one key cannot be two promises.
             KeyCode::Char('r') => {
                 if let Some(id) = self.target("rewrite") {
-                    // A settled task has nothing to rewrite: the line would
-                    // take words the queue then hands back.
                     match self.queue.get(id).map(|n| n.state) {
-                        Some(NodeState::Queued)
-                        | Some(NodeState::Running)
-                        | Some(NodeState::Paused)
-                        | Some(NodeState::AwaitingInput) => self.prompt(InputKind::Redirect(id)),
-                        Some(found) => {
-                            self.refused("rewrite", pearl_core::Verb::Rewrite, id, found)
+                        Some(NodeState::Queued) | Some(NodeState::Running) | Some(NodeState::Paused) | Some(NodeState::AwaitingInput) => {
+                            self.prompt(InputKind::Redirect(id))
                         }
+                        Some(found) => self.refused("rewrite", pearl_core::Verb::Rewrite, id, found),
                         None => {}
                     }
                 }
             }
-            // One job: the effort key steps the effort whether or not a task
-            // is in the hand. Enter opens the hand, where the footer says so.
             KeyCode::Char('e') => {
-                // A key that stays put without a word is a key the human
-                // presses four more times. It can stay put for two reasons:
-                // the endpoint has no thinking setting at all (DeepSeek's
-                // dialect is `Silent`), or every rung this one takes was
-                // refused. Either way the notice says which, in the words
-                // the list marks its own rows with, so the stepping key
-                // and the list never tell different stories.
+                self.flash.flash("effort");
                 let was = self.settings.effort();
                 self.settings.cycle_effort();
                 if self.settings.effort() == was {
@@ -578,37 +433,21 @@ impl App {
                     let why = if dialect.rungs().is_empty() {
                         dialect.describe()
                     } else {
-                        String::from(
-                            "every rung this endpoint takes was refused; `refused clear` forgets them",
-                        )
+                        String::from("every rung this endpoint takes was refused; `refused clear` forgets them")
                     };
                     self.notice = Some(format!("effort: nothing to step to -- {why}"));
                 }
             }
-            // One key for one state: a task that is running or waiting stops,
-            // and a task that is stopped goes on. Two keys said the same thing
-            // and made the human read the row to know which one applied.
             KeyCode::Char(' ') => {
                 if let Some(id) = self.target("pause") {
                     let stopped = matches!(
                         self.queue.get(id).map(|n| (n.state, n.held)),
                         Some((NodeState::Paused, _)) | Some((NodeState::Queued, true))
                     );
-                    let outcome = if stopped {
-                        self.queue.run(id)
-                    } else {
-                        self.queue.hold(id, "")
-                    };
+                    let outcome = if stopped { self.queue.run(id) } else { self.queue.hold(id, "") };
                     self.did("pause", outcome);
                 }
             }
-            // One key for the row in front of the cursor, and the row says
-            // which reading it is. A finished row is reading material, not
-            // work: stopping it takes the row away instead of refusing, so the
-            // list can be cleared without another key. The reading comes from
-            // `c_verb`, the same question the row's own word is drawn from --
-            // this key used to decide by state alone, so on a finished row it
-            // took the row apart while the row said `cancel`.
             KeyCode::Char('c') => {
                 if let Some(id) = self.target("cancel") {
                     match self.c_verb(id) {
@@ -628,9 +467,6 @@ impl App {
                 }
             }
             KeyCode::Char('!') => {
-                // No row is chosen: the key is about every line, resuming the
-                // paused work and waiting questions in all of them while the
-                // held `⋄` rows that have not begun stay where they are.
                 let resumed = self.queue.resume_stopped();
                 self.notice = Some(resume_said(&resumed));
             }
@@ -672,11 +508,7 @@ impl App {
         if style == Keys::Vim && vim != pearl_vim::Mode::Insert {
             return map;
         }
-        // `C-j` is a line feed on the wire; a terminal that cannot tell the
-        // two apart sends it as `⏎` with Control, and one that can sends `j`.
-        map.bind(Key::shift_enter(), Command::Break)
-            .bind(Key::enter().ctrl(), Command::Break)
-            .bind(Key::ch('j').ctrl(), Command::Break)
+        map.bind(Key::shift_enter(), Command::Break).bind(Key::enter().ctrl(), Command::Break).bind(Key::ch('j').ctrl(), Command::Break)
     }
 
     /// A key while the caret is in the draft. The style decides what the keys
@@ -685,37 +517,19 @@ impl App {
     /// the bargain: it hands the key over, and it does the two things an
     /// editor cannot do alone -- hand the form in, put it down when told.
     pub(super) fn handle_input_key(&mut self, key: KeyEvent) {
-        // A Command/Windows/Super chord belongs to the terminal or the window
-        // manager: it is never text, and typing it would put a letter in the
-        // draft that the human never saw themselves press.
-        if key
-            .modifiers
-            .intersects(KeyModifiers::SUPER | KeyModifiers::HYPER | KeyModifiers::META)
-        {
+        if key.modifiers.intersects(KeyModifiers::SUPER | KeyModifiers::HYPER | KeyModifiers::META) {
             return;
         }
-        // The shared clipboard is asked before any editor: the style's native
-        // paste key (vim's `p`/`P`, emacs's `C-y`) carries OS words or pixels
-        // into the draft, and an editor that keeps its own register still owns
-        // every other key (ADR 110).
         if self.try_clipboard_paste(key) {
             return;
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let key = as_key(key, ctrl, alt);
-        // `Tab` is the surface's own in every style except vim's Normal and
-        // Visual modes, where it is vim's `C-i` jump forward. A word that
-        // names paths is completed; a word that does not is the draft saying
-        // nothing, and then `Tab` keeps its older meaning -- the keys go to
-        // the work without touching the words.
         let vim_jump = self.settings.keys() == Keys::Vim
             && matches!(
                 self.vim.mode(),
-                pearl_vim::Mode::Normal
-                    | pearl_vim::Mode::Visual
-                    | pearl_vim::Mode::VisualLine
-                    | pearl_vim::Mode::VisualBlock
+                pearl_vim::Mode::Normal | pearl_vim::Mode::Visual | pearl_vim::Mode::VisualLine | pearl_vim::Mode::VisualBlock
             );
         if key.code == Code::Tab && !vim_jump {
             if !self.complete_path() {
@@ -724,46 +538,28 @@ impl App {
             return;
         }
         self.completion = None;
-        // The pane was drawn before this key arrived, so its last width is the
-        // glass the editors should reflow to.
         let width = self.draft_width.get();
         self.emacs.set_width(width);
         self.vim.set_width(width);
         let style = self.settings.keys();
-        // What the editor's register held before this key, and whether the
-        // key completes a Vim yank. A key that does neither must leave the
-        // system clipboard alone: comparing the register with the clipboard
-        // afterwards cannot tell an old register apart from a fresh copy made
-        // outside PEARL, and rewriting it would clobber that copy (ADR 110).
         let before = self.register_words(style);
         let vim_yank = style == Keys::Vim
             && (self.vim.pending() == Some('y')
-                || (matches!(
-                    self.vim.mode(),
-                    pearl_vim::Mode::Visual
-                        | pearl_vim::Mode::VisualLine
-                        | pearl_vim::Mode::VisualBlock
-                ) && matches!(key.code, Code::Char('y' | 'Y'))));
+                || (matches!(self.vim.mode(), pearl_vim::Mode::Visual | pearl_vim::Mode::VisualLine | pearl_vim::Mode::VisualBlock)
+                    && matches!(key.code, Code::Char('y' | 'Y'))));
         let map = self.draft_map();
         let Mode::Input(input) = &mut self.mode else {
             return;
         };
         let outcome = match style {
-            Keys::Plain => self
-                .plain
-                .handle(key, &mut input.draft, &map, &mut input.killed),
+            Keys::Plain => self.plain.handle(key, &mut input.draft, &map, &mut input.killed),
             Keys::Emacs => self.emacs.handle(key, &mut input.draft, &map),
             Keys::Vim => self.vim.handle(key, &mut input.draft, &map),
         };
         match outcome {
             Outcome::Host(Command::Recenter) => {
-                // One key cycles the same row through the three places emacs
-                // names. Any other key starts over with the view following
-                // the caret, which is how the draft behaved before C-l.
                 self.recenter = Some(match self.recenter {
-                    None | Some(draft::CaretPlacement::Follow | draft::CaretPlacement::Bottom) => {
-                        draft::CaretPlacement::Middle
-                    }
+                    None | Some(draft::CaretPlacement::Follow | draft::CaretPlacement::Bottom) => draft::CaretPlacement::Middle,
                     Some(draft::CaretPlacement::Middle) => draft::CaretPlacement::Top,
                     Some(draft::CaretPlacement::Top) => draft::CaretPlacement::Bottom,
                 });
@@ -774,8 +570,6 @@ impl App {
             Outcome::Host(Command::Leave) => self.blur_draft(),
             _ => self.recenter = None,
         }
-        // A yank this key made becomes the shared clipboard's words, so the
-        // next paste from any style -- or outside PEARL -- gets the same text.
         self.mirror_yank_to_clipboard(style, before.as_deref(), vim_yank);
     }
 
@@ -786,10 +580,7 @@ impl App {
         let Mode::Input(input) = &mut self.mode else {
             return false;
         };
-        let walking = self
-            .completion
-            .as_ref()
-            .is_some_and(|open| open.fits(&input.draft));
+        let walking = self.completion.as_ref().is_some_and(|open| open.fits(&input.draft));
         if walking {
             if let Some(open) = &mut self.completion {
                 open.cycle(&mut input.draft);
@@ -799,8 +590,7 @@ impl App {
         }
         let text = input.draft.text();
         let caret = input.draft.caret();
-        let Some(mut open) = crate::completion::Completion::offer(text, caret, &self.workspace)
-        else {
+        let Some(mut open) = crate::completion::Completion::offer(text, caret, &self.workspace) else {
             return false;
         };
         open.cycle(&mut input.draft);
@@ -827,9 +617,7 @@ impl App {
     pub(super) fn draft_holds_something(&self) -> bool {
         match &self.mode {
             Mode::Input(input) => {
-                !input.draft.text().trim().is_empty()
-                    || !input.pictures.is_empty()
-                    || matches!(input.kind, InputKind::Answer(_))
+                !input.draft.text().trim().is_empty() || !input.pictures.is_empty() || matches!(input.kind, InputKind::Answer(_))
             }
             Mode::Normal => false,
         }
@@ -852,22 +640,15 @@ impl App {
             return self.close_blank_draft();
         }
         let words = match &self.mode {
-            Mode::Input(input) => {
-                !input.draft.text().trim().is_empty() || !input.pictures.is_empty()
-            }
+            Mode::Input(input) => !input.draft.text().trim().is_empty() || !input.pictures.is_empty(),
             Mode::Normal => false,
         };
         if let Mode::Input(input) = &mut self.mode {
             input.focused = false;
-            // A question put down is a question the human chose to leave for
-            // later: the next frame must not hand it back to them.
             if let InputKind::Answer(id) = input.kind {
                 self.declined.push(id);
             }
         }
-        // An answer line may hold the question and no words yet. Saying the
-        // words were kept would be a sentence about something that is not
-        // there; what is there is the question, and it waits.
         self.notice = Some(String::from(if words {
             "the draft is kept: Tab back to it, ␛ drops it"
         } else {
@@ -890,9 +671,6 @@ impl App {
         let Some((id, question)) = waiting else {
             return;
         };
-        // News, not a modal: a row that stops to ask never moves the cursor or
-        // takes the keyboard from what the human is doing. The row already
-        // carries its question; the notice names it once and `s` answers it.
         if self.notice.is_none() {
             let first = question.lines().next().unwrap_or_default();
             self.notice = Some(format!("{} asks: {first} (s answers)", self.title_of(id)));
@@ -924,25 +702,15 @@ impl App {
     /// taken from, and what a refusal is worth saying about.
     pub(super) fn has_answer(&self) -> bool {
         match self.queue.focus() {
-            Some(id) => self
-                .queue
-                .with_task(id, |node| node.and_then(|n| n.result.as_ref()).is_some()),
+            Some(id) => self.queue.with_task(id, |node| node.and_then(|n| n.result.as_ref()).is_some()),
             None => false,
         }
     }
 
     pub fn next_moves(&self) -> Vec<String> {
-        let answer = self.queue.focus().and_then(|id| {
-            self.queue
-                .with_task(id, |node| node.and_then(|n| n.result.clone()))
-        });
+        let answer = self.queue.focus().and_then(|id| self.queue.with_task(id, |node| node.and_then(|n| n.result.clone())));
         match answer {
-            Some(answer) => pearl_core::next::split(&answer)
-                .1
-                .moves
-                .into_iter()
-                .map(|mv| mv.said)
-                .collect(),
+            Some(answer) => pearl_core::next::split(&answer).1.moves.into_iter().map(|mv| mv.said).collect(),
             None => Vec::new(),
         }
     }
@@ -956,14 +724,10 @@ impl App {
     /// request made -- a key that sent would take the one decision the human
     /// asked to keep.
     pub(super) fn take_move(&mut self, number: usize) {
-        // Spelled the way the human's own keyboard spells it: `M-3` under an
-        // editor, `Alt-3` on a plain keyboard, one key either way.
         let key = format!("{}{number}", crate::view::key_name(self.settings.keys()));
         let moves = self.next_moves();
         let Some(said) = moves.get(number - 1).cloned() else {
             self.notice = Some(match (moves.is_empty(), self.has_answer()) {
-                // A row with no answer yet is the ordinary case: the work has
-                // not finished, so there is nothing it could have offered.
                 (true, false) => {
                     format!("nothing to take on {key}: the focused task has no answer yet")
                 }
@@ -983,9 +747,6 @@ impl App {
             return;
         };
         match &mut self.mode {
-            // A line the human is already writing takes the move at its end,
-            // on a line of its own: two sentences joined by a space become one
-            // request, and the human would be sending them both.
             Mode::Input(input) if takes_a_move(&input.kind) => {
                 let end = input.draft.len_chars();
                 input.draft.set_caret(end);
@@ -994,39 +755,20 @@ impl App {
                 }
                 input.draft.insert(&said);
                 self.completion = None;
-                // Focus is left as it was. A human who pressed Tab gave the
-                // keys back to the work on purpose, and a move taken while
-                // reading is not the surface's cue to take them again.
                 self.notice = Some(match input.focused {
-                    true => String::from(
-                        "the move is in the line after your words: ⏎ sends it, ␛ drops the line",
-                    ),
+                    true => String::from("the move is in the line after your words: ⏎ sends it, ␛ drops the line"),
                     false => String::from("the move is in the draft: Tab back to it, ␛ drops it"),
                 });
             }
-            // A draft open for something else -- a knob, an address, a title --
-            // is not a place a request can go, and appending to it would be the
-            // surface answering a question nobody asked.
             Mode::Input(_) => {
-                self.notice = Some(format!(
-                    "this line answers the surface, not the model: ␛ drops it, then {key} takes the move"
-                ));
+                self.notice = Some(format!("this line answers the surface, not the model: ␛ drops it, then {key} takes the move"));
             }
             Mode::Normal => {
-                // A move is the next thing to ask for, so it opens the line a
-                // task is written on: appending it after the row under the
-                // cursor, where the human was pointing when they asked.
                 let mut input = Input::new(InputKind::Append, said);
-                // The caret goes after the sentence rather than in front of
-                // it: a move taken is a move about to be sent, and a hand that
-                // changes a word should not first walk past the words it is
-                // keeping.
                 let end = input.draft.len_chars();
                 input.draft.set_caret(end);
                 self.mode = Mode::Input(input);
-                self.notice = Some(String::from(
-                    "the move is in the line: ⏎ sends it, Tab takes the keys to the work",
-                ));
+                self.notice = Some(String::from("the move is in the line: ⏎ sends it, Tab takes the keys to the work"));
             }
         }
     }
@@ -1052,9 +794,6 @@ impl App {
         }
         if let Some(result) = &node.result {
             doc.push('\n');
-            // The moves' block is the surface's, not the answer's: the human
-            // pastes this document somewhere that has no keys to press, where
-            // three lines in a fence would be read as the model's words.
             doc.push_str(pearl_core::next::split(result).0);
             doc.push('\n');
         }
@@ -1081,10 +820,6 @@ impl App {
         if !input.focused {
             return Some(String::from("Tab to return"));
         }
-        // A query is where the hand is looking: its prompt and the letters
-        // typed so far take the hint line over everything else, and disappear
-        // the moment the query is confirmed or cancelled. The editor owns the
-        // query; this side only draws it.
         let query = match self.settings.keys() {
             Keys::Plain => self.plain.query(),
             Keys::Emacs => self.emacs.query(),
@@ -1107,16 +842,8 @@ impl App {
                 Keys::Plain => Vec::new(),
             };
             if !matches.is_empty() {
-                let at = input
-                    .draft
-                    .selection()
-                    .map(|(from, _)| from)
-                    .unwrap_or(input.draft.caret());
-                let index = matches
-                    .iter()
-                    .position(|(from, _)| *from == at)
-                    .map(|found| found + 1)
-                    .unwrap_or(1);
+                let at = input.draft.selection().map(|(from, _)| from).unwrap_or(input.draft.caret());
+                let index = matches.iter().position(|(from, _)| *from == at).map(|found| found + 1).unwrap_or(1);
                 said.push_str(&format!(" [{index}/{}]", matches.len()));
             }
             let error = match self.settings.keys() {
@@ -1129,9 +856,6 @@ impl App {
             }
             return Some(said);
         }
-        // A half-typed Ex line, rectangle string and pending chord belong to
-        // the editor, but the hand has to see them: the prompt is the only row
-        // that says what the next key will complete.
         if self.settings.keys() == Keys::Vim {
             if let Some(ex) = self.vim.ex_input() {
                 return Some(ex);
@@ -1160,12 +884,7 @@ impl App {
                     _ => "i insert",
                 };
                 if self.vim_normal()
-                    || matches!(
-                        self.vim.mode(),
-                        pearl_vim::Mode::Visual
-                            | pearl_vim::Mode::VisualLine
-                            | pearl_vim::Mode::VisualBlock
-                    )
+                    || matches!(self.vim.mode(), pearl_vim::Mode::Visual | pearl_vim::Mode::VisualLine | pearl_vim::Mode::VisualBlock)
                 {
                     return Some(String::from(mode));
                 }
@@ -1194,18 +913,10 @@ impl App {
             return Some(String::from("i insert"));
         }
         if input.draft.has_break()
-            || !matches!(
-                input.kind,
-                InputKind::Append
-                    | InputKind::InsertNow
-                    | InputKind::Steer(_)
-                    | InputKind::Redirect(_)
-            )
+            || !matches!(input.kind, InputKind::Append | InputKind::InsertNow | InputKind::Steer(_) | InputKind::Redirect(_))
         {
             return None;
         }
-        // `C-j` is a break only where the terminal tells it apart from `C-m`;
-        // elsewhere it arrives as Return and would hand the words in.
         let breakout = self.settings.keys() == Keys::Emacs && self.keys_capable;
         Some(String::from(match self.settings.keys() {
             Keys::Emacs if breakout => "C-j newline",
@@ -1216,11 +927,7 @@ impl App {
 
     /// What the terminal can tell apart, as the surface last heard it.
     pub(super) fn draft_encoding(&self) -> Encoding {
-        if self.keys_capable {
-            Encoding::Enhanced
-        } else {
-            Encoding::Plain
-        }
+        if self.keys_capable { Encoding::Enhanced } else { Encoding::Plain }
     }
 
     /// The editor keys this terminal cannot deliver, in words: empty when every
@@ -1229,17 +936,11 @@ impl App {
         if self.settings.keys() == Keys::Plain {
             return String::new();
         }
-        // The table the keys will actually meet, not the editor's default one:
-        // what the host binds on top is the host's to declare.
         let missing = self.draft_map().unreachable(self.draft_encoding());
         if missing.is_empty() {
             return String::new();
         }
-        let said: Vec<String> = missing
-            .iter()
-            .take(3)
-            .map(|entry| format!("{} {}", speak(&entry.key), entry.why))
-            .collect();
+        let said: Vec<String> = missing.iter().take(3).map(|entry| format!("{} {}", speak(&entry.key), entry.why)).collect();
         format!("this terminal cannot send {}", said.join("; "))
     }
 
@@ -1256,32 +957,23 @@ impl App {
         let Mode::Input(input) = &self.mode else {
             return None;
         };
-        // The furniture keeps one column of margin; the draft is furniture
-        // while it is being written, so it keeps the same column.
         let (label, _) = self.prompt_parts();
         let label = format!(" {label}");
         let hint = self.draft_hint();
         let (shape, found) = match self.settings.keys() {
-            Keys::Vim => (
-                self.vim.selection_shape(&input.draft),
-                self.vim.query_matches(&input.draft),
-            ),
+            Keys::Vim => (self.vim.selection_shape(&input.draft), self.vim.query_matches(&input.draft)),
             Keys::Emacs => (
                 input
                     .draft
                     .selection()
-                    .map_or(pearl_vim::SelectionShape::None, |(from, to)| {
-                        pearl_vim::SelectionShape::Characters { from, to }
-                    }),
+                    .map_or(pearl_vim::SelectionShape::None, |(from, to)| pearl_vim::SelectionShape::Characters { from, to }),
                 self.emacs.query_matches(&input.draft),
             ),
             Keys::Plain => (
                 input
                     .draft
                     .selection()
-                    .map_or(pearl_vim::SelectionShape::None, |(from, to)| {
-                        pearl_vim::SelectionShape::Characters { from, to }
-                    }),
+                    .map_or(pearl_vim::SelectionShape::None, |(from, to)| pearl_vim::SelectionShape::Characters { from, to }),
                 Vec::new(),
             ),
         };
@@ -1310,11 +1002,7 @@ fn resume_said(resumed: &pearl_core::Resumed) -> String {
         n => format!("resume: {n} rows resume"),
     };
     if resumed.dropped_questions > 0 {
-        said.push_str(if resumed.dropped_questions == 1 {
-            "; 1 question was dropped"
-        } else {
-            "; questions were dropped"
-        });
+        said.push_str(if resumed.dropped_questions == 1 { "; 1 question was dropped" } else { "; questions were dropped" });
     }
     said
 }

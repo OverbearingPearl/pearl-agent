@@ -1,0 +1,152 @@
+//! User-flow stories: the lazy vibe coder sees the default line, creates a
+//! submodule line without knowing git, and always knows where new work goes.
+
+use crossterm::event::KeyCode;
+use pearl_core::Queue;
+use pearl_gwt::gwt;
+use pearl_ui::{App, key, screen};
+
+fn typed(app: &mut App, text: &str) {
+    for c in text.chars() {
+        app.handle_key(key(KeyCode::Char(c)));
+    }
+    app.handle_key(key(KeyCode::Enter));
+}
+
+fn bound_app() -> App {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc123");
+    App::new(queue).with_line_repos(vec![("rust".into(), "/work/rust".into()), ("pearl-agent".into(), "/work/rust/pearl-agent".into())])
+}
+
+gwt! {
+    given "a lazy user opens PEARL in a dirty superproject"
+    when "they add and hold a task"
+    then "the default line, its worktree and branch are visible without pressing any line key" {
+        let mut app = bound_app();
+        app.handle_key(key(KeyCode::Char('a')));
+        typed(&mut app, "hello");
+        let drawn = screen(&app, 140, 32);
+        for needle in ["⑂ line:rust", "⎇ main", "▣ /work/rust"] {
+            assert!(drawn.contains(needle), "missing {needle} on the default-line surface:\n{drawn}");
+        }
+        assert!(app.line_banner().unwrap().contains("line:rust"));
+        assert!(drawn.contains("aggr (A)"), "flow mode missing from status bar:\n{drawn}");
+        app.handle_key(key(KeyCode::Char('A')));
+        assert_eq!(app.settings.flow(), pearl_settings::Flow::Cautious);
+        assert!(app.flash.is_active("flow"));
+        assert!(app.notice.as_deref().unwrap_or_default().contains("cautious"));
+        app.handle_key(key(KeyCode::Char('m')));
+        assert!(app.flash.is_active("model"));
+        app.handle_key(key(KeyCode::Char('e')));
+        assert!(app.flash.is_active("effort"));
+    }
+}
+
+gwt! {
+    given "a task touches a submodule before the user knew it needed its own line"
+    when "the user creates `auth @ pearl-agent` and adds the follow-up"
+    then "the line is pending, visible in the queue, and the report states the git merge hint" {
+        let mut app = bound_app();
+        app.handle_key(key(KeyCode::Char('a')));
+        typed(&mut app, "update pearl-agent submodule");
+        let auth = app.queue.lines().into_iter().find(|l| l.name == "pearl-agent").expect("auto line");
+        assert_eq!(auth.branch, "pearl/pearl-agent");
+        assert!(auth.path.is_empty());
+        let drawn = screen(&app, 150, 34);
+        for needle in ["⑂ line:pearl-agent", "▣ pending", "branch ⎇ pearl/pearl-agent", "⎇ pearl/pearl-agent", "git merge pearl/pearl-agent"] {
+            assert!(drawn.contains(needle), "missing {needle} for pending line:\n{drawn}");
+        }
+        assert!(app.line_banner().unwrap().contains("line:pearl-agent"));
+    }
+}
+
+gwt! {
+    given "two work lines exist and a docs row is focused"
+    when "the user opens the line picker and moves that row onto main"
+    then "the picker lists both lines with worktree/merge hints and the row changes line" {
+        let mut app = bound_app();
+        app.handle_key(key(KeyCode::Char('L')));
+        app.handle_key(key(KeyCode::Char('a')));
+        typed(&mut app, "first fork task");
+        let row = app.queue.view_ids()[0];
+        let docs = app.queue.line_of(row).unwrap();
+        app.handle_key(key(KeyCode::Char('l')));
+        assert!(app.picker.is_some(), "l did not open the line list");
+        let listed = screen(&app, 150, 32);
+        assert!(listed.contains("line:") && listed.contains("branch ⎇") && listed.contains("merge: git merge pearl/rust-2"), "line list lacks context:\n{listed}");
+        app.handle_key(key(KeyCode::Up));
+        app.handle_key(key(KeyCode::Char('m')));
+        assert_eq!(app.queue.line_of(row), Some(app.queue.default_line()));
+        assert_ne!(app.queue.line_of(row), Some(docs));
+        let notice = app.notice.clone().unwrap_or_default();
+        assert!(notice.contains("moved focused row to line rust"), "{notice}");
+        app.handle_key(key(KeyCode::Char('l')));
+        app.handle_key(key(KeyCode::Enter));
+        assert!(app.active_line.is_some());
+        assert!(app.notice.as_deref().unwrap_or_default().contains("focused line:"));
+    }
+}
+
+gwt! {
+    given "a lazy user never presses L: main is running and a task names a submodule"
+    when "they add two tasks"
+    then "the busy line forks automatically and the submodule task routes to its auto line" {
+        let mut app = bound_app();
+        app.handle_key(key(KeyCode::Char('a')));
+        typed(&mut app, "first work");
+        let first = app.queue.view_ids()[0];
+        app.queue.start(first).unwrap();
+        app.handle_key(key(KeyCode::Char('a')));
+        typed(&mut app, "second parallel work");
+        let rows = app.queue.view();
+        let second = rows.iter().find(|n| n.title == "second parallel work").expect("second row");
+        let forked = app.queue.line(second.line.unwrap()).expect("fork line");
+        assert_eq!(forked.name, "rust-2");
+        assert_eq!(forked.branch, "pearl/rust-2");
+        app.handle_key(key(KeyCode::Char('a')));
+        typed(&mut app, "fix pearl-agent tests");
+        let rows = app.queue.view();
+        let sub = rows.iter().find(|n| n.title == "fix pearl-agent tests").expect("sub row");
+        let sub_line = app.queue.line(sub.line.unwrap()).expect("sub line");
+        assert_eq!(sub_line.name, "pearl-agent");
+        assert_eq!(sub_line.branch, "pearl/pearl-agent");
+        assert!(sub_line.path.is_empty(), "worktree must stay lazy");
+        let notice = app.notice.clone().unwrap_or_default();
+        assert!(notice.contains("auto line:pearl-agent"), "{notice}");
+        let drawn = screen(&app, 150, 34);
+        assert!(drawn.contains("lines ") && drawn.contains("◉1"), "no per-line concurrency overview:\n{drawn}");
+        assert!(drawn.contains("line:rust-2") && drawn.contains("line:pearl-agent"), "lines missing from overview:\n{drawn}");
+        assert!(drawn.contains("▾ ⑂ line:pearl-agent") && drawn.contains("serial queue"), "expanded serial queue missing:\n{drawn}");
+        app.queue.complete(first, "done").unwrap();
+        app.handle_key(key(KeyCode::Char('a')));
+        typed(&mut app, "普通追问不点名子模块");
+        let rows = app.queue.view();
+        let plain = rows.iter().find(|n| n.title == "普通追问不点名子模块").expect("plain row");
+        let line = app.queue.line(plain.line.unwrap()).expect("plain line");
+        assert_eq!(line.name, "rust", "implicit task after auto routing must return to default line");
+        app.handle_key(key(KeyCode::Char('l')));
+        app.handle_key(key(KeyCode::Char('a')));
+        let all = screen(&app, 150, 40);
+        for needle in ["view:all", "▾ ⑂ line:rust", "▾ ⑂ line:rust-2", "▾ ⑂ line:pearl-agent", "first work", "second parallel work", "fix pearl-agent tests"] {
+            assert!(all.contains(needle), "all-lines view missing {needle}:\n{all}");
+        }
+    }
+}
+
+gwt! {
+    given "a rust superproject discovers many work lines"
+    when "the queue is drawn and the user opens l"
+    then "the overview caps with +N more and the full line picker scrolls to the selected row" {
+        let mut app = bound_app();
+        for _ in 0..12 {
+            app.handle_key(key(KeyCode::Char('L')));
+        }
+        let queue_view = screen(&app, 100, 32);
+        assert!(queue_view.contains("more") && queue_view.contains("l list"), "overflow hint missing:\n{queue_view}");
+        app.handle_key(key(KeyCode::Char('l')));
+        let picker_view = screen(&app, 100, 8);
+        assert!(picker_view.contains("/15]"), "scroll range missing from line list:\n{picker_view}");
+        assert!(picker_view.contains("line:rust-13"), "selected line is off-screen:\n{picker_view}");
+    }
+}
