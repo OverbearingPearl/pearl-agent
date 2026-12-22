@@ -911,9 +911,12 @@ prefix was rewritten or the endpoint's cache let it go`: a pause long enough
 to outlive the cache, a knob changed mid-row, a cache evicted under load. The
 bill always carried the price; what it never carried was the fall, which is
 the part a person can act on. The notice does not fire on a round that had no
-cache to lose -- a task's first request is billed whole by design, and a
-notice that names a designed cost twice is a notice that teaches the human to
-stop reading notices.
+cache to lose -- a task's first request is billed whole by design, and so is
+the round after a fold of either kind and the retry after a refused request
+trimmed to budget, because each of them rewrote the head of the conversation:
+the first reading of the new shape is the baseline the rounds after it are
+compared against, and a notice that names a designed cost twice is a notice
+that teaches the human to stop reading notices.
 
 ### A row says what it changed
 

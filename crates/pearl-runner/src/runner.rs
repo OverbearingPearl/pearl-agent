@@ -1533,6 +1533,11 @@ impl<P: Provider + Sync> Runner<P> {
                     self.queue.window_full(id, dropped);
                     if dropped > 0 {
                         messages.insert(1, ChatMessage::new(Role::User, facts::left_out(dropped)));
+                        // Dropping the oldest exchanges rewrote the head of the
+                        // conversation, so the retry carries a prefix no cache
+                        // holds: billed whole by design, and the baseline for
+                        // the rounds after it -- the same price a fold pays.
+                        self.cache.entry(id).or_default().after_fold();
                     }
                     continue;
                 }
