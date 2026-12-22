@@ -122,6 +122,19 @@ enum Landing {
     Held,
 }
 
+/// Which rows a line view shows. The queue owns the reading so a surface can
+/// ask for the focused row, a position or a step without building the whole
+/// displayed list on every frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowsShown {
+    /// Every row, in line-grouped order.
+    All,
+    /// The serial queue of one line.
+    Line(NodeId),
+    /// Rows on lines that have a row running right now.
+    Running,
+}
+
 /// The rows in list order, borrowed from the tree under its one lock.
 pub struct ViewRows<'a> {
     tree: &'a Tree,
@@ -162,6 +175,13 @@ impl<'a> ViewRows<'a> {
         self.tree.focus
     }
 
+    /// The focused row when it is shown under `scope`.
+    pub fn focus_in(&self, scope: RowsShown) -> Option<NodeId> {
+        let id = self.tree.focus?;
+        let node = self.tree.nodes.get(&id)?;
+        self.tree.shows_in(scope, node).then_some(id)
+    }
+
     pub fn position(&self, id: NodeId) -> Option<usize> {
         self.ids.iter().position(|row| *row == id)
     }
@@ -189,13 +209,22 @@ impl<'a> ViewRows<'a> {
     /// The line whose serial queue the overview expands: the focused row's
     /// line, else the active target, else the default line.
     pub fn expanded_line(&self, active: Option<NodeId>) -> Option<NodeId> {
-        let default = self.tree.default_line.or_else(|| self.tree.lines.first().map(|line| line.id));
-        self.tree
-            .focus
+        self.expanded_line_in(RowsShown::All, active)
+    }
+
+    /// The expanded line under `scope`: a hidden focus does not name one.
+    pub fn expanded_line_in(&self, scope: RowsShown, active: Option<NodeId>) -> Option<NodeId> {
+        let default = self.default_line();
+        self.focus_in(scope)
             .and_then(|id| self.tree.nodes.get(&id))
             .and_then(|node| node.line.or(self.tree.default_line))
             .or_else(|| active.filter(|id| self.tree.lines.iter().any(|line| line.id == *id)))
             .or(default)
+    }
+
+    /// The default line id, or the first line when no default is recorded.
+    pub fn default_line(&self) -> Option<NodeId> {
+        self.tree.default_line.or_else(|| self.tree.lines.first().map(|line| line.id))
     }
 }
 
@@ -235,8 +264,15 @@ impl Queue {
 
     /// Read the focused node under the tree lock, if the cursor is on one.
     pub fn with_focused_task<R>(&self, read: impl FnOnce(Option<&Node>) -> R) -> R {
+        self.with_focused_task_in(RowsShown::All, read)
+    }
+
+    /// Read the focused node under `scope`, treating a row hidden by the
+    /// current line view as no focus at all. One lock, no displayed list.
+    pub fn with_focused_task_in<R>(&self, scope: RowsShown, read: impl FnOnce(Option<&Node>) -> R) -> R {
         let tree = self.tree();
-        read(tree.focus.and_then(|id| tree.nodes.get(&id)))
+        let node = tree.focus.and_then(|id| tree.nodes.get(&id)).filter(|node| tree.shows_in(scope, node));
+        read(node)
     }
 
     /// How many fixed work lines the queue carries.
@@ -281,6 +317,18 @@ impl Queue {
         let tree = self.tree();
         let guarded = tree.guarded(id);
         read(tree.nodes.get(&id), guarded)
+    }
+
+    /// Read the focused node under `scope` together with its id and whether it
+    /// is held, all under one lock. A hidden row reads as absent.
+    pub fn with_focused_task_guarded_in<R>(&self, scope: RowsShown, read: impl FnOnce(Option<NodeId>, Option<&Node>, bool) -> R) -> R {
+        let tree = self.tree();
+        let found = tree.focus.and_then(|id| {
+            let node = tree.nodes.get(&id)?;
+            tree.shows_in(scope, node).then_some((id, node))
+        });
+        let guarded = found.is_some_and(|(id, _)| tree.guarded(id));
+        read(found.map(|(id, _)| id), found.map(|(_, node)| node), guarded)
     }
 
     /// The line a row takes when it names none.
@@ -852,19 +900,52 @@ impl Queue {
         self.tree().visible_ids().len()
     }
 
-    pub fn focus_step(&mut self, delta: isize) -> Option<NodeId> {
+    /// The focused row when it is shown under `scope`.
+    pub fn focus_in(&self, scope: RowsShown) -> Option<NodeId> {
+        let tree = self.tree();
+        let id = tree.focus?;
+        let node = tree.nodes.get(&id)?;
+        tree.shows_in(scope, node).then_some(id)
+    }
+
+    /// The first displayed row under `scope`, if any.
+    pub fn first_shown_in(&self, scope: RowsShown) -> Option<NodeId> {
+        self.tree().first_shown_in(scope)
+    }
+
+    /// `id`'s position in the displayed order, without allocating it.
+    pub fn position_in(&self, scope: RowsShown, id: NodeId) -> Option<usize> {
+        self.tree().position_in(scope, id)
+    }
+
+    /// Every displayed row under `scope`, in display order.
+    pub fn shown_ids(&self, scope: RowsShown) -> Vec<NodeId> {
+        self.tree().shown_ids_in(scope)
+    }
+
+    /// Move focus by `delta` among the rows shown under `scope`, clamped to
+    /// the ends. A hidden focus enters the list at the near end.
+    pub fn focus_step_in(&mut self, scope: RowsShown, delta: isize) -> Option<NodeId> {
         let mut tree = self.tree();
-        let rows = tree.visible_ids();
+        let rows = tree.shown_ids_in(scope);
         if rows.is_empty() {
             return None;
         }
-        let current = tree.focus.and_then(|id| rows.iter().position(|row| *row == id)).unwrap_or(0);
-        let next = (current as isize + delta).clamp(0, rows.len() as isize - 1) as usize;
+        let current = tree.focus.and_then(|id| rows.iter().position(|row| *row == id));
+        let next = match current {
+            Some(at) => (at as isize + delta).clamp(0, rows.len() as isize - 1) as usize,
+            None if delta >= 0 => 0,
+            None => rows.len() - 1,
+        };
         let id = rows[next];
         if tree.focus != Some(id) {
             tree.focus = Some(id);
         }
         Some(id)
+    }
+
+    pub fn focus_step(&mut self, delta: isize) -> Option<NodeId> {
+        self.focus_step_in(RowsShown::All, delta)
     }
 
     pub fn shows(&self, id: NodeId) -> bool {
@@ -1386,12 +1467,7 @@ impl Tree {
         self.nodes.remove(&id);
         if self.focus == Some(id) {
             self.focus = at
-                .and_then(|i| {
-                    shown
-                        .get(i + 1)
-                        .or_else(|| i.checked_sub(1).and_then(|before| shown.get(before)))
-                        .copied()
-                })
+                .and_then(|i| shown.get(i + 1).or_else(|| i.checked_sub(1).and_then(|before| shown.get(before))).copied())
                 .or_else(|| self.order.last().copied());
         }
         Ok(vec![Event::Withdrawn { id }])
@@ -1409,6 +1485,116 @@ impl Tree {
         self.node(id)?;
         self.focus = Some(id);
         Ok(())
+    }
+
+    /// Whether a line has at least one row running right now.
+    fn line_has_running(&self, line: NodeId) -> bool {
+        self.nodes.values().any(|node| node.state == NodeState::Running && node.line.or(self.default_line) == Some(line))
+    }
+
+    /// Walk the lines in display order: the default line first, then the rest
+    /// as they were added. No allocation, so a read on the paint path stays a
+    /// read.
+    fn each_line_in_view(&self, mut visit: impl FnMut(NodeId) -> bool) {
+        if let Some(default) = self.default_line
+            && self.lines.iter().any(|line| line.id == default)
+            && !visit(default)
+        {
+            return;
+        }
+        for line in &self.lines {
+            if Some(line.id) == self.default_line {
+                continue;
+            }
+            if !visit(line.id) {
+                return;
+            }
+        }
+    }
+
+    /// Whether `node` is shown under `scope`.
+    fn shows_in(&self, scope: RowsShown, node: &Node) -> bool {
+        match scope {
+            RowsShown::All => true,
+            RowsShown::Line(line) => node.line.or(self.default_line) == Some(line),
+            RowsShown::Running => node.line.or(self.default_line).is_some_and(|line| self.line_has_running(line)),
+        }
+    }
+
+    /// The first displayed row under `scope`, without allocating the list.
+    fn first_shown_in(&self, scope: RowsShown) -> Option<NodeId> {
+        let mut found = None;
+        self.each_line_in_view(|line| {
+            let include = match scope {
+                RowsShown::All => true,
+                RowsShown::Line(wanted) => wanted == line,
+                RowsShown::Running => self.line_has_running(line),
+            };
+            if include {
+                for id in &self.order {
+                    if self.nodes.get(id).is_some_and(|node| node.line.or(self.default_line) == Some(line)) {
+                        found = Some(*id);
+                        return false;
+                    }
+                }
+            }
+            true
+        });
+        found
+    }
+
+    /// `id`'s position in the displayed order under `scope`, without
+    /// allocating the list.
+    fn position_in(&self, scope: RowsShown, id: NodeId) -> Option<usize> {
+        let target = self.nodes.get(&id)?;
+        if !self.shows_in(scope, target) {
+            return None;
+        }
+        let mut at = 0usize;
+        let mut found = None;
+        self.each_line_in_view(|line| {
+            let include = match scope {
+                RowsShown::All => true,
+                RowsShown::Line(wanted) => wanted == line,
+                RowsShown::Running => self.line_has_running(line),
+            };
+            if !include {
+                return true;
+            }
+            for row in &self.order {
+                let Some(node) = self.nodes.get(row) else { continue };
+                if node.line.or(self.default_line) != Some(line) {
+                    continue;
+                }
+                if *row == id {
+                    found = Some(at);
+                    return false;
+                }
+                at += 1;
+            }
+            true
+        });
+        found
+    }
+
+    /// Every displayed row under `scope`, in display order. Only for the
+    /// slow paths that need the list itself (a view switch or a cursor repair).
+    fn shown_ids_in(&self, scope: RowsShown) -> Vec<NodeId> {
+        let rows = self.visible_ids();
+        match scope {
+            RowsShown::All => rows,
+            RowsShown::Running => {
+                let running: Vec<NodeId> = self.lines.iter().map(|line| line.id).filter(|line| self.line_has_running(*line)).collect();
+                rows.into_iter()
+                    .filter(|id| {
+                        self.nodes.get(id).and_then(|node| node.line.or(self.default_line)).is_some_and(|line| running.contains(&line))
+                    })
+                    .collect()
+            }
+            RowsShown::Line(line) => {
+                rows.into_iter().filter(|id| self.nodes.get(id).is_some_and(|node| node.line.or(self.default_line) == Some(line))).collect()
+            }
+        }
     }
 
     fn visible_ids(&self) -> Vec<NodeId> {

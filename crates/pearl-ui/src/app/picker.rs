@@ -234,11 +234,17 @@ impl App {
                             self.switch_line_view(if at == 0 { LineView::All } else { LineView::Running });
                             self.notice = Some(format!("queue view: {}", self.line_view.as_str()));
                         } else if let Some(line) = self.queue.lines().into_iter().nth(at - 2) {
+                            let first = self.queue.first_shown_in(RowsShown::Line(line.id));
                             self.active_line = Some(line.id);
-                            self.auto_placed = None;
                             self.line_view = LineView::Auto;
-                            if let Some(first) = self.queue.view_ids().into_iter().find(|id| self.queue.line_of(*id) == Some(line.id)) {
+                            if let Some(first) = first {
+                                self.auto_placed = None;
                                 let _ = self.queue.focus_on(first);
+                            } else {
+                                // The chosen line is empty and the old row stays
+                                // under the cursor. Suppress that row's line so
+                                // target_line() falls through to the chosen one.
+                                self.auto_placed = self.queue.focus();
                             }
                             self.notice = Some(format!("focused line:{}; new tasks go there", line.name));
                         }
@@ -414,35 +420,20 @@ impl App {
         if self.did("attach", outcome).is_some() { count } else { 0 }
     }
 
-    /// Lines that have a row running right now, in queue line order.
-    fn running_lines(&self) -> Vec<NodeId> {
-        let rows = self.queue.view();
-        self.queue
-            .lines()
-            .into_iter()
-            .map(|line| line.id)
-            .filter(|id| rows.iter().any(|n| n.line == Some(*id) && n.state == NodeState::Running))
-            .collect()
-    }
-
     /// Switch the queue's line view while keeping the cursor on the line it
     /// was on. Only when that line has no row in the new view (a running-only
     /// view when its line is idle) does the cursor move, to the first row the
-    /// new view shows.
+    /// new view shows. A view with no shown rows leaves the cursor where it
+    /// was, so switching back restores it.
     fn switch_line_view(&mut self, view: LineView) {
-        let cursor_line = self.focused().and_then(|id| self.queue.line_of(id));
         self.line_view = view;
-        if view == LineView::Running {
-            let running = self.running_lines();
-            let kept = cursor_line.is_some_and(|line| running.contains(&line));
-            if !kept {
-                if let Some(first) =
-                    self.queue.view_ids().into_iter().find(|id| self.queue.line_of(*id).is_some_and(|line| running.contains(&line)))
-                {
-                    let _ = self.queue.focus_on(first);
-                    self.auto_placed = None;
-                }
-            }
+        let scope = self.focus_scope();
+        if self.queue.focus_in(scope).is_some() {
+            return;
+        }
+        if let Some(first) = self.queue.first_shown_in(scope) {
+            let _ = self.queue.focus_on(first);
+            self.auto_placed = None;
         }
     }
 
@@ -724,6 +715,12 @@ impl App {
         let landed = outcome.as_ref().ok().map(|(id, _)| *id);
         if let Some(id) = landed {
             let _ = self.queue.focus_on(id);
+            if self.line_view == LineView::Running && self.queue.focus_in(RowsShown::Running).is_none() {
+                // The row landed on an idle line. Keeping the running-only
+                // view would make the task the human just typed vanish, so
+                // fall back to Auto, which expands the line it landed on.
+                self.line_view = LineView::Auto;
+            }
         }
         let waits = landed.and_then(|id| self.queue.get(id)).is_some_and(|n| {
             n.state == NodeState::Paused || (n.state == NodeState::Queued && n.held) || n.state == NodeState::AwaitingInput

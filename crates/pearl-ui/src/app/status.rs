@@ -93,7 +93,7 @@ impl App {
     /// resume, under one read of the queue. Every key on the legend asks these
     /// questions; asking once avoids copying the focused node per verb.
     fn key_facts(&self) -> (Option<(NodeState, bool)>, bool) {
-        let focused = self.queue.with_focused_task(|node| node.map(|n| (n.state, n.held)));
+        let focused = self.queue.with_focused_task_in(self.focus_scope(), |node| node.map(|n| (n.state, n.held)));
         (focused, self.queue.can_resume_stopped())
     }
 
@@ -252,7 +252,7 @@ impl App {
     /// caller knows the human is still reading rather than leaving.
     /// The request in front of the cursor, which is what the queue row cuts.
     pub fn request_text(&self) -> String {
-        self.queue.focus().and_then(|id| self.queue.get(id)).map(|node| node.title).unwrap_or_default()
+        self.queue.with_focused_task_in(self.focus_scope(), |node| node.map(|n| n.title.clone()).unwrap_or_default())
     }
 
     /// How far the request screen may move. The wrapped height is only known

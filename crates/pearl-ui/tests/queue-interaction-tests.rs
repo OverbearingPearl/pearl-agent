@@ -99,3 +99,234 @@ fn emacs_c_x_pane_chord_answers_and_plain_digits_still_work() {
     app.handle_key(key(KeyCode::Char('2')));
     assert_eq!(app.panes, Panes::Report, "an unrelated key left C-x armed");
 }
+
+fn type_text(app: &mut App, text: &str) {
+    for c in text.chars() {
+        app.handle_key(key(KeyCode::Char(c)));
+    }
+}
+
+fn two_line_app() -> (App, pearl_core::NodeId, pearl_core::NodeId, pearl_core::NodeId) {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let other = queue.add_line(pearl_core::Line::new(
+        "tokenizer",
+        "/work/rust/vendored/tks",
+        "/work/rust/vendored/tks",
+        "pearl/tokenizer",
+        "abc",
+        true,
+    ));
+    let (run, _) =
+        queue.place(pearl_core::Request::task("running work").with_line(queue.default_line()), pearl_core::Position::Last).unwrap();
+    let (idle, _) = queue.place(pearl_core::Request::task("idle work").with_line(other), pearl_core::Position::Last).unwrap();
+    queue.start(run).unwrap();
+    queue.focus_on(run).unwrap();
+    let app = App::new(queue);
+    (app, run, idle, other)
+}
+
+#[rstest]
+fn running_view_steps_only_over_shown_rows() {
+    let (mut app, run, idle, _other) = two_line_app();
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Char('r')));
+    assert_eq!(app.line_view.as_str(), "running lines");
+
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(app.queue.focus(), Some(run), "Down moved onto a hidden idle row (idle={idle})");
+    app.handle_key(key(KeyCode::Up));
+    assert_eq!(app.queue.focus(), Some(run), "Up moved onto a hidden idle row");
+}
+
+#[rstest]
+fn running_view_focus_repairs_when_its_line_stops_running() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let other = queue.add_line(pearl_core::Line::new(
+        "tokenizer",
+        "/work/rust/vendored/tks",
+        "/work/rust/vendored/tks",
+        "pearl/tokenizer",
+        "abc",
+        true,
+    ));
+    let (first, _) =
+        queue.place(pearl_core::Request::task("default work").with_line(queue.default_line()), pearl_core::Position::Last).unwrap();
+    let (second, _) = queue.place(pearl_core::Request::task("tokenizer work").with_line(other), pearl_core::Position::Last).unwrap();
+    queue.start(first).unwrap();
+    queue.start(second).unwrap();
+    queue.focus_on(first).unwrap();
+    let mut app = App::new(queue);
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Char('r')));
+    assert_eq!(app.line_view.as_str(), "running lines");
+    assert_eq!(app.queue.focus(), Some(first));
+
+    app.queue.complete(first, "done").unwrap();
+    app.follow();
+    assert_eq!(app.queue.focus(), Some(second), "focus stayed on a row hidden by the running view");
+
+    app.queue.complete(second, "done").unwrap();
+    app.follow();
+    app.handle_key(key(KeyCode::Char('s')));
+    assert_eq!(app.notice.as_deref(), Some("steer: nothing is focused"), "a hidden row was still actionable");
+}
+
+#[rstest]
+fn a_task_routed_while_watching_running_lines_stays_visible() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let (run, _) =
+        queue.place(pearl_core::Request::task("running work").with_line(queue.default_line()), pearl_core::Position::Last).unwrap();
+    queue.start(run).unwrap();
+    queue.focus_on(run).unwrap();
+    let mut app =
+        App::new(queue).with_line_repos(vec![("rust".into(), "/work/rust".into()), ("tokenizer".into(), "/work/rust/vendored/tks".into())]);
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Char('r')));
+    assert_eq!(app.line_view.as_str(), "running lines");
+
+    app.handle_key(key(KeyCode::Char('a')));
+    type_text(&mut app, "fix vendored/tks/src/lib.rs");
+    app.handle_key(key(KeyCode::Enter));
+
+    let placed = app.queue.view().into_iter().find(|n| n.title == "fix vendored/tks/src/lib.rs").expect("routed row");
+    assert_eq!(app.queue.focus(), Some(placed.id), "the new row did not take the cursor");
+    assert_eq!(app.line_view.as_str(), "auto", "the routed row landed on a line hidden by the running view");
+}
+
+#[rstest]
+fn selecting_an_empty_line_aims_new_tasks_and_new_forks_at_it() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let other = queue.add_line(pearl_core::Line::new(
+        "tokenizer",
+        "/work/rust/vendored/tks",
+        "/work/rust/vendored/tks",
+        "pearl/tokenizer",
+        "abc",
+        true,
+    ));
+    let (row, _) =
+        queue.place(pearl_core::Request::task("default work").with_line(queue.default_line()), pearl_core::Position::Last).unwrap();
+    queue.focus_on(row).unwrap();
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Down));
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(app.active_line, Some(other));
+    assert_eq!(app.queue.focus(), Some(row), "an empty line has no row to focus");
+
+    app.handle_key(key(KeyCode::Char('a')));
+    type_text(&mut app, "runs in the submodule");
+    app.handle_key(key(KeyCode::Enter));
+    let placed = app.queue.view().into_iter().find(|n| n.title == "runs in the submodule").expect("new row");
+    assert_eq!(app.queue.line_of(placed.id), Some(other), "new task went to the old focused row's line");
+
+    app.handle_key(key(KeyCode::Char('L')));
+    let names: Vec<String> = app.queue.lines().into_iter().map(|line| line.name).collect();
+    assert!(names.iter().any(|name| name == "tokenizer-2"), "L forked the wrong line: {names:?}");
+}
+
+#[rstest]
+fn switching_to_a_view_with_no_rows_leaves_nothing_actionable_until_it_shows_rows() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let (row, _) = queue.place(pearl_core::Request::task("idle work").with_line(queue.default_line()), pearl_core::Position::Last).unwrap();
+    queue.focus_on(row).unwrap();
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Home));
+    app.handle_key(key(KeyCode::Down));
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(app.line_view.as_str(), "running lines");
+    assert_eq!(app.queue.focus(), Some(row), "a view with no rows should not move the cursor");
+
+    app.handle_key(key(KeyCode::Char('s')));
+    assert_eq!(app.notice.as_deref(), Some("steer: nothing is focused"), "a hidden row stayed actionable");
+
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Home));
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(app.line_view.as_str(), "all lines");
+    app.handle_key(key(KeyCode::Char('s')));
+    assert_ne!(app.notice.as_deref(), Some("steer: nothing is focused"), "switching back did not restore focus");
+}
+
+#[rstest]
+fn switching_to_running_keeps_a_focused_row_when_its_line_is_shown() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let (first, _) =
+        queue.place(pearl_core::Request::task("first work").with_line(queue.default_line()), pearl_core::Position::Last).unwrap();
+    let (settled, _) =
+        queue.place(pearl_core::Request::task("settled work").with_line(queue.default_line()), pearl_core::Position::Last).unwrap();
+    let (run, _) =
+        queue.place(pearl_core::Request::task("running work").with_line(queue.default_line()), pearl_core::Position::Last).unwrap();
+    queue.start(first).unwrap();
+    queue.complete(first, "done").unwrap();
+    queue.start(settled).unwrap();
+    queue.complete(settled, "done").unwrap();
+    queue.start(run).unwrap();
+    queue.focus_on(settled).unwrap();
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Home));
+    app.handle_key(key(KeyCode::Down));
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(app.line_view.as_str(), "running lines");
+    assert_eq!(app.queue.focus(), Some(settled), "a visible row on a running line was dropped");
+}
+
+#[rstest]
+fn running_view_states_its_own_denominator_and_hides_the_report_of_a_hidden_row() {
+    let (mut app, run, _idle, _other) = two_line_app();
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Char('r')));
+    assert_eq!(app.line_view.as_str(), "running lines");
+
+    let drawn = pearl_ui::screen(&app, 120, 30);
+    assert!(drawn.contains("queue 1-1 of 1"), "running view counted hidden rows in its range:\n{drawn}");
+    assert!(drawn.contains("view:running lines"), "{drawn}");
+
+    app.queue.complete(run, "finished text\n\n```next\nleft: polish\n```").unwrap();
+    app.follow();
+    assert_eq!(app.queue.focus(), Some(run), "the hidden cursor should stay put when nothing is shown");
+    assert_eq!(app.request_text(), "", "a hidden row was still read as the request in front of the cursor");
+    assert!(app.next_moves().is_empty(), "moves were offered from a hidden row");
+
+    let report = pearl_ui::report_lines(&app, 80);
+    let text: String = report.iter().flat_map(|line| line.spans.iter().map(|span| span.content.as_ref())).collect();
+    assert!(!text.contains("finished text"), "the report still described a hidden row:\n{text}");
+    assert!(text.contains("no report yet"), "the report did not fall back to an empty state:\n{text}");
+
+    let drawn = pearl_ui::screen(&app, 120, 30);
+    assert!(drawn.contains("queue 0 of 0"), "an empty running view reported a stale denominator:\n{drawn}");
+}
+
+#[rstest]
+fn line_overview_counts_rows_on_the_default_line() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    queue.add_line(pearl_core::Line::new(
+        "tokenizer",
+        "/work/rust/vendored/tks",
+        "/work/rust/vendored/tks",
+        "pearl/tokenizer",
+        "abc",
+        true,
+    ));
+    let (implicit, _) = queue.append("implicit work");
+    queue.start(implicit).unwrap();
+    queue.focus_on(implicit).unwrap();
+    let app = App::new(queue);
+
+    let drawn = pearl_ui::screen(&app, 140, 30);
+    let overview = drawn.lines().find(|line| line.contains("lines ")).expect("overview strip");
+    assert!(overview.contains("line:rust"), "default line missing from overview: {overview}");
+    assert!(overview.contains("◉1"), "implicit default-line running row was not counted: {overview}");
+}

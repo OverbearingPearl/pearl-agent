@@ -733,14 +733,11 @@ impl App {
     /// Whether the focused task has an answer of its own: what a move has to be
     /// taken from, and what a refusal is worth saying about.
     pub(super) fn has_answer(&self) -> bool {
-        match self.queue.focus() {
-            Some(id) => self.queue.with_task(id, |node| node.and_then(|n| n.result.as_ref()).is_some()),
-            None => false,
-        }
+        self.queue.with_focused_task_in(self.focus_scope(), |node| node.and_then(|n| n.result.as_ref()).is_some())
     }
 
     pub fn next_moves(&self) -> Vec<String> {
-        let answer = self.queue.focus().and_then(|id| self.queue.with_task(id, |node| node.and_then(|n| n.result.clone())));
+        let answer = self.queue.with_focused_task_in(self.focus_scope(), |node| node.and_then(|n| n.result.clone()));
         match answer {
             Some(answer) => pearl_core::next::split(&answer).1.moves.into_iter().map(|mv| mv.said).collect(),
             None => Vec::new(),

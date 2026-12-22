@@ -329,9 +329,10 @@ pub fn pane_rows(app: &App, height: u16, width: u16) -> (u16, u16) {
         if !multi {
             return (false, view.len(), 0);
         }
-        let running: Vec<pearl_core::NodeId> = view.nodes().filter(|n| n.state == NodeState::Running).filter_map(|n| n.line).collect();
+        let running: Vec<pearl_core::NodeId> =
+            view.nodes().filter(|n| n.state == NodeState::Running).filter_map(|n| view.line(n.id).map(|line| line.id)).collect();
         let expanded = match app.line_view {
-            crate::app::LineView::Auto => view.expanded_line(app.active_line),
+            crate::app::LineView::Auto => view.expanded_line_in(app.focus_scope(), app.active_line),
             _ => None,
         };
         let mut distinct: Vec<pearl_core::NodeId> = Vec::new();
@@ -543,11 +544,17 @@ fn fold_cost(hash: u64, cost: &pearl_cost::Cost) -> u64 {
 pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>>> {
     let queue = &app.queue;
     let known_lines = queue.lines();
-    queue.with_task_guarded(queue.focus().unwrap_or_default(), |node, guarded| {
+    queue.with_focused_task_guarded_in(app.focus_scope(), |focus_id, node, guarded| {
         let mut digest = 0xcbf2_9ce4_8422_2325;
         digest = fold(digest, &width.to_le_bytes());
         digest = fold(digest, &[u8::from(app.show_thinking)]);
         digest = fold(digest, crate::view::key_name(app.settings.keys()).as_bytes());
+        // Two rows can read alike; the report still belongs to the one under
+        // the cursor, and a hidden cursor has no report at all.
+        digest = fold(digest, &[u8::from(focus_id.is_some())]);
+        if let Some(id) = focus_id {
+            digest = fold_id(digest, id);
+        }
         if let Some(n) = node {
             digest = fold(digest, n.title.as_bytes());
             digest = fold(digest, badge_of(n, guarded).as_bytes());
@@ -800,7 +807,9 @@ pub fn report_answer(app: &App) -> Option<usize> {
 }
 
 fn render_report(app: &App, frame: &mut Frame, area: Rect) {
-    let thought_lines = app.queue.with_focused_task(|node| node.and_then(|n| n.reasoning.as_deref()).map(|text| text.lines().count()));
+    let thought_lines = app
+        .queue
+        .with_focused_task_in(app.focus_scope(), |node| node.and_then(|n| n.reasoning.as_deref()).map(|text| text.lines().count()));
     let pane = Region::new(area).border(Insets::new(0, 0, 1, 0));
     let inner = pane.content();
     let lines = report_lines(app, pane.width());
@@ -858,6 +867,9 @@ fn list_rows_in(view: &ViewRows, width: usize) -> Vec<RowView> {
 struct DrawnRow {
     row: RowView,
     line: Option<pearl_core::NodeId>,
+    /// Whether this row is running right now; the running-only line view reads
+    /// the whole queue's running lines from the rows it already holds.
+    running: bool,
     /// The weight the whole line wears: the cursor's, the dim of a place the
     /// work opened, or none.
     base: Style,
@@ -878,13 +890,14 @@ pub struct Listed {
     revision: u64,
     clock: u64,
     width: usize,
+    scope: pearl_core::RowsShown,
     ids: Vec<pearl_core::NodeId>,
     keys: Vec<u64>,
     node_rows: Vec<std::sync::Arc<DrawnRow>>,
     rows: std::sync::Arc<Vec<std::sync::Arc<DrawnRow>>>,
     text: std::cell::RefCell<Option<std::sync::Arc<String>>>,
     nodes_len: usize,
-    focus_row: usize,
+    focus_row: Option<usize>,
 }
 
 /// What a frame draws: the cached rows, where the cursor stands among them,
@@ -892,7 +905,7 @@ pub struct Listed {
 struct Shown {
     rows: std::sync::Arc<Vec<std::sync::Arc<DrawnRow>>>,
     nodes_len: usize,
-    focus_row: usize,
+    focus_row: Option<usize>,
 }
 
 /// Every field a drawn row is made of, as one number. Two rows with the same
@@ -931,19 +944,24 @@ fn shown(app: &App, width: usize) -> Shown {
     let queue = &app.queue;
     let revision = queue.revision();
     let clock = queue.running_clock();
+    let scope = app.focus_scope();
     if let Some(listed) = app.list.borrow().as_ref()
         && listed.revision == revision
         && listed.clock == clock
         && listed.width == width
+        && listed.scope == scope
     {
         return Shown { rows: std::sync::Arc::clone(&listed.rows), nodes_len: listed.nodes_len, focus_row: listed.focus_row };
     }
     let previous = app.list.borrow().clone();
+    // A view switch keeps the laid-out rows; only the cursor differs. The
+    // scope is part of the reading because the line view can hide focus
+    // without changing the queue's revision.
     let reusable = previous.as_ref().filter(|listed| listed.width == width);
     let (ids, keys, node_rows, rows, nodes_len, focus_row) = queue.with_view_rows(|view| {
-        let focus = view.focus();
+        let focus = view.focus_in(scope);
         let nodes_len = view.len();
-        let focus_row = focus.and_then(|id| view.position(id)).unwrap_or(0);
+        let focus_row = focus.and_then(|id| view.position(id));
         let mut ids = Vec::with_capacity(nodes_len);
         let mut keys = Vec::with_capacity(nodes_len);
         let mut node_rows = Vec::with_capacity(nodes_len);
@@ -965,6 +983,7 @@ fn shown(app: &App, width: usize) -> Shown {
         revision,
         clock,
         width,
+        scope,
         ids,
         keys,
         node_rows,
@@ -1005,7 +1024,7 @@ fn drawn_row(view: &ViewRows, node: &pearl_core::Node, width: usize, focus: Opti
     let badge = if mine { style::dim() } else { badge_style(node, view.guarded(node.id)) };
     let base = if mine { style::dim() } else { base };
     let spans = row_spans(&row, Some(badge));
-    DrawnRow { row, line: view.line(node.id).map(|line| line.id), base, spans }
+    DrawnRow { row, line: view.line(node.id).map(|line| line.id), running: node.state == NodeState::Running, base, spans }
 }
 
 /// One drawn row and the cells the surface paints differently: the state
@@ -1138,27 +1157,28 @@ fn state_ink(running: usize, waiting: usize, held: usize) -> Style {
 
 fn line_overview(app: &App, width: usize) -> Line<'static> {
     let queue = &app.queue;
-    let nodes = queue.view();
-    let focused = queue.focus().and_then(|id| queue.line_of(id));
-    let stats = |id: pearl_core::NodeId| {
-        let (mut running, mut waiting, mut held, mut serial, mut activity) = (0, 0, 0, 0, 0u64);
-        for n in nodes.iter().filter(|n| n.line == Some(id)) {
-            serial = serial.max(n.serial);
-            activity = activity.saturating_add(n.cost.rounds as u64).saturating_add(n.bills.len() as u64);
+    let focused = app.focused().and_then(|id| queue.line_of(id));
+    let active = app.active_line;
+    let mut lines = queue.lines();
+    let stats: std::collections::HashMap<pearl_core::NodeId, (usize, usize, usize, u64, u64)> = queue.with_view_rows(|view| {
+        let mut stats: std::collections::HashMap<_, _> = lines.iter().map(|line| (line.id, (0usize, 0usize, 0usize, 0u64, 0u64))).collect();
+        for n in view.nodes() {
+            let Some(line) = view.line(n.id).map(|line| line.id) else { continue };
+            let Some((running, waiting, held, serial, activity)) = stats.get_mut(&line) else { continue };
+            *serial = (*serial).max(n.serial);
+            *activity = activity.saturating_add(n.cost.rounds as u64).saturating_add(n.bills.len() as u64);
             match n.state {
-                NodeState::Running => running += 1,
-                NodeState::Queued if !n.held => waiting += 1,
-                NodeState::Paused | NodeState::AwaitingInput => held += 1,
-                _ if n.held => held += 1,
+                NodeState::Running => *running += 1,
+                NodeState::Queued if !n.held => *waiting += 1,
+                NodeState::Paused | NodeState::AwaitingInput => *held += 1,
+                _ if n.held => *held += 1,
                 _ => {}
             }
         }
-        (running, waiting, held, serial, activity)
-    };
-    let active = app.active_line;
-    let mut lines = queue.lines();
+        stats
+    });
     lines.sort_by_key(|l| {
-        let (running, waiting, _, serial, activity) = stats(l.id);
+        let (running, waiting, _, serial, activity) = stats.get(&l.id).copied().unwrap_or_default();
         let focus = usize::from(Some(l.id) != active && Some(l.id) != focused);
         (
             std::cmp::Reverse(running),
@@ -1170,7 +1190,7 @@ fn line_overview(app: &App, width: usize) -> Line<'static> {
         )
     });
     let token = |line: &pearl_core::Line| {
-        let (running, waiting, held, _, _) = stats(line.id);
+        let (running, waiting, held, _, _) = stats.get(&line.id).copied().unwrap_or_default();
         let mut counts = String::new();
         if running > 0 {
             counts.push_str(&format!(" ◉{running}"));
@@ -1249,14 +1269,8 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     };
     app.queue_page.set(rows.max(1));
     let laid = shown(app, content.width as usize);
-    let running: Vec<pearl_core::NodeId> = if app.line_view == crate::app::LineView::Running {
-        let rows = queue.view();
-        queue
-            .lines()
-            .into_iter()
-            .map(|l| l.id)
-            .filter(|id| rows.iter().any(|n| n.line == Some(*id) && n.state == NodeState::Running))
-            .collect()
+    let running_lines: Vec<pearl_core::NodeId> = if app.line_view == crate::app::LineView::Running {
+        laid.rows.iter().filter(|row| row.running).filter_map(|row| row.line).collect()
     } else {
         Vec::new()
     };
@@ -1266,22 +1280,22 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     }
     let mut items: Vec<Item> = Vec::new();
     let mut counts: std::collections::HashMap<pearl_core::NodeId, usize> = std::collections::HashMap::new();
-    for row in laid.rows.iter() {
-        if let Some(line) = row.line {
-            *counts.entry(line).or_default() += 1;
-        }
-    }
+    let expanded = app.expanded_line();
+    let mut total = 0usize;
     let mut last = None;
     for (at, row) in laid.rows.iter().enumerate() {
         let line = row.line;
-        let keep = !multi
-            || match app.line_view {
-                crate::app::LineView::Auto => line == app.expanded_line(),
-                crate::app::LineView::All => true,
-                crate::app::LineView::Running => line.is_some_and(|id| running.contains(&id)),
-            };
+        let keep = match app.line_view {
+            crate::app::LineView::Auto => line == expanded,
+            crate::app::LineView::All => true,
+            crate::app::LineView::Running => line.is_some_and(|id| running_lines.contains(&id)),
+        };
         if !keep {
             continue;
+        }
+        total += 1;
+        if let Some(line) = line {
+            *counts.entry(line).or_default() += 1;
         }
         if multi && line != last {
             last = line;
@@ -1291,8 +1305,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         }
         items.push(Item::Row(at));
     }
-    let total = counts.values().sum::<usize>();
-    let focus_item = items.iter().position(|item| matches!(item, Item::Row(at) if *at == laid.focus_row)).unwrap_or(0);
+    let focus_item = laid.focus_row.and_then(|at| items.iter().position(|item| matches!(item, Item::Row(row) if *row == at))).unwrap_or(0);
     let mut start = app.list_top.get().min(items.len().saturating_sub(rows));
     if focus_item < start {
         start = focus_item;
@@ -1330,7 +1343,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     let range = if laid.nodes_len == 0 {
         String::from("queue")
     } else if !multi || app.line_view == crate::app::LineView::Auto {
-        let line_total = counts.get(&app.expanded_line().unwrap_or_default()).copied().unwrap_or(0);
+        let line_total = counts.get(&expanded.unwrap_or_default()).copied().unwrap_or(0);
         if in_rows == 0 {
             format!("queue 0 of {line_total}")
         } else {
@@ -1342,7 +1355,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         format!("queue {}-{} of {total}", before_rows + 1, before_rows + in_rows)
     };
     let mut parts = vec![range];
-    if multi {
+    if multi || app.line_view != crate::app::LineView::Auto {
         parts.push(match app.line_view {
             crate::app::LineView::Auto => String::from("view:auto"),
             crate::app::LineView::All => String::from("view:all lines"),

@@ -13,7 +13,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKi
 use ratatui::layout::Rect;
 
 use crate::draft;
-use pearl_core::{NodeId, NodeState, Position, Queue, QueueError, Request};
+use pearl_core::{NodeId, NodeState, Position, Queue, QueueError, Request, RowsShown};
 use pearl_gauge::Gauge;
 use pearl_price::Card;
 use pearl_settings::{Effort, Keys, Settings};
@@ -1429,7 +1429,7 @@ impl App {
     /// Called after every key and every settle, so no path that moves the
     /// cursor has to remember to say so.
     fn settle_page(&mut self) {
-        let now = self.queue.focus();
+        let now = self.focused();
         if now != self.report_of {
             self.report_of = now;
             self.report_back = 0;
@@ -1478,7 +1478,11 @@ impl App {
     /// Open or fold the thinking of the focused task. A task that never
     /// thought says so, rather than leaving the key looking broken.
     pub fn toggle_thinking(&mut self) {
-        let has = self.queue.focus().and_then(|id| self.queue.get(id)).and_then(|n| n.reasoning).is_some();
+        let Some(id) = self.focused() else {
+            self.notice = Some(String::from("thinking: nothing is focused"));
+            return;
+        };
+        let has = self.queue.get(id).and_then(|n| n.reasoning).is_some();
         if !has {
             self.notice = Some(String::from("no thinking recorded for this task"));
             return;
@@ -1528,8 +1532,7 @@ impl App {
     /// The line whose serial queue is expanded under the parallel overview:
     /// the focused row's line, else the active target, else the default line.
     pub fn expanded_line(&self) -> Option<NodeId> {
-        self.queue
-            .focus()
+        self.focused()
             .and_then(|id| self.queue.line_of(id))
             .or_else(|| self.active_line.filter(|id| self.queue.line(*id).is_some()))
             .or_else(|| Some(self.queue.default_line()))
@@ -1585,12 +1588,25 @@ impl App {
             .or_else(|| Some(self.queue.default_line()))
     }
 
-    fn focused(&self) -> Option<NodeId> {
-        let focus = self.queue.focus()?;
-        self.queue.shows(focus).then_some(focus)
+    /// Which rows the queue currently shows. Auto expands the focused row's
+    /// line on screen, but keyboard walking still crosses lines: landing on
+    /// another line's row is how that line becomes the expanded one.
+    pub(crate) fn focus_scope(&self) -> RowsShown {
+        match self.line_view {
+            LineView::All | LineView::Auto => RowsShown::All,
+            LineView::Running => RowsShown::Running,
+        }
     }
 
-    /// Move the focus by `delta` within the flat view, clamped to the ends.
+    /// The focused row when it is actually on screen. A row hidden by the
+    /// line view is not a target: keys must not act on something the human
+    /// cannot see.
+    pub(crate) fn focused(&self) -> Option<NodeId> {
+        self.queue.focus_in(self.focus_scope())
+    }
+
+    /// Move the focus by `delta` among the rows on screen, clamped to the
+    /// ends.
     ///
     /// A chosen line walks with the cursor: standing on a row of another line
     /// is choosing that line, and a target left behind on the row the cursor
@@ -1599,10 +1615,16 @@ impl App {
     /// here would turn every walk into an explicit choice and shut the
     /// automatic fork out of a busy line.
     fn move_focus(&mut self, delta: isize) {
+        let before = self.queue.focus();
+        let Some(moved) = self.queue.focus_step_in(self.focus_scope(), delta) else {
+            return;
+        };
+        if Some(moved) == before {
+            return;
+        }
         self.auto_placed = None;
-        self.queue.focus_step(delta);
         if self.active_line.is_some() {
-            self.active_line = self.focused().and_then(|id| self.queue.line_of(id)).or(self.active_line);
+            self.active_line = self.queue.line_of(moved).or(self.active_line);
         }
     }
 
@@ -1642,40 +1664,48 @@ impl App {
         fn first_movable(queue: &Queue, id: NodeId) -> Option<NodeId> {
             first_below(queue, id, false).or_else(|| first_below(queue, id, true))
         }
+        let scope = self.focus_scope();
         let focus = self.queue.focus();
         let current = focus.and_then(|id| self.queue.get(id).map(|n| (id, n.state)));
+        let visible = self.queue.focus_in(scope);
         if let Some((id, state)) = current
-            && self.queue.shows(id)
+            && visible == Some(id)
         {
             let changed = matches!(self.seen, Some((seen, was)) if seen == id && was != state);
-            if !changed || !settled(state) {
-                if let Some(at) = self.queue.view_ids().iter().position(|row| *row == id) {
+            let wrote = changed && settled(state) && self.queue.with_task(id, |node| node.and_then(|n| n.result.as_ref()).is_some());
+            if !changed || !settled(state) || wrote {
+                if let Some(at) = self.queue.position_in(scope, id) {
                     self.cursor_at = Some((id, at));
                 }
                 self.seen = Some((id, state));
                 return;
             }
-            let ids = self.queue.view_ids();
-            let at = ids.iter().position(|row| *row == id);
-            if let Some(at) = at {
-                let wrote = self.queue.with_task(id, |node| node.and_then(|n| n.result.as_ref()).is_some());
-                if !wrote {
-                    let below = ids[at + 1..].iter().find_map(|row| first_movable(&self.queue, *row));
-                    let above = ids[..at].iter().rev().find_map(|row| first_movable(&self.queue, *row));
-                    if let Some(next) = below.or(above) {
-                        let _ = self.queue.focus_on(next);
-                    }
+            // On screen, settled, and nothing to read: hand the cursor to the
+            // next shown row that still has work.
+            let ids = self.queue.shown_ids(scope);
+            if let Some(at) = ids.iter().position(|row| *row == id) {
+                let below = ids[at + 1..].iter().find_map(|row| first_movable(&self.queue, *row));
+                let above = ids[..at].iter().rev().find_map(|row| first_movable(&self.queue, *row));
+                if let Some(next) = below.or(above) {
+                    let _ = self.queue.focus_on(next);
                 }
             }
             self.seen = self.queue.focus().and_then(|id| self.queue.get(id).map(|n| (id, n.state)));
             return;
         }
-        let ids = self.queue.view_ids();
+        // No row under the cursor, or the line view hides the one that was.
+        // A view with nothing on screen leaves the cursor nowhere rather than
+        // paying for a list every frame to prove it.
+        if self.queue.first_shown_in(scope).is_none() {
+            self.seen = current;
+            return;
+        }
+        let ids = self.queue.shown_ids(scope);
         let anchor = focus.and_then(|id| {
             self.cursor_at
                 .filter(|(seen, _)| *seen == id)
                 .map(|(_, at)| at)
-                .or_else(|| self.seen.and_then(|(seen, _)| (seen == id).then(|| 0)))
+                .or_else(|| self.seen.and_then(|(seen, _)| (seen == id).then_some(0)))
         });
         let next = match anchor {
             Some(at) => {
