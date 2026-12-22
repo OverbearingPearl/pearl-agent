@@ -763,13 +763,26 @@ impl App {
         if !matches!(self.mode, Mode::Normal) {
             return;
         }
+        if !self.declined.is_empty() {
+            let queue = &self.queue;
+            self.declined.retain(|id| {
+                queue.with_task(*id, |node| {
+                    node.is_some_and(|node| node.state == NodeState::AwaitingInput)
+                })
+            });
+        }
         let waiting = self.queue.awaiting_question(&self.declined);
         let Some((id, question)) = waiting else {
             return;
         };
         if self.notice.is_none() {
             let first = question.lines().next().unwrap_or_default();
-            self.notice = Some(format!("{} asks: {first} (s answers)", self.title_of(id)));
+            let hint = if self.focused() == Some(id) {
+                "(s answers)"
+            } else {
+                "(s on its row answers)"
+            };
+            self.notice = Some(format!("{} asks: {first} {hint}", self.title_of(id)));
         }
     }
 

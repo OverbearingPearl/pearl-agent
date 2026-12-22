@@ -200,6 +200,85 @@ fn ctrl_c_with_a_put_down_draft_closes_overlays_before_leaving() {
     assert!(app.quit, "C-c with nothing left open must leave");
 }
 
+#[rstest]
+fn a_question_notice_does_not_promise_s_from_another_row() {
+    let queue = Queue::new();
+    let (first, _) = queue.append("first");
+    let (asker, _) = queue.append("asker");
+    queue.start(asker).unwrap();
+    queue.ask(asker, "which file?").unwrap();
+    queue.focus_on(first).unwrap();
+    let mut app = App::new(queue);
+
+    app.offer_question();
+    let notice = app.notice.clone().unwrap_or_default();
+    assert!(
+        notice.contains("asker asks: which file?"),
+        "question notice did not name the asking row: {notice}"
+    );
+    assert!(
+        !notice.contains("(s answers)"),
+        "question notice promised s while another row was focused: {notice}"
+    );
+    assert_eq!(
+        app.queue.focus(),
+        Some(first),
+        "a question moved the cursor"
+    );
+    assert!(
+        matches!(app.mode, Mode::Normal),
+        "a question opened a prompt"
+    );
+
+    app.queue.focus_on(asker).unwrap();
+    app.notice = None;
+    app.offer_question();
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("asker asks: which file? (s answers)"),
+        "a focused asking row did not name s"
+    );
+}
+
+#[rstest]
+fn a_question_declined_once_is_offered_again_when_it_asks_anew() {
+    let queue = Queue::new();
+    let (asker, _) = queue.append("asker");
+    queue.start(asker).unwrap();
+    queue.ask(asker, "first?").unwrap();
+    queue.focus_on(asker).unwrap();
+    let mut app = app_with_keys(Keys::Emacs, queue);
+
+    app.handle_key(key(KeyCode::Char('s')));
+    assert!(
+        matches!(&app.mode, Mode::Input(input) if input.kind == pearl_ui::InputKind::Answer(asker))
+    );
+    app.handle_key(ctrl('c'));
+    assert!(matches!(&app.mode, Mode::Input(input) if !input.focused));
+    app.handle_key(key(KeyCode::Esc));
+    assert!(matches!(app.mode, Mode::Normal));
+
+    app.notice = None;
+    app.offer_question();
+    assert!(
+        app.notice.is_none(),
+        "a declined question was announced again"
+    );
+
+    app.queue.answer(asker, "done").unwrap();
+    app.offer_question();
+    assert!(app.notice.is_none());
+
+    app.queue.ask(asker, "second?").unwrap();
+    app.notice = None;
+    app.offer_question();
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("asker asks: second? (s answers)"),
+        "a stale declined id hid the task's next question"
+    );
+}
+
 fn type_text(app: &mut App, text: &str) {
     for c in text.chars() {
         app.handle_key(key(KeyCode::Char(c)));
