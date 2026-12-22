@@ -647,6 +647,46 @@ fn given_a_linked_worktree_when_a_command_commits_in_its_main_working_tree_then_
     assert!(String::from_utf8_lossy(&log.stdout).contains("second"), "the merge is not in the main working tree's history");
 }
 
+/// The same story one level in, the shape a superproject with submodules has: a
+/// line's worktree is a linked worktree of a submodule, whose repository lives
+/// in the superproject's `.git/modules/...`. `git worktree list` prints that
+/// repository for the main working tree, so a grant copied from it names no
+/// checkout and the merge is refused again.
+#[rstest]
+#[cfg(unix)]
+fn given_a_linked_worktree_of_a_submodule_when_a_command_commits_in_its_main_working_tree_then_the_commit_lands() {
+    let superproject = loose("submodule-super");
+    git(&superproject, &["init", "-q", "-b", "main"]);
+    let origin = loose("submodule-origin");
+    git(&origin, &["init", "-q", "-b", "main"]);
+    std::fs::write(origin.join("a.txt"), "one").unwrap();
+    git(&origin, &["add", "a.txt"]);
+    git(&origin, &["commit", "-qm", "first"]);
+    git(&superproject, &["submodule", "add", "-q", origin.to_str().unwrap(), "child"]);
+    git(&superproject, &["commit", "-qm", "the child"]);
+    let checkout = superproject.join("child");
+
+    let line = TempDir::new().unwrap();
+    let linked = line.path().join("topic");
+    git(&checkout, &["worktree", "add", "-q", "-b", "side", linked.to_str().unwrap()]);
+    let real_checkout = std::fs::canonicalize(&checkout).unwrap();
+    let linked = std::fs::canonicalize(&linked).unwrap();
+
+    let listed = sandbox::repository_dirs(&linked);
+    assert!(listed.contains(&real_checkout), "the submodule checkout a line merges back into is not in the write root: {listed:?}");
+
+    let command = format!(
+        "printf two >> '{}/a.txt' && git -c user.email=a@b -c user.name=a -C '{}' commit -qam second",
+        real_checkout.display(),
+        real_checkout.display()
+    );
+    let code = run_shell(&command, Policy::WorkspaceWrite, Network::Loopback, linked.to_str().unwrap());
+
+    assert_eq!(code, Some(0), "a confined command cannot merge back into a submodule's checkout");
+    let log = git_command().args(["-C", real_checkout.to_str().unwrap(), "log", "-1", "--format=%s"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&log.stdout).contains("second"), "the merge is not in the submodule checkout's history");
+}
+
 #[cfg(target_os = "macos")]
 #[rstest]
 fn given_the_network_is_open_when_the_profile_is_written_then_it_names_any_address() {

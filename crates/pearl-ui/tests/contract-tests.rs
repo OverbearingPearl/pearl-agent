@@ -1,7 +1,7 @@
 //! Compact surface contract: typing, lines, cursor, z/Z and settings.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use pearl_core::{NodeId, Queue};
+use pearl_core::{NodeId, Position, Queue, Request};
 use pearl_ui::{App, Mode, key, screen};
 use rstest::rstest;
 
@@ -104,6 +104,40 @@ fn telemetry_is_contiguous_and_renders() {
     app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
     let drawn = screen(&app, 140, 40);
     assert!(drawn.contains('▁') || drawn.contains("telemetry") || drawn.contains("TELEMETRY") || !drawn.is_empty());
+}
+
+#[rstest]
+fn a_chosen_line_follows_the_cursor_when_a_move_is_taken() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let other = queue.add_line(pearl_core::Line::new(
+        "tokenizer",
+        "/work/rust/vendored/tks",
+        "/work/rust/vendored/tks",
+        "pearl/tokenizer",
+        "abc",
+        true,
+    ));
+    let (mine, _) = queue.place(Request::task("default work").with_line(queue.default_line()), Position::Last).unwrap();
+    let (theirs, _) = queue.place(Request::task("tokenizer work").with_line(other), Position::Last).unwrap();
+    queue.start(theirs).unwrap();
+    queue.complete(theirs, "done\n\n```next\nleft: polish\nfix: tighten it\n```").unwrap();
+    let mut app =
+        App::new(queue).with_line_repos(vec![("rust".into(), "/work/rust".into()), ("tokenizer".into(), "/work/rust/vendored/tks".into())]);
+    // `l` picks the default line: the new task target is now that line.
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(app.active_line, Some(app.queue.default_line()));
+    assert_eq!(app.queue.focus(), Some(mine));
+    // The cursor walks to the row of the other line: the target walks with it.
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(app.queue.focus(), Some(theirs));
+    assert_eq!(app.active_line, Some(other));
+    // M-1 takes the move and the new row lands on the line under the cursor.
+    app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT));
+    app.handle_key(key(KeyCode::Enter));
+    let added = app.queue.view().into_iter().find(|n| n.title.contains("tighten it")).expect("the move did not place a row");
+    assert_eq!(app.queue.line_of(added.id), Some(other), "the row landed on the wrong line");
 }
 
 #[rstest]

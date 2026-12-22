@@ -517,6 +517,11 @@ fn repositories_of(tree: &std::path::Path) -> Vec<std::path::PathBuf> {
 /// `git worktree list --porcelain` names the main working tree first; the rest
 /// are the linked ones. A plain checkout is its own main working tree and
 /// answers nothing here, because the tree's own rule already covers it.
+///
+/// The first entry is only a name for the checkout: for a submodule the
+/// superproject keeps the repository in its own `modules/` directory, and
+/// that is what git prints. A grant on that path names no file a merge
+/// writes, so the entry is resolved to the directory it is checked out in.
 fn main_worktree_of(tree: &std::path::Path) -> Option<std::path::PathBuf> {
     let out = crate::git_command().arg("-C").arg(tree).args(["worktree", "list", "--porcelain"]).output().ok()?;
     if !out.status.success() {
@@ -524,8 +529,23 @@ fn main_worktree_of(tree: &std::path::Path) -> Option<std::path::PathBuf> {
     }
     let first =
         String::from_utf8_lossy(&out.stdout).lines().find_map(|line| line.strip_prefix("worktree ").map(|path| path.trim().to_string()))?;
-    let real = std::fs::canonicalize(&first).ok()?;
+    let real = checkout_of(std::path::Path::new(&first))?;
     (real != tree).then_some(real)
+}
+
+/// The directory a worktree entry is checked out in, as `--show-toplevel`
+/// answers it: `core.worktree` for a submodule, the entry itself otherwise.
+///
+/// The two differ exactly when the repository lives away from its checkout --
+/// a submodule under the superproject's `.git/modules/...` -- and only the
+/// checkout is a directory a merge writes into.
+fn checkout_of(entry: &std::path::Path) -> Option<std::path::PathBuf> {
+    let out = crate::git_command().arg("-C").arg(entry).args(["rev-parse", "--path-format=absolute", "--show-toplevel"]).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let said = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    std::fs::canonicalize(said).ok()
 }
 
 /// `git rev-parse` answering with absolute paths: the working tree's own git

@@ -1516,9 +1516,6 @@ impl App {
         self.queue.get(id).map(|n| n.title.clone()).unwrap_or_else(|| String::from("that row"))
     }
 
-    /// The focused node's id, if the focus is on a node in the current view.
-    /// The line a new task joins: the explicitly chosen line while it exists,
-    /// else the focused row's line, else the default line.
     /// The line whose worktree the focused row works in, falling back to the
     /// active line when nothing is focused.
     pub fn display_line(&self) -> Option<pearl_core::Line> {
@@ -1572,13 +1569,19 @@ impl App {
         })
     }
 
+    /// The line a new task joins: the focused row's line, else the chosen line,
+    /// else the default line. The row under the cursor names the target because
+    /// the human pointed at it; a line chosen with l/L only answers when the
+    /// cursor has no line of its own, which is also why it is kept in step with
+    /// the cursor by `move_focus`.
+    ///
+    /// A row placed automatically (routed by text, or forked) does not hand its
+    /// line down: the next plain `a` goes where it would have gone without it.
     fn target_line(&self) -> Option<NodeId> {
-        self.active_line
-            .filter(|id| self.queue.line(*id).is_some())
-            .or_else(|| {
-                let id = self.focused()?;
-                (self.auto_placed != Some(id)).then(|| self.queue.line_of(id)).flatten()
-            })
+        self.focused()
+            .filter(|id| self.auto_placed != Some(*id))
+            .and_then(|id| self.queue.line_of(id))
+            .or_else(|| self.active_line.filter(|id| self.queue.line(*id).is_some()))
             .or_else(|| Some(self.queue.default_line()))
     }
 
@@ -1588,9 +1591,19 @@ impl App {
     }
 
     /// Move the focus by `delta` within the flat view, clamped to the ends.
+    ///
+    /// A chosen line walks with the cursor: standing on a row of another line
+    /// is choosing that line, and a target left behind on the row the cursor
+    /// used to be on is what put later rows on the wrong line. `None` stays
+    /// `None` -- it means "whichever line the cursor is on", and writing it
+    /// here would turn every walk into an explicit choice and shut the
+    /// automatic fork out of a busy line.
     fn move_focus(&mut self, delta: isize) {
         self.auto_placed = None;
         self.queue.focus_step(delta);
+        if self.active_line.is_some() {
+            self.active_line = self.focused().and_then(|id| self.queue.line_of(id)).or(self.active_line);
+        }
     }
 
     /// Where the attention goes when the task in front of you settles: away

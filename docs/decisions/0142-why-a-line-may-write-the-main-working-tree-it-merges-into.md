@@ -41,6 +41,10 @@ built to remove.
    under `WorkspaceWrite`, on every platform. A plain checkout is its own main
    working tree and gains nothing, because the tree's own rule already covers
    it.
+   The entry is resolved to the directory checked out there (`rev-parse
+   --show-toplevel`), because for a submodule the first entry is the
+   superproject's `.git/modules/...` repository and not the checkout a merge
+   writes into.
 2. Nothing else is widened: an unrelated checkout next door, a sibling clone, or
    any directory that is not the first worktree of this repository stays out of
    reach.
