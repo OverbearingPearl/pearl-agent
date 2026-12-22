@@ -4,6 +4,7 @@
 //! put back in a new place: the forms that turn a choice into a queue edit.
 
 use super::*;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 impl App {
     /// The rows of the model list, each saying whether a key was found. A row
@@ -595,33 +596,60 @@ impl App {
         }
     }
 
-    /// Copy staged pictures into the row's scratch and attach them. Returns
-    /// how many made it: a failed copy must not silently drop a picture the
-    /// human can no longer see in the draft.
-    pub(super) fn attach_staged(&mut self, id: NodeId, pictures: Vec<StagedImage>) -> usize {
-        let mut attached = Vec::new();
-        for staged in pictures {
+    /// Copy staged pictures into the row's scratch and attach them.
+    ///
+    /// Each picture gets a fresh scratch path and a label no picture already on
+    /// the row uses: a second draft for the same row must neither overwrite the
+    /// first picture's file nor leave two `图1`s on one row. A failed write or
+    /// a refused attach removes every file this call wrote, so no scratch is
+    /// left behind and the draft can still keep the pictures for a retry.
+    pub(super) fn attach_staged(
+        &mut self,
+        id: NodeId,
+        pictures: &[StagedImage],
+    ) -> Result<Vec<pearl_image::ImageRef>, String> {
+        if pictures.is_empty() {
+            return Ok(Vec::new());
+        }
+        let existing = self.queue.images(id);
+        let labels = unique_picture_labels(&existing, pictures);
+        let mut attached = Vec::with_capacity(pictures.len());
+        let mut written = Vec::with_capacity(pictures.len());
+        for (staged, label) in pictures.iter().zip(labels) {
+            let serial = SCRATCH_SERIAL.fetch_add(1, Ordering::Relaxed);
+            let extension = staged
+                .reference
+                .mime
+                .as_str()
+                .rsplit('/')
+                .next()
+                .unwrap_or("img");
             let path = std::env::temp_dir().join(format!(
-                "pearl-image-{}-{}-{}",
+                "pearl-image-{}-{}-{serial}-{:032x}.{extension}",
                 std::process::id(),
                 id,
-                staged.reference.label
+                staged.reference.fingerprint
             ));
-            if std::fs::write(&path, &staged.bytes).is_ok() {
-                let mut reference = staged.reference;
-                reference.path = path;
-                attached.push(reference);
+            if let Err(why) = std::fs::write(&path, &staged.bytes) {
+                for path in &written {
+                    let _ = std::fs::remove_file(path);
+                }
+                return Err(format!("could not write {}: {why}", staged.reference.name));
             }
+            written.push(path.clone());
+            let mut reference = staged.reference.clone();
+            reference.label = label;
+            reference.path = path;
+            attached.push(reference);
         }
-        if attached.is_empty() {
-            return 0;
-        }
-        let count = attached.len();
-        let outcome = self.queue.attach_images(id, attached);
-        if self.did("attach", outcome).is_some() {
-            count
-        } else {
-            0
+        match self.queue.attach_images(id, attached.clone()) {
+            Ok(()) => Ok(attached),
+            Err(why) => {
+                for path in &written {
+                    let _ = std::fs::remove_file(path);
+                }
+                Err(format!("attach: {}", self.reason(&why)))
+            }
         }
     }
 
@@ -791,11 +819,19 @@ impl App {
         let aim = input.kind.aim();
         let pictures = input.pictures.clone();
         let answering = matches!(input.kind, InputKind::Answer(_));
-        let early = if answering {
-            aim.map(|id| self.attach_staged(id, pictures.clone()))
-                .unwrap_or(0)
+        let mut early_failed = false;
+        let mut early = if answering {
+            aim.map(|id| match self.attach_staged(id, &pictures) {
+                Ok(attached) => attached,
+                Err(why) => {
+                    self.notice = Some(why);
+                    early_failed = true;
+                    Vec::new()
+                }
+            })
+            .unwrap_or_default()
         } else {
-            0
+            Vec::new()
         };
         let mut text = input.draft.into_text();
         if answering && text.trim().is_empty() && !pictures.is_empty() {
@@ -873,11 +909,11 @@ impl App {
                 self.declined.retain(|held| *held != id);
                 let outcome = self.queue.answer(id, text.clone());
                 if self.did("answer", outcome).is_none() {
-                    if early > 0 {
-                        for staged in &pictures {
-                            let _ = self.queue.detach_image(id, &staged.reference.label);
-                        }
+                    for image in &early {
+                        let _ = self.queue.detach_image(id, &image.label);
+                        let _ = std::fs::remove_file(&image.path);
                     }
+                    early.clear();
                     if !pictures.is_empty() {
                         let mut input = Input::new(InputKind::Answer(id), text);
                         input.pictures = pictures.clone();
@@ -957,13 +993,20 @@ impl App {
                 }
             }
         }
-        let attached = if early > 0 {
-            early
-        } else if !pictures.is_empty()
+        let attached = if !early.is_empty() {
+            early.len()
+        } else if !early_failed
+            && !pictures.is_empty()
             && matches!(self.mode, Mode::Normal)
             && let Some(id) = aim
         {
-            self.attach_staged(id, pictures)
+            match self.attach_staged(id, &pictures) {
+                Ok(images) => images.len(),
+                Err(why) => {
+                    self.notice = Some(why);
+                    0
+                }
+            }
         } else {
             0
         };
@@ -1056,4 +1099,44 @@ fn line_topic(title: &str) -> Option<String> {
     } else {
         short
     })
+}
+
+/// A process-wide serial for picture scratch names. The row id alone is not
+/// enough: the same draft label can be attached to the same row more than
+/// once, and the second write must not replace the first picture's file.
+static SCRATCH_SERIAL: AtomicU64 = AtomicU64::new(0);
+
+/// Allocate a unique label on the row for each staged picture. The draft's own
+/// labels are kept when they are free; a collision moves to the next free
+/// number, so a row never carries two `图1`s.
+fn unique_picture_labels(
+    existing: &[pearl_image::ImageRef],
+    staged: &[StagedImage],
+) -> Vec<String> {
+    let mut used: std::collections::BTreeSet<String> =
+        existing.iter().map(|image| image.label.clone()).collect();
+    let mut next = used
+        .iter()
+        .filter_map(|label| label.parse::<u32>().ok())
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+    let mut labels = Vec::with_capacity(staged.len());
+    for picture in staged {
+        let desired = picture.reference.label.clone();
+        let label = if !used.contains(&desired) {
+            desired
+        } else {
+            while used.contains(&next.to_string()) {
+                next = next.saturating_add(1);
+            }
+            next.to_string()
+        };
+        if let Ok(number) = label.parse::<u32>() {
+            next = next.max(number.saturating_add(1));
+        }
+        used.insert(label.clone());
+        labels.push(label);
+    }
+    labels
 }

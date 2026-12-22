@@ -419,6 +419,49 @@ fn the_picture_picker_closes_when_another_action_is_taken() {
 }
 
 #[rstest]
+fn attaching_two_drafts_to_one_row_keeps_each_picture_intact() {
+    let (queue, ids) = rows(&["first"]);
+    let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut app = App::new(queue)
+        .with_rate(vision_card())
+        .with_picture_probe(move || {
+            let n = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(ClipboardPicture::png(format!("picture-{n}").into_bytes()))
+        });
+
+    for words in ["first steer", "second steer"] {
+        app.mode = Mode::Input(Input::new(InputKind::Steer(ids[0]), words));
+        app.paste_picture();
+        app.handle_key(key(KeyCode::Enter));
+    }
+
+    let images = app.queue.images(ids[0]);
+    assert_eq!(
+        images.len(),
+        2,
+        "both drafts did not attach: {:?}",
+        app.notice
+    );
+    assert_ne!(
+        images[0].path, images[1].path,
+        "a later draft overwrote the earlier picture's scratch file"
+    );
+    assert_ne!(
+        images[0].label, images[1].label,
+        "two pictures on one row share a label"
+    );
+    for image in &images {
+        let bytes = std::fs::read(&image.path).expect("scratch picture is still on disk");
+        assert!(
+            image.matches(&bytes),
+            "{} was overwritten after it was attached",
+            image.name
+        );
+        let _ = std::fs::remove_file(&image.path);
+    }
+}
+
+#[rstest]
 fn blurring_a_draft_cancels_its_picture_picker() {
     let mut app = aimed_app_with_pictures(&["first"]);
 
