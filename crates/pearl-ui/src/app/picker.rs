@@ -989,13 +989,13 @@ impl App {
             InputKind::Endpoint(row) => {
                 match pearl_settings::catalog::complete_endpoint(text.trim()) {
                     Err(why) => {
-                        self.notice = Some(why);
                         self.open_picker(Pick::Endpoint(row));
+                        self.notice = Some(why);
                     }
                     Ok(done) => match pearl_settings::catalog::protocol_complaint(&done.endpoint) {
                         Some(why) => {
-                            self.notice = Some(why);
                             self.open_picker(Pick::Endpoint(row));
+                            self.notice = Some(why);
                         }
                         None => {
                             let note = done.note;

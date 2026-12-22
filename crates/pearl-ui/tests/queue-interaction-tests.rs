@@ -1422,3 +1422,44 @@ fn a_running_row_without_an_explicit_line_still_forks_the_default_line() {
         "the parallel task stayed on the busy default line"
     );
 }
+
+#[rstest]
+fn an_unreadable_address_keeps_its_refusal_in_the_reopened_list() {
+    let mut app = App::new(Queue::new());
+    app.mode = Mode::Input(Input::new(InputKind::Endpoint(None), "not-a-host"));
+    app.handle_key(key(KeyCode::Enter));
+
+    assert!(
+        app.picker.is_some(),
+        "an unreadable address did not send the human back to the list"
+    );
+    assert!(
+        matches!(app.mode, Mode::Normal),
+        "the address stage stayed open after its refusal"
+    );
+    let notice = app.notice.clone().unwrap_or_default();
+    assert!(
+        notice.contains("is not a host"),
+        "the refusal vanished from the reopened list: {notice:?}"
+    );
+}
+
+#[rstest]
+fn a_legacy_completions_address_keeps_its_protocol_refusal_in_the_list() {
+    let mut app = App::new(Queue::new());
+    app.mode = Mode::Input(Input::new(
+        InputKind::Endpoint(None),
+        "https://api.openai.com/v1/completions",
+    ));
+    app.handle_key(key(KeyCode::Enter));
+
+    assert!(
+        app.picker.is_some(),
+        "a protocol complaint did not return to the address list"
+    );
+    let notice = app.notice.clone().unwrap_or_default();
+    assert!(
+        notice.contains("legacy completions API"),
+        "the protocol refusal vanished from the reopened list: {notice:?}"
+    );
+}
