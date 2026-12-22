@@ -74,7 +74,10 @@ gwt! {
         app.handle_key(key(KeyCode::Char('l')));
         assert!(app.picker.is_some(), "l did not open the line list");
         let listed = screen(&app, 150, 32);
-        assert!(listed.contains("line:") && listed.contains("branch ⎇") && listed.contains("merge: git merge pearl/rust-2"), "line list lacks context:\n{listed}");
+        assert!(
+            listed.contains("line:") && listed.contains("first question: first fork task") && listed.contains("row(s)") && listed.contains("merge: git merge pearl/rust-2"),
+            "line list lacks context:\n{listed}"
+        );
         app.handle_key(key(KeyCode::Up));
         app.handle_key(key(KeyCode::Char('m')));
         assert_eq!(app.queue.line_of(row), Some(app.queue.default_line()));

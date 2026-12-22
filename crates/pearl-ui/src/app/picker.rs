@@ -38,21 +38,27 @@ impl App {
                 rows.extend(self.queue.lines().into_iter().map(|line| {
                     let default = Some(line.id) == Some(self.queue.default_line());
                     let active = self.active_line == Some(line.id);
-                    let rows = self.queue.view().iter().filter(|n| n.line == Some(line.id)).count();
-                    let worktree = if line.path.is_empty() && line.branch.is_empty() {
-                        String::from("launch root")
-                    } else if line.path.is_empty() {
-                        String::from("pending (first run)")
-                    } else {
-                        line.path.clone()
-                    };
+                    let mine: Vec<_> = self.queue.view().into_iter().filter(|n| n.line == Some(line.id)).collect();
+                    let rows = mine.len();
+                    let settled = mine.iter().filter(|n| n.is_settled()).count();
+                    let topic = mine
+                        .iter()
+                        .filter_map(|n| n.title.lines().next())
+                        .map(str::trim)
+                        .find(|t| !t.is_empty())
+                        .map(|title| {
+                            let room = 32;
+                            let short: String = title.chars().take(room).collect();
+                            if title.chars().count() > room { format!("{short}...") } else { short }
+                        })
+                        .unwrap_or_else(|| String::from("(no rows yet)"));
                     format!(
-                        "{}{} line:{} · branch ⎇ {} · wt ▣ {} · {} row(s){}{}",
+                        "{}{} line:{} · first question: {} · {}/{} row(s){}{}",
                         if active { "* " } else { "  " },
                         if default { "default" } else { "       " },
                         line.name,
-                        line.branch,
-                        worktree,
+                        topic,
+                        settled,
                         rows,
                         if default { "" } else { " · merge: git merge " },
                         if default { "" } else { line.branch.as_str() },
