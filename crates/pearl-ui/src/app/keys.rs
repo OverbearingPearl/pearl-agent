@@ -428,6 +428,8 @@ impl App {
             KeyCode::Esc => {
                 if matches!(self.mode, Mode::Input(_)) {
                     self.mode = Mode::Normal;
+                    self.completion = None;
+                    self.picture_picker = false;
                     self.notice = Some(String::from("the draft was dropped"));
                 } else {
                     self.notice = None;
@@ -712,6 +714,8 @@ impl App {
         if matches!(self.mode, Mode::Input(_)) {
             self.mode = Mode::Normal;
             self.notice = None;
+            self.completion = None;
+            self.picture_picker = false;
         }
     }
 
@@ -719,6 +723,9 @@ impl App {
     /// and `Tab` brings the caret back to the words. A line holding no words
     /// closes instead, because there is nothing to put down.
     pub(super) fn put_down(&mut self) {
+        if matches!(&self.mode, Mode::Input(input) if !input.focused) {
+            return;
+        }
         if !self.draft_holds_something() {
             return self.close_blank_draft();
         }
@@ -728,9 +735,13 @@ impl App {
             }
             Mode::Normal => false,
         };
+        self.completion = None;
+        self.picture_picker = false;
         if let Mode::Input(input) = &mut self.mode {
             input.focused = false;
-            if let InputKind::Answer(id) = input.kind {
+            if let InputKind::Answer(id) = input.kind
+                && !self.declined.contains(&id)
+            {
                 self.declined.push(id);
             }
         }
@@ -773,6 +784,7 @@ impl App {
             input.focused = false;
             self.notice = None;
             self.completion = None;
+            self.picture_picker = false;
         }
     }
 

@@ -4,7 +4,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pearl_core::Queue;
 use pearl_settings::Keys;
-use pearl_ui::{App, Panes, key};
+use pearl_ui::{App, Mode, Panes, key};
 use rstest::rstest;
 
 fn app_with_keys(keys: Keys, queue: Queue) -> App {
@@ -133,6 +133,71 @@ fn emacs_c_x_pane_chord_answers_and_plain_digits_still_work() {
     app.handle_key(key(KeyCode::Char('z')));
     app.handle_key(key(KeyCode::Char('2')));
     assert_eq!(app.panes, Panes::Report, "an unrelated key left C-x armed");
+}
+
+fn ctrl(letter: char) -> KeyEvent {
+    KeyEvent::new(KeyCode::Char(letter), KeyModifiers::CONTROL)
+}
+
+#[rstest]
+fn ctrl_c_on_a_focused_draft_puts_it_down_then_leaves() {
+    let mut app = app_with_keys(Keys::Emacs, Queue::new());
+    app.handle_key(key(KeyCode::Char('a')));
+    type_text(&mut app, "draft");
+    app.handle_key(ctrl('c'));
+    assert!(
+        matches!(&app.mode, Mode::Input(input) if !input.focused),
+        "C-c on a focused draft must put it down"
+    );
+    assert!(!app.quit, "putting a draft down must not quit");
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("draft is kept"))
+    );
+
+    app.handle_key(ctrl('c'));
+    assert!(
+        app.quit,
+        "C-c with only a put-down draft must leave instead of putting it down again"
+    );
+}
+
+#[rstest]
+fn ctrl_c_with_a_put_down_draft_closes_overlays_before_leaving() {
+    let mut app = App::new(Queue::new());
+    app.handle_key(key(KeyCode::Char('a')));
+    type_text(&mut app, "draft");
+    app.handle_key(key(KeyCode::Esc));
+    assert!(matches!(&app.mode, Mode::Input(input) if !input.focused));
+
+    app.help = true;
+    app.handle_key(ctrl('c'));
+    assert!(!app.help, "C-c must close help over a put-down draft");
+    assert!(!app.quit, "closing help must not quit");
+    assert!(
+        matches!(&app.mode, Mode::Input(_)),
+        "closing help must keep the draft"
+    );
+
+    app.read = true;
+    app.handle_key(ctrl('c'));
+    assert!(
+        !app.read,
+        "C-c must close the read screen over a put-down draft"
+    );
+    assert!(!app.quit);
+
+    app.telemetry = true;
+    app.handle_key(ctrl('c'));
+    assert!(
+        !app.telemetry,
+        "C-c must close telemetry over a put-down draft"
+    );
+    assert!(!app.quit);
+
+    app.handle_key(ctrl('c'));
+    assert!(app.quit, "C-c with nothing left open must leave");
 }
 
 fn type_text(app: &mut App, text: &str) {
@@ -523,7 +588,11 @@ fn line_overview_counts_rows_on_the_default_line() {
 fn picker_ignores_unrelated_modifiers_and_keeps_notices_until_used() {
     let (mut app, run, _idle, _other) = two_line_app();
     app.handle_key(key(KeyCode::Char('l')));
-    assert_eq!(app.picker, Some(2), "picker did not start on the target line");
+    assert_eq!(
+        app.picker,
+        Some(2),
+        "picker did not start on the target line"
+    );
 
     app.notice = Some(String::from("kept until the list is used"));
     app.handle_key(key(KeyCode::Char('z')));
@@ -720,7 +789,10 @@ fn moving_a_row_off_running_lines_keeps_it_visible() {
         "auto",
         "the moved row vanished behind the running view"
     );
-    assert_eq!(app.queue.focus_in(pearl_core::RowsShown::All), Some(settled));
+    assert_eq!(
+        app.queue.focus_in(pearl_core::RowsShown::All),
+        Some(settled)
+    );
 }
 
 #[rstest]

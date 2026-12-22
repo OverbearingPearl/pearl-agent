@@ -1913,7 +1913,7 @@ impl App {
             self.picker = None;
             return;
         }
-        if matches!(self.mode, Mode::Input(_)) {
+        if matches!(&self.mode, Mode::Input(input) if input.focused) {
             self.put_down();
             return;
         }
