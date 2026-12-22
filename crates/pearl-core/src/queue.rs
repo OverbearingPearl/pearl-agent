@@ -38,11 +38,7 @@ pub enum QueueError {
     #[error("no such task: {0}")]
     Unknown(NodeId),
     #[error("task {id} is {found:?}, expected {expected}")]
-    WrongState {
-        id: NodeId,
-        found: NodeState,
-        expected: &'static str,
-    },
+    WrongState { id: NodeId, found: NodeState, expected: &'static str },
     #[error("task {0} is terminal and cannot change")]
     Terminal(NodeId),
     #[error("a steering request needs a target task")]
@@ -189,11 +185,7 @@ impl Queue {
     }
 
     fn tree(&self) -> TreeGuard<'_> {
-        TreeGuard {
-            inner: self.tree.lock(),
-            revision: &self.revision,
-            wrote: false,
-        }
+        TreeGuard { inner: self.tree.lock(), revision: &self.revision, wrote: false }
     }
 
     /// A number that moves whenever the list changes, including its cursor.
@@ -207,9 +199,7 @@ impl Queue {
         let mut acc = 0u64;
         for node in tree.nodes.values() {
             if node.state == NodeState::Running {
-                acc = acc
-                    .wrapping_mul(0x0000_0100_0000_01b3)
-                    .wrapping_add(node.worked_ms().div_euclid(1_000));
+                acc = acc.wrapping_mul(0x0000_0100_0000_01b3).wrapping_add(node.worked_ms().div_euclid(1_000));
             }
         }
         acc
@@ -224,15 +214,7 @@ impl Queue {
     }
 
     /// The last `last` settled rows that spent a round, priced or not.
-    pub fn settled(
-        &self,
-        last: usize,
-    ) -> Vec<(
-        String,
-        Option<&'static str>,
-        Option<crate::Plan>,
-        pearl_cost::Cost,
-    )> {
+    pub fn settled(&self, last: usize) -> Vec<(String, Option<&'static str>, Option<crate::Plan>, pearl_cost::Cost)> {
         let tree = self.tree();
         let mut rows: Vec<_> = tree
             .nodes
@@ -250,10 +232,7 @@ impl Queue {
             .collect();
         rows.sort_by_key(|(serial, ..)| *serial);
         let from = rows.len().saturating_sub(last);
-        rows[from..]
-            .iter()
-            .map(|(_, title, ending, plan, cost)| (title.clone(), *ending, *plan, *cost))
-            .collect()
+        rows[from..].iter().map(|(_, title, ending, plan, cost)| (title.clone(), *ending, *plan, *cost)).collect()
     }
 
     /// A snapshot of one node.
@@ -267,17 +246,11 @@ impl Queue {
     }
 
     /// Read a node together with whether it is held, under one lock.
-    pub fn with_task_guarded<R>(
-        &self,
-        id: NodeId,
-        read: impl FnOnce(Option<&Node>, bool) -> R,
-    ) -> R {
+    pub fn with_task_guarded<R>(&self, id: NodeId, read: impl FnOnce(Option<&Node>, bool) -> R) -> R {
         let tree = self.tree();
         let guarded = tree.guarded(id);
         read(tree.nodes.get(&id), guarded)
     }
-
-    // --- fixed work lines ---------------------------------------------------
 
     /// The line a row takes when it names none.
     pub fn default_line(&self) -> NodeId {
@@ -320,7 +293,23 @@ impl Queue {
             line.branch = branch.to_string();
             line.base = base.to_string();
             line.linked = false;
+            if line.name.is_empty() || line.name == "main" {
+                let name = repo.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default();
+                line.name = if name.is_empty() { String::from("project") } else { name.to_string() };
+            }
         }
+    }
+
+    /// Bind a pending line to the worktree the runner created for it.
+    pub fn bind_line(&self, id: NodeId, repo: &str, path: &str, branch: &str, base: &str, linked: bool) -> Result<()> {
+        let mut tree = self.tree();
+        let line = tree.lines.iter_mut().find(|line| line.id == id).ok_or(QueueError::Unknown(id))?;
+        line.repo = repo.to_string();
+        line.path = path.to_string();
+        line.branch = branch.to_string();
+        line.base = base.to_string();
+        line.linked = linked;
+        Ok(())
     }
 
     /// Put a row on another fixed work line.
@@ -333,8 +322,6 @@ impl Queue {
         Ok(())
     }
 
-    // --- images -------------------------------------------------------------
-
     pub fn attach_images(&self, id: NodeId, add: Vec<pearl_image::ImageRef>) -> Result<()> {
         let mut tree = self.tree();
         let node = tree.nodes.get_mut(&id).ok_or(QueueError::Unknown(id))?;
@@ -342,11 +329,7 @@ impl Queue {
         if count > pearl_image::MAX_PER_ROW {
             return Err(QueueError::TooManyImages);
         }
-        let bytes = node
-            .images
-            .iter()
-            .chain(add.iter())
-            .fold(0u64, |n, image| n.saturating_add(image.size));
+        let bytes = node.images.iter().chain(add.iter()).fold(0u64, |n, image| n.saturating_add(image.size));
         if bytes > pearl_image::MAX_BYTES_PER_ROW as u64 {
             return Err(QueueError::ImageBytes);
         }
@@ -359,26 +342,18 @@ impl Queue {
         let node = tree.nodes.get_mut(&id).ok_or(QueueError::Unknown(id))?;
         let before = node.images.len();
         node.images.retain(|image| image.label != label);
-        (node.images.len() < before)
-            .then_some(())
-            .ok_or(QueueError::Unknown(id))
+        (node.images.len() < before).then_some(()).ok_or(QueueError::Unknown(id))
     }
 
     pub fn images(&self, id: NodeId) -> Vec<pearl_image::ImageRef> {
-        self.tree()
-            .nodes
-            .get(&id)
-            .map(|node| node.images.clone())
-            .unwrap_or_default()
+        self.tree().nodes.get(&id).map(|node| node.images.clone()).unwrap_or_default()
     }
 
     pub fn image_origin(&self, fingerprint: u128, size: u64) -> Option<NodeId> {
-        self.tree().nodes.iter().find_map(|(id, node)| {
-            node.images
-                .iter()
-                .any(|image| image.fingerprint == fingerprint && image.size == size)
-                .then_some(*id)
-        })
+        self.tree()
+            .nodes
+            .iter()
+            .find_map(|(id, node)| node.images.iter().any(|image| image.fingerprint == fingerprint && image.size == size).then_some(*id))
     }
 
     pub fn len(&self) -> usize {
@@ -393,8 +368,6 @@ impl Queue {
         self.tree().focus
     }
 
-    // --- the two editing verbs: place / withdraw ----------------------------
-
     pub fn place(&self, request: Request, position: Position) -> Result<(NodeId, Vec<Event>)> {
         self.tree().place(request, position, Landing::Free)
     }
@@ -406,26 +379,13 @@ impl Queue {
 
     pub fn find_by_key(&self, key: &str) -> Option<NodeId> {
         let tree = self.tree();
-        tree.nodes
-            .values()
-            .filter(|node| node.key.as_deref() == Some(key))
-            .min_by_key(|node| node.serial)
-            .map(|node| node.id)
+        tree.nodes.values().filter(|node| node.key.as_deref() == Some(key)).min_by_key(|node| node.serial).map(|node| node.id)
     }
 
-    pub fn place_once(
-        &self,
-        request: Request,
-        position: Position,
-    ) -> Result<(NodeId, bool, Vec<Event>)> {
+    pub fn place_once(&self, request: Request, position: Position) -> Result<(NodeId, bool, Vec<Event>)> {
         let mut tree = self.tree();
         if let Some(key) = request.key.as_deref() {
-            if let Some(node) = tree
-                .nodes
-                .values()
-                .filter(|node| node.key.as_deref() == Some(key))
-                .min_by_key(|node| node.serial)
-            {
+            if let Some(node) = tree.nodes.values().filter(|node| node.key.as_deref() == Some(key)).min_by_key(|node| node.serial) {
                 return Ok((node.id, false, Vec::new()));
             }
         }
@@ -446,21 +406,15 @@ impl Queue {
 
     /// Append a new task on the default line. It enters `Queued`.
     pub fn append(&self, title: impl Into<String>) -> (NodeId, Vec<Event>) {
-        self.tree()
-            .append(title.into())
-            .unwrap_or_else(|_| (NodeId::new(), Vec::new()))
+        self.tree().append(title.into()).unwrap_or_else(|_| (NodeId::new(), Vec::new()))
     }
 
     /// Open the row after a row, on the same line.
-    pub fn continue_after(
-        &self,
-        row: NodeId,
-        title: impl Into<String>,
-    ) -> Result<(NodeId, Vec<Event>)> {
+    pub fn continue_after(&self, row: NodeId, title: impl Into<String>) -> Result<(NodeId, Vec<Event>)> {
         let line = self.tree().line_of_node(row);
         let mut request = Request::task(title);
         request.line = line;
-        let (id, events) = self.tree().place(request, Position::After, Landing::Free)?;
+        let (id, events) = self.tree().place(request, Position::AfterRow(row), Landing::Free)?;
         if let Some(node) = self.tree().nodes.get_mut(&id) {
             node.opened_after = Some(row);
         }
@@ -491,11 +445,7 @@ impl Queue {
     pub fn set_round_worked(&self, id: NodeId, elapsed: std::time::Duration) {
         if let Some(node) = self.tree().nodes.get_mut(&id) {
             if node.state == NodeState::Running {
-                node.round_started = Some(
-                    std::time::Instant::now()
-                        .checked_sub(elapsed)
-                        .unwrap_or_else(std::time::Instant::now),
-                );
+                node.round_started = Some(std::time::Instant::now().checked_sub(elapsed).unwrap_or_else(std::time::Instant::now));
                 node.round_first = None;
             }
         }
@@ -540,11 +490,7 @@ impl Queue {
     }
 
     pub fn bills_since(&self, id: NodeId, seen: usize) -> Vec<pearl_cost::Bill> {
-        self.tree()
-            .nodes
-            .get(&id)
-            .map(|node| node.bills.iter().skip(seen).cloned().collect())
-            .unwrap_or_default()
+        self.tree().nodes.get(&id).map(|node| node.bills.iter().skip(seen).cloned().collect()).unwrap_or_default()
     }
 
     pub fn charge(&self, id: NodeId, bill: impl Into<pearl_cost::Bill>) {
@@ -594,9 +540,7 @@ impl Queue {
 
     pub fn can(&self, id: NodeId, verb: Verb) -> bool {
         let tree = self.tree();
-        tree.nodes
-            .get(&id)
-            .is_some_and(|n| verb.accepts(n.state, n.held))
+        tree.nodes.get(&id).is_some_and(|n| verb.accepts(n.state, n.held))
     }
 
     pub fn guarded(&self, id: NodeId) -> bool {
@@ -649,23 +593,12 @@ impl Queue {
         self.tree().notice_at(id, "", round, text, false)
     }
 
-    pub fn notice_at(
-        &self,
-        id: NodeId,
-        when: &str,
-        round: usize,
-        text: impl Into<String>,
-    ) -> Result<Vec<Event>> {
+    pub fn notice_at(&self, id: NodeId, when: &str, round: usize, text: impl Into<String>) -> Result<Vec<Event>> {
         self.tree().notice_at(id, when, round, text, false)
     }
 
     /// Record news on a row even after it settled.
-    pub fn notice_topic(
-        &self,
-        id: NodeId,
-        round: usize,
-        text: impl Into<String>,
-    ) -> Result<Vec<Event>> {
+    pub fn notice_topic(&self, id: NodeId, round: usize, text: impl Into<String>) -> Result<Vec<Event>> {
         self.tree().notice_at(id, "", round, text, true)
     }
 
@@ -710,11 +643,7 @@ impl Queue {
     }
 
     pub fn handovers(&self) -> HashMap<String, String> {
-        self.tree()
-            .nodes
-            .iter()
-            .filter_map(|(id, n)| n.handover.as_ref().map(|h| (id.to_string(), h.clone())))
-            .collect()
+        self.tree().nodes.iter().filter_map(|(id, n)| n.handover.as_ref().map(|h| (id.to_string(), h.clone()))).collect()
     }
 
     pub fn leave(&self, id: NodeId, handover: impl Into<String>) -> Result<()> {
@@ -747,8 +676,6 @@ impl Queue {
         self.tree().cancel(id)
     }
 
-    // --- the flat list ------------------------------------------------------
-
     pub fn focus_on(&self, id: NodeId) -> Result<()> {
         self.tree().focus_on(id)
     }
@@ -780,10 +707,7 @@ impl Queue {
     /// Every node, in placement order.
     pub fn all_nodes(&self) -> Vec<Node> {
         let tree = self.tree();
-        tree.visible_ids()
-            .into_iter()
-            .filter_map(|id| tree.nodes.get(&id).cloned())
-            .collect()
+        tree.visible_ids().into_iter().filter_map(|id| tree.nodes.get(&id).cloned()).collect()
     }
 
     pub fn moving(&self) -> bool {
@@ -795,10 +719,7 @@ impl Queue {
     }
 
     pub fn running(&self) -> bool {
-        self.tree()
-            .nodes
-            .values()
-            .any(|node| node.state == NodeState::Running)
+        self.tree().nodes.values().any(|node| node.state == NodeState::Running)
     }
 
     pub fn queue_counts(&self) -> (usize, usize) {
@@ -816,11 +737,7 @@ impl Queue {
     }
 
     pub fn running_tasks(&self) -> usize {
-        self.tree()
-            .nodes
-            .values()
-            .filter(|node| node.state == NodeState::Running)
-            .count()
+        self.tree().nodes.values().filter(|node| node.state == NodeState::Running).count()
     }
 
     pub fn snapshot(&self) -> String {
@@ -834,11 +751,7 @@ impl Queue {
             node.changed_paths.truncate(KEPT_CHANGED_PATHS);
         }
         tree.heal();
-        let held = tree
-            .nodes
-            .values()
-            .filter(|node| !node.is_settled())
-            .count();
+        let held = tree.nodes.values().filter(|node| !node.is_settled()).count();
         let mut guard = self.tree();
         *guard = tree;
         guard.heal();
@@ -897,10 +810,7 @@ impl Serialize for Queue {
 impl<'de> Deserialize<'de> for Queue {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
         let tree: Tree = Tree::deserialize(deserializer)?;
-        Ok(Self {
-            tree: Shared::new(tree),
-            revision: Arc::new(AtomicU64::new(1)),
-        })
+        Ok(Self { tree: Shared::new(tree), revision: Arc::new(AtomicU64::new(1)) })
     }
 }
 
@@ -932,22 +842,15 @@ impl Tree {
 
     fn heal(&mut self) {
         let default = self.ensure_default_line();
-        let known: std::collections::HashSet<NodeId> =
-            self.lines.iter().map(|line| line.id).collect();
+        let known: std::collections::HashSet<NodeId> = self.lines.iter().map(|line| line.id).collect();
         for node in self.nodes.values_mut() {
             if !node.line.is_some_and(|id| known.contains(&id)) {
                 node.line = Some(default);
             }
         }
         let mut seen = std::collections::HashSet::new();
-        self.order
-            .retain(|id| self.nodes.contains_key(id) && seen.insert(*id));
-        let mut missing: Vec<NodeId> = self
-            .nodes
-            .keys()
-            .copied()
-            .filter(|id| !seen.contains(id))
-            .collect();
+        self.order.retain(|id| self.nodes.contains_key(id) && seen.insert(*id));
+        let mut missing: Vec<NodeId> = self.nodes.keys().copied().filter(|id| !seen.contains(id)).collect();
         missing.sort_by_key(|id| self.nodes.get(id).map(|n| n.serial).unwrap_or(0));
         self.order.extend(missing);
         if let Some(focus) = self.focus
@@ -960,11 +863,7 @@ impl Tree {
     fn expect(&self, id: NodeId, expected: NodeState, label: &'static str) -> Result<()> {
         let node = self.node(id)?;
         if node.state != expected {
-            return Err(QueueError::WrongState {
-                id,
-                found: node.state,
-                expected: label,
-            });
+            return Err(QueueError::WrongState { id, found: node.state, expected: label });
         }
         Ok(())
     }
@@ -1002,12 +901,7 @@ impl Tree {
         self.serial
     }
 
-    fn place(
-        &mut self,
-        request: Request,
-        position: Position,
-        landing: Landing,
-    ) -> Result<(NodeId, Vec<Event>)> {
+    fn place(&mut self, request: Request, position: Position, landing: Landing) -> Result<(NodeId, Vec<Event>)> {
         if request.title.trim().is_empty() {
             return Err(QueueError::Empty);
         }
@@ -1037,12 +931,12 @@ impl Tree {
         self.nodes.insert(id, node);
         match position {
             Position::Now => self.order.insert(0, id),
-            Position::After => {
-                let at = self
-                    .focus
-                    .and_then(|f| self.order.iter().position(|row| *row == f))
-                    .map(|i| i + 1)
-                    .unwrap_or(self.order.len());
+            Position::After | Position::AfterRow(_) => {
+                let anchor = match position {
+                    Position::AfterRow(row) => Some(row),
+                    _ => self.focus,
+                };
+                let at = anchor.and_then(|f| self.order.iter().position(|row| *row == f)).map(|i| i + 1).unwrap_or(self.order.len());
                 self.order.insert(at, id);
             }
             Position::Last => self.order.push(id),
@@ -1062,9 +956,7 @@ impl Tree {
         if !Verb::Steer.accepts(state, false) {
             return Err(Verb::Steer.wrong_state(id, state));
         }
-        self.node_mut(id)?
-            .steering
-            .push(Steering { text: text.into() });
+        self.node_mut(id)?.steering.push(Steering { text: text.into() });
         Ok(vec![])
     }
 
@@ -1079,23 +971,15 @@ impl Tree {
             let drop = node.said.len() - KEPT_STEERS;
             node.said.drain(..drop);
         }
-        Ok(drained
-            .into_iter()
-            .map(|s| Event::SteeringInjected { id, text: s.text })
-            .collect())
+        Ok(drained.into_iter().map(|s| Event::SteeringInjected { id, text: s.text }).collect())
     }
 
     fn hold(&mut self, id: NodeId, progress: impl Into<String>) -> Result<Vec<Event>> {
         let state = self.node(id)?.state;
         match state {
             NodeState::Running => {
-                self.node_mut(id)?.frame = Some(Frame {
-                    progress: progress.into(),
-                });
-                Ok(vec![
-                    self.set_state(id, NodeState::Paused)?,
-                    Event::Held { id },
-                ])
+                self.node_mut(id)?.frame = Some(Frame { progress: progress.into() });
+                Ok(vec![self.set_state(id, NodeState::Paused)?, Event::Held { id }])
             }
             NodeState::Queued if Verb::Hold.accepts(state, false) => {
                 self.node_mut(id)?.held = true;
@@ -1110,10 +994,7 @@ impl Tree {
         match n.state {
             NodeState::Paused if Verb::Run.accepts(n.state, false) => {
                 self.node_mut(id)?.held = false;
-                let events = vec![
-                    self.set_state(id, NodeState::Queued)?,
-                    Event::Resumed { id },
-                ];
+                let events = vec![self.set_state(id, NodeState::Queued)?, Event::Resumed { id }];
                 Ok(events)
             }
             NodeState::Queued if Verb::Run.accepts(n.state, n.held) => {
@@ -1130,23 +1011,13 @@ impl Tree {
         match state {
             NodeState::Queued => {
                 self.node_mut(id)?.title = new_title.clone();
-                Ok(vec![Event::Redirected {
-                    id,
-                    title: new_title,
-                }])
+                Ok(vec![Event::Redirected { id, title: new_title }])
             }
             NodeState::Running | NodeState::Paused | NodeState::AwaitingInput => {
                 let n = self.node_mut(id)?;
                 n.title = new_title.clone();
-                n.steering.push(Steering {
-                    text: format!(
-                        "New objective: {new_title}. Re-plan around it, keeping completed work."
-                    ),
-                });
-                Ok(vec![Event::Redirected {
-                    id,
-                    title: new_title,
-                }])
+                n.steering.push(Steering { text: format!("New objective: {new_title}. Re-plan around it, keeping completed work.") });
+                Ok(vec![Event::Redirected { id, title: new_title }])
             }
             _ => Err(Verb::Rewrite.wrong_state(id, state)),
         }
@@ -1164,14 +1035,7 @@ impl Tree {
         Ok(vec![])
     }
 
-    fn notice_at(
-        &mut self,
-        id: NodeId,
-        when: &str,
-        round: usize,
-        text: impl Into<String>,
-        settled_ok: bool,
-    ) -> Result<Vec<Event>> {
+    fn notice_at(&mut self, id: NodeId, when: &str, round: usize, text: impl Into<String>, settled_ok: bool) -> Result<Vec<Event>> {
         if self.node(id)?.is_settled() && !settled_ok {
             return Err(QueueError::Terminal(id));
         }
@@ -1182,12 +1046,7 @@ impl Tree {
             (false, 0) => format!("{when} {text}"),
             (false, _) => format!("{when} round {round}: {text}"),
         };
-        if self
-            .node(id)?
-            .notices
-            .iter()
-            .any(|said| said.ends_with(&text))
-        {
+        if self.node(id)?.notices.iter().any(|said| said.ends_with(&text)) {
             return Ok(vec![]);
         }
         self.node_mut(id)?.notices.push(line);
@@ -1245,10 +1104,7 @@ impl Tree {
             .visible_ids()
             .into_iter()
             .filter(|id| {
-                self.nodes.get(id).is_some_and(|n| {
-                    !n.is_settled()
-                        && matches!(n.state, NodeState::Paused | NodeState::AwaitingInput)
-                })
+                self.nodes.get(id).is_some_and(|n| !n.is_settled() && matches!(n.state, NodeState::Paused | NodeState::AwaitingInput))
             })
             .collect();
         for row in rows {
@@ -1270,17 +1126,12 @@ impl Tree {
     }
 
     fn can_resume_stopped(&self) -> bool {
-        self.nodes.values().any(|n| {
-            !n.is_settled() && matches!(n.state, NodeState::Paused | NodeState::AwaitingInput)
-        })
+        self.nodes.values().any(|n| !n.is_settled() && matches!(n.state, NodeState::Paused | NodeState::AwaitingInput))
     }
 
     fn retry(&mut self, id: NodeId) -> Result<Vec<Event>> {
         let state = self.node(id)?.state;
-        if !matches!(
-            state,
-            NodeState::Failed | NodeState::Cancelled | NodeState::Done
-        ) {
+        if !matches!(state, NodeState::Failed | NodeState::Cancelled | NodeState::Done) {
             return Err(Verb::Retry.wrong_state(id, state));
         }
         let n = self.node_mut(id)?;
@@ -1299,12 +1150,7 @@ impl Tree {
         self.nodes.remove(&id);
         if self.focus == Some(id) {
             self.focus = at
-                .and_then(|i| {
-                    self.order
-                        .get(i)
-                        .or_else(|| self.order.get(i.saturating_sub(1)))
-                        .copied()
-                })
+                .and_then(|i| self.order.get(i).or_else(|| self.order.get(i.saturating_sub(1))).copied())
                 .or_else(|| self.order.last().copied());
         }
         Ok(vec![Event::Withdrawn { id }])
@@ -1329,10 +1175,7 @@ impl Tree {
         if rows.is_empty() {
             return None;
         }
-        let current = self
-            .focus
-            .and_then(|f| rows.iter().position(|id| *id == f))
-            .unwrap_or(0);
+        let current = self.focus.and_then(|f| rows.iter().position(|id| *id == f)).unwrap_or(0);
         let next = (current as isize + delta).clamp(0, rows.len() as isize - 1) as usize;
         let id = rows[next];
         self.focus = Some(id);
@@ -1340,11 +1183,23 @@ impl Tree {
     }
 
     fn visible_ids(&self) -> Vec<NodeId> {
-        self.order
-            .iter()
-            .copied()
-            .filter(|id| self.nodes.contains_key(id))
-            .collect()
+        let mut line_ids: Vec<NodeId> = self.lines.iter().map(|l| l.id).collect();
+        if let Some(default) = self.default_line
+            && let Some(at) = line_ids.iter().position(|id| *id == default)
+            && at > 0
+        {
+            let id = line_ids.remove(at);
+            line_ids.insert(0, id);
+        }
+        let mut out = Vec::with_capacity(self.order.len());
+        for line in line_ids {
+            for id in &self.order {
+                if self.nodes.get(id).is_some_and(|n| n.line.or(self.default_line) == Some(line)) {
+                    out.push(*id);
+                }
+            }
+        }
+        out
     }
 
     /// Every task's work line, keyed by the name a log stamps it with.
@@ -1366,25 +1221,17 @@ impl Tree {
         let Some(line) = self.line_of_node(id) else {
             return std::collections::HashSet::new();
         };
-        rows[..=at]
-            .iter()
-            .filter(|row| self.line_of_node(**row) == Some(line))
-            .map(|row| row.to_string())
-            .collect()
+        rows[..=at].iter().filter(|row| self.line_of_node(**row) == Some(line)).map(|row| row.to_string()).collect()
     }
 
     fn view(&self) -> Vec<Node> {
-        self.visible_ids()
-            .into_iter()
-            .filter_map(|id| self.nodes.get(&id).cloned())
-            .collect()
+        self.visible_ids().into_iter().filter_map(|id| self.nodes.get(&id).cloned()).collect()
     }
 
     fn awaiting_question(&self, declined: &[NodeId]) -> Option<(NodeId, String)> {
         self.visible_ids().into_iter().find_map(|id| {
             let node = self.nodes.get(&id)?;
-            (node.state == NodeState::AwaitingInput && !declined.contains(&id))
-                .then(|| (id, node.question.clone().unwrap_or_default()))
+            (node.state == NodeState::AwaitingInput && !declined.contains(&id)).then(|| (id, node.question.clone().unwrap_or_default()))
         })
     }
 
@@ -1399,17 +1246,8 @@ impl Tree {
             };
             let line = match node.state {
                 NodeState::Done => {
-                    let said = node
-                        .result
-                        .as_deref()
-                        .and_then(|r| r.lines().next())
-                        .unwrap_or_default()
-                        .trim();
-                    if said.is_empty() {
-                        format!("✓ {}", node.title)
-                    } else {
-                        format!("✓ {} — {said}", node.title)
-                    }
+                    let said = node.result.as_deref().and_then(|r| r.lines().next()).unwrap_or_default().trim();
+                    if said.is_empty() { format!("✓ {}", node.title) } else { format!("✓ {} — {said}", node.title) }
                 }
                 NodeState::Failed => format!("✗ {}", node.title),
                 NodeState::Cancelled => format!("⊘ {}", node.title),
@@ -1425,15 +1263,10 @@ impl Tree {
     }
 
     fn next_queued_except(&self, busy: &[Option<NodeId>]) -> Option<NodeId> {
-        self.order
-            .iter()
-            .copied()
-            .find(|id| self.ready(*id) && !busy.contains(&self.line_of_node(*id)))
+        self.order.iter().copied().find(|id| self.ready(*id) && !busy.contains(&self.line_of_node(*id)))
     }
 
     fn ready(&self, id: NodeId) -> bool {
-        self.nodes
-            .get(&id)
-            .is_some_and(|node| node.state == NodeState::Queued && !node.held)
+        self.nodes.get(&id).is_some_and(|node| node.state == NodeState::Queued && !node.held)
     }
 }

@@ -20,10 +20,7 @@ impl Candidate {
     /// The endpoint is normalised on the way in, so a row cannot carry a
     /// second `/chat/completions` the provider would append to.
     pub fn new(endpoint: impl Into<String>, model: impl Into<String>) -> Self {
-        Self {
-            endpoint: normalize_endpoint(&endpoint.into()),
-            model: model.into(),
-        }
+        Self { endpoint: normalize_endpoint(&endpoint.into()), model: model.into() }
     }
 
     /// The host without its port, which is what a credential is filed under.
@@ -71,11 +68,7 @@ pub fn normalize_endpoint(url: &str) -> String {
 /// itself.
 pub fn wire_url(base: &str) -> String {
     let base = normalize_endpoint(base);
-    if base.is_empty() {
-        String::new()
-    } else {
-        format!("{base}/chat/completions")
-    }
+    if base.is_empty() { String::new() } else { format!("{base}/chat/completions") }
 }
 
 /// The host a person wrote, without the port it may carry.
@@ -136,12 +129,8 @@ pub fn complete_endpoint(typed: &str) -> Result<Completed, String> {
     }
     let host = rest.split('/').next().unwrap_or(rest);
     let bare = bare_host(host).trim_matches(|c| c == '[' || c == ']');
-    if bare.is_empty()
-        || (!bare.contains('.') && bare != "localhost" && bare.parse::<std::net::IpAddr>().is_err())
-    {
-        return Err(format!(
-            "{host:?} is not a host; an address looks like https://openrouter.ai/api/v1"
-        ));
+    if bare.is_empty() || (!bare.contains('.') && bare != "localhost" && bare.parse::<std::net::IpAddr>().is_err()) {
+        return Err(format!("{host:?} is not a host; an address looks like https://openrouter.ai/api/v1"));
     }
     let local = names_this_machine(host);
     let scheme = match scheme.as_str() {
@@ -160,19 +149,11 @@ pub fn complete_endpoint(typed: &str) -> Result<Completed, String> {
     let mut note = None;
     if lower.ends_with("/chat/completions") {
         path.truncate(path.len() - "/chat/completions".len());
-    } else if let Some(suffix) = ["/responses", "/messages"]
-        .into_iter()
-        .find(|suffix| lower.ends_with(suffix))
-    {
+    } else if let Some(suffix) = ["/responses", "/messages"].into_iter().find(|suffix| lower.ends_with(suffix)) {
         path.truncate(path.len() - suffix.len());
-        note = Some(format!(
-            "pearl speaks openai-chat only, so {suffix} was read as /chat/completions"
-        ));
+        note = Some(format!("pearl speaks openai-chat only, so {suffix} was read as /chat/completions"));
     }
-    Ok(Completed {
-        endpoint: normalize_endpoint(&format!("{scheme}://{host}{path}")),
-        note,
-    })
+    Ok(Completed { endpoint: normalize_endpoint(&format!("{scheme}://{host}{path}")), note })
 }
 
 /// The path of an endpoint URL, from the first `/` after the host.
@@ -200,11 +181,7 @@ pub fn protocol_complaint(url: &str) -> Option<String> {
     }
     if path.ends_with("/messages") {
         let to = base.strip_suffix("/messages").unwrap_or(&base).to_string();
-        let to = if to.is_empty() {
-            String::from("<host>/v1")
-        } else {
-            to
-        };
+        let to = if to.is_empty() { String::from("<host>/v1") } else { to };
         return Some(format!(
             "that path is Anthropic's messages API; pearl appends /chat/completions, \
              so for Anthropic's own models the base is https://api.anthropic.com/v1 \
@@ -226,15 +203,8 @@ pub fn protocol_complaint(url: &str) -> Option<String> {
         ));
     }
     if path.ends_with("/completions") {
-        let to = base
-            .strip_suffix("/completions")
-            .unwrap_or(&base)
-            .to_string();
-        let to = if to.is_empty() {
-            String::from("<host>/v1")
-        } else {
-            to
-        };
+        let to = base.strip_suffix("/completions").unwrap_or(&base).to_string();
+        let to = if to.is_empty() { String::from("<host>/v1") } else { to };
         return Some(format!(
             "that path is the legacy completions API; pearl appends /chat/completions, \
              so the base to give is {to}"
@@ -297,11 +267,7 @@ pub const WELL_KNOWN: &[&str] = &[
 /// rather than a company -- `localhost` and an IP are places, not houses.
 pub fn house_of(url: &str) -> Option<String> {
     let host = host_of(url);
-    if names_no_house(&host) {
-        None
-    } else {
-        Some(provider_name(&host))
-    }
+    if names_no_house(&host) { None } else { Some(provider_name(&host)) }
 }
 
 /// The base an address for this host speaks to, when the house publishes one.
@@ -319,14 +285,8 @@ pub fn base_for_host(host: &str) -> Option<String> {
     if let Some(base) = WELL_KNOWN.iter().find(|base| host_of(base) == host) {
         return Some((*base).to_string());
     }
-    // Only a deployment under a vendor's own domain is completed: the host is
-    // the machine and the vendor's published base supplies the path. An odd
-    // house with no exact published host is left alone -- rewriting `x.ai`
-    // into `api.x.ai` would be a guess about somebody else's DNS.
     let house = pearl_provider::auth::suffix_house(host)?;
-    let published = WELL_KNOWN
-        .iter()
-        .find(|base| provider_name(&host_of(base)) == house)?;
+    let published = WELL_KNOWN.iter().find(|base| provider_name(&host_of(base)) == house)?;
     let rest = published.strip_prefix("https://")?;
     let path = &rest[rest.find('/')?..];
     Some(format!("https://{host}{path}"))
@@ -352,9 +312,5 @@ fn port_of(url: &str) -> String {
             return p.to_string();
         }
     }
-    if url.starts_with("https") {
-        String::from("443")
-    } else {
-        String::from("80")
-    }
+    if url.starts_with("https") { String::from("443") } else { String::from("80") }
 }

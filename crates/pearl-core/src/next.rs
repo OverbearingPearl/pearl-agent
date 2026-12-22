@@ -78,23 +78,13 @@ impl Offer {
 pub fn split(answer: &str) -> (&str, Offer) {
     match block(answer) {
         Some((start, _, offer)) => (answer[..start].trim_end(), offer),
-        None => (
-            answer,
-            Offer {
-                left: String::new(),
-                moves: Vec::new(),
-            },
-        ),
+        None => (answer, Offer { left: String::new(), moves: Vec::new() }),
     }
 }
 
 /// Where the block that ends the answer begins and ends, and what it offers.
 fn block(answer: &str) -> Option<(usize, usize, Offer)> {
-    // The last block that closed, as (where the fence line begins, where the
-    // block ends, where its body ends).
     let mut found: Option<(usize, usize, usize)> = None;
-    // The fence we are inside, if any, and where the one we are collecting
-    // opened: a `next` block inside a `rust` block is a sample of one.
     let mut inside: Option<&str> = None;
     let mut opened = 0;
     let mut body = 0;
@@ -105,8 +95,6 @@ fn block(answer: &str) -> Option<(usize, usize, Offer)> {
             Some(tag) => {
                 if said.starts_with("```") {
                     if tag == TAG {
-                        // The closing line begins at `at`, so the body ends
-                        // there: the fence is the frame, not the words.
                         found = Some((opened, at + line.len(), at));
                     }
                     inside = None;
@@ -122,20 +110,15 @@ fn block(answer: &str) -> Option<(usize, usize, Offer)> {
         }
         at += line.len();
     }
-    // A block the answer never closed still names the moves: the model ran out
-    // of words, not the human out of keys.
     if inside == Some(TAG) {
         found = Some((opened, answer.len(), answer.len()));
     }
     let (start, end, body_end) = found?;
-    // Anything but blank lines after the block is the answer going on, and the
-    // block was part of its prose.
     if !answer[end..].trim().is_empty() {
         return None;
     }
     let told = lines_of(&answer[body.min(end)..body_end.min(end)]);
     let mut it = told.into_iter();
-    // The gap first: a block that cannot name one is not an offer.
     let left = left_of(&it.next()?)?;
     let moves = it.map(|line| move_of(&line)).take(MOST).collect();
     Some((start, end, Offer { left, moves }))
@@ -145,9 +128,6 @@ fn block(answer: &str) -> Option<(usize, usize, Offer)> {
 /// `left:`, which has to say something to be a gap.
 fn left_of(line: &str) -> Option<String> {
     let said = line.trim();
-    // A line that does not open with the ASCII marker may be any text at
-    // all, Chinese included: slicing at a byte count would land inside a
-    // character and take the whole surface down with a malformed block.
     let head = said.get(..LEFT.len())?;
     if !head.eq_ignore_ascii_case(LEFT) {
         return None;
@@ -169,24 +149,16 @@ fn move_of(line: &str) -> Move {
         if let Some(kind) = KINDS.iter().find(|kind| **kind == word)
             && !rest.is_empty()
         {
-            return Move {
-                kind: Some(kind),
-                said: rest.to_string(),
-            };
+            return Move { kind: Some(kind), said: rest.to_string() };
         }
     }
-    Move {
-        kind: None,
-        said: line.to_string(),
-    }
+    Move { kind: None, said: line.to_string() }
 }
 
 /// The tag a fence line opens, if it opens one: `None` for the lines inside a
 /// block that are not fences, and `Some("")` for a fence with no tag.
 fn opens(said: &str) -> Option<&str> {
     let opened = said.strip_prefix("```")?;
-    // A closing fence carries no tag, and neither does a tag written with a
-    // space after the backticks.
     Some(opened.trim())
 }
 
@@ -196,23 +168,14 @@ fn opens(said: &str) -> Option<&str> {
 /// not: the number is the order, and `1.` typed into the draft would be the
 /// list syntax arriving as part of the sentence.
 fn lines_of(body: &str) -> Vec<String> {
-    body.lines()
-        .map(markerless)
-        .filter(|line| !line.is_empty())
-        .collect()
+    body.lines().map(markerless).filter(|line| !line.is_empty()).collect()
 }
 
 /// One line of a block with its list marker taken off.
 fn markerless(line: &str) -> String {
     let said = line.trim();
-    let said = ["- ", "* ", "+ ", "> "]
-        .iter()
-        .find_map(|marker| said.strip_prefix(marker))
-        .unwrap_or(said);
-    // `1.` and `1)` alike.
+    let said = ["- ", "* ", "+ ", "> "].iter().find_map(|marker| said.strip_prefix(marker)).unwrap_or(said);
     let digits = said.bytes().take_while(u8::is_ascii_digit).count();
-    // `3 moves are left` is a sentence that begins with a number, not a marker:
-    // the digits only count when a dot or a bracket follows them.
     if digits > 0
         && let Some(rest) = said[digits..].strip_prefix(['.', ')'])
     {

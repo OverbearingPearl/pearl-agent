@@ -40,7 +40,6 @@ fn given_folds_on_two_rows_when_each_row_is_read_then_each_counts_its_own() {
     assert_eq!(gauge.folds(one), 1);
     assert_eq!(gauge.folds(two), 2);
     assert_eq!(gauge.beside(Some(one)), vec![String::from("folded 1x")]);
-    // A row that never folded says nothing, rather than the directory's total.
     assert!(gauge.beside(Some(NodeId::new())).is_empty());
 }
 
@@ -61,40 +60,16 @@ fn given_no_cost_yet_when_it_is_described_then_it_says_nothing_is_measured() {
     let gauge = Gauge::new();
     let line = gauge.describe(128_000, None);
     assert!(line.contains("0k/128k"), "{line}");
-    assert!(
-        !line.contains("folded"),
-        "an empty gauge claimed a summary: {line}"
-    );
+    assert!(!line.contains("folded"), "an empty gauge claimed a summary: {line}");
 }
 
 #[rstest]
-fn given_a_bill_older_than_a_day_when_the_ledger_is_read_then_the_session_keeps_it_and_the_windows_do_not()
- {
+fn given_a_bill_older_than_a_day_when_the_ledger_is_read_then_the_session_keeps_it_and_the_windows_do_not() {
     let gauge = Gauge::new();
     let now = 2_000_000_000_000i64;
-    gauge.charge_at(
-        pearl_cost::Cost {
-            up: 2_000,
-            down: 100,
-            rounds: 1,
-            ms: 500,
-            ..pearl_cost::Cost::default()
-        },
-        now - 25 * 3_600_000,
-    );
-    assert_eq!(
-        gauge.charges().len(),
-        1,
-        "the session ledger dropped an old bill"
-    );
-    assert_eq!(
-        gauge.cost().rounds,
-        1,
-        "the session total dropped an old bill"
-    );
+    gauge.charge_at(pearl_cost::Cost { up: 2_000, down: 100, rounds: 1, ms: 500, ..pearl_cost::Cost::default() }, now - 25 * 3_600_000);
+    assert_eq!(gauge.charges().len(), 1, "the session ledger dropped an old bill");
+    assert_eq!(gauge.cost().rounds, 1, "the session total dropped an old bill");
     let windows = gauge.window_charges(now);
-    assert!(
-        windows.iter().all(|window| window.is_empty()),
-        "a bill older than a day landed in a spend window"
-    );
+    assert!(windows.iter().all(|window| window.is_empty()), "a bill older than a day landed in a spend window");
 }

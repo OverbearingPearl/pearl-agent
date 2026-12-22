@@ -30,11 +30,7 @@ fn given_a_settings_line_when_the_effort_is_named_then_it_changes() {
     settings.apply("effort high").unwrap();
     assert_eq!(settings.effort(), Some(Effort::High));
     settings.apply("effort off").unwrap();
-    assert_eq!(
-        settings.effort(),
-        Some(Effort::Off),
-        "off is a rung, not the absence of one"
-    );
+    assert_eq!(settings.effort(), Some(Effort::Off), "off is a rung, not the absence of one");
     settings.apply("effort auto").unwrap();
     assert_eq!(settings.effort(), None, "auto is the absence: send nothing");
 }
@@ -45,11 +41,7 @@ fn given_a_settings_line_when_the_window_is_named_then_the_threshold_moves_with_
     let before = settings.fold_at();
     settings.apply("window 64000").unwrap();
     assert_eq!(settings.window(), 64_000);
-    assert_eq!(
-        settings.fold_at(),
-        before / 2,
-        "the fold point kept its fraction of the window"
-    );
+    assert_eq!(settings.fold_at(), before / 2, "the fold point kept its fraction of the window");
 }
 
 #[rstest]
@@ -67,9 +59,7 @@ fn given_a_settings_line_when_the_trigger_is_named_then_the_fold_point_moves() {
 #[case("trigger 0")]
 #[case("colour blue")]
 #[case("")]
-fn given_a_settings_line_that_does_not_parse_when_it_is_applied_then_it_says_why(
-    #[case] line: &str,
-) {
+fn given_a_settings_line_that_does_not_parse_when_it_is_applied_then_it_says_why(#[case] line: &str) {
     let settings = Settings::new("m");
     let err = settings.apply(line).unwrap_err();
     assert!(!err.is_empty(), "a refused setting said nothing");
@@ -102,8 +92,6 @@ fn given_no_effort_when_it_is_cycled_then_it_steps_through_the_ladder_and_back_t
     let s = Settings::new("m");
     s.apply("dialect openai").unwrap();
     assert!(s.effort().is_none());
-    // The key walks what this dialect can say, weakest first, and `auto` waits
-    // at the top of the ring.
     for rung in s.dialect().rungs() {
         s.cycle_effort();
         assert_eq!(s.effort().map(|e| e.as_str()), Some(rung.as_str()));
@@ -124,10 +112,7 @@ fn given_a_window_when_it_is_cycled_then_it_steps_through_the_ladder() {
         steps += 1;
     }
     assert_eq!(s.window(), first, "the window ladder did not wrap");
-    assert!(
-        steps > 4,
-        "the ladder stopped at {steps} steps: it cannot reach a large window"
-    );
+    assert!(steps > 4, "the ladder stopped at {steps} steps: it cannot reach a large window");
 }
 
 #[rstest]
@@ -186,8 +171,7 @@ fn given_a_chosen_keyboard_when_the_defaults_are_saved_and_loaded_then_it_return
 }
 
 #[rstest]
-fn given_the_window_and_the_trigger_when_they_are_saved_and_loaded_then_the_fold_point_comes_back()
-{
+fn given_the_window_and_the_trigger_when_they_are_saved_and_loaded_then_the_fold_point_comes_back() {
     let dir = tempfile::TempDir::new().unwrap();
     let path = dir.path().join("config");
     let s = Settings::new("deepseek-chat");
@@ -204,11 +188,7 @@ fn given_the_window_and_the_trigger_when_they_are_saved_and_loaded_then_the_fold
 fn given_a_provider_with_its_own_models_when_the_model_is_cycled_then_it_stays_on_that_house() {
     let s = Settings::new("deepseek-chat");
     s.set_models(["gpt-4o", "gpt-4o-mini"]);
-    assert_eq!(
-        s.model(),
-        "gpt-4o",
-        "a model the endpoint does not have was kept"
-    );
+    assert_eq!(s.model(), "gpt-4o", "a model the endpoint does not have was kept");
     s.cycle_model();
     assert_eq!(s.model(), "gpt-4o-mini");
     s.cycle_model();
@@ -220,11 +200,7 @@ fn given_an_unknown_endpoint_when_models_are_offered_then_the_chosen_one_is_left
     let s = Settings::new("my-local-model");
     s.set_models(Vec::<String>::new());
     s.cycle_model();
-    assert_eq!(
-        s.model(),
-        "my-local-model",
-        "a local model was replaced by a guess"
-    );
+    assert_eq!(s.model(), "my-local-model", "a local model was replaced by a guess");
 }
 
 #[test]
@@ -238,12 +214,19 @@ fn given_the_window_ladder_when_it_is_walked_then_it_reaches_the_windows_models_
         }
         seen.push(s.window());
     }
-    assert!(
-        seen.contains(&200_000),
-        "no 200k step for a Claude-sized window: {seen:?}"
-    );
-    assert!(
-        seen.contains(&1_000_000),
-        "no million step for a Gemini-sized window: {seen:?}"
-    );
+    assert!(seen.contains(&200_000), "no 200k step for a Claude-sized window: {seen:?}");
+    assert!(seen.contains(&1_000_000), "no million step for a Gemini-sized window: {seen:?}");
+}
+
+#[rstest]
+fn given_cautious_mode_when_saved_and_loaded_it_survives() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("config");
+    let s = Settings::new("deepseek-flash");
+    assert_eq!(s.flow(), pearl_settings::Flow::Aggressive);
+    s.apply("mode cautious").unwrap();
+    s.save(&path).unwrap();
+    let loaded = Settings::new("deepseek-flash");
+    loaded.load(&path).unwrap();
+    assert_eq!(loaded.flow(), pearl_settings::Flow::Cautious);
 }

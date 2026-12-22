@@ -11,11 +11,7 @@ use crate::node::NodeState;
 #[serde(rename_all = "kebab-case", tag = "kind")]
 pub enum Event {
     /// A node changed state.
-    StateChanged {
-        id: NodeId,
-        from: NodeState,
-        to: NodeState,
-    },
+    StateChanged { id: NodeId, from: NodeState, to: NodeState },
     /// A steering message was injected at a boundary.
     SteeringInjected { id: NodeId, text: String },
     /// A task was appended (follow-up).

@@ -25,10 +25,7 @@ pub enum Verb {
 }
 
 fn settled(state: NodeState) -> bool {
-    matches!(
-        state,
-        NodeState::Done | NodeState::Failed | NodeState::Cancelled
-    )
+    matches!(state, NodeState::Done | NodeState::Failed | NodeState::Cancelled)
 }
 
 impl Verb {
@@ -60,11 +57,7 @@ impl Verb {
     }
 
     pub fn wrong_state(self, id: NodeId, state: NodeState) -> QueueError {
-        QueueError::WrongState {
-            id,
-            found: state,
-            expected: self.expected(),
-        }
+        QueueError::WrongState { id, found: state, expected: self.expected() }
     }
 }
 
@@ -75,25 +68,8 @@ mod tests {
     #[test]
     fn every_verb_names_a_state_it_accepts() {
         use NodeState::*;
-        for verb in [
-            Verb::Steer,
-            Verb::Rewrite,
-            Verb::Cancel,
-            Verb::Hold,
-            Verb::Run,
-            Verb::Drop,
-            Verb::Retry,
-            Verb::Start,
-        ] {
-            let states = [
-                Queued,
-                Running,
-                AwaitingInput,
-                Paused,
-                Done,
-                Failed,
-                Cancelled,
-            ];
+        for verb in [Verb::Steer, Verb::Rewrite, Verb::Cancel, Verb::Hold, Verb::Run, Verb::Drop, Verb::Retry, Verb::Start] {
+            let states = [Queued, Running, AwaitingInput, Paused, Done, Failed, Cancelled];
             let live = states.iter().any(|s| verb.accepts(*s, false));
             let stopped = verb.accepts(Queued, true) != verb.accepts(Queued, false);
             assert!(live || stopped, "{verb:?} would never be offered");

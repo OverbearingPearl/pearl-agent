@@ -14,6 +14,8 @@ use crate::id::NodeId;
 pub enum Position {
     /// After the focused row: the deliberate move.
     After,
+    /// After one named row.
+    AfterRow(NodeId),
     /// At the end of the list: do it last. What append means.
     Last,
     /// Before everything: do it now.
@@ -78,12 +80,7 @@ pub struct Request {
 
 impl Request {
     pub fn task(title: impl Into<String>) -> Self {
-        Self {
-            title: title.into(),
-            target: None,
-            key: None,
-            line: None,
-        }
+        Self { title: title.into(), target: None, key: None, line: None }
     }
 
     pub fn with_key(mut self, key: impl Into<String>) -> Self {
@@ -97,12 +94,7 @@ impl Request {
     }
 
     pub fn steering(title: impl Into<String>, target: NodeId) -> Self {
-        Self {
-            title: title.into(),
-            target: Some(target),
-            key: None,
-            line: None,
-        }
+        Self { title: title.into(), target: Some(target), key: None, line: None }
     }
 }
 
@@ -248,9 +240,6 @@ impl Node {
     }
 
     pub fn is_settled(&self) -> bool {
-        matches!(
-            self.state,
-            NodeState::Done | NodeState::Failed | NodeState::Cancelled
-        )
+        matches!(self.state, NodeState::Done | NodeState::Failed | NodeState::Cancelled)
     }
 }

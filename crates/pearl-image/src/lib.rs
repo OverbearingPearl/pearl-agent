@@ -90,15 +90,8 @@ impl ImageRef {
     pub fn new(label: impl Into<String>, path: impl Into<PathBuf>, bytes: &[u8]) -> Option<Self> {
         let path = path.into();
         let mime = ImageMime::from_path(&path)?;
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| path.to_string_lossy().into_owned());
-        let (width, height) = if mime == ImageMime::Png {
-            png_size(bytes)
-        } else {
-            (None, None)
-        };
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string_lossy().into_owned());
+        let (width, height) = if mime == ImageMime::Png { png_size(bytes) } else { (None, None) };
         Some(Self {
             label: label.into(),
             name,
@@ -130,11 +123,7 @@ pub struct ImagePart {
 
 impl ImagePart {
     pub fn new(label: impl Into<String>, mime: ImageMime, bytes: impl Into<Vec<u8>>) -> Self {
-        Self {
-            label: label.into(),
-            mime,
-            bytes: bytes.into(),
-        }
+        Self { label: label.into(), mime, bytes: bytes.into() }
     }
 
     pub fn data_url(&self) -> String {
@@ -168,25 +157,16 @@ pub fn shrink_to_fit(bytes: &[u8], max_bytes: usize) -> Option<FittedImage> {
     let mut candidate = decoded.clone();
     loop {
         let mut out = Vec::new();
-        candidate
-            .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)
-            .ok()?;
+        candidate.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png).ok()?;
         if out.len() <= max_bytes {
             let (width, height) = candidate.dimensions();
-            return Some(FittedImage {
-                bytes: out,
-                width,
-                height,
-            });
+            return Some(FittedImage { bytes: out, width, height });
         }
         let (width, height) = candidate.dimensions();
         if width <= 1 && height <= 1 {
             return None;
         }
-        let smaller = (
-            (width.saturating_mul(3) / 4).max(1),
-            (height.saturating_mul(3) / 4).max(1),
-        );
+        let smaller = ((width.saturating_mul(3) / 4).max(1), (height.saturating_mul(3) / 4).max(1));
         candidate = decoded.thumbnail(smaller.0, smaller.1);
         if candidate.dimensions() == (width, height) {
             return None;
@@ -210,8 +190,6 @@ pub fn estimate_tokens(bytes: &[u8], width: Option<u32>, height: Option<u32>) ->
 }
 
 fn png_size(bytes: &[u8]) -> (Option<u32>, Option<u32>) {
-    // PNG: 8 signature bytes, then a 4-byte length and the IHDR tag. The
-    // width and height follow as two big-endian u32s.
     if bytes.len() < 24 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" || &bytes[12..16] != b"IHDR" {
         return (None, None);
     }
@@ -241,16 +219,8 @@ pub fn base64(bytes: &[u8]) -> String {
         let triple = (a << 16) | (b << 8) | c;
         out.push(ALPHABET[(triple >> 18) as usize & 63] as char);
         out.push(ALPHABET[(triple >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 {
-            ALPHABET[(triple >> 6) as usize & 63] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            ALPHABET[triple as usize & 63] as char
-        } else {
-            '='
-        });
+        out.push(if chunk.len() > 1 { ALPHABET[(triple >> 6) as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 2 { ALPHABET[triple as usize & 63] as char } else { '=' });
     }
     out
 }

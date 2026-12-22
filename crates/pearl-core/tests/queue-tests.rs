@@ -32,39 +32,22 @@ fn given_empty_queue_when_append_then_a_queued_node_appears(empty: Queue) {
 #[rstest]
 fn given_nothing_typed_when_a_task_is_placed_then_it_is_refused(empty: Queue) {
     let refused = empty.place(Request::task("   "), Position::Last);
-    assert!(
-        matches!(refused, Err(QueueError::Empty)),
-        "an empty task was accepted: {refused:?}"
-    );
-    assert!(
-        empty.view().is_empty(),
-        "a row appeared for a task nobody asked for"
-    );
+    assert!(matches!(refused, Err(QueueError::Empty)), "an empty task was accepted: {refused:?}");
+    assert!(empty.view().is_empty(), "a row appeared for a task nobody asked for");
 }
 
 #[rstest]
-fn given_nothing_said_when_a_remark_is_placed_then_it_is_refused(
-    running: (Queue, pearl_core::NodeId),
-) {
+fn given_nothing_said_when_a_remark_is_placed_then_it_is_refused(running: (Queue, pearl_core::NodeId)) {
     let (queue, id) = running;
     let refused = queue.place(Request::steering("", id), Position::After);
-    assert!(
-        matches!(refused, Err(QueueError::Empty)),
-        "an empty remark was accepted: {refused:?}"
-    );
-    assert!(
-        queue.get(id).unwrap().steering.is_empty(),
-        "an empty remark reached the task"
-    );
+    assert!(matches!(refused, Err(QueueError::Empty)), "an empty remark was accepted: {refused:?}");
+    assert!(queue.get(id).unwrap().steering.is_empty(), "an empty remark reached the task");
 }
 
 #[rstest]
-fn given_running_task_when_steer_then_it_waits_for_the_boundary(
-    running: (Queue, pearl_core::NodeId),
-) {
+fn given_running_task_when_steer_then_it_waits_for_the_boundary(running: (Queue, pearl_core::NodeId)) {
     let (q, id) = running;
     let events = q.steer(id, "also handle errors").unwrap();
-    // Arrival is not injection: nothing is reported yet.
     assert!(events.is_empty());
     assert_eq!(q.get(id).unwrap().steering.len(), 1);
     assert_eq!(q.get(id).unwrap().state, NodeState::Running);
@@ -77,37 +60,22 @@ fn given_pending_steering_when_boundary_then_it_is_injected(running: (Queue, pea
     let scheduler = Scheduler::new();
     let events = scheduler.at_boundary(&mut q, id);
     assert_eq!(events.len(), 1);
-    assert!(
-        matches!(&events[0], pearl_core::Event::SteeringInjected { text, .. } if text == "also handle errors")
-    );
+    assert!(matches!(&events[0], pearl_core::Event::SteeringInjected { text, .. } if text == "also handle errors"));
     assert!(q.get(id).unwrap().steering.is_empty());
 }
 
 #[rstest]
-fn given_paused_task_when_resume_then_dispatchable_with_frame_restored(
-    running: (Queue, pearl_core::NodeId),
-) {
+fn given_paused_task_when_resume_then_dispatchable_with_frame_restored(running: (Queue, pearl_core::NodeId)) {
     let (q, id) = running;
     q.hold(id, "halfway").unwrap();
     let events = q.run(id).unwrap();
-    // Queued rather than running: the queue is what says "runnable", and a
-    // row marked running by anyone but the runner is one it never picks up.
     assert_eq!(q.get(id).unwrap().state, NodeState::Queued);
     assert!(q.next_queued().is_some(), "going on left nothing runnable");
-    assert!(
-        events
-            .iter()
-            .any(|e| matches!(e, pearl_core::Event::Resumed { .. }))
-    );
-    assert_eq!(
-        q.get(id).unwrap().frame.as_ref().unwrap().progress,
-        "halfway"
-    );
+    assert!(events.iter().any(|e| matches!(e, pearl_core::Event::Resumed { .. })));
+    assert_eq!(q.get(id).unwrap().frame.as_ref().unwrap().progress, "halfway");
 }
 #[rstest]
-fn given_running_task_when_ask_then_awaiting_and_answer_resumes(
-    running: (Queue, pearl_core::NodeId),
-) {
+fn given_running_task_when_ask_then_awaiting_and_answer_resumes(running: (Queue, pearl_core::NodeId)) {
     let (q, id) = running;
     q.ask(id, "which file?").unwrap();
     assert_eq!(q.get(id).unwrap().state, NodeState::AwaitingInput);
@@ -128,12 +96,9 @@ fn given_failed_task_when_retry_then_back_to_queued(running: (Queue, pearl_core:
 }
 
 #[rstest]
-fn given_queued_task_when_steer_then_pending_steering_accepted(
-    running: (Queue, pearl_core::NodeId),
-) {
+fn given_queued_task_when_steer_then_pending_steering_accepted(running: (Queue, pearl_core::NodeId)) {
     let (q, _) = running;
     let (queued, _) = q.append("not started");
-    // The human may shape a task before it starts; the steering waits to drain.
     q.steer(queued, "also consider X").unwrap();
     assert_eq!(q.get(queued).unwrap().steering.len(), 1);
 }
@@ -147,9 +112,7 @@ fn given_done_task_when_steer_then_rejected(running: (Queue, pearl_core::NodeId)
 }
 
 #[rstest]
-fn given_queue_when_serialized_and_read_back_then_nodes_survive(
-    running: (Queue, pearl_core::NodeId),
-) {
+fn given_queue_when_serialized_and_read_back_then_nodes_survive(running: (Queue, pearl_core::NodeId)) {
     let (q, id) = running;
     q.steer(id, "remember this").unwrap();
     let json = serde_json::to_string(&q).unwrap();
@@ -179,9 +142,7 @@ fn given_queued_task_when_held_then_scheduler_skips_it(empty: Queue) {
 }
 
 #[rstest]
-fn given_running_task_when_redirected_then_title_changes_and_work_kept(
-    running: (Queue, pearl_core::NodeId),
-) {
+fn given_running_task_when_redirected_then_title_changes_and_work_kept(running: (Queue, pearl_core::NodeId)) {
     let (q, id) = running;
     q.hold(id, "half done").unwrap();
     let events = q.redirect(id, "new objective").unwrap();
@@ -189,11 +150,7 @@ fn given_running_task_when_redirected_then_title_changes_and_work_kept(
     assert_eq!(n.title, "new objective");
     assert_eq!(n.frame.as_ref().unwrap().progress, "half done");
     assert!(n.steering.iter().any(|s| s.text.contains("new objective")));
-    assert!(
-        events
-            .iter()
-            .any(|e| matches!(e, Event::Redirected { id: i, .. } if *i == id))
-    );
+    assert!(events.iter().any(|e| matches!(e, Event::Redirected { id: i, .. } if *i == id)));
 }
 
 #[rstest]
@@ -202,16 +159,10 @@ fn given_queued_task_when_redirected_then_it_keeps_its_place_and_is_not_steered(
     let (second, _) = empty.append("second");
     empty.redirect(second, "new words").unwrap();
     let view = empty.view();
-    assert_eq!(
-        view.iter().map(|n| n.id).collect::<Vec<_>>(),
-        vec![first, second]
-    );
+    assert_eq!(view.iter().map(|n| n.id).collect::<Vec<_>>(), vec![first, second]);
     let n = empty.get(second).unwrap();
     assert_eq!(n.title, "new words");
-    assert!(
-        n.steering.is_empty(),
-        "a task that has not started has no loop to steer"
-    );
+    assert!(n.steering.is_empty(), "a task that has not started has no loop to steer");
 }
 
 #[rstest]
@@ -220,18 +171,8 @@ fn given_done_task_when_redirected_then_it_is_refused_and_keeps_its_words(empty:
     empty.start(id).unwrap();
     empty.complete(id, "done").unwrap();
     let err = empty.redirect(id, "other words").unwrap_err();
-    assert!(matches!(
-        err,
-        QueueError::WrongState {
-            found: NodeState::Done,
-            ..
-        }
-    ));
-    assert_eq!(
-        empty.get(id).unwrap().title,
-        "the words",
-        "a refusal changed the task anyway"
-    );
+    assert!(matches!(err, QueueError::WrongState { found: NodeState::Done, .. }));
+    assert_eq!(empty.get(id).unwrap().title, "the words", "a refusal changed the task anyway");
 }
 
 #[rstest]
@@ -254,22 +195,14 @@ fn given_a_running_task_when_the_environment_says_what_it_did_then_the_line_name
         vec![String::from("round 2: sandbox: a write was refused")],
         "the report lost what happened to the task, or when it happened"
     );
-    assert_eq!(
-        n.result.as_deref(),
-        Some("the answer"),
-        "the answer was replaced by the news"
-    );
+    assert_eq!(n.result.as_deref(), Some("the answer"), "the answer was replaced by the news");
 }
 
 #[rstest]
-fn given_the_same_news_on_two_rounds_when_the_task_is_read_then_it_is_one_line(
-    running: (Queue, pearl_core::NodeId),
-) {
+fn given_the_same_news_on_two_rounds_when_the_task_is_read_then_it_is_one_line(running: (Queue, pearl_core::NodeId)) {
     let (q, id) = running;
-    q.notice_at(id, "19:03", 2, "sandbox: a write was refused")
-        .unwrap();
-    q.notice_at(id, "19:09", 7, "sandbox: a write was refused")
-        .unwrap();
+    q.notice_at(id, "19:03", 2, "sandbox: a write was refused").unwrap();
+    q.notice_at(id, "19:09", 7, "sandbox: a write was refused").unwrap();
     assert_eq!(
         q.get(id).unwrap().notices,
         vec![String::from("19:03 round 2: sandbox: a write was refused")],
@@ -327,21 +260,13 @@ fn given_a_list_with_work_in_it_when_it_is_snapshotted_and_restored_then_it_come
     let snapshot = q.snapshot();
 
     let fresh = Queue::new();
-    let held = fresh
-        .restore(&snapshot)
-        .expect("the snapshot did not read back");
+    let held = fresh.restore(&snapshot).expect("the snapshot did not read back");
 
     assert_eq!(fresh.len(), 2, "the list came back short");
     assert_eq!(held, 1, "the count of held tasks is wrong");
     assert_eq!(fresh.get(b).unwrap().state, NodeState::Queued);
-    assert!(
-        fresh.get(b).unwrap().held,
-        "a restored task is ready to run"
-    );
-    assert!(
-        fresh.next_queued().is_none(),
-        "a restored task was ready to run"
-    );
+    assert!(fresh.get(b).unwrap().held, "a restored task is ready to run");
+    assert!(fresh.next_queued().is_none(), "a restored task was ready to run");
     assert_eq!(fresh.get(a).unwrap().state, NodeState::Done);
 }
 
@@ -355,17 +280,11 @@ fn given_a_task_still_running_when_it_is_restored_then_it_reads_as_waiting_not_a
     let fresh = Queue::new();
     fresh.restore(&snapshot).unwrap();
 
-    // Nothing is running it any more, and a row that still says it is being
-    // answered is the screen lying about who is working. It comes back
-    // `Paused`: a row that had begun and stopped, wearing the one badge the
-    // launch brings back for the work it interrupted and answering one key.
     assert_eq!(fresh.get(a).unwrap().state, NodeState::Paused);
     assert!(fresh.get(a).unwrap().held);
 }
 #[rstest]
 fn given_rows_added_one_after_another_when_the_list_is_read_then_the_order_is_what_was_typed() {
-    // Adding is not reading: the cursor stays where it was, so an append that
-    // followed the cursor put every new row after the first one.
     let queue = Queue::new();
     for title in ["first", "second", "third"] {
         queue.append(title);
@@ -383,17 +302,11 @@ fn given_a_charged_round_when_time_is_added_then_the_line_carries_both() {
     let q = Queue::new();
     let (id, _) = q.append("read the files");
     q.start(id).unwrap();
-    q.charge(
-        id,
-        pearl_cost::Bill::doing(pearl_cost::Cost::round(10, 2, 1500), "bash"),
-    );
+    q.charge(id, pearl_cost::Bill::doing(pearl_cost::Cost::round(10, 2, 1500), "bash"));
     q.add_time(id, 2500);
 
     let said = q.get(id).unwrap().bills.last().unwrap().describe();
-    assert!(
-        said.contains("4.0s"),
-        "the round's wait is not one number: {said}"
-    );
+    assert!(said.contains("4.0s"), "the round's wait is not one number: {said}");
 }
 
 /// The row's last reading is how long the task has been at work. It counts
@@ -404,54 +317,30 @@ fn given_a_task_at_work_when_it_waits_and_ends_then_the_clock_stops_and_stays() 
     let q = Queue::new();
     let (id, _) = q.append("read the files");
     q.start(id).unwrap();
-    assert!(
-        q.get(id).unwrap().started.is_some(),
-        "the clock did not start"
-    );
+    assert!(q.get(id).unwrap().started.is_some(), "the clock did not start");
 
     q.ask(id, "which file?").unwrap();
-    assert!(
-        q.get(id).unwrap().started.is_none(),
-        "the clock ran while waiting"
-    );
+    assert!(q.get(id).unwrap().started.is_none(), "the clock ran while waiting");
     let waited = q.get(id).unwrap().worked_ms();
 
     q.answer(id, "the first one").unwrap();
-    assert!(
-        q.get(id).unwrap().started.is_some(),
-        "the clock did not resume"
-    );
+    assert!(q.get(id).unwrap().started.is_some(), "the clock did not resume");
 
     q.complete(id, "done").unwrap();
     let node = q.get(id).unwrap();
     assert!(node.started.is_none(), "the clock outlived the task");
-    assert!(
-        node.worked_ms() >= waited,
-        "the work before the wait was lost"
-    );
+    assert!(node.worked_ms() >= waited, "the work before the wait was lost");
 }
 #[rstest]
 fn given_words_a_human_typed_when_the_runner_looks_then_the_row_waits_for_the_word_that_wrote_it() {
-    // A row that is dispatched the moment it is written is a row the human
-    // cannot arrange: composing a list is the one moment they are not ready to
-    // pay for it.
     let q = Queue::new();
 
-    let (id, _) = q
-        .place_held(Request::task("read the parser"), Position::Last)
-        .unwrap();
+    let (id, _) = q.place_held(Request::task("read the parser"), Position::Last).unwrap();
 
     let row = q.get(id).unwrap();
     assert_eq!(row.state, NodeState::Queued);
-    assert!(
-        row.held,
-        "a typed row was the runner's: it starts before it can be arranged"
-    );
-    assert_eq!(
-        q.next_queued(),
-        None,
-        "the runner took a row the human had not let go"
-    );
+    assert!(row.held, "a typed row was the runner's: it starts before it can be arranged");
+    assert_eq!(q.next_queued(), None, "the runner took a row the human had not let go");
 
     q.run(id).unwrap();
     assert_eq!(q.next_queued(), Some(id), "␠ did not hand the row on");
@@ -464,20 +353,10 @@ fn given_a_row_that_changed_many_paths_when_it_is_snapshotted_then_the_path_list
     q.changed_to(id, paths.clone()).unwrap();
     let node = q.get(id).unwrap();
     assert_eq!(node.changed, Some(1000), "the true count was lost");
-    assert!(
-        node.changed_paths.len() < 100,
-        "a row kept {} changed paths",
-        node.changed_paths.len()
-    );
+    assert!(node.changed_paths.len() < 100, "a row kept {} changed paths", node.changed_paths.len());
     let snap = q.snapshot();
-    assert!(
-        snap.len() < 100_000,
-        "one queue snapshot was {} bytes",
-        snap.len()
-    );
+    assert!(snap.len() < 100_000, "one queue snapshot was {} bytes", snap.len());
 
-    // An old snapshot carrying ten thousand paths is trimmed on restore so the
-    // next snapshot cannot write them forward forever.
     let mut value: serde_json::Value = serde_json::from_str(&snap).unwrap();
     value["nodes"][id.to_string()]["changed_paths"] = serde_json::json!(paths);
     let restored = Queue::new();
@@ -485,4 +364,19 @@ fn given_a_row_that_changed_many_paths_when_it_is_snapshotted_then_the_path_list
     let back = restored.get(id).unwrap();
     assert_eq!(back.changed, Some(1000));
     assert_eq!(back.changed_paths.len(), node.changed_paths.len());
+}
+
+#[rstest]
+fn given_focus_elsewhere_when_a_row_continues_another_then_it_lands_directly_after_that_row() {
+    let q = Queue::new();
+    let (first, _) = q.append("first");
+    let (second, _) = q.append("second");
+    let (third, _) = q.append("third");
+    q.focus_on(third).unwrap();
+    let (next, _) = q.continue_after(first, "continuation").unwrap();
+    let ids = q.view_ids();
+    let at = ids.iter().position(|id| *id == first).unwrap();
+    assert_eq!(ids[at + 1], next, "continuation did not land after its row");
+    assert_eq!(ids, vec![first, next, second, third]);
+    assert_eq!(q.get(next).unwrap().opened_after, Some(first));
 }

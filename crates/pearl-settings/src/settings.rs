@@ -30,6 +30,7 @@ struct Knobs {
     /// transcript every round.
     budget: u32,
     keys: Keys,
+    flow: Flow,
     /// A dialect the human stated, overriding the house's. None means read it
     /// off the endpoint, which is right until the endpoint proves otherwise.
     dialect: Option<crate::dialect::Dialect>,
@@ -42,6 +43,32 @@ struct Knobs {
     /// about one server, and two gateways for one house disagree about which
     /// words they take. The next model may accept the word happily.
     refused: BTreeMap<String, Vec<Effort>>,
+}
+
+/// How much automation and rope the loop gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Flow {
+    /// Default: long autonomous runs, automatic line routing/forking.
+    #[default]
+    Aggressive,
+    /// Narrower round budgets and no automatic line changes.
+    Cautious,
+}
+
+impl Flow {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Flow::Aggressive => "aggressive",
+            Flow::Cautious => "cautious",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim() {
+            "aggressive" | "auto" => Some(Flow::Aggressive),
+            "cautious" | "careful" => Some(Flow::Cautious),
+            _ => None,
+        }
+    }
 }
 
 /// How the human moves. A style owns motion; the product's actions keep their
@@ -101,6 +128,7 @@ impl Settings {
                 trigger: 0.875,
                 budget: 32_000,
                 keys: Keys::Plain,
+                flow: Flow::default(),
                 dialect: None,
                 launch_house: String::from("deepseek"),
                 refused: BTreeMap::new(),
@@ -110,6 +138,23 @@ impl Settings {
 
     fn knobs(&self) -> MutexGuard<'_, Knobs> {
         self.knobs.lock()
+    }
+
+    pub fn flow(&self) -> Flow {
+        self.knobs().flow
+    }
+
+    pub fn set_flow(&self, flow: Flow) {
+        self.knobs().flow = flow;
+    }
+
+    pub fn toggle_flow(&self) -> Flow {
+        let mut k = self.knobs();
+        k.flow = match k.flow {
+            Flow::Aggressive => Flow::Cautious,
+            Flow::Cautious => Flow::Aggressive,
+        };
+        k.flow
     }
 
     pub fn model(&self) -> String {
@@ -207,11 +252,7 @@ impl Settings {
     /// parses, so a typo cannot leave half a configuration in force.
     pub fn apply(&self, line: &str) -> Result<String, String> {
         let words: Vec<&str> = line.split_whitespace().collect();
-        let key = *words
-            .first()
-            .ok_or("nothing to set: models, model, effort, window, trigger")?;
-        // A candidate is two fields by nature, so these lines are read whole
-        // before anything moves: a typo must not leave half a row behind.
+        let key = *words.first().ok_or("nothing to set: models, model, effort, mode, window, trigger")?;
         match key {
             "models" => {
                 return Ok(self
@@ -223,21 +264,15 @@ impl Settings {
                     .join("  "));
             }
             "add" | "edit" | "candidate" => return self.edit_candidate(&words),
-            // `refused` names its house, because a config file is read in a
-            // process that may be pointed at another one. `refused clear`
-            // forgets all of them, which is the only way back.
             "refused" => {
                 if words.len() == 2 && words[1] == "clear" {
                     let n = self.forget_refusals();
                     return Ok(format!("refused: {n} forgotten"));
                 }
                 if words.len() != 3 {
-                    return Err(String::from(
-                        "refused is `refused clear` or `refused <house> <rung>`",
-                    ));
+                    return Err(String::from("refused is `refused clear` or `refused <house> <rung>`"));
                 }
-                let rung = Effort::parse(words[2])
-                    .ok_or("effort is auto, off, minimal, low, medium, high, xhigh or max")?;
+                let rung = Effort::parse(words[2]).ok_or("effort is auto, off, minimal, low, medium, high, xhigh or max")?;
                 let mut k = self.knobs();
                 let listed = k.refused.entry(String::from(words[1])).or_default();
                 if !listed.contains(&rung) {
@@ -247,9 +282,7 @@ impl Settings {
             }
             "remove" | "choose" => {
                 let nth = Self::one_value(&words)?;
-                let n: usize = nth
-                    .parse()
-                    .map_err(|_| format!("{key} takes a row number"))?;
+                let n: usize = nth.parse().map_err(|_| format!("{key} takes a row number"))?;
                 return match key {
                     "choose" => self.choose(n),
                     _ => self.remove(n),
@@ -260,6 +293,11 @@ impl Settings {
         let value = Self::one_value(&words)?;
         let mut k = self.knobs();
         match key {
+            "mode" => {
+                let flow = Flow::parse(value).ok_or("mode is aggressive or cautious")?;
+                k.flow = flow;
+                Ok(format!("mode {}", flow.as_str()))
+            }
             "model" => {
                 drop(k);
                 self.set_model(value);
@@ -270,30 +308,20 @@ impl Settings {
                     k.effort = None;
                     return Ok(String::from("effort auto: the endpoint decides"));
                 }
-                let want = Effort::parse(value)
-                    .ok_or("effort is auto, off, minimal, low, medium, high, xhigh or max")?;
+                let want = Effort::parse(value).ok_or("effort is auto, off, minimal, low, medium, high, xhigh or max")?;
                 let dialect = self.dialect_locked(&k);
                 if !dialect.rungs().contains(&want) {
-                    return Err(format!(
-                        "ask this endpoint for {value} and it has nothing to hear: {}",
-                        dialect.describe()
-                    ));
+                    return Err(format!("ask this endpoint for {value} and it has nothing to hear: {}", dialect.describe()));
                 }
                 let at = Self::address_locked(&k);
                 if k.refused.get(&at).is_some_and(|r| r.contains(&want)) {
-                    return Err(format!(
-                        "{} refused {value}: it stays on the list with its reason, not in force",
-                        Self::label_of(&at)
-                    ));
+                    return Err(format!("{} refused {value}: it stays on the list with its reason, not in force", Self::label_of(&at)));
                 }
                 k.effort = Some(want);
                 Ok(format!("effort {value}"))
             }
             "dialect" => {
-                k.dialect = Some(
-                    crate::dialect::Dialect::parse(value)
-                        .ok_or("dialect is openai, deepseek, qwen, glm or anthropic")?,
-                );
+                k.dialect = Some(crate::dialect::Dialect::parse(value).ok_or("dialect is openai, deepseek, qwen, glm or anthropic")?);
                 k.effort = None;
                 Ok(format!("dialect {value}: effort back to auto"))
             }
@@ -310,9 +338,7 @@ impl Settings {
                 Ok(format!("window {n}, folds at {}", Self::fold_point_of(&k)))
             }
             "trigger" => {
-                let f: f64 = value
-                    .parse()
-                    .map_err(|_| "trigger is a fraction like 0.6")?;
+                let f: f64 = value.parse().map_err(|_| "trigger is a fraction like 0.6")?;
                 if !(0.1..=0.95).contains(&f) {
                     return Err(String::from("trigger is between 0.1 and 0.95"));
                 }
@@ -325,10 +351,7 @@ impl Settings {
                     return Err(String::from("budget is at least 1000 tokens"));
                 }
                 k.budget = n;
-                Ok(format!(
-                    "budget {n}, context work at {}",
-                    Self::fold_point_of(&k).min(k.budget)
-                ))
+                Ok(format!("budget {n}, context work at {}", Self::fold_point_of(&k).min(k.budget)))
             }
             other => Err(format!(
                 "no setting called {other}: models, add, remove, edit, choose, model, effort, refused, window, trigger, budget, keys, dialect"
@@ -352,27 +375,14 @@ impl Settings {
         let key = words[0];
         let mut k = self.knobs();
         if key == "add" || key == "candidate" {
-            // Two fields, and the endpoint one may be left out: a model id
-            // alone means the launch endpoint, which is the row a human adds
-            // most often. `-` still says the same thing out loud.
             let c = match words.len() {
-                // A word carrying `://` is an address, not an id: half a line
-                // is still half a line, and a row filed under a URL as its
-                // model would be sent as one.
-                2 if words[1] != "-" && !words[1].contains("://") => {
-                    Candidate::new(String::new(), words[1])
-                }
+                2 if words[1] != "-" && !words[1].contains("://") => Candidate::new(String::new(), words[1]),
                 3 => {
-                    // A typed address is read the way the surface reads it:
-                    // the base is kept, the scheme is supplied by the host,
-                    // and another API's path becomes chat with a note.
                     let base = Self::read_endpoint(words[1])?;
                     Candidate::new(base, words[2])
                 }
                 _ => {
-                    return Err(String::from(
-                        "add takes a model id, or an endpoint and a model id",
-                    ));
+                    return Err(String::from("add takes a model id, or an endpoint and a model id"));
                 }
             };
             let said = format!("added {}", c.label());
@@ -380,9 +390,7 @@ impl Settings {
             return Ok(said);
         }
         if words.len() != 4 {
-            return Err(String::from(
-                "edit takes a row number, an endpoint and a model id",
-            ));
+            return Err(String::from("edit takes a row number, an endpoint and a model id"));
         }
         let n: usize = words[1].parse().map_err(|_| "edit takes a row number")?;
         if n == 0 || n > k.candidates.len() {
@@ -416,9 +424,7 @@ impl Settings {
             return Err(format!("there is no candidate {nth}"));
         }
         if k.candidates.len() == 1 {
-            return Err(String::from(
-                "that is the last candidate; add another before removing it",
-            ));
+            return Err(String::from("that is the last candidate; add another before removing it"));
         }
         let gone = k.candidates.remove(nth - 1);
         if k.chosen >= k.candidates.len() {
@@ -441,10 +447,7 @@ impl Settings {
     pub fn set_models(&self, models: impl IntoIterator<Item = impl Into<String>>) {
         let mut k = self.knobs();
         let endpoint = k.candidates[k.chosen].endpoint.clone();
-        let rows: Vec<Candidate> = models
-            .into_iter()
-            .map(|m| Candidate::new(endpoint.clone(), m))
-            .collect();
+        let rows: Vec<Candidate> = models.into_iter().map(|m| Candidate::new(endpoint.clone(), m)).collect();
         if rows.is_empty() {
             return;
         }
@@ -472,11 +475,9 @@ impl Settings {
     /// on the wire, so no answer can ever say otherwise, and the picker has no
     /// rung to step to for a capability the endpoint really has.
     fn dialect_locked(&self, k: &Knobs) -> crate::dialect::Dialect {
-        k.dialect.unwrap_or_else(|| {
-            match crate::dialect::Dialect::for_house(&Self::house_locked(k)) {
-                crate::dialect::Dialect::Silent => crate::dialect::Dialect::OpenAi,
-                other => other,
-            }
+        k.dialect.unwrap_or_else(|| match crate::dialect::Dialect::for_house(&Self::house_locked(k)) {
+            crate::dialect::Dialect::Silent => crate::dialect::Dialect::OpenAi,
+            other => other,
         })
     }
 
@@ -484,11 +485,7 @@ impl Settings {
     fn house_locked(k: &Knobs) -> String {
         let at = k.chosen.min(k.candidates.len() - 1);
         let c = &k.candidates[at];
-        if c.endpoint.is_empty() {
-            k.launch_house.clone()
-        } else {
-            c.provider()
-        }
+        if c.endpoint.is_empty() { k.launch_house.clone() } else { c.provider() }
     }
 
     /// The house whose server the next request is sent to.
@@ -510,21 +507,13 @@ impl Settings {
 
     /// The same, for callers already holding the knobs.
     fn label_of(at: &str) -> String {
-        if at == "-" {
-            String::from("the launch endpoint")
-        } else {
-            at.to_string()
-        }
+        if at == "-" { String::from("the launch endpoint") } else { at.to_string() }
     }
 
     fn address_locked(k: &Knobs) -> String {
         let at = k.chosen.min(k.candidates.len() - 1);
         let at = &k.candidates[at].endpoint;
-        if at.is_empty() {
-            String::from("-")
-        } else {
-            at.clone()
-        }
+        if at.is_empty() { String::from("-") } else { at.clone() }
     }
 
     /// The rungs this endpoint has already said no to, weakest first.
@@ -543,11 +532,7 @@ impl Settings {
         if !listed.contains(&rung) {
             listed.push(rung);
         }
-        format!(
-            "{} refused {}: sending auto instead",
-            Self::label_of(&at),
-            rung.as_str()
-        )
+        format!("{} refused {}: sending auto instead", Self::label_of(&at), rung.as_str())
     }
 
     /// Forget every refusal: the human may be about to point at a server that
@@ -559,10 +544,7 @@ impl Settings {
     pub fn refuse_the_field(&self) -> String {
         let rungs: Vec<Effort> = self.dialect().rungs().to_vec();
         let at = self.address();
-        let said = format!(
-            "{} does not take the thinking field: the whole ladder is off until `refused clear`",
-            Self::label_of(&at)
-        );
+        let said = format!("{} does not take the thinking field: the whole ladder is off until `refused clear`", Self::label_of(&at));
         let mut k = self.knobs();
         let listed = k.refused.entry(at).or_default();
         for rung in rungs {
@@ -590,13 +572,7 @@ impl Settings {
         let refused = k.refused.get(&at).cloned().unwrap_or_default();
         let rungs = self.dialect_locked(&k).rungs();
         let mut ladder: Vec<Option<Effort>> = vec![None];
-        ladder.extend(
-            rungs
-                .iter()
-                .copied()
-                .filter(|e| !refused.contains(e))
-                .map(Some),
-        );
+        ladder.extend(rungs.iter().copied().filter(|e| !refused.contains(e)).map(Some));
         let at = ladder.iter().position(|e| *e == k.effort).unwrap_or(0);
         k.effort = ladder[(at + 1) % ladder.len()];
     }
@@ -616,9 +592,7 @@ impl Settings {
     /// The sizes the window key walks. One list, so the key that cycles and
     /// the list that chooses cannot offer different sizes.
     pub fn windows() -> Vec<u32> {
-        vec![
-            16_000, 32_000, 64_000, 128_000, 200_000, 256_000, 400_000, 1_000_000,
-        ]
+        vec![16_000, 32_000, 64_000, 128_000, 200_000, 256_000, 400_000, 1_000_000]
     }
 
     /// The keyboard the human moves with. Actions keep their letters in every
@@ -646,14 +620,7 @@ impl Settings {
             .candidates
             .iter()
             .map(|c| {
-                // `-` is the endpoint the process was launched against: an
-                // empty field would vanish from the line and the row would
-                // come back one word short.
-                let at = if c.endpoint.is_empty() {
-                    "-"
-                } else {
-                    c.endpoint.as_str()
-                };
+                let at = if c.endpoint.is_empty() { "-" } else { c.endpoint.as_str() };
                 format!("candidate {at} {}", c.model)
             })
             .collect();
@@ -661,8 +628,6 @@ impl Settings {
         if let Some(e) = k.effort {
             lines.push(format!("effort {}", e.as_str()));
         }
-        // A refusal is worth keeping: it is a fact the endpoint told us, and
-        // the next launch should not have to earn it with the same 400.
         for (at, rungs) in &k.refused {
             for rung in rungs {
                 lines.push(format!("refused {at} {}", rung.as_str()));
@@ -672,9 +637,7 @@ impl Settings {
         lines.push(format!("trigger {}", k.trigger));
         lines.push(format!("budget {}", k.budget));
         lines.push(format!("keys {}", k.keys.as_str()));
-        // The dialect goes first: it decides which effort rungs the lines
-        // below are allowed to name, and a file read top to bottom has to
-        // know that before it meets one.
+        lines.push(format!("mode {}", k.flow.as_str()));
         if let Some(d) = k.dialect {
             lines.insert(0, format!("dialect {}", d.as_str()));
         }
@@ -695,21 +658,13 @@ impl Settings {
         };
         let mut taken = 0;
         let mut listed = false;
-        for line in text
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        {
-            // A file that states the list means it: the first row replaces
-            // the seeded default rather than joining it, or every load would
-            // grow the list by one row nobody chose.
+        for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
             if line.starts_with("candidate ") && !listed {
                 self.knobs().candidates.clear();
                 self.knobs().chosen = 0;
                 listed = true;
             }
-            self.apply(line)
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+            self.apply(line).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
             taken += 1;
         }
         Ok(taken)

@@ -123,13 +123,7 @@ impl Gauge {
     /// the time an answer lands the human may have changed rows. The log
     /// writes the same stamp, house and model, so a window read here and one
     /// read back from the log name the same work and the same price.
-    pub fn charge_for_model(
-        &self,
-        cost: Cost,
-        at: i64,
-        house: impl Into<String>,
-        model: impl Into<String>,
-    ) {
+    pub fn charge_for_model(&self, cost: Cost, at: i64, house: impl Into<String>, model: impl Into<String>) {
         self.push(cost, at, Some(house.into()), Some(model.into()));
     }
 
@@ -147,12 +141,7 @@ impl Gauge {
 
     fn push(&self, cost: Cost, at: i64, house: Option<String>, model: Option<String>) {
         let mut r = self.reading();
-        r.bills.push(Charge {
-            at,
-            house,
-            model,
-            cost,
-        });
+        r.bills.push(Charge { at, house, model, cost });
         r.cost.add(cost);
     }
 
@@ -239,12 +228,7 @@ impl Gauge {
     /// reading; `⋮ ` is reserved for another field.
     pub fn fill_and_fold(&self, window: u32, fold: u32) -> String {
         let r = self.reading();
-        format!(
-            "{}k/{}k {}",
-            r.prompt_tokens / 1000,
-            window / 1000,
-            share(fold, window)
-        )
+        format!("{}k/{}k {}", r.prompt_tokens / 1000, window / 1000, share(fold, window))
     }
 
     /// The fold trigger as the fraction the setting spells (`⅜`), so two
@@ -289,10 +273,7 @@ impl Gauge {
 const WINDOWS: [i64; 3] = [300_000, 3_600_000, 86_400_000];
 
 fn now_millis() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 /// The share of a window the history folds at, spelled as the fraction a
@@ -326,9 +307,5 @@ fn share(fold: u32, window: u32) -> String {
         }
     }
     let percent = f64::from(fold) * 100.0 / f64::from(window);
-    if (percent - percent.round()).abs() < 0.05 {
-        format!("{}%", percent.round() as u32)
-    } else {
-        format!("{percent:.1}%")
-    }
+    if (percent - percent.round()).abs() < 0.05 { format!("{}%", percent.round() as u32) } else { format!("{percent:.1}%") }
 }
