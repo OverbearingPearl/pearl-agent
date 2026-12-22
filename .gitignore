@@ -27,6 +27,8 @@ dist/
 # The log, the claim that guards it, and the shells it leaves behind are
 # a run, not source: the next window in this directory must not inherit them.
 pearl-log.jsonl
+# A log a fresh run backs up before it starts: still a run, never source.
+pearl-log.*.jsonl
 pearl-log.lock
 .pearl-out-*
 

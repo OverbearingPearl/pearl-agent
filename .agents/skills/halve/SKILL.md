@@ -1,0 +1,143 @@
+---
+name: halve
+description: Re-establish the baseline from the current state, then halve code volume, latency, resource use, jank, token cost and the JSONL log, with docs, glossary and tests updated in the same pass.
+---
+
+# Halve the system
+
+Use when the task asks for a whole-system efficiency pass: half the code, half
+the cost, half the resources, twice the speed and smoothness, a smaller log.
+Every axis is a promise with a number behind it, not a direction.
+
+## 1. Re-establish the baseline first
+
+Measure the tree as it stands now. Do not trust an older report or a remembered
+number. Record the command and the number for each axis:
+
+- **Code volume**: tracked lines, files and per-crate lines; `make size` for
+  what each module costs and repeats, plus
+  `git ls-files '*.rs' | xargs wc -l` grouped by crate.
+- **Speed**: `ttft`, `tpot` (`gen_ms / down`), whole-answer time and rounds per
+  row, from `Cost` in the log and the telemetry the surface reads. State the
+  sample rows. `None` is unmeasured, never zero. `make perf` prints the hot
+  path means.
+- **Resources**: steady and peak RSS, open handles, spikes while a row runs and
+  across a reopen or a long idle.
+- **Smoothness**: key-to-screen latency, frame time and dropped frames while
+  rows run; no key may wait behind git, disk or the model.
+- **Token cost**: `up`, `down`, `cached` and the cache-hit share per row and
+  per round, from the log.
+- **JSONL size**: bytes and entry count for the same recorded work, and the
+  index and state journal beside it.
+- **Checks**: `make test` count and wall time, `make lint` state.
+
+If an axis has no meter yet, build the smallest reading first and put it in the
+baseline. Keep the baseline in a scratch note; every later number is read
+against it.
+
+## 2. Targets, all at once
+
+1. **Code volume −50%**.
+2. **Speed +50%**: `ttft`, `tpot`, whole-answer time, and anything else the
+   work waits on.
+3. **Resource use −50%**: no memory leaks, no short-lived spikes, a low level
+   kept throughout.
+4. **Smoothness +50%**: no jank is tolerated at all.
+5. **Token cost −50%**.
+6. **JSONL log smaller**: cut its size further for the same work.
+
+One axis moving at the expense of another does not count. Re-measure after each
+round of change and compare against the baseline.
+
+### Code volume
+
+- Abstract hard: functions, combinators, traits, macros. A new crate for the
+  macros is fine if that is what keeps the code short. The code may become
+  dense enough that a reader needs a map; it must be short.
+- One class of mechanism, one home. Do not let the same kind of mechanism be
+  scattered around with several shapes. Collapse duplicate mechanisms into one
+  shared implementation before shortening either, so a reader learns one way,
+  not a menu.
+- Delete before compressing: unused `pub` items, dead paths, a second copy of a
+  walk or a helper. Remove unused `pub` items in the same commit as a minor
+  bump.
+- Respect the layers: a `use` only points down `config/ci.toml`; a new crate
+  needs its row there and its README in the same commit.
+
+### Speed
+
+Means include, but are not limited to:
+
+- **Prompt**: write it to release a strong model's own capability instead of
+  scripting it. Keep the prefix short and stable; the model manages its own
+  context.
+- **Process**: remove needless intervention -- forced steps, extra rounds,
+  ceremonial calls, checks nobody asked for.
+- **Multi-round**: improve the round loop and what passes between rounds
+  (handover, steering, fold boundary), so each round starts from what the last
+  established.
+- **Context compression**: fold policy, seam stability, tail budget, bounded
+  tool output and the algorithm behind them; a fold is a projection, never a
+  second model call.
+- **BDD/TDD execution**: run the right level at the right time, with the right
+  frequency, scope and technique. Narrow per-change stories (`gwt!` in
+  `crates/<unit>/tests/`); the whole `make test` before settling; never re-run
+  the world every round.
+
+### Resources
+
+- No leaks and no transient spikes: stream rather than buffer whole, bound a
+  result once at the wire edge, release caches and buffers when a row settles,
+  do not walk a tree or copy a file for a command that does not need it.
+- Measure peak and steady: a lower average with a higher peak has not passed.
+
+### Smoothness
+
+- Nothing on the UI thread waits on git, disk, the network or a model.
+- Cache row layout, update incrementally, run clocks at whole seconds, redraw
+  only what changed.
+- A keypress paints before anything else is done.
+
+### Token cost
+
+Means include, but are not limited to:
+
+- **Raise the cache-hit share**: keep a byte-stable prefix across requests,
+  append rather than rewrite, keep the fold seam stable, keep volatile text
+  (the status line, a timestamp) at the end.
+- **Reduce upload**: send less history, bound tool output tighter, carry a
+  finished row as one handover line instead of replaying its rounds.
+- **Reduce download**: prompt for concise answers and fewer ceremonies, no
+  prescribed plan or move list, close a row when the work is done.
+
+### JSONL log size
+
+- Keep the log append-only and folded as a projection, never edited.
+- Pack large text, store references instead of duplicating blobs, keep the
+  index separate, and make each entry carry only what a reader needs.
+- Compare bytes for the same work, not a log that now records less.
+
+## 3. Docs, glossary and tests in the same change
+
+- Update every claim the change moves: `README.md` and `README.zh-CN.md` in
+  sync, section for section, same commit; `docs/architecture.md`;
+  `docs/roadmap.md`; an ADR (`scripts/adr new "Title"`) for each decision that
+  changes a mechanism.
+- **Glossary** (`docs/glossary.md`) keeps up with the code: remove every term
+  no longer used, add every new term and every term a reader must know, one
+  word for one thing. When the ecosystem's word would import a claim PEARL
+  does not make, say what replaced it and why. A term in the tree with no
+  glossary entry, or an entry with no term in the tree, leaves the change
+  unfinished.
+- **Tests**: add the stories the change needs. Stories use `gwt!` from
+  `pearl-gwt` in `crates/<unit>/tests/`; a product-level promise gets a story
+  in `crates/pearl/tests/`. A story asserts what the person observes, fails
+  without the feature, and has one `when`. Cover each new meter and each
+  mechanism you changed. `rstest` stays for fixtures and `#[case]` tables.
+- `make lint` and `make test` are green before the row settles.
+
+## 4. Report the comparison
+
+Give the baseline and the after number for every axis, with the command that
+produced each. A target that was missed says its number and why; a target
+without a measurement was not reached.
