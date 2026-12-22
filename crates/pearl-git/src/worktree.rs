@@ -201,6 +201,24 @@ pub enum MergeOutcome {
     Conflicts(Vec<String>),
 }
 
+/// The branch this checkout is on, or `HEAD` when it is detached.
+fn branch_name(root: &Path) -> String {
+    let out = git(root, &["rev-parse", "--abbrev-ref", "HEAD"]).ok();
+    match out.map(|out| text(&out)) {
+        Some(name) if !name.is_empty() && name != "HEAD" => name,
+        _ => String::from("HEAD"),
+    }
+}
+
+/// The one-line subject for a merge pearl makes on the human's behalf, in
+/// git's own shape and short enough to read in `git log --oneline`: the bad
+/// message a hand-written merge leaves is long, says what the conflict
+/// resolution chose and buries what the merge brought in.
+pub fn merge_subject(source: &str, target: &str) -> String {
+    let short = |name: &str| name.rsplit('/').next().unwrap_or(name).to_string();
+    format!("Merge branch '{}' into {}", short(source), short(target))
+}
+
 /// Every path the index still holds unmerged, whether or not its file still
 /// carries conflict markers.
 fn unmerged_paths(dir: &Path) -> Vec<String> {
@@ -233,7 +251,8 @@ pub fn sync_from_main(worktree_root: &Path, main_root: &Path) -> io::Result<Sync
     if contains.status.success() {
         return Ok(SyncOutcome::UpToDate);
     }
-    let out = git(worktree_root, &["merge", "--no-edit", &main_head])?;
+    let subject = merge_subject("main", &branch_name(worktree_root));
+    let out = git(worktree_root, &["merge", &format!("-m{subject}"), &main_head])?;
     if out.status.success() {
         return Ok(SyncOutcome::Merged);
     }
@@ -289,7 +308,7 @@ pub fn merge_into_main(main_root: &Path, branch: &str) -> io::Result<MergeOutcom
     if contained.status.success() {
         return Ok(MergeOutcome::UpToDate);
     }
-    let out = git(main_root, &["merge", "--no-edit", branch])?;
+    let out = git(main_root, &["merge", &format!("-m{}", merge_subject(branch, &branch_name(main_root))), branch])?;
     if out.status.success() {
         return Ok(MergeOutcome::Merged);
     }
