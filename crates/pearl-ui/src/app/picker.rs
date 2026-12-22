@@ -83,6 +83,7 @@ impl App {
                         .map(|(rows, settled, topic)| (*rows, *settled, topic.as_deref()))
                         .unwrap_or((0, 0, None));
                     let topic = topic.unwrap_or("(no rows yet)");
+                    let merge = !default && !line.branch.is_empty();
                     format!(
                         "{}{} line:{} · first question: {} · {}/{} row(s){}{}",
                         if active { "* " } else { "  " },
@@ -91,8 +92,8 @@ impl App {
                         topic,
                         settled,
                         rows,
-                        if default { "" } else { " · merge: git merge " },
-                        if default { "" } else { line.branch.as_str() },
+                        if merge { " · merge: git merge " } else { "" },
+                        if merge { line.branch.as_str() } else { "" },
                     )
                 }));
                 rows

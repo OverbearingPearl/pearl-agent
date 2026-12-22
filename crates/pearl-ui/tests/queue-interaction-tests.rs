@@ -1364,6 +1364,32 @@ fn a_stale_picker_index_is_clamped_before_navigation_and_choice() {
 }
 
 #[rstest]
+fn a_line_without_a_branch_does_not_print_an_empty_merge_hint() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    queue.add_line(pearl_core::Line::new(
+        "custom",
+        "/work/rust",
+        "/work/rust",
+        "",
+        "abc",
+        false,
+    ));
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char('l')));
+    let rows = app.picker_rows();
+    let custom = rows
+        .iter()
+        .find(|row| row.contains("line:custom"))
+        .expect("the custom line was not listed");
+    assert!(
+        !custom.contains("merge:"),
+        "a branchless line showed a dangling merge hint: {custom:?}"
+    );
+}
+
+#[rstest]
 fn vim_control_d_still_pages_the_picker() {
     let queue = Queue::new();
     queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
