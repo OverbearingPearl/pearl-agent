@@ -683,6 +683,7 @@ fn draw_help(app: &App, frame: &mut ratatui::Frame, area: Rect) {
     .split(content);
     let lines = help_body(app, width);
     let room = chunks[1].height as usize;
+    app.help_page.set(room.max(1));
     let last = lines.len().saturating_sub(room);
     let at = app.help_at.min(last);
     frame.render_widget(Paragraph::new(help_header(app, width)), chunks[0]);

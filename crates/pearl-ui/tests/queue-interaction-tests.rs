@@ -2420,3 +2420,39 @@ fn ending_the_request_reader_leaves_scroll_where_the_glass_can_return() {
         "a taller glass swallowed the first Up after End"
     );
 }
+
+#[rstest]
+fn ending_the_key_screen_leaves_scroll_where_the_glass_can_return() {
+    let (queue, ids) = rows(&["first"]);
+    queue.focus_on(ids[0]).unwrap();
+    let mut app = App::new(queue);
+    app.help = true;
+    let total = app.help_len();
+    // Header and hint take two rows; the rest is the scrolling body.
+    let room = 8usize;
+    let last = total.saturating_sub(room);
+    assert!(last > 12, "fixture help must be taller than one page");
+
+    let _ = screen(&app, 100, 10);
+    app.handle_key(key(KeyCode::End));
+    assert_eq!(
+        app.help_at, last,
+        "End parked help past the last page the glass can show"
+    );
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(app.help_at, last, "Down moved past the end of help");
+    app.handle_key(key(KeyCode::Up));
+    assert_eq!(
+        app.help_at,
+        last - 1,
+        "Up could not leave the end of the key screen"
+    );
+    app.handle_key(key(KeyCode::PageUp));
+    assert_eq!(
+        app.help_at,
+        last - 11,
+        "PageUp did not move a page up the key screen"
+    );
+    app.handle_key(key(KeyCode::Home));
+    assert_eq!(app.help_at, 0, "Home did not return to the top of help");
+}

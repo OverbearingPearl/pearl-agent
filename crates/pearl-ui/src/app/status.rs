@@ -362,8 +362,12 @@ impl App {
             KeyCode::Char('v') if style == Keys::Emacs && alt => -10,
             _ => return false,
         };
-        let last = self.help_len().saturating_sub(1);
-        self.help_at = ((self.help_at as isize + line).max(0) as usize).min(last);
+        let last = self.help_len().saturating_sub(self.help_page.get().max(1));
+        // Clamp the stored offset before moving, too: the glass may have grown
+        // since the last draw, and a raw offset past the new end would swallow
+        // the first step back up.
+        let current = self.help_at.min(last);
+        self.help_at = ((current as isize + line).max(0) as usize).min(last);
         true
     }
 

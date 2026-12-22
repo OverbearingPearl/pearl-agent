@@ -918,6 +918,9 @@ pub struct App {
     /// How far the key screen is scrolled. It is taller than a terminal now
     /// that every key carries its sentence, so it scrolls like the rest.
     pub help_at: usize,
+    /// The body rows the key screen was last given, so the next scroll can
+    /// clamp against what is actually on the glass.
+    pub help_page: std::cell::Cell<usize>,
     /// The language the key screen is written in. A reading choice, not a
     /// keystroke: it survives scrolling and closes with the screen.
     pub help_lang: Lang,
@@ -1096,6 +1099,7 @@ impl App {
             picker: None,
             pick_kind: Pick::Model,
             help_at: 0,
+            help_page: std::cell::Cell::new(1),
             help_lang: Lang::En,
             key_probe: None,
             clipboard: None,
