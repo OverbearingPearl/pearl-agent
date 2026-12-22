@@ -2278,3 +2278,34 @@ fn confirming_the_same_line_by_hand_clears_an_automatic_target() {
         "confirming the row's own line by hand did not make it the target"
     );
 }
+
+#[rstest]
+fn v_without_a_visible_focused_row_does_not_open_an_empty_reader() {
+    let mut app = App::new(Queue::new());
+    app.handle_key(key(KeyCode::Char('v')));
+    assert!(
+        !app.read,
+        "v opened a blank request screen with nothing focused"
+    );
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("nothing is focused")),
+        "v did not explain that nothing was focused: {:?}",
+        app.notice
+    );
+
+    let (queue, ids) = rows(&["first"]);
+    queue.focus_on(ids[0]).unwrap();
+    let mut app = App::new(queue);
+    app.handle_key(key(KeyCode::Char('v')));
+    assert!(app.read, "v did not open the focused task's request");
+
+    let (queue, ids) = rows(&["first"]);
+    queue.focus_on(ids[0]).unwrap();
+    let mut app = App::new(queue);
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Char('r')));
+    app.handle_key(key(KeyCode::Char('v')));
+    assert!(!app.read, "v read a row hidden by the running-lines view");
+}

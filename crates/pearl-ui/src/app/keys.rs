@@ -486,10 +486,12 @@ impl App {
                 }
             }
             KeyCode::Char('v') => {
-                self.read = true;
-                self.read_at = 0;
-                self.read_text = None;
-                self.read_title = None;
+                if self.target("read").is_some() {
+                    self.read = true;
+                    self.read_at = 0;
+                    self.read_text = None;
+                    self.read_title = None;
+                }
             }
             KeyCode::Char('r') => {
                 if let Some(id) = self.target("rewrite") {
