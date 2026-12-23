@@ -38,6 +38,7 @@ IGNORE = (
     "pearl-state.jsonl\n"
     "pearl-*.jsonl.idx\n"
     "pearl-*.jsonl.state\n"
+    "pearl-round-failures.jsonl\n"
 )
 
 
