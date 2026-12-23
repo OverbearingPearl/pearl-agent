@@ -2996,3 +2996,41 @@ fn drawing_an_empty_queue_does_not_create_a_line() {
         "drawing an empty queue invalidated the queue's cached views"
     );
 }
+
+#[rstest]
+fn opening_the_line_picker_or_forking_an_empty_queue_does_not_create_a_line() {
+    let mut app = App::new(Queue::new());
+    let before = app.queue.revision();
+
+    app.handle_key(key(KeyCode::Char('l')));
+    assert_eq!(
+        app.picker,
+        Some(0),
+        "an empty line list should start on its first row"
+    );
+    let _ = screen(&app, 80, 24);
+    assert_eq!(
+        app.queue.line_count(),
+        0,
+        "opening or drawing the line picker invented a work line"
+    );
+    assert_eq!(
+        app.queue.revision(),
+        before,
+        "opening the line picker invalidated cached views"
+    );
+
+    app.handle_key(key(KeyCode::Esc));
+    app.handle_key(key(KeyCode::Char('L')));
+    assert_eq!(
+        app.queue.line_count(),
+        0,
+        "L forked a line before any line existed"
+    );
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("line: nothing to fork yet"),
+        "L did not explain that there is nothing to fork"
+    );
+    assert_eq!(app.queue.revision(), before);
+}

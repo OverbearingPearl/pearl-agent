@@ -1698,7 +1698,7 @@ impl App {
     /// target when new tasks are aimed at a different line.
     pub fn line_banner(&self) -> Option<String> {
         let shown = self.display_line()?;
-        let target = self.target_line().and_then(|id| self.queue.line(id));
+        let target = self.target_line_if_any().and_then(|id| self.queue.line(id));
         let pending = shown.path.is_empty() && !shown.branch.is_empty();
         let worktree = if pending {
             String::from("pending")
@@ -1758,11 +1758,18 @@ impl App {
     /// A row placed automatically (routed by text, or forked) does not hand its
     /// line down: the next plain `a` goes where it would have gone without it.
     fn target_line(&self) -> Option<NodeId> {
+        self.target_line_if_any()
+            .or_else(|| Some(self.queue.default_line()))
+    }
+
+    /// The same target as `target_line`, but never invents the default line.
+    /// Reading or drawing the surface must not change the queue.
+    fn target_line_if_any(&self) -> Option<NodeId> {
         self.focused()
             .filter(|id| self.auto_placed != Some(*id))
             .and_then(|id| self.queue.line_of(id))
             .or_else(|| self.active_line.filter(|id| self.queue.has_line(*id)))
-            .or_else(|| Some(self.queue.default_line()))
+            .or_else(|| self.queue.default_line_if_any())
     }
 
     /// Which rows the queue currently shows. Auto expands the focused row's

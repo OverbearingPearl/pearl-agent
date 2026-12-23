@@ -223,7 +223,10 @@ impl App {
             // asking it here is what keeps the mark and the cursor agreeing.
             Pick::Lines => {
                 let lines = self.queue.lines();
-                let chosen = self.target_line();
+                if lines.is_empty() {
+                    return 0;
+                }
+                let chosen = self.target_line_if_any();
                 chosen
                     .and_then(|id| lines.iter().position(|l| l.id == id))
                     .unwrap_or(0)
@@ -719,7 +722,7 @@ impl App {
     /// One-key `L`: fork a numbered sibling from the active/focused line with
     /// no prompt. Naming, branch and lazy worktree are all rule-generated.
     pub(super) fn create_line(&mut self) {
-        let base = self.target_line();
+        let base = self.target_line_if_any();
         let Some(target) = base.and_then(|id| self.queue.line(id)) else {
             self.notice = Some(String::from("line: nothing to fork yet"));
             return;
@@ -791,7 +794,7 @@ impl App {
     fn route_submodule(&mut self, hit: &(String, String)) -> Option<(NodeId, String)> {
         let (name, repo) = hit;
         let target_repo = self
-            .target_line()
+            .target_line_if_any()
             .and_then(|id| self.queue.line(id))
             .map(|line| line.repo)
             .unwrap_or_default();
@@ -815,7 +818,9 @@ impl App {
         if text.trim().is_empty() || self.settings.flow() == pearl_settings::Flow::Cautious {
             return None;
         }
-        let target = self.target_line().and_then(|id| self.queue.line(id))?;
+        let target = self
+            .target_line_if_any()
+            .and_then(|id| self.queue.line(id))?;
         let busy = self.queue.line_has_running(target.id);
         if !busy || self.active_line.is_some() {
             return None;
