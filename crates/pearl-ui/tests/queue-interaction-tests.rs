@@ -1582,6 +1582,39 @@ fn selecting_an_empty_line_shows_it_in_the_all_lines_view() {
 }
 
 #[rstest]
+fn s_steers_a_paused_row_instead_of_refusing_it() {
+    let queue = Queue::new();
+    let (id, _) = queue.append("paused work");
+    queue.start(id).unwrap();
+    queue.hold(id, "halfway").unwrap();
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char('s')));
+    assert!(
+        matches!(app.mode, Mode::Input(ref input) if matches!(input.kind, InputKind::Steer(target) if target == id)),
+        "s did not open a steer draft for the paused row: {:?}",
+        app.notice
+    );
+    type_text(&mut app, "also handle errors");
+    app.handle_key(key(KeyCode::Enter));
+
+    let node = app.queue.get(id).expect("paused row");
+    assert_eq!(node.state, pearl_core::NodeState::Paused);
+    assert_eq!(
+        node.steering.len(),
+        1,
+        "the paused row did not accept the steering: {:?}",
+        app.notice
+    );
+    assert_eq!(node.steering[0].text, "also handle errors");
+    assert!(
+        app.notice.is_none(),
+        "steering a paused row reported {:?}",
+        app.notice
+    );
+}
+
+#[rstest]
 fn switching_to_a_view_with_no_rows_leaves_nothing_actionable_until_it_shows_rows() {
     let queue = Queue::new();
     queue.set_default_line("/work/rust", "/work/rust", "main", "abc");

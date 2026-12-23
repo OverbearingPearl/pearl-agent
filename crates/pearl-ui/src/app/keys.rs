@@ -509,9 +509,9 @@ impl App {
                 if let Some(id) = self.target("steer") {
                     match self.queue.with_task(id, |node| node.map(|n| n.state)) {
                         Some(NodeState::AwaitingInput) => self.prompt(InputKind::Answer(id)),
-                        Some(NodeState::Queued) | Some(NodeState::Running) => {
-                            self.prompt(InputKind::Steer(id))
-                        }
+                        Some(NodeState::Queued)
+                        | Some(NodeState::Running)
+                        | Some(NodeState::Paused) => self.prompt(InputKind::Steer(id)),
                         Some(found) => self.refused("steer", pearl_core::Verb::Steer, id, found),
                         None => {}
                     }
