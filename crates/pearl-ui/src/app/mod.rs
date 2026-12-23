@@ -1683,7 +1683,7 @@ impl App {
         self.focused()
             .and_then(|id| self.queue.line_of(id))
             .or_else(|| self.active_line.filter(|id| self.queue.has_line(*id)))
-            .or_else(|| Some(self.queue.default_line()))
+            .or_else(|| self.queue.default_line_if_any())
     }
 
     /// The newly created line while its one-second flash is still alive.

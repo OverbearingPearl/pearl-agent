@@ -955,3 +955,30 @@ fn reading_a_line_or_a_task_does_not_invalidate_cached_views() {
         "reading a line or a task invalidated every cached view"
     );
 }
+
+#[rstest]
+fn reading_the_default_line_without_creating_one_does_not_move_the_revision() {
+    let q = Queue::new();
+    let before = q.revision();
+    assert_eq!(
+        q.default_line_if_any(),
+        None,
+        "an empty queue named a default line"
+    );
+    assert_eq!(q.line_count(), 0, "reading invented a line");
+    assert_eq!(
+        q.revision(),
+        before,
+        "reading the default line invalidated every cached view"
+    );
+
+    q.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let default = q.lines()[0].id;
+    let before = q.revision();
+    assert_eq!(q.default_line_if_any(), Some(default));
+    assert_eq!(
+        q.revision(),
+        before,
+        "reading an established default line invalidated every cached view"
+    );
+}

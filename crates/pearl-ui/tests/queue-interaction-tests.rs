@@ -2884,3 +2884,20 @@ fn modified_tab_does_not_toggle_overlay_state() {
         "bare Tab must still switch the telemetry span"
     );
 }
+
+#[rstest]
+fn drawing_an_empty_queue_does_not_create_a_line() {
+    let queue = Queue::new();
+    let before = queue.revision();
+    let _ = pearl_ui::render_to_string(&queue, 80, 24);
+    assert_eq!(
+        queue.line_count(),
+        0,
+        "drawing an empty queue invented a work line"
+    );
+    assert_eq!(
+        queue.revision(),
+        before,
+        "drawing an empty queue invalidated the queue's cached views"
+    );
+}

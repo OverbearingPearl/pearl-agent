@@ -416,6 +416,16 @@ impl Queue {
         tree.ensure_default_line()
     }
 
+    /// The default line id without creating one: the recorded default when it
+    /// still exists, else the first line, else nothing. Read and render paths
+    /// use this so drawing cannot invent a line or move the revision.
+    pub fn default_line_if_any(&self) -> Option<NodeId> {
+        let tree = self.tree();
+        tree.default_line
+            .filter(|id| tree.lines.iter().any(|line| line.id == *id))
+            .or_else(|| tree.lines.first().map(|line| line.id))
+    }
+
     /// Every fixed work line, the default one first.
     pub fn lines(&self) -> Vec<Line> {
         let tree = self.tree();
