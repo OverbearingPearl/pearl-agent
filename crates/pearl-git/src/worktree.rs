@@ -52,7 +52,22 @@ fn identity(dir: &Path) -> (String, String) {
     )
 }
 
-fn git_in(dir: &Path) -> std::process::Command {
+/// A git command in `dir` without an injected identity: every read-only fact
+/// stays down to one process instead of also asking git for the user's name.
+fn git_command(dir: &Path) -> std::process::Command {
+    let mut command = crate::command();
+    command.arg("-C").arg(dir);
+    command
+}
+
+fn git(dir: &Path, args: &[&str]) -> io::Result<Output> {
+    git_command(dir).args(args).output()
+}
+
+/// A git command that may create a commit. The repository's configured
+/// identity is passed explicitly so a bare repository still gets a stable
+/// author, and only the commands that write commits pay for reading it.
+fn git_with_identity(dir: &Path, args: &[&str]) -> io::Result<Output> {
     let (name, email) = identity(dir);
     let mut command = crate::command();
     command
@@ -61,12 +76,9 @@ fn git_in(dir: &Path) -> std::process::Command {
         .arg("-c")
         .arg(format!("user.email={email}"))
         .arg("-C")
-        .arg(dir);
-    command
-}
-
-fn git(dir: &Path, args: &[&str]) -> io::Result<Output> {
-    git_in(dir).args(args).output()
+        .arg(dir)
+        .args(args);
+    command.output()
 }
 
 fn text(out: &Output) -> String {
@@ -419,7 +431,7 @@ pub fn sync_from_main(worktree_root: &Path, main_root: &Path) -> io::Result<Sync
     }
     // Rebasing rather than merging keeps the line's history its own work:
     // no commit naming the branch it was brought up to date with.
-    let out = git(worktree_root, &["rebase", &main_head])?;
+    let out = git_with_identity(worktree_root, &["rebase", &main_head])?;
     if out.status.success() {
         return Ok(SyncOutcome::Merged);
     }
@@ -561,7 +573,7 @@ pub fn commit_paths(root: &Path, message: &str, paths: &[String]) -> io::Result<
     }
     let mut command = vec!["commit", "-m", message, "--"];
     command.extend(wanted.iter().copied());
-    let out = git(root, &command)?;
+    let out = git_with_identity(root, &command)?;
     if !out.status.success() {
         return Err(failed("cannot commit the row's changes", &out));
     }
@@ -599,7 +611,7 @@ fn commit_merge_in_progress(root: &Path, message: &str) -> io::Result<CommitOutc
     if rebasing(root) {
         let cached = git(root, &["diff", "--cached", "--quiet"])?;
         if cached.status.success() {
-            let out = git(root, &["-c", "core.editor=true", "rebase", "--continue"])?;
+            let out = git_with_identity(root, &["-c", "core.editor=true", "rebase", "--continue"])?;
             if out.status.success() {
                 return Ok(CommitOutcome::Empty);
             }
@@ -610,11 +622,11 @@ fn commit_merge_in_progress(root: &Path, message: &str) -> io::Result<CommitOutc
             return Err(failed("cannot continue the rebase", &out));
         }
         let paths = staged_paths(root);
-        let out = git(root, &["commit", "-m", message])?;
+        let out = git_with_identity(root, &["commit", "-m", message])?;
         if !out.status.success() {
             return Err(failed("cannot commit the resolved merge", &out));
         }
-        let out = git(root, &["-c", "core.editor=true", "rebase", "--continue"])?;
+        let out = git_with_identity(root, &["-c", "core.editor=true", "rebase", "--continue"])?;
         if !out.status.success() && conflict_paths(root).is_empty() {
             return Err(failed("cannot continue the rebase", &out));
         }
@@ -622,7 +634,7 @@ fn commit_merge_in_progress(root: &Path, message: &str) -> io::Result<CommitOutc
         return Ok(CommitOutcome::Committed { head, paths });
     }
     let paths = staged_paths(root);
-    let out = git(root, &["commit", "-m", message])?;
+    let out = git_with_identity(root, &["commit", "-m", message])?;
     if !out.status.success() {
         return Err(failed("cannot commit the merge", &out));
     }
@@ -643,7 +655,7 @@ fn ignored_paths(root: &Path, paths: &[String]) -> Vec<String> {
     // whatever characters it holds.
     use std::io::Write;
     use std::process::Stdio;
-    let Ok(mut child) = git_in(root)
+    let Ok(mut child) = git_command(root)
         .args(["check-ignore", "-z", "--stdin"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
