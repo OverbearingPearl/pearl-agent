@@ -1020,7 +1020,7 @@ pub fn list_rows(queue: &Queue, width: usize) -> Vec<String> {
 fn list_rows_in(view: &ViewRows, width: usize) -> Vec<RowView> {
     let focus = view.focus();
     view.nodes()
-        .map(|node| row_view(node, width, focus))
+        .map(|node| row_view(view, node, width, focus))
         .collect()
 }
 
@@ -1105,6 +1105,9 @@ fn row_key(
         hash,
         &[
             state_tag(node.state),
+            // A second line appearing adds the two-cell hang to every row, so
+            // the flag belongs in the key or the old flush rows come back.
+            u8::from(view.line_count() > 1),
             u8::from(at_focus),
             u8::from(node.held),
             u8::from(node.opened_after.is_some()),
@@ -1309,7 +1312,7 @@ fn drawn_row(
     width: usize,
     focus: Option<pearl_core::NodeId>,
 ) -> DrawnRow {
-    let row = row_view(node, width, focus);
+    let row = row_view(view, node, width, focus);
     let at_focus = Some(node.id) == focus;
     let base = if at_focus {
         crate::style::cursor()
@@ -1362,11 +1365,25 @@ pub fn worktree_mark(line: &pearl_core::Line) -> String {
     format!("⑂ line:{name}")
 }
 
-fn row_view(node: &pearl_core::Node, width: usize, focus: Option<pearl_core::NodeId>) -> RowView {
-    let cursor = if Some(node.id) == focus { "❯ " } else { "  " };
+fn row_view(
+    view: &ViewRows,
+    node: &pearl_core::Node,
+    width: usize,
+    focus: Option<pearl_core::NodeId>,
+) -> RowView {
+    // A task row hangs two cells in under its line's header whenever the list
+    // shows one: the header owns the two-column mark gutter (`* ` or `  `
+    // before `▾`), and the row's own gutter steps in behind it, so the title
+    // reads as the line's work instead of starting on the header's column.
+    let indent = if view.line_count() > 1 { "  " } else { "" };
+    let cursor = if Some(node.id) == focus {
+        format!("{indent}❯ ")
+    } else {
+        format!("{indent}  ")
+    };
     let badge = badge_of(node, node.held);
     let head_of_row = if badge.is_empty() {
-        cursor.to_string()
+        cursor.clone()
     } else {
         format!("{cursor}{badge} ")
     };
