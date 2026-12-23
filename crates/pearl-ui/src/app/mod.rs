@@ -2155,6 +2155,7 @@ impl App {
             QueueError::ImageBytes => {
                 String::from("a row carries at most ten megabytes of pictures")
             }
+            QueueError::SameLine(_) => String::from("that row is already on this line"),
         }
     }
 }

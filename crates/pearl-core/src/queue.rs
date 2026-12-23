@@ -69,6 +69,8 @@ pub enum QueueError {
     TooManyImages,
     #[error("a row carries at most ten megabytes of pictures")]
     ImageBytes,
+    #[error("row {0} is already on that line")]
+    SameLine(NodeId),
 }
 
 type Result<T> = std::result::Result<T, QueueError>;
@@ -858,6 +860,37 @@ impl Queue {
             .place(request, Position::AfterRow(row), Landing::Free)?;
         if let Some(node) = self.tree().nodes.get_mut(&id) {
             node.opened_after = Some(row);
+        }
+        Ok((id, events))
+    }
+
+    /// Open a held row on another fixed work line that carries `row`'s answer
+    /// by reference. The source row keeps its line, its worktree and its
+    /// answer; the carrier only names it, and `context_tasks` follows the
+    /// link so the carrier may read what it carries. Nothing is paid until
+    /// the human presses `␠` on the held row.
+    pub fn carry_to(
+        &self,
+        row: NodeId,
+        line: NodeId,
+        title: impl Into<String>,
+    ) -> Result<(NodeId, Vec<Event>)> {
+        {
+            let read = self.tree();
+            if !read.nodes.contains_key(&row) {
+                return Err(QueueError::Unknown(row));
+            }
+            if !read.lines.iter().any(|held| held.id == line) {
+                return Err(QueueError::Unknown(line));
+            }
+            if read.line_of_node(row) == Some(line) {
+                return Err(QueueError::SameLine(row));
+            }
+        }
+        let request = Request::task(title).with_line(line);
+        let (id, events) = self.tree().place(request, Position::Last, Landing::Held)?;
+        if let Some(node) = self.tree().nodes.get_mut(&id) {
+            node.carried_from = Some(row);
         }
         Ok((id, events))
     }
@@ -2123,19 +2156,38 @@ impl Tree {
             .collect()
     }
 
+    /// The rows whose words may go into a request for `id`: its own line up to
+    /// and including it, plus — for a row that carries another line's answer —
+    /// the same slice on the source row's line, followed at most `CARRY_HOPS`
+    /// times. The carrier reads the source; the source never sees the carrier.
     fn context_tasks(&self, id: NodeId) -> std::collections::HashSet<String> {
+        const CARRY_HOPS: usize = 2;
         let rows = self.visible_ids();
-        let Some(at) = rows.iter().position(|row| *row == id) else {
-            return std::collections::HashSet::new();
-        };
-        let Some(line) = self.line_of_node(id) else {
-            return std::collections::HashSet::new();
-        };
-        rows[..=at]
-            .iter()
-            .filter(|row| self.line_of_node(**row) == Some(line))
-            .map(|row| row.to_string())
-            .collect()
+        let mut out = std::collections::HashSet::new();
+        let mut seen: std::collections::HashSet<NodeId> = std::collections::HashSet::new();
+        let mut next = Some((id, CARRY_HOPS));
+        while let Some((row, hops)) = next.take() {
+            if !seen.insert(row) {
+                continue;
+            }
+            let Some(at) = rows.iter().position(|held| *held == row) else {
+                continue;
+            };
+            let Some(line) = self.line_of_node(row) else {
+                continue;
+            };
+            for held in &rows[..=at] {
+                if self.line_of_node(*held) == Some(line) {
+                    out.insert(held.to_string());
+                }
+            }
+            if hops > 0
+                && let Some(source) = self.nodes.get(&row).and_then(|n| n.carried_from)
+            {
+                next = Some((source, hops - 1));
+            }
+        }
+        out
     }
 
     fn view(&self) -> Vec<Node> {

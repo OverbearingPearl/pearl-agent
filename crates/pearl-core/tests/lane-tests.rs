@@ -95,3 +95,58 @@ gwt! {
         assert_eq!(q.line_of(row), before);
     }
 }
+
+gwt! {
+    given "an answer on one line and a second line to carry it to"
+    when "the answer is carried"
+    then "a held row opens on the second line and the source stays put" {
+        let q = Queue::new();
+        let alpha = q.default_line();
+        let (source, _) = q.place(Request::task("the source"), Position::Last).unwrap();
+        let beta = q.add_line(Line::new("beta", "/r", "/r-beta", "beta", "", true));
+        let (carried, _) = q.carry_to(source, beta, "carried over").unwrap();
+        assert_eq!(q.line_of(carried), Some(beta));
+        assert_eq!(q.line_of(source), Some(alpha));
+        assert!(q.guarded(carried));
+        let from = q.with_task(carried, |node| node.and_then(|n| n.carried_from));
+        assert_eq!(from, Some(source));
+    }
+}
+
+gwt! {
+    given "a carried row and the rows that preceded its source"
+    when "the carrier's context is chosen"
+    then "it reads its own line and the source's line up to the source" {
+        let q = Queue::new();
+        let (early, _) = q.place(Request::task("early"), Position::Last).unwrap();
+        let (source, _) = q.place(Request::task("the source"), Position::Last).unwrap();
+        let beta = q.add_line(Line::new("beta", "/r", "/r-beta", "beta", "", true));
+        let (there, _) = q
+            .place(Request::task("own work").with_line(beta), Position::Last)
+            .unwrap();
+        let (carried, _) = q.carry_to(source, beta, "carried over").unwrap();
+        let (later, _) = q
+            .place(Request::task("after").with_line(beta), Position::Last)
+            .unwrap();
+        let seen = q.context_tasks(carried);
+        for id in [early, source, there, carried] {
+            assert!(seen.contains(&id.to_string()), "{id} should be read");
+        }
+        assert!(!seen.contains(&later.to_string()), "a later row is not context");
+        let plain = q.context_tasks(later);
+        assert!(!plain.contains(&source.to_string()), "a plain row reads its own line only");
+    }
+}
+
+gwt! {
+    given "a row on the line the human points at"
+    when "it is carried onto that same line"
+    then "the carry is refused and nothing is placed" {
+        let q = Queue::new();
+        let alpha = q.default_line();
+        let (source, _) = q.place(Request::task("the source"), Position::Last).unwrap();
+        let before = q.len();
+        assert!(q.carry_to(source, alpha, "same line").is_err());
+        assert_eq!(q.len(), before);
+    }
+}

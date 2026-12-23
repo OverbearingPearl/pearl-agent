@@ -383,6 +383,9 @@ impl App {
             KeyCode::Char('m') if bare && self.pick_kind == Pick::Lines => {
                 self.move_focused_to_picked_line(at);
             }
+            KeyCode::Char('c') if bare && self.pick_kind == Pick::Lines => {
+                self.carry_focused_to_picked_line(at);
+            }
             KeyCode::Char('L') if bare && self.pick_kind == Pick::Lines => {
                 self.picker = None;
                 self.create_line();
@@ -471,6 +474,44 @@ impl App {
             self.notice = Some(why);
         }
         self.picker = None;
+    }
+
+    /// Carry the focused row's answer onto the line under the picker cursor:
+    /// a held row naming its gap, pointed at the source by `carried_from`. The
+    /// source keeps its line and its worktree; nothing is paid until `␠`.
+    fn carry_focused_to_picked_line(&mut self, at: usize) {
+        self.notice = None;
+        let Some(id) = self.focused() else {
+            self.notice = Some(String::from("carry: nothing is focused to carry"));
+            return;
+        };
+        let Some(line) = at
+            .checked_sub(2)
+            .and_then(|index| self.queue.lines().into_iter().nth(index))
+        else {
+            self.notice = Some(String::from(
+                "carry: choose a line row to carry the focused row onto",
+            ));
+            return;
+        };
+        if self.queue.line_of(id) == Some(line.id) {
+            self.notice = Some(format!(
+                "carry: focused row is already on line {}; m moves it now",
+                line.name
+            ));
+            return;
+        }
+        let title = carried_title(self, id);
+        match self.queue.carry_to(id, line.id, title) {
+            Ok(_) => {
+                self.notice = Some(format!(
+                    "carried onto line {} as a held row: ␠ sends it, c on it drops it",
+                    line.name
+                ));
+                self.picker = None;
+            }
+            Err(e) => self.notice = Some(format!("carry: {}", self.reason(&e))),
+        }
     }
 
     /// Move the focused row onto the line under the picker cursor, and make
@@ -1261,4 +1302,27 @@ fn unique_picture_labels(
         labels.push(label);
     }
     labels
+}
+
+/// The words a carried row is opened with: the gap the source answer named,
+/// else the source row's own title. It is the free summary -- no round is
+/// spent on it, and the human can edit it before `␠`.
+fn carried_title(app: &App, id: NodeId) -> String {
+    const ROOM: usize = 160;
+    let (title, answer) = app.queue.with_task(id, |node| {
+        node.map(|n| (n.title.clone(), n.result.clone()))
+            .unwrap_or_default()
+    });
+    let gap = answer
+        .as_deref()
+        .map(|text| pearl_core::next::split(text).1.left)
+        .map(|left| pearl_core::one_line(&left))
+        .unwrap_or_default();
+    let said = if gap.is_empty() { title } else { gap };
+    let short: String = said.chars().take(ROOM).collect();
+    if short.trim().is_empty() {
+        String::from("carried by hand")
+    } else {
+        short
+    }
 }

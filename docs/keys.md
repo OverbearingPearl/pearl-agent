@@ -64,6 +64,10 @@ branch; merging, rebasing or removing a worktree is plain git.
   worktree, row count and `git merge <branch>`. `Enter` expands/focuses that
   line and aims new tasks there, `m` moves the focused row onto it (queue
   membership only; commits stay on the old branch). A running row cannot move.
+  `c` carries the focused row's answer onto it instead: a held copy that names
+  the gap the answer left, pointed at its source by `carried_from`. The source
+  keeps its line and its worktree, the carrier reads the source's line as
+  context, and nothing is paid until `␠`.
   Navigation follows the chosen keyboard style: plain arrows/PgUp/PgDn,
   vim `j/k` and `C-u/C-d`, emacs `C-n/C-p` and `C-u/C-d`; Home/End jump.
 - `L` is one key, no prompt: it forks a numbered sibling from the active or

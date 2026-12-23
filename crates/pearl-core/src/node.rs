@@ -219,6 +219,12 @@ pub struct Node {
     pub handover: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opened_after: Option<NodeId>,
+    /// The row on another line whose answer this row was opened to carry: a
+    /// pointer, not a copy. The source row keeps its own line, its answer and
+    /// its worktree, and `context_tasks` follows this link so the carrier can
+    /// read what it carries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carried_from: Option<NodeId>,
     /// A row Pearl opened to resolve a merge or sync conflict.
     #[serde(default, skip_serializing_if = "is_false")]
     pub resolve: bool,
@@ -262,6 +268,7 @@ impl Node {
             commits: None,
             handover: None,
             opened_after: None,
+            carried_from: None,
             resolve: false,
             held: false,
         }

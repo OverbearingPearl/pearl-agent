@@ -1431,16 +1431,20 @@ fn line_overview(
         });
     // Compare borrowed names instead of cloning one per key extraction: this
     // runs whenever the queue cache rebuilds, and the order must stay exactly
-    // `(running, waiting, activity, serial, focus, name)`.
+    // `(running, waiting, held, activity, serial, focus, name)`. `held` sits
+    // ahead of `activity` so a line holding carried rows for the human stays
+    // in the stripped overview instead of folding into `+N more`: a held row
+    // is the one thing waiting on a keypress rather than on time.
     let mut lines: Vec<&pearl_core::Line> = all_lines.iter().collect();
     lines.sort_by(|a, b| {
         let key = |l: &pearl_core::Line| {
-            let (running, waiting, _, serial, activity) =
+            let (running, waiting, held, serial, activity) =
                 stats.get(&l.id).copied().unwrap_or_default();
             let focus = usize::from(Some(l.id) != target && Some(l.id) != focused);
             (
                 std::cmp::Reverse(running),
                 std::cmp::Reverse(waiting),
+                std::cmp::Reverse(held),
                 std::cmp::Reverse(activity),
                 std::cmp::Reverse(serial),
                 focus,

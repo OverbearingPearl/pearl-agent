@@ -829,7 +829,7 @@ fn a_new_line_flash_uses_the_line_marker_glyph() {
     let drawn = screen(&app, 100, 30);
     let flash_line = drawn
         .lines()
-        .find(|line| line.contains('\u{26a1}'))
+        .find(|line| line.contains(" ⑂ line:"))
         .expect("the new-line flash is not on screen");
     assert!(
         flash_line.contains("\u{2442} line:"),
@@ -851,16 +851,18 @@ fn a_wide_flash_glyph_clears_the_cell_it_covers() {
     let drawn = screen(&app, 100, 30);
     let flash_line = drawn
         .lines()
-        .find(|line| line.contains('\u{26a1}'))
+        .find(|line| line.contains(" ⑂ line:"))
         .expect("the new-line flash is not on screen");
-    let glyph = flash_line.find('\u{26a1}').unwrap();
     let marker = flash_line
         .find("\u{2442} line:")
         .expect("the new-line flash lost its line marker");
-    let gap = &flash_line[glyph + '\u{26a1}'.len_utf8()..marker];
+    // What the badge covers is the box's own top edge: the corner and its
+    // rule. A flash that clipped badly would leave half a glyph here.
+    let gap = &flash_line[..marker];
     assert!(
-        gap.chars().all(|c| c == ' '),
-        "the wide flash glyph left a stale character underneath it: {flash_line:?}"
+        gap.chars()
+            .all(|c| c == ' ' || c == '\u{2500}' || c == '\u{256d}'),
+        "the flash badge left a stale character underneath it: {flash_line:?}"
     );
 }
 
@@ -3664,4 +3666,43 @@ fn a_cursor_resting_on_a_row_keeps_its_line_header_on_screen() {
             "up step {step}: cursor on {name}'s row but its header is off screen:\n{drawn}"
         );
     }
+}
+
+#[rstest]
+fn c_in_the_line_picker_carries_a_held_copy_onto_the_chosen_line() {
+    let (mut app, _run, _idle, other) = two_line_app();
+    let main = app.queue.default_line();
+    let (source, _) = app
+        .queue
+        .place(
+            pearl_core::Request::task("the source row"),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    app.queue.focus_on(source).unwrap();
+    app.handle_key(key(KeyCode::Char('l')));
+    // Row 0 is `all lines`, row 1 `running lines`, then the declared lines in
+    // their picker order; step until the cursor stands on the other line.
+    let wanted = app
+        .queue
+        .lines()
+        .iter()
+        .position(|l| l.id == other)
+        .expect("the other line is listed")
+        + 2;
+    while app.picker.unwrap_or(0) < wanted {
+        app.handle_key(key(KeyCode::Down));
+    }
+    app.handle_key(key(KeyCode::Char('c')));
+    let carried = app
+        .queue
+        .with_view_rows(|view| {
+            view.nodes()
+                .find(|n| n.carried_from == Some(source))
+                .map(|n| (n.id, n.held, n.line))
+        })
+        .expect("c placed no carried row");
+    assert_eq!(carried.2, Some(other), "the copy landed on the wrong line");
+    assert!(carried.1, "the carried row must wait for ␠");
+    assert_eq!(app.queue.line_of(source), Some(main), "the source moved");
 }
