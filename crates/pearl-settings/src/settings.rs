@@ -22,13 +22,10 @@ struct Knobs {
     candidates: Vec<Candidate>,
     chosen: usize,
     effort: Option<Effort>,
+    /// The model's context window. It is the only context-size knob: the
+    /// context folds at a fixed three eighths of it, so there is one number in
+    /// force and no second budget to keep in agreement.
     window: u32,
-    trigger: f64,
-    /// The working context budget. A model can advertise a huge window; that
-    /// is a ceiling, not a target. This is the size the loop aims to keep the
-    /// conversation under, so long tool work does not re-send a growing
-    /// transcript every round.
-    budget: u32,
     keys: Keys,
     flow: Flow,
     /// A dialect the human stated, overriding the house's. None means read it
@@ -114,10 +111,8 @@ pub struct Settings {
 
 impl Settings {
     /// Defaults for a DeepSeek-shaped endpoint: its chat model, no effort
-    /// preference, a 128k window whose fold point is 112k, and a 32k working
-    /// budget. Context work starts at the smaller of the two, so the budget
-    /// is the number in force until a window small enough to fold below it is
-    /// chosen.
+    /// preference, and a 128k window. The context folds at three eighths of
+    /// the window, so the default fold point is 48k.
     pub fn new(model: impl Into<String>) -> Self {
         Self {
             knobs: Shared::new(Knobs {
@@ -125,8 +120,6 @@ impl Settings {
                 chosen: 0,
                 effort: None,
                 window: 128_000,
-                trigger: 0.875,
-                budget: 32_000,
                 keys: Keys::Plain,
                 flow: Flow::default(),
                 dialect: None,
@@ -220,35 +213,19 @@ impl Settings {
         self.knobs().window
     }
 
-    pub fn trigger(&self) -> f64 {
-        self.knobs().trigger
-    }
-
-    /// The working context budget, independent of the endpoint's hard window.
-    pub fn budget(&self) -> u32 {
-        self.knobs().budget
-    }
-
-    /// Where context work actually starts: the smaller of the model-window
-    /// fold point and the working budget. A one-million-token window does not
-    /// mean a one-million-token prompt should be sent every round. This is the
-    /// number every surface draws and every limit is taken from: the fold
-    /// mark, the room line, the page seam and the overflow drop.
-    pub fn working_at(&self) -> u32 {
-        let k = self.knobs();
-        Self::fold_point_of(&k).min(k.budget)
-    }
-
-    /// The window's own share, `window x trigger`, before the budget is taken
-    /// into account. It is what the `window` and `trigger` lines move; the
-    /// point in force is `working_at`, which is never above it.
+    /// Where context work folds: a fixed three eighths of the model window.
+    /// The window is the only context-size knob the human sets; the ratio is
+    /// a product invariant, so there is no second number that can drift out of
+    /// agreement with it. This is the number every surface draws and every
+    /// limit is taken from: the fold mark, the room line, the page seam and
+    /// the overflow drop.
     pub fn fold_at(&self) -> u32 {
         Self::fold_point_of(&self.knobs())
     }
 
     /// The same, for a caller already holding the knobs.
     fn fold_point_of(k: &Knobs) -> u32 {
-        (k.window as f64 * k.trigger) as u32
+        ((u64::from(k.window) * 3) / 8) as u32
     }
 
     /// Apply one line the human typed. Nothing changes unless the whole line
@@ -257,7 +234,7 @@ impl Settings {
         let words: Vec<&str> = line.split_whitespace().collect();
         let key = *words
             .first()
-            .ok_or("nothing to set: models, model, effort, mode, window, trigger")?;
+            .ok_or("nothing to set: models, model, effort, mode, window, keys, dialect")?;
         match key {
             "models" => {
                 return Ok(self
@@ -355,37 +332,13 @@ impl Settings {
                     return Err(String::from("window is at least 1000 tokens"));
                 }
                 k.window = n;
-                Ok(format!(
-                    "window {n}, context work at {}",
-                    Self::fold_point_of(&k).min(k.budget)
-                ))
+                Ok(format!("window {n}, folds at {}", Self::fold_point_of(&k)))
             }
-            "trigger" => {
-                let f: f64 = value
-                    .parse()
-                    .map_err(|_| "trigger is a fraction like 0.6")?;
-                if !(0.1..=0.95).contains(&f) {
-                    return Err(String::from("trigger is between 0.1 and 0.95"));
-                }
-                k.trigger = f;
-                Ok(format!(
-                    "trigger {f}, context work at {}",
-                    Self::fold_point_of(&k).min(k.budget)
-                ))
-            }
-            "budget" => {
-                let n: u32 = value.parse().map_err(|_| "budget is a number of tokens")?;
-                if n < 1_000 {
-                    return Err(String::from("budget is at least 1000 tokens"));
-                }
-                k.budget = n;
-                Ok(format!(
-                    "budget {n}, context work at {}",
-                    Self::fold_point_of(&k).min(k.budget)
-                ))
-            }
+            "trigger" | "budget" => Err(String::from(
+                "context folds at 3/8 of the window; only window is settable",
+            )),
             other => Err(format!(
-                "no setting called {other}: models, add, remove, edit, choose, model, effort, refused, window, trigger, budget, keys, dialect"
+                "no setting called {other}: models, add, remove, edit, choose, model, effort, refused, window, keys, dialect"
             )),
         }
     }
@@ -709,8 +662,6 @@ impl Settings {
             }
         }
         lines.push(format!("window {}", k.window));
-        lines.push(format!("trigger {}", k.trigger));
-        lines.push(format!("budget {}", k.budget));
         lines.push(format!("keys {}", k.keys.as_str()));
         lines.push(format!("mode {}", k.flow.as_str()));
         if let Some(d) = k.dialect {
@@ -738,6 +689,12 @@ impl Settings {
             .map(str::trim)
             .filter(|l| !l.is_empty() && !l.starts_with('#'))
         {
+            // Older configs carried a trigger fraction and a working budget.
+            // Both are gone: the fold point is fixed at three eighths of the
+            // window, so skip the old lines instead of making the file fail.
+            if line.starts_with("trigger ") || line.starts_with("budget ") {
+                continue;
+            }
             if line.starts_with("candidate ") && !listed {
                 self.knobs().candidates.clear();
                 self.knobs().chosen = 0;
@@ -760,11 +717,10 @@ impl Settings {
         let k = self.knobs();
         let effort = k.effort.map(Effort::as_str).unwrap_or("auto");
         format!(
-            "{} | effort {effort} | window {} | trigger {:.0}% | work at {}",
+            "{} | effort {effort} | window {} | folds at {}",
             k.candidates[k.chosen].label(),
             k.window,
-            k.trigger * 100.0,
-            Self::fold_point_of(&k).min(k.budget)
+            Self::fold_point_of(&k)
         )
     }
 }

@@ -518,7 +518,7 @@ impl<P: Provider + Sync> Runner<P> {
     /// call is behind the page, and a tail that opens with an answer whose
     /// question is gone reads as an interruption.
     fn page_boundary(&self, view: &[pearl_log::Entry]) -> Option<(u64, usize)> {
-        let cap = self.working_at() / 4;
+        let cap = self.fold_at() / 4;
         let weigh = |from: usize| -> u32 { view[from..].iter().map(|e| e.weighed_tokens()).sum() };
         let mut at = view.len();
         while at > 0 {
@@ -693,21 +693,21 @@ impl<P: Provider + Sync> Runner<P> {
 
     /// Where the conversation is folded, in the meter's own scale.
     ///
-    /// The human sets a window for a model, and nothing in the loop can check
-    /// it against the model without spending a request. A refusal spends one:
-    /// it says the conversation that went out was too long, and it says so
-    /// after the prompt has been paid for and nothing came back. So a refusal
-    /// is remembered, and the fold point moves to half of it -- half, because
-    /// the reading that let the request out in the first place was the same
-    /// estimate, and it must not be trusted to land just under the edge.
+    /// The human sets the window and the product folds at a fixed three
+    /// eighths of it. Nothing in the loop can check that against the model
+    /// without spending a request. A refusal spends one: it says the
+    /// conversation that went out was too long, and it says so after the
+    /// prompt has been paid for and nothing came back. So a refusal is
+    /// remembered as a hidden ceiling, and the fold point moves to half of it
+    /// -- half, because the reading that let the request out in the first
+    /// place was the same estimate, and it must not be trusted to land just
+    /// under the edge.
     ///
-    /// Before any refusal this is the human's number, the product of the
-    /// window and the share, which is the only reading there is. After one,
-    /// it is the smaller of that and half of what was refused, because the
-    /// estimate that sent the request out is the estimate that must not be
-    /// trusted twice.
-    fn working_at(&self) -> u32 {
-        let set = self.settings.working_at();
+    /// Before any refusal this is exactly `Settings::fold_at`. After one, it
+    /// is the smaller of that and half of what was refused. This is a
+    /// runtime safety bound, not a second human-facing knob.
+    fn fold_at(&self) -> u32 {
+        let set = self.settings.fold_at();
         match self.ceiling {
             Some(ceiling) => set.min(ceiling / 2),
             None => set,
@@ -1712,7 +1712,7 @@ impl<P: Provider + Sync> Runner<P> {
             let asked_model = self.settings.model();
             let total_rounds = base_rounds.saturating_add(rounds);
             let closing = total_rounds >= round_hard;
-            let point = self.working_at();
+            let point = self.fold_at();
             let (mut request_messages, folded) = fold_request(&messages, point);
             let mut folded_count = folded.folded;
             let fold_before = self.last_fold;
@@ -1774,8 +1774,7 @@ impl<P: Provider + Sync> Runner<P> {
                     round_soft,
                     round_hard,
                     self.read_view,
-                    self.settings.budget(),
-                    self.working_at(),
+                    self.fold_at(),
                     self.queue.get(id).map(|n| n.cost).unwrap_or_default(),
                     anchor.as_deref(),
                 ),
@@ -1832,7 +1831,7 @@ impl<P: Provider + Sync> Runner<P> {
                         format!("the window was full ({status}): asking for a page"),
                     );
                     messages = self.messages()?;
-                    let dropped = trim_to_budget(&mut messages, self.working_at());
+                    let dropped = trim_to_fold(&mut messages, self.fold_at());
                     self.queue.window_full(id, dropped);
                     if dropped > 0 {
                         messages.insert(1, ChatMessage::new(Role::User, facts::left_out(dropped)));
@@ -2417,7 +2416,7 @@ fn retryable_provider_error(error: &ProviderError) -> bool {
     }
 }
 
-/// Fold the wire copy of a conversation into a working budget. The log is
+/// Fold the wire copy of a conversation at the fold point. The log is
 /// untouched: the rule is a pure function of the same bytes, so every replay
 /// produces the same view.
 fn fold_request(messages: &[ChatMessage], point: u32) -> (Vec<ChatMessage>, pearl_context::Folded) {
@@ -2437,10 +2436,10 @@ fn fold_request(messages: &[ChatMessage], point: u32) -> (Vec<ChatMessage>, pear
 }
 
 /// Drop the oldest whole exchanges from a refused request until it fits the
-/// working budget. The first request and the system statement stay, and an
+/// fold point. The first request and the system statement stay, and an
 /// assistant's tool calls leave together with their results so the endpoint
 /// never receives a torn pair.
-fn trim_to_budget(messages: &mut Vec<ChatMessage>, budget: u32) -> usize {
+fn trim_to_fold(messages: &mut Vec<ChatMessage>, fold: u32) -> usize {
     let weigh = |m: &ChatMessage| estimate_text(&m.content);
     let has_system = messages.first().is_some_and(|m| m.role == Role::System);
     let keep_first = if has_system {
@@ -2460,7 +2459,7 @@ fn trim_to_budget(messages: &mut Vec<ChatMessage>, budget: u32) -> usize {
     let mut dropped = 0usize;
     loop {
         let total: u32 = messages.iter().map(weigh).sum();
-        if total <= budget || messages.len() <= 3 {
+        if total <= fold || messages.len() <= 3 {
             break;
         }
         let start = if has_system {

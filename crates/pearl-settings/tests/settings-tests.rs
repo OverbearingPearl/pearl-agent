@@ -52,51 +52,42 @@ fn given_a_settings_line_when_the_window_is_named_then_the_threshold_moves_with_
     );
 }
 
+/// The context threshold is one product decision: three eighths of the window.
+/// The window is the only size the human sets, so there is no trigger or
+/// separate budget that can disagree with it.
 #[rstest]
-fn given_a_settings_line_when_the_trigger_is_named_then_the_fold_point_moves() {
+fn given_the_defaults_when_the_fold_point_is_read_then_it_is_three_eighths_of_the_window() {
     let settings = Settings::new("m");
-    settings.apply("trigger 0.5").unwrap();
-    assert_eq!(settings.fold_at(), 64_000);
-}
-
-/// The point in force is the smaller of the window's share and the working
-/// budget (ADR 123). At the defaults the budget is what binds, so a reading
-/// that named the window's share would name a number nothing acts on.
-#[rstest]
-fn given_the_defaults_when_the_work_point_is_read_then_the_budget_is_what_binds() {
-    let settings = Settings::new("m");
-    assert_eq!(settings.fold_at(), 112_000, "the window's own share");
-    assert_eq!(settings.working_at(), 32_000, "the budget, not the share");
+    assert_eq!(settings.window(), 128_000);
+    assert_eq!(settings.fold_at(), 48_000);
 }
 
 #[rstest]
-fn given_a_window_small_enough_to_fold_below_the_budget_when_the_work_point_is_read_then_the_share_binds()
- {
+fn given_the_trigger_or_budget_when_it_is_named_then_it_says_the_ratio_is_fixed() {
     let settings = Settings::new("m");
-    settings.apply("window 16000").unwrap();
-    settings.apply("trigger 0.5").unwrap();
-    assert_eq!(
-        settings.working_at(),
-        8_000,
-        "the share is under the 32k budget"
-    );
+    for line in ["trigger 0.5", "trigger 2", "budget 32000"] {
+        let err = settings.apply(line).unwrap_err();
+        assert!(err.contains("3/8"), "{line}: {err}");
+        assert!(err.contains("window"), "{line}: {err}");
+    }
+    assert_eq!(settings.window(), 128_000);
+    assert_eq!(settings.fold_at(), 48_000);
 }
 
 #[rstest]
-fn given_the_trigger_is_named_when_it_answers_then_it_names_the_point_in_force() {
+fn given_a_window_when_it_answers_then_it_names_the_fold_point() {
     let settings = Settings::new("m");
-    let said = settings.apply("trigger 0.5").unwrap();
-    assert!(said.contains("32000"), "{said}");
     let said = settings.apply("window 16000").unwrap();
-    assert!(said.contains("8000"), "{said}");
+    assert!(said.contains("6000"), "{said}");
+    assert_eq!(settings.fold_at(), 6_000);
 }
 
 #[rstest]
-fn given_a_settings_when_it_is_described_then_the_work_point_is_the_number_in_force() {
+fn given_a_settings_when_it_is_described_then_the_fold_point_is_the_number_in_force() {
     let settings = Settings::new("m");
     let line = settings.describe();
-    assert!(line.contains("trigger 88%"), "{line}");
-    assert!(line.contains("work at 32000"), "{line}");
+    assert!(line.contains("window 128000"), "{line}");
+    assert!(line.contains("folds at 48000"), "{line}");
 }
 
 #[rstest]
@@ -224,18 +215,38 @@ fn given_a_chosen_keyboard_when_the_defaults_are_saved_and_loaded_then_it_return
 }
 
 #[rstest]
-fn given_the_window_and_the_trigger_when_they_are_saved_and_loaded_then_the_fold_point_comes_back()
-{
+fn given_the_window_when_it_is_saved_and_loaded_then_the_fold_point_comes_back() {
     let dir = tempfile::TempDir::new().unwrap();
     let path = dir.path().join("config");
     let s = Settings::new("deepseek-chat");
     s.apply("window 32000").unwrap();
-    s.apply("trigger 0.5").unwrap();
     s.save(&path).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        !text
+            .lines()
+            .any(|l| l.starts_with("trigger ") || l.starts_with("budget ")),
+        "a second context knob leaked into the config: {text}"
+    );
     let back = Settings::new("deepseek-chat");
     back.load(&path).unwrap();
     assert_eq!(back.window(), 32_000);
-    assert_eq!(back.fold_at(), 16_000, "the point is the window's share");
+    assert_eq!(
+        back.fold_at(),
+        12_000,
+        "the point is three eighths of the window"
+    );
+}
+
+#[rstest]
+fn given_a_legacy_config_with_trigger_and_budget_when_it_is_loaded_then_only_the_window_is_taken() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("config");
+    std::fs::write(&path, "window 64000\ntrigger 0.875\nbudget 32000\n").unwrap();
+    let s = Settings::new("deepseek-chat");
+    assert_eq!(s.load(&path).unwrap(), 1);
+    assert_eq!(s.window(), 64_000);
+    assert_eq!(s.fold_at(), 24_000);
 }
 
 #[rstest]

@@ -232,10 +232,8 @@ impl Gauge {
     /// The same climb, told with what the page is measured against: `22k/128k
     /// ⅞` says how near the history is to context work, which is what a person
     /// watching a night of work acts on, and it names both numbers behind it --
-    /// the window `w` and `W` change, and the share of it the work point sits
-    /// at. The point is the smaller of that share and the working budget, so
-    /// the share reads `¼` when the budget is what binds and the trigger's own
-    /// glyph when the window's share is.
+    /// the window `w` and `W` change, and the fixed three-eighths share of it
+    /// the work point sits at.
     ///
     /// The share is spelled against the window rather than as a token count so
     /// that the reading names a knob the human can see. A space between the two
@@ -300,10 +298,10 @@ fn now_millis() -> i64 {
 }
 
 /// The share of a window the history folds at, spelled as the fraction a
-/// person types when there is one -- `⅜` for the three eighths the trigger
-/// defaults to -- and as a percentage when there is not. A reading that said
-/// `38%` over a knob set to `0.375` would name a number nobody set, and the
-/// fractions a night is run at are short enough to say whole.
+/// person types when there is one -- `⅜` for the fixed three eighths -- and as
+/// a percentage when there is not. A reading that said `38%` would name a
+/// number nobody set, and the fractions a night is run at are short enough
+/// to say whole.
 fn share(fold: u32, window: u32) -> String {
     const GLYPHS: [(u32, u32, &str); 16] = [
         (1, 2, "½"),

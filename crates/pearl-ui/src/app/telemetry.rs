@@ -843,7 +843,7 @@ impl App {
     fn context_card(&self, data: &Board, inner: usize) -> Card {
         let mut card = Card::new("Context");
         let window = self.settings.window();
-        let fold = self.settings.working_at();
+        let fold = self.settings.fold_at();
         let fill = self.gauge.prompt_tokens();
         let bar_w = inner.clamp(10, 64);
         let fill_cells = if window == 0 {
@@ -947,7 +947,7 @@ impl App {
             label_w,
         ));
         let window = self.settings.window();
-        let fold = self.settings.working_at();
+        let fold = self.settings.fold_at();
         card.push(kv(
             "window",
             format!(

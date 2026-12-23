@@ -62,15 +62,14 @@ pub fn status(
     soft: usize,
     hard: usize,
     carried: u32,
-    budget: u32,
     point: u32,
     spent: pearl_cost::Cost,
     anchor: Option<&str>,
 ) -> String {
     let mut line = format!(
-        "[harness] turn {round}/{hard} | context {} / {} budget | spent {} up ({}% cached) {} down, {:.1}s",
+        "[harness] turn {round}/{hard} | context {} / {} fold | spent {} up ({}% cached) {} down, {:.1}s",
         tokens(carried),
-        tokens(budget),
+        tokens(point),
         tokens(spent.up),
         spent.cache_rate().unwrap_or(0),
         tokens(spent.down),
