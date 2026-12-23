@@ -494,7 +494,7 @@ impl App {
                     }
                     self.notice = None;
                 } else {
-                    self.notice = Some(String::from("tab: nothing is being written"));
+                    self.cycle_line_view();
                 }
             }
             KeyCode::Char('y') => self.yank_document("copy"),

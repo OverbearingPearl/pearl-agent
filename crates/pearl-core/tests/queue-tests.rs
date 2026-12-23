@@ -1380,8 +1380,22 @@ fn given_a_running_line_and_a_quiet_line_when_focus_is_read_then_shown_tracks_th
     assert_eq!(reading.focus, Some(quiet));
     assert_eq!(reading.current, Some((quiet, NodeState::Queued)));
     assert!(
-        !reading.shown,
-        "a row on a line with nothing running was shown in the running scope"
+        reading.shown,
+        "the cursor's line was hidden in the running scope"
+    );
+    assert!(
+        q.shown_ids(RowsShown::Running).contains(&quiet),
+        "the cursor's row was not pinned in the running scope"
+    );
+
+    // Once the cursor leaves the quiet line, the line with nothing running
+    // falls out of the running view while the default line stays pinned.
+    q.focus_on(running).unwrap();
+    let shown = q.shown_ids(RowsShown::Running);
+    assert!(shown.contains(&running), "the running row disappeared");
+    assert!(
+        !shown.contains(&quiet),
+        "an idle, unpinned line stayed in the running scope"
     );
 }
 

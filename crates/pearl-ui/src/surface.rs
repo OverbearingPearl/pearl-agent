@@ -567,7 +567,7 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
     let hint = match app.pick_kind {
         Pick::Model => format!("{motion} move  ↵/1-9 pick  a add  e edit  d drop"),
         Pick::Lines => {
-            format!("{motion} move  ↵/1-9 pick  a all  r running  m move  c carry  L new line")
+            format!("{motion} move  ↵/1-9 pick  m move  c copy  L new line")
         }
         Pick::Effort => format!(
             "{motion} move  ↵/1-9 pick  {}",

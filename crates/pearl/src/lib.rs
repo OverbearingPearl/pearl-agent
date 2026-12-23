@@ -101,7 +101,7 @@ pub enum Plan {
     about = "A queue-centric coding agent with editable work lines.",
     long_about = "PEARL runs coding tasks on a flat queue, one row at a time per work line.\nRun `pearl` with no command to open the interactive surface; `pearl run` executes one task and exits.",
     disable_help_subcommand = true,
-    after_help = "SURFACE KEYS\n  a / i       add a task after the focused row / at the front\n  l / L       open the line list / fork a numbered work line\n  space       pause or run the focused row\n  c           cancel a live row, or drop a settled row\n  s / r       steer or answer / rewrite the focused row\n  d / ?       telemetry / full key help\n\nEXAMPLES\n  pearl\n  pearl run \"summarize this repo\"\n  pearl compact --log pearl-log.jsonl"
+    after_help = "SURFACE KEYS\n  a / i       add a task after the focused row / at the front\n  Tab         cycle all lines / non-empty lines / running lines\n  l / L       open the line picker / fork a numbered work line\n  space       pause or run the focused row\n  c           cancel a live row, or drop a settled row\n  s / r       steer or answer / rewrite the focused row\n  d / ?       telemetry / full key help\n\nEXAMPLES\n  pearl\n  pearl run \"summarize this repo\"\n  pearl compact --log pearl-log.jsonl"
 )]
 struct Cli {
     /// What to do. With no subcommand, `pearl` opens the surface.

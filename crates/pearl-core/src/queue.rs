@@ -166,16 +166,17 @@ enum Landing {
     Held,
 }
 
-/// Which rows a line view shows. The queue owns the reading so a surface can
-/// ask for the focused row, a position or a step without building the whole
-/// displayed list on every frame.
+/// Which lines a queue view shows. Every filtered view keeps the default line
+/// and the cursor's line visible, so the row under the cursor is never hidden
+/// by switching views. The queue owns the reading so a surface can ask for the
+/// focused row, a position or a step without building the whole list itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowsShown {
-    /// Every row, in line-grouped order.
+    /// Every line, including empty ones, in line-grouped order.
     All,
-    /// The serial queue of one line.
-    Line(NodeId),
-    /// Rows on lines that have a row running right now.
+    /// Lines that hold at least one row, plus the default and cursor lines.
+    NonEmpty,
+    /// Lines with a row running right now, plus the default and cursor lines.
     Running,
 }
 
@@ -253,6 +254,17 @@ impl<'a> ViewRows<'a> {
         self.tree.nodes.contains_key(&id)
     }
 
+    /// The line ids shown under `scope`, in the same default-first order the
+    /// list groups its rows in.
+    pub fn shown_lines_in(&self, scope: RowsShown) -> Vec<NodeId> {
+        self.tree.shown_lines_in(scope)
+    }
+
+    /// The row ids shown under `scope`, in display order.
+    pub fn shown_ids_in(&self, scope: RowsShown) -> Vec<NodeId> {
+        self.tree.shown_ids_in(scope)
+    }
+
     /// Whether the queue keeps more than one fixed work line. A single line
     /// is the common case and needs no mark on every row.
     pub fn marks_lines(&self) -> bool {
@@ -268,22 +280,6 @@ impl<'a> ViewRows<'a> {
     pub fn line_of(&self, node: &Node) -> Option<&'a Line> {
         let at = node.line.or(self.tree.default_line)?;
         self.line_by_id.get(&at).copied()
-    }
-
-    /// The line whose serial queue the overview expands: the focused row's
-    /// line, else the active target, else the default line.
-    pub fn expanded_line(&self, active: Option<NodeId>) -> Option<NodeId> {
-        self.expanded_line_in(RowsShown::All, active)
-    }
-
-    /// The expanded line under `scope`: a hidden focus does not name one.
-    pub fn expanded_line_in(&self, scope: RowsShown, active: Option<NodeId>) -> Option<NodeId> {
-        let default = self.default_line();
-        self.focus_in(scope)
-            .and_then(|id| self.tree.nodes.get(&id))
-            .and_then(|node| node.line.or(self.tree.default_line))
-            .or_else(|| active.filter(|id| self.tree.lines.iter().any(|line| line.id == *id)))
-            .or(default)
     }
 
     /// The default line id, or the first line when no default is recorded.
@@ -1495,6 +1491,20 @@ impl Queue {
         self.tree().first_shown_in(scope)
     }
 
+    /// The line ids shown under `scope`, in display order.
+    pub fn shown_lines(&self, scope: RowsShown) -> Vec<NodeId> {
+        self.tree().shown_lines_in(scope)
+    }
+
+    /// The first row on `line`, whether or not the current view shows it.
+    pub fn first_row_of_line(&self, line: NodeId) -> Option<NodeId> {
+        let tree = self.tree();
+        tree.order
+            .iter()
+            .copied()
+            .find(|id| tree.line_of_node(*id) == Some(line))
+    }
+
     /// `id`'s position in the displayed order, without allocating it.
     pub fn position_in(&self, scope: RowsShown, id: NodeId) -> Option<usize> {
         self.tree().position_in(scope, id)
@@ -2351,15 +2361,6 @@ impl Tree {
         ranks
     }
 
-    /// The lines with at least one running row, in one pass over the nodes.
-    fn running_lines(&self) -> std::collections::HashSet<NodeId> {
-        self.nodes
-            .values()
-            .filter(|node| node.state == NodeState::Running)
-            .filter_map(|node| node.line.or(self.default_line))
-            .collect()
-    }
-
     /// Whether a line has at least one row running right now.
     fn line_has_running(&self, line: NodeId) -> bool {
         self.nodes.values().any(|node| {
@@ -2367,55 +2368,81 @@ impl Tree {
         })
     }
 
+    /// Whether a line holds any row at all.
+    fn line_has_rows(&self, line: NodeId) -> bool {
+        self.nodes
+            .keys()
+            .any(|id| self.line_of_node(*id) == Some(line))
+    }
+
+    /// The default line, when it still exists.
+    fn default_line_in(&self) -> Option<NodeId> {
+        self.default_line
+            .filter(|id| self.lines.iter().any(|line| line.id == *id))
+            .or_else(|| self.lines.first().map(|line| line.id))
+    }
+
+    /// A filtered view always keeps the root's default line and the line the
+    /// cursor is on on screen. Plain `l` no longer narrows the queue to one
+    /// line, so this is what makes switching views safe.
+    fn is_pinned_line(&self, line: NodeId) -> bool {
+        if self.default_line_in() == Some(line) {
+            return true;
+        }
+        self.focus
+            .and_then(|id| self.line_of_node(id))
+            .is_some_and(|focused| focused == line)
+    }
+
+    /// Whether `line` is shown under `scope`.
+    fn line_shown_in(&self, scope: RowsShown, line: NodeId) -> bool {
+        if !self.lines.iter().any(|held| held.id == line) {
+            return false;
+        }
+        match scope {
+            RowsShown::All => true,
+            RowsShown::NonEmpty => self.line_has_rows(line) || self.is_pinned_line(line),
+            RowsShown::Running => self.line_has_running(line) || self.is_pinned_line(line),
+        }
+    }
+
+    /// The shown line ids, default first and then in declaration order.
+    fn shown_lines_in(&self, scope: RowsShown) -> Vec<NodeId> {
+        let ranks = self.line_ranks();
+        let mut shown: Vec<(usize, NodeId)> = self
+            .lines
+            .iter()
+            .filter(|line| self.line_shown_in(scope, line.id))
+            .filter_map(|line| ranks.get(&line.id).map(|rank| (*rank, line.id)))
+            .collect();
+        shown.sort_by_key(|(rank, _)| *rank);
+        shown.into_iter().map(|(_, id)| id).collect()
+    }
+
     /// Whether `node` is shown under `scope`.
     fn shows_in(&self, scope: RowsShown, node: &Node) -> bool {
         match scope {
             RowsShown::All => true,
-            RowsShown::Line(line) => node.line.or(self.default_line) == Some(line),
-            RowsShown::Running => node
+            _ => node
                 .line
                 .or(self.default_line)
-                .is_some_and(|line| self.line_has_running(line)),
+                .is_some_and(|line| self.line_shown_in(scope, line)),
         }
     }
 
     /// The first displayed row under `scope`, without allocating the list.
     fn first_shown_in(&self, scope: RowsShown) -> Option<NodeId> {
-        let ranks = self.line_ranks();
-        if ranks.is_empty() {
-            return None;
-        }
-        let running = matches!(scope, RowsShown::Running).then(|| self.running_lines());
-        let wanted = match scope {
-            RowsShown::Line(wanted) => ranks.get(&wanted).copied(),
-            _ => None,
-        };
-        let mut best: Option<(usize, NodeId)> = None;
-        for id in &self.order {
-            let Some(node) = self.nodes.get(id) else {
-                continue;
-            };
-            let Some(line) = node.line.or(self.default_line) else {
-                continue;
-            };
-            let Some(&rank) = ranks.get(&line) else {
-                continue;
-            };
-            let include = match scope {
-                RowsShown::All => true,
-                RowsShown::Line(_) => wanted == Some(rank),
-                RowsShown::Running => running.as_ref().is_some_and(|set| set.contains(&line)),
-            };
-            if include
-                && match best {
-                    None => true,
-                    Some((best_rank, _)) => rank < best_rank,
-                }
+        for line in self.shown_lines_in(scope) {
+            if let Some(id) = self
+                .order
+                .iter()
+                .copied()
+                .find(|id| self.line_of_node(*id) == Some(line))
             {
-                best = Some((rank, *id));
+                return Some(id);
             }
         }
-        best.map(|(_, id)| id)
+        None
     }
 
     /// `id`'s position in the displayed order under `scope`, without allocating
@@ -2425,15 +2452,7 @@ impl Tree {
         let target_line = target.line.or(self.default_line)?;
         let ranks = self.line_ranks();
         let target_rank = *ranks.get(&target_line)?;
-        let running = matches!(scope, RowsShown::Running).then(|| self.running_lines());
-        let included = match scope {
-            RowsShown::All => true,
-            RowsShown::Line(wanted) => wanted == target_line,
-            RowsShown::Running => running
-                .as_ref()
-                .is_some_and(|set| set.contains(&target_line)),
-        };
-        if !included {
+        if !self.line_shown_in(scope, target_line) {
             return None;
         }
         let mut before_target = 0usize;
@@ -2449,12 +2468,7 @@ impl Tree {
             let Some(&rank) = ranks.get(&line) else {
                 continue;
             };
-            let line_shown = match scope {
-                RowsShown::All => true,
-                RowsShown::Line(_) => rank == target_rank,
-                RowsShown::Running => running.as_ref().is_some_and(|set| set.contains(&line)),
-            };
-            if !line_shown {
+            if !self.line_shown_in(scope, line) {
                 continue;
             }
             if rank < target_rank {
@@ -2479,16 +2493,10 @@ impl Tree {
         if ranks.is_empty() {
             return None;
         }
-        let running = matches!(scope, RowsShown::Running).then(|| self.running_lines());
-        let line_shown = |line: NodeId| match scope {
-            RowsShown::All => true,
-            RowsShown::Line(wanted) => line == wanted,
-            RowsShown::Running => running.as_ref().is_some_and(|set| set.contains(&line)),
-        };
         let rank_of = |node: &Node| -> Option<usize> {
             let line = node.line.or(self.default_line)?;
             let rank = *ranks.get(&line)?;
-            line_shown(line).then_some(rank)
+            self.line_shown_in(scope, line).then_some(rank)
         };
         let mut counts = vec![0usize; ranks.len()];
         let mut total = 0usize;
@@ -2549,23 +2557,10 @@ impl Tree {
     fn shown_ids_in(&self, scope: RowsShown) -> Vec<NodeId> {
         match scope {
             RowsShown::All => self.visible_ids(),
-            RowsShown::Line(line) => {
-                if !self.lines.iter().any(|held| held.id == line) {
-                    return Vec::new();
-                }
-                self.order
-                    .iter()
-                    .copied()
-                    .filter(|id| {
-                        self.nodes
-                            .get(id)
-                            .is_some_and(|node| node.line.or(self.default_line) == Some(line))
-                    })
-                    .collect()
-            }
-            RowsShown::Running => {
-                let running = self.running_lines();
-                if running.is_empty() {
+            _ => {
+                let shown: std::collections::HashSet<NodeId> =
+                    self.shown_lines_in(scope).into_iter().collect();
+                if shown.is_empty() {
                     return Vec::new();
                 }
                 self.visible_ids()
@@ -2574,7 +2569,7 @@ impl Tree {
                         self.nodes
                             .get(id)
                             .and_then(|node| node.line.or(self.default_line))
-                            .is_some_and(|line| running.contains(&line))
+                            .is_some_and(|line| shown.contains(&line))
                     })
                     .collect()
             }

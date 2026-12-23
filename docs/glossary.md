@@ -133,8 +133,10 @@ superproject or one of its submodules. It owns a branch, a base commit and a
 worktree path. The launch's default line works in the launch directory on the
 current branch; `L` forks a numbered **pending line** from the active or
 focused line without doing git I/O, and the runner binds it to a linked worktree
-cut from the source line's repository HEAD on its first row. `l` opens the line
-list to target a line or move the focused row. Rows on one line run serially and
+cut from the source line's repository HEAD on its first row. `Tab` cycles the
+queue views (`all lines`, `non-empty lines`, `running lines`); `l` opens the
+line picker to target a line, move the focused row (`m`) or copy it (`c`). Rows
+on one line run serially and
 different lines run in parallel, capped adaptively (2–4, `PEARL_LANES`
 overrides). Pearl's commit tool commits only the row's own changed paths,
 writes the message through the model when the call omits one, and never stages
@@ -164,8 +166,9 @@ or a submodule line chosen because the task text names exactly one submodule
 by name or by path. A task naming two or more submodules readies their pending
 lines and is refused as one row (kept in the draft to split), because one row
 runs on one line. `L` forks from the active/focused line and opens the add
-draft on the new line, and inside `l` it forks the line under the cursor; `l` itself
-overrides the target or moves a row. An explicit target wins unless the task
+draft on the new line, and inside `l` it forks the line under the cursor; `l`
+itself overrides the target, moves a row (`m`) or copies it as a held carrier
+(`c`). An explicit target wins unless the task
 names a submodule in another repository; a line chosen by hand keeps its own
 tasks even while running, and any other running line still forks.
 
@@ -178,12 +181,11 @@ picker with uppercase `M` / `E` does not flash.
 
 ### Queue view
 
-How many line groups the queue expands: `auto` shows the focused line's serial
-queue under the parallel overview strip; `all lines` shows every line's group
-on one screen; `running lines` shows only groups with a running row. Chosen in
-the `l` chooser (`a`/`r` or Enter) and remembered for the session. Switching
-the view keeps the cursor on its line when that line is shown; only a hidden
-line moves the cursor to the first shown row.
+Which line groups the queue shows: `all lines` shows every line's group on one
+screen; `non-empty lines` shows groups that hold at least one row; `running
+lines` shows groups with a running row. `Tab` cycles all three and the footer
+names the current view. The default line and the cursor's line are pinned in
+every view, so the focused row never disappears under the cursor.
 
 ### Line overview
 
@@ -202,12 +204,14 @@ be confused.
 
 ### Line picker
 
-`l` opens the list of work lines. It shows the view rows, active target,
-worktree state, branch, row count and plain `git merge <branch>` hint. Bare
-digits pick a numbered row directly; `Enter` chooses the highlighted one. `m`
-moves the focused row to the chosen line. Moving changes queue membership only
--- commits already made stay on the old branch, and a running row is refused
-until it settles. An empty line is reclaimed with its worktree
+`l` opens the list of work lines. Each row shows the owner (`default`, `yours`,
+`pearl`), state counts (running, runnable, held, settled), row count, branch,
+worktree, first question and plain `git merge <branch>` hint; the default line
+and the target line are marked. Bare digits pick a numbered row directly;
+`Enter` focuses the highlighted line and aims new tasks there. `m` moves the
+focused row to the chosen line; `c` copies it as a held carrier. Moving changes
+queue membership only -- commits already made stay on the old branch, and a
+running row is refused until it settles. An empty line is reclaimed with its worktree
 and branch once git proves its work has merged (or its branch is gone) and the
 checkout is clean; a line that still holds a row keeps its worktree. A
 submodule's main line and the default line are never removed, even when empty

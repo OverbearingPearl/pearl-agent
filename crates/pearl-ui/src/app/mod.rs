@@ -362,8 +362,8 @@ const VERBS: &[Verb] = &[
         keys: "Tab",
         row: None,
         tail: false,
-        en: "take the keys to the queue while the draft waits, and bring them back to the words with one more Tab; Esc puts a draft down and a second Esc drops it",
-        zh: "把按键交给队列，草稿原样等着，再按一次 Tab 回到草稿；Esc 放下草稿，再按一次丢弃",
+        en: "with no draft open, cycle the queue through all lines, non-empty lines and lines with a running row; while a draft waits, take the keys to the queue and bring them back to the words with one more Tab; Esc puts a draft down and a second Esc drops it",
+        zh: "没有草稿时在全部线、非空线和有运行任务的线之间循环；草稿等待时把按键交给队列，再按一次 Tab 回到草稿；Esc 放下草稿，再按一次丢弃",
     },
     Verb {
         group: "work",
@@ -378,16 +378,16 @@ const VERBS: &[Verb] = &[
         keys: "C",
         row: Some("C carried"),
         tail: false,
-        en: "jump to the newest row carried over from another line: it opens that line and puts the cursor on the copy, where `␠` sends it and `c` drops it",
-        zh: "跳到最新一条从别的线带过来的行：展开它所在的线并把光标放到那份副本上，`␠` 送出，`c` 丢弃",
+        en: "jump to the newest row carried over from another line: it pins that line and puts the cursor on the copy, where `␠` sends it and `c` drops it",
+        zh: "跳到最新一条从别的线带过来的行：固定它所在的线并把光标放到那份副本上，`␠` 送出，`c` 丢弃",
     },
     Verb {
         group: "work",
         keys: "l",
         row: Some("l lines"),
         tail: false,
-        en: "open the work-line list: Enter aims new tasks at a line, `m` moves the focused row onto it; shows worktree, branch, row count and merge hint",
-        zh: "打开工作线列表：回车把新任务指向该线，`m` 把当前行移动到该线；列表显示 worktree、分支、行数和合并提示",
+        en: "open the work-line picker: Enter aims new tasks at a line, `m` moves the focused row onto it, `c` copies it as a held carrier; shows owner, state, worktree, branch, row count and merge hint",
+        zh: "打开工作线选择器：回车把新任务指向该线，`m` 把当前行移动到该线，`c` 复制为待发副本；显示归属、状态、worktree、分支、行数和合并提示",
     },
     Verb {
         group: "work",
@@ -576,24 +576,35 @@ pub enum Pick {
     Endpoint(Option<usize>),
 }
 
-/// What the queue shows when several lines exist.
+/// Which lines the queue shows when several lines exist. The default line and
+/// the line holding the cursor stay on screen in every view, so cycling views
+/// never hides the row the human is standing on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LineView {
-    /// Parallel line overview plus the focused line's expanded serial queue.
-    #[default]
-    Auto,
     /// Every line's serial queue, grouped by line, on one screen.
+    #[default]
     All,
-    /// Only lines with a running row, grouped by line.
+    /// Lines that hold at least one row, plus the default and cursor lines.
+    NonEmpty,
+    /// Lines with a running row, plus the default and cursor lines.
     Running,
 }
 
 impl LineView {
     pub fn as_str(self) -> &'static str {
         match self {
-            LineView::Auto => "auto",
             LineView::All => "all lines",
+            LineView::NonEmpty => "non-empty lines",
             LineView::Running => "running lines",
+        }
+    }
+
+    /// The next queue view in the Tab cycle.
+    pub fn next(self) -> Self {
+        match self {
+            LineView::All => LineView::NonEmpty,
+            LineView::NonEmpty => LineView::Running,
+            LineView::Running => LineView::All,
         }
     }
 }
@@ -1183,7 +1194,7 @@ impl App {
             active_line: None,
             explicit_line: None,
             line_repos: Vec::new(),
-            line_view: LineView::Auto,
+            line_view: LineView::All,
             flash: pearl_tui::Flash::default(),
             cursor_at: None,
             cursor_epoch: None,
@@ -1710,15 +1721,6 @@ impl App {
             })
     }
 
-    /// The line whose serial queue is expanded under the parallel overview:
-    /// the focused row's line, else the active target, else the default line.
-    pub fn expanded_line(&self) -> Option<NodeId> {
-        self.focused()
-            .and_then(|id| self.queue.line_of(id))
-            .or_else(|| self.active_line.filter(|id| self.queue.has_line(*id)))
-            .or_else(|| self.queue.default_line_if_any())
-    }
-
     /// The newly created line while its one-second flash is still alive.
     pub fn flashing_line(&self) -> Option<NodeId> {
         self.flash
@@ -1817,14 +1819,21 @@ impl App {
             .or_else(|| self.queue.default_line_if_any())
     }
 
-    /// Which rows the queue currently shows. Auto expands the focused row's
-    /// line on screen, but keyboard walking still crosses lines: landing on
-    /// another line's row is how that line becomes the expanded one.
+    /// Which rows the queue currently shows. Filtered views keep the default
+    /// line and the cursor's line pinned, so the scope always contains the
+    /// focused row when one exists.
     pub(crate) fn focus_scope(&self) -> RowsShown {
         match self.line_view {
-            LineView::All | LineView::Auto => RowsShown::All,
+            LineView::All => RowsShown::All,
+            LineView::NonEmpty => RowsShown::NonEmpty,
             LineView::Running => RowsShown::Running,
         }
+    }
+
+    /// Cycle the queue through its three views and announce the new one.
+    pub(crate) fn cycle_line_view(&mut self) {
+        self.line_view = self.line_view.next();
+        self.notice = Some(format!("queue view: {}", self.line_view.as_str()));
     }
 
     /// The focused row when it is actually on screen. A row hidden by the

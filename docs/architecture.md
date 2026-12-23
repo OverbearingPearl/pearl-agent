@@ -630,7 +630,7 @@ Four rules keep that from overflowing:
   spare, then scrolls with the caret.
 - **A row is one line tall.** A task holding a paragraph shows its first line,
   `…`, and `(v shows it all)`; the whole of it is behind `v`.
-- **`Tab` is one stop, not a ring.** It takes the keys to the queue and brings
+- **`Tab` is one stop, not a ring, while a draft waits.** It takes the keys to the queue and brings
   them back to the words, so reading the report while writing costs one
   keystroke and loses nothing. There is no tabbing between the queue and the
   report: bare keys are the queue's and `Alt` is the report's, and a focus ring
@@ -762,8 +762,11 @@ it on the task they place, a focused task that settles *with an answer* keeps it
 because the moment the answer lands is the moment there is something to read,
 and only a row that stopped without one -- a cancel, a failure with no words of
 its own -- hands the cursor to the next row that still has work. A human who
-walked back to a finished task keeps it there: a walk is not a queue move. `Tab` cycles split → report
-→ queue, which is the switch between watching the model and reviewing the work.
+walked back to a finished task keeps it there: a walk is not a queue move.
+`Tab` cycles the queue through all lines, non-empty lines and lines with a
+running row, keeping the default line and the cursor's line pinned; with a draft
+waiting it takes the keys to the queue and brings them back. `l` opens the line
+picker to aim new tasks at a line, move (`m`) or copy (`c`) the focused row.
 
 ### The hot path paints cells, not widget trees
 

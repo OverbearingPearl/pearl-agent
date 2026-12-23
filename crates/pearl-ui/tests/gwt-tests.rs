@@ -157,8 +157,6 @@ gwt! {
         let plain = rows.iter().find(|n| n.title == "普通追问不点名子模块").expect("plain row");
         let line = app.queue.line(plain.line.unwrap()).expect("plain line");
         assert_eq!(line.name, "rust", "implicit task after auto routing must return to default line");
-        app.handle_key(key(KeyCode::Char('l')));
-        app.handle_key(key(KeyCode::Char('a')));
         let all = screen(&app, 150, 40);
         for needle in ["view:all", "▾ ⑂ line:rust", "▾ ⑂ line:rust-2", "▾ ⑂ line:pearl-agent", "first work", "second parallel work", "fix pearl-agent tests"] {
             assert!(all.contains(needle), "all-lines view missing {needle}:\n{all}");
@@ -242,7 +240,7 @@ gwt! {
         assert!(queue_view.contains("more") && queue_view.contains("l list"), "overflow hint missing:\n{queue_view}");
         app.handle_key(key(KeyCode::Char('l')));
         let picker_view = screen(&app, 100, 8);
-        assert!(picker_view.contains("/15]"), "scroll range missing from line list:\n{picker_view}");
+        assert!(picker_view.contains("/13]"), "scroll range missing from line list:\n{picker_view}");
         assert!(picker_view.contains("line:rust-13"), "selected line is off-screen:\n{picker_view}");
     }
 }
@@ -326,15 +324,12 @@ gwt! {
             ("rust".into(), "/work/rust".into()),
             ("tokenizer".into(), "/work/rust/vendored/tks".into()),
         ]);
-        app.handle_key(key(KeyCode::Char('l')));
-        app.handle_key(key(KeyCode::Home));
-        app.handle_key(key(KeyCode::Down));
-        app.handle_key(key(KeyCode::Enter));
+        app.handle_key(key(KeyCode::Tab));
+        app.handle_key(key(KeyCode::Tab));
         assert_eq!(app.line_view.as_str(), "running lines");
         assert_eq!(app.queue.focus(), Some(second), "switching view jumped off the cursor's line");
         assert_eq!(app.queue.line_of(second), Some(other));
-        app.handle_key(key(KeyCode::Char('l')));
-        app.handle_key(key(KeyCode::Char('a')));
+        app.handle_key(key(KeyCode::Tab));
         assert_eq!(app.line_view.as_str(), "all lines");
         assert_eq!(app.queue.focus(), Some(second), "switching back lost the cursor's line");
         assert_eq!(app.queue.line_of(second), Some(other));
@@ -344,24 +339,29 @@ gwt! {
 gwt! {
     given "the cursor's line is idle while another line is running"
     when "the user switches to the running-lines view"
-    then "the cursor lands on a visible running line rather than a hidden row" {
+    then "the cursor's pinned line stays visible rather than hiding its row" {
         let queue = Queue::new();
         queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
         let other = queue.add_line(Line::new("tokenizer", "/work/rust/vendored/tks", "/work/rust/vendored/tks", "pearl/tokenizer", "abc", true));
         let (first, _) = queue.place(Request::task("default work").with_line(queue.default_line()), Position::Last).unwrap();
-        let (_idle, _) = queue.place(Request::task("tokenizer idle").with_line(other), Position::Last).unwrap();
+        let (idle, _) = queue.place(Request::task("tokenizer idle").with_line(other), Position::Last).unwrap();
         queue.start(first).unwrap();
-        let idle = queue.view_ids().into_iter().find(|id| queue.line_of(*id) == Some(other)).unwrap();
         queue.focus_on(idle).unwrap();
         let mut app = App::new(queue).with_line_repos(vec![
             ("rust".into(), "/work/rust".into()),
             ("tokenizer".into(), "/work/rust/vendored/tks".into()),
         ]);
-        app.handle_key(key(KeyCode::Char('l')));
-        app.handle_key(key(KeyCode::Char('r')));
+        app.handle_key(key(KeyCode::Tab));
+        app.handle_key(key(KeyCode::Tab));
         assert_eq!(app.line_view.as_str(), "running lines");
         let focused = app.queue.focus().expect("no row focused");
-        assert_eq!(app.queue.line_of(focused), Some(app.queue.default_line()));
-        assert_eq!(app.queue.get(focused).unwrap().state, NodeState::Running);
+        assert_eq!(focused, idle, "switching view jumped off the pinned cursor row");
+        assert_eq!(app.queue.line_of(focused), Some(other));
+        let drawn = screen(&app, 120, 24);
+        assert!(drawn.contains("view:running lines"), "{drawn}");
+        assert!(
+            drawn.contains("tokenizer idle"),
+            "the cursor's pinned line vanished from the running view:\n{drawn}"
+        );
     }
 }

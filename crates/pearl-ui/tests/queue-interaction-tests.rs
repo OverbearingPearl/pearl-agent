@@ -940,9 +940,13 @@ fn a_branchless_line_does_not_show_a_dangling_branch_token() {
     );
 
     let drawn = screen(&app, 140, 32);
+    let custom_header = drawn
+        .lines()
+        .find(|line| line.contains("⑂ line:custom"))
+        .expect("custom line header on screen");
     assert!(
-        !drawn.contains("⎇"),
-        "branchless line left an empty branch glyph on screen:\n{drawn}"
+        !custom_header.contains("⎇"),
+        "branchless line header printed an empty branch glyph: {custom_header:?}"
     );
     assert!(
         !drawn.contains("branch ⎇ "),
@@ -1471,8 +1475,8 @@ fn two_line_app() -> (
 #[rstest]
 fn running_view_steps_only_over_shown_rows() {
     let (mut app, run, idle, _other) = two_line_app();
-    app.handle_key(key(KeyCode::Char('l')));
-    app.handle_key(key(KeyCode::Char('r')));
+    app.handle_key(key(KeyCode::Tab));
+    app.handle_key(key(KeyCode::Tab));
     assert_eq!(app.line_view.as_str(), "running lines");
 
     app.handle_key(key(KeyCode::Down));
@@ -1517,8 +1521,8 @@ fn running_view_focus_repairs_when_its_line_stops_running() {
     queue.start(second).unwrap();
     queue.focus_on(first).unwrap();
     let mut app = App::new(queue);
-    app.handle_key(key(KeyCode::Char('l')));
-    app.handle_key(key(KeyCode::Char('r')));
+    app.handle_key(key(KeyCode::Tab));
+    app.handle_key(key(KeyCode::Tab));
     assert_eq!(app.line_view.as_str(), "running lines");
     assert_eq!(app.queue.focus(), Some(first));
 
@@ -1526,17 +1530,22 @@ fn running_view_focus_repairs_when_its_line_stops_running() {
     app.follow();
     assert_eq!(
         app.queue.focus(),
-        Some(second),
-        "focus stayed on a row hidden by the running view"
+        Some(first),
+        "the cursor row's line is pinned, so its completion does not move the cursor"
+    );
+    let drawn = screen(&app, 120, 30);
+    assert!(
+        drawn.contains("default work"),
+        "the pinned cursor row vanished when its line stopped running:\n{drawn}"
     );
 
     app.queue.complete(second, "done").unwrap();
     app.follow();
     app.handle_key(key(KeyCode::Char('s')));
-    assert_eq!(
+    assert_ne!(
         app.notice.as_deref(),
         Some("steer: nothing is focused"),
-        "a hidden row was still actionable"
+        "a pinned row must stay actionable"
     );
 }
 
@@ -1556,8 +1565,8 @@ fn a_task_routed_while_watching_running_lines_stays_visible() {
         ("rust".into(), "/work/rust".into()),
         ("tokenizer".into(), "/work/rust/vendored/tks".into()),
     ]);
-    app.handle_key(key(KeyCode::Char('l')));
-    app.handle_key(key(KeyCode::Char('r')));
+    app.handle_key(key(KeyCode::Tab));
+    app.handle_key(key(KeyCode::Tab));
     assert_eq!(app.line_view.as_str(), "running lines");
 
     app.handle_key(key(KeyCode::Char('a')));
@@ -1577,8 +1586,13 @@ fn a_task_routed_while_watching_running_lines_stays_visible() {
     );
     assert_eq!(
         app.line_view.as_str(),
-        "auto",
-        "the routed row landed on a line hidden by the running view"
+        "running lines",
+        "routing a row must not silently switch the queue view"
+    );
+    let drawn = screen(&app, 140, 30);
+    assert!(
+        drawn.contains("fix vendored/tks/src/lib.rs"),
+        "the routed row's line is pinned as the cursor line but not drawn:\n{drawn}"
     );
 }
 
@@ -1776,14 +1790,10 @@ fn task_rows_hang_two_cells_in_under_their_line_header() {
             .unwrap();
     }
     let first = queue.lines()[0].id;
-    let focus = queue
-        .first_shown_in(pearl_core::RowsShown::Line(first))
-        .expect("a shown row");
+    let focus = queue.first_row_of_line(first).expect("a shown row");
     queue.focus_on(focus).unwrap();
     let mut app = App::new(queue);
     app.set_panes(Panes::Queue);
-    app.handle_key(key(KeyCode::Char('l')));
-    app.handle_key(key(KeyCode::Char('a')));
     assert_eq!(app.line_view.as_str(), "all lines");
 
     let drawn = screen(&app, 120, 24);
@@ -1841,7 +1851,7 @@ fn s_steers_a_paused_row_instead_of_refusing_it() {
 }
 
 #[rstest]
-fn switching_to_a_view_with_no_rows_leaves_nothing_actionable_until_it_shows_rows() {
+fn cycling_views_keeps_the_pinned_cursor_row_actionable() {
     let queue = Queue::new();
     queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
     let (row, _) = queue
@@ -1853,34 +1863,28 @@ fn switching_to_a_view_with_no_rows_leaves_nothing_actionable_until_it_shows_row
     queue.focus_on(row).unwrap();
     let mut app = App::new(queue);
 
-    app.handle_key(key(KeyCode::Char('l')));
-    app.handle_key(key(KeyCode::Home));
-    app.handle_key(key(KeyCode::Down));
-    app.handle_key(key(KeyCode::Enter));
+    app.handle_key(key(KeyCode::Tab));
+    assert_eq!(app.line_view.as_str(), "non-empty lines");
+    assert_eq!(app.queue.focus(), Some(row));
+
+    app.handle_key(key(KeyCode::Tab));
     assert_eq!(app.line_view.as_str(), "running lines");
     assert_eq!(
         app.queue.focus(),
         Some(row),
-        "a view with no rows should not move the cursor"
+        "the cursor row's line is pinned so the cursor never hides"
     );
-
-    app.handle_key(key(KeyCode::Char('s')));
-    assert_eq!(
-        app.notice.as_deref(),
-        Some("steer: nothing is focused"),
-        "a hidden row stayed actionable"
-    );
-
-    app.handle_key(key(KeyCode::Char('l')));
-    app.handle_key(key(KeyCode::Home));
-    app.handle_key(key(KeyCode::Enter));
-    assert_eq!(app.line_view.as_str(), "all lines");
     app.handle_key(key(KeyCode::Char('s')));
     assert_ne!(
         app.notice.as_deref(),
         Some("steer: nothing is focused"),
-        "switching back did not restore focus"
+        "a pinned row stayed actionable"
     );
+    // `s` opened the steer prompt; leave it so Tab belongs to the queue again.
+    app.handle_key(key(KeyCode::Esc));
+
+    app.handle_key(key(KeyCode::Tab));
+    assert_eq!(app.line_view.as_str(), "all lines");
 }
 
 #[rstest]
@@ -1913,10 +1917,8 @@ fn switching_to_running_keeps_a_focused_row_when_its_line_is_shown() {
     queue.focus_on(settled).unwrap();
     let mut app = App::new(queue);
 
-    app.handle_key(key(KeyCode::Char('l')));
-    app.handle_key(key(KeyCode::Home));
-    app.handle_key(key(KeyCode::Down));
-    app.handle_key(key(KeyCode::Enter));
+    app.handle_key(key(KeyCode::Tab));
+    app.handle_key(key(KeyCode::Tab));
     assert_eq!(app.line_view.as_str(), "running lines");
     assert_eq!(
         app.queue.focus(),
@@ -1926,18 +1928,22 @@ fn switching_to_running_keeps_a_focused_row_when_its_line_is_shown() {
 }
 
 #[rstest]
-fn running_view_states_its_own_denominator_and_hides_the_report_of_a_hidden_row() {
+fn running_view_counts_only_shown_rows_and_keeps_the_pinned_report() {
     let (mut app, run, _idle, _other) = two_line_app();
-    app.handle_key(key(KeyCode::Char('l')));
-    app.handle_key(key(KeyCode::Char('r')));
+    app.handle_key(key(KeyCode::Tab));
+    app.handle_key(key(KeyCode::Tab));
     assert_eq!(app.line_view.as_str(), "running lines");
 
     let drawn = pearl_ui::screen(&app, 120, 30);
     assert!(
         drawn.contains("queue 1-1 of 1"),
-        "running view counted hidden rows in its range:\n{drawn}"
+        "running view counted a hidden non-running row in its range:\n{drawn}"
     );
     assert!(drawn.contains("view:running lines"), "{drawn}");
+    assert!(
+        !drawn.contains("idle work"),
+        "the non-running line's row was drawn in the running view:\n{drawn}"
+    );
 
     app.queue
         .complete(run, "finished text\n\n```next\nleft: polish\n```")
@@ -1946,36 +1952,22 @@ fn running_view_states_its_own_denominator_and_hides_the_report_of_a_hidden_row(
     assert_eq!(
         app.queue.focus(),
         Some(run),
-        "the hidden cursor should stay put when nothing is shown"
+        "the cursor row's line is pinned, so settling keeps the cursor"
     );
-    assert_eq!(
-        app.request_text(),
-        "",
-        "a hidden row was still read as the request in front of the cursor"
-    );
-    assert!(
-        app.next_moves().is_empty(),
-        "moves were offered from a hidden row"
-    );
-
     let report = pearl_ui::report_lines(&app, 80);
     let text: String = report
         .iter()
         .flat_map(|line| line.spans.iter().map(|span| span.content.as_ref()))
         .collect();
     assert!(
-        !text.contains("finished text"),
-        "the report still described a hidden row:\n{text}"
-    );
-    assert!(
-        text.contains("no report yet"),
-        "the report did not fall back to an empty state:\n{text}"
+        text.contains("finished text"),
+        "the pinned row's report vanished:\n{text}"
     );
 
     let drawn = pearl_ui::screen(&app, 120, 30);
     assert!(
-        drawn.contains("queue 0 of 0"),
-        "an empty running view reported a stale denominator:\n{drawn}"
+        drawn.contains("queue 1-1 of 1"),
+        "the pinned completed row left the queue range:\n{drawn}"
     );
 }
 
@@ -1999,7 +1991,7 @@ fn line_overview_counts_rows_on_the_default_line() {
     let drawn = pearl_ui::screen(&app, 140, 30);
     let overview = drawn
         .lines()
-        .find(|line| line.contains("lines "))
+        .find(|line| line.contains("lines ") && line.contains("line:") && !line.contains("view:"))
         .expect("overview strip");
     assert!(
         overview.contains("line:rust"),
@@ -2041,7 +2033,7 @@ fn the_line_overview_and_picker_mark_the_line_new_tasks_really_land_on() {
     let drawn = screen(&app, 160, 30);
     let overview = drawn
         .lines()
-        .find(|line| line.contains("lines "))
+        .find(|line| line.contains("lines ") && line.contains("line:") && !line.contains("view:"))
         .expect("overview strip");
     assert!(
         overview.contains("*\u{2442} line:tokenizer"),
@@ -2080,7 +2072,7 @@ fn picker_ignores_unrelated_modifiers_and_keeps_notices_until_used() {
     app.handle_key(key(KeyCode::Char('l')));
     assert_eq!(
         app.picker,
-        Some(2),
+        Some(0),
         "picker did not start on the target line"
     );
 
@@ -2093,17 +2085,21 @@ fn picker_ignores_unrelated_modifiers_and_keeps_notices_until_used() {
     );
 
     app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::CONTROL));
-    assert_eq!(app.picker, Some(2), "Ctrl-Down moved the picker");
+    assert_eq!(app.picker, Some(0), "Ctrl-Down moved the picker");
 
     app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
-    assert_eq!(app.line_view.as_str(), "auto", "Ctrl-a changed the view");
-    assert_eq!(app.picker, Some(2), "Ctrl-a closed the picker");
+    assert_eq!(
+        app.line_view.as_str(),
+        "all lines",
+        "Ctrl-a changed the view"
+    );
+    assert_eq!(app.picker, Some(0), "Ctrl-a closed the picker");
 
     app.handle_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::ALT));
     assert!(app.picker.is_some(), "Alt-q closed the picker");
 
     app.handle_key(key(KeyCode::Down));
-    assert_eq!(app.picker, Some(3));
+    assert_eq!(app.picker, Some(1));
     assert_eq!(app.notice, None, "using the list did not end its notice");
 
     app.handle_key(key(KeyCode::Home));
@@ -2111,11 +2107,14 @@ fn picker_ignores_unrelated_modifiers_and_keeps_notices_until_used() {
     assert!(
         app.notice
             .as_deref()
-            .is_some_and(|notice| notice.contains("line row")),
-        "m on a view row said nothing: {:?}",
+            .is_some_and(|notice| notice.contains("running row cannot move")),
+        "m on the focused row's own running line said nothing: {:?}",
         app.notice
     );
-    assert!(app.picker.is_some(), "m on a view row closed the list");
+    assert!(
+        app.picker.is_some(),
+        "m on an unchanged line closed the list"
+    );
 
     app.handle_key(key(KeyCode::Down));
     app.handle_key(key(KeyCode::Down));
@@ -2266,8 +2265,8 @@ fn moving_a_row_off_running_lines_keeps_it_visible() {
     queue.focus_on(settled).unwrap();
     let mut app = App::new(queue);
 
-    app.handle_key(key(KeyCode::Char('l')));
-    app.handle_key(key(KeyCode::Char('r')));
+    app.handle_key(key(KeyCode::Tab));
+    app.handle_key(key(KeyCode::Tab));
     assert_eq!(app.line_view.as_str(), "running lines");
 
     app.handle_key(key(KeyCode::Char('l')));
@@ -2276,37 +2275,31 @@ fn moving_a_row_off_running_lines_keeps_it_visible() {
     assert_eq!(app.queue.line_of(settled), Some(other));
     assert_eq!(
         app.line_view.as_str(),
-        "auto",
-        "the moved row vanished behind the running view"
+        "running lines",
+        "a move must not silently switch the queue view"
     );
     assert_eq!(
         app.queue.focus_in(pearl_core::RowsShown::All),
         Some(settled)
     );
+    let drawn = screen(&app, 120, 30);
+    assert!(
+        drawn.contains("settled work"),
+        "the moved row's line is pinned as the cursor line but not drawn:\n{drawn}"
+    );
 }
 
 #[rstest]
 fn line_picker_move_without_a_focused_row_explains_itself() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let (row, _) = queue
-        .place(
-            pearl_core::Request::task("idle work").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
-    queue.focus_on(row).unwrap();
-    let mut app = App::new(queue);
+    let mut app = App::new(Queue::new());
 
-    app.handle_key(key(KeyCode::Char('l')));
-    app.handle_key(key(KeyCode::Char('r')));
     app.handle_key(key(KeyCode::Char('l')));
     app.handle_key(key(KeyCode::Char('m')));
     assert!(
         app.notice
             .as_deref()
             .is_some_and(|notice| notice.contains("nothing is focused")),
-        "m with no visible row said nothing: {:?}",
+        "m with no focused row said nothing: {:?}",
         app.notice
     );
     assert!(app.picker.is_some());
@@ -3611,36 +3604,49 @@ fn bare_digits_choose_numbered_rows_in_setting_pickers() {
 }
 
 #[rstest]
-fn bare_digits_choose_lines_and_view_rows_directly() {
+fn bare_digits_choose_lines_directly_and_tab_switches_views() {
     let (mut app, _run, _idle, other) = two_line_app();
     app.handle_key(key(KeyCode::Char('l')));
-    assert_eq!(app.picker, Some(2), "l did not start on the target line");
+    assert_eq!(app.picker, Some(0), "l did not start on the target line");
 
-    app.handle_key(key(KeyCode::Char('1')));
-    assert!(app.picker.is_none(), "1 did not commit the line picker");
-    assert_eq!(app.line_view.as_str(), "all lines");
-    assert_eq!(app.notice.as_deref(), Some("queue view: all lines"));
-
-    app.handle_key(key(KeyCode::Char('l')));
     app.handle_key(key(KeyCode::Char('2')));
-    assert_eq!(app.line_view.as_str(), "running lines");
-    assert_eq!(app.notice.as_deref(), Some("queue view: running lines"));
-
-    app.handle_key(key(KeyCode::Char('l')));
-    app.handle_key(key(KeyCode::Char('4')));
-    assert!(app.picker.is_none(), "4 did not commit the line picker");
+    assert!(app.picker.is_none(), "2 did not commit the line picker");
     assert_eq!(
         app.active_line,
         Some(other),
-        "4 did not focus the second line"
+        "2 did not focus the second line"
     );
     assert!(
         app.notice
             .as_deref()
             .is_some_and(|notice| notice.contains("focused line:tokenizer")),
-        "4 did not report the chosen line: {:?}",
+        "2 did not report the chosen line: {:?}",
         app.notice
     );
+
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Char('1')));
+    assert!(app.picker.is_none(), "1 did not commit the line picker");
+    assert_eq!(
+        app.active_line,
+        Some(app.queue.default_line()),
+        "1 did not focus the default line"
+    );
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("focused line:rust")),
+        "1 did not report the chosen line: {:?}",
+        app.notice
+    );
+    assert_eq!(app.line_view.as_str(), "all lines");
+
+    app.handle_key(key(KeyCode::Tab));
+    assert_eq!(app.line_view.as_str(), "non-empty lines");
+    app.handle_key(key(KeyCode::Tab));
+    assert_eq!(app.line_view.as_str(), "running lines");
+    app.handle_key(key(KeyCode::Tab));
+    assert_eq!(app.line_view.as_str(), "all lines");
 }
 
 #[rstest]
@@ -3690,7 +3696,7 @@ fn the_line_picker_draws_exactly_one_star_per_row() {
     let drawn = screen(&app, 140, 24);
     let mut rows = 0;
     for line in drawn.lines() {
-        if line.contains("view:") || line.contains("line:") {
+        if line.contains("line:") {
             rows += 1;
             assert!(
                 line.matches('*').count() <= 1,
@@ -3699,7 +3705,7 @@ fn the_line_picker_draws_exactly_one_star_per_row() {
         }
     }
     assert!(
-        rows >= 4,
+        rows >= 2,
         "the rendered line picker lost its rows:\n{drawn}"
     );
     let tokenizer = drawn
@@ -3740,13 +3746,11 @@ fn a_cursor_resting_on_a_row_keeps_its_line_header_on_screen() {
     }
     let first = queue.lines()[0].id;
     let focus = queue
-        .first_shown_in(pearl_core::RowsShown::Line(first))
+        .first_row_of_line(first)
         .expect("a shown row on the first line");
     queue.focus_on(focus).unwrap();
     let mut app = App::new(queue);
     app.set_panes(Panes::Queue);
-    app.handle_key(key(KeyCode::Char('l')));
-    app.handle_key(key(KeyCode::Char('a')));
     assert_eq!(app.line_view.as_str(), "all lines");
 
     let focused_line_name = |app: &App| {
@@ -3791,15 +3795,14 @@ fn c_in_the_line_picker_carries_a_held_copy_onto_the_chosen_line() {
         .unwrap();
     app.queue.focus_on(source).unwrap();
     app.handle_key(key(KeyCode::Char('l')));
-    // Row 0 is `all lines`, row 1 `running lines`, then the declared lines in
-    // their picker order; step until the cursor stands on the other line.
+    // The picker lists only lines; step until the cursor stands on the other
+    // line.
     let wanted = app
         .queue
         .lines()
         .iter()
         .position(|l| l.id == other)
-        .expect("the other line is listed")
-        + 2;
+        .expect("the other line is listed");
     while app.picker.unwrap_or(0) < wanted {
         app.handle_key(key(KeyCode::Down));
     }
@@ -3834,8 +3837,7 @@ fn the_big_c_key_lands_on_the_newest_carried_row() {
         .lines()
         .iter()
         .position(|l| l.id == other)
-        .expect("the other line is listed")
-        + 2;
+        .expect("the other line is listed");
     while app.picker.unwrap_or(0) < wanted {
         app.handle_key(key(KeyCode::Down));
     }
@@ -3882,8 +3884,7 @@ fn the_big_c_key_flashes_the_carried_row_on_its_line() {
         .lines()
         .iter()
         .position(|l| l.id == other)
-        .expect("the other line is listed")
-        + 2;
+        .expect("the other line is listed");
     while app.picker.unwrap_or(0) < wanted {
         app.handle_key(key(KeyCode::Down));
     }
@@ -4033,9 +4034,11 @@ fn the_line_picker_marks_the_human_lines_apart_from_the_pearl_ones() {
         "the line Pearl cut is not named as Pearl's: {pearl:?}"
     );
 
-    // Park the hand on the view rows so no line row is the selected one: the
-    // reverse of the selected row would hide the difference in weight.
-    app.handle_key(key(KeyCode::Home));
+    // Park the hand on Pearl's own scratch line so neither human line is the
+    // selected row: the reverse of the selected row would hide the difference
+    // in weight.
+    app.handle_key(key(KeyCode::Down));
+    app.handle_key(key(KeyCode::Down));
     let (width, height) = (140u16, 24u16);
     let drawn = screen(&app, width, height);
     let at = |needle: &str| -> (u16, u16) {

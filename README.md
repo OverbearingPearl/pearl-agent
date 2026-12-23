@@ -64,14 +64,16 @@ pearl-chat "summarize this repo"
 - A visible flat task queue editable while the runner works, with a fixed
   viewport that scrolls only when the cursor walks past an edge. Every row
   belongs to a work line: one git repository, one linked worktree, branch and
-  base commit. Rows on one line run serially; lines run in parallel. `l` opens
-  the line list (`Enter` targets, `m` moves the focused row, `a`/`r` switch
-  views), `L` one-key forks a numbered sibling; names are labelled `line:` /
+  base commit. Rows on one line run serially; lines run in parallel. `Tab`
+  cycles the queue through all lines, non-empty lines and lines with a running
+  row, pinning the default line and the cursor's line. `l` opens the line
+  picker (`Enter` targets, `m` moves the focused row, `c` copies it as a held
+  carrier, `L` forks a line), while `L` one-key forks a numbered sibling; names
+  are labelled `line:` /
   `branch:` / `wt:`; submodules are auto-discovered; a task naming one
   submodule (by name or path) routes to that submodule's line, a task naming
   two or more readies their pending lines and asks for one row per submodule,
-  and a busy line auto-forks. Switching the line view keeps the cursor on its
-  line. Multiple lines show a coloured overview strip with
+  and a busy line auto-forks. Multiple lines show a coloured overview strip with
   `●running ▶runnable ○held` counts per line, and the runner creates each
   line's worktree on first use. Submodule work gets its own line cut from
   the submodule's repository; a superproject line refuses writes inside a

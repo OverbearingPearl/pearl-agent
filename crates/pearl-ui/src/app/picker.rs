@@ -39,81 +39,117 @@ impl App {
                 let target = self.target_line_if_any();
                 let (stats, default_line) = self.queue.with_view_rows(|view| {
                     let default = view.default_line();
-                    let mut stats: std::collections::HashMap<
-                        NodeId,
-                        (usize, usize, Option<String>),
-                    > = std::collections::HashMap::with_capacity(lines.len());
+                    // (total, settled, running, runnable, held, first question)
+                    type Stats = (usize, usize, usize, usize, usize, Option<String>);
+                    let mut stats: std::collections::HashMap<NodeId, Stats> =
+                        std::collections::HashMap::with_capacity(lines.len());
                     for n in view.nodes() {
                         let Some(owner) = n.line.or(default) else {
                             continue;
                         };
-                        let entry = stats.entry(owner).or_insert((0, 0, None));
+                        let entry = stats.entry(owner).or_insert((0, 0, 0, 0, 0, None));
                         entry.0 += 1;
                         if n.is_settled() {
                             entry.1 += 1;
+                        } else if n.state == NodeState::Running {
+                            entry.2 += 1;
+                        } else if n.state == NodeState::Queued && !n.held {
+                            entry.3 += 1;
+                        } else {
+                            entry.4 += 1;
                         }
-                        if entry.2.is_none() {
-                            entry.2 = line_topic(&n.title);
+                        if entry.5.is_none() {
+                            entry.5 = line_topic(&n.title);
                         }
                     }
                     (stats, default)
                 });
                 // `*` means one thing only in this list: the line new tasks
-                // land on. The two view rows, which sit above the line rows
-                // in the same card, take `●` for the view in hand so a star
-                // never appears twice on one screen for two different facts.
-                let mut rows = vec![
-                    format!(
-                        "{} view: all lines (parallel queues)",
-                        if self.line_view == LineView::All {
-                            "●"
+                // land on. Every line row says who owns it, what state its
+                // rows are in, where its branch and worktree stand, and how
+                // its work reaches the main line.
+                lines
+                    .into_iter()
+                    .map(|line| {
+                        let default = Some(line.id) == default_line;
+                        let active = target == Some(line.id);
+                        let (rows, settled, running, runnable, held, topic) = stats
+                            .get(&line.id)
+                            .map(|(rows, settled, running, runnable, held, topic)| {
+                                (*rows, *settled, *running, *runnable, *held, topic.as_deref())
+                            })
+                            .unwrap_or((0, 0, 0, 0, 0, None));
+                        let topic = topic.unwrap_or("(no rows yet)");
+                        let merge = !default && !line.branch.is_empty();
+                        // Who owns the workspace: `default` for the launch
+                        // line, `yours` for a human-made line, `pearl` for one
+                        // Pearl cut for transient work (a fork, an auto line).
+                        // The human owns the first two; only those need a
+                        // hand's mark.
+                        let owner = if default {
+                            "default"
+                        } else if line.owned {
+                            "pearl"
                         } else {
-                            " "
-                        }
-                    ),
-                    format!(
-                        "{} view: running lines only",
-                        if self.line_view == LineView::Running {
-                            "●"
+                            "yours"
+                        };
+                        let state = if rows == 0 {
+                            String::from("empty")
                         } else {
-                            " "
-                        }
-                    ),
-                ];
-                rows.extend(lines.into_iter().map(|line| {
-                    let default = Some(line.id) == default_line;
-                    let active = target == Some(line.id);
-                    let (rows, settled, topic) = stats
-                        .get(&line.id)
-                        .map(|(rows, settled, topic)| (*rows, *settled, topic.as_deref()))
-                        .unwrap_or((0, 0, None));
-                    let topic = topic.unwrap_or("(no rows yet)");
-                    let merge = !default && !line.branch.is_empty();
-                    // Who owns the workspace, in one word of the same
-                    // width: `default` for the launch line, `yours` for a
-                    // human-made line, `pearl` for one Pearl cut for
-                    // transient work (a fork, an auto line). The human owns
-                    // the first two; only those need a hand's mark.
-                    let owner = if default {
-                        "default"
-                    } else if line.owned {
-                        "pearl  "
-                    } else {
-                        "yours  "
-                    };
-                    format!(
-                        "{}{} line:{} · first question: {} · {}/{} row(s){}{}",
-                        if active { "* " } else { "  " },
-                        owner,
-                        line.name,
-                        topic,
-                        settled,
-                        rows,
-                        if merge { " · merge: git merge " } else { "" },
-                        if merge { line.branch.as_str() } else { "" },
-                    )
-                }));
-                rows
+                            let mut parts: Vec<String> = Vec::new();
+                            if running > 0 {
+                                parts.push(format!("{running} running"));
+                            }
+                            if runnable > 0 {
+                                parts.push(format!("{runnable} runnable"));
+                            }
+                            if held > 0 {
+                                parts.push(format!("{held} held"));
+                            }
+                            if settled > 0 {
+                                parts.push(format!("{settled} settled"));
+                            }
+                            if parts.is_empty() {
+                                parts.push(format!("{rows} queued"));
+                            }
+                            parts.join(", ")
+                        };
+                        let branch = if line.branch.is_empty() {
+                            "no branch"
+                        } else {
+                            line.branch.as_str()
+                        };
+                        let place = if line.path.is_empty() {
+                            if line.branch.is_empty() {
+                                "launch root"
+                            } else {
+                                "pending"
+                            }
+                        } else {
+                            line.path.as_str()
+                        };
+                        let submodule = if line.submodule {
+                            " · submodule"
+                        } else {
+                            ""
+                        };
+                        format!(
+                            "{}{} line:{} · {} · {}/{} row(s) · branch {} · ▣{}{} · first question: {}{}{}",
+                            if active { "* " } else { "  " },
+                            owner,
+                            line.name,
+                            state,
+                            settled,
+                            rows,
+                            branch,
+                            place,
+                            submodule,
+                            topic,
+                            if merge { " · merge: git merge " } else { "" },
+                            if merge { line.branch.as_str() } else { "" },
+                        )
+                    })
+                    .collect()
             }
             Pick::Model => self.model_rows(),
             Pick::Endpoint(_) => {
@@ -233,21 +269,14 @@ impl App {
                     .position(|w| *w == now)
                     .unwrap_or(0)
             }
-            // The cursor starts on the line new tasks go to whatever the queue
-            // view is: `L` leaves the all-lines view behind, and `l` must still
-            // open on the line that was just created rather than on the view
-            // toggles above it. Which line that is, is target_line()'s --
-            // asking it here is what keeps the mark and the cursor agreeing.
+            // The cursor starts on the line new tasks go to. Asking
+            // target_line() here keeps the mark and the cursor agreeing.
             Pick::Lines => {
                 let lines = self.queue.lines();
-                if lines.is_empty() {
-                    return 0;
-                }
                 let chosen = self.target_line_if_any();
                 chosen
                     .and_then(|id| lines.iter().position(|l| l.id == id))
                     .unwrap_or(0)
-                    + 2
             }
             Pick::Endpoint(row) => {
                 let now = row
@@ -273,7 +302,7 @@ impl App {
         self.notice = None;
     }
 
-    /// Whether the line list's row `row` names a line the human owns -- the
+    /// Whether the line picker's row `row` names a line the human owns -- the
     /// launch line or a branch they brought themselves -- rather than one
     /// Pearl cut for transient work. Such a row is drawn in the surface's
     /// human-line style so the two are told apart at a glance.
@@ -282,10 +311,7 @@ impl App {
             return false;
         }
         let lines = self.queue.lines();
-        lines
-            .get(row.saturating_sub(2))
-            .is_some_and(|line| !line.owned)
-            && row >= 2
+        lines.get(row).is_some_and(|line| !line.owned)
     }
 
     /// How many rows the open list carries, without formatting any of them.
@@ -294,7 +320,7 @@ impl App {
             Pick::Model => self.settings.candidates().len(),
             Pick::Effort => 1 + Effort::ladder().len(),
             Pick::Window => Settings::windows().len(),
-            Pick::Lines => 2 + self.queue.line_count(),
+            Pick::Lines => self.queue.line_count(),
             Pick::Endpoint(_) => self.endpoint_choices().len() + 1,
         }
     }
@@ -417,24 +443,9 @@ impl App {
                 self.picker = None;
                 // The cursor names the line to fork, the way `m` already does:
                 // pointing at `tokenizer` and pressing `L` must not silently
-                // fork whatever line the queue was aimed at. The two view
-                // toggles above the lines carry no line, so there the queue's
-                // own target answers.
-                let pointed = at
-                    .checked_sub(2)
-                    .and_then(|index| self.queue.lines().into_iter().nth(index))
-                    .map(|line| line.id);
+                // fork whatever line the queue was aimed at.
+                let pointed = self.queue.lines().into_iter().nth(at).map(|line| line.id);
                 self.create_line_from(pointed);
-            }
-            KeyCode::Char('a') if bare && self.pick_kind == Pick::Lines => {
-                self.switch_line_view(LineView::All);
-                self.picker = None;
-                self.notice = Some(String::from("queue view: all lines"));
-            }
-            KeyCode::Char('r') if bare && self.pick_kind == Pick::Lines => {
-                self.switch_line_view(LineView::Running);
-                self.picker = None;
-                self.notice = Some(String::from("queue view: running lines"));
             }
             KeyCode::Esc | KeyCode::Char('q') if bare => self.picker = None,
             KeyCode::Char('M') if bare && self.pick_kind == Pick::Model => self.picker = None,
@@ -469,30 +480,21 @@ impl App {
                 self.settings.apply(&format!("window {size}"))
             }
             Pick::Lines => {
-                if at < 2 {
-                    self.switch_line_view(if at == 0 {
-                        LineView::All
-                    } else {
-                        LineView::Running
-                    });
-                    self.notice = Some(format!("queue view: {}", self.line_view.as_str()));
-                } else if let Some(line) = self.queue.lines().into_iter().nth(at - 2) {
-                    let first = self.queue.first_shown_in(RowsShown::Line(line.id));
+                if let Some(line) = self.queue.lines().into_iter().nth(at) {
                     self.active_line = Some(line.id);
                     self.explicit_line = Some(line.id);
-                    if let Some(first) = first {
-                        self.line_view = LineView::Auto;
-                        self.auto_placed = None;
-                        let _ = self.queue.focus_on(first);
-                    } else {
-                        // The chosen line is empty, so the old row stays
-                        // under the cursor. Auto would keep expanding that
-                        // row's line and the newly chosen line would vanish
-                        // from the grouped list; show every line so the
-                        // target is on screen. Suppress the old row's line
-                        // so target_line() falls to the chosen one.
-                        self.line_view = LineView::All;
-                        self.auto_placed = self.queue.focus();
+                    match self.queue.first_row_of_line(line.id) {
+                        Some(first) => {
+                            self.auto_placed = None;
+                            let _ = self.queue.focus_on(first);
+                        }
+                        None => {
+                            // An empty line has no row to stand on. Keep the
+                            // cursor where it is but let the chosen line
+                            // answer for new tasks; the first task placed
+                            // there brings the line on screen.
+                            self.auto_placed = self.queue.focus();
+                        }
                     }
                     self.notice = Some(format!("focused line:{}; new tasks go there", line.name));
                 }
@@ -513,10 +515,9 @@ impl App {
         self.picker = None;
     }
 
-    /// `C`: put the cursor on the newest carried row, and expand its line so it
-    /// is on screen at all. Auto expands the focused row's line, so focusing
-    /// the carrier is what brings its line into view; the line view falls back
-    /// to Auto when a running-only view would hide it.
+    /// `C`: put the cursor on the newest carried row. The cursor's line is
+    /// pinned in every queue view, so focusing the carrier brings its line
+    /// into view without changing the chosen view.
     pub(super) fn jump_to_latest_carrier(&mut self) {
         self.notice = None;
         let Some(id) = self.queue.latest_carrier() else {
@@ -530,9 +531,6 @@ impl App {
             .and_then(|line| self.queue.line(line))
             .map(|line| line.name)
             .unwrap_or_default();
-        if self.line_view == LineView::Running {
-            self.line_view = LineView::Auto;
-        }
         self.active_line = line.or(self.active_line);
         self.auto_placed = None;
         match self.queue.focus_on(id) {
@@ -560,10 +558,7 @@ impl App {
             self.notice = Some(String::from("carry: nothing is focused to carry"));
             return;
         };
-        let Some(line) = at
-            .checked_sub(2)
-            .and_then(|index| self.queue.lines().into_iter().nth(index))
-        else {
+        let Some(line) = self.queue.lines().into_iter().nth(at) else {
             self.notice = Some(String::from(
                 "carry: choose a line row to carry the focused row onto",
             ));
@@ -597,10 +592,7 @@ impl App {
             self.notice = Some(String::from("line: nothing is focused to move"));
             return;
         };
-        let Some(line) = at
-            .checked_sub(2)
-            .and_then(|index| self.queue.lines().into_iter().nth(index))
-        else {
+        let Some(line) = self.queue.lines().into_iter().nth(at) else {
             self.notice = Some(String::from(
                 "line: choose a line row to move the focused row onto",
             ));
@@ -636,11 +628,6 @@ impl App {
                     line.name
                 ));
                 self.picker = None;
-                if self.line_view == LineView::Running
-                    && self.queue.focus_in(RowsShown::Running).is_none()
-                {
-                    self.line_view = LineView::Auto;
-                }
             }
             Err(e) => self.notice = Some(format!("line: {e}")),
         }
@@ -836,23 +823,6 @@ impl App {
         }
     }
 
-    /// Switch the queue's line view while keeping the cursor on the line it
-    /// was on. Only when that line has no row in the new view (a running-only
-    /// view when its line is idle) does the cursor move, to the first row the
-    /// new view shows. A view with no shown rows leaves the cursor where it
-    /// was, so switching back restores it.
-    fn switch_line_view(&mut self, view: LineView) {
-        self.line_view = view;
-        let scope = self.focus_scope();
-        if self.queue.focus_in(scope).is_some() {
-            return;
-        }
-        if let Some(first) = self.queue.first_shown_in(scope) {
-            let _ = self.queue.focus_on(first);
-            self.auto_placed = None;
-        }
-    }
-
     /// One-key `L`: fork a numbered sibling from the active/focused line and
     /// open the add draft on it. Naming, branch and lazy worktree are all
     /// rule-generated.
@@ -875,10 +845,9 @@ impl App {
         // line would otherwise hand itself down as the target of the next `a`
         // -- the human just asked for a new line, so the new line answers.
         self.auto_placed = self.focused();
-        // Aiming at a line that has no rows yet: Auto would keep expanding the
-        // focused row's line and the new line would exist nowhere on screen
-        // until the first task landed in it. Show every line instead, so the
-        // empty target is the thing the human already sees when `a` fires.
+        // Aiming at a line that has no rows yet needs every line visible until
+        // the first task lands in the fork. The empty target is the thing the
+        // human already sees when `a` fires.
         self.line_view = LineView::All;
         self.flash.flash(format!("line:{id}"));
         self.notice = Some(format!(
@@ -1269,15 +1238,9 @@ impl App {
         let outcome = self.queue.place_held(request, position);
         let landed = outcome.as_ref().ok().map(|(id, _)| *id);
         if let Some(id) = landed {
+            // The landed row's line becomes the cursor's line and is pinned
+            // in every view, so it stays visible without changing the view.
             let _ = self.queue.focus_on(id);
-            if self.line_view == LineView::Running
-                && self.queue.focus_in(RowsShown::Running).is_none()
-            {
-                // The row landed on an idle line. Keeping the running-only
-                // view would make the task the human just typed vanish, so
-                // fall back to Auto, which expands the line it landed on.
-                self.line_view = LineView::Auto;
-            }
         }
         let waits = landed.is_some_and(|id| {
             self.queue.with_task(id, |node| {
