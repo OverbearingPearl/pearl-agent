@@ -221,7 +221,9 @@ impl App {
                 // `C-g` cancels a pending chord instead of running its own
                 // action, the way Emacs's keyboard-quit does.
                 KeyCode::Char('g') if ctrl_only => return true,
-                _ => {}
+                // A prefix owns its completion: an unbound `C-x` sequence is
+                // swallowed rather than falling through to the product key.
+                _ => return true,
             }
         }
 
