@@ -1710,7 +1710,7 @@ impl App {
     /// target when new tasks are aimed at a different line.
     pub fn line_banner(&self) -> Option<String> {
         let shown = self.display_line()?;
-        let target = self.target_line_if_any().and_then(|id| self.queue.line(id));
+        let target = self.target_line_if_any();
         let pending = shown.path.is_empty() && !shown.branch.is_empty();
         let worktree = if pending {
             String::from("pending")
@@ -1755,9 +1755,12 @@ impl App {
             String::new()
         };
         Some(match target {
-            Some(t) if t.id != shown.id => format!("{} → line:{}*{}", mark(&shown), t.name, more),
-            _ if self.active_line == Some(shown.id) => format!("{}*{}", mark(&shown), more),
-            _ => format!("{}{}", mark(&shown), more),
+            Some(id) if id != shown.id => match self.queue.line(id) {
+                Some(target) => format!("{} → line:{}*{}", mark(&shown), target.name, more),
+                None => format!("{}{}", mark(&shown), more),
+            },
+            Some(_) => format!("{}*{}", mark(&shown), more),
+            None => format!("{}{}", mark(&shown), more),
         })
     }
 
@@ -1776,7 +1779,7 @@ impl App {
 
     /// The same target as `target_line`, but never invents the default line.
     /// Reading or drawing the surface must not change the queue.
-    fn target_line_if_any(&self) -> Option<NodeId> {
+    pub(crate) fn target_line_if_any(&self) -> Option<NodeId> {
         self.focused()
             .filter(|id| self.auto_placed != Some(*id))
             .and_then(|id| self.queue.line_of(id))

@@ -1378,10 +1378,9 @@ fn state_ink(running: usize, waiting: usize, held: usize) -> Style {
     }
 }
 
-fn line_overview(app: &App, width: usize) -> Line<'static> {
+fn line_overview(app: &App, width: usize, target: Option<pearl_core::NodeId>) -> Line<'static> {
     let queue = &app.queue;
     let focused = app.focused().and_then(|id| queue.line_of(id));
-    let active = app.active_line;
     let mut lines = queue.lines();
     let stats: std::collections::HashMap<pearl_core::NodeId, (usize, usize, usize, u64, u64)> =
         queue.with_view_rows(|view| {
@@ -1417,7 +1416,7 @@ fn line_overview(app: &App, width: usize) -> Line<'static> {
         let key = |l: &pearl_core::Line| {
             let (running, waiting, _, serial, activity) =
                 stats.get(&l.id).copied().unwrap_or_default();
-            let focus = usize::from(Some(l.id) != active && Some(l.id) != focused);
+            let focus = usize::from(Some(l.id) != target && Some(l.id) != focused);
             (
                 std::cmp::Reverse(running),
                 std::cmp::Reverse(waiting),
@@ -1442,7 +1441,7 @@ fn line_overview(app: &App, width: usize) -> Line<'static> {
         }
         // Two different readings: `*` is where new tasks go, `›` is the line
         // the cursor is on. Before, both were `*` and two lines could wear it.
-        let mark = if Some(line.id) == active {
+        let mark = if Some(line.id) == target {
             "*"
         } else if Some(line.id) == focused {
             "›"
@@ -1521,7 +1520,9 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         height: area.height.saturating_sub(2),
     };
     let multi = queue.line_count() > 1;
-    let overview = (multi && inner.height >= 2).then(|| line_overview(app, inner.width as usize));
+    let target = app.target_line_if_any();
+    let overview =
+        (multi && inner.height >= 2).then(|| line_overview(app, inner.width as usize, target));
     let strip_rows = usize::from(overview.is_some());
     let rows = (inner.height as usize).saturating_sub(strip_rows).max(1);
     let content = Rect {
@@ -1609,7 +1610,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
                     visible.push(Visible::Header(group_header(
                         &line,
                         rows,
-                        Some(id) == app.active_line,
+                        Some(id) == target,
                     )));
                 }
             }

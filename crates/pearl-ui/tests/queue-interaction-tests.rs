@@ -1808,6 +1808,69 @@ fn line_overview_counts_rows_on_the_default_line() {
 }
 
 #[rstest]
+fn the_line_overview_and_picker_mark_the_line_new_tasks_really_land_on() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let tokenizer = queue.add_line(pearl_core::Line::new(
+        "tokenizer",
+        "/work/rust/vendored/tks",
+        "/work/rust/vendored/tks",
+        "pearl/tokenizer",
+        "abc",
+        true,
+    ));
+    let (default_row, _) = queue
+        .place(
+            pearl_core::Request::task("default row").with_line(queue.default_line()),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    let (token_row, _) = queue
+        .place(
+            pearl_core::Request::task("tokenizer row").with_line(tokenizer),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    queue.focus_on(token_row).unwrap();
+    let mut app = App::new(queue);
+
+    let drawn = screen(&app, 160, 30);
+    let overview = drawn
+        .lines()
+        .find(|line| line.contains("lines "))
+        .expect("overview strip");
+    assert!(
+        overview.contains("*\u{2442} line:tokenizer"),
+        "the focused row's line is where new tasks land, but it is not starred: {overview}"
+    );
+    assert!(
+        !overview.contains("\u{203a}\u{2442} line:tokenizer"),
+        "the target line was marked only as the cursor line: {overview}"
+    );
+    assert!(
+        drawn.contains("* \u{25be} \u{2442} line:tokenizer"),
+        "the target line's group header lacks its star:\n{drawn}"
+    );
+
+    app.handle_key(key(KeyCode::Char('l')));
+    let picker = app.picker_rows();
+    let token_pick = picker
+        .iter()
+        .find(|row| row.contains("line:tokenizer"))
+        .expect("tokenizer row in picker");
+    assert!(
+        token_pick.starts_with("* "),
+        "the picker does not mark the same target as the overview: {token_pick:?}"
+    );
+    let banner = app.line_banner().expect("line banner");
+    assert!(
+        banner.contains("line:tokenizer") && banner.contains("* · 2 lines"),
+        "the queue banner lost the target star: {banner:?}"
+    );
+    let _ = default_row;
+}
+
+#[rstest]
 fn picker_ignores_unrelated_modifiers_and_keeps_notices_until_used() {
     let (mut app, run, _idle, _other) = two_line_app();
     app.handle_key(key(KeyCode::Char('l')));

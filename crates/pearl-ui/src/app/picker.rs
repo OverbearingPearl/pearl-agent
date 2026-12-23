@@ -36,6 +36,7 @@ impl App {
                 .collect(),
             Pick::Lines => {
                 let lines = self.queue.lines();
+                let target = self.target_line_if_any();
                 let (stats, default_line) = self.queue.with_view_rows(|view| {
                     let default = view.default_line();
                     let mut stats: std::collections::HashMap<
@@ -77,7 +78,7 @@ impl App {
                 ];
                 rows.extend(lines.into_iter().map(|line| {
                     let default = Some(line.id) == default_line;
-                    let active = self.active_line == Some(line.id);
+                    let active = target == Some(line.id);
                     let (rows, settled, topic) = stats
                         .get(&line.id)
                         .map(|(rows, settled, topic)| (*rows, *settled, topic.as_deref()))
