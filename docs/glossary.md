@@ -136,8 +136,8 @@ focused line without doing git I/O, and the runner binds it to a linked worktree
 cut from the source line's repository HEAD on its first row. `l` opens the line
 list to target a line or move the focused row. Rows on one line run serially and
 different lines run in parallel, capped adaptively (2–4, `PEARL_LANES`
-overrides). A row commits only its own changed paths; submodule gitlinks are
-never staged from a superproject line.
+overrides). Pearl's commit tool commits only the row's own changed paths;
+submodule gitlinks are never staged from a superproject line.
 
 ### Repository target
 
@@ -426,8 +426,9 @@ worktree; lines run beside each other.
 
 The git worktree a fixed line owns: created with `git worktree add` (or adopted
 from an existing checkout), on its own branch from a base commit. Its rows write
-there without a write lock; a settled row commits there. Pearl never merges,
-syncs or removes worktrees behind the human's back — those are plain git.
+there without a write lock; a row commits there through Pearl's commit tool.
+Pearl never merges, syncs or removes worktrees behind the human's back —
+those are plain git.
 
 ### Trunk
 

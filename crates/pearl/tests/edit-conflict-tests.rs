@@ -25,25 +25,35 @@ impl Provider for Writer {
         _request: CompletionRequest,
         _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
     ) -> Result<Completion, ProviderError> {
-        if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
-            return Ok(Completion {
-                content: String::from(
+        let at = self.calls.fetch_add(1, Ordering::SeqCst);
+        let (name, arguments) = match at {
+            0 => (
+                "write",
+                r#"{"path":"shared.txt","content":"topic work"}"#.to_string(),
+            ),
+            1 => ("commit", r#"{"message":"Add topic work"}"#.to_string()),
+            _ => return Ok(Completion::text("done", "mock")),
+        };
+        Ok(Completion {
+            content: if at == 0 {
+                String::from(
                     "change shared.txt.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```",
-                ),
-                reasoning: None,
-                model: "mock".into(),
-                tool_calls: vec![ToolCall {
-                    id: "1".into(),
-                    kind: "function".into(),
-                    function: Function {
-                        name: "write".into(),
-                        arguments: r#"{"path":"shared.txt","content":"topic work"}"#.into(),
-                    },
-                }],
-                usage: Default::default(),
-            });
-        }
-        Ok(Completion::text("done", "mock"))
+                )
+            } else {
+                String::new()
+            },
+            reasoning: None,
+            model: "mock".into(),
+            tool_calls: vec![ToolCall {
+                id: format!("call-{at}"),
+                kind: "function".into(),
+                function: Function {
+                    name: name.into(),
+                    arguments,
+                },
+            }],
+            usage: Default::default(),
+        })
     }
 }
 
@@ -104,6 +114,11 @@ async fn given_a_line_row_writes_a_file_when_it_settles_then_the_worktree_commit
         std::fs::read_to_string(root.join("shared.txt")).unwrap(),
         "topic work",
         "the line's branch was not merged back into the current branch once the line was idle"
+    );
+    assert_eq!(
+        git(root, &["log", "-1", "--format=%s"]),
+        "Add topic work",
+        "the commit tool's message did not reach the merged branch"
     );
     let row = queue.get(id).unwrap();
     assert_eq!(row.state, pearl_core::NodeState::Done);

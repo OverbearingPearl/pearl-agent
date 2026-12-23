@@ -50,8 +50,8 @@ Automatic rules remove most manual line work:
 a flat list you edit by keyboard. Every row belongs to a fixed **work line** —
 a git worktree, a branch and a base commit. Rows on one line run one at a time;
 two lines run beside each other. The default line is the launch directory on
-its current branch. A row's end commits its changes on its line's branch;
-merging, rebasing or removing a worktree is plain git.
+its current branch. A row commits through Pearl's commit tool on its line's
+branch; merging, rebasing or removing a worktree is plain git.
 
 - `a` adds a task just after the focused row on the active line; `i` puts one
   at the front; `r` rewrites a live objective; `s` steers or answers.
@@ -102,8 +102,8 @@ for one second.
   worktree from the submodule's own HEAD. A superproject line never stages or
   commits a submodule gitlink and refuses file-tool writes inside it, so work
   in the submodule on its own line.
-- A row commits only the paths it actually changed. Unrelated dirty files in
-  the human's checkout are never swept into a row's commit.
+- The commit tool commits only the paths the row actually changed. Unrelated
+  dirty files in the human's checkout are never swept into a row's commit.
 - `␠` pauses or starts a row. A just-written row waits in `⋄` until released.
 - `!` lets every stopped row go on: paused rows and waiting questions resume,
   while `⋄` rows you wrote and never started stay where they are.

@@ -1,6 +1,6 @@
 //! Stories for a fixed line's worktree at the runner level: a row that wrote
-//! files commits them on its line whichever way the row ended, and nothing is
-//! merged behind the human's back.
+//! files leaves them in its line's worktree for Pearl's commit tool, and
+//! nothing is committed or merged behind the human's back.
 
 #![cfg(not(windows))]
 
@@ -45,9 +45,10 @@ impl Provider for WritesThenFails {
 
 #[rstest]
 #[tokio::test]
-async fn given_a_row_that_writes_then_fails_when_it_settles_then_its_work_is_committed() {
+async fn given_a_row_that_writes_then_fails_when_it_settles_then_its_work_is_kept_uncommitted() {
     let dir = repo();
     let root = dir.path();
+    let before = pearl_git::worktree::head_sha(root).unwrap();
     let queue = Queue::new();
     let store = Store::open(root.join("pearl-log.jsonl")).unwrap();
     let mut runner = Runner::new(
@@ -71,6 +72,11 @@ async fn given_a_row_that_writes_then_fails_when_it_settles_then_its_work_is_com
         "written work",
         "the failed row's work was lost"
     );
+    assert_eq!(
+        pearl_git::worktree::head_sha(root).unwrap(),
+        before,
+        "the failed row committed its own work"
+    );
     let status = pearl_git::command()
         .arg("-C")
         .arg(root)
@@ -78,19 +84,15 @@ async fn given_a_row_that_writes_then_fails_when_it_settles_then_its_work_is_com
         .output()
         .unwrap();
     assert!(
-        String::from_utf8_lossy(&status.stdout).trim().is_empty(),
-        "the failed row's work was left uncommitted: {}",
+        String::from_utf8_lossy(&status.stdout).contains("shared.txt"),
+        "the failed row's work was not left for the commit tool: {}",
         String::from_utf8_lossy(&status.stdout)
     );
-    let log = pearl_git::command()
-        .arg("-C")
-        .arg(root)
-        .args(["log", "-1", "--format=%s"])
-        .output()
-        .unwrap();
     assert!(
-        String::from_utf8_lossy(&log.stdout).contains("write and fail"),
-        "no commit named the row: {}",
-        String::from_utf8_lossy(&log.stdout)
+        row.notices
+            .iter()
+            .any(|notice| notice.contains("left uncommitted")),
+        "no notice said the work was left uncommitted: {:?}",
+        row.notices
     );
 }

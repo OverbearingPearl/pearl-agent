@@ -493,8 +493,9 @@ pub fn commit_paths(root: &Path, message: &str, paths: &[String]) -> io::Result<
     Ok(CommitOutcome::Committed { head, paths: names })
 }
 
-/// Commit everything in a worktree, including a resolved merge. Used by the
-/// explicit commit tool; the runner commits only the paths its row changed.
+/// Commit everything in a worktree, including a resolved merge. Used by
+/// Pearl's commit tool and by callers that already decided the whole tree is
+/// the work.
 pub fn commit_worktree(root: &Path, message: &str) -> io::Result<CommitOutcome> {
     let paths = dirty_paths(root);
     commit_paths(root, message, &paths)

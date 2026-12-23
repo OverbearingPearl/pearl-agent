@@ -207,14 +207,19 @@ impl ToolRegistry {
     }
 
     /// Commit this row's own paths in its worktree, never the human's or
-    /// another line's dirty or staged files.
+    /// another line's dirty or staged files. The message is required: Pearl
+    /// does not invent one, so the log reads like the repository's own history.
     async fn commit_own(&mut self, args: Value) -> ToolOutput {
         let root = self.workspace.root().to_path_buf();
-        let message = args
+        let Some(message) = args
             .get("message")
             .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|message| !message.is_empty())
             .map(str::to_string)
-            .unwrap_or_else(|| self.commit_message(&root));
+        else {
+            return ToolOutput::err("commit needs a message; say what changed");
+        };
         let paths = self.paths_of(&self.task);
         if paths.is_empty() {
             return ToolOutput::ok(String::from(
@@ -242,21 +247,6 @@ impl ToolRegistry {
                 paths.join(", ")
             )),
             Err(e) => ToolOutput::err(format!("cannot commit: {e}")),
-        }
-    }
-
-    /// The message a commit made without one names the work it belongs to, so
-    /// the log says whose commit this is without anyone having to guess.
-    fn commit_message(&self, root: &Path) -> String {
-        let who = if self.task.is_empty() {
-            String::from("pearl")
-        } else {
-            self.task.clone()
-        };
-        let branch = crate::runner::branch_label(root);
-        match branch {
-            Some(branch) => format!("{who}: {branch}"),
-            None => format!("{who}: row"),
         }
     }
 
@@ -438,7 +428,7 @@ impl ToolRegistry {
             specs.push(ToolSpec::new(
                 "commit",
                 &commit_about(&self.workspace.root()),
-                json!({"type":"object","properties":{"message":{"type":"string"}}}),
+                json!({"type":"object","properties":{"message":{"type":"string","description":"commit message in the repository's style"}},"required":["message"]}),
             ));
         }
         specs
@@ -775,7 +765,7 @@ const BASH_ABOUT: &str = "Run a shell command in the workspace (sh on Unix), con
 /// and the built-in sentence when it does not.
 fn commit_about(root: &Path) -> String {
     let base = String::from(
-        "Commit the paths this row changed in its worktree; unrelated dirty or staged files are left alone. Optional `message`.",
+        "Commit the paths this row changed in its worktree; unrelated dirty or staged files are left alone. Pass `message` in the repository's commit style.",
     );
     let Ok(prompt) = std::fs::read_to_string(root.join("ci").join("commit-message-prompt.md"))
     else {

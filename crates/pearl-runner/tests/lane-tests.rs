@@ -45,19 +45,35 @@ impl Provider for Slow {
         } else {
             "a"
         };
-        if request.messages.iter().any(|m| m.tool_call_id.is_some()) {
+        let answered = request
+            .messages
+            .iter()
+            .filter(|m| m.tool_call_id.is_some())
+            .count();
+        if answered >= 2 {
             return Ok(Completion::text("done", "mock"));
         }
+        let (name, arguments) = if answered == 0 {
+            (
+                "write",
+                format!(r#"{{"path":"{line}.txt","content":"row {line}"}}"#),
+            )
+        } else {
+            (
+                "commit",
+                serde_json::json!({ "message": format!("Add {line} work") }).to_string(),
+            )
+        };
         Ok(Completion {
             content: String::new(),
             reasoning: None,
             model: "mock".into(),
             tool_calls: vec![ToolCall {
-                id: format!("c{line}"),
+                id: format!("c{line}-{answered}"),
                 kind: "function".into(),
                 function: Function {
-                    name: "write".into(),
-                    arguments: format!(r#"{{"path":"{line}.txt","content":"row {line}"}}"#),
+                    name: name.into(),
+                    arguments,
                 },
             }],
             usage: Default::default(),

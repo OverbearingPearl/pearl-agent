@@ -1,7 +1,7 @@
-//! Git safety: a row commits its own paths, never unrelated work already in
-//! the tree; a pending line gets its own linked worktree when its first row
-//! runs; submodule work lands on its own line and conflicts queue a resolve
-//! row.
+//! Git safety: Pearl's commit tool commits only the row's own paths, never
+//! unrelated work already in the tree; a pending line gets its own linked
+//! worktree when its first row runs; submodule work lands on its own line and
+//! conflicts queue a resolve row.
 
 #![cfg(not(windows))]
 
@@ -72,6 +72,10 @@ fn write_args(path: &str) -> String {
     format!(r#"{{"path":"{path}","content":"row work"}}"#)
 }
 
+fn commit_args(message: &str) -> String {
+    serde_json::json!({ "message": message }).to_string()
+}
+
 fn bash_args(command: &str) -> String {
     serde_json::json!({ "command": command }).to_string()
 }
@@ -122,7 +126,10 @@ async fn given_unrelated_dirty_work_when_a_row_writes_one_file_then_only_that_fi
     let mut runner = runner(
         &queue,
         dir.path(),
-        Scripted::doing(vec![("write", write_args("owned.txt"))]),
+        Scripted::doing(vec![
+            ("write", write_args("owned.txt")),
+            ("commit", commit_args("Add owned file")),
+        ]),
     );
     let (id, _) = queue.append("write owned.txt");
     runner.run().await.unwrap();
@@ -131,6 +138,11 @@ async fn given_unrelated_dirty_work_when_a_row_writes_one_file_then_only_that_fi
         &["show", "--name-only", "--pretty=format:", "HEAD"],
     );
     assert_eq!(files, "owned.txt");
+    assert_eq!(
+        git(dir.path(), &["log", "-1", "--format=%s"]),
+        "Add owned file",
+        "the commit tool did not use the model's message"
+    );
     let status = worktree_status(dir.path());
     assert!(
         status.contains("base.txt"),
@@ -150,7 +162,10 @@ async fn given_unrelated_staged_work_when_a_row_writes_one_file_then_the_staged_
     let mut runner = runner(
         &queue,
         dir.path(),
-        Scripted::doing(vec![("write", write_args("owned.txt"))]),
+        Scripted::doing(vec![
+            ("write", write_args("owned.txt")),
+            ("commit", commit_args("Add owned file")),
+        ]),
     );
     queue.append("write owned.txt");
     runner.run().await.unwrap();
@@ -171,14 +186,17 @@ async fn given_unrelated_staged_work_when_a_row_writes_one_file_then_the_staged_
 
 #[rstest]
 #[tokio::test]
-async fn given_a_row_that_writes_more_than_eight_files_when_it_ends_then_every_file_commits() {
+async fn given_a_row_that_writes_more_than_eight_files_when_it_commits_then_every_file_commits() {
     let dir = repo();
     let command = "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo x > f$i.txt; done";
     let queue = Queue::new();
     let mut runner = runner(
         &queue,
         dir.path(),
-        Scripted::doing(vec![("bash", bash_args(command))]),
+        Scripted::doing(vec![
+            ("bash", bash_args(command)),
+            ("commit", commit_args("Write twelve files")),
+        ]),
     );
     let (id, _) = queue.append("write twelve files");
     runner.run().await.unwrap();
@@ -210,7 +228,10 @@ async fn given_a_pre_dirty_file_when_bash_changes_it_then_that_file_commits_and_
     let mut runner = runner(
         &queue,
         dir.path(),
-        Scripted::doing(vec![("bash", bash_args("echo row line >> base.txt"))]),
+        Scripted::doing(vec![
+            ("bash", bash_args("echo row line >> base.txt")),
+            ("commit", commit_args("Append to base")),
+        ]),
     );
     queue.append("append to base");
     runner.run().await.unwrap();
@@ -232,8 +253,10 @@ async fn given_a_pre_dirty_file_when_bash_changes_it_then_that_file_commits_and_
 
 #[rstest]
 #[tokio::test]
-async fn given_a_failing_command_that_wrote_a_file_when_the_row_ends_then_the_file_commits() {
+async fn given_a_failing_command_that_wrote_a_file_when_the_row_ends_then_the_file_stays_uncommitted()
+ {
     let dir = repo();
+    let before = git(dir.path(), &["rev-parse", "HEAD"]);
     let queue = Queue::new();
     let mut runner = runner(
         &queue,
@@ -243,14 +266,29 @@ async fn given_a_failing_command_that_wrote_a_file_when_the_row_ends_then_the_fi
             bash_args("echo partial > partial.txt; exit 3"),
         )]),
     );
-    queue.append("write then fail");
+    let (id, _) = queue.append("write then fail");
     runner.run().await.unwrap();
-    let files = git(
-        dir.path(),
-        &["show", "--name-only", "--pretty=format:", "HEAD"],
+    assert_eq!(
+        git(dir.path(), &["rev-parse", "HEAD"]),
+        before,
+        "the row committed on its own after the command failed"
     );
-    assert_eq!(files, "partial.txt");
-    assert_eq!(worktree_status(dir.path()), "");
+    assert!(
+        dir.path().join("partial.txt").exists(),
+        "the failed command's partial work was lost"
+    );
+    assert!(
+        worktree_status(dir.path()).contains("partial.txt"),
+        "the partial work was not left for the commit tool"
+    );
+    let row = queue.get(id).unwrap();
+    assert!(
+        row.notices
+            .iter()
+            .any(|notice| notice.contains("left uncommitted")),
+        "no notice said the work was left uncommitted: {:?}",
+        row.notices
+    );
 }
 
 #[rstest]
@@ -265,7 +303,7 @@ async fn given_unrelated_dirty_work_when_the_commit_tool_is_called_then_only_the
         dir.path(),
         Scripted::doing(vec![
             ("write", write_args("owned.txt")),
-            ("commit", String::from("{}")),
+            ("commit", commit_args("Commit the owned file")),
         ]),
     );
     queue.append("write and commit");
@@ -279,6 +317,42 @@ async fn given_unrelated_dirty_work_when_the_commit_tool_is_called_then_only_the
     assert!(
         status.contains("base.txt"),
         "the human's dirty file was committed by the commit tool: {status}"
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_commit_without_a_message_when_the_tool_is_called_then_it_refuses_and_nothing_commits()
+ {
+    let dir = repo();
+    let before = git(dir.path(), &["rev-parse", "HEAD"]);
+    let queue = Queue::new();
+    let mut runner = runner(
+        &queue,
+        dir.path(),
+        Scripted::doing(vec![
+            ("write", write_args("owned.txt")),
+            ("commit", String::from("{}")),
+        ]),
+    );
+    let (id, _) = queue.append("write without a message");
+    runner.run().await.unwrap();
+    assert_eq!(
+        git(dir.path(), &["rev-parse", "HEAD"]),
+        before,
+        "the commit tool invented a message and committed"
+    );
+    assert!(
+        worktree_status(dir.path()).contains("owned.txt"),
+        "the row's work was committed without a message"
+    );
+    let row = queue.get(id).unwrap();
+    assert!(
+        row.notices
+            .iter()
+            .any(|notice| notice.contains("left uncommitted")),
+        "no notice said the work was left uncommitted: {:?}",
+        row.notices
     );
 }
 

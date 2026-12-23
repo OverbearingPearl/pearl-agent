@@ -46,10 +46,6 @@ const SURFACE: &str = "surface";
 /// Reads the live surface by part: `all`, `screen`, `report`, or `list`.
 pub type SurfaceRead = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
 
-/// The branch a directory is on, for a commit message that names its work.
-pub fn branch_label(dir: &Path) -> Option<String> {
-    pearl_git::worktree::discover(dir).and_then(|repo| repo.current_branch())
-}
 fn wants_ask(c: &pearl_provider::Completion) -> bool {
     c.tool_calls.iter().any(|t| {
         t.function.name == ASK || t.function.name == REQUEST_IMAGE || t.function.name == SURFACE
@@ -1287,10 +1283,12 @@ impl<P: Provider + Sync> Runner<P> {
         }
     }
 
-    /// Commit what the row changed in its line's worktree. A row that failed
-    /// or was stopped after writing is committed too: the tree holds work,
-    /// whichever way the row ended. Nothing merges: the line's branch is the
-    /// human's to merge with git.
+    /// Settle a row in its line's worktree without committing what it wrote.
+    /// Work enters git through Pearl's commit tool (or a commit the model made
+    /// in a shell). The row's end records the paths it changed, says so when
+    /// changes were left uncommitted, finishes a merge whose conflicts are
+    /// gone, and counts the commits the line's branch gained so a linked line
+    /// can merge back.
     fn after_row(&mut self, id: NodeId) -> Result<(), RunnerError> {
         let before = self.row_head.take();
         let Some(line) = self.queue.line_of(id).and_then(|lid| self.queue.line(lid)) else {
@@ -1308,12 +1306,6 @@ impl<P: Provider + Sync> Runner<P> {
             }
             return Ok(());
         }
-        let title = self
-            .queue
-            .get(id)
-            .map(|n| n.title.lines().next().unwrap_or("row").to_string())
-            .unwrap_or_else(|| String::from("row"));
-        let message = format!("{}: {}", line.name, title);
         let mut changed = self
             .tools
             .as_ref()
@@ -1329,65 +1321,39 @@ impl<P: Provider + Sync> Runner<P> {
                 changed.push(path);
             }
         }
-        // What the branch gained while this row held the line. A row that
-        // committed in a shell leaves no count in its tools, and the branch is
-        // the one record of the work either way: the badge and the merge back
-        // both read this, not the number of times a tool was called.
-        let gained = before
-            .as_deref()
-            .map(|head| pearl_git::worktree::commits_since(&root, head))
-            .unwrap_or(0);
-        let merging = pearl_git::worktree::in_merge(&root);
-        if changed.is_empty() && !merging {
-            self.count_row_commits(id, &line, gained);
-            return Ok(());
-        }
-        if let Some(tools) = self.tools.take() {
-            let mut tools = tools;
-            tools.for_root(&root);
-            self.tools = Some(tools);
-        }
-        for link in pearl_git::worktree::gitlink_paths(&root) {
-            if changed
-                .iter()
-                .any(|p| *p == link || p.starts_with(&format!("{link}/")))
-            {
-                let name = link.rsplit('/').next().unwrap_or(&link);
-                let _ = self.queue.notice_topic(
-                    id,
-                    0,
-                    format!("git: {link} is a submodule; use a line targeting it (L, then `name @ {name}`)"),
-                );
-            }
-        }
-        let _ = self.queue.changed_to(id, changed.clone());
-        match pearl_git::worktree::commit_paths(&root, &message, &changed) {
-            Ok(pearl_git::worktree::CommitOutcome::Empty) => {}
-            Ok(pearl_git::worktree::CommitOutcome::Committed { head, paths }) => {
-                let short: String = head.chars().take(7).collect();
-                let _ = self.queue.notice_topic(
-                    id,
-                    0,
-                    format!(
-                        "git: committed {} path(s) on {} as {short}",
-                        paths.len(),
-                        line.branch
-                    ),
-                );
-                let mut all = self
-                    .queue
-                    .get(id)
-                    .map(|n| n.changed_paths.clone())
-                    .unwrap_or_default();
-                for path in paths {
-                    if !all.contains(&path) {
-                        all.push(path);
-                    }
+        if !changed.is_empty() {
+            for link in pearl_git::worktree::gitlink_paths(&root) {
+                if changed
+                    .iter()
+                    .any(|p| *p == link || p.starts_with(&format!("{link}/")))
+                {
+                    let name = link.rsplit('/').next().unwrap_or(&link);
+                    let _ = self.queue.notice_topic(
+                        id,
+                        0,
+                        format!("git: {link} is a submodule; use a line targeting it (L, then `name @ {name}`)"),
+                    );
                 }
-                let _ = self.queue.changed_to(id, all);
             }
-            Ok(pearl_git::worktree::CommitOutcome::Conflicts(paths)) => {
-                let list = paths.join(", ");
+            let _ = self.queue.changed_to(id, changed.clone());
+        }
+        let merging = pearl_git::worktree::in_merge(&root);
+        if merging {
+            let conflicts = pearl_git::worktree::conflict_paths(&root);
+            if conflicts.is_empty() {
+                // The row resolved the merge but left it for git to record.
+                // finish_merge uses git's own merge message or continues the
+                // rebase with the commit's original message; it never invents
+                // one naming the line and the row.
+                if let Err(e) = pearl_git::worktree::finish_merge(&root) {
+                    let _ = self.queue.notice_topic(
+                        id,
+                        0,
+                        format!("git: could not finish the merge: {e}"),
+                    );
+                }
+            } else {
+                let list = conflicts.join(", ");
                 let resolving = self.queue.get(id).is_some_and(|n| n.resolve);
                 let opened = if resolving {
                     None
@@ -1418,12 +1384,32 @@ impl<P: Provider + Sync> Runner<P> {
                     },
                 );
             }
-            Err(e) => {
-                let _ =
-                    self.queue
-                        .notice_topic(id, 0, format!("git: could not commit this row: {e}"));
+        } else if !changed.is_empty() {
+            let dirty: Vec<String> = pearl_git::worktree::dirty_paths(&root)
+                .into_iter()
+                .filter(|path| {
+                    changed.iter().any(|own| {
+                        let own = own.trim_start_matches("./");
+                        own == path || own.ends_with(&format!("/{path}"))
+                    })
+                })
+                .collect();
+            if !dirty.is_empty() {
+                let _ = self.queue.notice_topic(
+                    id,
+                    0,
+                    format!(
+                        "git: {} changed path(s) left uncommitted on {}; the row finished without committing them",
+                        dirty.len(),
+                        line.branch
+                    ),
+                );
             }
         }
+        // What the branch gained while this row held the line. A row that
+        // committed through the tool and one that committed in a shell both
+        // show up here: the badge and the merge back read this, not the number
+        // of times a tool was called.
         let gained = before
             .as_deref()
             .map(|head| pearl_git::worktree::commits_since(&root, head))

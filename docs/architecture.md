@@ -723,9 +723,10 @@ default line needs no mark on every row.
 A line is created as a git worktree on its own branch from a base commit (or
 adopted from an existing worktree). Nothing merges, syncs or removes worktrees
 behind the human's back: merging a line's branch, rebasing it, and deleting a
-worktree after its work has landed are plain git commands. A row's end commits
-its changes in its own line's worktree, and a drop only takes the row off the
-list; the branch keeps the commit until git is told otherwise (ADRs 136-139).
+worktree after its work has landed are plain git commands. A row commits
+through Pearl's commit tool in its own line's worktree; it never commits on
+its own at row end, and a drop only takes the row off the list; the branch
+keeps the commit until git is told otherwise (ADRs 136-139).
 
 ### The screen goes where the attention is
 
@@ -774,8 +775,9 @@ window's edge and which the terminal still does better.
 ### History is git's, not a second ledger's
 
 The surface has no undo key. `z` and `Z` were removed with the before-image
-ledger and the move-undo stack they drove: a row that finishes is a git commit
-on its line's branch, and undoing a row or its files is git -- `reset`,
+ledger and the move-undo stack they drove: a row's work is a git commit on
+its line's branch when the model commits through Pearl's commit tool, and
+undoing a row or its files is git -- `reset`,
 `revert`, `restore` -- on the branch the human is already looking at. Two
 histories of the same tree disagreed the moment either one moved, and a second
 copy of every written byte on disk was the largest thing the tool owned that
@@ -1649,20 +1651,21 @@ loop.
 ### Work lands as it happens
 
 Every write lands as it happens, so no step waits for a confirmation. The
-framework is git: a line's worktree holds the changes until the row's commit,
-and taking anything back is `git reset`, `git revert` or `git restore` on the
-branch the human is reading. When a row ends -- committed or failed -- the
-runner commits whatever its line's worktree holds on the line's branch with a
-message naming the line and the row. Nothing is merged: a line's branch stays
-where the row left it until the human merges it with git. There is no merge
-queue, no resolve row, no sync step and no worktree removal on drop. A plain
-directory outside git still runs rows; it simply has no commit to make.
+framework is git: a line's worktree holds the changes until the model commits
+them with Pearl's commit tool, and taking anything back is `git reset`,
+`git revert` or `git restore` on the branch the human is reading. A row's end
+does not commit on its own and does not invent a message: uncommitted changes
+stay in the line's worktree and the row says so. A linked line's committed
+work is merged back into the current branch once the line is idle; when that
+merge conflicts, Pearl queues a resolve row, and the resolved merge is finished
+with git's own merge message. A plain directory outside git still runs rows;
+it simply has no commit to make.
 
 A fixed line's worktree is created outside Pearl by `git worktree add` (or
 adopted from an existing checkout) and recorded as a `Line` with its path,
 branch and base commit. The default line is the launch directory on its current
 branch; a launch does not require git, so scratch directories work for single
-rows while repository top levels get commits per row.
+rows while repository top levels can commit through Pearl's commit tool.
 
 ### The sandbox is the OS's own primitive
 

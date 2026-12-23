@@ -10,13 +10,13 @@ systems, with nothing for you to install:
 - **Confinement** is the OS's own primitive: Seatbelt on macOS, Landlock on
   Linux, an AppContainer inside a kill-on-close Job Object on Windows. No VM,
   no FUSE, no kernel extension.
-- **History is git's**: a row that ends is committed on its fixed line's branch,
-  each line stands on a git worktree of its own, and reverting a row or its
-  files is `git reset`, `git revert` or `git restore` on the branch the human
-  is reading. There is no second undo key, no before-image ledger and no
-  second history to fall out of step with git; the model has no `revert` tool
-  for the same reason — `git restore`/`git reset` on the line's worktree does
-  it, and `f` reads what the row touched from git.
+- **History is git's**: a row commits through Pearl's commit tool on its fixed
+  line's branch, each line stands on a git worktree of its own, and reverting
+  a row or its files is `git reset`, `git revert` or `git restore` on the
+  branch the human is reading. There is no second undo key, no before-image
+  ledger and no second history to fall out of step with git; the model has no
+  `revert` tool for the same reason — `git restore`/`git reset` on the line's
+  worktree does it, and `f` reads what the row touched from git.
 - **One worktree per line**: every fixed line stands on a git worktree created
   with `git worktree add` (or adopted from a checkout), so its rows write,
   commit and test there with no lock and nothing another line wrote beside
