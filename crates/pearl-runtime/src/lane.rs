@@ -20,7 +20,7 @@ pub trait LineQueue {
     type Id: Copy + Eq + Hash;
 
     /// The next runnable row whose line is not in `busy`.
-    fn next_queued_except(&self, busy: &[Option<Self::Id>]) -> Option<Self::Id>;
+    fn next_queued_except(&self, busy: &HashSet<Option<Self::Id>>) -> Option<Self::Id>;
 
     /// The line this row runs on.
     fn line_of(&self, id: Self::Id) -> Option<Self::Id>;
@@ -69,8 +69,7 @@ impl<I: Copy + Eq + Hash> LineClaims<I> {
     /// same line.
     pub fn take<Q: LineQueue<Id = I>>(&self, queue: &Q) -> Option<I> {
         let mut busy = self.lock();
-        let held: Vec<Option<I>> = busy.iter().copied().collect();
-        let id = queue.next_queued_except(&held)?;
+        let id = queue.next_queued_except(&busy)?;
         busy.insert(queue.line_of(id));
         Some(id)
     }
@@ -80,8 +79,7 @@ impl<I: Copy + Eq + Hash> LineClaims<I> {
     /// flight; it does not claim anything.
     pub fn has_free<Q: LineQueue<Id = I>>(&self, queue: &Q) -> bool {
         let busy = self.lock();
-        let held: Vec<Option<I>> = busy.iter().copied().collect();
-        queue.next_queued_except(&held).is_some()
+        queue.next_queued_except(&busy).is_some()
     }
 
     /// Hand the line back when the row settles or fails.

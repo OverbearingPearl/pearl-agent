@@ -9,7 +9,7 @@
 //! runner drains another, and both see one list. Every method locks for the
 //! length of its own call and no longer.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, MutexGuard};
@@ -1765,8 +1765,9 @@ impl Queue {
 impl LineQueue for Queue {
     type Id = NodeId;
 
-    fn next_queued_except(&self, busy: &[Option<NodeId>]) -> Option<NodeId> {
-        Queue::next_queued_except(self, busy)
+    fn next_queued_except(&self, busy: &HashSet<Option<NodeId>>) -> Option<NodeId> {
+        self.tree()
+            .next_queued_except_with(|line| busy.contains(&line))
     }
 
     fn line_of(&self, id: NodeId) -> Option<NodeId> {
@@ -3095,10 +3096,14 @@ impl Tree {
     }
 
     fn next_queued_except(&self, busy: &[Option<NodeId>]) -> Option<NodeId> {
+        self.next_queued_except_with(|line| busy.contains(&line))
+    }
+
+    fn next_queued_except_with(&self, busy: impl Fn(Option<NodeId>) -> bool) -> Option<NodeId> {
         self.order
             .iter()
             .copied()
-            .find(|id| self.ready(*id) && !busy.contains(&self.line_of_node(*id)))
+            .find(|id| self.ready(*id) && !busy(self.line_of_node(*id)))
     }
 
     fn ready(&self, id: NodeId) -> bool {

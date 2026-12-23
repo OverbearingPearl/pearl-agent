@@ -3,6 +3,7 @@
 
 use pearl_runtime::{LineClaims, LineQueue, Shared, Worker, serve_lanes};
 use rstest::rstest;
+use std::collections::HashSet;
 use std::convert::Infallible;
 use std::future::Future;
 use std::sync::Arc;
@@ -39,7 +40,7 @@ struct Lines {
 impl LineQueue for Lines {
     type Id = u64;
 
-    fn next_queued_except(&self, busy: &[Option<u64>]) -> Option<u64> {
+    fn next_queued_except(&self, busy: &HashSet<Option<u64>>) -> Option<u64> {
         let rows = self.rows.lock().unwrap();
         rows.iter()
             .find(|(_, line)| !busy.contains(line))
