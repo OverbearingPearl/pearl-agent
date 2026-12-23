@@ -602,7 +602,7 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
                 digest,
                 crate::view::key_name(app.settings.keys()).as_bytes(),
             );
-            // Two rows can read alike; the report still belongs to the one under
+            // Two rows can read alike; the report belongs to the row under
             // the cursor, and a hidden cursor has no report at all.
             digest = fold(digest, &[u8::from(focus_id.is_some())]);
             if let Some(id) = focus_id {
