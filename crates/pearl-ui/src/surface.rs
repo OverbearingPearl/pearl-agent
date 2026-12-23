@@ -460,16 +460,8 @@ fn over_mem(item: &str) -> bool {
 /// A reading past its band: its label stays quiet, the value carries `alert`,
 /// and any key hint stays the furniture it was.
 fn push_loud(spans: &mut Vec<Span<'static>>, item: &str) {
-    // `split_hint` and `alert()` land in pearl-tui once that line's commit is
-    // pushed; until then the same split is done here and the reading wears the
-    // one red this palette owns.
-    let (reading, hint) = match item.rfind('(') {
-        Some(at) if item.ends_with(')') && !item[at..].contains(' ') => {
-            (item[..at].trim_end(), Some(&item[at..]))
-        }
-        _ => (item, None),
-    };
-    let alert = pearl_tui::style::failed();
+    let (reading, hint) = pearl_tui::style::split_hint(item);
+    let alert = pearl_tui::style::alert();
     let (label, value) = match reading.split_once(' ') {
         Some((label, value)) if label == "bal" || label == "mem" => (label, value),
         _ => ("", reading),

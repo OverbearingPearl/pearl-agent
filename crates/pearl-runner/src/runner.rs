@@ -384,7 +384,12 @@ impl<P: Provider + Sync> Runner<P> {
         let tools = ToolRegistry::new(&root, policy)
             .with_net(self.net)
             .with_scope(scope)
-            .with_ignored(self.store.runtime_paths())
+            .with_ignored(
+                self.store
+                    .runtime_paths()
+                    .into_iter()
+                    .chain([self.shell_failure_log()]),
+            )
             .with_limit(Some(std::time::Duration::from_secs(COMMAND_LIMIT)));
         self.tools = Some(tools);
         self
@@ -893,6 +898,36 @@ impl<P: Provider + Sync> Runner<P> {
         said: impl Into<String>,
     ) -> std::result::Result<Vec<Event>, pearl_core::QueueError> {
         self.queue.notice_at(id, &clock(), round, said)
+    }
+
+    /// A shell command that came back non-zero, written to its own log beside
+    /// the conversation log. The conversation log already carries the round's
+    /// tool answer, but it is folded, packed and read by the loop; a failure is
+    /// the one thing worth keeping straight when asking whether the model
+    /// misread its own tool or the harness handed it a broken shell. Nothing
+    /// here reaches the model or the surface: it is a record for the human.
+    fn shell_failure_log(&self) -> PathBuf {
+        self.store.dir().join("pearl-shell-failures.jsonl")
+    }
+
+    fn log_shell_failure(&self, id: NodeId, round: usize, command: &str, output: &str) {
+        let path = self.shell_failure_log();
+        let record = serde_json::json!({
+            "at": clock(),
+            "row": id.to_string(),
+            "line": self.topic,
+            "round": round,
+            "command": command,
+            "output": output,
+        });
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+        {
+            use std::io::Write;
+            let _ = writeln!(file, "{record}");
+        }
     }
 
     fn tell_the_spend(&mut self, id: NodeId, first_round: bool) {
@@ -1669,7 +1704,7 @@ impl<P: Provider + Sync> Runner<P> {
         self.store.in_topic(self.topic.clone());
         self.store.in_task(Some(id.to_string()));
         let (round_soft, round_hard) = match self.settings.flow() {
-            pearl_settings::Flow::Aggressive => (ROUND_SOFT, ROUND_HARD * 2),
+            pearl_settings::Flow::Aggressive => (ROUND_HARD, ROUND_HARD * 8),
             pearl_settings::Flow::Cautious => (ROUND_SOFT / 2, ROUND_HARD / 2),
         };
         let (title, steering): (String, Vec<String>) = self
@@ -2119,9 +2154,18 @@ impl<P: Provider + Sync> Runner<P> {
                                 "bash" => {
                                     if let Some(command) =
                                         args.get("command").and_then(Value::as_str)
-                                        && let Some(nudge) = sed_range_nudge(command)
                                     {
-                                        notes.push(nudge);
+                                        if let Some(nudge) = sed_range_nudge(command) {
+                                            notes.push(nudge);
+                                        }
+                                        if output.is_error {
+                                            self.log_shell_failure(
+                                                id,
+                                                rounds,
+                                                command,
+                                                &output.content,
+                                            );
+                                        }
                                     }
                                 }
                                 _ => {}

@@ -148,7 +148,7 @@ the submodule's own HEAD, not the superproject's.
 
 ### Flow mode
 
-`aggressive` (default) runs up to 64 rounds per row and enables automatic
+`aggressive` (default) runs up to 256 rounds per row and enables automatic
 submodule routing and busy-line forks. `cautious` halves the round budgets and
 turns busy-line forks off; submodule routing remains because one line cannot
 write another repository. Set with `:mode aggressive|cautious`, saved
@@ -463,8 +463,8 @@ changed-file count, and the sandbox policy in force. Shown on its own row.
 ### Round
 
 One model call and the tools it asked for. A row may spend 64 of them without an
-answer; then it stops where it stands, says how many it spent and that `␣` gives
-it another 64. The count is the loop's bound on a model that keeps asking, and
+answer in `cautious` flow, and 256 in `aggressive`; then it stops where it
+stands, says how many it spent and that `␣` gives it another 256. The count is the loop's bound on a model that keeps asking, and
 it is the human's to pass rather than a wall.
 
 ### Plan

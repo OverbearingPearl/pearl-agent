@@ -79,6 +79,11 @@ pub const RULES: &[Rule] = &[
         line: "pearl-*.jsonl.state",
         kind: Kind::Record,
     },
+    Rule {
+        probe: "pearl-shell-failures.jsonl",
+        line: "pearl-shell-failures.jsonl",
+        kind: Kind::Record,
+    },
 ];
 
 /// The commit message Pearl writes when the human asks for a `.gitignore`
