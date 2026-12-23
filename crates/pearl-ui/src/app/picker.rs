@@ -508,6 +508,7 @@ impl App {
                 } else {
                     format!("carried row on line {name} is already sent")
                 });
+                self.flash.flash(format!("carried:{id}"));
             }
             Err(why) => self.notice = Some(format!("carry: {}", self.reason(&why))),
         }

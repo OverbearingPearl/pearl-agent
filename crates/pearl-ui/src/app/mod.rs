@@ -1711,6 +1711,15 @@ impl App {
             .and_then(|id| id.parse().ok())
     }
 
+    /// The carrier row the `C` key just landed on, while its one-second
+    /// flash is still alive. Its own key: a carrier is not a new line.
+    pub fn flashing_carrier(&self) -> Option<NodeId> {
+        self.flash
+            .active()
+            .and_then(|key| key.strip_prefix("carried:"))
+            .and_then(|id| id.parse().ok())
+    }
+
     /// A short line marker for the queue rule: focused line, plus the active
     /// target when new tasks are aimed at a different line.
     pub fn line_banner(&self) -> Option<String> {

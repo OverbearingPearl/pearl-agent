@@ -1791,6 +1791,29 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
             },
         );
     }
+    if let Some(id) = app.flashing_carrier()
+        && let Some(line) = queue.line_of(id).and_then(|at| queue.line(at))
+    {
+        let held = queue.with_task(id, |node| node.is_some_and(|n| n.held));
+        let badge = if held {
+            format!(" \u{21e2} line:{} {} ", line.name, HELD)
+        } else {
+            format!(" \u{21e2} line:{} ", line.name)
+        };
+        let width = crate::fit::width_of(&badge).min(area.width.saturating_sub(1) as usize) as u16;
+        let badge_line = Line::from(Span::styled(badge, style::marked()));
+        frame.render_widget(
+            Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+                paint::paragraph_line(buf, area, &badge_line, Style::default())
+            }),
+            Rect {
+                x: area.x.saturating_add(1),
+                y: area.y,
+                width,
+                height: 1,
+            },
+        );
+    }
     if let Some(overview) = overview {
         let overview_rect = Rect {
             x: inner.x,

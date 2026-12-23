@@ -3756,6 +3756,65 @@ fn the_big_c_key_lands_on_the_newest_carried_row() {
 }
 
 #[rstest]
+fn the_big_c_key_flashes_the_carried_row_on_its_line() {
+    let (mut app, run, _idle, other) = two_line_app();
+    let (source, _) = app
+        .queue
+        .place(
+            pearl_core::Request::task("the source row"),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    app.queue.focus_on(source).unwrap();
+    app.handle_key(key(KeyCode::Char('l')));
+    let wanted = app
+        .queue
+        .lines()
+        .iter()
+        .position(|l| l.id == other)
+        .expect("the other line is listed")
+        + 2;
+    while app.picker.unwrap_or(0) < wanted {
+        app.handle_key(key(KeyCode::Down));
+    }
+    app.handle_key(key(KeyCode::Char('c')));
+    let carried = app
+        .queue
+        .with_view_rows(|view| {
+            view.nodes()
+                .find(|n| n.carried_from == Some(source))
+                .map(|n| n.id)
+        })
+        .expect("no carried row was opened");
+    app.queue.focus_on(run).unwrap();
+    app.handle_key(key(KeyCode::Char('C')));
+    assert_eq!(app.flashing_carrier(), Some(carried));
+    let drawn = screen(&app, 100, 30);
+    let flash_line = drawn
+        .lines()
+        .find(|line| line.contains(" \u{21e2} line:"))
+        .expect("the carrier flash is not on screen");
+    assert!(
+        !flash_line.contains("\u{2442} line:"),
+        "the carrier flash borrowed the new-line glyph: {flash_line:?}"
+    );
+    assert!(
+        flash_line.contains("\u{22c4}"),
+        "the carrier flash did not say the row is held: {flash_line:?}"
+    );
+    // The badge sits on the box's own top edge, as the new-line flash does.
+    let marker = flash_line
+        .find("\u{21e2} line:")
+        .expect("the carrier flash lost its glyph");
+    let gap = &flash_line[..marker];
+    assert!(
+        gap.chars()
+            .all(|c| c == ' ' || c == '\u{2500}' || c == '\u{256d}'),
+        "the carrier flash left a stale character underneath it: {flash_line:?}"
+    );
+}
+
+#[rstest]
 fn the_big_c_key_says_so_when_nothing_waits() {
     let (mut app, _run, _idle, _other) = two_line_app();
     app.handle_key(key(KeyCode::Char('C')));
