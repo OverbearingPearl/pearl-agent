@@ -1170,3 +1170,63 @@ fn line_ownership_survives_serialization_and_old_snapshots_stay_manual() {
         "a legacy snapshot let Pearl reclaim a manual line"
     );
 }
+
+#[rstest]
+fn pending_auto_lines_are_pruned_only_when_unused_and_unbound() {
+    let q = Queue::new();
+    q.set_default_line("/work/rust", "/work/rust", "main", "abc");
+
+    let stale =
+        q.add_line(Line::new("stale", "/work/rust/gone", "", "pearl/stale", "", false).owned());
+    let manual = q.add_line(Line::new(
+        "manual",
+        "/work/rust/gone",
+        "",
+        "pearl/manual",
+        "",
+        false,
+    ));
+    let bound = q.add_line(
+        Line::new(
+            "bound",
+            "/work/rust/gone",
+            "/work/gone",
+            "pearl/bound",
+            "abc",
+            true,
+        )
+        .owned(),
+    );
+    let used =
+        q.add_line(Line::new("used", "/work/rust/gone", "", "pearl/used", "", false).owned());
+    let (row, _) = q
+        .place(Request::task("keep me").with_line(used), Position::Last)
+        .unwrap();
+    q.start(row).unwrap();
+    q.complete(row, "done").unwrap();
+    let merging =
+        q.add_line(Line::new("merging", "/work/rust/gone", "", "pearl/merging", "", false).owned());
+    assert!(q.request_merge(merging));
+
+    assert!(
+        q.prune_pending_line(stale).is_some(),
+        "an unused stale pending line was not pruned"
+    );
+    assert!(!q.has_line(stale));
+    assert!(
+        q.prune_pending_line(manual).is_none(),
+        "a manual line was pruned"
+    );
+    assert!(
+        q.prune_pending_line(bound).is_none(),
+        "a linked worktree line was pruned"
+    );
+    assert!(
+        q.prune_pending_line(used).is_none(),
+        "a line carrying a row was pruned"
+    );
+    assert!(
+        q.prune_pending_line(merging).is_none(),
+        "a line waiting to merge was pruned"
+    );
+}

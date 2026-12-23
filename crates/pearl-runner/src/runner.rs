@@ -1265,10 +1265,12 @@ impl<P: Provider + Sync> Runner<P> {
             return Ok(());
         }
         let root = PathBuf::from(&line.path);
-        if !root.is_dir() {
-            return Ok(());
-        }
-        if pearl_git::worktree::discover(&root).is_none() {
+        if !root.is_dir() || pearl_git::worktree::discover(&root).is_none() {
+            // A worktree that vanished has no row left to trigger release; try
+            // to clear the line if its branch is already safe to remove.
+            if line.linked {
+                self.release_line(line.id);
+            }
             return Ok(());
         }
         let title = self

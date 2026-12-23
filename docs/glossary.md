@@ -205,7 +205,10 @@ digits pick a numbered row directly; `Enter` chooses the highlighted one. `m`
 moves the focused row to the chosen line. Moving changes queue membership only
 -- commits already made stay on the old branch, and a running row is refused
 until it settles. A line created by the surface is reclaimed with its worktree
-and branch once its work has merged and no row on it is still active.
+and branch once its work has merged and no row on it is still active. An
+unused auto-provisioned submodule line is dropped when that submodule is no
+longer discovered under the launch root; a linked line with work still
+unmerged is kept.
 
 ### Pending line
 

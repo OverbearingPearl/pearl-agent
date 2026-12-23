@@ -35,3 +35,52 @@ fn submodules_get_one_pending_auto_line_and_second_launch_adds_none() {
     assert_eq!(line.branch, "pearl/sub");
     assert!(line.path.is_empty());
 }
+
+#[rstest]
+fn stale_auto_submodule_lines_are_pruned_when_the_submodule_disappears() {
+    let queue = pearl_core::Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let repos = vec![
+        ("rust".to_string(), std::path::PathBuf::from("/work/rust")),
+        (
+            "sub".to_string(),
+            std::path::PathBuf::from("/work/rust/sub"),
+        ),
+    ];
+    assert_eq!(pearl_agent::auto_lines(&queue, &repos), 1);
+    let line = queue.lines().into_iter().find(|l| l.name == "sub").unwrap();
+    assert!(line.owned, "auto-discovered submodule line was not owned");
+    let linked = queue.add_line(
+        pearl_core::Line::new(
+            "linked",
+            "/work/rust/gone",
+            "/work/rust/gone-wt",
+            "pearl/linked",
+            "",
+            true,
+        )
+        .owned(),
+    );
+    let manual = queue.add_line(pearl_core::Line::new(
+        "manual",
+        "/work/rust/gone",
+        "",
+        "pearl/manual",
+        "",
+        false,
+    ));
+    assert_eq!(
+        pearl_agent::auto_lines(&queue, &repos[..1]),
+        0,
+        "a gone submodule should not add a line"
+    );
+    assert!(
+        !queue.has_line(line.id),
+        "stale auto submodule line was not pruned"
+    );
+    assert!(
+        queue.has_line(linked),
+        "a linked worktree line was pruned before its work settled"
+    );
+    assert!(queue.has_line(manual), "a manually adopted line was pruned");
+}

@@ -760,6 +760,13 @@ impl Queue {
         self.tree().reclaimable_line(line)
     }
 
+    /// Remove an owned, unlinked pending line that no row or merge still
+    /// references. This is queue-only bookkeeping for placeholders whose
+    /// repository disappeared; no worktree or branch exists to release.
+    pub fn prune_pending_line(&self, line: NodeId) -> Option<Line> {
+        self.tree().prune_pending_line(line)
+    }
+
     /// Remove a reclaimed line from the queue while preserving its settled
     /// history rows by reassigning them to the default line. The caller must
     /// have already released the line's git worktree and branch safely.
@@ -1494,6 +1501,30 @@ impl Tree {
         {
             return None;
         }
+        Some(found)
+    }
+
+    /// Remove an unused, unlinked, Pearl-owned pending line. Rows, pending
+    /// merges, manually adopted lines and the default line all keep it.
+    fn prune_pending_line(&mut self, line: NodeId) -> Option<Line> {
+        let found = self.lines.iter().find(|held| held.id == line)?.clone();
+        if !found.owned || found.linked || !found.path.is_empty() {
+            return None;
+        }
+        let default = self
+            .default_line
+            .filter(|id| self.lines.iter().any(|held| held.id == *id))
+            .or_else(|| self.lines.first().map(|held| held.id));
+        if default == Some(line) {
+            return None;
+        }
+        if self.merges.iter().any(|merge| merge.line == line) {
+            return None;
+        }
+        if self.nodes.values().any(|node| node.line == Some(line)) {
+            return None;
+        }
+        self.lines.retain(|held| held.id != line);
         Some(found)
     }
 
