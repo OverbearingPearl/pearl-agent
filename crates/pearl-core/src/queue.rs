@@ -1296,7 +1296,7 @@ impl Queue {
 
     pub fn charge(&self, id: NodeId, bill: impl Into<pearl_cost::Bill>) {
         let bill = bill.into();
-        if let Some(node) = self.tree().list_mut(id) {
+        if let Some(node) = self.tree().list_mut_ephemeral(id) {
             node.cost.add(bill.cost);
             node.bills.push(bill);
         }
@@ -1311,13 +1311,13 @@ impl Queue {
     }
 
     pub fn folded(&self, id: NodeId) {
-        if let Some(node) = self.tree().list_mut(id) {
+        if let Some(node) = self.tree().list_mut_ephemeral(id) {
             node.cost.folded = node.cost.folded.saturating_add(1);
         }
     }
 
     pub fn window_full(&self, id: NodeId, rounds: usize) {
-        if let Some(node) = self.tree().list_mut(id) {
+        if let Some(node) = self.tree().list_mut_ephemeral(id) {
             node.cost.window_full = node.cost.window_full.saturating_add(1);
             node.cost.left_out = node.cost.left_out.saturating_add(rounds as u32);
         }
@@ -1862,8 +1862,9 @@ impl Tree {
         Some(node)
     }
 
-    /// For a visible field that is not serialized: `set_worked` moves the
-    /// running clock drawn on the row but does not alter the persistent list.
+    /// For a visible field that is not part of the standing list: the running
+    /// clock and the running cost total move the row cache but not the state
+    /// revision, so the journal watcher does not serialize every round.
     fn list_mut_ephemeral(&mut self, id: NodeId) -> Option<&mut Node> {
         if !self.nodes.contains_key(&id) {
             return None;

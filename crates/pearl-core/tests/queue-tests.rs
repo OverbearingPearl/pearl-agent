@@ -1382,6 +1382,9 @@ fn given_a_running_row_when_transient_fields_are_written_then_the_state_revision
     q.set_round_worked(id, std::time::Duration::from_millis(500));
     q.set_round_first(id, std::time::Duration::from_millis(200));
     q.set_worked(id, std::time::Duration::from_millis(1_500));
+    q.charge(id, pearl_cost::Cost::round(900, 40, 300));
+    q.folded(id);
+    q.window_full(id, 2);
 
     assert_eq!(
         q.state_revision(),
@@ -1394,7 +1397,6 @@ fn given_a_running_row_when_transient_fields_are_written_then_the_state_revision
         "a transient write failed to wake the event loop"
     );
 
-    q.charge(id, pearl_cost::Cost::round(900, 40, 300));
     let state_before = q.state_revision();
     let revision_before = q.revision();
     q.mark_round(id, pearl_cost::RoundOutcome::Exit(1));
@@ -1430,10 +1432,6 @@ fn given_a_serialized_field_when_it_is_written_then_the_state_revision_moves(
         }};
     }
 
-    moves_state!(
-        "charge",
-        q.charge(id, pearl_cost::Cost::round(900, 40, 300))
-    );
     moves_state!(
         "plan",
         q.plan_the_row(id, pearl_core::Plan::new(1, 2, 3)).unwrap()
