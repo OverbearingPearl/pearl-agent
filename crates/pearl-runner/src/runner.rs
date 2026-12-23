@@ -2104,8 +2104,10 @@ impl<P: Provider + Sync> Runner<P> {
                             .to_string();
                         let said = pearl_skills::answer(&root, &name);
                         self.store.append_answered(call.id.clone(), said.clone())?;
-                        tool_results[at] =
-                            Some(ChatMessage::tool_result(call.id.clone(), truncate_output(&said)));
+                        tool_results[at] = Some(ChatMessage::tool_result(
+                            call.id.clone(),
+                            truncate_output(&said),
+                        ));
                     }
                 }
                 {

@@ -1017,10 +1017,11 @@ nothing on purpose. On the log this was read from, a row ran 135 rounds and
 ### The prompt is short, and the prefix is stable
 
 The harness sends one short runtime statement: what the loop is, where the
-work stands, what the policy allows, where the project keeps its own
-conventions (`AGENTS.md`) and reusable task procedures
-(`.agents/skills/*/SKILL.md`), anywhere under the root, both named but not
-loaded, and how an answer ends. It does not prescribe a
+work stands, what the policy allows, the project's own conventions
+(the `AGENTS.md` words under the root and pearl's user-level file), the
+reusable task procedures on offer (`.pearl/skills/*/SKILL.md` and pearl's
+home, named by description while their bodies wait for the `skill` tool),
+and how an answer ends. It does not prescribe a
 plan, a set of moves, a reading strategy or a workflow. The model manages its
 own context. A fold stands in for rounds, never for the system statement: the
 runtime rules stay on the wire.

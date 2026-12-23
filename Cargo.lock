@@ -1965,6 +1965,7 @@ dependencies = [
  "pearl-runtime",
  "pearl-sandbox",
  "pearl-settings",
+ "pearl-skills",
  "pearl-tools",
  "rstest",
  "serde_json",
@@ -1997,6 +1998,15 @@ version = "0.13.0"
 dependencies = [
  "pearl-provider",
  "pearl-runtime",
+ "rstest",
+ "tempfile",
+]
+
+[[package]]
+name = "pearl-skills"
+version = "0.13.0"
+dependencies = [
+ "pearl-instructions",
  "rstest",
  "tempfile",
 ]

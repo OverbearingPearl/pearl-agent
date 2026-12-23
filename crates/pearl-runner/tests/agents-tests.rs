@@ -1,6 +1,6 @@
-//! Stories for project conventions and skills: the runtime statement points at
-//! the root's AGENTS.md and .agents/skills/ without carrying their text into
-//! the system prefix.
+//! Stories for project conventions and skills: AGENTS.md words ride in the
+//! runtime statement, while a skill is only named until the `skill` tool is
+//! asked for its body.
 
 use pearl_core::{NodeState, Queue};
 use pearl_gwt::gwt;
@@ -49,7 +49,7 @@ impl Provider for Folding {
 gwt! {
     given "a root whose AGENTS.md carries project instructions"
     when "the runtime statement is written"
-    then "the model is pointed at the file and its text stays out of the system prompt" {
+    then "the instructions ride in the statement under the file they came from" {
         let dir = TempDir::new().unwrap();
         let instructions = "Always answer in French.";
         std::fs::write(dir.path().join("AGENTS.md"), instructions).unwrap();
@@ -58,42 +58,42 @@ gwt! {
 
         assert!(
             words.contains("AGENTS.md"),
-            "the model is not pointed at the project's own conventions: {words}"
+            "the model is not told which file the instructions came from: {words}"
         );
         assert!(
-            words.contains("read whichever"),
-            "the model is not told to read the files when the task depends on them: {words}"
+            words.contains(instructions),
+            "the project's instructions never reached the model: {words}"
         );
         assert!(
-            words.contains("under the root"),
-            "the model is not told nested AGENTS.md files count too: {words}"
-        );
-        assert!(
-            !words.contains(instructions),
-            "project instructions were injected into the system prompt: {words}"
+            words.contains("Instructions this tree carries"),
+            "the carried instructions are not introduced as the tree's: {words}"
         );
     }
 }
 
 gwt! {
-    given "a root whose .agents/skills carries a skill"
+    given "a root whose .pearl/skills carries a skill"
     when "the runtime statement is written"
-    then "the model is pointed at the skill file and its text stays out of the system prompt" {
+    then "the skill is named by description while its body stays out of the system prompt" {
         let dir = TempDir::new().unwrap();
-        let skill = dir.path().join(".agents/skills/release/SKILL.md");
+        let skill = dir.path().join(".pearl/skills/release/SKILL.md");
         std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
         let procedure = "Bump the version, tag, and publish.";
-        std::fs::write(&skill, procedure).unwrap();
+        std::fs::write(
+            &skill,
+            "---\nname: release\ndescription: cut a release\n---\n".to_string() + procedure,
+        )
+        .unwrap();
 
         let words = ground::words(dir.path(), Policy::WorkspaceWrite, Network::Loopback);
 
         assert!(
-            words.contains(".agents/skills/"),
-            "the model is not pointed at the project's skills: {words}"
+            words.contains("release: cut a release"),
+            "the model is not told which skills are on offer: {words}"
         );
         assert!(
-            words.contains("SKILL.md"),
-            "the model is not told what a skill file is called: {words}"
+            words.contains("`skill` tool"),
+            "the model is not told how to ask for the skill's words: {words}"
         );
         assert!(
             !words.contains(procedure),
@@ -107,7 +107,7 @@ gwt! {
     async
     given "a row whose long history folds into a page"
     when "the request after the fold is sent"
-    then "the system statement with the AGENTS.md and skill pointer is still on the wire" {
+    then "the system statement naming AGENTS.md and the skill tool is still on the wire" {
         let dir = TempDir::new().unwrap();
         let settings = Settings::new("mock");
         settings.apply("window 40000").unwrap();
@@ -158,8 +158,8 @@ gwt! {
         assert_eq!(system.content, words);
         assert!(
             system.content.contains("AGENTS.md")
-                && system.content.contains(".agents/skills/*/SKILL.md"),
-            "the folded request lost the project pointer: {}",
+                && system.content.contains("`skill` tool"),
+            "the folded request lost the project conventions pointer: {}",
             system.content
         );
     }
