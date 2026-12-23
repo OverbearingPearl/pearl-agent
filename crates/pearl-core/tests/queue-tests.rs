@@ -1558,3 +1558,40 @@ fn given_zero_row_lines_when_empty_lines_are_listed_then_only_retireable_non_sub
     );
     assert_eq!(q.get(row).unwrap().line, Some(used));
 }
+
+#[rstest]
+fn given_a_submodule_sibling_when_empty_lines_are_listed_then_only_the_main_line_stays() {
+    let q = Queue::new();
+    let main = q.add_line(
+        Line::new("agent", "/work/rust/agent", "", "pearl/agent", "", false)
+            .owned()
+            .submodule(),
+    );
+    let sibling = q.add_line(
+        Line::new(
+            "agent-2",
+            "/work/rust/agent",
+            "/work/rust/agent-2",
+            "pearl/agent-2",
+            "",
+            true,
+        )
+        .owned()
+        .submodule(),
+    );
+
+    let ids: Vec<pearl_core::NodeId> = q.empty_lines().into_iter().map(|line| line.id).collect();
+    assert_eq!(
+        ids,
+        vec![sibling],
+        "a submodule sibling was hidden or the submodule's main line leaked"
+    );
+    assert!(
+        q.empty_line(main).is_none(),
+        "the submodule's main line was offered for retirement"
+    );
+    assert!(
+        q.empty_line(sibling).is_some(),
+        "an empty submodule sibling line was not offered for retirement"
+    );
+}

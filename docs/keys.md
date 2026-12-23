@@ -28,10 +28,12 @@ Automatic rules remove most manual line work:
 
 - Launch discovers one pending line per submodule (`line:<submodule>`,
   `branch:pearl/<submodule>`); its worktree is cut from that submodule's own
-  repository on first run. A submodule line is never removed, even when it is
-  empty: it always branches from the submodule's own repository. A line that
-  holds a row is kept after merge; an empty non-default, non-submodule line is
-  reclaimed once git proves its branch has landed and its checkout is clean.
+  repository on first run. A submodule's main line is never removed, even when
+  it is empty: it always branches from the submodule's own repository. A line
+  that holds a row is kept after merge; an empty non-default line outside a
+  submodule's main line -- including numbered submodule siblings such as
+  `agent-2` -- is reclaimed once git proves its branch has landed and its
+  checkout is clean.
 - A task text that names exactly one known submodule (by declared name or by
   path under the superproject) routes to that submodule's line, even when the
   superproject line was the target; a superproject line never writes into a

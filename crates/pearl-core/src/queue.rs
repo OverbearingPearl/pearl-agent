@@ -864,16 +864,19 @@ impl Queue {
         self.tree().prune_pending_line(line)
     }
 
-    /// Every non-default, non-submodule line that holds no row and has no
-    /// pending merge. The caller must prove through git that the line's
-    /// branch is already integrated (or gone) before retiring one; this list
-    /// does not touch the filesystem and never decides safety on its own.
+    /// Every non-default line that holds no row, has no pending merge, and is
+    /// not a submodule's main line. Numbered sibling lines of a submodule are
+    /// ordinary work lines and appear here once empty. The caller must prove
+    /// through git that the line's branch is already integrated (or gone)
+    /// before retiring one; this list does not touch the filesystem and never
+    /// decides safety on its own.
     pub fn empty_lines(&self) -> Vec<Line> {
         self.tree().empty_lines()
     }
 
     /// One line that may be retired without disturbing any row or merge, or
-    /// `None` when it is the default, a submodule line, or still in use.
+    /// `None` when it is the default, a submodule's main line, or still in
+    /// use.
     pub fn empty_line(&self, line: NodeId) -> Option<Line> {
         self.tree().empty_line(line)
     }
@@ -1843,8 +1846,8 @@ impl Tree {
         Some(found)
     }
 
-    /// Lines that hold nothing at all: not the default, not a submodule, no
-    /// row and no pending merge.
+    /// Lines that hold nothing at all: not the default, not a submodule's
+    /// main line, no row and no pending merge.
     fn empty_lines(&self) -> Vec<Line> {
         self.lines
             .iter()
@@ -1855,7 +1858,7 @@ impl Tree {
 
     fn empty_line(&self, line: NodeId) -> Option<Line> {
         let found = self.lines.iter().find(|held| held.id == line)?.clone();
-        if found.submodule {
+        if found.submodule && self.is_submodule_main_line(&found) {
             return None;
         }
         let default = self
@@ -1872,6 +1875,23 @@ impl Tree {
             return None;
         }
         Some(found)
+    }
+
+    /// Whether `line` is the primary line auto-discovered for a submodule.
+    /// A numbered sibling (`pearl-agent-2`, `pearl-agent-3`) works in the
+    /// same submodule repository but is an ordinary transient work line, so
+    /// it may be reclaimed once empty and merged. The primary line itself
+    /// always stays: it is the human's way back into that submodule.
+    fn is_submodule_main_line(&self, line: &Line) -> bool {
+        let Some((root, tail)) = line.name.rsplit_once('-') else {
+            return true;
+        };
+        let numbered = tail.parse::<u32>().is_ok_and(|n| n >= 2);
+        let has_root = numbered
+            && self.lines.iter().any(|other| {
+                other.id != line.id && other.name == root && same_repo(&other.repo, &line.repo)
+            });
+        !has_root
     }
 
     fn set_state(&mut self, id: NodeId, to: NodeState) -> Result<Event> {

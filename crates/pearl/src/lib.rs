@@ -589,8 +589,10 @@ pub fn auto_lines(queue: &Queue, repos: &[(String, std::path::PathBuf)]) -> usiz
     added
 }
 
-/// Retire every non-default, non-submodule work line that holds no row and
-/// whose branch is already integrated into its repository. Git is the judge:
+/// Retire every non-default work line outside a submodule's main line that
+/// holds no row and whose branch is already integrated into its repository.
+/// Numbered siblings of a submodule line are ordinary work lines and retire;
+/// the submodule's main line itself stays. Git is the judge:
 /// a missing branch, an ancestor branch, and a cherry-picked branch whose
 /// patch is already in HEAD all count as merged; a dirty checkout, an
 /// unmerged branch, or a worktree Pearl cannot prove safe is kept. This runs

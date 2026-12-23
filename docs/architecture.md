@@ -740,11 +740,13 @@ meaningful message from the diff when the call omits one, and the repository's
 commit-msg hook judges it. A row commits through Pearl's commit tool in its own
 line's worktree; it never commits on its own at row end, and a drop only
 takes the row off the list. Cleaning up a line's worktree stays conservative:
-Pearl reclaims an empty non-default, non-submodule line once git proves its
-branch has landed (an ancestor or an equivalent patch already in HEAD) and its
-checkout is clean; a launch sweep does the same for lines left empty by an
-earlier run, including snapshots from before `owned` existed. A line holding a
-row, a submodule line and the default line stay (ADRs 136-139, 142).
+Pearl reclaims an empty non-default line outside a submodule's main line once
+git proves its branch has landed (an ancestor or an equivalent patch already in
+HEAD) and its checkout is clean; a launch sweep does the same for lines left
+empty by an earlier run, including snapshots from before `owned` existed. A
+line holding a row, a submodule's main line and the default line stay, while
+numbered submodule siblings retire like any other transient work line
+(ADRs 136-139, 142).
 
 ### The screen goes where the attention is
 

@@ -209,9 +209,11 @@ moves the focused row to the chosen line. Moving changes queue membership only
 -- commits already made stay on the old branch, and a running row is refused
 until it settles. An empty line is reclaimed with its worktree
 and branch once git proves its work has merged (or its branch is gone) and the
-checkout is clean; a line that still holds a row keeps its worktree. A submodule
-line and the default line are never removed, even when empty or when a
-submodule is no longer discovered under the launch root.
+checkout is clean; a line that still holds a row keeps its worktree. A
+submodule's main line and the default line are never removed, even when empty
+or when a submodule is no longer discovered under the launch root. A numbered
+sibling of a submodule line is ordinary transient work and retires like any
+other empty merged line.
 
 ### Pending line
 

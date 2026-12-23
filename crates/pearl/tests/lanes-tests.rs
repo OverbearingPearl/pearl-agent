@@ -283,3 +283,59 @@ fn given_empty_mixed_lines_when_cleanup_runs_then_only_the_fully_merged_one_is_r
         let _ = pearl_git::testkit::git_out(dir.path(), &["worktree", "remove", "--force", &text]);
     }
 }
+
+#[rstest]
+fn given_an_empty_submodule_sibling_when_cleanup_runs_then_it_retires_but_the_main_line_stays() {
+    let dir = repo();
+    let sibling_path = worktree(&dir, "sub-2");
+
+    let queue = Queue::new();
+    queue.set_default_line(
+        &dir.path().to_string_lossy(),
+        &dir.path().to_string_lossy(),
+        "main",
+        &pearl_git::worktree::head_sha(dir.path()).unwrap_or_default(),
+    );
+    let main_line = queue.add_line(
+        pearl_core::Line::new(
+            "sub",
+            dir.path().to_string_lossy(),
+            "",
+            "pearl/sub",
+            "",
+            false,
+        )
+        .owned()
+        .submodule(),
+    );
+    let sibling_line = queue.add_line(
+        pearl_core::Line::new(
+            "sub-2",
+            dir.path().to_string_lossy(),
+            sibling_path.to_string_lossy(),
+            "sub-2",
+            "",
+            true,
+        )
+        .owned()
+        .submodule(),
+    );
+
+    assert_eq!(
+        pearl_agent::cleanup_empty_lines(&queue),
+        1,
+        "cleanup did not retire exactly the empty submodule sibling"
+    );
+    assert!(
+        queue.has_line(main_line),
+        "cleanup dropped the submodule's main line"
+    );
+    assert!(
+        !queue.has_line(sibling_line),
+        "cleanup kept an empty merged submodule sibling"
+    );
+    assert!(
+        !sibling_path.exists(),
+        "cleanup kept the submodule sibling's worktree"
+    );
+}
