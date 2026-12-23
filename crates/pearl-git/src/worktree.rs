@@ -36,19 +36,35 @@ const PLACEHOLDER_NAME: &str = "pearl";
 const PLACEHOLDER_EMAIL: &str = "pearl@localhost";
 
 fn identity(dir: &Path) -> (String, String) {
-    let read = |key: &str| -> Option<String> {
-        let out = crate::command()
-            .arg("-C")
-            .arg(dir)
-            .args(["config", "--get", key])
-            .output()
-            .ok()?;
-        let said = text(&out);
-        if said.is_empty() { None } else { Some(said) }
-    };
+    let mut name = None;
+    let mut email = None;
+    if let Ok(out) = crate::command()
+        .arg("-C")
+        .arg(dir)
+        .args(["config", "-z", "--get-regexp", r"^user\.(name|email)$"])
+        .output()
+    {
+        if out.status.success() {
+            for entry in out.stdout.split(|byte| *byte == 0) {
+                let Some(at) = entry.iter().position(|byte| *byte == b'\n') else {
+                    continue;
+                };
+                let key = &entry[..at];
+                let value = String::from_utf8_lossy(&entry[at + 1..]).trim().to_string();
+                // A later empty value is the effective one: it overrides an
+                // earlier global, exactly as `git config --get` would.
+                let value = (!value.is_empty()).then_some(value);
+                if key == b"user.name" {
+                    name = value;
+                } else if key == b"user.email" {
+                    email = value;
+                }
+            }
+        }
+    }
     (
-        read("user.name").unwrap_or_else(|| PLACEHOLDER_NAME.to_string()),
-        read("user.email").unwrap_or_else(|| PLACEHOLDER_EMAIL.to_string()),
+        name.unwrap_or_else(|| PLACEHOLDER_NAME.to_string()),
+        email.unwrap_or_else(|| PLACEHOLDER_EMAIL.to_string()),
     )
 }
 
@@ -64,9 +80,45 @@ fn git(dir: &Path, args: &[&str]) -> io::Result<Output> {
     git_command(dir).args(args).output()
 }
 
-/// A git command that may create a commit. The repository's configured
-/// identity is passed explicitly so a bare repository still gets a stable
-/// author, and only the commands that write commits pay for reading it.
+/// The errors git prints when it cannot find an author or committer. They
+/// arrive before hooks run, so a plain commit that fails this way can be
+/// retried with Pearl's stable fallback identity.
+fn identity_missing(out: &Output) -> bool {
+    if out.status.success() {
+        return false;
+    }
+    let said = String::from_utf8_lossy(&out.stderr);
+    said.contains("Author identity unknown")
+        || said.contains("Committer identity unknown")
+        || said.contains("fatal: empty ident name")
+        || said.contains("fatal: unable to auto-detect email address")
+        || said.contains("fatal: no email was given and auto-detection is disabled")
+}
+
+/// Run a git command that may create a commit, letting git resolve the
+/// configured or detected identity itself. Only when git has no identity at
+/// all does it retry with the effective config or Pearl's stable placeholder.
+fn commit_with_identity(dir: &Path, args: &[&str]) -> io::Result<Output> {
+    let out = git(dir, args)?;
+    if !identity_missing(&out) {
+        return Ok(out);
+    }
+    let (name, email) = identity(dir);
+    let mut command = crate::command();
+    command
+        .arg("-c")
+        .arg(format!("user.name={name}"))
+        .arg("-c")
+        .arg(format!("user.email={email}"))
+        .arg("-C")
+        .arg(dir)
+        .args(args);
+    command.output()
+}
+
+/// A git command that may create commits through a rebase. Its identity is
+/// resolved before the first process because a failed rebase leaves state that
+/// a blind retry would mistake for staged work.
 fn git_with_identity(dir: &Path, args: &[&str]) -> io::Result<Output> {
     let (name, email) = identity(dir);
     let mut command = crate::command();
@@ -223,21 +275,31 @@ fn read_ref(gitdir: &Path, shared: &Path, name: &str, depth: u8) -> RefRead {
     }
     for base in [gitdir, shared] {
         let path = base.join(name);
-        if let Ok(body) = std::fs::read_to_string(&path) {
-            let body = body.trim();
-            if let Some(target) = body.strip_prefix("ref:") {
-                return read_ref(gitdir, shared, target.trim(), depth + 1);
+        match std::fs::read_to_string(&path) {
+            Ok(body) => {
+                let body = body.trim();
+                if let Some(target) = body.strip_prefix("ref:") {
+                    return read_ref(gitdir, shared, target.trim(), depth + 1);
+                }
+                return if is_commit_id(body) {
+                    RefRead::Commit(body.to_string())
+                } else {
+                    RefRead::Unreadable
+                };
             }
-            return if is_commit_id(body) {
-                RefRead::Commit(body.to_string())
-            } else {
-                RefRead::Unreadable
-            };
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return RefRead::Unreadable,
         }
     }
+    let mut unreadable = false;
     for base in [shared, gitdir] {
-        let Ok(body) = std::fs::read_to_string(base.join("packed-refs")) else {
-            continue;
+        let body = match std::fs::read_to_string(base.join("packed-refs")) {
+            Ok(body) => body,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => {
+                unreadable = true;
+                continue;
+            }
         };
         for line in body.lines() {
             if line.starts_with('#') || line.starts_with('^') {
@@ -256,7 +318,11 @@ fn read_ref(gitdir: &Path, shared: &Path, name: &str, depth: u8) -> RefRead {
             }
         }
     }
-    RefRead::Missing
+    if unreadable {
+        RefRead::Unreadable
+    } else {
+        RefRead::Missing
+    }
 }
 
 /// `HEAD` read from the filesystem: `Some(Some(sha))` is a commit,
@@ -287,6 +353,60 @@ fn read_branch(dir: &Path) -> Option<String> {
         return (!name.is_empty()).then(|| name.to_string());
     }
     is_commit_id(body).then(|| body[..7].to_string())
+}
+
+/// A local branch commit read from the ref files, or `None` when the layout is
+/// unusual enough to ask git.
+fn branch_commit(dir: &Path, branch: &str) -> Option<String> {
+    if !dir.is_dir() || branch.is_empty() {
+        return None;
+    }
+    let gitdir = checkout_git_dir(dir)?;
+    let shared = shared_git_dir(&gitdir);
+    match read_ref(&gitdir, &shared, &format!("refs/heads/{branch}"), 0) {
+        RefRead::Commit(sha) => Some(sha),
+        RefRead::Missing | RefRead::Unreadable => None,
+    }
+}
+
+/// Whether a local branch exists, or `None` when the layout is unusual enough
+/// to ask git.
+fn branch_exists(dir: &Path, branch: &str) -> Option<bool> {
+    if !dir.is_dir() || branch.is_empty() {
+        return None;
+    }
+    let gitdir = checkout_git_dir(dir)?;
+    let shared = shared_git_dir(&gitdir);
+    match read_ref(&gitdir, &shared, &format!("refs/heads/{branch}"), 0) {
+        RefRead::Commit(_) => Some(true),
+        RefRead::Missing => Some(false),
+        RefRead::Unreadable => None,
+    }
+}
+
+/// Whether a branch exists, falling back to git for unusual checkouts.
+fn branch_ref_exists(repo: &Path, branch: &str) -> io::Result<bool> {
+    if let Some(exists) = branch_exists(repo, branch) {
+        return Ok(exists);
+    }
+    let out = git(
+        repo,
+        &[
+            "show-ref",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ],
+    )?;
+    Ok(out.status.success())
+}
+
+/// The commit named by `MERGE_HEAD`, read from the checkout's git directory.
+fn merge_head(dir: &Path) -> Option<String> {
+    let gitdir = checkout_git_dir(dir)?;
+    let body = std::fs::read_to_string(gitdir.join("MERGE_HEAD")).ok()?;
+    let sha = body.trim();
+    is_commit_id(sha).then(|| sha.to_string())
 }
 
 /// The `HEAD` commit of a checkout, or `None` before its first commit.
@@ -637,22 +757,26 @@ pub fn abort_merge(root: &Path) -> io::Result<()> {
 /// staged and left for a row to commit through Pearl's commit tool, and a
 /// conflict leaves the merge in progress for a resolve row.
 pub fn merge_into_main(main_root: &Path, branch: &str) -> io::Result<MergeOutcome> {
-    let out = git(
-        main_root,
-        &["rev-parse", "--verify", &format!("{branch}^{{commit}}")],
-    )?;
-    if !out.status.success() {
-        return Err(failed("cannot read the line's branch", &out));
-    }
-    let branch_head = text(&out);
+    let branch_head = match branch_commit(main_root, branch) {
+        Some(sha) => sha,
+        None => {
+            let out = git(
+                main_root,
+                &["rev-parse", "--verify", &format!("{branch}^{{commit}}")],
+            )?;
+            if !out.status.success() {
+                return Err(failed("cannot read the line's branch", &out));
+            }
+            text(&out)
+        }
+    };
     if in_merge(main_root) {
         if rebasing(main_root) {
             return Err(io::Error::other(
                 "a rebase is in progress in the repository; pearl leaves it to the human",
             ));
         }
-        let merge_head = git(main_root, &["rev-parse", "--verify", "MERGE_HEAD"])?;
-        if !merge_head.status.success() || text(&merge_head) != branch_head {
+        if merge_head(main_root).as_deref() != Some(branch_head.as_str()) {
             return Err(io::Error::other(
                 "a different merge is in progress in the repository",
             ));
@@ -662,6 +786,9 @@ pub fn merge_into_main(main_root: &Path, branch: &str) -> io::Result<MergeOutcom
             return Ok(MergeOutcome::NeedsCommit);
         }
         return Ok(MergeOutcome::Conflicts(conflicts));
+    }
+    if head_sha(main_root).as_deref() == Some(branch_head.as_str()) {
+        return Ok(MergeOutcome::UpToDate);
     }
     let contained = git(
         main_root,
@@ -699,16 +826,33 @@ pub fn merge_into_main(main_root: &Path, branch: &str) -> io::Result<MergeOutcom
 /// progress is committed whole with `message`, so git records the merge and
 /// runs the repository's commit-msg hook against the message the model wrote.
 pub fn commit_paths(root: &Path, message: &str, paths: &[String]) -> io::Result<CommitOutcome> {
+    commit_paths_with_links(root, message, paths, None)
+}
+
+/// Like [`commit_paths`], when the caller already knows the checkout's
+/// gitlinks. A row that already read them avoids a `git ls-files` process
+/// just to commit its own paths.
+pub fn commit_paths_with_links(
+    root: &Path,
+    message: &str,
+    paths: &[String],
+    links: Option<&[String]>,
+) -> io::Result<CommitOutcome> {
     if in_merge(root) {
         return commit_merge_in_progress(root, message);
     }
-    let links = gitlinks(root);
-    let ignored = ignored_paths(root, paths);
+    let owned;
+    let links: &[String] = match links {
+        Some(links) => links,
+        None => {
+            owned = gitlinks(root);
+            &owned
+        }
+    };
     let mut wanted: Vec<&str> = Vec::new();
     for path in paths {
         let path = path.as_str();
         if path.is_empty()
-            || ignored.iter().any(|i| i == path)
             || links
                 .iter()
                 .any(|l| path == l || path.starts_with(&format!("{l}/")))
@@ -716,46 +860,62 @@ pub fn commit_paths(root: &Path, message: &str, paths: &[String]) -> io::Result<
         {
             continue;
         }
-        let out = git(root, &["add", "--", path])?;
-        if !out.status.success() {
-            return Err(failed("cannot stage the row's changes", &out));
-        }
         wanted.push(path);
     }
     if wanted.is_empty() {
-        // Every path the row named is one git refuses to track: saying the tree
-        // matches HEAD would tell the row its work is saved when nothing was.
+        return Ok(CommitOutcome::Empty);
+    }
+    // Ignored paths make `git add` fail, but that is the rare case: try the
+    // batch first and only ask `check-ignore` when git refuses it.
+    let mut ignored: Vec<String> = Vec::new();
+    loop {
+        let mut add = vec!["add", "--"];
+        add.extend(wanted.iter().copied());
+        let out = git(root, &add)?;
+        if out.status.success() {
+            break;
+        }
         if !ignored.is_empty() {
+            return Err(failed("cannot stage the row's changes", &out));
+        }
+        let asked: Vec<String> = wanted.iter().map(|path| path.to_string()).collect();
+        ignored = ignored_paths(root, &asked);
+        if ignored.is_empty() {
+            return Err(failed("cannot stage the row's changes", &out));
+        }
+        wanted.retain(|path| !ignored.iter().any(|i| i == path));
+        if wanted.is_empty() {
+            // Every path the row named is one git refuses to track: saying the
+            // tree matches HEAD would tell the row its work is saved when
+            // nothing was.
             return Err(io::Error::other(format!(
                 "nothing to commit: git ignores {} — work inside an ignored path is not \
                  tracked and will not reach the branch",
                 ignored.join(", ")
             )));
         }
-        return Ok(CommitOutcome::Empty);
     }
     let mut diff = vec!["diff", "--cached", "--name-only", "--"];
     diff.extend(wanted.iter().copied());
     let staged = git(root, &diff)?;
-    if staged.status.success() && text(&staged).is_empty() {
+    if !staged.status.success() {
+        return Err(failed("cannot read the row's staged changes", &staged));
+    }
+    let names: Vec<String> = text(&staged)
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect();
+    if names.is_empty() {
         return Ok(CommitOutcome::Empty);
     }
     let mut command = vec!["commit", "-m", message, "--"];
     command.extend(wanted.iter().copied());
-    let out = git_with_identity(root, &command)?;
+    let out = commit_with_identity(root, &command)?;
     if !out.status.success() {
         return Err(failed("cannot commit the row's changes", &out));
     }
     let head = head_sha(root).unwrap_or_default();
-    let names = git(root, &["show", "--name-only", "--pretty=format:", "HEAD"])
-        .map(|out| {
-            text(&out)
-                .lines()
-                .filter(|l| !l.is_empty())
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
     Ok(CommitOutcome::Committed { head, paths: names })
 }
 
@@ -791,7 +951,7 @@ fn commit_merge_in_progress(root: &Path, message: &str) -> io::Result<CommitOutc
             return Err(failed("cannot continue the rebase", &out));
         }
         let paths = staged_paths(root);
-        let out = git_with_identity(root, &["commit", "-m", message])?;
+        let out = commit_with_identity(root, &["commit", "-m", message])?;
         if !out.status.success() {
             return Err(failed("cannot commit the resolved merge", &out));
         }
@@ -803,7 +963,7 @@ fn commit_merge_in_progress(root: &Path, message: &str) -> io::Result<CommitOutc
         return Ok(CommitOutcome::Committed { head, paths });
     }
     let paths = staged_paths(root);
-    let out = git_with_identity(root, &["commit", "-m", message])?;
+    let out = commit_with_identity(root, &["commit", "-m", message])?;
     if !out.status.success() {
         return Err(failed("cannot commit the merge", &out));
     }
@@ -1055,11 +1215,7 @@ pub fn release_line_worktree(repo: &Path, path: &Path, branch: &str) -> io::Resu
         return Ok(false);
     }
     let branch_ref = format!("refs/heads/{branch}");
-    let branch_exists = git(&repo, &["show-ref", "--verify", "--quiet", &branch_ref])?
-        .status
-        .success();
-
-    if !branch_exists {
+    if !branch_ref_exists(&repo, branch)? {
         if requested_present {
             return Ok(false);
         }
@@ -1171,17 +1327,7 @@ pub fn create_worktree(repo: &Path, slug: &str, branch: &str, base: &str) -> io:
         return Ok(path);
     }
     let path_text = path.to_string_lossy().to_string();
-    let exists = git(
-        &repo,
-        &[
-            "show-ref",
-            "--verify",
-            "--quiet",
-            &format!("refs/heads/{branch}"),
-        ],
-    )?
-    .status
-    .success();
+    let exists = branch_ref_exists(&repo, branch)?;
     let out = if exists {
         git(&repo, &["worktree", "add", "-q", &path_text, branch])?
     } else {

@@ -7,8 +7,8 @@
 use pearl_git::testkit::{commit_count, git, git_out, repo, repo_ignoring, worktree};
 use pearl_git::worktree::{
     CommitOutcome, MergeOutcome, SyncOutcome, change_summary, commit_paths, commit_worktree,
-    conflict_paths, dirty_paths, discover, head_sha, in_merge, is_checkout, merge_into_main,
-    release_line_worktree, require, sync_from_main,
+    conflict_paths, create_worktree, dirty_paths, discover, head_sha, in_merge, is_checkout,
+    merge_into_main, release_line_worktree, require, sync_from_main,
 };
 use rstest::rstest;
 use std::path::Path;
@@ -212,6 +212,51 @@ fn given_an_ignored_path_beside_row_work_when_committed_then_the_rest_still_land
     };
     assert_eq!(paths, ["a.txt"]);
     assert_eq!(commit_count(dir.path()), 2);
+}
+
+#[rstest]
+fn given_an_empty_local_identity_when_a_row_commits_then_pearl_authors_the_commit() {
+    let dir = repo();
+    git(dir.path(), &["config", "user.name", ""]);
+    git(dir.path(), &["config", "user.email", ""]);
+    git(dir.path(), &["config", "user.useConfigOnly", "true"]);
+    std::fs::write(dir.path().join("a.txt"), "row work").unwrap();
+
+    let outcome = commit_paths(dir.path(), "row: work", &[String::from("a.txt")])
+        .expect("a repo with an empty local identity should use Pearl's stable identity");
+    assert!(
+        matches!(outcome, CommitOutcome::Committed { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        git_tip(dir.path(), &["log", "-1", "--format=%an <%ae>"]),
+        "pearl <pearl@localhost>"
+    );
+}
+
+#[rstest]
+fn given_a_packed_line_branch_when_a_worktree_is_created_then_that_branch_is_checked_out() {
+    let dir = repo();
+    git(dir.path(), &["branch", "line-packed"]);
+    git(dir.path(), &["pack-refs", "--all"]);
+
+    let path = create_worktree(dir.path(), "packed", "line-packed", "HEAD")
+        .expect("a branch stored in packed-refs was mistaken for a missing branch");
+    assert_eq!(
+        git(&path, &["branch", "--show-current"]),
+        "line-packed",
+        "the worktree did not check out the existing branch"
+    );
+    remove_worktree_for_test(&dir, &path, "line-packed");
+}
+
+#[rstest]
+fn given_no_line_branch_when_a_worktree_is_created_then_a_new_branch_is_made() {
+    let dir = repo();
+    let path = create_worktree(dir.path(), "fresh", "line-fresh", "HEAD")
+        .expect("a missing branch should be created for the line");
+    assert_eq!(git(&path, &["branch", "--show-current"]), "line-fresh");
+    remove_worktree_for_test(&dir, &path, "line-fresh");
 }
 
 #[rstest]
