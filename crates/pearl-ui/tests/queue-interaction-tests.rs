@@ -3961,3 +3961,70 @@ fn the_line_picker_marks_the_human_lines_apart_from_the_pearl_ones() {
         );
     }
 }
+
+#[rstest]
+fn the_report_ends_on_a_rule_that_says_so_in_the_middle() {
+    let queue = Queue::new();
+    let (id, _) = queue.append("summarize the project");
+    queue.start(id).unwrap();
+    queue.complete(id, "the answer").unwrap();
+    let app = App::new(queue);
+
+    let report = pearl_ui::report_lines(&app, 60);
+    let rows: Vec<String> = report
+        .iter()
+        .map(|line| {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        })
+        .collect();
+    let at = rows
+        .iter()
+        .position(|row| row.contains("END OF REPORT"))
+        .unwrap_or_else(|| panic!("the report said nothing about its end:\n{rows:#?}"));
+    let row = &rows[at];
+    let label = row
+        .find("END OF REPORT")
+        .expect("the end mark names itself");
+    let before = row[..label].chars().filter(|c| *c == '━').count();
+    let after = row[label + "END OF REPORT".len()..]
+        .chars()
+        .filter(|c| *c == '━')
+        .count();
+    assert!(
+        before.abs_diff(after) <= 1,
+        "the end mark is not set into the middle of its rule: {row:?}"
+    );
+    assert!(
+        row.chars()
+            .all(|c| c == '━' || c.is_ascii_uppercase() || c == ' '),
+        "the end mark is not a rule of capitals: {row:?}"
+    );
+
+    // `Line::styled` puts the style on the line, not the span, so both are
+    // read here: a story that looked only at the span saw a plain row.
+    let style = report[at].style.add_modifier;
+    assert!(
+        style.contains(ratatui::style::Modifier::BOLD)
+            && style.contains(ratatui::style::Modifier::UNDERLINED),
+        "the end mark is drawn as quietly as the rule it replaced: {style:?}"
+    );
+
+    // No width cuts the label in half: a report too narrow for the words keeps
+    // the rule alone, so the row never overflows the pane it is drawn in.
+    for width in [20usize, 40, 60, 100] {
+        let narrow = pearl_ui::report_lines(&app, width);
+        let last = narrow.last().expect("a settled report ends on a row");
+        let text: String = last
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert!(
+            pearl_tui::fit::width_of(&text) <= width,
+            "the end mark overflowed a {width}-column report: {text:?}"
+        );
+    }
+}

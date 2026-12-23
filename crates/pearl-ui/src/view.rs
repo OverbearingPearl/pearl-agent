@@ -895,17 +895,36 @@ fn lay_out(
         }
     }
     if settled {
-        // The answer is over. Without a mark the eye kept scrolling for a
-        // sentence that was not coming: a heavy rule, unlike the light
-        // `── ` the panes open with, so the end is told apart from a heading.
         lines.push(Line::default());
-        let heavy = format!("━{}━ end ━", "━".repeat(width.saturating_sub(8)));
-        lines.push(Line::styled(
-            crate::fit::head(&heavy, width.max(1)),
-            style::border(),
-        ));
+        lines.push(end_of_report(width.max(1)));
     }
     (lines, settled.then_some(answer_at))
+}
+
+/// The mark that closes a settled report: a heavy rule with `END OF REPORT`
+/// set into the middle of it.
+///
+/// It used to be a dim rule with a lowercase `end` in the right half, and a
+/// quiet grey rule is a line the eye scrolls straight past -- which is the
+/// one thing an end mark must not be. The words now sit in the middle of the
+/// rule and are capitals, because nothing after this line is prose, and the
+/// whole row carries weight, an underline and the accent hue: the attribute
+/// survives a monochrome terminal, the hue reads at a glance on a colour one.
+///
+/// A screen too narrow for the label keeps the rule alone rather than a cut
+/// sentence.
+fn end_of_report(width: usize) -> Line<'static> {
+    const LABEL: &str = " END OF REPORT ";
+    let label = crate::fit::width_of(LABEL);
+    let rule = width.saturating_sub(label);
+    let drawn = if rule < 4 {
+        "━".repeat(width)
+    } else {
+        let left = rule / 2;
+        let right = rule - left;
+        format!("{}{LABEL}{}", "━".repeat(left), "━".repeat(right))
+    };
+    Line::styled(drawn, style::typed())
 }
 
 /// Where the report's window starts, in document rows. One function, because
