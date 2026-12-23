@@ -52,8 +52,7 @@ fn given_a_source_whose_own_line_is_named_when_offers_are_read_then_its_line_is_
 }
 
 #[rstest]
-fn given_an_answer_that_names_more_lines_than_the_keys_when_offers_are_read_then_three_are_offered()
-{
+fn given_an_answer_that_names_more_lines_than_the_keys_when_offers_are_read_then_all_are_offered() {
     let alpha = line("alpha", "/repo");
     let lines = vec![
         alpha.clone(),
@@ -65,7 +64,7 @@ fn given_an_answer_that_names_more_lines_than_the_keys_when_offers_are_read_then
     let answer = "/one-wt then /two-wt then /three-wt then /four-wt";
     let found = offers(&row(Some(alpha.id), answer), &lines);
     let names: Vec<&str> = found.iter().map(|offer| offer.name.as_str()).collect();
-    assert_eq!(names, vec!["one", "two", "three"]);
+    assert_eq!(names, vec!["one", "two", "three", "four"]);
 }
 
 #[rstest]

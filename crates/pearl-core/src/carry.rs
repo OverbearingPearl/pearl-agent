@@ -11,7 +11,7 @@
 //! held until a human presses `␠`, so a wrong guess costs one keystroke rather
 //! than a round.
 
-use crate::next::{self, MOST};
+use crate::next;
 use crate::{Line, Node, NodeId};
 
 /// How much of a title an offer keeps, in characters.
@@ -28,7 +28,7 @@ pub struct Offer {
     pub title: String,
 }
 
-/// The other lines `node`'s answer points at, at most [`MOST`].
+/// The other lines `node`'s answer points at, every one of them.
 ///
 /// The order is where the answer mentions them, so the first line the answer
 /// named is the first offer the human is asked about. A line whose worktree
@@ -75,7 +75,6 @@ pub fn offers(node: &Node, lines: &[Line]) -> Vec<Offer> {
         .collect();
     let title = title(node.result.as_deref(), &node.title);
     kept.into_iter()
-        .take(MOST)
         .map(|hit| Offer {
             line: hit.line.id,
             name: hit.line.name.clone(),
