@@ -1,6 +1,6 @@
 ---
 name: halve
-description: Re-establish the baseline from the current state, then halve code volume, latency, startup time, resource use, jank, token cost, the JSONL log and `make test` time, with docs, glossary and tests updated in the same pass.
+description: Re-establish the baseline from the current state, then halve code volume, latency, startup time, resource use, jank, token cost, the JSONL log and `make test` time on every platform, Windows included, with docs, glossary and tests updated in the same pass.
 ---
 
 # Halve the system
@@ -8,7 +8,8 @@ description: Re-establish the baseline from the current state, then halve code v
 Use when the task asks for a whole-system efficiency pass: half the code, half
 the cost, half the startup wait, half the test time, half the resources, twice
 the speed and smoothness, a smaller log. Every axis is a promise with a number
-behind it, not a direction.
+behind it, not a direction. The promise holds on Windows as well as on macOS
+and Linux; a Windows user must not pay for a Unix win.
 
 ## 1. Re-establish the baseline first
 
@@ -42,6 +43,10 @@ number. Record the command and the number for each axis:
   `cargo nextest run --workspace --timings` so the baseline points at the few
   minutes that can actually be cut. Record build time separately from test time
   when the gate spends most of its minutes compiling.
+- **Platforms**: take each axis per platform where it differs -- Windows beside
+  macOS and Linux -- and write the platform and sample next to every number.
+  Windows git, process starts, filesystem metadata and antivirus scans cost
+  more, so a Unix reading does not stand in for a Windows one.
 
 If an axis has no meter yet, build the smallest reading first and put it in the
 baseline. Keep the baseline in a scratch note; every later number is read
@@ -62,8 +67,9 @@ against it.
 7. **Token cost −50%**.
 8. **JSONL log smaller**: cut its size further for the same work.
 
-One axis moving at the expense of another does not count. Re-measure after each
-round of change and compare against the baseline.
+One axis moving at the expense of another does not count, and a number won on
+macOS or Linux by making Windows slower, later or smaller is not a win.
+Re-measure after each round of change and compare against the baseline.
 
 ### Code volume
 
@@ -222,6 +228,42 @@ Means include, but are not limited to:
 - Pack large text, store references instead of duplicating blobs, keep the
   index separate, and make each entry carry only what a reader needs.
 - Compare bytes for the same work, not a log that now records less.
+
+### Windows
+
+Windows is a shipped platform, not an afterthought. Its process start, git and
+filesystem calls are the slowest of the three, so it is where a change aimed at
+macOS or Linux quietly shows the person a stutter. Hold the same targets there
+and measure them there.
+
+- **Batch git and process work.** A `CreateProcess` costs tens of milliseconds
+  and Git for Windows adds shell startup and index refresh on every call; a git
+  probe per row, per key or per frame that looks free on Unix is a visible wait
+  on Windows. Prefer one git call that answers everything (for example one
+  `status --porcelain=v2` plus `rev-parse`), cache the answer, invalidate by
+  timestamp, and keep git off the startup path and the UI thread.
+- **Pay nothing before the first frame.** Antivirus scans fresh binaries and
+  files, directory walks over many small files are slower, and a rebuild or a
+  version/config probe costs more than it does elsewhere. Do one pass, cache it
+  and defer the rest to a worker; a startup win that only moves work onto the
+  first keypress fails smoothness on Windows.
+- **Scope platform overrides, never lift Windows limits.** When Windows forces
+  a setting -- this repo's `.config/nextest.toml` runs every platform at
+  `test-threads = 2` because Windows child starts hit `STATUS_DLL_INIT_FAILED`
+  -- put the cap behind a Windows-only override or test group instead of
+  throttling every platform, and never raise the Windows cap to chase a Unix
+  number. Keep `cfg(windows)` and `cfg(unix)` branches small and covered on the
+  side that runs them.
+- **Paths, shells and handles differ.** Case-insensitive directories, long-path
+  limits, `\` separators, `PATHEXT`/`.exe`, CRLF, `USERPROFILE` and `APPDATA`
+  beside `HOME`, no `fork`, no POSIX signals, and a rename over an open file
+  fails. Build paths with `Path`, close handles before rename or delete, quote
+  for `cmd` as well as a POSIX shell, and write the Windows spelling of a path
+  or line ending in the story that depends on it.
+- **Do not buy a number with Windows.** No story deleted, skipped, ignored or
+  hidden behind `cfg(not(windows))` to reach a code-volume or test-time target;
+  a Windows failure is a failure, not a quirk. Report the Windows sample and
+  platform beside the others, and say `None` when it was not measured.
 
 ## 3. Docs, glossary and tests in the same change
 
