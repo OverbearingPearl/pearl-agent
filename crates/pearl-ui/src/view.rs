@@ -334,12 +334,7 @@ fn bill_line(number: usize, paid: &Bill, width: usize) -> Line<'static> {
 /// column a bill ends in, but says `so far` rather than showing tokens nobody
 /// has billed yet: the number is the human's wait, not a charge.
 fn live_line(number: usize, ms: u64, first: Option<u64>, width: usize) -> String {
-    let seconds = ms / 1_000;
-    let time = if seconds < 60 {
-        format!("{seconds}s")
-    } else {
-        format!("{}m{:02}s", seconds / 60, seconds % 60)
-    };
+    let time = pearl_cost::duration_seconds(ms);
     let reading = match first {
         Some(ttft) => format!("{time} so far · first {:.1}s", ttft as f64 / 1000.0),
         None => format!("{time} so far"),

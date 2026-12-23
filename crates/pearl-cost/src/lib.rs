@@ -229,7 +229,7 @@ impl Cost {
     /// A live row's reading, counted in whole seconds: a list row redrawn ten
     /// times a second for a tenth nobody reads would re-lay the list with it.
     pub fn describe_time_seconds(&self) -> String {
-        seconds(self.ms)
+        duration_seconds(self.ms)
     }
 
     /// The live-row twin of `describe`, with the wait in whole seconds.
@@ -238,7 +238,7 @@ impl Cost {
             "↑{} ↓{} {}",
             self.prompt(),
             tokens(self.down),
-            seconds(self.ms)
+            duration_seconds(self.ms)
         )
     }
 
@@ -521,21 +521,25 @@ fn in_one_unit(a: u32, b: u32) -> (String, String) {
     (one(a), one(b))
 }
 
-/// Elapsed time in seconds with one decimal below a minute, then minutes.
-fn seconds(ms: u64) -> String {
+/// Elapsed milliseconds in whole seconds: `42s`, `3m07s`, `1h30m`. Hours
+/// are the largest unit, so a task that runs a night reads `26h05m`.
+pub fn duration_seconds(ms: u64) -> String {
     let secs = ms / 1_000;
     if secs < 60 {
         format!("{secs}s")
-    } else {
+    } else if secs < 3600 {
         format!("{}m{:02}s", secs / 60, secs % 60)
+    } else {
+        format!("{}h{:02}m", secs / 3600, (secs % 3600) / 60)
     }
 }
 
+/// Elapsed time with one decimal below a minute, then whole seconds.
 fn elapsed(ms: u64) -> String {
     let secs = ms as f64 / 1000.0;
     if secs < 60.0 {
         format!("{secs:.1}s")
     } else {
-        format!("{}m{:02.0}s", (secs / 60.0).floor(), secs % 60.0)
+        duration_seconds(ms)
     }
 }

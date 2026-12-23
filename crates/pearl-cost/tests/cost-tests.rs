@@ -27,10 +27,26 @@ fn given_a_cost_when_it_is_written_then_it_is_short_and_unitful() {
         Cost::round(1234, 340, 90_000).describe_seconds(),
         "↑1.2k+0 ↓340 1m30s"
     );
+    assert_eq!(
+        Cost::round(1234, 340, 3_599_000).describe_seconds(),
+        "↑1.2k+0 ↓340 59m59s"
+    );
+    assert_eq!(
+        Cost::round(1234, 340, 3_600_000).describe_seconds(),
+        "↑1.2k+0 ↓340 1h00m"
+    );
+    assert_eq!(
+        Cost::round(1234, 340, 93_900_000).describe_seconds(),
+        "↑1.2k+0 ↓340 26h05m"
+    );
     assert_eq!(Cost::round(900, 12, 500).describe(), "↑900+0 ↓12 0.5s");
     assert_eq!(
         Cost::round(1000, 10, 90_000).describe(),
         "↑1.0k+0 ↓10 1m30s"
+    );
+    assert_eq!(
+        Cost::round(1000, 10, 3_600_000).describe(),
+        "↑1.0k+0 ↓10 1h00m"
     );
 }
 
