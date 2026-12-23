@@ -1105,6 +1105,8 @@ fn row_key(
         hash,
         &[
             state_tag(node.state),
+            // A second line appearing adds the two-cell hang to every row, so
+            // the flag belongs in the key or the old flush rows come back.
             u8::from(view.line_count() > 1),
             u8::from(at_focus),
             u8::from(node.held),
