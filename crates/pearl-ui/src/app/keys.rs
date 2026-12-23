@@ -411,11 +411,13 @@ impl App {
     /// remove would otherwise sit over a draft the human has gone back to
     /// typing in.
     fn close_picture_picker(&mut self) {
+        let open = self.picture_picker;
         self.picture_picker = false;
-        if self
-            .notice
-            .as_deref()
-            .is_some_and(|notice| notice.starts_with("which picture should go?"))
+        if open
+            && self.notice.as_deref().is_some_and(|notice| {
+                notice.starts_with("which picture should go?")
+                    || (notice.starts_with("no picture ") && notice.contains("choose 1.."))
+            })
         {
             self.notice = None;
         }

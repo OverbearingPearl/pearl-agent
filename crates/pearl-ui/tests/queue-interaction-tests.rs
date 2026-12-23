@@ -741,6 +741,41 @@ fn typing_after_the_picture_picker_takes_its_prompt_down() {
 }
 
 #[rstest]
+fn typing_after_a_bad_picture_label_clears_the_retry_prompt() {
+    let mut app = aimed_app_with_pictures(&["first"]);
+
+    app.handle_key(ctrl_alt('k'));
+    app.handle_key(key(KeyCode::Char('9')));
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("choose 1..3")),
+        "an out-of-range label did not ask for a valid choice: {:?}",
+        app.notice
+    );
+
+    app.handle_key(key(KeyCode::Char('x')));
+    assert!(
+        !app.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("choose 1..")),
+        "the retry prompt stayed on screen while typing: {:?}",
+        app.notice
+    );
+    app.handle_key(key(KeyCode::Char('1')));
+
+    let Mode::Input(input) = &app.mode else {
+        panic!("the draft vanished");
+    };
+    assert_eq!(input.draft.text(), "draftx1");
+    assert_eq!(
+        input.pictures.len(),
+        3,
+        "a stale picture picker ate a digit meant for the draft"
+    );
+}
+
+#[rstest]
 fn a_new_line_flash_uses_the_line_marker_glyph() {
     let queue = Queue::new();
     queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
