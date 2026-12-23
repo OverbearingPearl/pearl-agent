@@ -556,11 +556,9 @@ impl App {
             return;
         }
         let buffer = match &kind {
-            InputKind::Redirect(id) => self
-                .queue
-                .get(*id)
-                .map(|n| n.title.clone())
-                .unwrap_or_default(),
+            InputKind::Redirect(id) => self.queue.with_task(*id, |node| {
+                node.map(|n| n.title.clone()).unwrap_or_default()
+            }),
             _ => String::new(),
         };
         self.mode = Mode::Input(Input::new(kind, buffer));
@@ -962,10 +960,9 @@ impl App {
                 }
             }
             InputKind::Answer(id) => {
-                let answerable = self
-                    .queue
-                    .get(id)
-                    .is_some_and(|node| node.state == NodeState::AwaitingInput);
+                let answerable = self.queue.with_task(id, |node| {
+                    node.is_some_and(|n| n.state == NodeState::AwaitingInput)
+                });
                 if answerable && !pictures.is_empty() {
                     match self.attach_staged(id, &pictures) {
                         Ok(attached) => {
