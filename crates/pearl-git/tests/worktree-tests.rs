@@ -4,7 +4,7 @@
 
 #![cfg(not(windows))]
 
-use pearl_git::testkit::{commit_count, git, git_out, repo, worktree};
+use pearl_git::testkit::{commit_count, git, git_out, repo, repo_ignoring, worktree};
 use pearl_git::worktree::{
     CommitOutcome, MergeOutcome, SyncOutcome, commit_paths, commit_worktree, conflict_paths,
     dirty_paths, discover, head_sha, in_merge, merge_into_main, release_line_worktree, require,
@@ -140,6 +140,46 @@ fn given_unrelated_staged_and_unstaged_work_when_paths_are_committed_then_only_t
         status.contains("loose.txt"),
         "an unrelated unstaged file was committed: {status}"
     );
+}
+
+#[rstest]
+fn given_an_ignored_path_beside_row_work_when_committed_then_the_rest_still_lands() {
+    let dir = repo_ignoring();
+    std::fs::write(dir.path().join("a.txt"), "row work").unwrap();
+    std::fs::create_dir_all(dir.path().join(".pearl-line-x/docs")).unwrap();
+    std::fs::write(dir.path().join(".pearl-line-x/docs/note.md"), "scratch").unwrap();
+
+    let outcome = commit_paths(
+        dir.path(),
+        "row: work",
+        &[
+            String::from("a.txt"),
+            String::from(".pearl-line-x/docs/note.md"),
+        ],
+    )
+    .unwrap();
+    let CommitOutcome::Committed { paths, .. } = outcome else {
+        panic!("expected a commit, got {outcome:?}");
+    };
+    assert_eq!(paths, ["a.txt"]);
+    assert_eq!(commit_count(dir.path()), 2);
+}
+
+#[rstest]
+fn given_only_an_ignored_path_when_committed_then_the_row_is_told_git_will_not_keep_it() {
+    let dir = repo_ignoring();
+    std::fs::create_dir_all(dir.path().join(".pearl-line-x")).unwrap();
+    std::fs::write(dir.path().join(".pearl-line-x/note.md"), "scratch").unwrap();
+
+    let err = commit_paths(
+        dir.path(),
+        "row: scratch only",
+        &[String::from(".pearl-line-x/note.md")],
+    )
+    .expect_err("an ignored path was reported as committed");
+    let said = err.to_string();
+    assert!(said.contains("ignores"), "{said}");
+    assert_eq!(commit_count(dir.path()), 1);
 }
 
 #[rstest]

@@ -442,10 +442,12 @@ pub fn commit_paths(root: &Path, message: &str, paths: &[String]) -> io::Result<
         return commit_merge_in_progress(root, message);
     }
     let links = gitlinks(root);
+    let ignored = ignored_paths(root, paths);
     let mut wanted: Vec<&str> = Vec::new();
     for path in paths {
         let path = path.as_str();
         if path.is_empty()
+            || ignored.iter().any(|i| i == path)
             || links
                 .iter()
                 .any(|l| path == l || path.starts_with(&format!("{l}/")))
@@ -460,6 +462,15 @@ pub fn commit_paths(root: &Path, message: &str, paths: &[String]) -> io::Result<
         wanted.push(path);
     }
     if wanted.is_empty() {
+        // Every path the row named is one git refuses to track: saying the tree
+        // matches HEAD would tell the row its work is saved when nothing was.
+        if !ignored.is_empty() {
+            return Err(io::Error::other(format!(
+                "nothing to commit: git ignores {} — work inside an ignored path is not \
+                 tracked and will not reach the branch",
+                ignored.join(", ")
+            )));
+        }
         return Ok(CommitOutcome::Empty);
     }
     let mut diff = vec!["diff", "--cached", "--name-only", "--"];
@@ -537,6 +548,49 @@ fn commit_merge_in_progress(root: &Path, message: &str) -> io::Result<CommitOutc
     }
     let head = head_sha(root).unwrap_or_default();
     Ok(CommitOutcome::Committed { head, paths })
+}
+
+/// The paths an ignore rule covers. A row that wrote into a scratch directory
+/// or a build output tree has not made work git will track, and one such path
+/// must not sink the commit of the rest: `git add` fails the whole call when
+/// any name it is given is ignored.
+fn ignored_paths(root: &Path, paths: &[String]) -> Vec<String> {
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    // `-z` and a NUL-separated list on stdin, so a path with a space or a
+    // quote in it is read as one name and the answer is one name per line
+    // whatever characters it holds.
+    use std::io::Write;
+    use std::process::Stdio;
+    let Ok(mut child) = git_in(root)
+        .args(["check-ignore", "-z", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return Vec::new();
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        for path in paths {
+            let _ = stdin.write_all(path.as_bytes());
+            let _ = stdin.write_all(b"\0");
+        }
+    }
+    let Ok(out) = child.wait_with_output() else {
+        return Vec::new();
+    };
+    // 0 is "some are ignored", 1 is "none are"; anything else is a git that
+    // could not answer, and `git add` is then the one that says what is wrong.
+    if !matches!(out.status.code(), Some(0) | Some(1)) {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 /// Commit everything in a worktree, including a resolved merge. Used by
