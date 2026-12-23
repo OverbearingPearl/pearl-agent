@@ -1525,7 +1525,12 @@ fn group_header(line: &pearl_core::Line, rows: usize, active: bool) -> Line<'sta
     };
     Line::from(vec![
         Span::styled(
-            format!("{}▾ ⑂ line:{}", if active { "* " } else { "" }, line.name),
+            // Every header keeps the two-column mark gutter the rows use for
+            // their cursor, so the star sits in front of the active line's
+            // header instead of pushing that header further right than the
+            // rest: `* ▾ ⑂ line:a` and `  ▾ ⑂ line:b` start their names on the
+            // same column.
+            format!("{}▾ ⑂ line:{}", if active { "* " } else { "  " }, line.name),
             style::strong(),
         ),
         Span::styled(format!("{branch} · ▣ {place}{tail}"), style::dim()),

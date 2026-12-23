@@ -1730,6 +1730,17 @@ fn all_lines_shows_a_group_header_for_every_empty_line() {
             "empty line {id} has no group header in all-lines view:\n{drawn}"
         );
     }
+    // The starred header keeps the same gutter as the others: every
+    // `▾ ⑂ line:` starts on the same column, so the queue does not look ragged.
+    let columns: Vec<usize> = drawn
+        .lines()
+        .filter_map(|line| line.find("▾ ⑂ line:"))
+        .collect();
+    assert_eq!(columns.len(), 3, "expected three headers:\n{drawn}");
+    assert!(
+        columns.windows(2).all(|pair| pair[0] == pair[1]),
+        "the starred line header is indented differently from the rest: {columns:?}\n{drawn}"
+    );
 }
 
 #[rstest]
