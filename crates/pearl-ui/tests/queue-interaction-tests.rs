@@ -3125,3 +3125,40 @@ fn opening_the_line_picker_or_forking_an_empty_queue_does_not_create_a_line() {
     );
     assert_eq!(app.queue.revision(), before);
 }
+
+#[rstest]
+fn an_empty_queue_shows_its_default_line_without_creating_a_row() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let before = queue.revision();
+    let app = App::new(queue);
+
+    let banner = app
+        .line_banner()
+        .expect("the default line should be visible before the first task");
+    assert!(
+        banner.contains("\u{2442} line:rust"),
+        "missing line: {banner}"
+    );
+    assert!(banner.contains("\u{2387} main"), "missing branch: {banner}");
+    assert!(
+        banner.contains("\u{25a3} /work/rust"),
+        "missing worktree: {banner}"
+    );
+
+    let drawn = screen(&app, 140, 32);
+    assert!(
+        drawn.contains("\u{2442} line:rust"),
+        "banner missing:\n{drawn}"
+    );
+    assert!(
+        drawn.contains("\u{2387} main"),
+        "default branch missing on an empty queue:\n{drawn}"
+    );
+    assert_eq!(
+        app.queue.revision(),
+        before,
+        "drawing the default line must not invalidate cached views"
+    );
+    assert_eq!(app.queue.focus(), None, "drawing invented a focused row");
+}

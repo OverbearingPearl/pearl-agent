@@ -1674,12 +1674,19 @@ impl App {
     }
 
     /// The line whose worktree the focused row works in, falling back to the
-    /// active line when nothing is focused.
+    /// active line and then the default line when nothing is focused. The
+    /// default is read without creating one, so drawing an empty queue cannot
+    /// move its revision.
     pub fn display_line(&self) -> Option<pearl_core::Line> {
         self.focused()
             .and_then(|id| self.queue.line_of(id))
             .and_then(|id| self.queue.line(id))
             .or_else(|| self.active_line.and_then(|id| self.queue.line(id)))
+            .or_else(|| {
+                self.queue
+                    .default_line_if_any()
+                    .and_then(|id| self.queue.line(id))
+            })
     }
 
     /// The line whose serial queue is expanded under the parallel overview:
