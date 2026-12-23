@@ -693,35 +693,9 @@ fn loose(name: &str) -> std::path::PathBuf {
     std::fs::canonicalize(&dir).unwrap()
 }
 
-/// Run git for the story's own setup, outside the sandbox. A story that cannot
-/// build its shape is not a story about confinement, so this fails loudly.
-/// A git call for the story's own repository, not the hook's repository.
-#[cfg(unix)]
-fn git_command() -> std::process::Command {
-    let mut command = std::process::Command::new("git");
-    for key in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_COMMON_DIR",
-        "GIT_CONFIG_PARAMETERS",
-        "GIT_CONFIG_COUNT",
-    ] {
-        command.env_remove(key);
-    }
-    for (key, _) in std::env::vars() {
-        if key.starts_with("GIT_CONFIG_KEY_") || key.starts_with("GIT_CONFIG_VALUE_") {
-            command.env_remove(key);
-        }
-    }
-    command
-}
-
 #[cfg(unix)]
 fn git(dir: &std::path::Path, args: &[&str]) {
-    let out = git_command()
+    let out = pearl_sandbox::git_command()
         .current_dir(dir)
         .args([
             "-c",
@@ -791,7 +765,7 @@ fn given_a_tree_whose_repository_lives_outside_it_when_a_command_commits_then_th
         "a confined command cannot commit in the tree's own repository when that \
          repository lives outside the tree"
     );
-    let log = git_command()
+    let log = pearl_sandbox::git_command()
         .args(["-C", root, "log", "--format=%s"])
         .output()
         .unwrap();
@@ -848,7 +822,7 @@ fn given_a_submodule_whose_repository_lives_outside_the_tree_when_a_command_comm
         "a confined command cannot commit inside a submodule: its repository is \
          outside the tree pearl was launched in"
     );
-    let log = git_command()
+    let log = pearl_sandbox::git_command()
         .args(["-C", child.to_str().unwrap(), "log", "--format=%s"])
         .output()
         .unwrap();
@@ -956,7 +930,7 @@ fn given_a_linked_worktree_when_a_command_commits_in_its_main_working_tree_then_
         Some(0),
         "a confined command cannot merge back into the branch the human has checked out"
     );
-    let log = git_command()
+    let log = pearl_sandbox::git_command()
         .args([
             "-C",
             real_main.to_str().unwrap(),
@@ -1034,7 +1008,7 @@ fn given_a_linked_worktree_of_a_submodule_when_a_command_commits_in_its_main_wor
         Some(0),
         "a confined command cannot merge back into a submodule's checkout"
     );
-    let log = git_command()
+    let log = pearl_sandbox::git_command()
         .args([
             "-C",
             real_checkout.to_str().unwrap(),

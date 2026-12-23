@@ -13,7 +13,6 @@ use pearl_runner::{Policy, Runner};
 use pearl_settings::Settings;
 use rstest::rstest;
 use std::path::Path;
-use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
 

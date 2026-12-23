@@ -11,7 +11,6 @@ use pearl_provider::{Completion, CompletionRequest, Function, Provider, Provider
 use pearl_runner::{Policy, Runner};
 use pearl_settings::Settings;
 use rstest::rstest;
-use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct WritesThenFails {
@@ -72,7 +71,7 @@ async fn given_a_row_that_writes_then_fails_when_it_settles_then_its_work_is_com
         "written work",
         "the failed row's work was lost"
     );
-    let status = Command::new("git")
+    let status = pearl_git::command()
         .arg("-C")
         .arg(root)
         .args(["status", "--porcelain"])
@@ -83,7 +82,7 @@ async fn given_a_row_that_writes_then_fails_when_it_settles_then_its_work_is_com
         "the failed row's work was left uncommitted: {}",
         String::from_utf8_lossy(&status.stdout)
     );
-    let log = Command::new("git")
+    let log = pearl_git::command()
         .arg("-C")
         .arg(root)
         .args(["log", "-1", "--format=%s"])

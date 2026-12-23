@@ -10,7 +10,7 @@ use tempfile::TempDir;
 /// Run git in `dir` with a fixed identity, returning its output even when the
 /// command exits nonzero (a conflicting merge is a result, not a failure).
 pub fn git_out(dir: &Path, args: &[&str]) -> std::process::Output {
-    std::process::Command::new("git")
+    crate::command()
         .args(["-c", "protocol.file.allow=always"])
         .arg("-C")
         .arg(dir)

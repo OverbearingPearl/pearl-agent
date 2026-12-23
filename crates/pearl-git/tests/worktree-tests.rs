@@ -12,7 +12,6 @@ use pearl_git::worktree::{
 };
 use rstest::rstest;
 use std::path::Path;
-use std::process::Command;
 use tempfile::TempDir;
 
 #[rstest]
@@ -101,7 +100,7 @@ fn given_changes_when_a_line_commits_then_the_commit_holds_every_path() {
     assert_eq!(paths, ["a.txt", "b.txt"]);
     assert_eq!(Some(head), head_sha(dir.path()));
     assert_eq!(commit_count(dir.path()), 2);
-    let log = Command::new("git")
+    let log = pearl_git::command()
         .arg("-C")
         .arg(dir.path())
         .args(["log", "-1", "--format=%s"])
@@ -350,7 +349,7 @@ fn given_changed_paths_including_a_submodule_when_committed_then_the_gitlink_is_
 }
 
 fn git_tip(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
+    let out = pearl_git::command()
         .arg("-C")
         .arg(dir)
         .args(args)

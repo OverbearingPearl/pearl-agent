@@ -22,10 +22,13 @@ pub use windows::capabilities;
 
 /// A git call aimed at the directory pearl was given.
 ///
-/// An inherited `GIT_DIR` or worktree override would name the repository of
-/// whoever launched pearl rather than the tree pearl is working in. Every
-/// call here passes its own `-C` or directory, so those overrides are dropped.
-fn git_command() -> std::process::Command {
+/// An inherited override would name someone else's repository, config or
+/// pathspecs rather than the tree the caller names: a `GIT_DIR` from a hook
+/// names the hook's repository, and a `GIT_LITERAL_PATHSPECS` exported by an
+/// editor's git (Magit's `--literal-pathspecs`) makes `check-ignore` reject
+/// its own pathspec magic. Every call passes its own `-C`, so these are
+/// dropped before git starts.
+pub fn git_command() -> std::process::Command {
     let mut command = std::process::Command::new("git");
     for key in [
         "GIT_DIR",
@@ -36,6 +39,11 @@ fn git_command() -> std::process::Command {
         "GIT_COMMON_DIR",
         "GIT_CONFIG_PARAMETERS",
         "GIT_CONFIG_COUNT",
+        "GIT_PREFIX",
+        "GIT_LITERAL_PATHSPECS",
+        "GIT_GLOB_PATHSPECS",
+        "GIT_NOGLOB_PATHSPECS",
+        "GIT_ICASE_PATHSPECS",
     ] {
         command.env_remove(key);
     }

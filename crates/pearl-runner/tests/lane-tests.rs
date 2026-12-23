@@ -10,7 +10,6 @@ use pearl_provider::{Completion, CompletionRequest, Function, Provider, Provider
 use pearl_runner::{Policy, Runner};
 use pearl_settings::Settings;
 use rstest::rstest;
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -118,7 +117,7 @@ async fn given_two_fixed_lines_when_the_lines_are_driven_then_their_rows_run_tog
     let state = runner.queue.get(a).map(|n| n.state);
     assert_eq!(state, Some(pearl_core::NodeState::Done));
     for (where_, branch) in [(dir.path(), "main"), (path_b.as_path(), "line-b")] {
-        let out = Command::new("git")
+        let out = pearl_git::command()
             .arg("-C")
             .arg(where_)
             .args(["log", "--format=%s", "-1"])
