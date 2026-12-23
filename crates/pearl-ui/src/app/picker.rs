@@ -60,7 +60,7 @@ impl App {
                 });
                 let mut rows = vec![
                     format!(
-                        "{}view: all lines (parallel queues)",
+                        "{} view: all lines (parallel queues)",
                         if self.line_view == LineView::All {
                             "*"
                         } else {
@@ -68,7 +68,7 @@ impl App {
                         }
                     ),
                     format!(
-                        "{}view: running lines only",
+                        "{} view: running lines only",
                         if self.line_view == LineView::Running {
                             "*"
                         } else {
@@ -286,8 +286,10 @@ impl App {
             .collect()
     }
 
-    /// Keys while the model list is open. The rows are the product's own
-    /// letters, so they mean the same thing here as anywhere else.
+    /// Keys while a list is open. The rows are the product's own letters,
+    /// so they mean the same thing here as anywhere else. Digits choose the
+    /// numbered row directly; every other movement stays allocation-free on
+    /// the hot path, so a held arrow key never formats the list.
     pub(super) fn handle_picker_key(&mut self, key: KeyEvent) {
         let rows = self.picker_row_count();
         let at = self.picker.unwrap_or(0).min(rows.saturating_sub(1));
@@ -297,6 +299,10 @@ impl App {
         let bare = !ctrl && !alt;
         let ctrl_only = ctrl && !alt;
         let style = self.settings.keys();
+        if style == Keys::Emacs && ctrl_only && key.code == KeyCode::Char('g') {
+            self.picker = None;
+            return;
+        }
         let up = (key.code == KeyCode::Up && bare)
             || (style == Keys::Vim && key.code == KeyCode::Char('k') && bare)
             || (style == Keys::Emacs && key.code == KeyCode::Char('p') && ctrl_only);
@@ -344,71 +350,12 @@ impl App {
                     self.notice = None;
                 }
             }
-            KeyCode::Enter if bare => {
-                if rows == 0 {
-                    return;
+            KeyCode::Enter if bare => self.commit_picker(at, rows),
+            KeyCode::Char(c) if bare && c.is_ascii_digit() => {
+                let number = c.to_digit(10).unwrap_or(0) as usize;
+                if (1..=rows.min(9)).contains(&number) {
+                    self.commit_picker(number - 1, rows);
                 }
-                self.notice = None;
-                let said = match self.pick_kind {
-                    Pick::Model => self.settings.choose(at + 1).map(|_| String::new()),
-                    Pick::Effort => {
-                        let word = match at {
-                            0 => "auto",
-                            n => Effort::ladder()
-                                .get(n - 1)
-                                .map(|rung| rung.as_str())
-                                .unwrap_or("auto"),
-                        };
-                        self.settings.apply(&format!("effort {word}"))
-                    }
-                    Pick::Window => {
-                        let size = Settings::windows().get(at).copied().unwrap_or(0);
-                        self.settings.apply(&format!("window {size}"))
-                    }
-                    Pick::Lines => {
-                        if at < 2 {
-                            self.switch_line_view(if at == 0 {
-                                LineView::All
-                            } else {
-                                LineView::Running
-                            });
-                            self.notice = Some(format!("queue view: {}", self.line_view.as_str()));
-                        } else if let Some(line) = self.queue.lines().into_iter().nth(at - 2) {
-                            let first = self.queue.first_shown_in(RowsShown::Line(line.id));
-                            self.active_line = Some(line.id);
-                            if let Some(first) = first {
-                                self.line_view = LineView::Auto;
-                                self.auto_placed = None;
-                                let _ = self.queue.focus_on(first);
-                            } else {
-                                // The chosen line is empty, so the old row
-                                // stays under the cursor. Auto would keep
-                                // expanding that row's line and the newly
-                                // chosen line would vanish from the grouped
-                                // list; show every line so the target is on
-                                // screen. Suppress the old row's line so
-                                // target_line() falls to the chosen one.
-                                self.line_view = LineView::All;
-                                self.auto_placed = self.queue.focus();
-                            }
-                            self.notice =
-                                Some(format!("focused line:{}; new tasks go there", line.name));
-                        }
-                        Ok(String::new())
-                    }
-                    Pick::Endpoint(row) => {
-                        let choices = self.endpoint_choices();
-                        self.picker = None;
-                        return match choices.get(at) {
-                            Some(endpoint) => self.open_model_stage(row, endpoint.clone()),
-                            None => self.open_endpoint_stage(row),
-                        };
-                    }
-                };
-                if let Err(why) = said {
-                    self.notice = Some(why);
-                }
-                self.picker = None;
             }
             KeyCode::Char('d') if bare && self.pick_kind == Pick::Model => {
                 if rows == 0 {
@@ -452,6 +399,74 @@ impl App {
             KeyCode::Char('W') if bare && self.pick_kind == Pick::Window => self.picker = None,
             _ => {}
         }
+    }
+
+    /// Commit the row under the cursor through the same path for Enter and a
+    /// bare digit. Keeping one path means a number is not a shortcut with
+    /// different side effects: it chooses exactly what Enter would choose.
+    fn commit_picker(&mut self, at: usize, rows: usize) {
+        if rows == 0 {
+            return;
+        }
+        self.notice = None;
+        let said = match self.pick_kind {
+            Pick::Model => self.settings.choose(at + 1).map(|_| String::new()),
+            Pick::Effort => {
+                let word = match at {
+                    0 => "auto",
+                    n => Effort::ladder()
+                        .get(n - 1)
+                        .map(|rung| rung.as_str())
+                        .unwrap_or("auto"),
+                };
+                self.settings.apply(&format!("effort {word}"))
+            }
+            Pick::Window => {
+                let size = Settings::windows().get(at).copied().unwrap_or(0);
+                self.settings.apply(&format!("window {size}"))
+            }
+            Pick::Lines => {
+                if at < 2 {
+                    self.switch_line_view(if at == 0 {
+                        LineView::All
+                    } else {
+                        LineView::Running
+                    });
+                    self.notice = Some(format!("queue view: {}", self.line_view.as_str()));
+                } else if let Some(line) = self.queue.lines().into_iter().nth(at - 2) {
+                    let first = self.queue.first_shown_in(RowsShown::Line(line.id));
+                    self.active_line = Some(line.id);
+                    if let Some(first) = first {
+                        self.line_view = LineView::Auto;
+                        self.auto_placed = None;
+                        let _ = self.queue.focus_on(first);
+                    } else {
+                        // The chosen line is empty, so the old row stays
+                        // under the cursor. Auto would keep expanding that
+                        // row's line and the newly chosen line would vanish
+                        // from the grouped list; show every line so the
+                        // target is on screen. Suppress the old row's line
+                        // so target_line() falls to the chosen one.
+                        self.line_view = LineView::All;
+                        self.auto_placed = self.queue.focus();
+                    }
+                    self.notice = Some(format!("focused line:{}; new tasks go there", line.name));
+                }
+                Ok(String::new())
+            }
+            Pick::Endpoint(row) => {
+                let choices = self.endpoint_choices();
+                self.picker = None;
+                return match choices.get(at) {
+                    Some(endpoint) => self.open_model_stage(row, endpoint.clone()),
+                    None => self.open_endpoint_stage(row),
+                };
+            }
+        };
+        if let Err(why) = said {
+            self.notice = Some(why);
+        }
+        self.picker = None;
     }
 
     /// Move the focused row onto the line under the picker cursor, and make

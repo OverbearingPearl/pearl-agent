@@ -3354,3 +3354,238 @@ fn an_empty_queue_shows_its_default_line_without_creating_a_row() {
     );
     assert_eq!(app.queue.focus(), None, "drawing invented a focused row");
 }
+
+fn popup_is_open(app: &App) -> bool {
+    app.picker.is_some() || app.help || app.telemetry || app.read
+}
+
+#[rstest]
+#[case('M')]
+#[case('E')]
+#[case('W')]
+#[case('l')]
+#[case('d')]
+#[case('?')]
+fn emacs_control_g_closes_every_popup(#[case] opened: char) {
+    let mut app = app_with_keys(Keys::Emacs, Queue::new());
+    app.handle_key(key(KeyCode::Char(opened)));
+    assert!(popup_is_open(&app), "{opened} did not open a popup");
+    app.handle_key(ctrl('g'));
+    assert!(
+        !popup_is_open(&app),
+        "C-g did not close the popup opened by {opened}"
+    );
+}
+
+#[rstest]
+#[case(Keys::Plain, "⎋", "⇧⇩", "⇧⇩|PgUp|PgDn")]
+#[case(Keys::Vim, "⎋", "j|k", "j|k|f|b")]
+#[case(Keys::Emacs, "C-g", "C-n|C-p", "C-n|C-p|C-v|M-v")]
+fn every_popup_hint_uses_the_keyboard_style(
+    #[case] style: Keys,
+    #[case] close: &str,
+    #[case] picker_motion: &str,
+    #[case] read_motion: &str,
+) {
+    let mut picker = app_with_keys(style, Queue::new());
+    picker.handle_key(key(KeyCode::Char('M')));
+    let drawn = screen(&picker, 140, 24);
+    assert!(
+        drawn.contains(&format!("{close} close")),
+        "picker close hint missing {close:?}:\n{drawn}"
+    );
+    assert!(
+        drawn.contains(&format!("{picker_motion} move")),
+        "picker motion hint missing {picker_motion:?}:\n{drawn}"
+    );
+    assert!(drawn.contains("1-9"), "picker digit hint missing:\n{drawn}");
+
+    let mut help = app_with_keys(style, Queue::new());
+    help.help = true;
+    let drawn = screen(&help, 140, 24);
+    assert!(
+        drawn.contains(&format!("{close} close")),
+        "key screen close hint missing {close:?}:\n{drawn}"
+    );
+    assert!(
+        drawn.contains(&format!("{read_motion} scroll")),
+        "key screen scroll hint missing {read_motion:?}:\n{drawn}"
+    );
+
+    let mut telemetry = app_with_keys(style, Queue::new());
+    telemetry.telemetry = true;
+    let drawn = screen(&telemetry, 140, 24);
+    assert!(
+        drawn.contains(&format!("{close} close")),
+        "telemetry close hint missing {close:?}:\n{drawn}"
+    );
+    assert!(
+        drawn.contains(&format!("{read_motion} scroll")),
+        "telemetry scroll hint missing {read_motion:?}:\n{drawn}"
+    );
+
+    let mut read = app_with_keys(style, Queue::new());
+    read.read = true;
+    read.read_text = Some(String::from("one\ntwo\nthree"));
+    let drawn = screen(&read, 140, 24);
+    assert!(
+        drawn.contains(&format!("{close} close")),
+        "reader close hint missing {close:?}:\n{drawn}"
+    );
+    assert!(
+        drawn.contains(&format!("{read_motion} scroll")),
+        "reader scroll hint missing {read_motion:?}:\n{drawn}"
+    );
+}
+
+#[rstest]
+fn bare_digits_choose_numbered_rows_in_setting_pickers() {
+    // Model: row 2 is the second candidate.
+    let settings = pearl_settings::Settings::new("deepseek-chat");
+    settings.apply("add - deepseek-reasoner").unwrap();
+    let mut app = App::new(Queue::new()).with_settings(settings);
+    app.handle_key(key(KeyCode::Char('M')));
+    assert!(app.picker.is_some(), "M did not open the model picker");
+    app.handle_key(key(KeyCode::Char('2')));
+    assert!(app.picker.is_none(), "2 did not commit the model picker");
+    assert_eq!(
+        app.settings.chosen().model,
+        "deepseek-reasoner",
+        "2 chose the wrong model"
+    );
+
+    // Effort: row 1 is auto, so row 2 is the first rung.
+    let mut app =
+        App::new(Queue::new()).with_settings(pearl_settings::Settings::new("deepseek-chat"));
+    let expected = pearl_settings::Effort::ladder()
+        .first()
+        .map(|rung| rung.as_str());
+    app.handle_key(key(KeyCode::Char('E')));
+    app.handle_key(key(KeyCode::Char('2')));
+    assert!(app.picker.is_none(), "2 did not commit the effort picker");
+    assert_eq!(
+        app.settings.effort().map(|rung| rung.as_str()),
+        expected,
+        "2 chose the wrong effort"
+    );
+
+    // Window: row 2 is 32k, and the fold follows the fixed 3/8 ratio.
+    let mut app =
+        App::new(Queue::new()).with_settings(pearl_settings::Settings::new("deepseek-chat"));
+    app.handle_key(key(KeyCode::Char('W')));
+    app.handle_key(key(KeyCode::Char('2')));
+    assert!(app.picker.is_none(), "2 did not commit the window picker");
+    assert_eq!(
+        app.settings.window(),
+        pearl_settings::Settings::windows()[1],
+        "2 chose the wrong window"
+    );
+    assert_eq!(
+        app.settings.fold_at(),
+        (app.settings.window() * 3) / 8,
+        "the fold point stopped following the window"
+    );
+}
+
+#[rstest]
+fn bare_digits_choose_lines_and_view_rows_directly() {
+    let (mut app, _run, _idle, other) = two_line_app();
+    app.handle_key(key(KeyCode::Char('l')));
+    assert_eq!(app.picker, Some(2), "l did not start on the target line");
+
+    app.handle_key(key(KeyCode::Char('1')));
+    assert!(app.picker.is_none(), "1 did not commit the line picker");
+    assert_eq!(app.line_view.as_str(), "all lines");
+    assert_eq!(app.notice.as_deref(), Some("queue view: all lines"));
+
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Char('2')));
+    assert_eq!(app.line_view.as_str(), "running lines");
+    assert_eq!(app.notice.as_deref(), Some("queue view: running lines"));
+
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Char('4')));
+    assert!(app.picker.is_none(), "4 did not commit the line picker");
+    assert_eq!(
+        app.active_line,
+        Some(other),
+        "4 did not focus the second line"
+    );
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("focused line:tokenizer")),
+        "4 did not report the chosen line: {:?}",
+        app.notice
+    );
+}
+
+#[rstest]
+fn picker_digits_outside_the_list_or_with_modifiers_are_ignored() {
+    let (mut app, _run, _idle, other) = two_line_app();
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Char('0')));
+    assert!(app.picker.is_some(), "0 closed the line picker");
+    app.handle_key(key(KeyCode::Char('9')));
+    assert!(
+        app.picker.is_some(),
+        "an out-of-range digit closed the picker"
+    );
+    app.handle_key(KeyEvent::new(KeyCode::Char('4'), KeyModifiers::CONTROL));
+    assert!(app.picker.is_some(), "Ctrl-4 committed the picker");
+    assert_ne!(
+        app.active_line,
+        Some(other),
+        "a modified digit chose a line"
+    );
+}
+
+#[rstest]
+fn endpoint_picker_takes_a_digit_for_the_address() {
+    let settings = pearl_settings::Settings::new("deepseek-chat");
+    settings.apply("add - deepseek-reasoner").unwrap();
+    let mut app = App::new(Queue::new()).with_settings(settings);
+    app.handle_key(key(KeyCode::Char('M')));
+    app.handle_key(key(KeyCode::Char('e')));
+    assert!(
+        matches!(app.pick_kind, pearl_ui::Pick::Endpoint(_)),
+        "e did not open the endpoint picker"
+    );
+    app.handle_key(key(KeyCode::Char('1')));
+    assert!(app.picker.is_none(), "1 did not commit the endpoint picker");
+    assert!(
+        matches!(app.mode, Mode::Input(_)),
+        "choosing an endpoint did not open the model stage"
+    );
+}
+
+#[rstest]
+fn the_line_picker_draws_exactly_one_star_per_row() {
+    let (mut app, _run, idle, _other) = two_line_app();
+    app.queue.focus_on(idle).unwrap();
+    app.handle_key(key(KeyCode::Char('l')));
+    let drawn = screen(&app, 140, 24);
+    let mut rows = 0;
+    for line in drawn.lines() {
+        if line.contains("view:") || line.contains("line:") {
+            rows += 1;
+            assert!(
+                line.matches('*').count() <= 1,
+                "the line picker drew two stars on one row: {line:?}\n{drawn}"
+            );
+        }
+    }
+    assert!(
+        rows >= 4,
+        "the rendered line picker lost its rows:\n{drawn}"
+    );
+    let tokenizer = drawn
+        .lines()
+        .find(|line| line.contains("line:tokenizer"))
+        .expect("tokenizer row in the rendered picker");
+    assert_eq!(
+        tokenizer.matches('*').count(),
+        1,
+        "the target line lost or doubled its star: {tokenizer:?}"
+    );
+}

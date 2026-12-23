@@ -234,6 +234,7 @@ pub fn offered_keys(style: Keys, capable: bool) -> Vec<(&'static str, String)> {
 fn styled_key(verb: &Verb, style: Keys) -> &'static str {
     match (verb.keys, style) {
         ("f", Keys::Vim) => "F",
+        ("⎋", Keys::Emacs) => "C-g",
         _ => verb.keys,
     }
 }
@@ -602,18 +603,14 @@ pub enum Lang {
 impl Lang {
     pub fn header(self, keys: Keys) -> &'static str {
         match (self, keys) {
-            (Lang::En, Keys::Plain) => {
-                "keys  (Tab Eng|中, ⇧⇩|PgUp|PgDn scroll, any other key closes)"
-            }
-            (Lang::En, Keys::Vim) => {
-                "keys  (Tab Eng|中, j|k|PgUp|PgDn scroll, any other key closes)"
-            }
+            (Lang::En, Keys::Plain) => "keys  (Tab Eng|中, ⇧⇩|PgUp|PgDn scroll, ⎋ closes)",
+            (Lang::En, Keys::Vim) => "keys  (Tab Eng|中, j|k|PgUp|PgDn scroll, ⎋ closes)",
             (Lang::En, Keys::Emacs) => {
-                "keys  (Tab Eng|中, C-n|C-p|C-v|PgUp|PgDn scroll, any other key closes)"
+                "keys  (Tab Eng|中, C-n|C-p|C-v|PgUp|PgDn scroll, C-g closes)"
             }
-            (Lang::Zh, Keys::Plain) => "按键  (Tab Eng|中, ⇧⇩|PgUp|PgDn 滚动, 其它键关闭)",
-            (Lang::Zh, Keys::Vim) => "按键  (Tab Eng|中, j|k|PgUp|PgDn 滚动, 其它键关闭)",
-            (Lang::Zh, Keys::Emacs) => "按键  (Tab Eng|中, C-n|C-p|C-v|PgUp|PgDn 滚动, 其它键关闭)",
+            (Lang::Zh, Keys::Plain) => "按键  (Tab Eng|中, ⇧⇩|PgUp|PgDn 滚动, ⎋ 关闭)",
+            (Lang::Zh, Keys::Vim) => "按键  (Tab Eng|中, j|k|PgUp|PgDn 滚动, ⎋ 关闭)",
+            (Lang::Zh, Keys::Emacs) => "按键  (Tab Eng|中, C-n|C-p|C-v|PgUp|PgDn 滚动, C-g 关闭)",
         }
     }
 }

@@ -982,6 +982,17 @@ impl App {
         }
     }
 
+    /// How this keyboard style spells "leave this screen". Emacs uses the
+    /// standard abort chord; the other two styles use the escape key they
+    /// already teach. Every overlay prints this label, so the key shown on
+    /// the glass is the key the same hand is expected to press.
+    pub fn close_label(&self) -> &'static str {
+        match self.settings.keys() {
+            Keys::Emacs => "C-g",
+            Keys::Plain | Keys::Vim => "⎋",
+        }
+    }
+
     pub fn motion_hints(&self) -> (String, String) {
         match self.settings.keys() {
             Keys::Plain => (

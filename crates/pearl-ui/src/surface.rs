@@ -472,12 +472,20 @@ fn styled_legend(text: &str) -> Line<'static> {
     Line::from(spans)
 }
 
-/// The models to choose between, on a screen of their own. The row in force
-/// is marked, the highlighted row is reversed, and a row whose key cannot be
-/// found says so -- choosing it is allowed, being surprised by it is not.
+/// A list screen on its own. The rows keep the product's own words, the
+/// checked value is marked, the highlighted row is reversed, and the whole
+/// list sits inside a rounded card. Numbered rows are also direct choices:
+/// pressing the number is the same commit as pressing Enter on that row.
 fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
+    let surface = Surface::new(area);
+    let width = surface.width();
+    let content = surface.content();
+    if content.height == 0 || width < 4 {
+        return;
+    }
     let rows = app.picker_rows();
     let at = at.min(rows.len().saturating_sub(1));
+    let total = rows.len();
     let motion = app.list_motion();
     let title = match app.pick_kind {
         Pick::Model => "models",
@@ -490,75 +498,216 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
         },
     };
     let hint = match app.pick_kind {
-        Pick::Model => format!("({motion} move  ⏎ choose  a add  e edit  d drop  ␛ close)"),
-        Pick::Lines => format!(
-            "({motion} move  ⏎ choose  a all lines  r running  m move row  L new line  ␛ close)"
-        ),
+        Pick::Model => format!("{motion} move  ↵/1-9 pick  a add  e edit  d drop"),
+        Pick::Lines => {
+            format!("{motion} move  ↵/1-9 pick  a all  r running  m move  L new line")
+        }
         Pick::Effort => format!(
-            "({motion} move  ⏎ choose  ␛ close)  {}",
+            "{motion} move  ↵/1-9 pick  {}",
             app.settings.dialect().describe()
         ),
-        Pick::Window => format!("({motion} move  ⏎ choose  ␛ close)  tokens before a fold"),
+        Pick::Window => format!("{motion} move  ↵/1-9 pick  tokens before a fold"),
         Pick::Endpoint(row) => match row.and_then(|n| app.settings.candidates().get(n).cloned()) {
-            Some(c) => format!(
-                "address for {}  ({motion} move  ⏎ choose  ␛ close)",
-                c.label()
-            ),
-            None => format!("address for a new row  ({motion} move  ⏎ choose  ␛ close)"),
+            Some(c) => format!("for {}  {motion} move  ↵/1-9 pick", c.label()),
+            None => format!("for a new row  {motion} move  ↵/1-9 pick"),
         },
     };
-    let chooser = pearl_tui::Chooser {
-        title,
-        rows: &rows,
-        selected: at,
-        checked: Some(app.picker_start()),
-        hint: &hint,
-        footer: app.notice.as_deref(),
-        numbered: true,
+    let room = content.height.saturating_sub(2) as usize;
+    let (start, end) = pearl_tui::window(total, at, room.max(1));
+    let heading = if total == 0 {
+        format!("{title}  {hint}")
+    } else {
+        format!("{title}  [{}-{}/{}]  {hint}", start + 1, end, total)
     };
-    chooser.render(frame, Surface::new(area).content());
+    let top = card_top(&heading, width, style::strong());
+    if content.height == 1 {
+        frame.render_widget(Paragraph::new(top), content);
+        return;
+    }
+    let top_area = Rect {
+        height: 1,
+        ..content
+    };
+    let body_area = Rect {
+        y: content.y + 1,
+        height: content.height.saturating_sub(2),
+        ..content
+    };
+    let foot_area = Rect {
+        y: content.y + content.height - 1,
+        height: 1,
+        ..content
+    };
+    frame.render_widget(Paragraph::new(top), top_area);
+
+    let count_width = total.to_string().len();
+    let line_picker = matches!(app.pick_kind, Pick::Lines);
+    let checked_at = if line_picker {
+        None
+    } else {
+        Some(app.picker_start())
+    };
+    let body: Vec<Line<'static>> = (start..end)
+        .map(|i| {
+            picker_body_line(
+                i + 1,
+                count_width,
+                checked_at == Some(i),
+                line_picker,
+                i == at,
+                rows.get(i).map(String::as_str).unwrap_or(""),
+                width,
+            )
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(body), body_area);
+
+    let close = format!("{} close", app.close_label());
+    let left = app.notice.as_deref().unwrap_or("1-9 pick  ↵ choose");
+    frame.render_widget(
+        Paragraph::new(card_footer(Some(left), &close, width)),
+        foot_area,
+    );
 }
 
-/// The request in front of the cursor, wrapped, on a screen of its own. A
-/// queue row shortens a title where the glass ends and says so; this is where
-/// the rest of that sentence lives, so a cut is a shortening and not a loss.
+/// One numbered row inside the picker card. The `Pick::Lines` rows already
+/// carry the target star from their own text, so this renderer does not add
+/// a second mark beside them.
+#[allow(clippy::too_many_arguments)]
+fn picker_body_line(
+    number: usize,
+    count_width: usize,
+    checked: bool,
+    line_picker: bool,
+    selected: bool,
+    body: &str,
+    width: usize,
+) -> Line<'static> {
+    let inner = width.saturating_sub(4);
+    let prefix = if line_picker {
+        format!("{number:>count_width$}  ")
+    } else {
+        format!(
+            "{} {number:>count_width$}  ",
+            if checked { "*" } else { " " }
+        )
+    };
+    let prefix_width = fit::width_of(&prefix);
+    let body = fit::head(body, inner.saturating_sub(prefix_width));
+    let used = prefix_width + fit::width_of(&body);
+    let pad = inner.saturating_sub(used);
+    let marker_style = if selected {
+        style::marked()
+    } else {
+        style::key()
+    };
+    let body_style = if selected {
+        style::marked()
+    } else if checked {
+        style::strong()
+    } else {
+        ratatui::style::Style::default()
+    };
+    let pad_style = if selected {
+        style::marked()
+    } else {
+        ratatui::style::Style::default()
+    };
+    let mut spans = vec![
+        Span::styled("│ ", style::border()),
+        Span::styled(prefix, marker_style),
+        Span::styled(body, body_style),
+    ];
+    if pad > 0 {
+        spans.push(Span::styled(" ".repeat(pad), pad_style));
+    }
+    spans.push(Span::styled(" │", style::border()));
+    Line::from(spans)
+}
+
+/// The request in front of the cursor, wrapped, on a screen of its own. The
+/// rounded card has exactly two chrome rows -- the title rule and the footer
+/// rule -- so the body keeps the same page height the scroll keys were built
+/// around.
 fn draw_read(app: &App, frame: &mut ratatui::Frame, area: Rect) {
     let surface = Surface::new(area);
     let width = surface.width();
+    let content = surface.content();
+    if content.height == 0 || width < 4 {
+        return;
+    }
     let title = match &app.read_title {
         Some(title) => title.as_str(),
         None if app.read_text.is_some() => "files",
         None => "request",
     };
-    let mut lines = vec![Line::styled(
-        format!(
-            "{title}  ({} scroll, y copies, any other key closes)",
-            app.read_motion()
-        ),
-        style::strong(),
-    )];
+    let heading = format!("{title}  ({} scroll, y copies)", app.read_motion());
+    let top = card_top(&heading, width, style::strong());
+    if content.height == 1 {
+        frame.render_widget(Paragraph::new(top), content);
+        return;
+    }
+
     let owned = app.read_text.is_none().then(|| app.request_text());
     let text = app.read_text.as_deref().or(owned.as_deref()).unwrap_or("");
-    let body: Vec<Line> = crate::view::wrap(text, width)
-        .into_iter()
-        .map(Line::raw)
-        .collect();
-    let room = area.height as usize;
+    let inner = width.saturating_sub(4);
+    let body: Vec<String> = crate::view::wrap(text, inner);
+    let room = content.height as usize;
     let page = room.saturating_sub(2).max(1);
     app.read_page.set(page);
     app.read_total.set(body.len());
-    if body.len() + 2 > room && room > 2 {
-        let last = body.len().saturating_sub(page);
-        let at = app.read_at.min(last);
-        lines.extend(body.iter().skip(at).take(room - 2).cloned());
-        lines.push(Line::styled(
-            format!("{} of {} lines", at + room - 2, body.len()),
-            style::dim(),
-        ));
+    let scrolling = body.len() + 2 > room && room > 2;
+    let at = if scrolling {
+        app.read_at.min(body.len().saturating_sub(page))
     } else {
-        lines.extend(body);
+        0
+    };
+    let shown_end = if scrolling {
+        (at + page).min(body.len())
+    } else {
+        body.len()
+    };
+
+    let top_area = Rect {
+        height: 1,
+        ..content
+    };
+    let body_area = Rect {
+        y: content.y + 1,
+        height: content.height.saturating_sub(2),
+        ..content
+    };
+    let foot_area = Rect {
+        y: content.y + content.height - 1,
+        height: 1,
+        ..content
+    };
+    frame.render_widget(Paragraph::new(top), top_area);
+    if body_area.height > 0 {
+        let lines: Vec<Line<'static>> = if scrolling {
+            body.iter()
+                .skip(at)
+                .take(page)
+                .map(|line| card_plain(line, width, ratatui::style::Style::default()))
+                .collect()
+        } else {
+            body.iter()
+                .take(body_area.height as usize)
+                .map(|line| card_plain(line, width, ratatui::style::Style::default()))
+                .collect()
+        };
+        frame.render_widget(Paragraph::new(lines), body_area);
     }
-    frame.render_widget(Paragraph::new(lines), surface.content());
+    let position = if scrolling {
+        format!("{shown_end} of {} lines", body.len())
+    } else {
+        format!("{} lines", body.len())
+    };
+    let close = format!("{} close", app.close_label());
+    frame.render_widget(
+        Paragraph::new(card_footer(Some(&position), &close, width)),
+        foot_area,
+    );
 }
 
 /// The telemetry dashboard: a fixed title strip, a scrollable body of
@@ -634,15 +783,12 @@ fn telemetry_footer(
 ) -> Line<'static> {
     let zh = app.help_lang == Lang::Zh;
     let hint = format!(
-        "{} {}  ·  Tab {}  ·  {}",
+        "{} {}  ·  Tab {}  ·  {} {}",
         app.read_motion(),
         if zh { "滚动" } else { "scroll" },
         if zh { "切换跨度" } else { "span" },
-        if zh {
-            "其它键关闭"
-        } else {
-            "any other key closes"
-        },
+        app.close_label(),
+        if zh { "关闭" } else { "close" },
     );
     let total = app.telemetry_total.get();
     let right = if total > page {
@@ -704,16 +850,16 @@ fn help_header(app: &App, width: usize) -> Line<'static> {
         Span::styled("Tab ", style::dim()),
         Span::styled("Eng|中", style::key()),
     ];
-    let right = if zh {
-        "其它键关闭"
-    } else {
-        "any other key closes"
-    };
+    let right = format!(
+        "{} {}",
+        app.close_label(),
+        if zh { "关闭" } else { "close" }
+    );
     let used: usize = spans.iter().map(|span| fit::width_of(&span.content)).sum();
-    let rw = fit::width_of(right);
+    let rw = fit::width_of(&right);
     if width >= used + rw + 2 {
         spans.push(Span::raw(" ".repeat(width - used - rw)));
-        spans.push(Span::styled(right.to_string(), style::dim()));
+        spans.push(Span::styled(right, style::dim()));
     }
     Line::from(spans)
 }
@@ -807,6 +953,50 @@ fn card_top(title: &str, width: usize, paint: ratatui::style::Style) -> Line<'st
         Span::styled(title, paint),
         Span::styled(format!(" {}╮", "─".repeat(fill)), style::border()),
     ])
+}
+
+/// A card's bottom edge with one line of text inside it: a notice on the
+/// left and the style's close key on the right. The rule still runs to the
+/// corners, so the screen keeps its rounded frame even when it has something
+/// to say.
+fn card_footer(left: Option<&str>, right: &str, width: usize) -> Line<'static> {
+    if width < 8 {
+        return card_bottom(width);
+    }
+    let room = width.saturating_sub(6);
+    let right = fit::head(right, room);
+    let rw = fit::width_of(&right);
+    let left_room = room.saturating_sub(rw + 2);
+    let left = fit::head(left.unwrap_or(""), left_room);
+    let lw = fit::width_of(&left);
+    let mut spans = vec![Span::styled("╰─ ", style::border())];
+    if lw > 0 && rw > 0 {
+        spans.push(Span::styled(left, style::notice()));
+        spans.push(Span::styled(" ", style::border()));
+        spans.push(Span::styled(
+            "─".repeat(room.saturating_sub(lw + rw + 2)),
+            style::border(),
+        ));
+        spans.push(Span::styled(" ", style::border()));
+        spans.push(Span::styled(right, style::dim()));
+    } else if lw > 0 {
+        spans.push(Span::styled(left, style::notice()));
+        spans.push(Span::styled(
+            "─".repeat(room.saturating_sub(lw)),
+            style::border(),
+        ));
+    } else if rw > 0 {
+        spans.push(Span::styled(
+            "─".repeat(room.saturating_sub(rw + 1)),
+            style::border(),
+        ));
+        spans.push(Span::styled(" ", style::border()));
+        spans.push(Span::styled(right, style::dim()));
+    } else {
+        spans.push(Span::styled("─".repeat(room), style::border()));
+    }
+    spans.push(Span::styled(" ─╯", style::border()));
+    Line::from(spans)
 }
 
 /// A card's bottom edge, as wide as its top.
