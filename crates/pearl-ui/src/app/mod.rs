@@ -1067,6 +1067,10 @@ pub struct App {
     pub flash: pearl_tui::Flash,
     /// Last visible position of the focused row, for a row removed elsewhere.
     cursor_at: Option<(NodeId, usize)>,
+    /// The list revision and scope `cursor_at` was counted in. While both
+    /// still match, the row has not moved, so a frame skips the O(n) position
+    /// scan that only exists to keep `cursor_at` honest.
+    cursor_epoch: Option<(u64, pearl_core::RowsShown)>,
     /// Row focused by an automatic (text-routed or forked) placement; the next
     /// plain `a` does not inherit this line until the user navigates.
     auto_placed: Option<NodeId>,
@@ -1182,6 +1186,7 @@ impl App {
             line_view: LineView::Auto,
             flash: pearl_tui::Flash::default(),
             cursor_at: None,
+            cursor_epoch: None,
             auto_placed: None,
             quit: false,
             stopping: false,
@@ -1580,6 +1585,11 @@ impl App {
     /// cursor has to remember to say so.
     fn settle_page(&mut self) {
         let now = self.focused();
+        self.settle_page_to(now);
+    }
+
+    /// The same, when the caller already knows which row is focused.
+    fn settle_page_to(&mut self, now: Option<NodeId>) {
         if now != self.report_of {
             self.report_of = now;
             self.report_back = 0;
@@ -1858,8 +1868,8 @@ impl App {
     /// change under the cursor moves it: a human who walked back to a finished
     /// task asked for that task, and a walk is not a queue move.
     pub fn follow(&mut self) {
-        self.carry_cursor();
-        self.settle_page();
+        let now = self.carry_cursor();
+        self.settle_page_to(now);
     }
 
     /// Where the cursor goes when the task under it settles, and where it goes
@@ -1870,7 +1880,7 @@ impl App {
     /// row answers "nothing is focused", and the screen has no lit line. Both
     /// are settled here, once a frame, so no path that moves the cursor has to
     /// remember to repair it.
-    fn carry_cursor(&mut self) {
+    fn carry_cursor(&mut self) -> Option<NodeId> {
         let settled = |state: NodeState| {
             matches!(
                 state,
@@ -1894,12 +1904,14 @@ impl App {
             first_below(queue, id, false).or_else(|| first_below(queue, id, true))
         }
         let scope = self.focus_scope();
-        let focus = self.queue.focus();
-        let current =
-            focus.and_then(|id| self.queue.with_task(id, |node| node.map(|n| (id, n.state))));
-        let visible = self.queue.focus_in(scope);
+        // One lock tells us the cursor, its state, whether the scope still
+        // shows it, and the list revision. On a quiet frame that is all this
+        // function needs to do.
+        let reading = self.queue.focus_reading(scope);
+        let focus = reading.focus;
+        let current = reading.current;
         if let Some((id, state)) = current
-            && visible == Some(id)
+            && reading.shown
         {
             let changed = matches!(self.seen, Some((seen, was)) if seen == id && was != state);
             let wrote = changed
@@ -1912,11 +1924,19 @@ impl App {
             // the retry land on someone else's work or be refused outright.
             let retryable = changed && state == NodeState::Cancelled;
             if !changed || !settled(state) || wrote || retryable {
+                let epoch = Some((reading.list_revision, scope));
+                if self.cursor_epoch == epoch
+                    && self.cursor_at.is_some_and(|(seen, _)| seen == id)
+                    && self.seen == Some((id, state))
+                {
+                    return Some(id);
+                }
                 if let Some(at) = self.queue.position_in(scope, id) {
                     self.cursor_at = Some((id, at));
                 }
+                self.cursor_epoch = epoch;
                 self.seen = Some((id, state));
-                return;
+                return Some(id);
             }
             // On screen, settled, and nothing to read: hand the cursor to the
             // next shown row that still has work.
@@ -1937,14 +1957,15 @@ impl App {
                 .queue
                 .focus()
                 .and_then(|id| self.queue.with_task(id, |node| node.map(|n| (id, n.state))));
-            return;
+            self.cursor_epoch = None;
+            return self.queue.focus_in(scope);
         }
         // No row under the cursor, or the line view hides the one that was.
         // A view with nothing on screen leaves the cursor nowhere rather than
         // paying for a list every frame to prove it.
         if self.queue.first_shown_in(scope).is_none() {
             self.seen = current;
-            return;
+            return None;
         }
         let ids = self.queue.shown_ids(scope);
         let anchor = focus.and_then(|id| {
@@ -1977,6 +1998,7 @@ impl App {
             .queue
             .focus()
             .and_then(|id| self.queue.with_task(id, |node| node.map(|n| (id, n.state))));
+        self.queue.focus_in(scope)
     }
 
     /// Close what is open, or leave when nothing is. The order is the order a

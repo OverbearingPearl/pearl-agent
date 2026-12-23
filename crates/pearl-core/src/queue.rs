@@ -153,6 +153,11 @@ struct Tree {
     #[serde(default)]
     merges: Vec<MergeRequest>,
     focus: Option<NodeId>,
+    /// A counter that moves only when something a queue row draws changes.
+    /// Report-only writes (activity, reasoning, bills, notes) leave it alone,
+    /// so they never force the pane to re-lay its rows.
+    #[serde(skip)]
+    list_epoch: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,10 +179,25 @@ pub enum RowsShown {
     Running,
 }
 
+/// What the cursor reads as, taken under one tree lock. A frame asks this
+/// before it does anything heavier: if the list revision and the focused
+/// row's state are what the last frame saw, there is nothing to repair.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FocusReading {
+    /// Moves whenever a row, its order or the cursor changes.
+    pub list_revision: u64,
+    pub focus: Option<NodeId>,
+    /// The focused row's state, when that row exists.
+    pub current: Option<(NodeId, NodeState)>,
+    /// Whether the focused row is shown under the scope this was read for.
+    pub shown: bool,
+}
+
 /// The rows in list order, borrowed from the tree under its one lock.
 pub struct ViewRows<'a> {
     tree: &'a Tree,
     ids: Vec<NodeId>,
+    line_by_id: std::collections::HashMap<NodeId, &'a Line>,
 }
 
 impl<'a> ViewRows<'a> {
@@ -233,7 +253,6 @@ impl<'a> ViewRows<'a> {
         self.tree.nodes.contains_key(&id)
     }
 
-    /// The work line a row belongs to, borrowed.
     /// Whether the queue keeps more than one fixed work line. A single line
     /// is the common case and needs no mark on every row.
     pub fn marks_lines(&self) -> bool {
@@ -242,7 +261,13 @@ impl<'a> ViewRows<'a> {
 
     pub fn line(&self, id: NodeId) -> Option<&'a Line> {
         let at = self.tree.nodes.get(&id)?.line.or(self.tree.default_line)?;
-        self.tree.lines.iter().find(|line| line.id == at)
+        self.line_by_id.get(&at).copied()
+    }
+
+    /// The work line a row belongs to, when the node is already in hand.
+    pub fn line_of(&self, node: &Node) -> Option<&'a Line> {
+        let at = node.line.or(self.tree.default_line)?;
+        self.line_by_id.get(&at).copied()
     }
 
     /// The line whose serial queue the overview expands: the focused row's
@@ -287,18 +312,30 @@ impl Queue {
         self.revision.load(Ordering::Acquire)
     }
 
-    /// The whole seconds the running rows have been at work.
-    pub fn running_clock(&self) -> u64 {
+    /// A number that moves only when a queue row, its order or the cursor
+    /// changes. Report-only writes (activity, thoughts, bills, notices) leave
+    /// this alone, so a live round does not invalidate the list's row cache.
+    pub fn list_revision(&self) -> u64 {
+        self.tree().list_epoch
+    }
+
+    /// The list revision and the whole seconds the running rows have been at
+    /// work, under one lock. The frame cache reads both together so a redraw
+    /// pays for one tree visit rather than two.
+    pub fn list_state(&self) -> (u64, u64) {
         let tree = self.tree();
         let mut acc = 0u64;
         for node in tree.nodes.values() {
             if node.state == NodeState::Running {
-                acc = acc
-                    .wrapping_mul(0x0000_0100_0000_01b3)
-                    .wrapping_add(node.worked_ms().div_euclid(1_000));
+                acc = acc.saturating_add(node.worked_ms().div_euclid(1_000));
             }
         }
-        acc
+        (tree.list_epoch, acc)
+    }
+
+    /// The whole seconds the running rows have been at work.
+    pub fn running_clock(&self) -> u64 {
+        self.list_state().1
     }
 
     /// Read the rows in list order under the tree's one lock.
@@ -306,7 +343,12 @@ impl Queue {
         let guard = self.tree();
         let tree: &Tree = &guard;
         let ids = tree.visible_ids();
-        read(ViewRows { tree, ids })
+        let line_by_id = tree.lines.iter().map(|line| (line.id, line)).collect();
+        read(ViewRows {
+            tree,
+            ids,
+            line_by_id,
+        })
     }
 
     /// Read the focused node under the tree lock, if the cursor is on one.
@@ -481,6 +523,7 @@ impl Queue {
         let id = line.id;
         tree.lines.retain(|held| held.id != id);
         tree.lines.push(line);
+        tree.list_epoch = tree.list_epoch.wrapping_add(1);
         id
     }
 
@@ -573,6 +616,7 @@ impl Queue {
                 line.name = fallback_name;
             }
         }
+        tree.list_epoch = tree.list_epoch.wrapping_add(1);
     }
 
     /// Bind a pending line to the worktree the runner created for it.
@@ -612,6 +656,7 @@ impl Queue {
         line.branch = branch.to_string();
         line.base = base.to_string();
         line.linked = linked;
+        tree.list_epoch = tree.list_epoch.wrapping_add(1);
         Ok(())
     }
 
@@ -653,7 +698,7 @@ impl Queue {
                 return Err(QueueError::ImageBytes);
             }
         }
-        tree.node_mut(id)?.images.extend(add);
+        tree.node_mut_report(id)?.images.extend(add);
         Ok(())
     }
 
@@ -666,7 +711,7 @@ impl Queue {
                 return Err(QueueError::Unknown(id));
             }
         }
-        if let Some(node) = tree.nodes.get_mut(&id) {
+        if let Some(node) = tree.report_mut(id) {
             node.images.retain(|image| image.label != label);
         }
         Ok(())
@@ -824,10 +869,12 @@ impl Queue {
         for node in tree.nodes.values_mut() {
             if node.line == Some(line) {
                 node.line = Some(default);
+                Tree::mark_node_changed(node);
             }
         }
         tree.lines.retain(|held| held.id != line);
         tree.merges.retain(|merge| merge.line != line);
+        tree.list_epoch = tree.list_epoch.wrapping_add(1);
         Some(removed)
     }
 
@@ -892,7 +939,7 @@ impl Queue {
         let (id, events) = self
             .tree()
             .place(request, Position::AfterRow(row), Landing::Free)?;
-        if let Some(node) = self.tree().nodes.get_mut(&id) {
+        if let Some(node) = self.tree().list_mut(id) {
             node.opened_after = Some(row);
         }
         Ok((id, events))
@@ -923,7 +970,7 @@ impl Queue {
         }
         let request = Request::task(title).with_line(line);
         let (id, events) = self.tree().place(request, Position::Last, Landing::Held)?;
-        if let Some(node) = self.tree().nodes.get_mut(&id) {
+        if let Some(node) = self.tree().report_mut(id) {
             node.carried_from = Some(row);
         }
         Ok((id, events))
@@ -1002,7 +1049,7 @@ impl Queue {
                 continue;
             }
             let (id, events) = self.carry_to(row, offer.line, offer.title)?;
-            if let Some(node) = self.tree().nodes.get_mut(&id) {
+            if let Some(node) = self.tree().report_mut(id) {
                 node.carried_rev = Some(rev);
             }
             out.extend(events);
@@ -1018,51 +1065,73 @@ impl Queue {
         title: impl Into<String>,
     ) -> Result<(NodeId, Vec<Event>)> {
         let (id, events) = self.continue_after(row, title)?;
-        if let Some(node) = self.tree().nodes.get_mut(&id) {
+        if let Some(node) = self.tree().report_mut(id) {
             node.resolve = true;
         }
         Ok((id, events))
     }
 
     pub fn set_worked(&self, id: NodeId, worked: std::time::Duration) {
-        if let Some(node) = self.tree().nodes.get_mut(&id) {
+        let mut tree = self.tree();
+        if tree
+            .nodes
+            .get(&id)
+            .is_some_and(|node| node.worked == worked)
+        {
+            return;
+        }
+        if let Some(node) = tree.list_mut(id) {
             node.worked = worked;
         }
     }
 
     pub fn round_began(&self, id: NodeId, at: std::time::Instant) {
-        if let Some(node) = self.tree().nodes.get_mut(&id) {
+        if let Some(node) = self.tree().report_mut(id) {
             node.round_started = Some(at);
             node.round_first = None;
         }
     }
 
     pub fn round_first_token(&self, id: NodeId, at: std::time::Instant) {
-        if let Some(node) = self.tree().nodes.get_mut(&id) {
-            if node.round_first.is_none() {
-                node.round_first = Some(at);
-            }
+        let mut tree = self.tree();
+        if tree
+            .nodes
+            .get(&id)
+            .is_none_or(|node| node.round_first.is_some())
+        {
+            return;
+        }
+        if let Some(node) = tree.report_mut(id) {
+            node.round_first = Some(at);
         }
     }
 
     pub fn set_round_worked(&self, id: NodeId, elapsed: std::time::Duration) {
-        if let Some(node) = self.tree().nodes.get_mut(&id) {
-            if node.state == NodeState::Running {
-                node.round_started = Some(
-                    std::time::Instant::now()
-                        .checked_sub(elapsed)
-                        .unwrap_or_else(std::time::Instant::now),
-                );
-                node.round_first = None;
-            }
+        let mut tree = self.tree();
+        if tree
+            .nodes
+            .get(&id)
+            .is_none_or(|node| node.state != NodeState::Running)
+        {
+            return;
+        }
+        if let Some(node) = tree.report_mut(id) {
+            node.round_started = Some(
+                std::time::Instant::now()
+                    .checked_sub(elapsed)
+                    .unwrap_or_else(std::time::Instant::now),
+            );
+            node.round_first = None;
         }
     }
 
     pub fn set_round_first(&self, id: NodeId, after: std::time::Duration) {
-        if let Some(node) = self.tree().nodes.get_mut(&id) {
-            if let Some(started) = node.round_started {
-                node.round_first = Some(started + after);
-            }
+        let mut tree = self.tree();
+        let Some(started) = tree.nodes.get(&id).and_then(|node| node.round_started) else {
+            return;
+        };
+        if let Some(node) = tree.report_mut(id) {
+            node.round_first = Some(started + after);
         }
     }
 
@@ -1077,7 +1146,7 @@ impl Queue {
 
     pub fn rehydrate(&self, id: NodeId, report: crate::Report) {
         let mut tree = self.tree();
-        let Some(node) = tree.nodes.get_mut(&id) else {
+        let Some(node) = tree.list_mut(id) else {
             return;
         };
         if node.state == NodeState::Done && node.result.is_none() {
@@ -1106,14 +1175,14 @@ impl Queue {
 
     pub fn charge(&self, id: NodeId, bill: impl Into<pearl_cost::Bill>) {
         let bill = bill.into();
-        if let Some(node) = self.tree().nodes.get_mut(&id) {
+        if let Some(node) = self.tree().list_mut(id) {
             node.cost.add(bill.cost);
             node.bills.push(bill);
         }
     }
 
     pub fn mark_round(&self, id: NodeId, outcome: pearl_cost::RoundOutcome) {
-        if let Some(node) = self.tree().nodes.get_mut(&id)
+        if let Some(node) = self.tree().report_mut(id)
             && let Some(bill) = node.bills.last_mut()
         {
             bill.outcome = Some(outcome);
@@ -1121,13 +1190,13 @@ impl Queue {
     }
 
     pub fn folded(&self, id: NodeId) {
-        if let Some(node) = self.tree().nodes.get_mut(&id) {
+        if let Some(node) = self.tree().list_mut(id) {
             node.cost.folded = node.cost.folded.saturating_add(1);
         }
     }
 
     pub fn window_full(&self, id: NodeId, rounds: usize) {
-        if let Some(node) = self.tree().nodes.get_mut(&id) {
+        if let Some(node) = self.tree().list_mut(id) {
             node.cost.window_full = node.cost.window_full.saturating_add(1);
             node.cost.left_out = node.cost.left_out.saturating_add(rounds as u32);
         }
@@ -1189,7 +1258,7 @@ impl Queue {
 
     pub fn plan_the_row(&self, id: NodeId, plan: crate::Plan) -> Result<()> {
         let mut tree = self.tree();
-        let node = tree.node_mut(id)?;
+        let node = tree.node_mut_report(id)?;
         node.plan = Some(plan);
         Ok(())
     }
@@ -1206,7 +1275,7 @@ impl Queue {
         if ms == 0 || before.saturating_add(ms) == before {
             return;
         }
-        if let Some(node) = tree.nodes.get_mut(&id) {
+        if let Some(node) = tree.report_mut(id) {
             if let Some(last) = node.bills.last_mut() {
                 last.cost.ms = before.saturating_add(ms);
             }
@@ -1301,7 +1370,7 @@ impl Queue {
     }
 
     pub fn leave(&self, id: NodeId, handover: impl Into<String>) -> Result<()> {
-        self.tree().node_mut(id)?.handover = Some(handover.into());
+        self.tree().node_mut_report(id)?.handover = Some(handover.into());
         Ok(())
     }
 
@@ -1362,6 +1431,20 @@ impl Queue {
         tree.shows_in(scope, node).then_some(id)
     }
 
+    /// The cursor's reading for `scope`, under one lock. `carry_cursor` asks
+    /// this once a frame instead of taking four locks to learn the same three
+    /// facts.
+    pub fn focus_reading(&self, scope: RowsShown) -> FocusReading {
+        let tree = self.tree();
+        let node = tree.focus.and_then(|id| tree.nodes.get(&id));
+        FocusReading {
+            list_revision: tree.list_epoch,
+            focus: tree.focus,
+            current: node.map(|node| (node.id, node.state)),
+            shown: node.is_some_and(|node| tree.shows_in(scope, node)),
+        }
+    }
+
     /// The first displayed row under `scope`, if any.
     pub fn first_shown_in(&self, scope: RowsShown) -> Option<NodeId> {
         self.tree().first_shown_in(scope)
@@ -1381,21 +1464,10 @@ impl Queue {
     /// the ends. A hidden focus enters the list at the near end.
     pub fn focus_step_in(&mut self, scope: RowsShown, delta: isize) -> Option<NodeId> {
         let mut tree = self.tree();
-        let rows = tree.shown_ids_in(scope);
-        if rows.is_empty() {
-            return None;
-        }
-        let current = tree
-            .focus
-            .and_then(|id| rows.iter().position(|row| *row == id));
-        let next = match current {
-            Some(at) => (at as isize + delta).clamp(0, rows.len() as isize - 1) as usize,
-            None if delta >= 0 => 0,
-            None => rows.len() - 1,
-        };
-        let id = rows[next];
+        let id = tree.step_shown_in(scope, delta)?;
         if tree.focus != Some(id) {
             tree.focus = Some(id);
+            tree.list_epoch = tree.list_epoch.wrapping_add(1);
         }
         Some(id)
     }
@@ -1486,6 +1558,10 @@ impl Queue {
             }
             node.held = true;
         }
+        for node in guard.nodes.values_mut() {
+            Tree::mark_node_changed(node);
+        }
+        guard.list_epoch = guard.list_epoch.wrapping_add(1);
         Some(held)
     }
 
@@ -1550,8 +1626,51 @@ impl Tree {
         self.nodes.get(&id).ok_or(QueueError::Unknown(id))
     }
 
+    fn mark_node_changed(node: &mut Node) {
+        node.report_version = node.report_version.wrapping_add(1);
+        node.list_version = node.list_version.wrapping_add(1);
+    }
+
+    fn mark_node_report(node: &mut Node) {
+        node.report_version = node.report_version.wrapping_add(1);
+    }
+
     fn node_mut(&mut self, id: NodeId) -> Result<&mut Node> {
-        self.nodes.get_mut(&id).ok_or(QueueError::Unknown(id))
+        if !self.nodes.contains_key(&id) {
+            return Err(QueueError::Unknown(id));
+        }
+        self.list_epoch = self.list_epoch.wrapping_add(1);
+        let node = self.nodes.get_mut(&id).expect("checked above");
+        Self::mark_node_changed(node);
+        Ok(node)
+    }
+
+    /// Write a report-only field: the report must re-lay, the list rows need
+    /// not. Still bumps the queue revision so an event loop watching for
+    /// changes redraws the frame.
+    fn node_mut_report(&mut self, id: NodeId) -> Result<&mut Node> {
+        if !self.nodes.contains_key(&id) {
+            return Err(QueueError::Unknown(id));
+        }
+        let node = self.nodes.get_mut(&id).expect("checked above");
+        Self::mark_node_report(node);
+        Ok(node)
+    }
+
+    fn list_mut(&mut self, id: NodeId) -> Option<&mut Node> {
+        if !self.nodes.contains_key(&id) {
+            return None;
+        }
+        self.list_epoch = self.list_epoch.wrapping_add(1);
+        let node = self.nodes.get_mut(&id).expect("checked above");
+        Self::mark_node_changed(node);
+        Some(node)
+    }
+
+    fn report_mut(&mut self, id: NodeId) -> Option<&mut Node> {
+        let node = self.nodes.get_mut(&id)?;
+        Self::mark_node_report(node);
+        Some(node)
     }
 
     fn ensure_default_line(&mut self) -> NodeId {
@@ -1562,12 +1681,14 @@ impl Tree {
         }
         if let Some(first) = self.lines.first() {
             self.default_line = Some(first.id);
+            self.list_epoch = self.list_epoch.wrapping_add(1);
             return first.id;
         }
         let line = Line::new("main", "", "", "", "", false);
         let id = line.id;
         self.lines.push(line);
         self.default_line = Some(id);
+        self.list_epoch = self.list_epoch.wrapping_add(1);
         id
     }
 
@@ -1578,6 +1699,7 @@ impl Tree {
         for node in self.nodes.values_mut() {
             if !node.line.is_some_and(|id| known.contains(&id)) {
                 node.line = Some(default);
+                Self::mark_node_changed(node);
             }
         }
         let mut seen = std::collections::HashSet::new();
@@ -1596,6 +1718,7 @@ impl Tree {
         {
             self.focus = self.order.first().copied();
         }
+        self.list_epoch = self.list_epoch.wrapping_add(1);
     }
 
     fn expect(&self, id: NodeId, expected: NodeState, label: &'static str) -> Result<()> {
@@ -1674,6 +1797,7 @@ impl Tree {
             return None;
         }
         self.lines.retain(|held| held.id != line);
+        self.list_epoch = self.list_epoch.wrapping_add(1);
         Some(found)
     }
 
@@ -1752,6 +1876,7 @@ impl Tree {
         if self.focus.is_none() {
             self.focus = Some(id);
         }
+        self.list_epoch = self.list_epoch.wrapping_add(1);
         Ok((id, vec![Event::Appended { id, title }]))
     }
 
@@ -1818,6 +1943,7 @@ impl Tree {
         if self.focus.is_none() {
             self.focus = Some(id);
         }
+        self.list_epoch = self.list_epoch.wrapping_add(1);
         Ok(id)
     }
 
@@ -1922,13 +2048,17 @@ impl Tree {
 
     fn start(&mut self, id: NodeId) -> Result<Vec<Event>> {
         self.expect(id, NodeState::Queued, "queued")?;
-        self.node_mut(id)?.handover = None;
+        self.node_mut_report(id)?.handover = None;
         Ok(vec![self.set_state(id, NodeState::Running)?])
     }
 
     fn note(&mut self, id: NodeId, act: impl Into<String>) -> Result<Vec<Event>> {
         self.expect(id, NodeState::Running, "running")?;
-        self.node_mut(id)?.activity = Some(act.into());
+        let act = act.into();
+        if self.node(id)?.activity.as_deref() == Some(act.as_str()) {
+            return Ok(vec![]);
+        }
+        self.node_mut_report(id)?.activity = Some(act);
         Ok(vec![])
     }
 
@@ -1958,25 +2088,24 @@ impl Tree {
         {
             return Ok(vec![]);
         }
-        self.node_mut(id)?.notices.push(line);
+        self.node_mut_report(id)?.notices.push(line);
         Ok(vec![])
     }
 
     fn thought(&mut self, id: NodeId, text: impl Into<String>) -> Result<Vec<Event>> {
         self.expect(id, NodeState::Running, "running")?;
         let text = text.into();
-        let node = self.node_mut(id)?;
+        if text.is_empty() {
+            return Ok(vec![]);
+        }
+        let node = self.node_mut_report(id)?;
         match &mut node.reasoning {
-            Some(earlier) if !earlier.is_empty() && !text.is_empty() => {
+            Some(earlier) if !earlier.is_empty() => {
                 earlier.push_str("\n\n");
                 earlier.push_str(&text);
             }
-            Some(earlier) if earlier.is_empty() && !text.is_empty() => *earlier = text,
-            slot => {
-                if !text.is_empty() {
-                    *slot = Some(text);
-                }
-            }
+            Some(earlier) => *earlier = text,
+            slot => *slot = Some(text),
         }
         Ok(vec![])
     }
@@ -2086,6 +2215,7 @@ impl Tree {
                 })
                 .or_else(|| self.order.last().copied());
         }
+        self.list_epoch = self.list_epoch.wrapping_add(1);
         Ok(vec![Event::Withdrawn { id }])
     }
 
@@ -2100,7 +2230,39 @@ impl Tree {
     fn focus_on(&mut self, id: NodeId) -> Result<()> {
         self.node(id)?;
         self.focus = Some(id);
+        self.list_epoch = self.list_epoch.wrapping_add(1);
         Ok(())
+    }
+
+    /// The fixed lines in display order, each with its rank. The default line
+    /// comes first, then the rest as they were added.
+    fn line_ranks(&self) -> std::collections::HashMap<NodeId, usize> {
+        let mut ranks = std::collections::HashMap::with_capacity(self.lines.len());
+        let mut at = 0usize;
+        if let Some(default) = self
+            .default_line
+            .filter(|id| self.lines.iter().any(|line| line.id == *id))
+        {
+            ranks.insert(default, at);
+            at += 1;
+        }
+        for line in &self.lines {
+            if Some(line.id) == self.default_line {
+                continue;
+            }
+            ranks.insert(line.id, at);
+            at += 1;
+        }
+        ranks
+    }
+
+    /// The lines with at least one running row, in one pass over the nodes.
+    fn running_lines(&self) -> std::collections::HashSet<NodeId> {
+        self.nodes
+            .values()
+            .filter(|node| node.state == NodeState::Running)
+            .filter_map(|node| node.line.or(self.default_line))
+            .collect()
     }
 
     /// Whether a line has at least one row running right now.
@@ -2108,26 +2270,6 @@ impl Tree {
         self.nodes.values().any(|node| {
             node.state == NodeState::Running && node.line.or(self.default_line) == Some(line)
         })
-    }
-
-    /// Walk the lines in display order: the default line first, then the rest
-    /// as they were added. No allocation, so a read on the paint path stays a
-    /// read.
-    fn each_line_in_view(&self, mut visit: impl FnMut(NodeId) -> bool) {
-        if let Some(default) = self.default_line
-            && self.lines.iter().any(|line| line.id == default)
-            && !visit(default)
-        {
-            return;
-        }
-        for line in &self.lines {
-            if Some(line.id) == self.default_line {
-                continue;
-            }
-            if !visit(line.id) {
-                return;
-            }
-        }
     }
 
     /// Whether `node` is shown under `scope`.
@@ -2144,80 +2286,191 @@ impl Tree {
 
     /// The first displayed row under `scope`, without allocating the list.
     fn first_shown_in(&self, scope: RowsShown) -> Option<NodeId> {
-        let mut found = None;
-        self.each_line_in_view(|line| {
-            let include = match scope {
-                RowsShown::All => true,
-                RowsShown::Line(wanted) => wanted == line,
-                RowsShown::Running => self.line_has_running(line),
-            };
-            if include {
-                for id in &self.order {
-                    if self
-                        .nodes
-                        .get(id)
-                        .is_some_and(|node| node.line.or(self.default_line) == Some(line))
-                    {
-                        found = Some(*id);
-                        return false;
-                    }
-                }
-            }
-            true
-        });
-        found
-    }
-
-    /// `id`'s position in the displayed order under `scope`, without
-    /// allocating the list.
-    fn position_in(&self, scope: RowsShown, id: NodeId) -> Option<usize> {
-        let target = self.nodes.get(&id)?;
-        if !self.shows_in(scope, target) {
+        let ranks = self.line_ranks();
+        if ranks.is_empty() {
             return None;
         }
-        let mut at = 0usize;
-        let mut found = None;
-        self.each_line_in_view(|line| {
+        let running = matches!(scope, RowsShown::Running).then(|| self.running_lines());
+        let wanted = match scope {
+            RowsShown::Line(wanted) => ranks.get(&wanted).copied(),
+            _ => None,
+        };
+        let mut best: Option<(usize, NodeId)> = None;
+        for id in &self.order {
+            let Some(node) = self.nodes.get(id) else {
+                continue;
+            };
+            let Some(line) = node.line.or(self.default_line) else {
+                continue;
+            };
+            let Some(&rank) = ranks.get(&line) else {
+                continue;
+            };
             let include = match scope {
                 RowsShown::All => true,
-                RowsShown::Line(wanted) => wanted == line,
-                RowsShown::Running => self.line_has_running(line),
+                RowsShown::Line(_) => wanted == Some(rank),
+                RowsShown::Running => running.as_ref().is_some_and(|set| set.contains(&line)),
             };
-            if !include {
-                return true;
+            if include
+                && match best {
+                    None => true,
+                    Some((best_rank, _)) => rank < best_rank,
+                }
+            {
+                best = Some((rank, *id));
             }
-            for row in &self.order {
-                let Some(node) = self.nodes.get(row) else {
+        }
+        best.map(|(_, id)| id)
+    }
+
+    /// `id`'s position in the displayed order under `scope`, without allocating
+    /// the list.
+    fn position_in(&self, scope: RowsShown, id: NodeId) -> Option<usize> {
+        let target = self.nodes.get(&id)?;
+        let target_line = target.line.or(self.default_line)?;
+        let ranks = self.line_ranks();
+        let target_rank = *ranks.get(&target_line)?;
+        let running = matches!(scope, RowsShown::Running).then(|| self.running_lines());
+        let included = match scope {
+            RowsShown::All => true,
+            RowsShown::Line(wanted) => wanted == target_line,
+            RowsShown::Running => running
+                .as_ref()
+                .is_some_and(|set| set.contains(&target_line)),
+        };
+        if !included {
+            return None;
+        }
+        let mut before_target = 0usize;
+        let mut within = 0usize;
+        let mut seen = false;
+        for row in &self.order {
+            let Some(node) = self.nodes.get(row) else {
+                continue;
+            };
+            let Some(line) = node.line.or(self.default_line) else {
+                continue;
+            };
+            let Some(&rank) = ranks.get(&line) else {
+                continue;
+            };
+            let line_shown = match scope {
+                RowsShown::All => true,
+                RowsShown::Line(_) => rank == target_rank,
+                RowsShown::Running => running.as_ref().is_some_and(|set| set.contains(&line)),
+            };
+            if !line_shown {
+                continue;
+            }
+            if rank < target_rank {
+                before_target += 1;
+            } else if rank == target_rank {
+                if *row == id {
+                    seen = true;
+                } else if !seen {
+                    within += 1;
+                }
+            }
+        }
+        seen.then_some(before_target + within)
+    }
+
+    /// Step the cursor by `delta` through the displayed order without
+    /// materialising it. The order is the same line-ranked buckets
+    /// `visible_ids` builds, walked twice: once to count each line's rows and
+    /// find the cursor, once to land on the target row.
+    fn step_shown_in(&self, scope: RowsShown, delta: isize) -> Option<NodeId> {
+        let ranks = self.line_ranks();
+        if ranks.is_empty() {
+            return None;
+        }
+        let running = matches!(scope, RowsShown::Running).then(|| self.running_lines());
+        let line_shown = |line: NodeId| match scope {
+            RowsShown::All => true,
+            RowsShown::Line(wanted) => line == wanted,
+            RowsShown::Running => running.as_ref().is_some_and(|set| set.contains(&line)),
+        };
+        let rank_of = |node: &Node| -> Option<usize> {
+            let line = node.line.or(self.default_line)?;
+            let rank = *ranks.get(&line)?;
+            line_shown(line).then_some(rank)
+        };
+        let mut counts = vec![0usize; ranks.len()];
+        let mut total = 0usize;
+        let mut current_at = None;
+        for id in &self.order {
+            let Some(node) = self.nodes.get(id) else {
+                continue;
+            };
+            let Some(rank) = rank_of(node) else {
+                continue;
+            };
+            if self.focus == Some(*id) {
+                current_at = Some((rank, counts[rank], total));
+            }
+            counts[rank] += 1;
+            total += 1;
+        }
+        if total == 0 {
+            return None;
+        }
+        let target_at = match current_at {
+            Some((_, _, at)) => (at as isize + delta).clamp(0, total as isize - 1) as usize,
+            None if delta >= 0 => 0,
+            None => total - 1,
+        };
+        let mut before = 0usize;
+        for rank in 0..counts.len() {
+            if counts[rank] == 0 {
+                continue;
+            }
+            if target_at >= before + counts[rank] {
+                before += counts[rank];
+                continue;
+            }
+            let want = target_at - before;
+            let mut seen = 0usize;
+            for id in &self.order {
+                let Some(node) = self.nodes.get(id) else {
                     continue;
                 };
-                if node.line.or(self.default_line) != Some(line) {
-                    continue;
+                if rank_of(node) == Some(rank) {
+                    if seen == want {
+                        return Some(*id);
+                    }
+                    seen += 1;
                 }
-                if *row == id {
-                    found = Some(at);
-                    return false;
-                }
-                at += 1;
             }
-            true
-        });
-        found
+        }
+        None
     }
 
     /// Every displayed row under `scope`, in display order. Only for the
     /// slow paths that need the list itself (a view switch or a cursor repair).
     fn shown_ids_in(&self, scope: RowsShown) -> Vec<NodeId> {
-        let rows = self.visible_ids();
         match scope {
-            RowsShown::All => rows,
-            RowsShown::Running => {
-                let running: Vec<NodeId> = self
-                    .lines
+            RowsShown::All => self.visible_ids(),
+            RowsShown::Line(line) => {
+                if !self.lines.iter().any(|held| held.id == line) {
+                    return Vec::new();
+                }
+                self.order
                     .iter()
-                    .map(|line| line.id)
-                    .filter(|line| self.line_has_running(*line))
-                    .collect();
-                rows.into_iter()
+                    .copied()
+                    .filter(|id| {
+                        self.nodes
+                            .get(id)
+                            .is_some_and(|node| node.line.or(self.default_line) == Some(line))
+                    })
+                    .collect()
+            }
+            RowsShown::Running => {
+                let running = self.running_lines();
+                if running.is_empty() {
+                    return Vec::new();
+                }
+                self.visible_ids()
+                    .into_iter()
                     .filter(|id| {
                         self.nodes
                             .get(id)
@@ -2226,37 +2479,42 @@ impl Tree {
                     })
                     .collect()
             }
-            RowsShown::Line(line) => rows
-                .into_iter()
+        }
+    }
+
+    fn visible_ids(&self) -> Vec<NodeId> {
+        if self.lines.is_empty() {
+            return Vec::new();
+        }
+        if self.lines.len() == 1 {
+            let line = self.lines[0].id;
+            return self
+                .order
+                .iter()
+                .copied()
                 .filter(|id| {
                     self.nodes
                         .get(id)
                         .is_some_and(|node| node.line.or(self.default_line) == Some(line))
                 })
-                .collect(),
+                .collect();
         }
-    }
-
-    fn visible_ids(&self) -> Vec<NodeId> {
-        let mut line_ids: Vec<NodeId> = self.lines.iter().map(|l| l.id).collect();
-        if let Some(default) = self.default_line
-            && let Some(at) = line_ids.iter().position(|id| *id == default)
-            && at > 0
-        {
-            let id = line_ids.remove(at);
-            line_ids.insert(0, id);
+        let ranks = self.line_ranks();
+        let mut buckets: Vec<Vec<NodeId>> = (0..ranks.len()).map(|_| Vec::new()).collect();
+        for id in &self.order {
+            let Some(node) = self.nodes.get(id) else {
+                continue;
+            };
+            let Some(line) = node.line.or(self.default_line) else {
+                continue;
+            };
+            if let Some(&rank) = ranks.get(&line) {
+                buckets[rank].push(*id);
+            }
         }
         let mut out = Vec::with_capacity(self.order.len());
-        for line in line_ids {
-            for id in &self.order {
-                if self
-                    .nodes
-                    .get(id)
-                    .is_some_and(|n| n.line.or(self.default_line) == Some(line))
-                {
-                    out.push(*id);
-                }
-            }
+        for bucket in buckets {
+            out.extend(bucket);
         }
         out
     }

@@ -1032,3 +1032,111 @@ async fn given_two_reads_in_one_round_when_it_is_billed_then_the_note_says_they_
         "the note lost a path: {note}"
     );
 }
+
+/// A provider that asks for two different kinds of tool in one round, in an
+/// order the loop does not run them in: the workspace tool runs after the
+/// surface read. The next request must still answer them in call order.
+struct BashAndSurfaceThenFinal {
+    calls: AtomicUsize,
+    wire: std::sync::Mutex<Vec<pearl_provider::ChatMessage>>,
+}
+
+impl Provider for BashAndSurfaceThenFinal {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        if n == 0 {
+            Ok(Completion {
+                content: String::from(
+                    "pricing the row.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```",
+                ),
+                reasoning: None,
+                model: "mock".into(),
+                tool_calls: vec![
+                    ToolCall {
+                        id: "call_1".into(),
+                        kind: "function".into(),
+                        function: Function {
+                            name: "bash".into(),
+                            arguments: r#"{"command":"echo hi"}"#.into(),
+                        },
+                    },
+                    ToolCall {
+                        id: "call_2".into(),
+                        kind: "function".into(),
+                        function: Function {
+                            name: "surface".into(),
+                            arguments: r#"{"part":"screen"}"#.into(),
+                        },
+                    },
+                ],
+                usage: Default::default(),
+            })
+        } else {
+            *self.wire.lock().unwrap() = request.messages.clone();
+            Ok(Completion {
+                content: "finished".into(),
+                reasoning: None,
+                model: "mock".into(),
+                tool_calls: vec![],
+                usage: Default::default(),
+            })
+        }
+    }
+}
+
+#[tokio::test]
+async fn given_mixed_tools_in_one_round_when_the_next_request_is_made_then_results_match_call_order()
+ {
+    let dir = TempDir::new().unwrap();
+    let store = Store::open(dir.path().join("s.jsonl")).unwrap();
+    let queue = Queue::new();
+    let (id, _) = queue.append("run the shell and read the screen");
+    let surface: pearl_runner::runner::SurfaceRead =
+        std::sync::Arc::new(|_part| Ok(String::from("the screen says hello")));
+    let mut a = Runner::new(
+        queue,
+        BashAndSurfaceThenFinal {
+            calls: AtomicUsize::new(0),
+            wire: std::sync::Mutex::new(Vec::new()),
+        },
+        store,
+        "mock",
+    )
+    .with_tools(dir.path(), pearl_sandbox::Policy::ReadOnly)
+    .with_surface(surface);
+    a.run().await.unwrap();
+    assert_eq!(a.queue.get(id).unwrap().state, NodeState::Done);
+
+    let wire = a.provider().wire.lock().unwrap().clone();
+    assert!(
+        unanswered_calls(&wire).is_empty() && unasked_results(&wire).is_empty(),
+        "the request is not a conversation: calls without answers {:?}, answers without calls {:?}",
+        unanswered_calls(&wire),
+        unasked_results(&wire)
+    );
+    let at = wire
+        .iter()
+        .position(|message| !message.tool_calls.is_empty())
+        .expect("the round's assistant call was not sent");
+    let call_ids: Vec<&str> = wire[at]
+        .tool_calls
+        .iter()
+        .map(|call| call.id.as_str())
+        .collect();
+    assert_eq!(call_ids, vec!["call_1", "call_2"]);
+    let result_ids: Vec<&str> = wire[at + 1..at + 3]
+        .iter()
+        .map(|message| message.tool_call_id.as_deref().unwrap_or(""))
+        .collect();
+    assert_eq!(
+        result_ids,
+        vec!["call_1", "call_2"],
+        "the tool results did not follow the calls in call order"
+    );
+    assert!(wire[at + 1].content.contains("hi"));
+    assert!(wire[at + 2].content.contains("hello"));
+}

@@ -1832,6 +1832,7 @@ impl<P: Provider + Sync> Runner<P> {
             for message in self.read_steering(id)? {
                 messages.push(message);
             }
+            messages = normalize_tool_pairs(messages);
             let began = std::time::Instant::now();
             self.queue.round_began(id, began);
             let _ = self.queue.note(id, "asking the model");
@@ -2044,10 +2045,15 @@ impl<P: Provider + Sync> Runner<P> {
                     format!("[calling {} tool(s)]", completion.tool_calls.len()),
                 )?;
                 self.keep_thinking(id, &completion)?;
-                for call in completion
+                // Results are collected by call position so they reach the
+                // wire in the same order as the calls that asked for them.
+                let mut tool_results: Vec<Option<ChatMessage>> =
+                    (0..completion.tool_calls.len()).map(|_| None).collect();
+                for (at, call) in completion
                     .tool_calls
                     .iter()
-                    .filter(|c| c.function.name == ASK)
+                    .enumerate()
+                    .filter(|(_, c)| c.function.name == ASK)
                 {
                     let args: Value =
                         serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
@@ -2058,12 +2064,13 @@ impl<P: Provider + Sync> Runner<P> {
                         .to_string();
                     let said = self.wait_for_human(id, &question, "waiting for you").await;
                     self.store.append_answered(call.id.clone(), said.clone())?;
-                    messages.push(ChatMessage::tool_result(call.id.clone(), said));
+                    tool_results[at] = Some(ChatMessage::tool_result(call.id.clone(), said));
                 }
-                for call in completion
+                for (at, call) in completion
                     .tool_calls
                     .iter()
-                    .filter(|c| c.function.name == REQUEST_IMAGE)
+                    .enumerate()
+                    .filter(|(_, c)| c.function.name == REQUEST_IMAGE)
                 {
                     let args: Value =
                         serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
@@ -2080,12 +2087,13 @@ impl<P: Provider + Sync> Runner<P> {
                         .wait_for_human(id, &question, "waiting for a picture")
                         .await;
                     self.store.append_answered(call.id.clone(), said.clone())?;
-                    messages.push(ChatMessage::tool_result(call.id.clone(), said));
+                    tool_results[at] = Some(ChatMessage::tool_result(call.id.clone(), said));
                 }
-                for call in completion
+                for (at, call) in completion
                     .tool_calls
                     .iter()
-                    .filter(|c| c.function.name == SURFACE)
+                    .enumerate()
+                    .filter(|(_, c)| c.function.name == SURFACE)
                 {
                     let args: Value =
                         serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
@@ -2095,7 +2103,7 @@ impl<P: Provider + Sync> Runner<P> {
                         None => String::from("surface: no live surface is attached to this launch"),
                     };
                     self.store.append_answered(call.id.clone(), said.clone())?;
-                    messages.push(ChatMessage::tool_result(
+                    tool_results[at] = Some(ChatMessage::tool_result(
                         call.id.clone(),
                         truncate_output(&said),
                     ));
@@ -2153,10 +2161,11 @@ impl<P: Provider + Sync> Runner<P> {
                                 outputs.push(tools.call(&call.function.name, args.clone()).await);
                             }
                         }
-                        for call in completion
+                        for (at, call) in completion
                             .tool_calls
                             .iter()
-                            .filter(|c| c.function.name == "look")
+                            .enumerate()
+                            .filter(|(_, c)| c.function.name == "look")
                         {
                             let args: Value = serde_json::from_str(&call.function.arguments)
                                 .unwrap_or(Value::Null);
@@ -2176,7 +2185,7 @@ impl<P: Provider + Sync> Runner<P> {
                                 said.clone(),
                                 refs,
                             )?;
-                            messages.push(
+                            tool_results[at] = Some(
                                 ChatMessage::tool_result(call.id.clone(), said).with_images(parts),
                             );
                         }
@@ -2266,13 +2275,34 @@ impl<P: Provider + Sync> Runner<P> {
                             for note in notes {
                                 said.push_str(&format!("\n[the loop: {note}]"));
                             }
-                            messages.push(ChatMessage::tool_result(call.id.clone(), said));
+                            tool_results[*at] =
+                                Some(ChatMessage::tool_result(call.id.clone(), said));
                         }
                         self.queue
                             .add_time(id, tools_began.elapsed().as_millis() as u64);
                         self.name_topic_work(id);
                     }
                 }
+                // Every call needs an answer before the conversation goes on,
+                // including one this launch cannot run (for example a
+                // workspace tool when no workspace is attached). Answering it
+                // here keeps the wire valid and tells the model why.
+                for (at, result) in tool_results.iter_mut().enumerate() {
+                    if result.is_none() {
+                        let call = &completion.tool_calls[at];
+                        let said = format!(
+                            "tool `{}` was not run: no tool is available for it in this round",
+                            call.function.name
+                        );
+                        self.store.append_answered(call.id.clone(), said.clone())?;
+                        *result = Some(ChatMessage::tool_result(call.id.clone(), said));
+                    }
+                }
+                messages.extend(tool_results.into_iter().flatten());
+                // A defensive pass: the round has already put its results in
+                // call order, and this keeps any earlier weirdness from
+                // reaching the provider and poisoning every later round.
+                messages = normalize_tool_pairs(messages);
                 if self.take_page(id, rounds, &completion.content)? {
                     messages = self.messages()?;
                 }
@@ -3001,6 +3031,65 @@ fn skipped(entry: &Entry, newest_system: Option<u64>) -> bool {
         || (entry.role == EntryRole::System && newest_system != Some(entry.seq))
 }
 
+/// Put every tool round on the wire the way an endpoint expects it: an
+/// assistant message with calls is followed immediately by one tool message
+/// per call, in call order. Results logged out of order are put back in order;
+/// calls with no result, orphan results and duplicate results are dropped. An
+/// assistant message whose calls all disappear keeps its prose as ordinary
+/// text, and loses its calls.
+///
+/// The same normal form is applied to replayed history and to the messages
+/// built while a round runs, so a line cannot be poisoned by a round whose
+/// results landed in a different order from its calls.
+fn normalize_tool_pairs(messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
+    let mut out = Vec::with_capacity(messages.len());
+    let mut iter = messages.into_iter().peekable();
+    while let Some(message) = iter.next() {
+        if message.role == Role::Tool {
+            // A tool result is meaningful only directly after the assistant
+            // message that asked for it. Outside that place it is an orphan.
+            continue;
+        }
+        if message.role != Role::Assistant || message.tool_calls.is_empty() {
+            out.push(message);
+            continue;
+        }
+        // The contiguous run of results that followed this assistant message.
+        let mut results = std::collections::HashMap::new();
+        while iter.peek().is_some_and(|next| next.role == Role::Tool) {
+            let next = iter.next().expect("peeked a tool message");
+            if let Some(id) = next.tool_call_id.clone() {
+                // Keep the first result for each id; a duplicate is noise.
+                results.entry(id).or_insert(next);
+            }
+        }
+        // Keep only the calls that have a result, in the order the assistant
+        // asked for them, and answer them in that same order.
+        let mut seen = std::collections::HashSet::new();
+        let mut calls = Vec::with_capacity(message.tool_calls.len());
+        for call in message.tool_calls {
+            if seen.insert(call.id.clone()) && results.contains_key(&call.id) {
+                calls.push(call);
+            }
+        }
+        if calls.is_empty() {
+            if !message.content.trim().is_empty() {
+                out.push(ChatMessage::new(message.role, message.content));
+            }
+            continue;
+        }
+        let mut assistant = ChatMessage::assistant_calls(calls.clone());
+        assistant.content = message.content;
+        out.push(assistant);
+        for call in calls {
+            if let Some(result) = results.remove(&call.id) {
+                out.push(result);
+            }
+        }
+    }
+    out
+}
+
 /// Replay a log slice into the wire messages a round sends. The slice is
 /// borrowed, so the entries are not cloned wholesale; each surviving message
 /// takes only the text it needs.
@@ -3055,7 +3144,7 @@ pub fn replay(entries: &[Entry]) -> Vec<ChatMessage> {
             }
         }
     }
-    messages
+    normalize_tool_pairs(messages)
 }
 
 /// The same replay, taking ownership of entries so their text moves into the
@@ -3106,7 +3195,7 @@ pub fn replay_owned(entries: Vec<Entry>) -> Vec<ChatMessage> {
             }
         }
     }
-    messages
+    normalize_tool_pairs(messages)
 }
 
 /// One ordinary text message, with its pictures and the note for any picture

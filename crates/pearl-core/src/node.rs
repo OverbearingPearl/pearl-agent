@@ -249,6 +249,13 @@ pub struct Node {
     /// A queued task the human has held; the scheduler skips it until resumed.
     #[serde(default)]
     pub held: bool,
+    /// Bumped whenever a field the report's cached layout depends on changes.
+    /// Kept out of serialization: it is a cache marker, not task data.
+    #[serde(skip)]
+    pub report_version: u64,
+    /// Bumped whenever a field a queue row's cached layout depends on changes.
+    #[serde(skip)]
+    pub list_version: u64,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -290,6 +297,8 @@ impl Node {
             carried_rev: None,
             resolve: false,
             held: false,
+            report_version: 0,
+            list_version: 0,
         }
     }
 

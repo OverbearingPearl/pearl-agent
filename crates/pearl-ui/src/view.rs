@@ -358,19 +358,27 @@ pub fn pane_rows(app: &App, height: u16, width: u16) -> (u16, u16) {
         if !multi {
             return (false, view.len(), 0);
         }
-        let running: Vec<pearl_core::NodeId> = view
-            .nodes()
-            .filter(|n| n.state == NodeState::Running)
-            .filter_map(|n| view.line(n.id).map(|line| line.id))
-            .collect();
+        if app.line_view == crate::app::LineView::All {
+            return (true, view.len(), view.line_count());
+        }
+        let running: std::collections::HashSet<pearl_core::NodeId> =
+            if app.line_view == crate::app::LineView::Running {
+                view.nodes()
+                    .filter(|n| n.state == NodeState::Running)
+                    .filter_map(|n| view.line_of(n).map(|line| line.id))
+                    .collect()
+            } else {
+                std::collections::HashSet::new()
+            };
         let expanded = match app.line_view {
             crate::app::LineView::Auto => view.expanded_line_in(app.focus_scope(), app.active_line),
             _ => None,
         };
-        let mut distinct: Vec<pearl_core::NodeId> = Vec::new();
+        let mut distinct: std::collections::HashSet<pearl_core::NodeId> =
+            std::collections::HashSet::new();
         let mut shown = 0usize;
         for node in view.nodes() {
-            let Some(line) = view.line(node.id) else {
+            let Some(line) = view.line_of(node) else {
                 continue;
             };
             let keep = match app.line_view {
@@ -380,17 +388,10 @@ pub fn pane_rows(app: &App, height: u16, width: u16) -> (u16, u16) {
             };
             if keep {
                 shown += 1;
-                if !distinct.contains(&line.id) {
-                    distinct.push(line.id);
-                }
+                distinct.insert(line.id);
             }
         }
-        let groups = if app.line_view == crate::app::LineView::All {
-            view.line_count()
-        } else {
-            distinct.len()
-        };
-        (true, shown, groups)
+        (true, shown, distinct.len())
     });
     let strip = usize::from(multi);
     let _ = width;
@@ -500,6 +501,9 @@ pub struct Laid {
     /// The row the answer begins on, once the task has settled: the window
     /// rests there rather than at the bottom of a long answer.
     answer: Option<usize>,
+    /// How many lines the focused task's thinking has, when it has any. Kept
+    /// here so the report title needs no second lock of the queue.
+    thought_lines: Option<usize>,
 }
 
 /// Fold one reading into a digest. FNV-1a: no allocation, and a collision
@@ -609,67 +613,62 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
                 digest = fold_id(digest, id);
             }
             if let Some(n) = node {
-                digest = fold(digest, n.title.as_bytes());
-                digest = fold(digest, badge_of(n, guarded).as_bytes());
-                digest = fold(digest, &[u8::from(guarded)]);
-                digest = fold(digest, &n.changed.unwrap_or(0).to_le_bytes());
-                digest = fold(digest, &n.commits.unwrap_or(0).to_le_bytes());
+                // The queue's report version moves on every write a report is
+                // made of, so a live round costs one integer fold rather than
+                // folding a forty-kilobyte answer on every frame. The cheap
+                // readings below are a second line of defence for mutations
+                // that are not versioned directly, and the live round clock
+                // moves on its own between writes.
+                digest = fold_u64(digest, n.report_version);
                 digest = fold(
                     digest,
-                    &n.round_ms().unwrap_or(0).div_euclid(1_000).to_le_bytes(),
+                    &[
+                        state_tag(n.state),
+                        u8::from(guarded),
+                        u8::from(n.is_settled()),
+                        u8::from(n.plan.is_some()),
+                        u8::from(n.question.is_some()),
+                        u8::from(n.handover.is_some()),
+                    ],
                 );
-                digest = fold(digest, &(n.bills.len() as u64).to_le_bytes());
+                digest = fold_u64(digest, n.round_ms().unwrap_or(0).div_euclid(1_000));
+                digest = fold_u64(digest, n.round_ttft_ms().unwrap_or(0).div_euclid(1_000));
+                digest = fold_cost(digest, &n.cost);
+                digest = fold_u32(digest, n.changed.unwrap_or(0));
+                digest = fold_u64(digest, n.changed_paths.len() as u64);
+                digest = fold_u64(digest, n.bills.len() as u64);
+                for bill in &n.bills {
+                    digest = fold_cost(digest, &bill.cost);
+                    if let Some(outcome) = &bill.outcome {
+                        digest = fold(digest, outcome.mark().as_bytes());
+                    }
+                    digest = fold_u64(digest, bill.note.len() as u64);
+                }
+                digest = fold_u64(digest, n.said.len() as u64);
+                digest = fold_u64(digest, n.notices.len() as u64);
+                digest = fold_u64(digest, n.images.len() as u64);
                 for words in [
                     n.result.as_deref(),
                     n.error.as_deref(),
                     n.activity.as_deref(),
                     n.reasoning.as_deref(),
+                    n.question.as_deref(),
+                    n.handover.as_deref(),
                 ] {
-                    digest = fold(digest, words.unwrap_or("").as_bytes());
+                    digest = fold_u64(digest, words.map_or(0, str::len) as u64);
                 }
-                for bill in &n.bills {
-                    digest = fold(digest, bill.note.as_bytes());
-                    match &bill.outcome {
-                        Some(outcome) => {
-                            digest = fold(digest, &[1]);
-                            digest = fold(digest, outcome.mark().as_bytes());
-                        }
-                        None => digest = fold(digest, &[0]),
-                    }
-                }
-                digest = fold(digest, &n.cost.folded.to_le_bytes());
-                digest = fold(digest, &n.cost.window_full.to_le_bytes());
-                digest = fold(digest, &n.cost.left_out.to_le_bytes());
-                for notice in &n.notices {
-                    digest = fold(digest, notice.as_bytes());
-                }
-                for image in &n.images {
-                    digest = fold(digest, image.label.as_bytes());
-                    digest = fold(digest, image.name.as_bytes());
-                }
-                digest = fold(digest, &[u8::from(n.plan.is_some())]);
                 if let Some(plan) = n.plan {
-                    digest = fold(digest, &plan.rounds.to_le_bytes());
-                    digest = fold(digest, &plan.tokens.to_le_bytes());
-                    digest = fold(digest, &plan.minutes.to_le_bytes());
-                }
-                digest = fold(digest, n.question.as_deref().unwrap_or("").as_bytes());
-                for path in &n.changed_paths {
-                    digest = fold(digest, path.as_bytes());
-                }
-                if let Some(line) = n.line {
-                    digest = fold(digest, line.to_string().as_bytes());
+                    digest = fold_u32(digest, plan.rounds);
+                    digest = fold_u32(digest, plan.tokens);
+                    digest = fold_u32(digest, plan.minutes);
                 }
                 if let Some(line) = focused_line {
+                    digest = fold_id(digest, line.id);
                     digest = fold(digest, line.name.as_bytes());
                     digest = fold(digest, line.path.as_bytes());
                     digest = fold(digest, line.branch.as_bytes());
                 }
-                digest = fold_u64(digest, n.said.len() as u64);
-                for said in &n.said {
-                    digest = fold(digest, said.as_bytes());
-                    digest = fold(digest, &[0]);
-                }
+                digest = fold(digest, &[u8::from(focused_line_is_default)]);
             }
             let laid = app.report.borrow();
             if let Some(laid) = laid.as_ref()
@@ -677,13 +676,15 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
             {
                 return std::sync::Arc::clone(&laid.lines);
             }
-            let (lines, answer) = lay_out(app, node, focused_line, focused_line_is_default, width);
+            let (lines, answer, thought_lines) =
+                lay_out(app, node, focused_line, focused_line_is_default, width);
             let lines = std::sync::Arc::new(lines);
             drop(laid);
             *app.report.borrow_mut() = Some(Laid {
                 digest,
                 lines: std::sync::Arc::clone(&lines),
                 answer,
+                thought_lines,
             });
             lines
         },
@@ -707,7 +708,10 @@ fn lay_out(
     focused_line: Option<&pearl_core::Line>,
     focused_line_is_default: bool,
     width: usize,
-) -> (Vec<Line<'static>>, Option<usize>) {
+) -> (Vec<Line<'static>>, Option<usize>, Option<usize>) {
+    let thought_lines = node
+        .and_then(|n| n.reasoning.as_deref())
+        .map(|text| text.lines().count());
     let thought = node.and_then(|n| n.reasoning.clone());
     let (said, moves) = match node.and_then(|n| n.result.as_deref()) {
         Some(result) => {
@@ -898,7 +902,7 @@ fn lay_out(
         lines.push(Line::default());
         lines.push(end_of_report(width.max(1)));
     }
-    (lines, settled.then_some(answer_at))
+    (lines, settled.then_some(answer_at), thought_lines)
 }
 
 /// The mark that closes a settled report: a heavy rule with `END OF REPORT`
@@ -949,13 +953,14 @@ pub fn report_answer(app: &App) -> Option<usize> {
 }
 
 fn render_report(app: &App, frame: &mut Frame, area: Rect) {
-    let thought_lines = app.queue.with_focused_task_in(app.focus_scope(), |node| {
-        node.and_then(|n| n.reasoning.as_deref())
-            .map(|text| text.lines().count())
-    });
     let pane = Region::new(area).border(Insets::new(0, 0, 1, 0));
     let inner = pane.content();
     let lines = report_lines(app, pane.width());
+    let thought_lines = app
+        .report
+        .borrow()
+        .as_ref()
+        .and_then(|laid| laid.thought_lines);
     app.report_len.set(lines.len());
     let page = (inner.height as usize).max(1);
     app.report_page.set(page);
@@ -1015,7 +1020,7 @@ pub fn list_rows(queue: &Queue, width: usize) -> Vec<String> {
 fn list_rows_in(view: &ViewRows, width: usize) -> Vec<RowView> {
     let focus = view.focus();
     view.nodes()
-        .map(|node| row_view(view, node, width, focus))
+        .map(|node| row_view(node, width, focus))
         .collect()
 }
 
@@ -1027,6 +1032,9 @@ struct DrawnRow {
     /// Whether this row is running right now; the running-only line view reads
     /// the whole queue's running lines from the rows it already holds.
     running: bool,
+    /// Whether the cursor stood on this row when it was drawn. Focus changes
+    /// only re-lay the two rows involved.
+    focused: bool,
     /// The weight the whole line wears: the cursor's, the dim of a place the
     /// work opened, or none.
     base: Style,
@@ -1037,32 +1045,46 @@ struct DrawnRow {
 /// The list's rows and the readings they were laid out from.
 ///
 /// A row is laid out once and kept until something it was made of moves. The
-/// keys are checked against the tree's write revision; a running row's clock
-/// moves its own key and nothing else's, so a live round re-lays one row
-/// instead of the whole list, and a frame that moved nothing hands back what
-/// it drew before without taking the tree's lock or walking a node. The flat
-/// text a task reads back is built on demand from the same rows.
+/// list revision moves only for row-visible writes (and the cursor), so a live
+/// round writing activity, bills or thoughts into the focused report does not
+/// re-lay the list; a running row's clock moves its own row and nothing else's.
+/// Per-row list versions let a one-row change reuse every other drawn row
+/// without even hashing its fields. The flat text a task reads back is built
+/// on demand from the same rows.
 #[derive(Debug, Clone)]
 pub struct Listed {
-    revision: u64,
+    list_revision: u64,
     clock: u64,
     width: usize,
     scope: pearl_core::RowsShown,
     ids: Vec<pearl_core::NodeId>,
     keys: Vec<u64>,
-    node_rows: Vec<std::sync::Arc<DrawnRow>>,
+    versions: Vec<u64>,
+    clocks: Vec<u64>,
     rows: std::sync::Arc<Vec<std::sync::Arc<DrawnRow>>>,
     text: std::cell::RefCell<Option<std::sync::Arc<String>>>,
     nodes_len: usize,
     focus_row: Option<usize>,
+    /// Per-line `(running, waiting, held, serial, activity)` readings taken in
+    /// the same pass that laid the rows out.
+    line_stats: std::sync::Arc<
+        std::collections::HashMap<pearl_core::NodeId, (usize, usize, usize, u64, u64)>,
+    >,
+    running_count: usize,
+    waiting_count: usize,
 }
 
 /// What a frame draws: the cached rows, where the cursor stands among them,
-/// and how many rows the list holds.
+/// how many rows the list holds, and the line readings from the same pass.
 struct Shown {
     rows: std::sync::Arc<Vec<std::sync::Arc<DrawnRow>>>,
     nodes_len: usize,
     focus_row: Option<usize>,
+    line_stats: std::sync::Arc<
+        std::collections::HashMap<pearl_core::NodeId, (usize, usize, usize, u64, u64)>,
+    >,
+    running_count: usize,
+    waiting_count: usize,
 }
 
 /// Every field a drawn row is made of, as one number. Two rows with the same
@@ -1078,26 +1100,25 @@ fn row_key(
     hash = fold_u64(hash, width as u64);
     hash = fold_id(hash, node.id);
     let at_focus = Some(node.id) == focus;
-    let guarded = view.guarded(node.id);
-    hash = fold(hash, badge_of(node, guarded).as_bytes());
+    hash = fold(hash, badge_of(node, node.held).as_bytes());
     hash = fold(
         hash,
         &[
             state_tag(node.state),
             u8::from(at_focus),
-            u8::from(guarded),
             u8::from(node.held),
             u8::from(node.opened_after.is_some()),
         ],
     );
     hash = fold(hash, node.title.as_bytes());
-    hash = fold(
-        hash,
-        view.line(node.id)
-            .map(worktree_mark)
-            .unwrap_or_default()
-            .as_bytes(),
-    );
+    if let Some(line) = view.line_of(node) {
+        hash = fold_id(hash, line.id);
+        hash = fold(hash, line.name.as_bytes());
+        if line.name.is_empty() {
+            hash = fold(hash, line.path.as_bytes());
+            hash = fold(hash, line.repo.as_bytes());
+        }
+    }
     hash = fold_u32(hash, node.changed.unwrap_or(0));
     hash = fold_u32(hash, node.commits.unwrap_or(0));
     hash = fold_u32(hash, node.steering.len() as u32);
@@ -1123,11 +1144,13 @@ fn row_key(
 /// they were made of moved.
 fn shown(app: &App, width: usize) -> Shown {
     let queue = &app.queue;
-    let revision = queue.revision();
-    let clock = queue.running_clock();
+    // One lock for the list revision and the running clock. Report-only writes
+    // move the report cache, not this reading, so a live round does not cost
+    // the list a rebuild every tick.
+    let (list_revision, clock) = queue.list_state();
     let scope = app.focus_scope();
     if let Some(listed) = app.list.borrow().as_ref()
-        && listed.revision == revision
+        && listed.list_revision == list_revision
         && listed.clock == clock
         && listed.width == width
         && listed.scope == scope
@@ -1136,53 +1159,121 @@ fn shown(app: &App, width: usize) -> Shown {
             rows: std::sync::Arc::clone(&listed.rows),
             nodes_len: listed.nodes_len,
             focus_row: listed.focus_row,
+            line_stats: std::sync::Arc::clone(&listed.line_stats),
+            running_count: listed.running_count,
+            waiting_count: listed.waiting_count,
         };
     }
     let previous = app.list.borrow().clone();
-    // A view switch keeps the laid-out rows; only the cursor differs. The
-    // scope is part of the reading because the line view can hide focus
-    // without changing the queue's revision.
+    // A view switch keeps the laid-out rows; only the cursor differs.
     let reusable = previous.as_ref().filter(|listed| listed.width == width);
-    let (ids, keys, node_rows, rows, nodes_len, focus_row) = queue.with_view_rows(|view| {
-        let focus = view.focus_in(scope);
-        let nodes_len = view.len();
-        let focus_row = focus.and_then(|id| view.position(id));
-        let mut ids = Vec::with_capacity(nodes_len);
-        let mut keys = Vec::with_capacity(nodes_len);
-        let mut node_rows = Vec::with_capacity(nodes_len);
-        for (at, node) in view.nodes().enumerate() {
-            let key = row_key(&view, node, width, focus);
-            let kept = reusable.and_then(|listed| {
-                (listed.keys.get(at) == Some(&key) && listed.ids.get(at) == Some(&node.id))
-                    .then(|| std::sync::Arc::clone(&listed.node_rows[at]))
-            });
-            ids.push(node.id);
-            keys.push(key);
-            node_rows.push(
-                kept.unwrap_or_else(|| std::sync::Arc::new(drawn_row(&view, node, width, focus))),
-            );
-        }
-        let rows: Vec<std::sync::Arc<DrawnRow>> = node_rows.clone();
-        (ids, keys, node_rows, rows, nodes_len, focus_row)
-    });
+    let (running_count, waiting_count) = queue.queue_counts();
+    let (ids, keys, versions, clocks, rows, nodes_len, focus_row, line_stats) = queue
+        .with_view_rows(|view| {
+            let focus = view.focus_in(scope);
+            let nodes_len = view.len();
+            let mut ids = Vec::with_capacity(nodes_len);
+            let mut keys = Vec::with_capacity(nodes_len);
+            let mut versions = Vec::with_capacity(nodes_len);
+            let mut clocks = Vec::with_capacity(nodes_len);
+            let mut rows: Vec<std::sync::Arc<DrawnRow>> = Vec::with_capacity(nodes_len);
+            let mut line_stats: std::collections::HashMap<
+                pearl_core::NodeId,
+                (usize, usize, usize, u64, u64),
+            > = std::collections::HashMap::new();
+            let mut focus_row = None;
+            for (at, node) in view.nodes().enumerate() {
+                let at_focus = Some(node.id) == focus;
+                if at_focus {
+                    focus_row = Some(at);
+                }
+                let worked_secs = if node.state == NodeState::Running {
+                    node.worked_ms().div_euclid(1_000)
+                } else {
+                    0
+                };
+                // Fast path: the same row, untouched since its last write, and
+                // with the same focus and running second. No hashing, no build.
+                let cached = reusable.and_then(|listed| {
+                    let old = listed.rows.get(at)?;
+                    (listed.ids.get(at) == Some(&node.id)
+                        && listed.versions.get(at) == Some(&node.list_version)
+                        && listed.clocks.get(at) == Some(&worked_secs)
+                        && old.focused == at_focus)
+                        .then(|| (listed.keys[at], std::sync::Arc::clone(old)))
+                });
+                let (key, drawn) = match cached {
+                    Some((key, drawn)) => (key, drawn),
+                    None => {
+                        let key = row_key(&view, node, width, focus);
+                        let kept = reusable.and_then(|listed| {
+                            (listed.keys.get(at) == Some(&key)
+                                && listed.ids.get(at) == Some(&node.id)
+                                && listed
+                                    .rows
+                                    .get(at)
+                                    .is_some_and(|old| old.focused == at_focus))
+                            .then(|| std::sync::Arc::clone(&listed.rows[at]))
+                        });
+                        (
+                            key,
+                            kept.unwrap_or_else(|| {
+                                std::sync::Arc::new(drawn_row(&view, node, width, focus))
+                            }),
+                        )
+                    }
+                };
+                if let Some(line) = view.line_of(node) {
+                    let entry = line_stats.entry(line.id).or_default();
+                    let (running, waiting, held, serial, activity) = entry;
+                    *serial = (*serial).max(node.serial);
+                    *activity = activity
+                        .saturating_add(node.cost.rounds as u64)
+                        .saturating_add(node.bills.len() as u64);
+                    match node.state {
+                        NodeState::Running => *running += 1,
+                        NodeState::Queued if !node.held => *waiting += 1,
+                        NodeState::Paused | NodeState::AwaitingInput => *held += 1,
+                        _ if node.held => *held += 1,
+                        _ => {}
+                    }
+                }
+                ids.push(node.id);
+                keys.push(key);
+                versions.push(node.list_version);
+                clocks.push(worked_secs);
+                rows.push(drawn);
+            }
+            (
+                ids, keys, versions, clocks, rows, nodes_len, focus_row, line_stats,
+            )
+        });
     let rows = std::sync::Arc::new(rows);
+    let line_stats = std::sync::Arc::new(line_stats);
     *app.list.borrow_mut() = Some(Listed {
-        revision,
+        list_revision,
         clock,
         width,
         scope,
         ids,
         keys,
-        node_rows,
+        versions,
+        clocks,
         rows: std::sync::Arc::clone(&rows),
         text: std::cell::RefCell::new(None),
         nodes_len,
         focus_row,
+        line_stats: std::sync::Arc::clone(&line_stats),
+        running_count,
+        waiting_count,
     });
     Shown {
         rows,
         nodes_len,
         focus_row,
+        line_stats,
+        running_count,
+        waiting_count,
     }
 }
 
@@ -1218,7 +1309,7 @@ fn drawn_row(
     width: usize,
     focus: Option<pearl_core::NodeId>,
 ) -> DrawnRow {
-    let row = row_view(view, node, width, focus);
+    let row = row_view(node, width, focus);
     let at_focus = Some(node.id) == focus;
     let base = if at_focus {
         crate::style::cursor()
@@ -1234,14 +1325,15 @@ fn drawn_row(
     let badge = if mine {
         style::dim()
     } else {
-        badge_style(node, view.guarded(node.id))
+        badge_style(node, node.held)
     };
     let base = if mine { style::dim() } else { base };
     let spans = row_spans(&row, Some(badge));
     DrawnRow {
         row,
-        line: view.line(node.id).map(|line| line.id),
+        line: view.line_of(node).map(|line| line.id),
         running: node.state == NodeState::Running,
+        focused: at_focus,
         base,
         spans,
     }
@@ -1270,14 +1362,9 @@ pub fn worktree_mark(line: &pearl_core::Line) -> String {
     format!("⑂ line:{name}")
 }
 
-fn row_view(
-    view: &ViewRows,
-    node: &pearl_core::Node,
-    width: usize,
-    focus: Option<pearl_core::NodeId>,
-) -> RowView {
+fn row_view(node: &pearl_core::Node, width: usize, focus: Option<pearl_core::NodeId>) -> RowView {
     let cursor = if Some(node.id) == focus { "❯ " } else { "  " };
-    let badge = badge_of(node, view.guarded(node.id));
+    let badge = badge_of(node, node.held);
     let head_of_row = if badge.is_empty() {
         cursor.to_string()
     } else {
@@ -1414,40 +1501,12 @@ fn state_ink(running: usize, waiting: usize, held: usize) -> Style {
 }
 
 fn line_overview(
-    app: &App,
     width: usize,
     target: Option<pearl_core::NodeId>,
+    focused: Option<pearl_core::NodeId>,
     all_lines: &[pearl_core::Line],
+    stats: &std::collections::HashMap<pearl_core::NodeId, (usize, usize, usize, u64, u64)>,
 ) -> Line<'static> {
-    let queue = &app.queue;
-    let focused = app.focused().and_then(|id| queue.line_of(id));
-    let stats: std::collections::HashMap<pearl_core::NodeId, (usize, usize, usize, u64, u64)> =
-        queue.with_view_rows(|view| {
-            let mut stats: std::collections::HashMap<_, _> = all_lines
-                .iter()
-                .map(|line| (line.id, (0usize, 0usize, 0usize, 0u64, 0u64)))
-                .collect();
-            for n in view.nodes() {
-                let Some(line) = view.line(n.id).map(|line| line.id) else {
-                    continue;
-                };
-                let Some((running, waiting, held, serial, activity)) = stats.get_mut(&line) else {
-                    continue;
-                };
-                *serial = (*serial).max(n.serial);
-                *activity = activity
-                    .saturating_add(n.cost.rounds as u64)
-                    .saturating_add(n.bills.len() as u64);
-                match n.state {
-                    NodeState::Running => *running += 1,
-                    NodeState::Queued if !n.held => *waiting += 1,
-                    NodeState::Paused | NodeState::AwaitingInput => *held += 1,
-                    _ if n.held => *held += 1,
-                    _ => {}
-                }
-            }
-            stats
-        });
     // Compare borrowed names instead of cloning one per key extraction: this
     // runs whenever the queue cache rebuilds, and the order must stay exactly
     // `(running, waiting, held, activity, serial, focus, name)`. `held` sits
@@ -1572,12 +1631,20 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     let multi = queue.line_count() > 1;
     let target = app.target_line_if_any();
     let all_lines = multi.then(|| queue.lines());
+    // The rows are the source of the overview's readings too, so show them
+    // first and keep the line overview on the same single tree pass.
+    let laid = shown(app, inner.width.saturating_sub(2) as usize);
+    let focused_line = laid
+        .focus_row
+        .and_then(|at| laid.rows.get(at))
+        .and_then(|row| row.line);
     let overview = (multi && inner.height >= 2).then(|| {
         line_overview(
-            app,
             inner.width as usize,
             target,
+            focused_line,
             all_lines.as_deref().unwrap_or(&[]),
+            &laid.line_stats,
         )
     });
     let strip_rows = usize::from(overview.is_some());
@@ -1589,7 +1656,6 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         height: inner.height.saturating_sub(strip_rows as u16),
     };
     app.queue_page.set(rows.max(1));
-    let laid = shown(app, content.width as usize);
     let running_lines: Vec<pearl_core::NodeId> = if app.line_view == crate::app::LineView::Running {
         laid.rows
             .iter()
@@ -1605,7 +1671,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     }
     let mut items: Vec<Item> = Vec::new();
     let mut counts: std::collections::HashMap<pearl_core::NodeId, usize> =
-        std::collections::HashMap::new();
+        std::collections::HashMap::with_capacity(all_lines.as_deref().map_or(0, <[_]>::len));
     let expanded = app.expanded_line();
     let mut total = 0usize;
     if multi && app.line_view == crate::app::LineView::All {
@@ -1697,10 +1763,13 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     for item in &items[start..end] {
         match *item {
             Item::Header(id) => {
-                if let Some(line) = queue.line(id) {
+                if let Some(line) = all_lines
+                    .as_deref()
+                    .and_then(|lines| lines.iter().find(|line| line.id == id))
+                {
                     let rows = *counts.get(&id).unwrap_or(&0);
                     visible.push(Visible::Header(group_header(
-                        &line,
+                        line,
                         rows,
                         Some(id) == target,
                     )));
@@ -1745,7 +1814,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
             crate::app::LineView::Running => String::from("view:running lines"),
         });
     }
-    let (running_n, waiting) = queue.queue_counts();
+    let (running_n, waiting) = (laid.running_count, laid.waiting_count);
     if running_n > 0 {
         parts.push(format!("{running_n} running"));
     }
@@ -1767,7 +1836,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     }
     let shown = format!("{RULE_STUB}{} ", parts.join(" · "));
     let (motions, _) = app.motion_hints();
-    let phase = if queue.running() && !app.is_prompting() {
+    let phase = if laid.running_count > 0 && !app.is_prompting() {
         app.pulse.get()
     } else {
         0

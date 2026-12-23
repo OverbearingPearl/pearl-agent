@@ -131,8 +131,13 @@ for one second.
   merged for you. `q` leaves at once when nothing is running, starts a graceful
   stop while a row is in flight, and a second `q` forces the exit.
 - `⇧⏎` breaks a paragraph (`M-⏎`, `C-j` in emacs); `Tab` gives the keys back to
-  the queue while the words wait; `Esc` puts a draft down.
-- `y` copies the focused task — words, notices, answer — to the clipboard.
+  the queue while the words wait (or completes a path under the caret); `Esc`
+  puts a draft down with its words kept. `C-c` does the same outside plain
+  style; in plain style it copies the draft's own selection instead.
+- `y`, with the keys on the queue, copies the focused task — words, notices,
+  answer — to the clipboard. While a draft is focused, `y` edits the draft: put
+  it down with `Tab` or `Esc` (its words wait for `Tab` back), then press `y`
+  on the row you want.
 - `v` reads the focused task's whole request; `T` shows its reasoning; `f`
   shows the files git says the row touched; `1|2|3` chooses the panes; `d`
   opens telemetry; `?` lists the keys.
@@ -166,10 +171,13 @@ The wheel scrolls the window it is over: over the queue it moves the focused
 row, over the report it reads back and returns to the newest. With `1` (queue
 only) or `2` (report only) the whole body is that window; `3` splits them again.
 A wheel needs no startup flag and changes no setting. To copy a whole answer,
-use `y`, which sends clean text to the clipboard — the terminal's drag-to-select
-is a fallback on most terminals once mouse capture is on, and may need a
-modifier such as Option or Shift. A plain click does nothing: focus moves only
-by keyboard or wheel.
+use `y` with the keys on the queue, which sends clean text to the clipboard. A
+mouse selection is the terminal's: mouse capture is on for the wheel, so hold
+Option on macOS or Shift in most other terminals to drag-select, then copy the
+selection with the terminal's own key — `Cmd+C` on macOS, `Ctrl+Shift+C` in most
+Linux and Windows terminals. With a draft open, `y` edits the words rather than
+copying the row. A plain click does nothing: focus moves only by keyboard or
+wheel.
 
 Full-width punctuation from an input method is read as the command it looks
 like when no draft is focused: `！` is `!`, `？` is `?`, `：` is `:`, `／` is

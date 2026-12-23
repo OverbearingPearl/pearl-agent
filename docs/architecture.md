@@ -772,14 +772,19 @@ cells read by a story are the cells a fresh terminal would hold.
 
 ### Selection is the terminal's
 
-Pearl does not take the mouse. Selection, the scrollback it reaches into,
-double-click for a word and the rectangle mode some terminals have are the
-terminal's own, and none of them can be reproduced inside an alternate screen
-that only knows the rows it drew. A drag that leaves the window takes the
-scrollback above it with it -- the build log and the command that started the
-run -- because that is what the terminal's screen holds; the alternative was
-claiming the left button and reimplementing selection, which stops at the
-window's edge and which the terminal still does better.
+Pearl takes the mouse only for the wheel. Mouse capture is enabled so a roll
+reaches the pane under the pointer; a drag still belongs to the terminal when
+its bypass modifier is held (Option on macOS, Shift in most other terminals),
+and so do the selection, the scrollback it reaches into, double-click for a
+word and the rectangle mode some terminals have. None of those can be
+reproduced inside an alternate screen that only knows the rows it drew. A drag
+that leaves the window takes the scrollback above it with it -- the build log
+and the command that started the run -- because that is what the terminal's
+screen holds; the alternative was claiming the left button and reimplementing
+selection, which stops at the window's edge and which the terminal still does
+better. The terminal's own copy key (`Cmd+C` on macOS, `Ctrl+Shift+C` in most
+Linux and Windows terminals) copies that selection, because `y` is Pearl's
+copy only while the queue has the keys; an open draft owns the letter.
 
 ### History is git's, not a second ledger's
 

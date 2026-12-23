@@ -2,7 +2,9 @@
 //! given, one action is the when, and the assertions are the then. The story is
 //! the specification; it has to fail without the feature it names.
 
-use pearl_core::{Event, Line, NodeState, Position, Queue, QueueError, Request, Scheduler};
+use pearl_core::{
+    Event, Line, NodeState, Position, Queue, QueueError, Request, RowsShown, Scheduler,
+};
 use rstest::{fixture, rstest};
 
 /// Given an empty queue.
@@ -1257,5 +1259,189 @@ fn pending_auto_lines_are_pruned_only_when_unused_and_unbound() {
     assert!(
         q.prune_pending_line(merging).is_none(),
         "a line waiting to merge was pruned"
+    );
+}
+
+#[rstest]
+fn given_a_running_row_when_report_only_fields_are_written_then_the_row_cache_stays_valid() {
+    let q = Queue::new();
+    let (id, _) = q.append("work");
+    q.start(id).unwrap();
+    let list_before = q.list_revision();
+    let revision_before = q.revision();
+    let node_before = q.get(id).unwrap();
+    let image = pearl_image::ImageRef::new("p0", "/tmp/p0.png", b"bytes").unwrap();
+
+    q.note(id, "reading").unwrap();
+    q.thought(id, "thinking").unwrap();
+    q.notice(id, 0, "noted").unwrap();
+    q.plan_the_row(id, pearl_core::Plan::new(1, 2, 3)).unwrap();
+    q.round_began(id, std::time::Instant::now());
+    q.leave(id, "handing over").unwrap();
+    q.attach_images(id, vec![image]).unwrap();
+
+    assert_eq!(
+        q.list_revision(),
+        list_before,
+        "a report-only write invalidated the list's row cache"
+    );
+    assert_ne!(
+        q.revision(),
+        revision_before,
+        "a report-only write failed to wake the event loop"
+    );
+    let node_after = q.get(id).unwrap();
+    assert_ne!(
+        node_after.report_version, node_before.report_version,
+        "the report cache marker did not move"
+    );
+    assert_eq!(
+        node_after.list_version, node_before.list_version,
+        "the row cache marker moved for a report-only write"
+    );
+}
+
+#[rstest]
+fn given_a_running_row_when_a_visible_field_is_written_then_the_list_revision_moves() {
+    let q = Queue::new();
+    let (id, _) = q.append("work");
+    q.start(id).unwrap();
+    let mut before = q.list_revision();
+
+    q.set_worked(id, std::time::Duration::from_millis(1_500));
+    assert_ne!(
+        q.list_revision(),
+        before,
+        "the running clock is drawn on the row"
+    );
+    before = q.list_revision();
+
+    q.changed_to(id, vec![String::from("src/lib.rs")]).unwrap();
+    assert_ne!(
+        q.list_revision(),
+        before,
+        "changed files are drawn on the row"
+    );
+    before = q.list_revision();
+
+    q.commits_to(id, Some(1)).unwrap();
+    assert_ne!(
+        q.list_revision(),
+        before,
+        "the commit count is drawn on the row"
+    );
+    before = q.list_revision();
+
+    q.folded(id);
+    assert_ne!(
+        q.list_revision(),
+        before,
+        "a folded round changes the cost reading"
+    );
+    before = q.list_revision();
+
+    q.window_full(id, 2);
+    assert_ne!(
+        q.list_revision(),
+        before,
+        "a full window changes the cost reading"
+    );
+}
+
+#[rstest]
+fn given_a_running_line_and_a_quiet_line_when_focus_is_read_then_shown_tracks_the_scope() {
+    let q = Queue::new();
+    let (running, _) = q.append("work");
+    q.start(running).unwrap();
+
+    let reading = q.focus_reading(RowsShown::All);
+    assert_eq!(reading.list_revision, q.list_revision());
+    assert_eq!(reading.focus, Some(running));
+    assert_eq!(reading.current, Some((running, NodeState::Running)));
+    assert!(
+        reading.shown,
+        "the focused row was hidden in the all-rows scope"
+    );
+
+    let other_line = q.add_line(Line::new(
+        "other",
+        "/r",
+        "/r-other",
+        "pearl/other",
+        "",
+        true,
+    ));
+    let (quiet, _) = q
+        .place(Request::task("quiet").with_line(other_line), Position::Last)
+        .unwrap();
+    q.focus_on(quiet).unwrap();
+    let reading = q.focus_reading(RowsShown::Running);
+    assert_eq!(reading.list_revision, q.list_revision());
+    assert_eq!(reading.focus, Some(quiet));
+    assert_eq!(reading.current, Some((quiet, NodeState::Queued)));
+    assert!(
+        !reading.shown,
+        "a row on a line with nothing running was shown in the running scope"
+    );
+}
+
+#[rstest]
+fn given_a_two_row_queue_when_focus_steps_clamp_then_the_list_revision_stays_put() {
+    let mut q = Queue::new();
+    let (first, _) = q.append("one");
+    let (second, _) = q.append("two");
+
+    assert_eq!(
+        q.focus_step_in(RowsShown::All, -1),
+        Some(first),
+        "a clamped step left the first row"
+    );
+    let before = q.list_revision();
+    assert_eq!(q.focus_step_in(RowsShown::All, 1), Some(second));
+    assert_ne!(
+        q.list_revision(),
+        before,
+        "moving the cursor is a list change"
+    );
+
+    let before = q.list_revision();
+    assert_eq!(q.focus_step_in(RowsShown::All, 1), Some(second));
+    assert_eq!(
+        q.list_revision(),
+        before,
+        "a clamped focus step invalidated the list's row cache"
+    );
+}
+
+#[rstest]
+fn given_running_and_queued_rows_when_the_running_clock_is_read_then_only_running_rows_count() {
+    let q = Queue::new();
+    let (first, _) = q.append("first");
+    q.set_worked(first, std::time::Duration::from_secs(100));
+    assert_eq!(
+        q.running_clock(),
+        0,
+        "a queued row was counted on the running clock"
+    );
+
+    q.start(first).unwrap();
+    let (list_revision, clock) = q.list_state();
+    assert_eq!(list_revision, q.list_revision());
+    assert!(
+        clock >= 100,
+        "a running row's whole seconds were not counted: {clock}"
+    );
+
+    let (second, _) = q.append("second");
+    q.set_worked(second, std::time::Duration::from_secs(1_000));
+    assert!(
+        q.running_clock() < 1_000,
+        "a queued row was counted on the running clock"
+    );
+
+    q.start(second).unwrap();
+    assert!(
+        q.running_clock() >= 1_100,
+        "running rows were not summed on the running clock"
     );
 }
