@@ -773,23 +773,31 @@ impl App {
     /// gap so the number on the screen is always the number the next key
     /// means (ADR 113).
     pub(super) fn take_numbered_picture(&mut self, number: usize) {
-        self.picture_picker = false;
         if let Some(refusal) = self.draft_refusal() {
+            self.picture_picker = false;
             self.notice = Some(String::from(refusal));
             return;
         }
         let Mode::Input(input) = &mut self.mode else {
             unreachable!()
         };
-        let said = if number > 0 && number <= input.pictures.len() {
+        let count = input.pictures.len();
+        let said = if number > 0 && number <= count {
+            self.picture_picker = false;
             input.pictures.remove(number - 1);
             for (index, picture) in input.pictures.iter_mut().enumerate() {
                 picture.reference.label = (index + 1).to_string();
             }
             let left = input.pictures.len();
             format!("removed picture {number} from this draft ({left} left)")
+        } else if count == 0 {
+            self.picture_picker = false;
+            String::from("no picture on this draft to remove")
         } else {
-            format!("no picture {number} on this draft")
+            // A mistyped label is not a choice: keep the list armed so the
+            // next digit can still pick one, and say what the labels are.
+            self.picture_picker = true;
+            format!("no picture {number} on this draft -- choose 1..{count}")
         };
         self.notice = Some(said);
     }

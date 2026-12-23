@@ -641,6 +641,51 @@ fn the_picture_picker_closes_when_another_action_is_taken() {
 }
 
 #[rstest]
+fn a_bad_picture_label_keeps_the_picker_armed_and_says_the_range() {
+    let mut app = aimed_app_with_pictures(&["first"]);
+
+    app.handle_key(ctrl_alt('k'));
+    app.handle_key(key(KeyCode::Char('0')));
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("choose 1..3")),
+        "a zero label did not name the valid range: {:?}",
+        app.notice
+    );
+    app.handle_key(key(KeyCode::Char('9')));
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("choose 1..3")),
+        "an out-of-range label did not name the valid range: {:?}",
+        app.notice
+    );
+
+    app.handle_key(key(KeyCode::Char('1')));
+    let Mode::Input(input) = &app.mode else {
+        panic!("the draft vanished");
+    };
+    assert_eq!(
+        input.pictures.len(),
+        2,
+        "a bad label disarmed the picker and ate the next valid digit"
+    );
+    assert_eq!(
+        input.draft.text(),
+        "draft",
+        "a picture label leaked into the draft"
+    );
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("removed picture 1")),
+        "a valid label after a typo did not remove a picture: {:?}",
+        app.notice
+    );
+}
+
+#[rstest]
 fn typing_after_the_picture_picker_takes_its_prompt_down() {
     let mut app = aimed_app_with_pictures(&["first", "second"]);
 
