@@ -81,7 +81,6 @@ fn one_key_line_fork_creates_a_pending_sibling_and_takes_new_rows() {
         forked.path.is_empty(),
         "UI thread must not create a worktree"
     );
-    app.handle_key(key(KeyCode::Char('a')));
     typed(&mut app, "fix token refresh");
     let row = app.queue.view()[0].id;
     assert_eq!(app.queue.line_of(row), Some(forked.id));

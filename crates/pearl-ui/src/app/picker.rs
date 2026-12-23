@@ -853,8 +853,9 @@ impl App {
         }
     }
 
-    /// One-key `L`: fork a numbered sibling from the active/focused line with
-    /// no prompt. Naming, branch and lazy worktree are all rule-generated.
+    /// One-key `L`: fork a numbered sibling from the active/focused line and
+    /// open the add draft on it. Naming, branch and lazy worktree are all
+    /// rule-generated.
     pub(super) fn create_line(&mut self) {
         self.create_line_from(None);
     }
@@ -881,8 +882,17 @@ impl App {
         self.line_view = LineView::All;
         self.flash.flash(format!("line:{id}"));
         self.notice = Some(format!(
-            "created line:{name} · branch ⎇ {branch} · wt pending (first run) · a adds a task there"
+            "created line:{name} · branch ⎇ {branch} · wt pending (first run) · write the task, ⏎ adds it"
         ));
+        // A line with no rows is a line nothing can be done with yet, so the
+        // caret goes where the task is written: `L`, the words, `⏎`. A draft
+        // already open owns the keys -- the line is still made and said, and
+        // the caret stays where the human left it.
+        if matches!(self.mode, Mode::Input(_)) {
+            self.note_after("a draft is open: Tab back to it, or ␛ to drop it");
+        } else {
+            self.prompt(InputKind::Append);
+        }
     }
 
     fn fork_line(&mut self, target: &pearl_core::Line) -> (NodeId, String, String) {

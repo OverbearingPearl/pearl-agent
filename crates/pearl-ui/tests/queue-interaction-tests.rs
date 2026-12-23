@@ -2649,6 +2649,9 @@ fn pressing_l_twice_makes_numbered_siblings_not_nested_lines() {
     let mut app = App::new(queue);
 
     app.handle_key(key(KeyCode::Char('L')));
+    // `L` leaves the caret in the new line's draft; `Esc` drops the empty
+    // draft so the next `L` forks the next sibling.
+    app.handle_key(key(KeyCode::Esc));
     app.handle_key(key(KeyCode::Char('L')));
     let names: Vec<String> = app
         .queue

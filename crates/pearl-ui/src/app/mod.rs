@@ -394,8 +394,8 @@ const VERBS: &[Verb] = &[
         keys: "L",
         row: Some("L new line"),
         tail: false,
-        en: "fork a numbered sibling work line from the active or focused line; the runner creates its worktree on first use and never on the UI thread",
-        zh: "从当前或光标所在工作线 fork 一条编号兄弟线；runner 在首次运行时创建 worktree，UI 线程不做 git/IO",
+        en: "fork a numbered sibling work line from the active or focused line and open the add draft on it; the runner creates its worktree on first use and never on the UI thread",
+        zh: "从当前或光标所在工作线 fork 一条编号兄弟线并直接进入它的添加草稿；runner 在首次运行时创建 worktree，UI 线程不做 git/IO",
     },
     Verb {
         group: "set",

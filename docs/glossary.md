@@ -162,8 +162,8 @@ submodule (`name = submodule`, `branch = pearl/<name>`), a numbered sibling
 or a submodule line chosen because the task text names exactly one submodule
 by name or by path. A task naming two or more submodules readies their pending
 lines and is refused as one row (kept in the draft to split), because one row
-runs on one line. `L` is a one-key fork from the active/focused line (no
-prompt), and inside `l` it forks the line under the cursor; `l` itself
+runs on one line. `L` forks from the active/focused line and opens the add
+draft on the new line, and inside `l` it forks the line under the cursor; `l` itself
 overrides the target or moves a row. An explicit target wins unless the task
 names a submodule in another repository; a line chosen by hand keeps its own
 tasks even while running, and any other running line still forks.

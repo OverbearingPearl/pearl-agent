@@ -45,9 +45,10 @@ Automatic rules remove most manual line work:
   `Enter` in `l`) keeps its tasks running or not; every other running line
   still forks, so choosing one line does not switch the busy-line rule off.
 - `l` opens the line list to override the target (`Enter`), move the focused
-  row (`m`) or fork the line under the cursor (`L`). Outside the list `L`
-  one-key forks a numbered sibling from the active or focused line. Naming
-  and worktrees stay lazy: the UI never runs git.
+  row (`m`) or fork the line under the cursor (`L`) and start typing there.
+  Outside the list `L` forks a numbered sibling from the active or focused
+  line and opens the add draft. Naming and worktrees stay lazy: the UI never
+  runs git.
 
 ## The surface
 
@@ -81,9 +82,12 @@ stays conservative.
   line active, expands it (a running-only view falls back to Auto), and puts
   the cursor on the copy, where `␠` sends it and `c` drops it. A carrier that
   was already sent still answers, so the key does not go dead after `␠`.
-- `L` is one key, no prompt: it forks a numbered sibling from the active or
-  focused line (`rust-2`, branch `pearl/rust-2`, `wt:pending`). The runner
-  creates its linked worktree on first run, never on the UI thread.
+- `L` forks a numbered sibling from the active or focused line (`rust-2`,
+  branch `pearl/rust-2`, `wt:pending`) and opens the add draft on it: `L`, the
+  words, `⏎`. A line with no rows has nothing to act on yet, so the second key
+  would only be `a`. A draft that was put down with `Tab` keeps the caret: the
+  line is still made and announced, and the notice says the draft is waiting.
+  The runner creates the linked worktree on first run, never on the UI thread.
 - When several lines exist, one strip above the queue fills the available width with the most
   active lines (running, runnable, historical activity, then most recent) with compact counts
   `◉running ◌runnable ⋄held`, and the tail `+N more · l list`. Colour is state,

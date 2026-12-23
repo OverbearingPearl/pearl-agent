@@ -66,8 +66,8 @@ gwt! {
 
 gwt! {
     given "a task already sits on the default line and the cursor is on it"
-    when "the user presses L to fork a new line and then adds a task"
-    then "the empty new line is already on screen, and `a` lands in it without a jump" {
+    when "the user presses L to fork a new line and types the task"
+    then "the empty new line is on screen and the caret is already in a draft aimed at it" {
         let mut app = bound_app();
         app.handle_key(key(KeyCode::Char('a')));
         typed(&mut app, "first task on main");
@@ -75,10 +75,13 @@ gwt! {
         assert_eq!(app.line_view.as_str(), "all lines");
         let after_l = screen(&app, 150, 34);
         assert!(after_l.contains("line:rust-2"), "the new line is nowhere on screen after L:\n{after_l}");
-        assert!(app.notice.as_deref().unwrap_or_default().contains("a adds a task there"), "empty target line has no hint: {:?}", app.notice);
+        assert!(app.notice.as_deref().unwrap_or_default().contains("⏎ adds it"), "empty target line has no hint: {:?}", app.notice);
         assert!(after_l.contains("view:all lines"), "the queue did not show every line:\n{after_l}");
         assert!(after_l.contains("*⑂ line:rust-2") || after_l.contains("* ▾ ⑂ line:rust-2"), "the target line is not marked as where new work goes:\n{after_l}");
-        app.handle_key(key(KeyCode::Char('a')));
+        let Mode::Input(draft) = &app.mode else {
+            panic!("L did not open a draft on the line it just forked");
+        };
+        assert_eq!(draft.kind, pearl_ui::InputKind::Append, "the draft after L is not an add");
         typed(&mut app, "second task on the fork");
         let rows = app.queue.view();
         let second = rows.iter().find(|n| n.title == "second task on the fork").expect("second row");
@@ -94,7 +97,6 @@ gwt! {
     then "the picker lists both lines with worktree/merge hints and the row changes line" {
         let mut app = bound_app();
         app.handle_key(key(KeyCode::Char('L')));
-        app.handle_key(key(KeyCode::Char('a')));
         typed(&mut app, "first fork task");
         let row = app.queue.view_ids()[0];
         let docs = app.queue.line_of(row).unwrap();
@@ -174,7 +176,6 @@ gwt! {
         let first = app.queue.view_ids()[0];
         app.queue.start(first).unwrap();
         app.handle_key(key(KeyCode::Char('L')));
-        app.handle_key(key(KeyCode::Char('a')));
         typed(&mut app, "work on the fork");
         let fork_row = app
             .queue
@@ -233,6 +234,9 @@ gwt! {
         let mut app = bound_app();
         for _ in 0..12 {
             app.handle_key(key(KeyCode::Char('L')));
+            // L leaves the caret in the draft of the line it forked; Esc drops
+            // the empty draft so the next L forks the next sibling.
+            app.handle_key(key(KeyCode::Esc));
         }
         let queue_view = screen(&app, 100, 32);
         assert!(queue_view.contains("more") && queue_view.contains("l list"), "overflow hint missing:\n{queue_view}");
