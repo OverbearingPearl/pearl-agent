@@ -1532,6 +1532,56 @@ fn selecting_an_empty_line_aims_new_tasks_and_new_forks_at_it() {
 }
 
 #[rstest]
+fn selecting_an_empty_line_shows_it_in_the_all_lines_view() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let other = queue.add_line(pearl_core::Line::new(
+        "tokenizer",
+        "/work/rust/vendored/tks",
+        "/work/rust/vendored/tks",
+        "pearl/tokenizer",
+        "abc",
+        true,
+    ));
+    let (row, _) = queue
+        .place(
+            pearl_core::Request::task("default work").with_line(queue.default_line()),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    queue.focus_on(row).unwrap();
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Down));
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(app.active_line, Some(other));
+    assert_eq!(
+        app.line_view.as_str(),
+        "all lines",
+        "choosing an empty line expanded the old focused line instead"
+    );
+
+    let drawn = screen(&app, 100, 24);
+    assert!(drawn.contains("view:all lines"), "{drawn}");
+    assert!(
+        drawn.contains("*⑂ line:tokenizer") || drawn.contains("line:tokenizer*"),
+        "the chosen empty line vanished from the queue panel:\n{drawn}"
+    );
+
+    app.handle_key(key(KeyCode::Char('a')));
+    type_text(&mut app, "next on the empty line");
+    app.handle_key(key(KeyCode::Enter));
+    let placed = app
+        .queue
+        .view()
+        .into_iter()
+        .find(|n| n.title == "next on the empty line")
+        .expect("new row");
+    assert_eq!(app.queue.line_of(placed.id), Some(other));
+}
+
+#[rstest]
 fn switching_to_a_view_with_no_rows_leaves_nothing_actionable_until_it_shows_rows() {
     let queue = Queue::new();
     queue.set_default_line("/work/rust", "/work/rust", "main", "abc");

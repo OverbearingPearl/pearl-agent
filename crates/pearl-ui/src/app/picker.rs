@@ -372,14 +372,19 @@ impl App {
                         } else if let Some(line) = self.queue.lines().into_iter().nth(at - 2) {
                             let first = self.queue.first_shown_in(RowsShown::Line(line.id));
                             self.active_line = Some(line.id);
-                            self.line_view = LineView::Auto;
                             if let Some(first) = first {
+                                self.line_view = LineView::Auto;
                                 self.auto_placed = None;
                                 let _ = self.queue.focus_on(first);
                             } else {
                                 // The chosen line is empty, so the old row
-                                // stays under the cursor. Suppress its line
-                                // so target_line() falls to the chosen one.
+                                // stays under the cursor. Auto would keep
+                                // expanding that row's line and the newly
+                                // chosen line would vanish from the grouped
+                                // list; show every line so the target is on
+                                // screen. Suppress the old row's line so
+                                // target_line() falls to the chosen one.
+                                self.line_view = LineView::All;
                                 self.auto_placed = self.queue.focus();
                             }
                             self.notice =
