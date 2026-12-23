@@ -13,45 +13,24 @@ target
 # Contains mutation testing data
 **/mutants.out*/
 
-# rustc will dump stack traces when hitting an internal compiler error to PWD
-rustc-ice-*.txt
-
 # RustRover
 #  JetBrains specific template is maintained in a separate JetBrains.gitignore that can
 #  be found at https://github.com/github/gitignore/blob/main/Global/JetBrains.gitignore
 #  and can be added to the global gitignore or merged into this file.  For a more nuclear
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
+
 dist/
-
-# The log, the claim that guards it, and the shells it leaves behind are
-# a run, not source: the next window in this directory must not inherit them.
-pearl-log.jsonl
-# A log a fresh run backs up before it starts: still a run, never source.
-pearl-log.*.jsonl
-pearl-log.lock
-.pearl-out-*
-
-# A child task's own log, in the shelf `spawn` puts it in: a run, like the
-# log above, and not source. The shelf is ignored rather than the files in it
-# so a fan-out in this directory never shows up as untracked work.
-children/
-
-# The notes the agent's helper keeps for itself while it works: a run's
-# memory, like the log above, and not source. The whole directory is ignored
-# so a note written mid-run never turns into a commit nobody asked for.
-
-# A cargo target directory named inside the workspace: verification writes it
-# here and none of it is work, so a build must not show up as untracked.
-/.cargo-check-target/
 
 # Pearl runtime state and scratch output
 .pearl-*
+pearl-log.jsonl
+pearl-log.before-fresh.*.jsonl
+pearl-log.lock
 pearl-state.jsonl
-pearl-log.jsonl.idx
-pearl-*.jsonl.state
 pearl-*.jsonl.idx
+pearl-*.jsonl.state
+pearl-round-failures.jsonl
 
 # Cargo check target cache
 .cargo-check-target/
-pearl-shell-failures.jsonl

@@ -90,7 +90,7 @@ pearl-chat "summarize this repo"
 - Git 原生的运行文件卫生：启动时 PEARL 用 git 自己的忽略规则检查当前仓库与每个
   submodule，发现缺少规则时交互式地补写 `.gitignore`，再询问是否单独提交这次修改。
   一次性临时文件留在隐藏的 `.pearl-*` 下；随使用增长的日志与状态保持可见，
-  命名为 `pearl-log*` 与 `pearl-state*`；配置路径不会被自动加入 `.gitignore`。
+  命名为 `pearl-*`；配置路径不会被自动加入 `.gitignore`。
 - 一套协议无关的 provider 契约，加上 OpenAI 兼容 chat completions、OpenAI
   Responses、Anthropic Messages 和原生 Gemini `generateContent` 协议实现：
   默认接 DeepSeek 官方端点 `https://api.deepseek.com` 与 `deepseek-flash`，任何兼容的端点填上 URL 就能接入。

@@ -479,7 +479,7 @@ impl<P: Provider + Sync> Runner<P> {
                 self.store
                     .runtime_paths()
                     .into_iter()
-                    .chain([self.shell_failure_log()]),
+                    .chain([self.round_failure_log()]),
             )
             .with_limit(Some(std::time::Duration::from_secs(COMMAND_LIMIT)));
         self.tools = Some(tools);
@@ -914,24 +914,27 @@ impl<P: Provider + Sync> Runner<P> {
         self.queue.notice_at(id, &clock(), round, said)
     }
 
-    /// A shell command that came back non-zero, written to its own log beside
-    /// the conversation log. The conversation log already carries the round's
-    /// tool answer, but it is folded, packed and read by the loop; a failure is
-    /// the one thing worth keeping straight when asking whether the model
-    /// misread its own tool or the harness handed it a broken shell. Nothing
-    /// here reaches the model or the surface: it is a record for the human.
-    fn shell_failure_log(&self) -> PathBuf {
-        self.store.dir().join("pearl-shell-failures.jsonl")
+    /// A round's tool call that came back wrong -- a shell command with a
+    /// non-zero exit, or any other tool refusing or failing -- written to its
+    /// own log beside the conversation log. The conversation log already
+    /// carries the round's tool answer, but it is folded, packed and read by
+    /// the loop; failures are worth keeping straight when asking whether the
+    /// model misread its own tool or the harness handed it a broken shell or
+    /// a refused write. Nothing here reaches the model or the surface: it is
+    /// a record for the human.
+    fn round_failure_log(&self) -> PathBuf {
+        self.store.dir().join("pearl-round-failures.jsonl")
     }
 
-    fn log_shell_failure(&self, id: NodeId, round: usize, command: &str, output: &str) {
-        let path = self.shell_failure_log();
+    fn log_round_failure(&self, id: NodeId, round: usize, tool: &str, input: &Value, output: &str) {
+        let path = self.round_failure_log();
         let record = serde_json::json!({
             "at": clock(),
             "row": id.to_string(),
             "line": self.topic,
             "round": round,
-            "command": command,
+            "tool": tool,
+            "input": input,
             "output": output,
         });
         if let Ok(mut file) = std::fs::OpenOptions::new()
@@ -2335,6 +2338,15 @@ impl<P: Provider + Sync> Runner<P> {
                             if let Some(notice) = output.notice.clone() {
                                 let _ = self.noticed(id, rounds, notice);
                             }
+                            if outcome_of(&call.function.name, &output).is_some() {
+                                self.log_round_failure(
+                                    id,
+                                    rounds,
+                                    &call.function.name,
+                                    args,
+                                    &output.content,
+                                );
+                            }
                             let mut notes: Vec<String> = Vec::new();
                             match call.function.name.as_str() {
                                 "read" => {
@@ -2364,18 +2376,9 @@ impl<P: Provider + Sync> Runner<P> {
                                 "bash" => {
                                     if let Some(command) =
                                         args.get("command").and_then(Value::as_str)
+                                        && let Some(nudge) = sed_range_nudge(command)
                                     {
-                                        if let Some(nudge) = sed_range_nudge(command) {
-                                            notes.push(nudge);
-                                        }
-                                        if output.is_error {
-                                            self.log_shell_failure(
-                                                id,
-                                                rounds,
-                                                command,
-                                                &output.content,
-                                            );
-                                        }
+                                        notes.push(nudge);
                                     }
                                 }
                                 _ => {}

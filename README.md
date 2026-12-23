@@ -90,7 +90,7 @@ pearl-chat "summarize this repo"
   every submodule with git's own ignore rules, offers to add any missing lines
   to `.gitignore`, and then asks whether to commit that change on its own.
   Disposable scratch stays hidden under `.pearl-*`; logs and state that grow
-  with use stay visible as `pearl-log*` and `pearl-state*`; configuration is
+  with use stay visible as `pearl-*`; configuration is
   not swept into `.gitignore` for you.
 - A protocol-neutral provider contract with OpenAI-compatible chat completions,
   OpenAI Responses, Anthropic Messages, and native Gemini `generateContent`

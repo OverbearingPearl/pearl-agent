@@ -5,8 +5,9 @@
 //! capture files, fan-out copies, linked worktree siblings and verification
 //! target. Records that grow with use stay visible and carry the `pearl-`
 //! prefix: the conversation log, its before-fresh copies, index and claim,
-//! and the queue state. Hiding a log that keeps growing would make it harder
-//! to find, not tidier. Configuration is deliberately absent: the knobs in
+//! the queue state and the round failure record. Hiding a log that keeps
+//! growing would make it harder to find, not tidier. Configuration is
+//! deliberately absent: the knobs in
 //! `~/.pearl/config` (or the file `PEARL_CONFIG` names) are the human's to
 //! keep or commit, not Pearl's to ignore.
 
@@ -80,8 +81,8 @@ pub const RULES: &[Rule] = &[
         kind: Kind::Record,
     },
     Rule {
-        probe: "pearl-shell-failures.jsonl",
-        line: "pearl-shell-failures.jsonl",
+        probe: "pearl-round-failures.jsonl",
+        line: "pearl-round-failures.jsonl",
         kind: Kind::Record,
     },
 ];

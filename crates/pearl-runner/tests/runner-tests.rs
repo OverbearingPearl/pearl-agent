@@ -1140,3 +1140,104 @@ async fn given_mixed_tools_in_one_round_when_the_next_request_is_made_then_resul
     assert!(wire[at + 1].content.contains("hi"));
     assert!(wire[at + 2].content.contains("hello"));
 }
+
+/// A round that asks for two failing tools -- a missing read and a non-zero
+/// shell -- then answers finally.
+struct TwoFailuresThenFinal {
+    calls: AtomicUsize,
+}
+
+impl Provider for TwoFailuresThenFinal {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        let tool_calls = if n == 0 {
+            vec![
+                ToolCall {
+                    id: "call_1".into(),
+                    kind: "function".into(),
+                    function: Function {
+                        name: "read".into(),
+                        arguments: r#"{"path":"missing.txt"}"#.into(),
+                    },
+                },
+                ToolCall {
+                    id: "call_2".into(),
+                    kind: "function".into(),
+                    function: Function {
+                        name: "bash".into(),
+                        arguments: r#"{"command":"exit 7"}"#.into(),
+                    },
+                },
+            ]
+        } else {
+            vec![]
+        };
+        Ok(Completion {
+            content: if n == 0 {
+                String::from("pricing the row.\n\n```plan\nrounds: 2\ntokens: 12k\nminutes: 1\n```")
+            } else {
+                "finished".into()
+            },
+            reasoning: None,
+            model: "mock".into(),
+            tool_calls,
+            usage: Default::default(),
+        })
+    }
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_failed_calls_in_a_round_when_run_then_each_lands_in_the_round_failures_log() {
+    let dir = TempDir::new().unwrap();
+    let store = Store::open(dir.path().join("s.jsonl")).unwrap();
+    let provider = TwoFailuresThenFinal {
+        calls: AtomicUsize::new(0),
+    };
+    let mut a = Runner::new(Queue::new(), provider, store, "mock")
+        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
+    let (id, _) = a.queue.append("try two things");
+    a.run().await.unwrap();
+
+    let path = dir.path().join("pearl-round-failures.jsonl");
+    let text = std::fs::read_to_string(&path).expect("the round failures log was not written");
+    let records: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        records.len(),
+        2,
+        "both failed calls belong in the log: {text}"
+    );
+    assert_eq!(records[0]["tool"], "read");
+    assert_eq!(records[0]["input"]["path"], "missing.txt");
+    assert_eq!(records[0]["row"], id.to_string());
+    assert_eq!(records[0]["round"], 1);
+    assert!(
+        !records[0]["output"].as_str().unwrap().is_empty(),
+        "the read failure lost its answer"
+    );
+    assert_eq!(records[1]["tool"], "bash");
+    assert_eq!(records[1]["input"]["command"], "exit 7");
+    assert_eq!(records[1]["row"], id.to_string());
+    assert_eq!(records[1]["round"], 1);
+    assert_eq!(records[1]["output"], "exit 7");
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_no_failed_call_when_run_then_no_round_failures_log_is_written() {
+    let dir = TempDir::new().unwrap();
+    let mut a = runner(&dir, "the answer");
+    a.queue.append("do the thing");
+    a.run().await.unwrap();
+    assert!(
+        !dir.path().join("pearl-round-failures.jsonl").exists(),
+        "a run with no failed round wrote a failures log"
+    );
+}
