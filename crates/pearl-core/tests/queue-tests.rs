@@ -1368,6 +1368,101 @@ fn given_a_running_row_when_report_only_fields_are_written_then_the_row_cache_st
 }
 
 #[rstest]
+fn given_a_running_row_when_transient_fields_are_written_then_the_state_revision_stays_put(
+    running: (Queue, pearl_core::NodeId),
+) {
+    let (q, id) = running;
+    let state_before = q.state_revision();
+    let revision_before = q.revision();
+
+    q.note(id, "reading").unwrap();
+    q.thought(id, "thinking").unwrap();
+    q.round_began(id, std::time::Instant::now());
+    q.round_first_token(id, std::time::Instant::now());
+    q.set_round_worked(id, std::time::Duration::from_millis(500));
+    q.set_round_first(id, std::time::Duration::from_millis(200));
+    q.set_worked(id, std::time::Duration::from_millis(1_500));
+
+    assert_eq!(
+        q.state_revision(),
+        state_before,
+        "a transient write forced the journal watcher to serialize the list"
+    );
+    assert_ne!(
+        q.revision(),
+        revision_before,
+        "a transient write failed to wake the event loop"
+    );
+
+    q.charge(id, pearl_cost::Cost::round(900, 40, 300));
+    let state_before = q.state_revision();
+    let revision_before = q.revision();
+    q.mark_round(id, pearl_cost::RoundOutcome::Exit(1));
+    q.add_time(id, 25);
+
+    assert_eq!(
+        q.state_revision(),
+        state_before,
+        "a bill's transient fields forced the journal watcher to serialize the list"
+    );
+    assert_ne!(
+        q.revision(),
+        revision_before,
+        "a bill's transient fields failed to wake the event loop"
+    );
+}
+
+#[rstest]
+fn given_a_serialized_field_when_it_is_written_then_the_state_revision_moves(
+    running: (Queue, pearl_core::NodeId),
+) {
+    let (q, id) = running;
+    macro_rules! moves_state {
+        ($label:literal, $body:expr) => {{
+            let before = q.state_revision();
+            $body;
+            assert_ne!(
+                q.state_revision(),
+                before,
+                "{} did not move the serialized state revision",
+                $label
+            );
+        }};
+    }
+
+    moves_state!(
+        "charge",
+        q.charge(id, pearl_cost::Cost::round(900, 40, 300))
+    );
+    moves_state!(
+        "plan",
+        q.plan_the_row(id, pearl_core::Plan::new(1, 2, 3)).unwrap()
+    );
+    moves_state!("notice", q.notice(id, 1, "noted").unwrap());
+    moves_state!("leave", q.leave(id, "handing over").unwrap());
+    moves_state!(
+        "changed paths",
+        q.changed_to(id, vec![String::from("src/lib.rs")]).unwrap()
+    );
+    moves_state!("commits", q.commits_to(id, Some(1)).unwrap());
+    moves_state!(
+        "image attach",
+        q.attach_images(
+            id,
+            vec![pearl_image::ImageRef::new("p0", "/tmp/p0.png", b"bytes").unwrap()]
+        )
+        .unwrap()
+    );
+    moves_state!("image detach", q.detach_image(id, "p0").unwrap());
+
+    let (other, _) = q.append("another row");
+    moves_state!("cursor move", q.focus_on(other).unwrap());
+    q.start(other).unwrap();
+    q.complete(other, "done").unwrap();
+    moves_state!("row withdraw", q.withdraw(other).unwrap());
+}
+
+#[rstest]
 fn given_a_running_row_when_a_visible_field_is_written_then_the_list_revision_moves() {
     let q = Queue::new();
     let (id, _) = q.append("work");

@@ -684,12 +684,12 @@ pub fn spoken(queue: &Queue, id: pearl_core::NodeId) -> Option<String> {
 pub fn watch_queue(queue: Queue, store: Store) -> tokio::task::JoinHandle<()> {
     let live = queue.clone();
     let state_path = store.state_path();
-    let started = queue.revision();
+    let started = queue.state_revision();
     let mut journal: Option<pearl_log::StateLog> = None;
     pearl_runtime::watch(
         std::time::Duration::from_millis(250),
         started,
-        move || live.revision(),
+        move || live.state_revision(),
         move |_| {
             let _store = &store;
             if journal.is_none() {

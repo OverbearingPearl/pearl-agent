@@ -106,12 +106,18 @@ pub struct Resumed {
 #[derive(Debug, Clone, Default)]
 pub struct Queue {
     tree: Shared<Tree>,
+    /// Moves on every write, so an event loop redraws even for a transient
+    /// activity line that never reaches the journal.
     revision: Arc<AtomicU64>,
+    /// Moves only when the serialized queue state changes, so the journal
+    /// watcher does not serialize a list for every activity update.
+    state_revision: Arc<AtomicU64>,
 }
 
 struct TreeGuard<'a> {
     inner: MutexGuard<'a, Tree>,
     revision: &'a AtomicU64,
+    state_revision: &'a AtomicU64,
     wrote: bool,
 }
 
@@ -133,6 +139,10 @@ impl Drop for TreeGuard<'_> {
     fn drop(&mut self) {
         if self.wrote {
             self.revision.fetch_add(1, Ordering::Release);
+        }
+        if self.inner.state_changed {
+            self.inner.state_changed = false;
+            self.state_revision.fetch_add(1, Ordering::Release);
         }
     }
 }
@@ -172,6 +182,10 @@ struct Tree {
     /// so they never force the pane to re-lay its rows.
     #[serde(skip)]
     list_epoch: u64,
+    /// Set by a mutation that changes a serialized field, and cleared by
+    /// `TreeGuard` when it publishes the state revision.
+    #[serde(skip)]
+    state_changed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -348,13 +362,22 @@ impl Queue {
         TreeGuard {
             inner: self.tree.lock(),
             revision: &self.revision,
+            state_revision: &self.state_revision,
             wrote: false,
         }
     }
 
-    /// A number that moves whenever the list changes, including its cursor.
+    /// A number that moves whenever the list changes, including its cursor
+    /// and transient report fields.
     pub fn revision(&self) -> u64 {
         self.revision.load(Ordering::Acquire)
+    }
+
+    /// A number that moves only when the serialized list changes. The journal
+    /// watcher samples this, so an activity line or a running clock does not
+    /// make it copy and serialize every row.
+    pub fn state_revision(&self) -> u64 {
+        self.state_revision.load(Ordering::Acquire)
     }
 
     /// A number that moves only when a queue row, its order or the cursor
@@ -572,7 +595,7 @@ impl Queue {
         let id = line.id;
         tree.lines.retain(|held| held.id != id);
         tree.lines.push(line);
-        tree.list_epoch = tree.list_epoch.wrapping_add(1);
+        tree.mark_list_changed();
         id
     }
 
@@ -665,7 +688,7 @@ impl Queue {
                 line.name = fallback_name;
             }
         }
-        tree.list_epoch = tree.list_epoch.wrapping_add(1);
+        tree.mark_list_changed();
     }
 
     /// Bind a pending line to the worktree the runner created for it.
@@ -705,7 +728,7 @@ impl Queue {
         line.branch = branch.to_string();
         line.base = base.to_string();
         line.linked = linked;
-        tree.list_epoch = tree.list_epoch.wrapping_add(1);
+        tree.mark_list_changed();
         Ok(())
     }
 
@@ -747,7 +770,7 @@ impl Queue {
                 return Err(QueueError::ImageBytes);
             }
         }
-        tree.node_mut_report(id)?.images.extend(add);
+        tree.node_mut_report_state(id)?.images.extend(add);
         Ok(())
     }
 
@@ -760,7 +783,7 @@ impl Queue {
                 return Err(QueueError::Unknown(id));
             }
         }
-        if let Some(node) = tree.report_mut(id) {
+        if let Some(node) = tree.report_mut_state(id) {
             node.images.retain(|image| image.label != label);
         }
         Ok(())
@@ -945,7 +968,7 @@ impl Queue {
         if tree.focus_line == Some(line) {
             tree.focus_line = None;
         }
-        tree.list_epoch = tree.list_epoch.wrapping_add(1);
+        tree.mark_list_changed();
         Some(found)
     }
 
@@ -979,7 +1002,7 @@ impl Queue {
             tree.focus_line = Some(default);
         }
         tree.remove_merge_rows_for(line);
-        tree.list_epoch = tree.list_epoch.wrapping_add(1);
+        tree.mark_list_changed();
         Some(removed)
     }
 
@@ -1022,7 +1045,7 @@ impl Queue {
             if node.merge_of.is_some() {
                 node.merge_attempts = attempts;
                 Tree::mark_node_changed(node);
-                tree.list_epoch = tree.list_epoch.wrapping_add(1);
+                tree.mark_list_changed();
             }
         }
     }
@@ -1070,7 +1093,7 @@ impl Queue {
         }
         let request = Request::task(title).with_line(line);
         let (id, events) = self.tree().place(request, Position::Last, Landing::Held)?;
-        if let Some(node) = self.tree().report_mut(id) {
+        if let Some(node) = self.tree().report_mut_state(id) {
             node.carried_from = Some(row);
         }
         Ok((id, events))
@@ -1149,7 +1172,7 @@ impl Queue {
                 continue;
             }
             let (id, events) = self.carry_to(row, offer.line, offer.title)?;
-            if let Some(node) = self.tree().report_mut(id) {
+            if let Some(node) = self.tree().report_mut_state(id) {
                 node.carried_rev = Some(rev);
             }
             out.extend(events);
@@ -1165,7 +1188,7 @@ impl Queue {
         title: impl Into<String>,
     ) -> Result<(NodeId, Vec<Event>)> {
         let (id, events) = self.continue_after(row, title)?;
-        if let Some(node) = self.tree().report_mut(id) {
+        if let Some(node) = self.tree().report_mut_state(id) {
             node.resolve = true;
         }
         Ok((id, events))
@@ -1180,7 +1203,7 @@ impl Queue {
         {
             return;
         }
-        if let Some(node) = tree.list_mut(id) {
+        if let Some(node) = tree.list_mut_ephemeral(id) {
             node.worked = worked;
         }
     }
@@ -1356,7 +1379,7 @@ impl Queue {
 
     pub fn plan_the_row(&self, id: NodeId, plan: crate::Plan) -> Result<()> {
         let mut tree = self.tree();
-        let node = tree.node_mut_report(id)?;
+        let node = tree.node_mut_report_state(id)?;
         node.plan = Some(plan);
         Ok(())
     }
@@ -1468,7 +1491,7 @@ impl Queue {
     }
 
     pub fn leave(&self, id: NodeId, handover: impl Into<String>) -> Result<()> {
-        self.tree().node_mut_report(id)?.handover = Some(handover.into());
+        self.tree().node_mut_report_state(id)?.handover = Some(handover.into());
         Ok(())
     }
 
@@ -1613,7 +1636,7 @@ impl Queue {
                 tree.focus = Some(id);
                 tree.focus_line = None;
             }
-            tree.list_epoch = tree.list_epoch.wrapping_add(1);
+            tree.mark_list_changed();
         }
         Some(id)
     }
@@ -1707,7 +1730,7 @@ impl Queue {
         for node in guard.nodes.values_mut() {
             Tree::mark_node_changed(node);
         }
-        guard.list_epoch = guard.list_epoch.wrapping_add(1);
+        guard.mark_list_changed();
         Some(held)
     }
 
@@ -1763,6 +1786,7 @@ impl<'de> Deserialize<'de> for Queue {
         Ok(Self {
             tree: Shared::new(tree),
             revision: Arc::new(AtomicU64::new(1)),
+            state_revision: Arc::new(AtomicU64::new(1)),
         })
     }
 }
@@ -1781,19 +1805,36 @@ impl Tree {
         node.report_version = node.report_version.wrapping_add(1);
     }
 
+    fn mark_state_changed(&mut self) {
+        self.state_changed = true;
+    }
+
+    /// A visible row or the cursor changed: invalidate both the row cache and
+    /// the serialized state watcher.
+    fn mark_list_changed(&mut self) {
+        self.list_epoch = self.list_epoch.wrapping_add(1);
+        self.mark_state_changed();
+    }
+
+    /// The row cache must re-lay, but nothing serialized changed (the running
+    /// clock). The journal watcher can stay asleep.
+    fn mark_list_only(&mut self) {
+        self.list_epoch = self.list_epoch.wrapping_add(1);
+    }
+
     fn node_mut(&mut self, id: NodeId) -> Result<&mut Node> {
         if !self.nodes.contains_key(&id) {
             return Err(QueueError::Unknown(id));
         }
-        self.list_epoch = self.list_epoch.wrapping_add(1);
+        self.mark_list_changed();
         let node = self.nodes.get_mut(&id).expect("checked above");
         Self::mark_node_changed(node);
         Ok(node)
     }
 
-    /// Write a report-only field: the report must re-lay, the list rows need
-    /// not. Still bumps the queue revision so an event loop watching for
-    /// changes redraws the frame.
+    /// Write a transient report-only field: the report must re-lay, the list
+    /// rows need not, and the serialized state did not change. Still bumps the
+    /// queue revision so an event loop watching for changes redraws the frame.
     fn node_mut_report(&mut self, id: NodeId) -> Result<&mut Node> {
         if !self.nodes.contains_key(&id) {
             return Err(QueueError::Unknown(id));
@@ -1803,20 +1844,52 @@ impl Tree {
         Ok(node)
     }
 
+    /// Write a report field that is part of the serialized state (images,
+    /// plan, notice, handover). The row cache need not re-lay, but the journal
+    /// watcher must see it.
+    fn node_mut_report_state(&mut self, id: NodeId) -> Result<&mut Node> {
+        self.mark_state_changed();
+        self.node_mut_report(id)
+    }
+
     fn list_mut(&mut self, id: NodeId) -> Option<&mut Node> {
         if !self.nodes.contains_key(&id) {
             return None;
         }
-        self.list_epoch = self.list_epoch.wrapping_add(1);
+        self.mark_list_changed();
         let node = self.nodes.get_mut(&id).expect("checked above");
         Self::mark_node_changed(node);
         Some(node)
     }
 
+    /// For a visible field that is not serialized: `set_worked` moves the
+    /// running clock drawn on the row but does not alter the persistent list.
+    fn list_mut_ephemeral(&mut self, id: NodeId) -> Option<&mut Node> {
+        if !self.nodes.contains_key(&id) {
+            return None;
+        }
+        self.mark_list_only();
+        let node = self.nodes.get_mut(&id).expect("checked above");
+        Self::mark_node_changed(node);
+        Some(node)
+    }
+
+    /// Write a transient field that only the report draws (round timing,
+    /// bill outcome, running time on the last bill).
     fn report_mut(&mut self, id: NodeId) -> Option<&mut Node> {
         let node = self.nodes.get_mut(&id)?;
         Self::mark_node_report(node);
         Some(node)
+    }
+
+    /// Write a report field that is part of the serialized state (`resolve`,
+    /// `carried_from`, `carried_rev`, images).
+    fn report_mut_state(&mut self, id: NodeId) -> Option<&mut Node> {
+        if !self.nodes.contains_key(&id) {
+            return None;
+        }
+        self.mark_state_changed();
+        self.report_mut(id)
     }
 
     fn ensure_default_line(&mut self) -> NodeId {
@@ -1826,15 +1899,16 @@ impl Tree {
             return id;
         }
         if let Some(first) = self.lines.first() {
-            self.default_line = Some(first.id);
-            self.list_epoch = self.list_epoch.wrapping_add(1);
-            return first.id;
+            let id = first.id;
+            self.default_line = Some(id);
+            self.mark_list_changed();
+            return id;
         }
         let line = Line::new("main", "", "", "", "", false);
         let id = line.id;
         self.lines.push(line);
         self.default_line = Some(id);
-        self.list_epoch = self.list_epoch.wrapping_add(1);
+        self.mark_list_changed();
         id
     }
 
@@ -1875,7 +1949,7 @@ impl Tree {
             self.focus = self.order.first().copied();
         }
         self.migrate_legacy_merges();
-        self.list_epoch = self.list_epoch.wrapping_add(1);
+        self.mark_list_changed();
     }
 
     fn expect(&self, id: NodeId, expected: NodeState, label: &'static str) -> Result<()> {
@@ -1957,7 +2031,7 @@ impl Tree {
         if self.focus_line == Some(line) {
             self.focus_line = None;
         }
-        self.list_epoch = self.list_epoch.wrapping_add(1);
+        self.mark_list_changed();
         Some(found)
     }
 
@@ -2084,7 +2158,7 @@ impl Tree {
         if self.focus.is_none() && self.focus_line.is_none() {
             self.focus = Some(id);
         }
-        self.list_epoch = self.list_epoch.wrapping_add(1);
+        self.mark_list_changed();
         Ok((id, vec![Event::Appended { id, title }]))
     }
 
@@ -2152,7 +2226,7 @@ impl Tree {
         if self.focus.is_none() && self.focus_line.is_none() {
             self.focus = Some(id);
         }
-        self.list_epoch = self.list_epoch.wrapping_add(1);
+        self.mark_list_changed();
         Some(id)
     }
 
@@ -2165,7 +2239,7 @@ impl Tree {
         if self.focus == Some(id) {
             self.focus = self.order.last().copied();
         }
-        self.list_epoch = self.list_epoch.wrapping_add(1);
+        self.mark_list_changed();
     }
 
     /// Remove every merge row that names `line` as its source.
@@ -2242,7 +2316,7 @@ impl Tree {
         if self.focus.is_none() && self.focus_line.is_none() {
             self.focus = Some(id);
         }
-        self.list_epoch = self.list_epoch.wrapping_add(1);
+        self.mark_list_changed();
         Ok(id)
     }
 
@@ -2347,7 +2421,7 @@ impl Tree {
 
     fn start(&mut self, id: NodeId) -> Result<Vec<Event>> {
         self.expect(id, NodeState::Queued, "queued")?;
-        self.node_mut_report(id)?.handover = None;
+        self.node_mut_report_state(id)?.handover = None;
         Ok(vec![self.set_state(id, NodeState::Running)?])
     }
 
@@ -2387,7 +2461,7 @@ impl Tree {
         {
             return Ok(vec![]);
         }
-        self.node_mut_report(id)?.notices.push(line);
+        self.node_mut_report_state(id)?.notices.push(line);
         Ok(vec![])
     }
 
@@ -2549,7 +2623,7 @@ impl Tree {
                 self.focus_line = None;
             }
         }
-        self.list_epoch = self.list_epoch.wrapping_add(1);
+        self.mark_list_changed();
         Ok(vec![Event::Withdrawn { id }])
     }
 
@@ -2565,14 +2639,14 @@ impl Tree {
         self.node(id)?;
         self.focus = Some(id);
         self.focus_line = None;
-        self.list_epoch = self.list_epoch.wrapping_add(1);
+        self.mark_list_changed();
         Ok(())
     }
 
     fn focus_line_on(&mut self, line: NodeId) {
         self.focus = None;
         self.focus_line = Some(line);
-        self.list_epoch = self.list_epoch.wrapping_add(1);
+        self.mark_list_changed();
     }
 
     /// The fixed lines in display order: the default line first, then the
