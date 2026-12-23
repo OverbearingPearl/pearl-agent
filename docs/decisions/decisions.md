@@ -11,10 +11,10 @@
 | 0008 | [Why edits are anchored and revertible](0008-why-edits-are-anchored-and-revertible.md) | Accepted. Amended by [66](0066-why-the-row-is-the-unit-of-undo.md) |
 | 0009 | [Why one provider interface](0009-why-one-provider-interface.md) | Superseded by [126](0126-why-stream-is-the-provider-s-one-method.md). |
 | 0010 | [Why steering drains at the boundary](0010-why-steering-drains-at-the-boundary.md) | Accepted |
-| 0011 | [Why the view is single-focus and flat](0011-why-the-view-is-single-focus-and-flat.md) | Superseded by [138](0138-why-rows-are-flat-and-a-line-is-a-fixed-worktree.md). |
+| 0011 | [Why the view is single-focus and flat](0011-why-the-view-is-single-focus-and-flat.md) | Accepted |
 | 0012 | [Why non-core parts use existing crates](0012-why-non-core-parts-use-existing-crates.md) | Accepted |
 | 0013 | [Why shell revert is a workspace baseline](0013-why-shell-revert-is-a-workspace-baseline.md) | Accepted. Amended by [31](0031-why-pearl-s-own-state-is-not-part-of-a-baseline.md), |
-| 0014 | [Why an aside is not a queue node](0014-why-an-aside-is-not-a-queue-node.md) | Superseded by [141](0141-why-the-side-question-is-gone-and-the-surface-is-two-panes.md). |
+| 0014 | [Why an aside is not a queue node](0014-why-an-aside-is-not-a-queue-node.md) | Accepted |
 | 0015 | [Why a fan-out copies the workspace](0015-why-a-fan-out-copies-the-workspace.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0016 | [Why a fold writes its summary to the log](0016-why-a-fold-writes-its-summary-to-the-log.md) | Accepted, amended by [68](0068-why-the-row-writes-the-page-that-replaces-it.md) |
 | 0017 | [Why the queue is a handle and the runner does not exit](0017-why-the-queue-is-a-handle-and-the-runner-does-not-exit.md) | Accepted |
@@ -57,10 +57,10 @@
 | 0057 | [Why a refusal moves the fold point](0057-why-a-refusal-moves-the-fold-point.md) | Accepted. Amended by [147](0147-why-the-fold-point-is-fixed-at-three-eighths-of-the-window.md). |
 | 0058 | [Why the loop may add a round mark to a tool answer](0058-why-the-loop-may-add-a-round-mark-to-a-tool-answer.md) | Accepted |
 | 0059 | [Default scope honors gitignore](0059-default-scope-honors-gitignore.md) | Accepted |
-| 0060 | [Why a request stops at the row in hand](0060-why-a-request-stops-at-the-row-in-hand.md) | Accepted. Superseded on topic scoping by [138](0138-why-rows-are-flat-and-a-line-is-a-fixed-worktree.md). |
+| 0060 | [Why a request stops at the row in hand](0060-why-a-request-stops-at-the-row-in-hand.md) | Accepted |
 | 0061 | [Why a paused child keeps its copy and its before-image](0061-why-a-paused-child-keeps-its-copy-and-its-before-image.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0062 | [Why the answer ends by naming three moves, and why taking one is not sending it](0062-why-a-move-is-offered-and-not-sent.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
-| 0063 | [Why the cursor holds column 0 and a topic wears a cross](0063-why-the-cursor-holds-column-0-and-a-topic-wears-a-cross.md) | Accepted. Superseded on the topic mark by [138](0138-why-rows-are-flat-and-a-line-is-a-fixed-worktree.md). |
+| 0063 | [Why the cursor holds column 0 and a topic wears a cross](0063-why-the-cursor-holds-column-0-and-a-topic-wears-a-cross.md) | Accepted |
 | 0064 | [Why a repository outside the tree is inside the write root](0064-why-a-repository-outside-the-tree-is-inside-the-write-root.md) | Accepted |
 | 0066 | [Why the row is the unit of undo](0066-why-the-row-is-the-unit-of-undo.md) | Accepted. Amends [8](0008-why-edits-are-anchored-and-revertible.md), |
 | 0067 | [Why a row that reads drunk opens the row after it](0067-why-a-row-that-reads-drunk-opens-the-row-after-it.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
@@ -77,7 +77,7 @@
 | 0078 | [Why a topic has no state of its own](0078-why-a-topic-has-no-state-of-its-own.md) | Accepted |
 | 0079 | [Why a folded line can be asked for again](0079-why-a-folded-line-can-be-asked-for-again.md) | Accepted, amends [36](0036-why-an-older-tool-output-is-a-line-and-not-a-summary.md) |
 | 0080 | [Why a lift changes a place and not a state](0080-why-a-lift-changes-a-place-and-not-a-state.md) | Accepted |
-| 0081 | [Why a row typed into a line waits like every other row](0081-why-a-row-typed-into-a-line-waits-like-every-other-row.md) | Superseded by [138](0138-why-rows-are-flat-and-a-line-is-a-fixed-worktree.md). |
+| 0081 | [Why a row typed into a line waits like every other row](0081-why-a-row-typed-into-a-line-waits-like-every-other-row.md) | Accepted |
 | 0082 | [Why the work in hand is bounded by weight](0082-why-the-work-in-hand-is-bounded-by-weight.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0083 | [Why a call written in words is not an answer](0083-why-a-call-written-in-words-is-not-an-answer.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0084 | [Why a fold is counted on the row](0084-why-a-fold-is-counted-on-the-row.md) | Accepted. |
@@ -85,7 +85,7 @@
 | 0086 | [Why an unanswered call is dropped from a request](0086-why-an-unanswered-call-is-dropped-from-a-request.md) | Accepted |
 | 0087 | [Why a launch may reach the network](0087-why-a-launch-may-reach-the-network.md) | Accepted. Amends [55](0055-why-a-run-may-bind-a-loopback-port.md). |
 | 0088 | [Why a shell undo restores only the paths the command changed](0088-why-a-shell-undo-restores-only-the-paths-the-command-changed.md) | Accepted. Amends [13](0013-why-shell-revert-is-a-workspace-baseline.md), |
-| 0089 | [Why a topic is a work line](0089-why-a-topic-is-a-work-line.md) | Superseded by [139](0139-why-there-is-no-merge-queue-and-no-drop-check.md). |
+| 0089 | [Why a topic is a work line](0089-why-a-topic-is-a-work-line.md) | Accepted |
 | 0090 | [Why a line may write only its own scratch](0090-why-a-line-may-write-only-its-own-scratch.md) | Superseded by [132](0132-why-every-topic-owns-a-git-worktree.md). |
 | 0091 | [Why the next row gets a price anchor](0091-why-the-next-row-gets-a-price-anchor.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0092 | [Why an unpriced answer is asked again](0092-why-an-unpriced-answer-is-asked-again.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
@@ -128,19 +128,21 @@
 | 0129 | [Why the round limit opens the row the answer named, and why PEARL's own rows are drawn dim](0129-why-the-round-limit-opens-the-row-the-answer-named-and-why-pearl-s-own-rows-are-drawn-dim.md) | Accepted |
 | 0130 | [Why a wait on the write lane is ended by the human and not by a clock](0130-why-a-wait-on-the-write-lane-is-ended-by-the-human-and-not-by-a-clock.md) | Superseded by [132](0132-why-every-topic-owns-a-git-worktree.md). |
 | 0131 | [Why a next block has to name its gap, and why each move wears a kind](0131-why-a-next-block-names-its-gap-and-each-move-wears-a-kind.md) | Accepted. Amends |
-| 0132 | [Why every topic owns a git worktree](0132-why-every-topic-owns-a-git-worktree.md) | Superseded by [138](0138-why-rows-are-flat-and-a-line-is-a-fixed-worktree.md). Supersedes [90](0090-why-a-line-may-write-only-its-own-scratch.md). |
-| 0133 | [Why every badge is a glyph an ambiguous-width terminal cannot widen](0133-why-every-badge-is-a-glyph-an-ambiguous-width-terminal-cannot-widen.md) | Accepted. Amends [24](0024-why-the-surface-owns-weight-not-colours.md) |
-| 0134 | [Why the queue keeps a journal of its own](0134-why-the-queue-keeps-a-journal-of-its-own.md) | Accepted. Amends [29](0029-why-the-queue-is-a-projection-of-the-log.md) and [33](0033-why-a-snapshot-carries-the-list-and-not-the-work.md) |
-| 0135 | [Why the list window is fixed and rows are cached one at a time](0135-why-the-list-window-is-fixed-and-rows-are-cached-one-at-a-time.md) | Accepted. Amends [37](0037-why-the-fold-point-is-three-eighths-of-the-window.md) |
-| 0136 | [Why undo is git's job and a question never takes the line](0136-why-undo-is-git-s-job-and-a-question-never-takes-the-line.md) | Accepted. Supersedes [66](0066-why-the-row-is-the-unit-of-undo.md); amends [28](0028-why-undo-replays-one-operation-instead-of-a-tree.md). Amended by [139](0139-why-there-is-no-merge-queue-and-no-drop-check.md) on the drop check |
-| 0137 | [Why there is no before-image ledger and no revert tool](0137-why-there-is-no-before-image-ledger-and-no-revert-tool.md) | Accepted. Supersedes [28](0028-why-undo-replays-one-operation-instead-of-a-tree.md), [32](0032-why-a-before-image-waits-on-disk.md), [35](0035-why-an-unchanged-file-is-recognised-by-its-timestamp.md), [49](0049-why-a-landing-is-computed-against-the-copy-the-child-was-given.md), [61](0061-why-a-paused-child-keeps-its-copy-and-its-before-image.md), [66](0066-why-the-row-is-the-unit-of-undo.md) |
-| 0138 | [Why rows are flat and a line is a fixed worktree](0138-why-rows-are-flat-and-a-line-is-a-fixed-worktree.md) | Accepted. Supersedes [11](0011-why-the-view-is-single-focus-and-flat.md), [81](0081-why-a-row-typed-into-a-line-waits-like-every-other-row.md), [132](0132-why-every-topic-owns-a-git-worktree.md) |
-| 0139 | [Why there is no merge queue, no resolve row and no drop check](0139-why-there-is-no-merge-queue-and-no-drop-check.md) | Accepted. Supersedes [89](0089-why-a-topic-is-a-work-line.md), [132](0132-why-every-topic-owns-a-git-worktree.md) |
-| 0140 | [Why the generic TUI toolkit is a repository of its own](0140-why-the-generic-tui-toolkit-is-a-repository-of-its-own.md) | Accepted. Amends [27](0027-why-the-editors-are-crates-of-their-own.md) |
-| 0141 | [Why the side question is gone and the surface is two panes](0141-why-the-side-question-is-gone-and-the-surface-is-two-panes.md) | Accepted. Supersedes [14](0014-why-an-aside-is-not-a-queue-node.md) |
-| 0142 | [Why a line may write the main working tree it merges back into](0142-why-a-line-may-write-the-main-working-tree-it-merges-into.md) | Accepted. Amends [138](0138-why-rows-are-flat-and-a-line-is-a-fixed-worktree.md); restores the merge half of [132](0132-why-every-topic-owns-a-git-worktree.md) that [139](0139-why-there-is-no-merge-queue-and-no-drop-check.md) dropped |
+| 0132 | [Why every topic owns a git worktree](0132-why-every-topic-owns-a-git-worktree.md) | Accepted. Supersedes [90](0090-why-a-line-may-write-only-its-own-scratch.md) |
+| 0133 | [Why every badge is a glyph an ambiguous-width terminal cannot widen](0133-why-every-badge-is-a-glyph-an-ambiguous-width-terminal-cannot-widen.md) | Accepted. Amends [24](0024-why-the-surface-owns-weight-not-colours.md), which |
+| 0134 | [Why the queue keeps a journal of its own](0134-why-the-queue-keeps-a-journal-of-its-own.md) | Accepted. Amends [29](0029-why-the-queue-is-a-projection-of-the-log.md) and |
+| 0135 | [Why the list window is fixed and rows are cached one at a time](0135-why-the-list-window-is-fixed-and-rows-are-cached-one-at-a-time.md) | Accepted. Amends [37](0037-why-the-fold-point-is-three-eighths-of-the-window.md)'s |
+| 0136 | [Why undo is git's job and a question never takes the line](0136-why-undo-is-git-s-job-and-a-question-never-takes-the-line.md) | Accepted. Supersedes [66](0066-why-the-row-is-the-unit-of-undo.md) and the key |
+| 0137 | [Why there is no before-image ledger and no revert tool](0137-why-there-is-no-before-image-ledger-and-no-revert-tool.md) | Accepted. Supersedes [28](0028-why-undo-replays-one-operation-instead-of-a-tree.md), |
+| 0138 | [Why rows are flat and a line is a fixed worktree](0138-why-rows-are-flat-and-a-line-is-a-fixed-worktree.md) | Accepted. Supersedes [11](0011-why-the-view-is-single-focus-and-flat.md), |
+| 0139 | [Why there is no merge queue, no resolve row and no drop check](0139-why-there-is-no-merge-queue-and-no-drop-check.md) | Accepted. Supersedes [89](0089-why-a-topic-is-a-work-line.md) |
+| 0140 | [Why the generic TUI toolkit is a repository of its own](0140-why-the-generic-tui-toolkit-is-a-repository-of-its-own.md) | Accepted. Amends [27](0027-why-the-editors-are-crates-of-their-own.md). |
+| 0141 | [Why the side question is gone and the surface is two panes](0141-why-the-side-question-is-gone-and-the-surface-is-two-panes.md) | Accepted. Supersedes [14](0014-why-an-aside-is-not-a-queue-node.md). |
+| 0142 | [Why a line may write the main working tree it merges back into](0142-why-a-line-may-write-the-main-working-tree-it-merges-into.md) | Accepted. Amends [138](0138-why-rows-are-flat-and-a-line-is-a-fixed-worktree.md) |
 | 0143 | [Why replay reads the log in one plan](0143-why-replay-reads-the-log-in-one-plan.md) | Accepted |
 | 0144 | [Why a log entry is packed only when the stored form is shorter](0144-why-a-log-entry-is-packed-only-when-the-stored-form-is-shorter.md) | Accepted |
 | 0145 | [Why a node id is minted from a process-local seed](0145-why-a-node-id-is-minted-from-a-process-local-seed.md) | Accepted |
 | 0146 | [Why the surface paints cells directly on its hot path](0146-why-the-surface-paints-cells-directly-on-its-hot-path.md) | Accepted |
 | 0147 | [Why the fold point is fixed at three eighths of the window](0147-why-the-fold-point-is-fixed-at-three-eighths-of-the-window.md) | Accepted. Amends [57](0057-why-a-refusal-moves-the-fold-point.md) and [123](0123-why-the-working-budget-safe-folds-and-retries-are-runtime-guarantees.md). |
+| 0148 | [Why the fold point is the only context threshold](0148-why-the-fold-point-is-the-only-context-threshold.md) | Accepted |
+

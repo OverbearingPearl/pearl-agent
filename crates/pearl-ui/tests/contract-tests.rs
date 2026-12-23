@@ -223,3 +223,64 @@ fn next_moves_show_at_report_bottom_only_when_the_answer_offered_them() {
         "completed task gained a next block:\n{drawn}"
     );
 }
+
+/// Past the fold point the window's numerator is the one figure that says the
+/// request is over the line, so it is the one figure that carries `alert`.
+///
+/// What `alert` paints with is the theme's business -- a hue where there is
+/// colour, weight alone where there is not -- so the story finds the reading
+/// on the drawn row and asks what those cells look like: the numerator must
+/// carry `alert`, and the window and the share beside it must not.
+#[rstest]
+fn the_window_numerator_warns_only_after_the_fold_point() {
+    let drawn = |tokens: u32| -> (
+        String,
+        Vec<(ratatui::style::Color, ratatui::style::Modifier)>,
+    ) {
+        let gauge = pearl_gauge::Gauge::new();
+        gauge.spent(tokens);
+        let app = App::new(Queue::new()).with_gauge(gauge);
+        let head = screen(&app, 120, 24)
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        let cells = (0..120u16)
+            .map(|x| pearl_ui::cell_style(&app, 120, 24, (x, 0)))
+            .collect();
+        (head, cells)
+    };
+    let alert = pearl_ui::style::alert();
+    let looks_loud = |cell: (ratatui::style::Color, ratatui::style::Modifier)| {
+        cell.1.contains(ratatui::style::Modifier::BOLD) && alert.fg.is_none_or(|hue| cell.0 == hue)
+    };
+    // The reading is the numerator, the `/1000` window and the share after it;
+    // only the numerator may take the alert style.
+    let probe = |tokens: u32, label: &str| {
+        let (head, cells) = drawn(tokens);
+        let reading = format!("{}k/", tokens / 1000);
+        let at = head
+            .find(&reading)
+            .unwrap_or_else(|| panic!("{label}: no {reading} in {head:?}"));
+        // The wordmark is wide glyphs, so a character index is not a column.
+        let column = unicode_width::UnicodeWidthStr::width(&head[..at]);
+        let numerator = column..column + reading.len() - 1;
+        let beside = numerator.end..numerator.end + 8;
+        (cells, numerator, beside, head)
+    };
+    let (calm, under, _, head) = probe(10_000, "under the fold point");
+    assert!(
+        !calm[under.clone()].iter().any(|cell| looks_loud(*cell)),
+        "a reading under the point must stay quiet: {head:?}"
+    );
+    // The window default folds at 48k, so 50k is the first reading over it.
+    let (loud, over, beside, head) = probe(50_000, "past the fold point");
+    assert!(
+        loud[over.clone()].iter().all(|cell| looks_loud(*cell)),
+        "the numerator past the fold point is not in alert: {head:?}"
+    );
+    assert!(
+        !loud[beside].iter().any(|cell| looks_loud(*cell)),
+        "the window and the share must stay quiet beside a loud numerator: {head:?}"
+    );
+}

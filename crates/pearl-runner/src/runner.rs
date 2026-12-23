@@ -511,24 +511,16 @@ impl<P: Provider + Sync> Runner<P> {
     /// nothing. Otherwise the answer is the last entry the page covers and how
     /// many entries it leaves readable.
     ///
-    /// The rules are ADR 75's, and each is a number that already exists:
-    /// twelve is ADR 36's count of outputs that are work in hand, a quarter is
-    /// the share of the fold point ADR 37 gave the tail, and four is the
-    /// smallest tail that holds one exchange. The boundary is not a place in
-    /// the middle of an exchange: an endpoint refuses a tool message whose
-    /// call is behind the page, and a tail that opens with an answer whose
-    /// question is gone reads as an interruption.
+    /// The tail is bounded by the entries it holds, not by a second token
+    /// figure: eight is the newest exchange or two, and the fold point is the
+    /// only weight in the loop (ADR 147). A page is taken when the door says
+    /// so, and the door is one number.
+    ///
+    /// The boundary is not a place in the middle of an exchange: an endpoint
+    /// refuses a tool message whose call is behind the page, and a tail that
+    /// opens with an answer whose question is gone reads as an interruption.
     fn page_boundary(&self, view: &[pearl_log::Entry]) -> Option<(u64, usize)> {
-        let cap = self.fold_at() / 4;
-        let weigh = |from: usize| -> u32 { view[from..].iter().map(|e| e.weighed_tokens()).sum() };
-        let mut at = view.len();
-        while at > 0 {
-            let next = at - 1;
-            if view.len() - next > 8 || weigh(next) > cap {
-                break;
-            }
-            at = next;
-        }
+        let mut at = view.len().saturating_sub(8);
         if at == 0 {
             return None;
         }
@@ -618,80 +610,6 @@ impl<P: Provider + Sync> Runner<P> {
         );
         Ok(true)
     }
-    /// A harness-written summary page for the oldest entries when tool-output
-    /// folding is not enough. It is deterministic, shorter than what it
-    /// replaces, and appended as a Fold so the log keeps every original word.
-    fn auto_page(&mut self, id: NodeId, round: usize) -> Result<bool, RunnerError> {
-        let view = self.view_for_request()?;
-        let Some((boundary, kept)) = self.page_boundary(&view) else {
-            return Ok(false);
-        };
-        let mut page = String::from("[harness] earlier work folded automatically:\n");
-        let mut replaced = 0u32;
-        let mut named = 0usize;
-        for entry in &view {
-            if entry.seq > boundary || matches!(entry.role, EntryRole::System | EntryRole::Fold) {
-                continue;
-            }
-            replaced = replaced.saturating_add(estimate_text(&entry.content));
-            let Some(first) = entry
-                .content
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty())
-            else {
-                continue;
-            };
-            if page.len() > 1_800 {
-                page.push_str("- ... more older entries are kept whole in the log\n");
-                break;
-            }
-            let role = match entry.role {
-                EntryRole::User => "user",
-                EntryRole::Note => "note",
-                EntryRole::Assistant => "assistant",
-                EntryRole::Tool => "tool",
-                _ => "entry",
-            };
-            let short: String = first.chars().take(160).collect();
-            page.push_str(&format!("- {role}: {short}\n"));
-            named += 1;
-        }
-        if named == 0 {
-            return Ok(false);
-        }
-        let paid = estimate_text(&page);
-        if paid >= replaced {
-            return Ok(false);
-        }
-        self.store.append_fold(
-            page,
-            pearl_log::Coverage {
-                first: 1,
-                last: boundary,
-            },
-        )?;
-        self.gauge.folded(id);
-        self.queue.folded(id);
-        self.read = None;
-        self.cache.entry(id).or_default().after_fold();
-        self.read_view = self
-            .view_for_request()?
-            .iter()
-            .fold(0u32, |n, e| n.saturating_add(e.weighed_tokens()));
-        let _ = self.noticed(
-            id,
-            round,
-            format!(
-                "history: auto-folded {} older entries into a page, kept the last {kept} entries readable, {} -> {}",
-                named,
-                pearl_cost::tokens(replaced),
-                pearl_cost::tokens(paid)
-            ),
-        );
-        Ok(true)
-    }
-
     /// Where the conversation is folded, in the meter's own scale.
     ///
     /// The human sets the window and the product folds at a fixed three
@@ -1841,26 +1759,10 @@ impl<P: Provider + Sync> Runner<P> {
             let closing = total_rounds >= round_hard;
             let point = self.fold_at();
             let (mut request_messages, folded) = fold_request(&messages, point);
-            let mut folded_count = folded.folded;
+            let folded_count = folded.folded;
             let fold_before = self.last_fold;
-            let over_after_fold: u32 = request_messages
-                .iter()
-                .map(|m| estimate_text(&m.content))
-                .sum();
-            let mut auto_paged = false;
-            if over_after_fold > point.saturating_add(point / 2) {
-                auto_paged = self.auto_page(id, rounds)?;
-                if auto_paged {
-                    messages = self.messages()?;
-                    let (next, more) = fold_request(&messages, point);
-                    request_messages = next;
-                    folded_count = folded_count.max(more.folded);
-                }
-            }
-            if folded_count > fold_before || auto_paged {
-                seen_reads.clear();
-            }
             if folded_count > fold_before {
+                seen_reads.clear();
                 self.last_fold = folded_count;
                 // The stubs moved the middle of the conversation, so this
                 // request carries a prefix no cache holds: billed whole by
@@ -1890,7 +1792,7 @@ impl<P: Provider + Sync> Runner<P> {
                 &bills,
                 self.read_view,
                 prev_view,
-                folded_count > fold_before || auto_paged,
+                folded_count > fold_before,
                 closing,
                 static_prefix_tokens(&messages, &specs),
             ));

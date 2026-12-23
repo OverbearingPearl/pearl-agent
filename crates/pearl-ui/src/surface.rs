@@ -68,7 +68,8 @@ pub(crate) fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     header.extend(s.iter().skip(4).cloned());
     header.extend(meter_items);
     let head = header_row(&header, money.as_deref(), inner);
-    let head_line = styled_header(&head, &app.flash);
+    let over = app.gauge.prompt_tokens() > app.settings.fold_at();
+    let head_line = styled_header(&head, &app.flash, over);
     frame.render_widget(
         Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
             paint::paragraph_line(buf, area, &head_line, ratatui::style::Style::default());
@@ -389,7 +390,7 @@ pub fn cell_style(
 /// the money stand out; separators, paths and key hints stay quiet. The text
 /// is untouched -- a story that reads the row sees the same words it did --
 /// only the weight and the hue move.
-fn styled_header(text: &str, flash: &pearl_tui::Flash) -> Line<'static> {
+fn styled_header(text: &str, flash: &pearl_tui::Flash, over: bool) -> Line<'static> {
     let sep = pearl_core::FIELD_SEP;
     let mut spans: Vec<Span<'static>> = Vec::new();
     for (i, item) in text.split(sep).enumerate() {
@@ -429,6 +430,8 @@ fn styled_header(text: &str, flash: &pearl_tui::Flash) -> Line<'static> {
             spans.push(Span::styled(item.to_string(), style::marked()));
         } else if loud {
             push_loud(&mut spans, item);
+        } else if over && item.contains("(w|W)") {
+            push_over_window(&mut spans, item, base);
         } else {
             push_hint(&mut spans, item, base);
         }
@@ -455,6 +458,24 @@ fn over_mem(item: &str) -> bool {
         _ => 0.0,
     };
     number.parse::<f64>().is_ok_and(|n| n * scale > 100.0)
+}
+
+/// The window reading once the request has gone past the point the history
+/// folds at: the numerator is the one figure that says so, so it carries
+/// `alert` while the window and the share stay as quiet as they were.
+fn push_over_window(spans: &mut Vec<Span<'static>>, item: &str, base: ratatui::style::Style) {
+    let (reading, hint) = pearl_tui::style::split_hint(item);
+    let (fill, rest) = match reading.split_once('/') {
+        Some((fill, rest)) => (fill, format!("/{rest}")),
+        None => (reading, String::new()),
+    };
+    spans.push(Span::styled(fill.to_string(), style::alert()));
+    if !rest.is_empty() {
+        spans.push(Span::styled(rest, base));
+    }
+    if let Some(hint) = hint {
+        spans.push(Span::styled(hint.to_string(), style::dim()));
+    }
 }
 
 /// A reading past its band: its label stays quiet, the value carries `alert`,
