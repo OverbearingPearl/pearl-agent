@@ -79,8 +79,9 @@ pearl-chat "summarize this repo"
   submodule gitlinks.
 - Every operation class — edit, write, shell — confined by the host OS on
   macOS, Linux and Windows; a row commits through Pearl's commit tool on its
-  line's branch, and history, merging and worktree cleanup are git's own
-  (`reset`, `revert`, `restore`, `merge`, `worktree remove`).
+  line's branch. The runner syncs and merges lines through that same tool so
+  the repository's commit-msg hook judges every commit; undoing work is git's
+  own (`reset`, `revert`, `restore`), and worktree cleanup stays conservative.
 - Git-native runtime hygiene: on launch PEARL checks the current repository and
   every submodule with git's own ignore rules, offers to add any missing lines
   to `.gitignore`, and then asks whether to commit that change on its own.

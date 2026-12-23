@@ -6,7 +6,7 @@
 #![cfg(not(windows))]
 
 use pearl_core::{Line, NodeState, Position, Queue, Request};
-use pearl_git::testkit::{git, git_out, repo_with};
+use pearl_git::testkit::{git, git_out, repo_with, worktree};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
 use pearl_runner::{Policy, Runner};
@@ -49,6 +49,11 @@ impl Provider for Scripted {
     ) -> Result<Completion, ProviderError> {
         let at = self.calls.fetch_add(1, Ordering::SeqCst);
         if let Some((name, arguments)) = self.plan.get(at) {
+            // An empty tool name answers without calling a tool, so a row
+            // can finish while its scripted plan moves on to the next row.
+            if name.is_empty() {
+                return Ok(Completion::text("done", "mock"));
+            }
             return Ok(Completion {
                 content: String::new(),
                 reasoning: None,
@@ -557,8 +562,7 @@ async fn given_a_conflicted_merge_when_a_row_changes_nothing_then_a_resolve_row_
 
 #[rstest]
 #[tokio::test]
-async fn given_a_sync_conflict_when_the_resolve_row_runs_then_it_settles_the_rebase_without_opening_more_rows()
- {
+async fn given_a_sync_conflict_when_the_resolve_row_runs_then_a_commit_row_finishes_the_rebase() {
     let dir = repo();
     let base = git(dir.path(), &["rev-parse", "HEAD"]);
     let wt = dir.path().parent().unwrap().join(format!(
@@ -583,10 +587,17 @@ async fn given_a_sync_conflict_when_the_resolve_row_runs_then_it_settles_the_reb
         &base,
         true,
     ));
+    // The resolve row writes the resolution; a second row commits it through
+    // Pearl's commit tool so the repository's commit-msg hook decides.
     let mut runner = runner(
         &queue,
         dir.path(),
-        Scripted::doing(vec![("write", write_args("base.txt"))]),
+        Scripted::doing(vec![
+            ("write", write_args("base.txt")),
+            ("", String::new()),
+            ("commit", commit_args("Resolve the line rebase")),
+            ("", String::new()),
+        ]),
     );
     let (id, _) = queue
         .place(
@@ -599,7 +610,7 @@ async fn given_a_sync_conflict_when_the_resolve_row_runs_then_it_settles_the_reb
     while runner.step().await.unwrap().is_some() {
         steps += 1;
         assert!(
-            steps < 10,
+            steps < 12,
             "the runner kept opening resolve rows instead of settling the sync"
         );
     }
@@ -612,18 +623,116 @@ async fn given_a_sync_conflict_when_the_resolve_row_runs_then_it_settles_the_reb
     assert_eq!(
         resolves.len(),
         1,
-        "sync opened {} resolve rows: {resolves:?}",
+        "sync opened {} conflict resolve rows: {resolves:?}",
         resolves.len()
     );
     assert_eq!(resolves[0].state, NodeState::Done, "{:?}", resolves[0]);
+    let commits: Vec<_> = rows
+        .iter()
+        .filter(|n| n.title.starts_with("Commit the resolved merge"))
+        .collect();
+    assert_eq!(
+        commits.len(),
+        1,
+        "sync did not open one commit row: {commits:?}"
+    );
+    assert_eq!(commits[0].state, NodeState::Done, "{:?}", commits[0]);
     assert_eq!(queue.get(id).unwrap().state, NodeState::Done);
     assert!(
         !pearl_git::worktree::in_merge(&wt),
         "the rebase was left in progress"
     );
     assert_eq!(
+        git(&wt, &["log", "-1", "--format=%s"]),
+        "Resolve the line rebase",
+        "the commit tool's message did not land on the line"
+    );
+    assert_eq!(
         std::fs::read_to_string(dir.path().join("base.txt")).unwrap(),
         "row work"
+    );
+    std::fs::remove_dir_all(&wt).ok();
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_non_fast_forward_line_merge_when_it_drains_then_the_commit_tool_and_hook_decide() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = repo();
+    let base = git(dir.path(), &["rev-parse", "HEAD"]);
+    let wt = worktree(&dir, "line-b");
+    std::fs::write(wt.join("side.txt"), "side").unwrap();
+    pearl_git::worktree::commit_paths(&wt, "line work", &[String::from("side.txt")]).unwrap();
+    std::fs::write(dir.path().join("main.txt"), "main").unwrap();
+    pearl_git::worktree::commit_paths(dir.path(), "main work", &[String::from("main.txt")])
+        .unwrap();
+
+    let hooks = dir.path().join(".git/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("commit-msg");
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\nhead -n1 \"$1\" | grep -q '^Project: ' || { echo 'the project wants Project: ' >&2; exit 1; }\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let queue = Queue::new();
+    let mut runner = runner(
+        &queue,
+        dir.path(),
+        Scripted::doing(vec![
+            ("commit", commit_args("wrong style merge")),
+            ("commit", commit_args("Project: merge line-b")),
+            ("", String::new()),
+        ]),
+    );
+    let line = queue.add_line(Line::new(
+        "line-b",
+        dir.path().to_string_lossy(),
+        "",
+        "line-b",
+        &base,
+        true,
+    ));
+    assert!(queue.request_merge(line));
+
+    let mut steps = 0;
+    while runner.step().await.unwrap().is_some() {
+        steps += 1;
+        assert!(
+            steps < 10,
+            "the merge did not settle through one commit row"
+        );
+    }
+
+    let rows = queue.view();
+    let commits: Vec<_> = rows
+        .iter()
+        .filter(|n| n.title.starts_with("Commit the merge of line-b"))
+        .collect();
+    assert_eq!(commits.len(), 1, "no commit row opened: {commits:?}");
+    assert_eq!(commits[0].state, NodeState::Done, "{:?}", commits[0]);
+    assert!(
+        !pearl_git::worktree::in_merge(dir.path()),
+        "the merge was left in progress"
+    );
+    assert_eq!(
+        git(dir.path(), &["log", "-1", "--format=%s"]),
+        "Project: merge line-b",
+        "the hook-valid commit message did not land on the merge"
+    );
+    let parents = git(dir.path(), &["rev-list", "--parents", "-n", "1", "HEAD"]);
+    assert_eq!(
+        parents.split_whitespace().count(),
+        3,
+        "the merged line did not produce a merge commit: {parents}"
+    );
+    assert!(queue.next_merge().is_none(), "the merge request stayed");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("side.txt")).unwrap(),
+        "side"
     );
     std::fs::remove_dir_all(&wt).ok();
 }

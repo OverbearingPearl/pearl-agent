@@ -86,8 +86,8 @@ const RETRY_DELAYS_MS: [u64; 3] = [500, 1_000, 2_000];
 const ROUND_SOFT: usize = 16;
 const ROUND_HARD: usize = 32;
 
-/// How many resolve rows a merge back into the current branch gets before
-/// Pearl aborts it and leaves the checkout clean for the human.
+/// How many resolve or commit rows a merge back into the current branch gets
+/// before Pearl aborts it and leaves the checkout clean for the human.
 const MERGE_ATTEMPTS: u32 = 3;
 
 /// The command with the `cd <path> && ` in front of it taken off. The shell
@@ -1182,12 +1182,27 @@ impl<P: Provider + Sync> Runner<P> {
         // The line's own worktree is brought onto the current commit first, so
         // the merge into main fast-forwards and the line's commits land as
         // themselves. A conflict here is left to the merge below, whose resolve
-        // row works in main, where the conflict actually sits.
+        // row works in main, where the conflict actually sits. A resolved sync
+        // that still needs a commit is finished through the commit tool on the
+        // line first, so the resolution is not thrown away by aborting it.
         let worktree = PathBuf::from(&line.path);
         if !line.path.is_empty() && worktree.is_dir() {
             match pearl_git::worktree::sync_from_main(&worktree, &main_root) {
                 Ok(pearl_git::worktree::SyncOutcome::Conflicts(_)) => {
                     let _ = pearl_git::worktree::abort_merge(&worktree);
+                }
+                Ok(pearl_git::worktree::SyncOutcome::NeedsCommit) => {
+                    match self.queue.resolve_on_line(
+                        request.line,
+                        "Commit the resolved merge with the commit tool",
+                    ) {
+                        Ok(row) => return Ok(Some(row)),
+                        Err(_) => {
+                            let _ = pearl_git::worktree::abort_merge(&worktree);
+                            self.queue.drop_merge(request.line);
+                            return Ok(None);
+                        }
+                    }
                 }
                 Ok(_) => {}
                 Err(e) => {
@@ -1203,6 +1218,49 @@ impl<P: Provider + Sync> Runner<P> {
                 self.queue.drop_merge(request.line);
                 self.release_line(request.line);
                 Ok(None)
+            }
+            Ok(pearl_git::worktree::MergeOutcome::NeedsCommit) => {
+                // A non-fast-forward merge is staged but not committed: its
+                // message has to be written, and checked by the repository's
+                // commit-msg hook, through Pearl's commit tool.
+                if request.attempts + 1 >= MERGE_ATTEMPTS {
+                    let _ = pearl_git::worktree::abort_merge(&main_root);
+                    self.queue.drop_merge(request.line);
+                    let default = self.queue.default_line();
+                    let last = self
+                        .queue
+                        .all_nodes()
+                        .into_iter()
+                        .filter(|n| n.line == Some(default))
+                        .max_by_key(|n| n.serial)
+                        .map(|n| n.id);
+                    if let Some(id) = last {
+                        let _ = self.queue.notice_topic(
+                            id,
+                            0,
+                            format!(
+                                "git: could not merge {} after {} tries; no commit message landed",
+                                line.branch, MERGE_ATTEMPTS
+                            ),
+                        );
+                    }
+                    Ok(None)
+                } else {
+                    match self
+                        .queue
+                        .resolve_on_default_line(format!("Commit the merge of {}", line.branch))
+                    {
+                        Ok(row) => {
+                            self.queue.retry_merge(request.line, request.attempts + 1);
+                            Ok(Some(row))
+                        }
+                        Err(_) => {
+                            let _ = pearl_git::worktree::abort_merge(&main_root);
+                            self.queue.drop_merge(request.line);
+                            Ok(None)
+                        }
+                    }
+                }
             }
             Ok(pearl_git::worktree::MergeOutcome::Conflicts(paths)) => {
                 let list = paths.join(", ");
@@ -1246,8 +1304,10 @@ impl<P: Provider + Sync> Runner<P> {
                 }
             }
             Err(e) => {
+                // Nothing pearl started is in progress here: either the merge
+                // could not begin, or a different merge or rebase was already
+                // in the checkout and must be left to the human.
                 self.queue.drop_merge(request.line);
-                let _ = pearl_git::worktree::abort_merge(&main_root);
                 let default = self.queue.default_line();
                 let last = self
                     .queue
@@ -1286,9 +1346,9 @@ impl<P: Provider + Sync> Runner<P> {
     /// Settle a row in its line's worktree without committing what it wrote.
     /// Work enters git through Pearl's commit tool (or a commit the model made
     /// in a shell). The row's end records the paths it changed, says so when
-    /// changes were left uncommitted, finishes a merge whose conflicts are
-    /// gone, and counts the commits the line's branch gained so a linked line
-    /// can merge back.
+    /// changes were left uncommitted or a resolved merge was not committed,
+    /// and counts the commits the line's branch gained so a linked line can
+    /// merge back.
     fn after_row(&mut self, id: NodeId) -> Result<(), RunnerError> {
         let before = self.row_head.take();
         let Some(line) = self.queue.line_of(id).and_then(|lid| self.queue.line(lid)) else {
@@ -1341,17 +1401,14 @@ impl<P: Provider + Sync> Runner<P> {
         if merging {
             let conflicts = pearl_git::worktree::conflict_paths(&root);
             if conflicts.is_empty() {
-                // The row resolved the merge but left it for git to record.
-                // finish_merge uses git's own merge message or continues the
-                // rebase with the commit's original message; it never invents
-                // one naming the line and the row.
-                if let Err(e) = pearl_git::worktree::finish_merge(&root) {
-                    let _ = self.queue.notice_topic(
-                        id,
-                        0,
-                        format!("git: could not finish the merge: {e}"),
-                    );
-                }
+                // The row resolved the merge but did not commit it. Pearl does
+                // not invent a merge message or bypass the repository's
+                // commit-msg hook: the commit tool is what finishes it.
+                let _ = self.queue.notice_topic(
+                    id,
+                    0,
+                    "git: the merge is resolved but not committed; the commit tool finishes it",
+                );
             } else {
                 let list = conflicts.join(", ");
                 let resolving = self.queue.get(id).is_some_and(|n| n.resolve);
@@ -1652,6 +1709,31 @@ impl<P: Provider + Sync> Runner<P> {
                                     format!(
                                         "git: conflicts in {list} could not be queued for a resolve"
                                     ),
+                                );
+                            }
+                        }
+                    }
+                    Ok(pearl_git::worktree::SyncOutcome::NeedsCommit) => {
+                        // A merge left resolved but uncommitted needs the
+                        // commit tool before this row can run on top of it.
+                        match self
+                            .queue
+                            .resolve_before(id, "Commit the resolved merge with the commit tool")
+                        {
+                            Ok(row) => {
+                                let _ = self.queue.notice_topic(
+                                    id,
+                                    0,
+                                    "git: the line's merge is resolved but not committed; a commit row runs first",
+                                );
+                                return Ok(RowStep::Deferred(row));
+                            }
+                            Err(_) => {
+                                let _ = pearl_git::worktree::abort_merge(&worktree);
+                                let _ = self.queue.notice_topic(
+                                    id,
+                                    0,
+                                    "git: the resolved merge could not be queued for a commit",
                                 );
                             }
                         }

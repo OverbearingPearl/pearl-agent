@@ -20,13 +20,18 @@ systems, with nothing for you to install:
 - **One worktree per line**: every fixed line stands on a git worktree created
   with `git worktree add` (or adopted from a checkout), so its rows write,
   commit and test there with no lock and nothing another line wrote beside
-  them. Pearl never merges or removes worktrees; merging, rebasing and
-  `git worktree remove` are the human's git commands (ADRs 138, 139).
+  them. The runner syncs a line's worktree by rebasing it onto the current
+  commit and merges an idle line's committed work back; a merge commit or a
+  resolved sync is committed only through Pearl's commit tool, so the message
+  is the model's and the repository's commit-msg hook can refuse it. Worktree
+  removal stays conservative: Pearl reclaims only an owned line whose branch
+  has landed and whose rows have all settled (ADRs 138, 139, 142).
 - **Visibility**: the status row shows the window's fill and its fold count
   while work runs, so a fold is never a silent forgetting.
 - **Reach**: git already holds the commit, the branch and the worktree. `c` on
-  a finished row only withdraws it from the list; the branch and worktree stay
-  until git says otherwise, so nothing is merged or discarded silently.
+  a finished row only withdraws it from the list, not the branch or worktree;
+  a linked line's work lands by merge and its worktree is reclaimed only after
+  its rows settle, so nothing is discarded silently.
 - **Independence**: each line writes its own worktree, so what one line changes
   another line's git never mixes in, and what a row reports touching is read
   from git for that row's task alone.

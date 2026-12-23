@@ -221,7 +221,10 @@ impl ToolRegistry {
             return ToolOutput::err("commit needs a message; say what changed");
         };
         let paths = self.paths_of(&self.task);
-        if paths.is_empty() {
+        // A merge or rebase in progress is committed whole: the row may have
+        // resolved conflicts with a shell command and touched no path of its
+        // own, and the commit is what records the merge.
+        if paths.is_empty() && !pearl_git::worktree::in_merge(&root) {
             return ToolOutput::ok(String::from(
                 "nothing to commit: this row has not changed any path",
             ));

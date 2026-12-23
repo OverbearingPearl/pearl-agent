@@ -1,8 +1,10 @@
 //! worktree --- the git facts a fixed work line stands on.
 //!
 //! A line is a git worktree, a branch and a base commit. Pearl reads where a
-//! checkout stands, what it changed and how to commit it, and never merges,
-//! syncs or cuts worktrees behind the human's back: merging is plain git.
+//! checkout stands, what it changed and how to commit it; it brings a line's
+//! worktree up to date and merges an idle line's branch back, but never
+//! invents a commit message: every commit it makes carries one the model wrote
+//! through Pearl's commit tool, so the repository's commit-msg hook decides.
 
 use std::collections::HashMap;
 use std::io;
@@ -257,8 +259,11 @@ pub fn conflict_paths(dir: &Path) -> Vec<String> {
 pub enum SyncOutcome {
     /// The worktree already contains the current commit.
     UpToDate,
-    /// The current commit was merged into the worktree.
+    /// The current commit was replayed into the worktree.
     Merged,
+    /// A merge or rebase is in progress with no conflicts left; committing it
+    /// through Pearl's commit tool finishes it.
+    NeedsCommit,
     /// A merge is in progress in the worktree and holds these paths.
     Conflicts(Vec<String>),
 }
@@ -266,30 +271,16 @@ pub enum SyncOutcome {
 /// What merging a line's branch back into the repository's branch did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MergeOutcome {
-    /// The branch was merged into the repository's current branch.
+    /// The branch fast-forwarded into the repository's current branch.
     Merged,
     /// The branch was already contained in the current branch.
     UpToDate,
+    /// A non-fast-forward merge is staged with `MERGE_HEAD`; committing it
+    /// through Pearl's commit tool finishes it with a message the repository
+    /// accepts.
+    NeedsCommit,
     /// A merge is in progress in the checkout and holds these paths.
     Conflicts(Vec<String>),
-}
-
-/// The branch this checkout is on, or `HEAD` when it is detached.
-fn branch_name(root: &Path) -> String {
-    let out = git(root, &["rev-parse", "--abbrev-ref", "HEAD"]).ok();
-    match out.map(|out| text(&out)) {
-        Some(name) if !name.is_empty() && name != "HEAD" => name,
-        _ => String::from("HEAD"),
-    }
-}
-
-/// The one-line subject for a merge pearl makes on the human's behalf, in
-/// git's own shape and short enough to read in `git log --oneline`: the bad
-/// message a hand-written merge leaves is long, says what the conflict
-/// resolution chose and buries what the merge brought in.
-pub fn merge_subject(source: &str, target: &str) -> String {
-    let short = |name: &str| name.rsplit('/').next().unwrap_or(name).to_string();
-    format!("Merge branch '{}' into {}", short(source), short(target))
 }
 
 /// Every path the index still holds unmerged, whether or not its file still
@@ -308,18 +299,33 @@ fn unmerged_paths(dir: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Every path staged for the next commit, relative to `HEAD`.
+fn staged_paths(dir: &Path) -> Vec<String> {
+    let Ok(out) = git(dir, &["diff", "--cached", "--name-only"]) else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    text(&out)
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 /// Bring the repository's current commit into a line's worktree. The commit is
 /// read now rather than remembered: the human may have committed or switched
-/// branches since the line was cut. A merge already in progress is left for a
-/// resolve row while its paths are still in conflict.
+/// branches since the line was cut. A merge or rebase already in progress is
+/// left for a resolve row while its paths are still in conflict, or for a row
+/// to commit through Pearl's commit tool once they are resolved.
 pub fn sync_from_main(worktree_root: &Path, main_root: &Path) -> io::Result<SyncOutcome> {
     if in_merge(worktree_root) {
         let conflicts = conflict_paths(worktree_root);
         if !conflicts.is_empty() {
             return Ok(SyncOutcome::Conflicts(conflicts));
         }
-        finish_merge(worktree_root)?;
-        return Ok(SyncOutcome::Merged);
+        return Ok(SyncOutcome::NeedsCommit);
     }
     let Some(main_head) = head_sha(main_root) else {
         return Ok(SyncOutcome::UpToDate);
@@ -347,32 +353,6 @@ pub fn sync_from_main(worktree_root: &Path, main_root: &Path) -> io::Result<Sync
     ))
 }
 
-/// Complete a merge in progress once its conflicts are gone: stage the paths
-/// that were unmerged and commit the merge.
-pub fn finish_merge(root: &Path) -> io::Result<CommitOutcome> {
-    let unmerged = unmerged_paths(root);
-    if !unmerged.is_empty() {
-        let mut add = vec!["add", "--"];
-        add.extend(unmerged.iter().map(String::as_str));
-        let out = git(root, &add)?;
-        if !out.status.success() {
-            return Err(failed("cannot stage the resolved merge", &out));
-        }
-    }
-    let out = if rebasing(root) {
-        git(root, &["-c", "core.editor=true", "rebase", "--continue"])?
-    } else {
-        git(root, &["commit", "--no-edit"])?
-    };
-    if !out.status.success() {
-        return Err(failed("cannot finish the merge", &out));
-    }
-    Ok(CommitOutcome::Committed {
-        head: head_sha(root).unwrap_or_default(),
-        paths: unmerged,
-    })
-}
-
 /// Drop a merge that is in progress in a checkout, leaving the branch where it
 /// was.
 pub fn abort_merge(root: &Path) -> io::Result<()> {
@@ -392,7 +372,9 @@ pub fn abort_merge(root: &Path) -> io::Result<()> {
 
 /// Merge a line's branch into the repository's current branch, read at the
 /// moment of the merge so commits made after the request was queued are
-/// included. A conflict leaves the merge in progress for a resolve row.
+/// included. A fast-forward needs no new commit; a non-fast-forward merge is
+/// staged and left for a row to commit through Pearl's commit tool, and a
+/// conflict leaves the merge in progress for a resolve row.
 pub fn merge_into_main(main_root: &Path, branch: &str) -> io::Result<MergeOutcome> {
     let out = git(
         main_root,
@@ -402,6 +384,24 @@ pub fn merge_into_main(main_root: &Path, branch: &str) -> io::Result<MergeOutcom
         return Err(failed("cannot read the line's branch", &out));
     }
     let branch_head = text(&out);
+    if in_merge(main_root) {
+        if rebasing(main_root) {
+            return Err(io::Error::other(
+                "a rebase is in progress in the repository; pearl leaves it to the human",
+            ));
+        }
+        let merge_head = git(main_root, &["rev-parse", "--verify", "MERGE_HEAD"])?;
+        if !merge_head.status.success() || text(&merge_head) != branch_head {
+            return Err(io::Error::other(
+                "a different merge is in progress in the repository",
+            ));
+        }
+        let conflicts = conflict_paths(main_root);
+        if conflicts.is_empty() {
+            return Ok(MergeOutcome::NeedsCommit);
+        }
+        return Ok(MergeOutcome::Conflicts(conflicts));
+    }
     let contained = git(
         main_root,
         &["merge-base", "--is-ancestor", &branch_head, "HEAD"],
@@ -412,18 +412,15 @@ pub fn merge_into_main(main_root: &Path, branch: &str) -> io::Result<MergeOutcom
     // The line is rebased onto the current commit before its rows, so in the
     // ordinary case this fast-forwards and the line's own commits land as
     // themselves, with no merge commit. Only work committed after the line was
-    // last brought up to date needs a merge, and a conflict in it is what a
-    // resolve row is opened for.
-    let out = git(
-        main_root,
-        &[
-            "merge",
-            &format!("-m{}", merge_subject(branch, &branch_name(main_root))),
-            branch,
-        ],
-    )?;
+    // last brought up to date needs a merge commit, and that commit's message
+    // is written and checked through Pearl's commit tool.
+    let out = git(main_root, &["merge", "--no-commit", branch])?;
     if out.status.success() {
-        return Ok(MergeOutcome::Merged);
+        return Ok(if in_merge(main_root) {
+            MergeOutcome::NeedsCommit
+        } else {
+            MergeOutcome::Merged
+        });
     }
     let conflicts = conflict_paths(main_root);
     if !conflicts.is_empty() {
@@ -437,15 +434,12 @@ pub fn merge_into_main(main_root: &Path, branch: &str) -> io::Result<MergeOutcom
 
 /// Commit only `paths` in a worktree, leaving unrelated dirty files alone:
 /// other unstaged files stay untouched and anything already staged for another
-/// path stays staged, never entering this commit. A resolved merge is
-/// committed whole because git records the merge itself.
+/// path stays staged, never entering this commit. A merge or rebase in
+/// progress is committed whole with `message`, so git records the merge and
+/// runs the repository's commit-msg hook against the message the model wrote.
 pub fn commit_paths(root: &Path, message: &str, paths: &[String]) -> io::Result<CommitOutcome> {
     if in_merge(root) {
-        let conflicts = conflict_paths(root);
-        if !conflicts.is_empty() {
-            return Ok(CommitOutcome::Conflicts(conflicts));
-        }
-        return finish_merge(root);
+        return commit_merge_in_progress(root, message);
     }
     let links = gitlinks(root);
     let mut wanted: Vec<&str> = Vec::new();
@@ -491,6 +485,58 @@ pub fn commit_paths(root: &Path, message: &str, paths: &[String]) -> io::Result<
         })
         .unwrap_or_default();
     Ok(CommitOutcome::Committed { head, paths: names })
+}
+
+/// Finish a merge or rebase in progress with a message the model wrote, so
+/// the repository's commit-msg hook decides whether the commit may land. A
+/// resolved rebase is committed and continued; an empty resolution is dropped
+/// by git and needs no message.
+fn commit_merge_in_progress(root: &Path, message: &str) -> io::Result<CommitOutcome> {
+    let conflicts = conflict_paths(root);
+    if !conflicts.is_empty() {
+        return Ok(CommitOutcome::Conflicts(conflicts));
+    }
+    let unmerged = unmerged_paths(root);
+    if !unmerged.is_empty() {
+        let mut add = vec!["add", "--"];
+        add.extend(unmerged.iter().map(String::as_str));
+        let out = git(root, &add)?;
+        if !out.status.success() {
+            return Err(failed("cannot stage the resolved merge", &out));
+        }
+    }
+    if rebasing(root) {
+        let cached = git(root, &["diff", "--cached", "--quiet"])?;
+        if cached.status.success() {
+            let out = git(root, &["-c", "core.editor=true", "rebase", "--continue"])?;
+            if out.status.success() {
+                return Ok(CommitOutcome::Empty);
+            }
+            let conflicts = conflict_paths(root);
+            if !conflicts.is_empty() {
+                return Ok(CommitOutcome::Conflicts(conflicts));
+            }
+            return Err(failed("cannot continue the rebase", &out));
+        }
+        let paths = staged_paths(root);
+        let out = git(root, &["commit", "-m", message])?;
+        if !out.status.success() {
+            return Err(failed("cannot commit the resolved merge", &out));
+        }
+        let out = git(root, &["-c", "core.editor=true", "rebase", "--continue"])?;
+        if !out.status.success() && conflict_paths(root).is_empty() {
+            return Err(failed("cannot continue the rebase", &out));
+        }
+        let head = head_sha(root).unwrap_or_default();
+        return Ok(CommitOutcome::Committed { head, paths });
+    }
+    let paths = staged_paths(root);
+    let out = git(root, &["commit", "-m", message])?;
+    if !out.status.success() {
+        return Err(failed("cannot commit the merge", &out));
+    }
+    let head = head_sha(root).unwrap_or_default();
+    Ok(CommitOutcome::Committed { head, paths })
 }
 
 /// Commit everything in a worktree, including a resolved merge. Used by

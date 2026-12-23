@@ -53,7 +53,9 @@ a flat list you edit by keyboard. Every row belongs to a fixed **work line** —
 a git worktree, a branch and a base commit. Rows on one line run one at a time;
 two lines run beside each other. The default line is the launch directory on
 its current branch. A row commits through Pearl's commit tool on its line's
-branch; merging, rebasing or removing a worktree is plain git.
+branch; the runner syncs and merges a line through that same commit tool, so
+the repository's commit-msg hook judges every commit, while worktree removal
+stays conservative.
 
 - `a` adds a task just after the focused row on the active line; `i` puts one
   at the front; `r` rewrites a live objective; `s` steers or answers.

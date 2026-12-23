@@ -1,14 +1,14 @@
 //! Stories for the git facts a fixed work line stands on: reading a
-//! repository, seeing what changed, and committing a line's worktree without
-//! merging anything behind the human's back.
+//! repository, seeing what changed, and committing a line's worktree through
+//! messages the repository's commit-msg hook accepts.
 
 #![cfg(not(windows))]
 
 use pearl_git::testkit::{commit_count, git, git_out, repo, worktree};
 use pearl_git::worktree::{
     CommitOutcome, MergeOutcome, SyncOutcome, commit_paths, commit_worktree, conflict_paths,
-    dirty_paths, discover, finish_merge, head_sha, in_merge, merge_into_main, merge_subject,
-    release_line_worktree, require, sync_from_main,
+    dirty_paths, discover, head_sha, in_merge, merge_into_main, release_line_worktree, require,
+    sync_from_main,
 };
 use rstest::rstest;
 use std::path::Path;
@@ -249,7 +249,20 @@ fn given_a_line_conflicts_with_main_when_the_edit_resolves_it_then_the_next_sync
         "the resolved edit still reads as a conflict"
     );
     let outcome = sync_from_main(&wt, dir.path()).unwrap();
-    assert_eq!(outcome, SyncOutcome::Merged, "{outcome:?}");
+    assert_eq!(
+        outcome,
+        SyncOutcome::NeedsCommit,
+        "the resolved rebase should wait for the commit tool: {outcome:?}"
+    );
+    assert!(
+        in_merge(&wt),
+        "sync committed the resolved rebase without a commit tool message"
+    );
+    let done = commit_worktree(&wt, "Resolve the line rebase").unwrap();
+    assert!(
+        matches!(done, CommitOutcome::Committed { .. }),
+        "the commit tool did not finish the rebase: {done:?}"
+    );
     assert!(!in_merge(&wt), "the rebase was left in progress");
     assert_eq!(
         std::fs::read_to_string(wt.join("a.txt")).unwrap(),
@@ -258,7 +271,7 @@ fn given_a_line_conflicts_with_main_when_the_edit_resolves_it_then_the_next_sync
     let log = git(&wt, &["log", "--format=%s", &format!("{base}..HEAD")]);
     assert_eq!(
         log.lines().collect::<Vec<_>>(),
-        vec!["line work", "main work"],
+        vec!["Resolve the line rebase", "main work"],
         "the line carried a merge commit: {log}"
     );
     std::fs::remove_dir_all(&wt).ok();
@@ -391,23 +404,8 @@ fn given_a_project_commit_msg_hook_when_committing_then_the_project_style_decide
 }
 
 #[rstest]
-#[case(
-    "pearl/topic/3da5a899",
-    "pearl/pearl-agent-2",
-    "Merge branch '3da5a899' into pearl-agent-2"
-)]
-#[case("main", "main", "Merge branch 'main' into main")]
-fn given_two_branches_when_a_merge_subject_is_formed_then_it_is_short_and_gits_own(
-    #[case] from: &str,
-    #[case] into: &str,
-    #[case] want: &str,
-) {
-    assert_eq!(merge_subject(from, into), want);
-    assert!(merge_subject(from, into).chars().count() <= 72);
-}
-
-#[rstest]
-fn given_two_branches_that_conflict_when_merged_then_the_merge_commit_carries_the_short_subject() {
+fn given_two_branches_that_conflict_when_merged_then_the_resolved_commit_carries_the_model_message()
+{
     let dir = repo();
     let base = head_sha(dir.path()).unwrap();
     git(dir.path(), &["checkout", "-b", "side"]);
@@ -420,11 +418,218 @@ fn given_two_branches_that_conflict_when_merged_then_the_merge_commit_carries_th
     let outcome = merge_into_main(dir.path(), "side").unwrap();
     assert!(matches!(outcome, MergeOutcome::Conflicts(_)), "{outcome:?}");
     std::fs::write(dir.path().join("a.txt"), "resolved").unwrap();
-    let done = finish_merge(dir.path()).unwrap();
+    let done = commit_worktree(dir.path(), "Resolve the side branch merge").unwrap();
     assert!(matches!(done, CommitOutcome::Committed { .. }), "{done:?}");
+    assert!(!in_merge(dir.path()), "the merge was left in progress");
     let said = git_tip(dir.path(), &["log", "-1", "--format=%s"]);
-    assert_eq!(said, "Merge branch 'side' into main");
+    assert_eq!(said, "Resolve the side branch merge");
     assert_eq!(said.lines().count(), 1);
+    let parents = git_tip(dir.path(), &["rev-list", "--parents", "-n", "1", "HEAD"]);
+    assert_eq!(
+        parents.split_whitespace().count(),
+        3,
+        "the resolved merge was not a merge commit: {parents}"
+    );
+}
+
+#[rstest]
+fn given_a_non_fast_forward_merge_when_merged_then_it_waits_for_the_commit_tool() {
+    let dir = repo();
+    git(dir.path(), &["checkout", "-b", "side"]);
+    std::fs::write(dir.path().join("side.txt"), "side").unwrap();
+    commit_paths(dir.path(), "side work", &[String::from("side.txt")]).unwrap();
+    git(dir.path(), &["checkout", "main"]);
+    std::fs::write(dir.path().join("main.txt"), "main").unwrap();
+    commit_paths(dir.path(), "main work", &[String::from("main.txt")]).unwrap();
+    assert_eq!(commit_count(dir.path()), 2);
+
+    let outcome = merge_into_main(dir.path(), "side").unwrap();
+    assert_eq!(outcome, MergeOutcome::NeedsCommit, "{outcome:?}");
+    assert!(in_merge(dir.path()), "the merge was not left staged");
+    assert_eq!(
+        commit_count(dir.path()),
+        2,
+        "merge_into_main committed without the commit tool"
+    );
+
+    let done = commit_paths(dir.path(), "Merge the side branch", &[]).unwrap();
+    assert!(matches!(done, CommitOutcome::Committed { .. }), "{done:?}");
+    assert!(!in_merge(dir.path()), "the commit tool left the merge open");
+    assert_eq!(
+        commit_count(dir.path()),
+        4,
+        "the merge commit should bring the side commit in with it"
+    );
+    assert_eq!(
+        git_tip(dir.path(), &["log", "-1", "--format=%s"]),
+        "Merge the side branch"
+    );
+    let parents = git_tip(dir.path(), &["rev-list", "--parents", "-n", "1", "HEAD"]);
+    assert_eq!(
+        parents.split_whitespace().count(),
+        3,
+        "the merged branch did not produce a merge commit: {parents}"
+    );
+}
+
+#[rstest]
+fn given_a_commit_msg_hook_when_a_merge_needs_committing_then_the_hook_decides_the_message() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = repo();
+    let hooks = dir.path().join(".git/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("commit-msg");
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\nhead -n1 \"$1\" | grep -q '^Project: ' || { echo 'the project wants Project: ' >&2; exit 1; }\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    git(dir.path(), &["checkout", "-b", "side"]);
+    std::fs::write(dir.path().join("side.txt"), "side").unwrap();
+    commit_paths(
+        dir.path(),
+        "Project: side work",
+        &[String::from("side.txt")],
+    )
+    .unwrap();
+    git(dir.path(), &["checkout", "main"]);
+    std::fs::write(dir.path().join("main.txt"), "main").unwrap();
+    commit_paths(
+        dir.path(),
+        "Project: main work",
+        &[String::from("main.txt")],
+    )
+    .unwrap();
+    let before = commit_count(dir.path());
+
+    let outcome = merge_into_main(dir.path(), "side").unwrap();
+    assert_eq!(outcome, MergeOutcome::NeedsCommit, "{outcome:?}");
+    let refused = commit_paths(dir.path(), "wrong style merge", &[]);
+    assert!(
+        refused.is_err(),
+        "the repository's commit-msg hook was bypassed for a merge: {refused:?}"
+    );
+    assert_eq!(
+        commit_count(dir.path()),
+        before,
+        "a merge commit landed against the hook's refusal"
+    );
+    assert!(
+        in_merge(dir.path()),
+        "a refused merge commit lost the merge in progress"
+    );
+
+    let done = commit_paths(dir.path(), "Project: merge side", &[]).unwrap();
+    assert!(matches!(done, CommitOutcome::Committed { .. }), "{done:?}");
+    assert!(!in_merge(dir.path()), "the accepted merge was left open");
+    assert_eq!(
+        commit_count(dir.path()),
+        before + 2,
+        "the accepted merge should record the merge commit and the side work"
+    );
+    assert_eq!(
+        git_tip(dir.path(), &["log", "-1", "--format=%s"]),
+        "Project: merge side"
+    );
+}
+
+#[rstest]
+fn given_another_merge_in_progress_when_a_line_merges_then_the_human_merge_is_left_alone() {
+    let dir = repo();
+    let base = head_sha(dir.path()).unwrap();
+    git(dir.path(), &["checkout", "-q", "-b", "side"]);
+    std::fs::write(dir.path().join("side.txt"), "side").unwrap();
+    commit_paths(dir.path(), "side work", &[String::from("side.txt")]).unwrap();
+    let side = head_sha(dir.path()).unwrap();
+
+    git(dir.path(), &["checkout", "-q", "-b", "other", &base]);
+    std::fs::write(dir.path().join("other.txt"), "other").unwrap();
+    commit_paths(dir.path(), "other work", &[String::from("other.txt")]).unwrap();
+    let other = head_sha(dir.path()).unwrap();
+
+    git(dir.path(), &["checkout", "-q", "main"]);
+    std::fs::write(dir.path().join("main.txt"), "main").unwrap();
+    commit_paths(dir.path(), "main work", &[String::from("main.txt")]).unwrap();
+    git(dir.path(), &["merge", "--no-commit", "other"]);
+    assert!(in_merge(dir.path()), "the human merge did not start");
+    let merge_head = git_tip(dir.path(), &["rev-parse", "--verify", "MERGE_HEAD"]);
+    assert_eq!(merge_head, other);
+
+    let refused = merge_into_main(dir.path(), "side");
+    assert!(
+        refused.is_err(),
+        "pearl adopted a merge the human had already started: {refused:?}"
+    );
+    assert!(
+        in_merge(dir.path()),
+        "pearl aborted the human's merge in progress"
+    );
+    assert_eq!(
+        git_tip(dir.path(), &["rev-parse", "--verify", "MERGE_HEAD"]),
+        other,
+        "the human's MERGE_HEAD moved"
+    );
+    assert_ne!(side, other);
+    git(dir.path(), &["merge", "--abort"]);
+}
+
+#[rstest]
+fn given_a_rebase_sync_with_a_commit_msg_hook_then_only_a_hook_valid_message_finishes_it() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = repo();
+    let hooks = dir.path().join(".git/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("commit-msg");
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\nhead -n1 \"$1\" | grep -q '^Project: ' || { echo 'the project wants Project: ' >&2; exit 1; }\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let base = head_sha(dir.path()).unwrap();
+    git(dir.path(), &["checkout", "-q", "-b", "line"]);
+    std::fs::write(dir.path().join("a.txt"), "line side").unwrap();
+    commit_paths(dir.path(), "Project: line work", &[String::from("a.txt")]).unwrap();
+    git(dir.path(), &["checkout", "-q", "main"]);
+    std::fs::write(dir.path().join("a.txt"), "main side").unwrap();
+    commit_paths(dir.path(), "Project: main work", &[String::from("a.txt")]).unwrap();
+    let wt = dir.path().parent().unwrap().join(format!(
+        "{}-line",
+        dir.path().file_name().unwrap().to_string_lossy()
+    ));
+    git(
+        dir.path(),
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "line"],
+    );
+
+    let outcome = sync_from_main(&wt, dir.path()).unwrap();
+    assert!(matches!(outcome, SyncOutcome::Conflicts(_)), "{outcome:?}");
+    std::fs::write(wt.join("a.txt"), "resolved").unwrap();
+    assert_eq!(
+        sync_from_main(&wt, dir.path()).unwrap(),
+        SyncOutcome::NeedsCommit
+    );
+    let refused = commit_worktree(&wt, "wrong style rebase");
+    assert!(
+        refused.is_err(),
+        "the commit-msg hook was bypassed for a rebase: {refused:?}"
+    );
+    assert!(in_merge(&wt), "a refused rebase commit lost the rebase");
+    let done = commit_worktree(&wt, "Project: resolve the line rebase").unwrap();
+    assert!(matches!(done, CommitOutcome::Committed { .. }), "{done:?}");
+    assert!(!in_merge(&wt), "the accepted rebase was left in progress");
+    let log = git(&wt, &["log", "--format=%s", &format!("{base}..HEAD")]);
+    assert_eq!(
+        log.lines().collect::<Vec<_>>(),
+        vec!["Project: resolve the line rebase", "Project: main work"],
+        "the rebased line log is wrong: {log}"
+    );
+    std::fs::remove_dir_all(&wt).ok();
 }
 
 #[rstest]

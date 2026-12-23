@@ -41,7 +41,7 @@ pub fn words(root: &Path, policy: Policy, network: Network) -> String {
         "submodule, never edit it from the superproject line. Nothing commits on its own: ",
         "when the work is ready, commit it with the commit tool, not `git commit` in a shell, ",
         "so the line's work is counted and merged back; the tool also finishes a resolved ",
-        "merge. A 📎 line names ",
+        "merge or rebase sync. A 📎 line names ",
         "an attached image: use look, or request_image when none is attached. Never capture ",
         "the screen; surface reads PEARL's own frame.\n\n",
         "Early on, include one ```plan block: rounds: N, tokens: N, minutes: N.\n\n",

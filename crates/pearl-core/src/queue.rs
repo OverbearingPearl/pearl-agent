@@ -774,6 +774,17 @@ impl Queue {
         tree.open_resolve(line, title.into(), None)
     }
 
+    /// Open a resolve row on one fixed line: ahead of its first unsettled row
+    /// when it has one, otherwise after its settled rows so the line runs
+    /// next. Used when a line's own worktree needs a commit before it merges.
+    pub fn resolve_on_line(&self, line: NodeId, title: impl Into<String>) -> Result<NodeId> {
+        let mut tree = self.tree();
+        if !tree.lines.iter().any(|held| held.id == line) {
+            return Err(QueueError::Unknown(line));
+        }
+        tree.open_resolve(line, title.into(), None)
+    }
+
     /// Return a Pearl-owned line that may be reclaimed, without changing the
     /// queue. The check is deliberately conservative: the default line,
     /// manually created lines, submodule lines, lines holding any row (even a
