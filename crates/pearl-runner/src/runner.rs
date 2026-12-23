@@ -1398,7 +1398,7 @@ impl<P: Provider + Sync> Runner<P> {
                 PathBuf::from(&line.path)
             }
         };
-        if !root.is_dir() || pearl_git::worktree::discover(&root).is_none() {
+        if !pearl_git::worktree::is_checkout(&root) {
             // A worktree that vanished has no row left to trigger release; try
             // to clear the line if its branch is already safe to remove.
             if line.linked {
@@ -1422,12 +1422,17 @@ impl<P: Provider + Sync> Runner<P> {
             }
         }
         if !changed.is_empty() {
-            for link in pearl_git::worktree::gitlink_paths(&root) {
+            let links = self
+                .tools
+                .as_ref()
+                .and_then(|t| t.cached_gitlinks(&root))
+                .unwrap_or_else(|| std::sync::Arc::new(pearl_git::worktree::gitlink_paths(&root)));
+            for link in links.iter() {
                 if changed
                     .iter()
-                    .any(|p| *p == link || p.starts_with(&format!("{link}/")))
+                    .any(|p| p == link || p.starts_with(&format!("{link}/")))
                 {
-                    let name = link.rsplit('/').next().unwrap_or(&link);
+                    let name = link.rsplit('/').next().unwrap_or(link);
                     let _ = self.queue.notice_topic(
                         id,
                         0,
@@ -1482,15 +1487,30 @@ impl<P: Provider + Sync> Runner<P> {
                 );
             }
         } else if !changed.is_empty() {
-            let dirty: Vec<String> = pearl_git::worktree::dirty_paths(&root)
-                .into_iter()
-                .filter(|path| {
-                    changed.iter().any(|own| {
-                        let own = own.trim_start_matches("./");
-                        own == path || own.ends_with(&format!("/{path}"))
+            let reported: Option<Vec<String>> = self
+                .tools
+                .as_ref()
+                .and_then(|t| t.dirty_snapshot().map(<[String]>::to_vec));
+            let dirty: Vec<String> = match reported {
+                Some(paths) => paths
+                    .into_iter()
+                    .filter(|path| {
+                        changed.iter().any(|own| {
+                            let own = own.trim_start_matches("./");
+                            own == path || own.ends_with(&format!("/{path}"))
+                        })
                     })
-                })
-                .collect();
+                    .collect(),
+                None => pearl_git::worktree::dirty_paths(&root)
+                    .into_iter()
+                    .filter(|path| {
+                        changed.iter().any(|own| {
+                            let own = own.trim_start_matches("./");
+                            own == path || own.ends_with(&format!("/{path}"))
+                        })
+                    })
+                    .collect(),
+            };
             if !dirty.is_empty() {
                 let _ = self.queue.notice_topic(
                     id,

@@ -73,8 +73,14 @@ pub struct ToolRegistry {
     /// Paths this row wrote, gathered from git as the row goes.
     touched: Vec<String>,
     /// Paths already dirty when this row began, with the stamp they had then;
-    /// a path whose stamp moves was changed by the row after all.
+    /// a path whose stamp moves was changed by the row after all. Read on the
+    /// first shell call so a row that only reads never asks git.
     base_dirty: HashMap<String, Stamp>,
+    base_dirty_ready: bool,
+    /// The dirty paths git reported after the row's last shell call, when no
+    /// file or commit call has changed the tree since. Lets the row settle
+    /// without asking git the same question again.
+    dirty_snapshot: Option<Vec<String>>,
     /// Commits this row made through the commit tool.
     commits: u32,
     /// The row whose calls these are, when a row is running them. A shell
@@ -119,6 +125,8 @@ impl ToolRegistry {
             task: String::new(),
             touched: Vec::new(),
             base_dirty: HashMap::new(),
+            base_dirty_ready: false,
+            dirty_snapshot: None,
             commits: 0,
             row: None,
             limit: None,
@@ -168,7 +176,19 @@ impl ToolRegistry {
         self.task.clear();
         self.touched.clear();
         self.base_dirty.clear();
+        self.base_dirty_ready = false;
+        self.dirty_snapshot = None;
         self.commits = 0;
+    }
+
+    /// The gitlinks already read for `root`, without asking git again.
+    pub fn cached_gitlinks(&self, root: &Path) -> Option<Arc<Vec<String>>> {
+        let key = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let cache = self
+            .gitlinks_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cache.get(&key).cloned()
     }
 
     /// The submodule gitlinks of `root`, read once and cached for every fork.
@@ -193,6 +213,8 @@ impl ToolRegistry {
             task: String::new(),
             touched: Vec::new(),
             base_dirty: HashMap::new(),
+            base_dirty_ready: false,
+            dirty_snapshot: None,
             commits: 0,
             row: None,
             limit: self.limit,
@@ -261,6 +283,7 @@ impl ToolRegistry {
     /// through the active model when the call omits one; an explicit message
     /// still wins, and a missing one that reaches this point is refused.
     async fn commit_own(&mut self, args: Value) -> ToolOutput {
+        self.dirty_snapshot = None;
         let root = self.workspace.root().to_path_buf();
         let asked = self.paths_of(&self.task);
         // A merge or rebase in progress is committed whole: the row may have
@@ -337,7 +360,9 @@ impl ToolRegistry {
 
     /// Everything git reports as changed under the registry's root.
     fn touch_dirty(&mut self) {
+        self.ensure_base_dirty();
         let root = self.workspace.root().to_path_buf();
+        let mut dirty = Vec::new();
         for path in pearl_git::worktree::dirty_paths(&root) {
             let full = root.join(&path);
             if self.ignored.iter().any(|ignored| same_path(&full, ignored)) {
@@ -348,15 +373,24 @@ impl ToolRegistry {
                 .get(&path)
                 .is_none_or(|before| *before != stamp(&full));
             if moved {
-                self.touch(path);
+                self.touch(path.clone());
             }
+            dirty.push(path);
         }
+        self.dirty_snapshot = Some(dirty);
+    }
+
+    /// The dirty path list git last reported, when the workspace has not been
+    /// written or committed since.
+    pub fn dirty_snapshot(&self) -> Option<&[String]> {
+        self.dirty_snapshot.as_deref()
     }
 
     /// An edit or a write, with the file's two sides recorded so `z` reaches
     /// it. A file tool that failed changed nothing, and recording it would
     /// leave an undo that does nothing.
     async fn file_tool(&mut self, name: &str, args: Value, policy: Policy) -> ToolOutput {
+        self.dirty_snapshot = None;
         if policy == Policy::ReadOnly {
             let notice = self.refusal_notice("the policy is read-only");
             return ToolOutput {
@@ -448,6 +482,18 @@ impl ToolRegistry {
         let task = task.into();
         self.task = task;
         self.touched.clear();
+        self.base_dirty.clear();
+        self.base_dirty_ready = false;
+        self.dirty_snapshot = None;
+        self.commits = 0;
+    }
+
+    /// Remember which paths were already dirty before this row's first shell
+    /// call. Rows that never run a shell never need it.
+    fn ensure_base_dirty(&mut self) {
+        if self.base_dirty_ready {
+            return;
+        }
         let root = self.workspace.root().to_path_buf();
         self.base_dirty = pearl_git::worktree::dirty_paths(&root)
             .into_iter()
@@ -456,7 +502,7 @@ impl ToolRegistry {
                 (path, at)
             })
             .collect();
-        self.commits = 0;
+        self.base_dirty_ready = true;
     }
 
     /// The tool specs offered to the model: read, search, and the writers
@@ -539,6 +585,7 @@ impl ToolRegistry {
             .unwrap_or(BASH_DEFAULT_SECS);
         let limit = Some(Duration::from_secs(seconds).min(cap));
         let policy = self.policy;
+        self.ensure_base_dirty();
 
         let capture_name = CAPTURE_FILE.to_string();
         let capture = self.workspace.root().join(&capture_name);
