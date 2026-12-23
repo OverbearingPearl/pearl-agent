@@ -245,6 +245,12 @@ impl Lines {
 /// keeping an index for it.
 const INDEX_MIN_BYTES: u64 = 8 * 1024 * 1024;
 
+/// How much decoded record text one log's in-memory index may hold. A request
+/// reads the same line repeatedly as its rows run; keeping the decoded records
+/// stops every read from decompressing and parsing the same JSON again. The
+/// bound keeps a long night from turning the saving into a resident cost.
+const VIEW_CACHE_BYTES: usize = 8 * 1024 * 1024;
+
 /// Where one record sits in the log and who spoke it.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct LineMeta {
@@ -256,6 +262,24 @@ struct LineMeta {
     task: Option<String>,
     offset: u64,
     end: u64,
+    /// The record decoded once a view has needed it. An index belongs to one
+    /// file state, so appends leave this valid and a reset drops it with the
+    /// rest of the index. Never written beside the log.
+    #[serde(skip)]
+    decoded: Option<Arc<Entry>>,
+}
+
+/// What a selected record needs to be materialized. Keeping this separate from
+/// `LineMeta` means a view does not clone the owner and topic strings of every
+/// line it filters.
+struct ReadSite {
+    at: usize,
+    line: usize,
+    seq: u64,
+    role: Role,
+    offset: u64,
+    end: u64,
+    decoded: Option<Arc<Entry>>,
 }
 
 /// What one pass over a log leaves behind: every record's place and who spoke
@@ -278,6 +302,9 @@ struct LogIndex {
     /// Byte just past the most recent launch mark; the view starts after it.
     start: u64,
     lines: Vec<LineMeta>,
+    /// Decoded bytes held in `lines`. Bounded so a long night cannot grow the
+    /// process without limit.
+    cached_bytes: usize,
 }
 
 /// The index a log keeps beside it, so the next process seeks straight to
@@ -348,6 +375,7 @@ fn load_index(path: &Path, meta: &std::fs::Metadata) -> Option<LogIndex> {
         line_no: disk.line_no,
         start: disk.start,
         lines: disk.lines,
+        cached_bytes: 0,
     })
 }
 
@@ -454,6 +482,7 @@ fn refresh_index_inner(path: &Path, index: &mut LogIndex) -> Result<()> {
                     task: skimp.task.map(|t| t.into_owned()),
                     offset: pos,
                     end,
+                    decoded: None,
                 };
                 if line.role == Role::Launch {
                     index.start = line.end;
@@ -512,7 +541,12 @@ fn ensure_index<'a>(
         }
     }
     refresh_index(path, index)?;
-    if index.scanned > 0
+    // Small logs are indexed in memory too: the first read walks them once,
+    // and every later read only looks at the tail. They do not leave an index
+    // file beside them, because walking a small file from the start is cheaper
+    // than keeping its index on disk.
+    if index.len >= INDEX_MIN_BYTES
+        && index.scanned > 0
         && (index.persisted == 0
             || index.scanned.saturating_sub(index.persisted) >= INDEX_SAVE_EVERY)
     {
@@ -539,6 +573,39 @@ fn read_lines(path: &Path, metas: &[LineMeta]) -> Result<Vec<Entry>> {
         out.push(entry);
     }
     Ok(out)
+}
+
+/// Remember records a view just decoded, within the per-log bound. The index
+/// may have been reset or replaced while the file was read, so each entry is
+/// kept only when the same record still sits at the same place.
+fn cache_decoded(path: &Path, fresh: &[(usize, u64, u64, Arc<Entry>)]) {
+    let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut registry = log_indexes().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(index) = registry.get_mut(&key) else {
+        return;
+    };
+    for (at, offset, seq, entry) in fresh {
+        let weight = entry.content.len() + entry.calls.as_deref().map_or(0, str::len) + 64;
+        if weight > VIEW_CACHE_BYTES / 2 {
+            continue;
+        }
+        let current = index.lines.get(*at);
+        if current
+            .is_none_or(|meta| meta.offset != *offset || meta.seq != *seq || meta.decoded.is_some())
+        {
+            continue;
+        }
+        if index.cached_bytes.saturating_add(weight) > VIEW_CACHE_BYTES {
+            for line in &mut index.lines {
+                line.decoded = None;
+            }
+            index.cached_bytes = 0;
+        }
+        if let Some(meta) = index.lines.get_mut(*at) {
+            meta.decoded = Some(entry.clone());
+        }
+        index.cached_bytes += weight;
+    }
 }
 
 fn large_enough_to_index(path: &Path) -> Result<bool> {
@@ -1020,68 +1087,79 @@ impl Store {
         if !path.exists() {
             return Ok((vec![], vec![]));
         }
-        let len = std::fs::metadata(path)?.len();
-        if len < INDEX_MIN_BYTES {
-            return Self::read_view_streaming(path, topic, owners, allowed);
-        }
-        Self::read_view_indexed(path, topic, owners, allowed)
-    }
-
-    fn read_view_indexed(
-        path: &Path,
-        topic: Option<&str>,
-        owners: &HashMap<String, String>,
-        allowed: Option<&HashSet<String>>,
-    ) -> Result<(Vec<Entry>, Vec<Entry>)> {
-        let picked: Vec<LineMeta>;
-        let gone: crate::fold::Covered;
-        {
+        // The metadata pass over the log is cached, so a read walks only what
+        // was appended since the last one and materializes only the records
+        // this view keeps. A small log gets the same in-memory index, just not
+        // a file beside it.
+        let (picked, gone) = {
             let mut registry = log_indexes().lock().unwrap_or_else(|e| e.into_inner());
             let index = ensure_index(&mut registry, path)?;
-            let folds: Vec<(u64, Coverage)> = index
-                .lines
-                .iter()
-                .filter(|m| {
-                    m.covers.is_some()
-                        && crate::fold::keeps(
-                            m.role,
-                            m.task.as_deref(),
-                            m.topic.as_deref(),
-                            topic,
-                            owners,
-                            allowed,
-                        )
+            let mut folds: Vec<(u64, Coverage)> = Vec::new();
+            let mut kept: Vec<ReadSite> = Vec::new();
+            for (at, meta) in index.lines.iter().enumerate() {
+                let keeps = crate::fold::keeps(
+                    meta.role,
+                    meta.task.as_deref(),
+                    meta.topic.as_deref(),
+                    topic,
+                    owners,
+                    allowed,
+                );
+                if let Some(covers) = meta.covers
+                    && keeps
+                {
+                    folds.push((meta.seq, covers));
+                }
+                if keeps && meta.offset >= index.start {
+                    kept.push(ReadSite {
+                        at,
+                        line: meta.line,
+                        seq: meta.seq,
+                        role: meta.role,
+                        offset: meta.offset,
+                        end: meta.end,
+                        decoded: meta.decoded.clone(),
+                    });
+                }
+            }
+            let gone = crate::fold::Covered::of(&folds);
+            let picked: Vec<ReadSite> = kept
+                .into_iter()
+                .filter(|site| {
+                    !gone.holds(site.seq) || matches!(site.role, Role::User | Role::System)
                 })
-                .map(|m| (m.seq, m.covers.expect("filtered on covers")))
                 .collect();
-            gone = crate::fold::Covered::of(&folds);
-            picked = index
-                .lines
-                .iter()
-                .filter(|m| m.offset >= index.start)
-                .filter(|m| {
-                    crate::fold::keeps(
-                        m.role,
-                        m.task.as_deref(),
-                        m.topic.as_deref(),
-                        topic,
-                        owners,
-                        allowed,
-                    )
-                })
-                .filter(|m| !gone.holds(m.seq) || matches!(m.role, Role::User | Role::System))
-                .cloned()
-                .collect();
+            (picked, gone)
+        };
+        if picked.is_empty() {
+            return Ok((vec![], vec![]));
         }
-        let mut file = File::open(path)?;
-        let mut out = Vec::new();
+        let mut file: Option<File> = None;
+        let mut buf = Vec::new();
+        let mut fresh: Vec<(usize, u64, u64, Arc<Entry>)> = Vec::new();
+        let mut out = Vec::with_capacity(picked.len());
         let mut said = Vec::new();
         for meta in picked {
-            let mut buf = vec![0u8; (meta.end - meta.offset) as usize];
-            file.seek(SeekFrom::Start(meta.offset))?;
-            file.read_exact(&mut buf)?;
-            let entry: Entry =
-                serde_json::from_slice(&buf).map_err(|e| Lines::malformed(meta.line, e))?;
+            let entry = match meta.decoded {
+                Some(entry) => (*entry).clone(),
+                None => {
+                    let file = match file.as_mut() {
+                        Some(file) => file,
+                        None => {
+                            file = Some(File::open(path)?);
+                            file.as_mut().expect("just opened")
+                        }
+                    };
+                    buf.resize((meta.end - meta.offset) as usize, 0);
+                    file.seek(SeekFrom::Start(meta.offset))?;
+                    file.read_exact(&mut buf)?;
+                    let entry: Entry =
+                        serde_json::from_slice(&buf).map_err(|e| Lines::malformed(meta.line, e))?;
+                    let entry = Arc::new(entry);
+                    fresh.push((meta.at, meta.offset, meta.seq, entry.clone()));
+                    (*entry).clone()
+                }
+            };
             if gone.holds(entry.seq) && meta.role == Role::User {
                 if is_harness_elsewhere(&entry.content) {
                     continue;
@@ -1091,96 +1169,12 @@ impl Store {
                 out.push(entry);
             }
         }
-        out.sort_by_key(Entry::accounts_from);
-        said.sort_by_key(Entry::accounts_from);
-        Ok((out, said))
-    }
-
-    /// The same view read for a log small enough that parsing it from the
-    /// start costs less than the memory an index would keep.
-    fn read_view_streaming(
-        path: &Path,
-        topic: Option<&str>,
-        owners: &HashMap<String, String>,
-        allowed: Option<&HashSet<String>>,
-    ) -> Result<(Vec<Entry>, Vec<Entry>)> {
-        let (start, folds) = Self::skim(path, topic, owners, allowed)?;
-        let gone = crate::fold::Covered::of(&folds);
-        let mut file = File::open(path)?;
-        if start > 0 {
-            file.seek(SeekFrom::Start(start))?;
-        }
-        let mut lines = Lines {
-            reader: BufReader::new(file),
-            buf: Vec::new(),
-            n: 0,
-            at: start,
-        };
-        let mut out = Vec::new();
-        let mut said = Vec::new();
-        while let Some((n, _, line)) = lines.next()? {
-            let malformed = |e| Lines::malformed(n, e);
-            let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
-            let keeps = crate::fold::keeps(
-                skimp.role,
-                skimp.task.as_deref(),
-                skimp.topic.as_deref(),
-                topic,
-                owners,
-                allowed,
-            );
-            let covered = gone.holds(skimp.seq);
-            if !keeps || (covered && !matches!(skimp.role, Role::User | Role::System)) {
-                continue;
-            }
-            let entry: Entry = serde_json::from_slice(line).map_err(malformed)?;
-            if covered && skimp.role == Role::User {
-                if is_harness_elsewhere(&entry.content) {
-                    continue;
-                }
-                said.push(entry);
-            } else {
-                out.push(entry);
-            }
+        if !fresh.is_empty() {
+            cache_decoded(path, &fresh);
         }
         out.sort_by_key(Entry::accounts_from);
         said.sort_by_key(Entry::accounts_from);
         Ok((out, said))
-    }
-
-    /// Where the conversation this view is about begins, and the ranges its
-    /// summaries stand in for.
-    fn skim(
-        path: &Path,
-        topic: Option<&str>,
-        owners: &HashMap<String, String>,
-        allowed: Option<&HashSet<String>>,
-    ) -> Result<(u64, Vec<(u64, Coverage)>)> {
-        let mut lines = Lines::open(path)?;
-        let mut start = 0u64;
-        let mut folds = Vec::new();
-        while let Some((n, at, line)) = lines.next()? {
-            let malformed = |e| Lines::malformed(n, e);
-            let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
-            if skimp.role == Role::Launch {
-                start = at;
-            }
-            let Some(covers) = skimp.covers else {
-                continue;
-            };
-            let keeps = crate::fold::keeps(
-                skimp.role,
-                skimp.task.as_deref(),
-                skimp.topic.as_deref(),
-                topic,
-                owners,
-                allowed,
-            );
-            if keeps {
-                folds.push((skimp.seq, covers));
-            }
-        }
-        Ok((start, folds))
     }
 
     /// The records a window needs to come back: the run the last launch

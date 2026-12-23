@@ -112,7 +112,13 @@ pub fn keeps(
     if row.is_some_and(|(task, allowed)| !allowed.contains(task)) {
         return false;
     }
-    match (here(task, topic, owners), asked) {
+    // `here` owns its answer for callers that need a String; a view filters
+    // every line and needs only the comparison, so it borrows the owner here
+    // rather than allocating a topic per record.
+    let own = task
+        .and_then(|task| owners.get(task).map(String::as_str))
+        .or(topic);
+    match (own, asked) {
         (Some(own), Some(topic)) => own == topic,
         (None, _) => true,
         (Some(_), None) => false,
