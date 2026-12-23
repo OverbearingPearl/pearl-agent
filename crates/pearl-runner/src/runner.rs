@@ -1527,10 +1527,18 @@ impl<P: Provider + Sync> Runner<P> {
         // committed through the tool and one that committed in a shell both
         // show up here: the badge and the merge back read this, not the number
         // of times a tool was called.
-        let gained = before
-            .as_deref()
-            .map(|head| pearl_git::worktree::commits_since(&root, head))
-            .unwrap_or(0);
+        let gained = match before.as_deref() {
+            None => 0,
+            Some(head) if pearl_git::worktree::head_sha(&root).as_deref() == Some(head) => 0,
+            Some(head) => {
+                let counted = self.tools.as_ref().and_then(|t| {
+                    (!t.ran_shell())
+                        .then(|| t.commits_of(&id.to_string()))
+                        .flatten()
+                });
+                counted.unwrap_or_else(|| pearl_git::worktree::commits_since(&root, head))
+            }
+        };
         self.count_row_commits(id, &line, gained);
         Ok(())
     }

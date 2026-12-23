@@ -81,6 +81,9 @@ pub struct ToolRegistry {
     /// file or commit call has changed the tree since. Lets the row settle
     /// without asking git the same question again.
     dirty_snapshot: Option<Vec<String>>,
+    /// Whether a shell command ran during this row, so the runner knows a
+    /// commit count from the tool cannot be the whole story.
+    ran_shell: bool,
     /// Commits this row made through the commit tool.
     commits: u32,
     /// The row whose calls these are, when a row is running them. A shell
@@ -127,6 +130,7 @@ impl ToolRegistry {
             base_dirty: HashMap::new(),
             base_dirty_ready: false,
             dirty_snapshot: None,
+            ran_shell: false,
             commits: 0,
             row: None,
             limit: None,
@@ -178,6 +182,7 @@ impl ToolRegistry {
         self.base_dirty.clear();
         self.base_dirty_ready = false;
         self.dirty_snapshot = None;
+        self.ran_shell = false;
         self.commits = 0;
     }
 
@@ -215,6 +220,7 @@ impl ToolRegistry {
             base_dirty: HashMap::new(),
             base_dirty_ready: false,
             dirty_snapshot: None,
+            ran_shell: false,
             commits: 0,
             row: None,
             limit: self.limit,
@@ -303,7 +309,12 @@ impl ToolRegistry {
         else {
             return ToolOutput::err("commit needs a message; say what changed");
         };
-        match pearl_git::worktree::commit_paths(&root, &message, &asked) {
+        match pearl_git::worktree::commit_paths_with_links(
+            &root,
+            &message,
+            &asked,
+            Some(self.gitlinks.as_slice()),
+        ) {
             Ok(pearl_git::worktree::CommitOutcome::Empty) => {
                 ToolOutput::ok(String::from("nothing to commit: the tree matches HEAD"))
             }
@@ -485,6 +496,7 @@ impl ToolRegistry {
         self.base_dirty.clear();
         self.base_dirty_ready = false;
         self.dirty_snapshot = None;
+        self.ran_shell = false;
         self.commits = 0;
     }
 
@@ -585,6 +597,7 @@ impl ToolRegistry {
             .unwrap_or(BASH_DEFAULT_SECS);
         let limit = Some(Duration::from_secs(seconds).min(cap));
         let policy = self.policy;
+        self.ran_shell = true;
         self.ensure_base_dirty();
 
         let capture_name = CAPTURE_FILE.to_string();
@@ -698,6 +711,11 @@ impl ToolRegistry {
     /// How many commits this task made through the commit tool, when any.
     pub fn commits_of(&self, task: &str) -> Option<u32> {
         (task == self.task && self.commits > 0).then_some(self.commits)
+    }
+
+    /// Whether this row's calls included a shell command.
+    pub fn ran_shell(&self) -> bool {
+        self.ran_shell
     }
 
     /// Call a tool that only reads, taking the registry by shared reference so
