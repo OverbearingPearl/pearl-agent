@@ -83,8 +83,9 @@ pearl-chat "summarize this repo"
   光标越过边缘时滚动。每行属于一条固定工作线（git worktree、分支、基准提交），
   同线串行、跨线并行。
 - 编辑、写入、shell 这三类操作，统统被宿主操作系统的沙箱限制在允许的范围内；
-  在 macOS、Linux 和 Windows 上，结束的行都会落成 git commit，历史回退统一交给
-  git，不再维护第二套撤销账本。
+  在 macOS、Linux 和 Windows 上，结束的行都会通过 PEARL 内置 commit 工具落成 git commit；
+  工具在未提供提交说明时会请模型根据 diff 生成有意义的提交说明，
+  历史回退统一交给 git，不再维护第二套撤销账本。
 - Git 原生的运行文件卫生：启动时 PEARL 用 git 自己的忽略规则检查当前仓库与每个
   submodule，发现缺少规则时交互式地补写 `.gitignore`，再询问是否单独提交这次修改。
   一次性临时文件留在隐藏的 `.pearl-*` 下；随使用增长的日志与状态保持可见，

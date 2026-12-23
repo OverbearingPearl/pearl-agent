@@ -22,8 +22,9 @@ systems, with nothing for you to install:
   commit and test there with no lock and nothing another line wrote beside
   them. The runner syncs a line's worktree by rebasing it onto the current
   commit and merges an idle line's committed work back; a merge commit or a
-  resolved sync is committed only through Pearl's commit tool, so the message
-  is the model's and the repository's commit-msg hook can refuse it. Worktree
+  resolved sync is committed only through Pearl's commit tool, which asks the
+  model to write a meaningful message from the diff when the call omits one, so
+  the repository's commit-msg hook can refuse it. Worktree
   removal stays conservative: Pearl reclaims only an empty non-default,
   non-submodule line whose branch has landed and whose checkout is clean, and
   never removes unmerged or dirty work (ADRs 138, 139, 142).

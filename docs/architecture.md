@@ -161,9 +161,11 @@ run beside each other), and the default line is the launch directory on the
 branch it is already on. A new line is added with its own worktree and branch.
 Before a row runs, the line's worktree is rebased onto the repository's
 current commit; once the line is idle, its committed work is merged back into
-the current branch. Neither step invents a commit message: a merge commit or a
-resolved sync is finished through Pearl's commit tool, so the repository's
-commit-msg hook judges the model's message. Reclaiming a line's worktree stays
+the current branch. Neither step invents a commit message in git: a merge
+commit or a resolved sync is finished through Pearl's commit tool, which asks
+the model to write a meaningful message from the diff and recent history when
+the call omits one, and the repository's commit-msg hook judges it. Reclaiming
+a line's worktree stays
 conservative (ADRs 138, 139, 142).
 
 Below the list is the report of the focused row: its answer, failure reason,
@@ -731,10 +733,11 @@ A line is created as a git worktree on its own branch from a base commit (or
 adopted from an existing worktree). Before a row runs, the runner rebases the
 line's worktree onto the repository's current commit; once the line is idle,
 its committed work is merged back into the current branch. Neither step
-invents a commit message: a non-fast-forward merge is staged with
+invents a commit message in git: a non-fast-forward merge is staged with
 `MERGE_HEAD` and a conflicted sync is left mid-rebase, each waiting for a
-commit row that calls Pearl's commit tool, so the repository's commit-msg
-hook judges the message. A row commits through Pearl's commit tool in its own
+commit row that calls Pearl's commit tool. The tool asks the model to write a
+meaningful message from the diff when the call omits one, and the repository's
+commit-msg hook judges it. A row commits through Pearl's commit tool in its own
 line's worktree; it never commits on its own at row end, and a drop only
 takes the row off the list. Cleaning up a line's worktree stays conservative:
 Pearl reclaims an empty non-default, non-submodule line once git proves its
@@ -1681,10 +1684,12 @@ them with Pearl's commit tool, and taking anything back is `git reset`,
 does not commit on its own and does not invent a message: uncommitted changes
 stay in the line's worktree and the row says so. A linked line's committed
 work is rebased onto the current commit and merged back into the current
-branch once the line is idle. Pearl never invents a commit message for either
-step: a non-fast-forward merge is staged with `MERGE_HEAD` and a conflicted
-sync is left mid-rebase, each waiting for a commit row that calls Pearl's
-commit tool, whose message the repository's commit-msg hook then checks. When
+branch once the line is idle. Pearl never invents a commit message inside git
+for either step: a non-fast-forward merge is staged with `MERGE_HEAD` and a
+conflicted sync is left mid-rebase, each waiting for a commit row that calls
+Pearl's commit tool. That tool asks the model to write a meaningful message from
+the diff and recent history when the call omits one, and the repository's
+commit-msg hook then checks it. When
 the merge conflicts, Pearl queues a resolve row first, on the line whose
 checkout holds the merge -- a submodule line's merge is resolved in the
 submodule's own checkout, not the superproject's -- and the resolved merge is

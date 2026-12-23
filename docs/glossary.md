@@ -136,8 +136,9 @@ focused line without doing git I/O, and the runner binds it to a linked worktree
 cut from the source line's repository HEAD on its first row. `l` opens the line
 list to target a line or move the focused row. Rows on one line run serially and
 different lines run in parallel, capped adaptively (2–4, `PEARL_LANES`
-overrides). Pearl's commit tool commits only the row's own changed paths;
-submodule gitlinks are never staged from a superproject line.
+overrides). Pearl's commit tool commits only the row's own changed paths,
+writes the message through the model when the call omits one, and never stages
+submodule gitlinks from a superproject line.
 
 ### Repository target
 
@@ -431,8 +432,9 @@ from an existing checkout), on its own branch from a base commit. Its rows write
 there without a write lock; a row commits there through Pearl's commit tool.
 The runner rebases the worktree onto the current commit before a row and merges
 an idle line's committed work back; a commit either step needs is finished
-through Pearl's commit tool, so the repository's commit-msg hook judges the
-model's message. Reclaiming a line's worktree stays conservative.
+through Pearl's commit tool, which writes the message through the model when the
+call omits one, so the repository's commit-msg hook judges it. Reclaiming a
+line's worktree stays conservative.
 
 ### Trunk
 

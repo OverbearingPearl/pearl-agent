@@ -205,6 +205,86 @@ fn is_pearl_scratch(name: &str) -> bool {
     name.split('/').any(|part| part.starts_with(".pearl"))
 }
 
+/// A compact description of the work a commit would record, for writing a
+/// meaningful message from an LLM: the branch, the repository's recent commit
+/// style, the pending status and diff for the row's paths, and short excerpts
+/// of small untracked files. Empty paths describe the whole checkout, which is
+/// what a merge or rebase in progress needs.
+pub fn change_summary(root: &Path, paths: &[String]) -> String {
+    let mut sections: Vec<String> = Vec::new();
+    if let Ok(out) = git(root, &["symbolic-ref", "--quiet", "--short", "HEAD"]) {
+        let branch = text(&out);
+        if !branch.is_empty() {
+            sections.push(format!("Branch: {branch}"));
+        }
+    }
+    if let Ok(out) = git(root, &["log", "-8", "--pretty=format:%s"]) {
+        let log = text(&out);
+        if !log.is_empty() {
+            sections.push(format!("Recent commit subjects:\n{log}"));
+        }
+    }
+
+    let mut status_args = vec!["status", "--short", "--untracked-files=all", "--"];
+    status_args.extend(paths.iter().map(String::as_str));
+    let status = git(root, &status_args)
+        .ok()
+        .filter(|out| out.status.success());
+    let status_text = status.as_ref().map(text).unwrap_or_default();
+    if !status_text.is_empty() {
+        sections.push(format!("Pending status:\n{status_text}"));
+    }
+
+    let diff = |kind: &[&str]| -> String {
+        let mut args = kind.to_vec();
+        args.push("--");
+        args.extend(paths.iter().map(String::as_str));
+        git(root, &args)
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| text(&out))
+            .unwrap_or_default()
+    };
+    let staged = diff(&["diff", "--cached"]);
+    if !staged.is_empty() {
+        sections.push(format!("Staged diff:\n{}", clip_text(&staged, 5_000)));
+    }
+    let unstaged = diff(&["diff"]);
+    if !unstaged.is_empty() {
+        sections.push(format!("Unstaged diff:\n{}", clip_text(&unstaged, 5_000)));
+    }
+
+    // A new file has no diff yet, so show a short excerpt of up to three of
+    // them; a commit message that cannot see the new file often only repeats
+    // its path.
+    for line in status_text
+        .lines()
+        .filter_map(|line| line.strip_prefix("?? "))
+        .take(3)
+    {
+        let path = root.join(line);
+        if let Ok(body) = std::fs::read_to_string(&path) {
+            let body = body.trim();
+            if !body.is_empty() {
+                sections.push(format!("New file {line}:\n{}", clip_text(body, 2_000)));
+            }
+        }
+    }
+
+    clip_text(&sections.join("\n\n"), 14_000)
+}
+
+/// The first `limit` characters of `text`, so one huge diff cannot crowd the
+/// commit-message request out of the model's window.
+fn clip_text(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_string();
+    }
+    let mut clipped: String = text.chars().take(limit).collect();
+    clipped.push_str("\n[... truncated ...]");
+    clipped
+}
+
 /// Whether a checkout has a merge or a rebase in progress.
 pub fn in_merge(dir: &Path) -> bool {
     let Ok(out) = git(dir, &["rev-parse", "--verify", "-q", "MERGE_HEAD"]) else {

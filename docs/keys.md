@@ -58,7 +58,9 @@ a git worktree, a branch and a base commit. Rows on one line run one at a time;
 two lines run beside each other. The default line is the launch directory on
 its current branch. A row commits through Pearl's commit tool on its line's
 branch; the runner syncs and merges a line through that same commit tool, so
-the repository's commit-msg hook judges every commit, while worktree removal
+the repository's commit-msg hook judges every commit. When a commit call
+omits its message, the tool asks the active model to write one from the diff
+and recent history; an explicit message still overrides it. Worktree removal
 stays conservative.
 
 - `a` adds a task just after the focused row on the active line; `i` puts one
@@ -123,6 +125,9 @@ for one second.
   in the submodule on its own line.
 - The commit tool commits only the paths the row actually changed. Unrelated
   dirty files in the human's checkout are never swept into a row's commit.
+  It writes the commit message through the model when the call does not supply
+  one, so sync, merge and ordinary commits never fall back to a bare
+  `Merge branch ...` subject.
 - `␠` pauses or starts a row. A just-written row waits in `⋄` until released.
 - `!` lets every stopped row go on: paused rows and waiting questions resume,
   while `⋄` rows you wrote and never started stay where they are.

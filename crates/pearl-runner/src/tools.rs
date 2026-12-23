@@ -207,19 +207,11 @@ impl ToolRegistry {
     }
 
     /// Commit this row's own paths in its worktree, never the human's or
-    /// another line's dirty or staged files. The message is required: Pearl
-    /// does not invent one, so the log reads like the repository's own history.
+    /// another line's dirty or staged files. The runner writes the message
+    /// through the active model when the call omits one; an explicit message
+    /// still wins, and a missing one that reaches this point is refused.
     async fn commit_own(&mut self, args: Value) -> ToolOutput {
         let root = self.workspace.root().to_path_buf();
-        let Some(message) = args
-            .get("message")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|message| !message.is_empty())
-            .map(str::to_string)
-        else {
-            return ToolOutput::err("commit needs a message; say what changed");
-        };
         let asked = self.paths_of(&self.task);
         // A merge or rebase in progress is committed whole: the row may have
         // resolved conflicts with a shell command and touched no path of its
@@ -229,6 +221,15 @@ impl ToolRegistry {
                 "nothing to commit: this row has not changed any path",
             ));
         }
+        let Some(message) = args
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|message| !message.is_empty())
+            .map(str::to_string)
+        else {
+            return ToolOutput::err("commit needs a message; say what changed");
+        };
         match pearl_git::worktree::commit_paths(&root, &message, &asked) {
             Ok(pearl_git::worktree::CommitOutcome::Empty) => {
                 ToolOutput::ok(String::from("nothing to commit: the tree matches HEAD"))
@@ -450,7 +451,7 @@ impl ToolRegistry {
             specs.push(ToolSpec::new(
                 "commit",
                 &commit_about(&self.workspace.root()),
-                json!({"type":"object","properties":{"message":{"type":"string","description":"commit message in the repository's style"}},"required":["message"]}),
+                json!({"type":"object","properties":{"message":{"type":"string","description":"optional commit message in the repository's style; omit it and Pearl writes one from the diff through the model"}}}),
             ));
         }
         specs
@@ -567,6 +568,34 @@ impl ToolRegistry {
         } else {
             Vec::new()
         }
+    }
+
+    /// What the runner needs to ask the model for a commit message when a
+    /// commit call omits one. `None` means there is nothing to commit, so no
+    /// model request is spent. The brief carries the row's task, the
+    /// repository's commit-style prompt, and the pending changes.
+    pub fn commit_brief(&self) -> Option<String> {
+        let root = self.workspace.root().to_path_buf();
+        let asked = self.paths_of(&self.task);
+        if asked.is_empty() && !pearl_git::worktree::in_merge(&root) {
+            return None;
+        }
+        let mut brief = String::new();
+        let task = self.task.trim();
+        if !task.is_empty() {
+            brief.push_str(&format!("Task: {task}\n\n"));
+        }
+        if let Some(style) = commit_style(&root) {
+            brief.push_str("Repository commit style:\n");
+            brief.push_str(&style);
+            brief.push_str("\n\n");
+        }
+        let summary = pearl_git::worktree::change_summary(&root, &asked);
+        if !summary.trim().is_empty() {
+            brief.push_str("Pending changes and recent history:\n");
+            brief.push_str(&summary);
+        }
+        Some(brief)
     }
 
     /// How many commits this task made through the commit tool, when any.
@@ -787,17 +816,19 @@ const BASH_ABOUT: &str = "Run a shell command in the workspace (sh on Unix), con
 /// and the built-in sentence when it does not.
 fn commit_about(root: &Path) -> String {
     let base = String::from(
-        "Commit the paths this row changed in its worktree; unrelated dirty or staged files are left alone. Pass `message` in the repository's commit style.",
+        "Commit the paths this row changed in its worktree; unrelated dirty or staged files are left alone. Omit `message` and Pearl writes one from the diff through the model, or pass `message` to override it. The message must match the repository's commit style.",
     );
-    let Ok(prompt) = std::fs::read_to_string(root.join("ci").join("commit-message-prompt.md"))
-    else {
-        return base;
-    };
-    let prompt = prompt.trim();
-    if prompt.is_empty() {
-        return base;
+    match commit_style(root) {
+        Some(prompt) => format!("{base}\n\nWrite the message in this style:\n\n{prompt}"),
+        None => base,
     }
-    format!("{base}\n\nWrite the message in this style:\n\n{prompt}")
+}
+
+/// The repository's own commit-message prose, when it keeps one.
+fn commit_style(root: &Path) -> Option<String> {
+    let prompt = std::fs::read_to_string(root.join("ci").join("commit-message-prompt.md")).ok()?;
+    let prompt = prompt.trim();
+    (!prompt.is_empty()).then(|| prompt.to_string())
 }
 
 fn err(e: pearl_tools::ToolError) -> ToolOutput {

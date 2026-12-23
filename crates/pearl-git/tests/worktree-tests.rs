@@ -6,9 +6,9 @@
 
 use pearl_git::testkit::{commit_count, git, git_out, repo, repo_ignoring, worktree};
 use pearl_git::worktree::{
-    CommitOutcome, MergeOutcome, SyncOutcome, commit_paths, commit_worktree, conflict_paths,
-    dirty_paths, discover, head_sha, in_merge, merge_into_main, release_line_worktree, require,
-    sync_from_main,
+    CommitOutcome, MergeOutcome, SyncOutcome, change_summary, commit_paths, commit_worktree,
+    conflict_paths, dirty_paths, discover, head_sha, in_merge, merge_into_main,
+    release_line_worktree, require, sync_from_main,
 };
 use rstest::rstest;
 use std::path::Path;
@@ -872,4 +872,34 @@ fn given_a_line_that_forgot_its_path_when_released_then_its_linked_worktree_is_f
         "the linked worktree checked out on the branch stayed behind"
     );
     assert!(!branch_exists(dir.path(), "line-b"));
+}
+
+#[rstest]
+fn given_pending_work_when_summarized_then_the_commit_brief_carries_style_and_content() {
+    let dir = repo();
+    std::fs::write(dir.path().join("a.txt"), "edited body").unwrap();
+    std::fs::write(dir.path().join("new.txt"), "brand new file body").unwrap();
+
+    let summary = change_summary(
+        dir.path(),
+        &[String::from("a.txt"), String::from("new.txt")],
+    );
+    assert!(summary.contains("Recent commit subjects:"), "{summary}");
+    assert!(
+        summary.contains("base"),
+        "recent commit subject missing: {summary}"
+    );
+    assert!(summary.contains("Branch: main"), "{summary}");
+    assert!(
+        summary.contains("?? new.txt"),
+        "untracked path missing: {summary}"
+    );
+    assert!(
+        summary.contains("brand new file body"),
+        "new file content missing: {summary}"
+    );
+    assert!(
+        summary.contains("edited body"),
+        "unstaged diff missing: {summary}"
+    );
 }
