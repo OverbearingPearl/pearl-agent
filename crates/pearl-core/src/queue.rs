@@ -807,7 +807,7 @@ impl Queue {
     pub fn resolve_before(&self, row: NodeId, title: impl Into<String>) -> Result<NodeId> {
         let mut tree = self.tree();
         let line = tree.line_of_node(row).ok_or(QueueError::Unknown(row))?;
-        tree.open_resolve(line, title.into(), Some(row))
+        tree.open_resolve(line, title.into(), Some(row), None)
     }
 
     /// Open a resolve row on the default line, ahead of that line's first
@@ -816,7 +816,7 @@ impl Queue {
     pub fn resolve_on_default_line(&self, title: impl Into<String>) -> Result<NodeId> {
         let mut tree = self.tree();
         let line = tree.default_line_id();
-        tree.open_resolve(line, title.into(), None)
+        tree.open_resolve(line, title.into(), None, None)
     }
 
     /// Open a resolve row on one fixed line: ahead of its first unsettled row
@@ -827,7 +827,24 @@ impl Queue {
         if !tree.lines.iter().any(|held| held.id == line) {
             return Err(QueueError::Unknown(line));
         }
-        tree.open_resolve(line, title.into(), None)
+        tree.open_resolve(line, title.into(), None, None)
+    }
+
+    /// Open a resolve row on one fixed line whose work runs in `workspace`
+    /// instead of that line's own worktree. Used when a merge lands in another
+    /// checkout, such as a submodule's own repository: the row belongs to the
+    /// merging line but its tools must run where the merge is in progress.
+    pub fn resolve_on_line_in(
+        &self,
+        line: NodeId,
+        title: impl Into<String>,
+        workspace: impl Into<String>,
+    ) -> Result<NodeId> {
+        let mut tree = self.tree();
+        if !tree.lines.iter().any(|held| held.id == line) {
+            return Err(QueueError::Unknown(line));
+        }
+        tree.open_resolve(line, title.into(), None, Some(workspace.into()))
     }
 
     /// Return a Pearl-owned line that may be reclaimed, without changing the
@@ -1910,6 +1927,7 @@ impl Tree {
         line: NodeId,
         title: String,
         before: Option<NodeId>,
+        workspace: Option<String>,
     ) -> Result<NodeId> {
         if title.trim().is_empty() {
             return Err(QueueError::Empty);
@@ -1917,6 +1935,7 @@ impl Tree {
         let id = NodeId::new();
         let mut node = Node::new(id, Some(line), title);
         node.resolve = true;
+        node.workspace = workspace.filter(|root| !root.trim().is_empty());
         node.serial = self.stamped();
         self.nodes.insert(id, node);
         let at = match before {

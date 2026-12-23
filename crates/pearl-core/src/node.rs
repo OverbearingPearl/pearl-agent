@@ -246,6 +246,11 @@ pub struct Node {
     /// A row Pearl opened to resolve a merge or sync conflict.
     #[serde(default, skip_serializing_if = "is_false")]
     pub resolve: bool,
+    /// A checkout this row works in instead of its line's worktree. Pearl sets
+    /// this on a merge resolve row whose merge sits in another checkout, such
+    /// as a submodule's own repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
     /// A queued task the human has held; the scheduler skips it until resumed.
     #[serde(default)]
     pub held: bool,
@@ -296,6 +301,7 @@ impl Node {
             carried_from: None,
             carried_rev: None,
             resolve: false,
+            workspace: None,
             held: false,
             report_version: 0,
             list_version: 0,

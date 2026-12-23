@@ -1680,8 +1680,10 @@ branch once the line is idle. Pearl never invents a commit message for either
 step: a non-fast-forward merge is staged with `MERGE_HEAD` and a conflicted
 sync is left mid-rebase, each waiting for a commit row that calls Pearl's
 commit tool, whose message the repository's commit-msg hook then checks. When
-the merge conflicts, Pearl queues a resolve row first, and the resolved merge
-is committed the same way. A plain directory outside git still runs rows; it
+the merge conflicts, Pearl queues a resolve row first, on the line whose
+checkout holds the merge -- a submodule line's merge is resolved in the
+submodule's own checkout, not the superproject's -- and the resolved merge is
+committed the same way. A plain directory outside git still runs rows; it
 simply has no commit to make.
 
 A fixed line's worktree is created outside Pearl by `git worktree add` (or
@@ -1694,7 +1696,9 @@ rows while repository top levels can commit through Pearl's commit tool.
 
 `Policy` is `ReadOnly`, `ScratchOnly`, `WorkspaceWrite`, or `Full`. Every
 row runs `WorkspaceWrite` in its line's worktree (the default line being the
-launch directory): there is no shared tree for two lines to contend over, so
+launch directory), or in the checkout a merge resolve row names when the merge
+sits in another repository such as a submodule: there is no shared tree for
+two lines to contend over, so
 nothing waits for a write lane and no line is reduced to scratch-only. macOS
 uses Seatbelt
 (`sandbox-exec`); Linux uses Landlock; Windows uses an AppContainer profile inside

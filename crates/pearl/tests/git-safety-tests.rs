@@ -736,3 +736,187 @@ async fn given_a_non_fast_forward_line_merge_when_it_drains_then_the_commit_tool
     );
     std::fs::remove_dir_all(&wt).ok();
 }
+
+#[rstest]
+#[tokio::test]
+async fn given_a_submodule_line_merge_conflict_when_it_resolves_then_the_row_works_in_the_submodule_checkout()
+ {
+    let sup = superproject_with(&[("tokenizer", "vendored/tks")]);
+    let sub = std::fs::canonicalize(sup.root.path().join("vendored/tks")).unwrap();
+    let sub_text = sub.to_string_lossy().to_string();
+    let base = git(&sub, &["rev-parse", "HEAD"]);
+
+    let scratch = TempDir::new().unwrap();
+    let wt = scratch.path().join("tokenizer-line");
+    git(
+        &sub,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "pearl/tokenizer",
+            wt.to_str().unwrap(),
+        ],
+    );
+    std::fs::write(wt.join("inner.txt"), "line side").unwrap();
+    git(&wt, &["commit", "-qam", "line side"]);
+    std::fs::write(sub.join("inner.txt"), "main side").unwrap();
+    git(&sub, &["commit", "-qam", "main side"]);
+
+    let queue = Queue::new();
+    let line = queue.add_line(
+        Line::new(
+            "tokenizer",
+            &sub_text,
+            wt.to_string_lossy(),
+            "pearl/tokenizer",
+            &base,
+            true,
+        )
+        .owned()
+        .submodule(),
+    );
+    assert!(queue.request_merge(line));
+
+    let mut runner = runner(
+        &queue,
+        sup.root.path(),
+        Scripted::doing(vec![
+            ("write", write_args("inner.txt")),
+            ("commit", commit_args("Resolve the submodule merge")),
+        ]),
+    );
+    runner.run().await.unwrap();
+
+    let rows = queue.view();
+    let resolve = rows
+        .iter()
+        .find(|n| n.title.starts_with("Resolve merge conflicts"))
+        .expect("no resolve row opened");
+    assert_eq!(
+        queue.line_of(resolve.id),
+        Some(line),
+        "the resolve row belongs to the submodule line, not the superproject"
+    );
+    assert_eq!(resolve.state, NodeState::Done, "{resolve:?}");
+    assert!(
+        !resolve
+            .notices
+            .iter()
+            .any(|n| n.contains("superproject line cannot write")),
+        "the resolve row was refused as a superproject write: {:?}",
+        resolve.notices
+    );
+    assert_eq!(
+        std::fs::read_to_string(sub.join("inner.txt")).unwrap(),
+        "row work",
+        "the resolution did not land in the submodule checkout"
+    );
+    assert!(
+        !sup.root.path().join("inner.txt").exists(),
+        "the resolution landed in the superproject checkout"
+    );
+    assert!(
+        !pearl_git::worktree::in_merge(&sub),
+        "the submodule merge was left in progress"
+    );
+    assert_eq!(
+        git(&sub, &["log", "-1", "--format=%s"]),
+        "Resolve the submodule merge"
+    );
+    let parents = git(&sub, &["rev-list", "--parents", "-n", "1", "HEAD"]);
+    assert_eq!(
+        parents.split_whitespace().count(),
+        3,
+        "the submodule merge did not produce a merge commit: {parents}"
+    );
+
+    let wt_text = wt.to_string_lossy().to_string();
+    let _ = git_out(&sub, &["worktree", "remove", "--force", &wt_text]);
+    let _ = git_out(&sub, &["branch", "-D", "pearl/tokenizer"]);
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_submodule_line_needing_a_merge_commit_when_it_drains_then_the_commit_runs_in_the_submodule_checkout()
+ {
+    let sup = superproject_with(&[("tokenizer", "vendored/tks")]);
+    let sub = std::fs::canonicalize(sup.root.path().join("vendored/tks")).unwrap();
+    let sub_text = sub.to_string_lossy().to_string();
+    let base = git(&sub, &["rev-parse", "HEAD"]);
+
+    let scratch = TempDir::new().unwrap();
+    let wt = scratch.path().join("tokenizer-branch");
+    git(
+        &sub,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "pearl/tokenizer",
+            wt.to_str().unwrap(),
+        ],
+    );
+    std::fs::write(wt.join("side.txt"), "side").unwrap();
+    git(&wt, &["add", "side.txt"]);
+    git(&wt, &["commit", "-qm", "line side"]);
+    let wt_text = wt.to_string_lossy().to_string();
+    git(&sub, &["worktree", "remove", "--force", &wt_text]);
+    std::fs::write(sub.join("main.txt"), "main").unwrap();
+    git(&sub, &["add", "main.txt"]);
+    git(&sub, &["commit", "-qm", "main side"]);
+
+    let queue = Queue::new();
+    let line = queue.add_line(
+        Line::new("tokenizer", &sub_text, "", "pearl/tokenizer", &base, false)
+            .owned()
+            .submodule(),
+    );
+    assert!(queue.request_merge(line));
+
+    let mut runner = runner(
+        &queue,
+        sup.root.path(),
+        Scripted::doing(vec![(
+            "commit",
+            commit_args("Merge pearl/tokenizer into main"),
+        )]),
+    );
+    runner.run().await.unwrap();
+
+    let rows = queue.view();
+    let commit = rows
+        .iter()
+        .find(|n| n.title.starts_with("Commit the merge of pearl/tokenizer"))
+        .expect("no merge commit row opened");
+    assert_eq!(
+        queue.line_of(commit.id),
+        Some(line),
+        "the commit row belongs to the submodule line, not the superproject"
+    );
+    assert_eq!(commit.state, NodeState::Done, "{commit:?}");
+    assert!(
+        queue.line(line).unwrap().path.is_empty(),
+        "the merge commit row cut a worktree for itself"
+    );
+    assert!(
+        !pearl_git::worktree::in_merge(&sub),
+        "the submodule merge was left in progress"
+    );
+    assert_eq!(
+        git(&sub, &["log", "-1", "--format=%s"]),
+        "Merge pearl/tokenizer into main"
+    );
+    let parents = git(&sub, &["rev-list", "--parents", "-n", "1", "HEAD"]);
+    assert_eq!(
+        parents.split_whitespace().count(),
+        3,
+        "the submodule merge did not produce a merge commit: {parents}"
+    );
+    assert!(
+        !sup.root.path().join("main.txt").exists(),
+        "the merge commit landed in the superproject checkout"
+    );
+}

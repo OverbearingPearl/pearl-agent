@@ -150,3 +150,38 @@ fn given_a_merge_request_when_a_resolve_row_needs_one_more_try_then_the_attempt_
     q.retry_merge(line, 2);
     assert_eq!(q.next_merge().unwrap().attempts, 2);
 }
+
+#[test]
+fn given_a_merge_in_another_checkout_when_a_resolve_opens_then_the_row_names_that_workspace() {
+    let (q, line, _row) = with_linked_line();
+    let resolve = q
+        .resolve_on_line_in(line, "Resolve merge conflicts: src/a.rs", "/sub")
+        .unwrap();
+    assert_eq!(
+        q.line_of(resolve),
+        Some(line),
+        "the resolve row stays on the merging line"
+    );
+    let node = q.get(resolve).unwrap();
+    assert!(node.resolve, "a resolve row is marked as one");
+    assert_eq!(
+        node.workspace.as_deref(),
+        Some("/sub"),
+        "the row works in the checkout the merge is in"
+    );
+    let saved = serde_json::to_string(&node).unwrap();
+    let restored: pearl_core::Node = serde_json::from_str(&saved).unwrap();
+    assert_eq!(
+        restored.workspace.as_deref(),
+        Some("/sub"),
+        "a resumed resolve row still knows its checkout"
+    );
+    let plain = q
+        .resolve_on_default_line("Resolve merge conflicts: src/b.rs")
+        .unwrap();
+    assert_eq!(
+        q.get(plain).unwrap().workspace,
+        None,
+        "an ordinary resolve row inherits its line's worktree"
+    );
+}
