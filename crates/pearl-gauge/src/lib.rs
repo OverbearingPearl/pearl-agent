@@ -221,6 +221,12 @@ impl Gauge {
         self.reading().folds.get(&id).copied().unwrap_or(0)
     }
 
+    /// Forget a row's fold count when the row leaves the list, so the map does
+    /// not keep one entry for every row the launch ever showed.
+    pub fn forget(&self, id: NodeId) {
+        self.reading().folds.remove(&id);
+    }
+
     /// How full the window is, on its own. Thousands, because a token count to
     /// the unit is noise at this scale. This is the one reading `w` and `W`
     /// change, so a surface can put the keys beside it and nowhere else.

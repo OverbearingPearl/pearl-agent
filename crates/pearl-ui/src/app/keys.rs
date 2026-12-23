@@ -404,6 +404,7 @@ impl App {
         let title = self.title_of(id);
         let outcome = self.queue.withdraw(id);
         if self.did("drop", outcome).is_some() {
+            self.gauge.forget(id);
             self.notice = Some(format!("dropped \"{title}\""));
         }
     }

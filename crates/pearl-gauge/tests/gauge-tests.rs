@@ -115,3 +115,12 @@ fn given_a_directory_of_two_tasks_when_the_gauge_is_read_then_it_holds_both() {
         }
     );
 }
+
+#[rstest]
+fn given_a_fold_when_the_row_is_forgotten_then_the_count_is_gone() {
+    let gauge = Gauge::new();
+    let id = NodeId::new();
+    gauge.folded(id);
+    gauge.forget(id);
+    assert_eq!(gauge.folds(id), 0);
+}

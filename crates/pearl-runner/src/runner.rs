@@ -1587,23 +1587,39 @@ impl<P: Provider + Sync> Runner<P> {
     /// out of rounds: those are waiting for an answer that is still unwritten,
     /// and their rounds are what that answer will be made of.
     fn close_the_row(&mut self, id: NodeId) -> Result<(), RunnerError> {
-        let settled = matches!(
-            self.queue.get(id).map(|node| node.state),
-            Some(NodeState::Done | NodeState::Failed | NodeState::Cancelled)
-        );
-        if !settled {
+        let Some(row) = self.queue.get(id) else {
+            // The human dropped the row while it was the last one this runner
+            // held. Nothing can read its cache watch or picture marks again.
+            self.forget(id);
+            return Ok(());
+        };
+        if !matches!(
+            row.state,
+            NodeState::Done | NodeState::Failed | NodeState::Cancelled
+        ) {
             return Ok(());
         }
-        if let Some(row) = self.queue.get(id) {
-            let stopped = match row.state {
-                NodeState::Failed => row.error.clone(),
-                NodeState::Cancelled => Some(String::from("the human stopped it")),
-                _ => None,
-            };
-            self.queue
-                .leave(id, facts::handover(&row, stopped.as_deref()))?;
-        }
+        let stopped = match row.state {
+            NodeState::Failed => row.error.clone(),
+            NodeState::Cancelled => Some(String::from("the human stopped it")),
+            _ => None,
+        };
+        self.queue
+            .leave(id, facts::handover(&row, stopped.as_deref()))?;
+        // A settled row's spend notices, cache watch and picture marks belong
+        // to that run. A retry starts a new run and must not inherit them; a
+        // row the human drops must not leave a map entry behind for the life
+        // of the process.
+        self.forget(id);
         Ok(())
+    }
+
+    /// Drop the per-row runner bookkeeping. Called once a row has settled or
+    /// vanished, so a long-lived runner does not grow with every row ever run.
+    fn forget(&mut self, id: NodeId) {
+        self.spend_told.remove(&id);
+        self.cache.remove(&id);
+        self.images_logged.remove(&id);
     }
 
     /// Write the rounds this task has been billed for and the log has not
@@ -3396,6 +3412,69 @@ mod image_replay_tests {
                 .content
                 .contains("shot.png is no longer on disk")
         );
+    }
+}
+
+#[cfg(test)]
+mod row_state_tests {
+    use super::*;
+
+    struct Quiet;
+
+    impl Provider for Quiet {
+        async fn stream(
+            &self,
+            _request: CompletionRequest,
+            _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+        ) -> Result<Completion, ProviderError> {
+            Ok(Completion::text("ok", "mock"))
+        }
+    }
+
+    #[test]
+    fn given_a_settled_row_when_it_closes_then_its_per_row_runner_state_is_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("log.jsonl")).unwrap();
+        let queue = Queue::new();
+        let (id, _) = queue.append("task");
+        queue.start(id).unwrap();
+        queue.complete(id, "answer").unwrap();
+        let mut runner = Runner::new(queue.clone(), Quiet, store, "mock");
+        runner.spend_told.insert(id, 2);
+        runner.cache.entry(id).or_default().after_fold();
+        runner
+            .images_logged
+            .entry(id)
+            .or_default()
+            .insert((String::from("shot"), 1));
+
+        runner.close_the_row(id).unwrap();
+
+        assert!(runner.spend_told.is_empty());
+        assert!(runner.cache.is_empty());
+        assert!(runner.images_logged.is_empty());
+        assert!(queue.handover_of(id).is_some());
+    }
+
+    #[test]
+    fn given_a_withdrawn_row_when_the_runner_closes_it_then_its_state_is_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().join("log.jsonl")).unwrap();
+        let queue = Queue::new();
+        let (id, _) = queue.append("task");
+        queue.start(id).unwrap();
+        queue.complete(id, "answer").unwrap();
+        queue.withdraw(id).unwrap();
+        let mut runner = Runner::new(queue, Quiet, store, "mock");
+        runner.spend_told.insert(id, 2);
+        runner.cache.entry(id).or_default().after_fold();
+        runner.images_logged.entry(id).or_default();
+
+        runner.close_the_row(id).unwrap();
+
+        assert!(runner.spend_told.is_empty());
+        assert!(runner.cache.is_empty());
+        assert!(runner.images_logged.is_empty());
     }
 }
 
