@@ -829,15 +829,17 @@ fn a_new_line_flash_uses_the_line_marker_glyph() {
     let drawn = screen(&app, 100, 30);
     let flash_line = drawn
         .lines()
-        .find(|line| line.contains(" ⑂ line:"))
-        .expect("the new-line flash is not on screen");
+        .find(|line| line.contains('\u{256d}'))
+        .expect("the queue's top rule is not on screen");
     assert!(
-        flash_line.contains("\u{2442} line:"),
-        "the new-line flash lost the line marker glyph: {flash_line:?}"
+        flash_line
+            .trim_start()
+            .starts_with("\u{256d} \u{2442} line:rust-2 "),
+        "the new-line flash is not the badge at the queue's top-left: {flash_line:?}"
     );
     assert!(
-        !flash_line.contains('\u{2382}'),
-        "the new-line flash used the wrong glyph: {flash_line:?}"
+        !drawn.contains('\u{26a1}'),
+        "a lightning bolt came back to the line badge:\n{drawn}"
     );
 }
 
@@ -851,18 +853,23 @@ fn a_wide_flash_glyph_clears_the_cell_it_covers() {
     let drawn = screen(&app, 100, 30);
     let flash_line = drawn
         .lines()
-        .find(|line| line.contains(" ⑂ line:"))
-        .expect("the new-line flash is not on screen");
-    let marker = flash_line
-        .find("\u{2442} line:")
-        .expect("the new-line flash lost its line marker");
-    // What the badge covers is the box's own top edge: the corner and its
-    // rule. A flash that clipped badly would leave half a glyph here.
-    let gap = &flash_line[..marker];
-    assert!(
-        gap.chars()
-            .all(|c| c == ' ' || c == '\u{2500}' || c == '\u{256d}'),
+        .find(|line| line.contains('\u{256d}'))
+        .expect("the queue's top rule is not on screen");
+    // The badge sits over the rule's own title stub. Whatever the rule had
+    // painted under it is gone, so the badge reads as one clean piece:
+    // `╭ ⑂ line:rust-2 ` and no leftover `─` from the stub it covered.
+    let shown = flash_line.trim_start();
+    let badge: String = shown
+        .chars()
+        .take("\u{256d} \u{2442} line:rust-2 ".chars().count())
+        .collect();
+    assert_eq!(
+        badge, "\u{256d} \u{2442} line:rust-2 ",
         "the flash badge left a stale character underneath it: {flash_line:?}"
+    );
+    assert!(
+        !shown.starts_with("\u{256d}\u{2500}"),
+        "the rule's stub showed through the flash badge: {flash_line:?}"
     );
 }
 
@@ -2580,6 +2587,51 @@ fn l_forks_the_chosen_active_line_while_the_cursor_stays_on_another() {
     assert!(
         names.iter().any(|name| name == "tokenizer-2"),
         "L forked the focused row's line instead of the chosen active line: {names:?}"
+    );
+}
+
+#[rstest]
+fn l_in_the_line_list_forks_the_line_under_the_cursor() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let other = queue.add_line(pearl_core::Line::new(
+        "tokenizer",
+        "/work/rust/vendored/tks",
+        "/work/rust/vendored/tks",
+        "pearl/tokenizer",
+        "abc",
+        true,
+    ));
+    let (row, _) = queue
+        .place(
+            pearl_core::Request::task("default work").with_line(queue.default_line()),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    queue.focus_on(row).unwrap();
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Down));
+    // The cursor walks past `tokenizer`; the press names the line it sits on,
+    // not the one the queue happens to be aimed at.
+    app.handle_key(key(KeyCode::Char('L')));
+    let lines = app.queue.lines();
+    let names: Vec<&str> = lines.iter().map(|line| line.name.as_str()).collect();
+    assert!(
+        names.contains(&"tokenizer-2"),
+        "L in the list forked the aimed line instead of the pointed one: {names:?}"
+    );
+    let forked = lines
+        .iter()
+        .find(|line| line.name == "tokenizer-2")
+        .unwrap();
+    assert_eq!(forked.branch, "pearl/tokenizer-2");
+    assert_eq!(forked.repo, "/work/rust/vendored/tks");
+    assert_ne!(
+        app.active_line,
+        Some(other),
+        "the fork did not become the line new tasks go to"
     );
 }
 

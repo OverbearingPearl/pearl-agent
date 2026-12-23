@@ -41,10 +41,13 @@ Automatic rules remove most manual line work:
   row runs on one line.
 - If the focused line is running and a new task is added without choosing a
   line, PEARL forks a numbered sibling line (`<line>-2`, `pearl/<line>-2`) so
-  parallel work never shares one worktree.
-- `l` opens the line list to override the target (`Enter`) or move the focused
-  row (`m`); `L` one-key forks a numbered sibling. Naming and worktrees stay
-  lazy: the UI never runs git.
+  parallel work never shares one worktree. The automatic fork stops once a
+  line has been chosen by hand (`L`, or `Enter` in `l`): from then on the row
+  goes to the chosen line, running or not.
+- `l` opens the line list to override the target (`Enter`), move the focused
+  row (`m`) or fork the line under the cursor (`L`). Outside the list `L`
+  one-key forks a numbered sibling from the active or focused line. Naming
+  and worktrees stay lazy: the UI never runs git.
 
 ## The surface
 

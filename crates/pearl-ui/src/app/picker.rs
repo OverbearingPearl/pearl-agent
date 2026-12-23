@@ -415,7 +415,16 @@ impl App {
             }
             KeyCode::Char('L') if bare && self.pick_kind == Pick::Lines => {
                 self.picker = None;
-                self.create_line();
+                // The cursor names the line to fork, the way `m` already does:
+                // pointing at `tokenizer` and pressing `L` must not silently
+                // fork whatever line the queue was aimed at. The two view
+                // toggles above the lines carry no line, so there the queue's
+                // own target answers.
+                let pointed = at
+                    .checked_sub(2)
+                    .and_then(|index| self.queue.lines().into_iter().nth(index))
+                    .map(|line| line.id);
+                self.create_line_from(pointed);
             }
             KeyCode::Char('a') if bare && self.pick_kind == Pick::Lines => {
                 self.switch_line_view(LineView::All);
@@ -846,7 +855,13 @@ impl App {
     /// One-key `L`: fork a numbered sibling from the active/focused line with
     /// no prompt. Naming, branch and lazy worktree are all rule-generated.
     pub(super) fn create_line(&mut self) {
-        let base = self.target_line_if_any();
+        self.create_line_from(None);
+    }
+
+    /// The same fork with the line named by the caller, so a line picked in
+    /// the list is the one forked. `None` falls back to the queue's target.
+    fn create_line_from(&mut self, base: Option<NodeId>) {
+        let base = base.or_else(|| self.target_line_if_any());
         let Some(target) = base.and_then(|id| self.queue.line(id)) else {
             self.notice = Some(String::from("line: nothing to fork yet"));
             return;

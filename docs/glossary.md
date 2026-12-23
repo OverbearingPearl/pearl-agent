@@ -163,8 +163,10 @@ or a submodule line chosen because the task text names exactly one submodule
 by name or by path. A task naming two or more submodules readies their pending
 lines and is refused as one row (kept in the draft to split), because one row
 runs on one line. `L` is a one-key fork from the active/focused line (no
-prompt); `l` overrides the target or moves a row. An explicit target wins
-unless the task names a submodule in another repository.
+prompt), and inside `l` it forks the line under the cursor; `l` itself
+overrides the target or moves a row. An explicit target wins unless the task
+names a submodule in another repository, and once a line has been chosen by
+hand the busy-line fork no longer fires on its own.
 
 ### Flash
 
