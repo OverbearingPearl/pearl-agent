@@ -10,7 +10,7 @@
 //! the subject the loop serves.
 
 use crate::facts;
-use crate::tools::ToolRegistry;
+use crate::tools::{ToolRegistry, path_matches};
 use pearl_context::fold::{Fold, KEEP_RESULTS, RESULT_STEP, fold_results};
 use pearl_context::{CacheWatch, Meter, estimate_text, truncate_output};
 use pearl_core::{Event, NodeId, NodeState, Queue, Scheduler};
@@ -1487,29 +1487,22 @@ impl<P: Provider + Sync> Runner<P> {
                 );
             }
         } else if !changed.is_empty() {
-            let reported: Option<Vec<String>> = self
-                .tools
-                .as_ref()
-                .and_then(|t| t.dirty_snapshot().map(<[String]>::to_vec));
-            let dirty: Vec<String> = match reported {
-                Some(paths) => paths
+            let tools = self.tools.as_ref();
+            // A row whose last write was its own commit already knows every
+            // changed path is clean; do not spend a git status to confirm it.
+            let clean = tools.is_some_and(|t| !t.ran_shell() && t.committed_clean(&changed));
+            let dirty: Vec<String> = if clean {
+                Vec::new()
+            } else {
+                let reported = tools.and_then(|t| t.dirty_snapshot().map(<[String]>::to_vec));
+                let paths = match reported {
+                    Some(paths) => paths,
+                    None => pearl_git::worktree::dirty_paths(&root),
+                };
+                paths
                     .into_iter()
-                    .filter(|path| {
-                        changed.iter().any(|own| {
-                            let own = own.trim_start_matches("./");
-                            own == path || own.ends_with(&format!("/{path}"))
-                        })
-                    })
-                    .collect(),
-                None => pearl_git::worktree::dirty_paths(&root)
-                    .into_iter()
-                    .filter(|path| {
-                        changed.iter().any(|own| {
-                            let own = own.trim_start_matches("./");
-                            own == path || own.ends_with(&format!("/{path}"))
-                        })
-                    })
-                    .collect(),
+                    .filter(|path| changed.iter().any(|own| path_matches(own, path)))
+                    .collect()
             };
             if !dirty.is_empty() {
                 let _ = self.queue.notice_topic(

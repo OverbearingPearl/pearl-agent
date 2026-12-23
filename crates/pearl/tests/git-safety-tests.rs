@@ -314,6 +314,37 @@ async fn given_a_failing_command_that_wrote_a_file_when_the_row_ends_then_the_fi
 
 #[rstest]
 #[tokio::test]
+async fn given_a_write_after_a_row_commits_when_it_ends_then_the_late_file_is_reported_uncommitted()
+{
+    let dir = repo();
+    let queue = Queue::new();
+    let mut runner = runner(
+        &queue,
+        dir.path(),
+        Scripted::doing(vec![
+            ("write", write_args("owned.txt")),
+            ("commit", commit_args("Add owned file")),
+            ("write", write_args("late.txt")),
+        ]),
+    );
+    let (id, _) = queue.append("write after commit");
+    runner.run().await.unwrap();
+    assert!(
+        worktree_status(dir.path()).contains("late.txt"),
+        "the write after the commit did not stay in the tree"
+    );
+    let row = queue.get(id).unwrap();
+    assert!(
+        row.notices
+            .iter()
+            .any(|notice| notice.contains("left uncommitted")),
+        "a write after the commit was treated as clean: {:?}",
+        row.notices
+    );
+}
+
+#[rstest]
+#[tokio::test]
 async fn given_unrelated_dirty_work_when_the_commit_tool_is_called_then_only_the_row_paths_commit()
 {
     let dir = repo();

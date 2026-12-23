@@ -81,6 +81,9 @@ pub struct ToolRegistry {
     /// file or commit call has changed the tree since. Lets the row settle
     /// without asking git the same question again.
     dirty_snapshot: Option<Vec<String>>,
+    /// The paths the row's last commit landed, while nothing has written
+    /// since. `Some` answers "not dirty" for those paths without a git status.
+    committed: Option<Vec<String>>,
     /// Whether a shell command ran during this row, so the runner knows a
     /// commit count from the tool cannot be the whole story.
     ran_shell: bool,
@@ -130,6 +133,7 @@ impl ToolRegistry {
             base_dirty: HashMap::new(),
             base_dirty_ready: false,
             dirty_snapshot: None,
+            committed: None,
             ran_shell: false,
             commits: 0,
             row: None,
@@ -182,6 +186,7 @@ impl ToolRegistry {
         self.base_dirty.clear();
         self.base_dirty_ready = false;
         self.dirty_snapshot = None;
+        self.committed = None;
         self.ran_shell = false;
         self.commits = 0;
     }
@@ -220,6 +225,7 @@ impl ToolRegistry {
             base_dirty: HashMap::new(),
             base_dirty_ready: false,
             dirty_snapshot: None,
+            committed: None,
             ran_shell: false,
             commits: 0,
             row: None,
@@ -290,6 +296,7 @@ impl ToolRegistry {
     /// still wins, and a missing one that reaches this point is refused.
     async fn commit_own(&mut self, args: Value) -> ToolOutput {
         self.dirty_snapshot = None;
+        self.committed = None;
         let root = self.workspace.root().to_path_buf();
         let asked = self.paths_of(&self.task);
         // A merge or rebase in progress is committed whole: the row may have
@@ -323,6 +330,7 @@ impl ToolRegistry {
                 for path in &paths {
                     self.touch(path.clone());
                 }
+                self.committed = Some(paths.clone());
                 // A path git ignores is not work it will keep: the commit goes
                 // through with the rest, and the row is told what stayed out
                 // rather than left to believe it was saved.
@@ -397,11 +405,24 @@ impl ToolRegistry {
         self.dirty_snapshot.as_deref()
     }
 
+    /// Whether the row's last write was a commit that landed every path in
+    /// `paths` and nothing has written since, so settling needs no git status
+    /// to know those paths are clean.
+    pub fn committed_clean(&self, paths: &[String]) -> bool {
+        let Some(landed) = self.committed.as_deref() else {
+            return false;
+        };
+        paths
+            .iter()
+            .all(|own| landed.iter().any(|path| path_matches(own, path)))
+    }
+
     /// An edit or a write, with the file's two sides recorded so `z` reaches
     /// it. A file tool that failed changed nothing, and recording it would
     /// leave an undo that does nothing.
     async fn file_tool(&mut self, name: &str, args: Value, policy: Policy) -> ToolOutput {
         self.dirty_snapshot = None;
+        self.committed = None;
         if policy == Policy::ReadOnly {
             let notice = self.refusal_notice("the policy is read-only");
             return ToolOutput {
@@ -496,6 +517,7 @@ impl ToolRegistry {
         self.base_dirty.clear();
         self.base_dirty_ready = false;
         self.dirty_snapshot = None;
+        self.committed = None;
         self.ran_shell = false;
         self.commits = 0;
     }
@@ -598,6 +620,7 @@ impl ToolRegistry {
         let limit = Some(Duration::from_secs(seconds).min(cap));
         let policy = self.policy;
         self.ran_shell = true;
+        self.committed = None;
         self.ensure_base_dirty();
 
         let capture_name = CAPTURE_FILE.to_string();
@@ -944,6 +967,16 @@ fn commit_style(root: &Path) -> Option<String> {
     let prompt = std::fs::read_to_string(root.join("ci").join("commit-message-prompt.md")).ok()?;
     let prompt = prompt.trim();
     (!prompt.is_empty()).then(|| prompt.to_string())
+}
+
+/// Whether a path a row naming (relative, or absolute under a root) is the
+/// repository-relative path git reported: equal, or a trailing path segment.
+pub(crate) fn path_matches(own: &str, path: &str) -> bool {
+    let own = own.trim_start_matches("./");
+    own == path
+        || own
+            .strip_suffix(path)
+            .is_some_and(|prefix| prefix.ends_with('/'))
 }
 
 fn err(e: pearl_tools::ToolError) -> ToolOutput {
