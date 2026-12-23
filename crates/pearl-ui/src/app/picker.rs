@@ -479,6 +479,7 @@ impl App {
                 } else if let Some(line) = self.queue.lines().into_iter().nth(at - 2) {
                     let first = self.queue.first_shown_in(RowsShown::Line(line.id));
                     self.active_line = Some(line.id);
+                    self.explicit_line = Some(line.id);
                     if let Some(first) = first {
                         self.line_view = LineView::Auto;
                         self.auto_placed = None;
@@ -868,6 +869,7 @@ impl App {
         };
         let (id, name, branch) = self.fork_line(&target);
         self.active_line = Some(id);
+        self.explicit_line = Some(id);
         // The cursor is still on the row the fork came from, and that row's
         // line would otherwise hand itself down as the target of the next `a`
         // -- the human just asked for a new line, so the new line answers.
@@ -951,9 +953,9 @@ impl App {
         }
     }
 
-    /// A busy inherited line forks a numbered sibling; an explicit line
-    /// choice is respected and a task naming a submodule is routed by
-    /// `route_submodule` instead.
+    /// A busy inherited line forks a numbered sibling; the line the human
+    /// chose by hand is respected (its tasks join it running or not) and a
+    /// task naming a submodule is routed by `route_submodule` instead.
     fn auto_line_for(&mut self, text: &str) -> Option<(NodeId, String)> {
         // A task with no words is refused by the queue; do not leave a
         // freshly forked line behind for a row that never lands.
@@ -964,7 +966,10 @@ impl App {
             .target_line_if_any()
             .and_then(|id| self.queue.line(id))?;
         let busy = self.queue.line_has_running(target.id);
-        if !busy || self.active_line.is_some() {
+        // Only the hand-chosen line is spared: walking the cursor onto any
+        // other running line forks again, so choosing one line with `L` or `l`
+        // cannot turn the busy-line rule off for every line in the session.
+        if !busy || self.explicit_line == Some(target.id) {
             return None;
         }
         let (id, name, _) = self.fork_line(&target);
@@ -1069,10 +1074,8 @@ impl App {
                 }
                 let auto = if hits.len() == 1 {
                     self.route_submodule(&hits[0])
-                } else if self.active_line.is_none() {
-                    self.auto_line_for(&text)
                 } else {
-                    None
+                    self.auto_line_for(&text)
                 };
                 let mut request = Request::task(text);
                 request.line = auto

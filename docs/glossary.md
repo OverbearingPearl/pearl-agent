@@ -165,8 +165,8 @@ lines and is refused as one row (kept in the draft to split), because one row
 runs on one line. `L` is a one-key fork from the active/focused line (no
 prompt), and inside `l` it forks the line under the cursor; `l` itself
 overrides the target or moves a row. An explicit target wins unless the task
-names a submodule in another repository, and once a line has been chosen by
-hand the busy-line fork no longer fires on its own.
+names a submodule in another repository; a line chosen by hand keeps its own
+tasks even while running, and any other running line still forks.
 
 ### Flash
 

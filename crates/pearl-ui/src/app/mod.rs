@@ -1054,6 +1054,11 @@ pub struct App {
     seen: Option<(NodeId, pearl_core::NodeState)>,
     /// The line new tasks go to; `None` follows the focused row.
     pub active_line: Option<NodeId>,
+    /// The line the human last chose by hand (`L`, or `Enter` in `l`). Only
+    /// this line keeps its tasks when it is running: every other busy line is
+    /// still forked by `auto_line_for`, so one hand-picked line cannot shut the
+    /// busy-line fork out for the rest of the session.
+    pub explicit_line: Option<NodeId>,
     /// Repositories a new line can target: (name, absolute path).
     pub line_repos: Vec<(String, std::path::PathBuf)>,
     /// Which queued-row layout line groups are shown in.
@@ -1172,6 +1177,7 @@ impl App {
             keys_capable: false,
             seen: None,
             active_line: None,
+            explicit_line: None,
             line_repos: Vec::new(),
             line_view: LineView::Auto,
             flash: pearl_tui::Flash::default(),

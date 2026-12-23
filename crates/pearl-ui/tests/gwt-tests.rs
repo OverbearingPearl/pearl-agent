@@ -165,6 +165,68 @@ gwt! {
 }
 
 gwt! {
+    given "a user forked one line by hand with L while main was running"
+    when "they walk back onto the main row and add a task"
+    then "the running line forks a numbered sibling again instead of swallowing the task" {
+        let mut app = bound_app();
+        app.handle_key(key(KeyCode::Char('a')));
+        typed(&mut app, "first work");
+        let first = app.queue.view_ids()[0];
+        app.queue.start(first).unwrap();
+        app.handle_key(key(KeyCode::Char('L')));
+        app.handle_key(key(KeyCode::Char('a')));
+        typed(&mut app, "work on the fork");
+        let fork_row = app
+            .queue
+            .view()
+            .into_iter()
+            .find(|n| n.title == "work on the fork")
+            .expect("fork row");
+        let hand = app.queue.line_of(fork_row.id).expect("fork row has no line");
+        assert_eq!(app.queue.line(hand).unwrap().name, "rust-2");
+
+        // A hand-chosen line keeps its tasks: adding on the fork joins it.
+        app.handle_key(key(KeyCode::Char('a')));
+        typed(&mut app, "second on the fork");
+        let again = app
+            .queue
+            .view()
+            .into_iter()
+            .find(|n| n.title == "second on the fork")
+            .expect("second fork row");
+        assert_eq!(
+            app.queue.line_of(again.id),
+            Some(hand),
+            "the line chosen by hand did not answer its own task"
+        );
+
+        // Walking onto the running line forks again: one hand-picked line must
+        // not turn the busy-line rule off for every other line.
+        for _ in 0..8 {
+            if app.queue.focus() == Some(first) {
+                break;
+            }
+            app.handle_key(key(KeyCode::Up));
+        }
+        assert_eq!(app.queue.focus(), Some(first), "the cursor never reached the main row");
+        app.handle_key(key(KeyCode::Char('a')));
+        typed(&mut app, "parallel work on main");
+        let parallel = app
+            .queue
+            .view()
+            .into_iter()
+            .find(|n| n.title == "parallel work on main")
+            .expect("parallel row");
+        let forked = app.queue.line(parallel.line.unwrap()).expect("parallel line");
+        assert_eq!(
+            forked.name, "rust-3",
+            "the running line swallowed the task after another line was chosen by hand"
+        );
+        assert_eq!(forked.branch, "pearl/rust-3");
+    }
+}
+
+gwt! {
     given "a rust superproject discovers many work lines"
     when "the queue is drawn and the user opens l"
     then "the overview caps with +N more and the full line picker scrolls to the selected row" {
