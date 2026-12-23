@@ -2,13 +2,11 @@
 
 ## Dependencies
 
-- `pearl-provider` (with its `pearl-openai-chat-completions`,
-  `pearl-openai-responses`, `pearl-anthropic-messages`,
-  `pearl-gemini-generate-content`, and `pearl-protocols` crates), the
+- `pearl-provider` (its protocol crates and `pearl-protocols`), the
   `pearl-money` workspace (`pearl-price`, `pearl-balance`, `pearl-money`),
-  `pearl-clipboard`, `pearl-gwt`, `pearl-text`, `pearl-emacs`, and
-  `pearl-vim` are external repositories. Change one there first, then update this workspace's
-  dependency revision and `Cargo.lock`.
+  `pearl-clipboard`, `pearl-gwt`, `pearl-text`, `pearl-emacs` and `pearl-vim`
+  are external repositories. Change one there first, then update this
+  workspace's dependency revision and `Cargo.lock`.
 - Business crates depend only on `pearl-provider`; executables select a
   protocol through `pearl-protocols`.
 - `config/ci.toml` declares the layers of this repository's crates only.
@@ -55,12 +53,11 @@
 ## Debugging the UI
 
 - `pearl render --log <log> --width 100 --height 30 [--part all|screen|report|list]`
-  prints a screen of the restored log without opening a terminal or taking the
-  log's lease. Build and run it to see a change against the log a running
-  PEARL is writing.
+  prints a restored log's screen without a terminal or the log lease; run it
+  against a running PEARL's log to see a change.
 - `pearl_ui::snapshot(app, width, height)` and `snapshot_text` render the same
-  reading in memory; `pearl_ui::SurfaceFeed` is what the live `surface` host
-  tool reads after each drawn frame.
+  reading in memory; `pearl_ui::SurfaceFeed` is what the `surface` host tool
+  reads after each drawn frame.
 
 ## Commands
 
