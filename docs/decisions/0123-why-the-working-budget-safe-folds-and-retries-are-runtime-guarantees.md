@@ -4,7 +4,7 @@ Date: 2026-12-20
 
 ## Status
 
-Accepted. Amends [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). Amended by [124](0124-why-a-row-states-a-price-without-a-gate.md).
+Accepted. Amends [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). Amended by [124](0124-why-a-row-states-a-price-without-a-gate.md) and [147](0147-why-the-fold-point-is-fixed-at-three-eighths-of-the-window.md).
 
 ## Context
 

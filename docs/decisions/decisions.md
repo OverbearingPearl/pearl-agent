@@ -54,7 +54,7 @@
 | 0054 | [Why the family's crates live in repositories of their own](0054-why-the-family-s-crates-live-in-repositories-of-their-own.md) | Accepted |
 | 0055 | [Why a run may bind a loopback port](0055-why-a-run-may-bind-a-loopback-port.md) | Accepted. Amended by [87](0087-why-a-launch-may-reach-the-network.md). |
 | 0056 | [Why a settled row leaves a line, not its rounds](0056-why-a-settled-row-leaves-a-line.md) | Accepted |
-| 0057 | [Why a refusal moves the fold point](0057-why-a-refusal-moves-the-fold-point.md) | Accepted |
+| 0057 | [Why a refusal moves the fold point](0057-why-a-refusal-moves-the-fold-point.md) | Accepted. Amended by [147](0147-why-the-fold-point-is-fixed-at-three-eighths-of-the-window.md). |
 | 0058 | [Why the loop may add a round mark to a tool answer](0058-why-the-loop-may-add-a-round-mark-to-a-tool-answer.md) | Accepted |
 | 0059 | [Default scope honors gitignore](0059-default-scope-honors-gitignore.md) | Accepted |
 | 0060 | [Why a request stops at the row in hand](0060-why-a-request-stops-at-the-row-in-hand.md) | Accepted. Superseded on topic scoping by [138](0138-why-rows-are-flat-and-a-line-is-a-fixed-worktree.md). |
@@ -119,7 +119,7 @@
 | 0120 | [Why a worktree landing remembers what crossed](0120-why-a-worktree-landing-remembers-what-crossed.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0121 | [Why the prompt is short and the workspace is single](0121-why-the-prompt-is-short-and-the-workspace-single.md) | Accepted. Amended by [132](0132-why-every-topic-owns-a-git-worktree.md). Supersedes [15](0015-why-a-fan-out-copies-the-workspace.md), |
 | 0122 | [Why the embedding face is a crate in this workspace](0122-why-the-embedding-face-is-a-crate-in-this-workspace.md) | Accepted |
-| 0123 | [Why the working budget, safe folds and retries are runtime guarantees](0123-why-the-working-budget-safe-folds-and-retries-are-runtime-guarantees.md) | Accepted. Amends [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). Amended by [124](0124-why-a-row-states-a-price-without-a-gate.md). |
+| 0123 | [Why the working budget, safe folds and retries are runtime guarantees](0123-why-the-working-budget-safe-folds-and-retries-are-runtime-guarantees.md) | Accepted. Amends [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). Amended by [124](0124-why-a-row-states-a-price-without-a-gate.md) and [147](0147-why-the-fold-point-is-fixed-at-three-eighths-of-the-window.md). |
 | 0124 | [Why a row states a price without a gate](0124-why-a-row-states-a-price-without-a-gate.md) | Accepted. Amends [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0125 | [Why answers stream and the wait is read as ttft and tpot](0125-why-answers-stream-and-the-wait-is-read-as-ttft-and-tpot.md) | Accepted. Supersedes [116](0116-why-gemini-starts-with-generatecontent.md). Amended by [126](0126-why-stream-is-the-provider-s-one-method.md). |
 | 0126 | [Why stream is the provider's one method](0126-why-stream-is-the-provider-s-one-method.md) | Accepted. Amends [125](0125-why-answers-stream-and-the-wait-is-read-as-ttft-and-tpot.md); supersedes [9](0009-why-one-provider-interface.md). |
@@ -143,3 +143,4 @@
 | 0144 | [Why a log entry is packed only when the stored form is shorter](0144-why-a-log-entry-is-packed-only-when-the-stored-form-is-shorter.md) | Accepted |
 | 0145 | [Why a node id is minted from a process-local seed](0145-why-a-node-id-is-minted-from-a-process-local-seed.md) | Accepted |
 | 0146 | [Why the surface paints cells directly on its hot path](0146-why-the-surface-paints-cells-directly-on-its-hot-path.md) | Accepted |
+| 0147 | [Why the fold point is fixed at three eighths of the window](0147-why-the-fold-point-is-fixed-at-three-eighths-of-the-window.md) | Accepted. Amends [57](0057-why-a-refusal-moves-the-fold-point.md) and [123](0123-why-the-working-budget-safe-folds-and-retries-are-runtime-guarantees.md). |

@@ -199,11 +199,13 @@ be confused.
 
 ### Line picker
 
-`l` opens the list of work lines. It shows the default marker, active target,
-worktree state, branch, row count and plain `git merge <branch>` hint. `Enter`
-makes the highlighted line the target for new tasks; `m` moves the focused row
-to that line. Moving changes queue membership only -- commits already made stay
-on the old branch, and a running row is refused until it settles.
+`l` opens the list of work lines. It shows the view rows, active target,
+worktree state, branch, row count and plain `git merge <branch>` hint. Bare
+digits pick a numbered row directly; `Enter` chooses the highlighted one. `m`
+moves the focused row to the chosen line. Moving changes queue membership only
+-- commits already made stay on the old branch, and a running row is refused
+until it settles. A line created by the surface is reclaimed with its worktree
+and branch once its work has merged and no row on it is still active.
 
 ### Pending line
 
@@ -323,8 +325,9 @@ observed between its estimate and the billed `prompt_tokens`.
 
 The first line of every round after the first: `[the room: 16% of the point,
 24.3k of 150.0k]`, the share against the point and the numbers behind it.
-The point is the human's trigger and the tip is four fifths of it
-(`TIP = 0.8`); the rest of the room is what a round of tool output needs.
+The point is the fixed three-eighths share of the window and the tip is four
+fifths of it (`TIP = 0.8`); the rest of the room is what a round of tool output
+needs.
 Above the tip the line grows into the instruction to fold now, so the model
 sees the wall before it is against it rather than after.
 

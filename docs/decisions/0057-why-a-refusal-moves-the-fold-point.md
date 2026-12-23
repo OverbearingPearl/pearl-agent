@@ -4,7 +4,7 @@ Date: 2026-12-04
 
 ## Status
 
-Accepted
+Accepted. Amended by [147](0147-why-the-fold-point-is-fixed-at-three-eighths-of-the-window.md).
 
 ## Context
 

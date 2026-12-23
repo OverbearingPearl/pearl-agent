@@ -394,7 +394,7 @@ and once it is absolute, `~` can shorten it.
 
 `:` keeps its place beside the settings keys: `m`/`e`/`w` step a ladder and
 `M`/`E`/`W` open it to choose from, and `:` is the way to name a value off it --
-another house's model, a window of 90000, or `trigger`, which has no ladder.
+another house's model or a window of 90000.
 
 ### No pane focus: every key names its window
 
@@ -558,7 +558,8 @@ that exists in English and not in Chinese is a key the Chinese reader never
 finds, and keeping them side by side is what makes that a compile-shaped
 mistake rather than a translation someone forgets. That makes the screen taller
 than a terminal, so it scrolls with the same moving keys and says where it is;
-any other key closes it.
+the footer names the close key for the style in use (`C-g` in emacs, `⎋`
+otherwise), and any other key closes it too.
 
 m, e and w are in help and not in the row: the header prints each reading with
 its key beside it, so a knob is learned where its number is, and the row stays
@@ -956,7 +957,7 @@ bill always carried the price; what it never carried was the fall, which is
 the part a person can act on. The notice does not fire on a round that had no
 cache to lose -- a task's first request is billed whole by design, and so is
 the round after a fold of either kind and the retry after a refused request
-trimmed to budget, because each of them rewrote the head of the conversation:
+trimmed to the fold point, because each of them rewrote the head of the conversation:
 the first reading of the new shape is the baseline the rounds after it are
 compared against, and a notice that names a designed cost twice is a notice
 that teaches the human to stop reading notices.
@@ -1037,12 +1038,12 @@ for an answer that is still unwritten.
 
 ### A refusal moves the fold point
 
-The point in force is `min(window × trigger, budget)` (ADR 123), and the window is the human's to set for
-a model that cannot be asked how much it takes without spending a request on
-the question. So a window set too large is not a preference the loop can
-honour: it is a request that comes back refused, after the whole prompt has been
-paid for and none of it answered -- and a row that then folds and asks again
-pays for the first prompt twice.
+The point in force is the fixed three-eighths share of the window (ADR 147),
+and the window is the human's to set for a model that cannot be asked how much
+it takes without spending a request on the question. So a window set too large
+is not a preference the loop can honour: it is a request that comes back
+refused, after the whole prompt has been paid for and none of it answered --
+and a row that then folds and asks again pays for the first prompt twice.
 
 A refusal for length is therefore kept. It is the only reading of the endpoint's
 real window that is not a guess, so the fold point moves to half of it for
@@ -1301,7 +1302,7 @@ report: motion is asked first, and it is the layer that names its own chords.
 ### The status bar is the control panel
 
 Every reading that has a key names it beside itself:
-`deepseek-reasoner (m|M)⋮ low (e|E)⋮ 48k/128k ⅞ (w|W)⋮ folded 1x`, and the
+`deepseek-reasoner (m|M)⋮ low (e|E)⋮ 48k/128k ⅜ (w|W)⋮ folded 1x`, and the
 money closes the
 row in `↑601.2k+540.0k ↓17.7k 2m30s`, spelled exactly as a task's row spells
 it: the prompt split into what was new and what the cache handed back, then
@@ -1313,15 +1314,14 @@ from the left, and everything after it used to fall off the end with it -- but
 it does yield to the names: a row with no room for both keeps the window and the way
 out of a mode, gives up the bill's time before the bill, and the bill before
 either name. The window is stated as what it is: `48k/128k` is how full the page
-is against the ceiling `w` and `W` change, and the share is where the
-context work starts against that ceiling -- the smaller of the trigger's own
-share and the working budget -- spelled as the fraction it is. Told as `48k→96k` the row read as two ceilings and left the key that
-moves one of them pointing at a number it does not move; a person reading `128k`
+is against the ceiling `w` and `W` change, and the share is where history folds
+against that ceiling -- a fixed three eighths of it, spelled as the fraction it
+is. Told as `48k→96k` the row read as two ceilings and left the key that moves
+one of them pointing at a number it does not move; a person reading `128k`
 beside `w/W` knows which number the key is for. The share is a fraction rather
-than a percentage because the trigger is typed as a decimal -- `⅞` is `0.875`
-and `38%` is not, and a reading that rounds the knob names a value nobody set --
-and because a glyph costs two columns where a percentage costs six on a row with
-none to spare.
+than a percentage because `⅜` is the exact invariant; `38%` would name a
+rounded number nobody set -- and because a glyph costs two columns where a
+percentage costs six on a row with none to spare.
 
 One rule for all three settings: the lowercase letter steps to the next value,
 the uppercase letter opens the values to choose between. No count
@@ -1344,7 +1344,7 @@ snapshot cloned per row.
 ### Configuration is a live edit
 
 `Settings` is a handle like the queue: the surface and the runner hold the
-same one. `:` opens a line and `model`, `effort`, `window`, `trigger`,
+same one. `:` opens a line and `model`, `effort`, `window`,
 `keys`, `dialect`, `refused` or `tests` changes it; the next request reads the
 new values, so nothing is restarted and no file is edited. The models to choose between are the human's list, not a
 table in the code: `models` numbers it, `add <endpoint> <model>` appends a row,
@@ -1485,31 +1485,34 @@ Both entry points build their knobs the same way: the house's models seeded,
 the kept file read over them, the result handed to the agent. A one-shot run
 that built its own defaults would answer a different question from the one
 the human configured, and the file is the only statement of what that was. The
-window and the fold fraction live here rather than in `FoldPolicy`, which
-keeps only what a fold retains — one source of truth, and the fold's own budget
-is scaled to the window in force so a small window can still reclaim room. A
-status line above the keys names the model, the effort, and the window with
-the share of it the history folds at.
+window lives here rather than in `FoldPolicy`, which keeps only what a fold
+retains — one source of truth, and the fold's own tail budget is scaled to the
+window in force so a small window can still reclaim room. A status line above
+the keys names the model, the effort, and the window with the share of it the
+history folds at.
 
-The default fraction is 0.875, so a 128k window's own share is 112k, and the
-default budget of 32k is what binds: context work starts at 32k. The share is
-late because a stable prefix is cheap to carry through a provider cache, while
-rewriting the conversation head is paid in full; the window still keeps a
-reserve for the answer and the next round. The reading on the row states the
-point in force as a share of the window -- `¼` at the defaults -- so the
-number the human sees is the number the loop folds and trims at.
+The fold share is fixed at three eighths, so a 128k window folds at 48k. The
+share is late because a stable prefix is cheap to carry through a provider
+cache, while rewriting the conversation head is paid in full; the window still
+keeps a reserve for the answer and the next round. The reading on the row
+states the point in force as a share of the window -- `⅜` at every window -- so
+the number the human sees is the number the loop folds and trims at.
 
 A row is not stopped by a count, a bill, or an estimate. The loop had four of
 those -- `rounds`, `budget`, `plan`, `ceiling` -- and each one was a number a
 machine wrote about work it could not measure, paid for with a keypress the
 human made without knowing what the next round would do. The knob that remains
-is the window: `w` and `W` move it, `trigger` sets the share the history folds
-at, and the point in force is the smaller of that product and the `budget`
-ADR 123 keeps as a working-context target.
+is the window: `w` and `W` move it, and history folds at a fixed three eighths
+of it. A refusal for length still teaches the loop a hidden ceiling and moves
+the fold point to half of it (ADR 57), but that is a runtime safety bound, not
+a second human-facing knob.
 
-`plan <n>`, `rounds <n>`, `fold <model>` and `timeout <n>` are gone, and the
-file that named them is read by a launch that ignores what it does not know.
-`budget <n>` came back with ADR 123 as the working-context target. The harness no longer asks a row to price itself or retries an answer without a plan. The first message is the work and its answer is the answer.
+`plan <n>`, `rounds <n>`, `fold <model>` and `timeout <n>` are gone, and so are
+`trigger` and `budget`. A launch skips old config lines that carry them instead
+of failing the file, and typing either at `:` says the fold point is fixed at
+3/8 of the window. The harness no longer asks a row to price itself or retries
+an answer without a plan. The first message is the work and its answer is the
+answer.
 
 
 A command still has a bound, because a shell command can run for a day:
