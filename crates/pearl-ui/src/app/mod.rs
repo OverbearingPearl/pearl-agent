@@ -1901,7 +1901,11 @@ impl App {
                 && self
                     .queue
                     .with_task(id, |node| node.and_then(|n| n.result.as_ref()).is_some());
-            if !changed || !settled(state) || wrote {
+            // A cancelled row keeps the cursor too: `R` retries it from
+            // where it stands, and a cursor that ran on to the next row made
+            // the retry land on someone else's work or be refused outright.
+            let retryable = changed && state == NodeState::Cancelled;
+            if !changed || !settled(state) || wrote || retryable {
                 if let Some(at) = self.queue.position_in(scope, id) {
                     self.cursor_at = Some((id, at));
                 }
