@@ -4033,6 +4033,57 @@ fn the_big_c_key_says_so_when_nothing_waits() {
 }
 
 #[rstest]
+fn c_dropping_the_last_row_of_a_line_keeps_the_cursor_on_that_line() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let other = queue.add_line(pearl_core::Line::new(
+        "tokenizer",
+        "/work/rust/vendored/tks",
+        "/work/rust/vendored/tks",
+        "pearl/tokenizer",
+        "abc",
+        true,
+    ));
+    let (first, _) = queue
+        .place(
+            pearl_core::Request::task("first").with_line(queue.default_line()),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    let (last, _) = queue
+        .place(
+            pearl_core::Request::task("last").with_line(queue.default_line()),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    let (other_row, _) = queue
+        .place(
+            pearl_core::Request::task("other").with_line(other),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    for row in [first, last, other_row] {
+        queue.start(row).unwrap();
+        queue.complete(row, "done").unwrap();
+    }
+    queue.focus_on(last).unwrap();
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char('c')));
+
+    assert_eq!(
+        app.queue.focus(),
+        Some(first),
+        "c jumped to another line instead of staying on the current line"
+    );
+    assert_eq!(
+        app.queue.line_of(first),
+        Some(app.queue.default_line()),
+        "the cursor left the current line"
+    );
+}
+
+#[rstest]
 fn a_cancelled_row_keeps_the_cursor_so_r_retries_it() {
     let (queue, ids) = rows(&["first", "second"]);
     queue.start(ids[0]).unwrap();

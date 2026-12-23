@@ -2495,19 +2495,51 @@ impl Tree {
         if !node.is_settled() {
             return Err(Verb::Drop.wrong_state(id, node.state));
         }
+        let line = node.line.or(self.default_line);
         let shown = self.visible_ids();
         let at = shown.iter().position(|row| *row == id);
         self.order.retain(|row| *row != id);
         self.nodes.remove(&id);
         if self.focus == Some(id) {
-            self.focus = at
-                .and_then(|i| {
-                    shown
-                        .get(i + 1)
-                        .or_else(|| i.checked_sub(1).and_then(|before| shown.get(before)))
-                        .copied()
-                })
-                .or_else(|| self.order.last().copied());
+            // Dropping a row keeps the cursor on the same line when that line
+            // still has rows: next row first, then the previous one. Only when
+            // the line emptied does the cursor move to its header.
+            let same_line = |row: NodeId| {
+                self.nodes
+                    .get(&row)
+                    .and_then(|node| node.line.or(self.default_line))
+                    == line
+            };
+            let next = at.and_then(|i| {
+                shown
+                    .get(i + 1..)
+                    .and_then(|after| after.iter().copied().find(|row| same_line(*row)))
+            });
+            let previous = at.and_then(|i| {
+                shown
+                    .get(..i)
+                    .and_then(|before| before.iter().rev().copied().find(|row| same_line(*row)))
+            });
+            if let Some(row) = next.or(previous) {
+                self.focus = Some(row);
+                self.focus_line = None;
+            } else if let Some(line) =
+                line.filter(|line| self.lines.iter().any(|held| held.id == *line))
+            {
+                self.focus = None;
+                self.focus_line = Some(line);
+            } else {
+                self.focus = at
+                    .and_then(|i| {
+                        shown
+                            .get(i + 1)
+                            .or_else(|| i.checked_sub(1).and_then(|before| shown.get(before)))
+                            .copied()
+                            .filter(|row| self.nodes.contains_key(row))
+                    })
+                    .or_else(|| self.order.last().copied());
+                self.focus_line = None;
+            }
         }
         self.list_epoch = self.list_epoch.wrapping_add(1);
         Ok(vec![Event::Withdrawn { id }])

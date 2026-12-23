@@ -148,8 +148,10 @@ for one second.
 - `␠` pauses or starts a row. A just-written row waits in `⋄` until released.
 - `!` lets every stopped row go on: paused rows and waiting questions resume,
   while `⋄` rows you wrote and never started stay where they are.
-- `c` cancels a live row; on a finished row it withdraws it from the list. The
-  line's branch and worktree are untouched: no branch is deleted and nothing is
+- `c` cancels a live row; on a finished row it withdraws it from the list.
+  When that row held the cursor, the cursor stays on the same line: the next
+  row on the line, else the previous one, else the line's header. The line's
+  branch and worktree are untouched: no branch is deleted and nothing is
   merged for you. `q` leaves at once when nothing is running, starts a graceful
   stop while a row is in flight, and a second `q` forces the exit.
 - `⇧⏎` breaks a paragraph (`M-⏎`, `C-j` in emacs); `Tab` gives the keys back to

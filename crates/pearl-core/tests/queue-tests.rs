@@ -651,6 +651,72 @@ fn given_rows_grouped_by_line_when_the_focused_row_is_withdrawn_then_focus_takes
 }
 
 #[rstest]
+fn given_a_focused_settled_row_when_withdrawn_then_focus_stays_on_the_same_line() {
+    let q = Queue::new();
+    let default = q.default_line();
+    let other = q.add_line(Line::new(
+        "other",
+        "/r",
+        "/r-other",
+        "pearl/other",
+        "",
+        true,
+    ));
+    let (a, _) = q
+        .place(Request::task("a").with_line(default), Position::Last)
+        .unwrap();
+    let (b, _) = q
+        .place(Request::task("b").with_line(default), Position::Last)
+        .unwrap();
+    let (c, _) = q
+        .place(Request::task("c").with_line(other), Position::Last)
+        .unwrap();
+    let (d, _) = q
+        .place(Request::task("d").with_line(other), Position::Last)
+        .unwrap();
+    for row in [a, b, c, d] {
+        q.start(row).unwrap();
+        q.complete(row, "done").unwrap();
+    }
+
+    q.focus_on(a).unwrap();
+    q.withdraw(a).unwrap();
+    assert_eq!(
+        q.focus(),
+        Some(b),
+        "dropping a row took the cursor off the next row of its line"
+    );
+
+    // `b` is the last row on the default line, but `c` follows it in display
+    // order. Dropping `b` must move to the line header, not onto `c`.
+    q.focus_on(b).unwrap();
+    q.withdraw(b).unwrap();
+    assert_eq!(q.focus(), None, "the cursor jumped to another line");
+    assert_eq!(
+        q.focus_line(),
+        Some(default),
+        "emptying a line did not leave the cursor on its header"
+    );
+
+    q.focus_on(c).unwrap();
+    q.withdraw(c).unwrap();
+    assert_eq!(
+        q.focus(),
+        Some(d),
+        "dropping a row did not prefer the next row on its own line"
+    );
+
+    q.focus_on(d).unwrap();
+    q.withdraw(d).unwrap();
+    assert_eq!(q.focus(), None);
+    assert_eq!(
+        q.focus_line(),
+        Some(other),
+        "the emptied line's header did not take the cursor"
+    );
+}
+
+#[rstest]
 fn given_an_established_default_line_when_it_is_read_then_the_revision_does_not_move() {
     let q = Queue::new();
     q.set_default_line("/r", "/r", "main", "abc");

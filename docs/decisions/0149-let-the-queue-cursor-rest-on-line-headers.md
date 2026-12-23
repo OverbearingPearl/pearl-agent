@@ -47,7 +47,10 @@ sibling only when the cursor is on one of its rows; resting on its header is an
 explicit choice that keeps the line's own queue.
 
 Because the header is a real item, the window no longer pulls it in: stepping
-up to a header leaves it on screen as an ordinary focused item. There is no
+up to a header leaves it on screen as an ordinary focused item. When `c`
+withdraws the focused settled row, the cursor stays on the same line if that
+line still has rows, preferring the next row and then the previous one, and
+moves onto the line's header only when the line has emptied. There is no
 global current-line state left to keep in step.
 
 ## Consequences
