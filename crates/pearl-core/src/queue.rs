@@ -14,6 +14,23 @@ use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, MutexGuard};
 
+/// One answer's reading, as a number a carrier can be compared against.
+///
+/// It is written by hand rather than taken from the standard library so two
+/// builds read the same log the same way: FNV-1a over the answer's bytes, and
+/// zero when the row has no answer yet.
+fn reading(node: &Node) -> u64 {
+    let Some(answer) = node.result.as_deref() else {
+        return 0;
+    };
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in answer.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
 /// Whether two repository paths name the same directory. Equal strings answer
 /// without touching the filesystem; otherwise the real paths are compared, so
 /// a symlink or trailing slash still finds the line that already names it.
@@ -893,6 +910,71 @@ impl Queue {
             node.carried_from = Some(row);
         }
         Ok((id, events))
+    }
+
+    /// Open a held carrier on every line `row`'s answer points at.
+    ///
+    /// Nothing is paid here: each carrier lands held and waits for `␠`. The
+    /// emission is idempotent per (source, line, answer): a carrier that
+    /// already holds this reading is left alone, one holding an older reading
+    /// is cancelled and withdrawn first, and a line that already has another
+    /// source's carrier is skipped so the line never collects a pile.
+    pub fn carry_offers(&self, row: NodeId) -> Result<Vec<Event>> {
+        let (node, lines, rev) = {
+            let read = self.tree();
+            let Some(node) = read.nodes.get(&row).cloned() else {
+                return Err(QueueError::Unknown(row));
+            };
+            let lines = read.lines.clone();
+            let rev = reading(&node);
+            (node, lines, rev)
+        };
+        let offered = crate::carry::offers(&node, &lines);
+        let mut out = Vec::new();
+        for offer in offered {
+            let mut stale: Vec<NodeId> = Vec::new();
+            let mut held = false;
+            {
+                let read = self.tree();
+                for other in read.nodes.values() {
+                    if other.carried_from != Some(row)
+                        || other.line.or(read.default_line) != Some(offer.line)
+                    {
+                        continue;
+                    }
+                    if other.carried_rev == Some(rev) || other.is_settled() {
+                        // Already read, or already sent and done: one carrier
+                        // per source per line is enough.
+                        held = true;
+                    } else {
+                        stale.push(other.id);
+                    }
+                }
+                // One machine-opened carrier per line: another source already
+                // waiting there is enough for a human to read.
+                let busy = read.nodes.values().any(|other| {
+                    other.carried_from.is_some_and(|from| from != row)
+                        && other.held
+                        && other.line.or(read.default_line) == Some(offer.line)
+                });
+                if busy {
+                    continue;
+                }
+            }
+            for old in stale {
+                let _ = self.cancel(old);
+                let _ = self.withdraw(old);
+            }
+            if held {
+                continue;
+            }
+            let (id, events) = self.carry_to(row, offer.line, offer.title)?;
+            if let Some(node) = self.tree().nodes.get_mut(&id) {
+                node.carried_rev = Some(rev);
+            }
+            out.extend(events);
+        }
+        Ok(out)
     }
 
     /// Open a resolve row after a row, on the same line: it follows work that

@@ -225,6 +225,11 @@ pub struct Node {
     /// read what it carries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub carried_from: Option<NodeId>,
+    /// Which reading of the source's answer this carrier holds. A carrier is
+    /// opened once per (source, line, answer); when the source settles again
+    /// with different words the old carrier is withdrawn and a new one opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carried_rev: Option<u64>,
     /// A row Pearl opened to resolve a merge or sync conflict.
     #[serde(default, skip_serializing_if = "is_false")]
     pub resolve: bool,
@@ -269,6 +274,7 @@ impl Node {
             handover: None,
             opened_after: None,
             carried_from: None,
+            carried_rev: None,
             resolve: false,
             held: false,
         }

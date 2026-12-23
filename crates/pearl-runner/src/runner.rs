@@ -2229,6 +2229,9 @@ impl<P: Provider + Sync> Runner<P> {
                 }
             }
             self.queue.complete(id, said)?;
+            // The answer now names work on other lines: open a held carrier on
+            // each. Nothing is paid -- a carrier waits for `␠` on purpose.
+            let _ = self.queue.carry_offers(id);
             return Ok(RowStep::Ran(id));
         }
     }

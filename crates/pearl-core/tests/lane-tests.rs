@@ -150,3 +150,79 @@ gwt! {
         assert_eq!(q.len(), before);
     }
 }
+
+gwt! {
+    given "an answer on one line that names another line's worktree"
+    when "its offers are carried"
+    then "a held carrier opens there once and a second reading opens nothing" {
+        let q = Queue::new();
+        let beta = q.add_line(Line::new("beta", "/r", "/r-beta", "beta", "", true));
+        let (source, _) = q.place(Request::task("the source"), Position::Last).unwrap();
+        q.start(source).unwrap();
+        q.complete(source, "the fix is in /r-beta now").unwrap();
+        let first = q.carry_offers(source).unwrap();
+        assert!(first.iter().any(|e| matches!(e, pearl_core::Event::Appended { .. })));
+        let carriers: Vec<_> = q
+            .view()
+            .into_iter()
+            .filter(|n| n.carried_from == Some(source))
+            .collect();
+        assert_eq!(carriers.len(), 1);
+        assert_eq!(q.line_of(carriers[0].id), Some(beta));
+        assert!(carriers[0].held);
+        assert!(q.carry_offers(source).unwrap().is_empty());
+        assert_eq!(
+            q.view()
+                .into_iter()
+                .filter(|n| n.carried_from == Some(source))
+                .count(),
+            1
+        );
+    }
+}
+
+gwt! {
+    given "a carrier whose source settled again with different words"
+    when "its offers are carried again"
+    then "the old held carrier is withdrawn and one fresh carrier stands" {
+        let q = Queue::new();
+        let beta = q.add_line(Line::new("beta", "/r", "/r-beta", "beta", "", true));
+        let (source, _) = q.place(Request::task("the source"), Position::Last).unwrap();
+        q.start(source).unwrap();
+        q.complete(source, "first reading of /r-beta").unwrap();
+        q.carry_offers(source).unwrap();
+        q.retry(source).unwrap();
+        q.start(source).unwrap();
+        q.complete(source, "second reading of /r-beta").unwrap();
+        q.carry_offers(source).unwrap();
+        let carriers: Vec<_> = q
+            .view()
+            .into_iter()
+            .filter(|n| n.carried_from == Some(source))
+            .collect();
+        assert_eq!(carriers.len(), 1, "the old carrier should be gone");
+        assert_eq!(q.line_of(carriers[0].id), Some(beta));
+        assert!(carriers[0].held);
+        assert_eq!(carriers[0].title.is_empty(), false);
+    }
+}
+
+gwt! {
+    given "a line that already holds another source's carrier"
+    when "a second source names that line"
+    then "no second carrier piles onto the line" {
+        let q = Queue::new();
+        let _beta = q.add_line(Line::new("beta", "/r", "/r-beta", "beta", "", true));
+        let (a, _) = q.place(Request::task("a"), Position::Last).unwrap();
+        q.start(a).unwrap();
+        q.complete(a, "work stays in /r-beta").unwrap();
+        q.carry_offers(a).unwrap();
+        let (_b, _) = q.place(Request::task("b"), Position::Last).unwrap();
+        let (c, _) = q.place(Request::task("c"), Position::Last).unwrap();
+        q.start(c).unwrap();
+        q.complete(c, "also /r-beta").unwrap();
+        let before = q.view().len();
+        q.carry_offers(c).unwrap();
+        assert_eq!(q.view().len(), before, "the line already has a carrier");
+    }
+}
