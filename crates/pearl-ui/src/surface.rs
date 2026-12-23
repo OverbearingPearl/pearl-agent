@@ -639,8 +639,8 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
 }
 
 /// One numbered row inside the picker card. The `Pick::Lines` rows already
-/// carry the target star from their own text, so this renderer does not add
-/// a second mark beside them.
+/// carry their owner prefix in their own text, so this renderer adds no mark
+/// beside them.
 #[allow(clippy::too_many_arguments)]
 fn picker_body_line(
     number: usize,

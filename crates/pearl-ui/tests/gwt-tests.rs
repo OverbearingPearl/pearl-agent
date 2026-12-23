@@ -2,7 +2,7 @@
 //! submodule line without knowing git, and always knows where new work goes.
 
 use crossterm::event::KeyCode;
-use pearl_core::{Line, NodeState, Position, Queue, Request};
+use pearl_core::{Line, Position, Queue, Request};
 use pearl_gwt::gwt;
 use pearl_ui::{App, Mode, key, screen};
 
@@ -77,7 +77,7 @@ gwt! {
         assert!(after_l.contains("line:rust-2"), "the new line is nowhere on screen after L:\n{after_l}");
         assert!(app.notice.as_deref().unwrap_or_default().contains("⏎ adds it"), "empty target line has no hint: {:?}", app.notice);
         assert!(after_l.contains("view:all lines"), "the queue did not show every line:\n{after_l}");
-        assert!(after_l.contains("*⑂ line:rust-2") || after_l.contains("* ▾ ⑂ line:rust-2"), "the target line is not marked as where new work goes:\n{after_l}");
+        assert!(after_l.contains("❯ ▾ ⑂ line:rust-2"), "the target line is not marked as where new work goes:\n{after_l}");
         let Mode::Input(draft) = &app.mode else {
             panic!("L did not open a draft on the line it just forked");
         };
@@ -115,7 +115,7 @@ gwt! {
         assert!(notice.contains("moved focused row to line rust"), "{notice}");
         app.handle_key(key(KeyCode::Char('l')));
         app.handle_key(key(KeyCode::Enter));
-        assert!(app.active_line.is_some());
+        assert_eq!(app.queue.focus_line(), Some(app.queue.default_line()));
         assert!(app.notice.as_deref().unwrap_or_default().contains("focused line:"));
     }
 }
@@ -151,12 +151,17 @@ gwt! {
         assert!(drawn.contains("line:rust-2") && drawn.contains("line:pearl-agent"), "lines missing from overview:\n{drawn}");
         assert!(drawn.contains("▾ ⑂ line:pearl-agent") && drawn.contains("serial queue"), "expanded serial queue missing:\n{drawn}");
         app.queue.complete(first, "done").unwrap();
+        // The cursor is still on the auto-routed row, so the next `a` belongs
+        // to that line unless the human jumps back with `l`. The target is the
+        // cursor, not a hidden global "current line".
+        app.handle_key(key(KeyCode::Char('l')));
+        app.handle_key(key(KeyCode::Char('1')));
         app.handle_key(key(KeyCode::Char('a')));
         typed(&mut app, "普通追问不点名子模块");
         let rows = app.queue.view();
         let plain = rows.iter().find(|n| n.title == "普通追问不点名子模块").expect("plain row");
         let line = app.queue.line(plain.line.unwrap()).expect("plain line");
-        assert_eq!(line.name, "rust", "implicit task after auto routing must return to default line");
+        assert_eq!(line.name, "rust", "the task did not follow the cursor back to the default line");
         let all = screen(&app, 150, 40);
         for needle in ["view:all", "▾ ⑂ line:rust", "▾ ⑂ line:rust-2", "▾ ⑂ line:pearl-agent", "first work", "second parallel work", "fix pearl-agent tests"] {
             assert!(all.contains(needle), "all-lines view missing {needle}:\n{all}");
@@ -272,7 +277,7 @@ gwt! {
         let notice = app.notice.clone().unwrap_or_default();
         assert!(notice.contains("auto line:tokenizer"), "{notice}");
 
-        app.active_line = Some(app.queue.default_line());
+        app.queue.focus_line_on(app.queue.default_line()).unwrap();
         app.handle_key(key(KeyCode::Char('a')));
         typed(&mut app, "support tokenizer streaming");
         let rows = app.queue.view();

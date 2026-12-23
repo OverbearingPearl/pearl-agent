@@ -306,8 +306,8 @@ const VERBS: &[Verb] = &[
         keys: "a",
         row: Some("a add"),
         tail: false,
-        en: "add a task after the focused row; the row waits for ␠ to start it",
-        zh: "在光标所在行之后加一个任务；新行等着，按 ␠ 才开始",
+        en: "add a task on the line under the cursor, after the focused row when it rests on one; the row waits for ␠ to start it",
+        zh: "在光标所在的工作线加一个任务；光标停在任务行上时插在该行之后，新行等着按 ␠ 才开始",
     },
     Verb {
         group: "start",
@@ -370,8 +370,8 @@ const VERBS: &[Verb] = &[
         keys: "i",
         row: Some("i first"),
         tail: false,
-        en: "put a task at the front of the list; the new row waits for ␠",
-        zh: "把任务放到列表最前面；新行等 ␠ 才跑",
+        en: "put a task at the front of the list on the line under the cursor; the new row waits for ␠",
+        zh: "在光标所在的工作线把任务放到列表最前面；新行等 ␠ 才跑",
     },
     Verb {
         group: "work",
@@ -386,16 +386,16 @@ const VERBS: &[Verb] = &[
         keys: "l",
         row: Some("l lines"),
         tail: false,
-        en: "open the work-line picker: Enter aims new tasks at a line, `m` moves the focused row onto it, `c` copies it as a held carrier; shows owner, state, worktree, branch, row count and merge hint",
-        zh: "打开工作线选择器：回车把新任务指向该线，`m` 把当前行移动到该线，`c` 复制为待发副本；显示归属、状态、worktree、分支、行数和合并提示",
+        en: "open the work-line picker: Enter puts the cursor on that line's header so new tasks join it, `m` moves the focused row onto it, `c` copies it as a held carrier; shows owner, state, worktree, branch, row count and merge hint",
+        zh: "打开工作线选择器：回车把光标移到该线行首、新任务随之归入该线，`m` 把当前行移动到该线，`c` 复制为待发副本；显示归属、状态、worktree、分支、行数和合并提示",
     },
     Verb {
         group: "work",
         keys: "L",
         row: Some("L new line"),
         tail: false,
-        en: "fork a numbered sibling work line from the active or focused line and open the add draft on it; the runner creates its worktree on first use and never on the UI thread",
-        zh: "从当前或光标所在工作线 fork 一条编号兄弟线并直接进入它的添加草稿；runner 在首次运行时创建 worktree，UI 线程不做 git/IO",
+        en: "fork a numbered sibling work line from the line under the cursor and open the add draft on it; the runner creates its worktree on first use and never on the UI thread",
+        zh: "从光标所在工作线 fork 一条编号兄弟线并直接进入它的添加草稿；runner 在首次运行时创建 worktree，UI 线程不做 git/IO",
     },
     Verb {
         group: "set",
@@ -1063,13 +1063,6 @@ pub struct App {
     /// frame. A task that settles has to be noticed once: noticed twice it
     /// would drag the cursor off the answer the human is reading.
     seen: Option<(NodeId, pearl_core::NodeState)>,
-    /// The line new tasks go to; `None` follows the focused row.
-    pub active_line: Option<NodeId>,
-    /// The line the human last chose by hand (`L`, or `Enter` in `l`). Only
-    /// this line keeps its tasks when it is running: every other busy line is
-    /// still forked by `auto_line_for`, so one hand-picked line cannot shut the
-    /// busy-line fork out for the rest of the session.
-    pub explicit_line: Option<NodeId>,
     /// Repositories a new line can target: (name, absolute path).
     pub line_repos: Vec<(String, std::path::PathBuf)>,
     /// Which queued-row layout line groups are shown in.
@@ -1082,9 +1075,6 @@ pub struct App {
     /// still match, the row has not moved, so a frame skips the O(n) position
     /// scan that only exists to keep `cursor_at` honest.
     cursor_epoch: Option<(u64, pearl_core::RowsShown)>,
-    /// Row focused by an automatic (text-routed or forked) placement; the next
-    /// plain `a` does not inherit this line until the user navigates.
-    auto_placed: Option<NodeId>,
     pub quit: bool,
     /// The human asked to leave while a row was still running: the runner
     /// stops taking new work and this surface exits once the row in flight
@@ -1191,14 +1181,11 @@ impl App {
             cards: Vec::new(),
             keys_capable: false,
             seen: None,
-            active_line: None,
-            explicit_line: None,
             line_repos: Vec::new(),
             line_view: LineView::All,
             flash: pearl_tui::Flash::default(),
             cursor_at: None,
             cursor_epoch: None,
-            auto_placed: None,
             quit: false,
             stopping: false,
         }
@@ -1705,20 +1692,29 @@ impl App {
         })
     }
 
-    /// The line whose worktree the focused row works in, falling back to the
-    /// active line and then the default line when nothing is focused. The
-    /// default is read without creating one, so drawing an empty queue cannot
-    /// move its revision.
+    /// The line the cursor is on: the line whose header holds the cursor, or
+    /// the line of the focused row. Falls back to the default line when the
+    /// queue has no cursor yet. The default is read without creating one, so
+    /// drawing an empty queue cannot move its revision.
     pub fn display_line(&self) -> Option<pearl_core::Line> {
-        self.focused()
-            .and_then(|id| self.queue.line_of(id))
+        self.cursor_line()
             .and_then(|id| self.queue.line(id))
-            .or_else(|| self.active_line.and_then(|id| self.queue.line(id)))
             .or_else(|| {
                 self.queue
                     .default_line_if_any()
                     .and_then(|id| self.queue.line(id))
             })
+    }
+
+    /// The line under the cursor, without falling back. The cursor is either
+    /// on a line header or on a row, and either one names its line.
+    pub(crate) fn cursor_line(&self) -> Option<NodeId> {
+        if let Some(line) = self.queue.focus_line() {
+            if self.queue.has_line(line) {
+                return Some(line);
+            }
+        }
+        self.focused().and_then(|id| self.queue.line_of(id))
     }
 
     /// The newly created line while its one-second flash is still alive.
@@ -1738,11 +1734,10 @@ impl App {
             .and_then(|id| id.parse().ok())
     }
 
-    /// A short line marker for the queue rule: focused line, plus the active
-    /// target when new tasks are aimed at a different line.
+    /// A short line marker for the queue rule: the line under the cursor and
+    /// how many lines the queue carries.
     pub fn line_banner(&self) -> Option<String> {
         let shown = self.display_line()?;
-        let target = self.target_line_if_any();
         let pending = shown.path.is_empty() && !shown.branch.is_empty();
         let worktree = if pending {
             String::from("pending")
@@ -1763,22 +1758,19 @@ impl App {
             }
             tail
         };
-        let mark = |line: &pearl_core::Line| {
-            let branch = if line.branch.is_empty() {
-                String::new()
+        let branch = if shown.branch.is_empty() {
+            String::new()
+        } else {
+            format!(" · ⎇ {}", shown.branch)
+        };
+        let place = if shown.path.is_empty() {
+            if shown.branch.is_empty() {
+                "launch root"
             } else {
-                format!(" · ⎇ {}", line.branch)
-            };
-            let place = if line.path.is_empty() {
-                if line.branch.is_empty() {
-                    "launch root"
-                } else {
-                    "pending"
-                }
-            } else {
-                worktree.as_str()
-            };
-            format!("⑂ line:{}{} · ▣ {}", line.name, branch, place)
+                "pending"
+            }
+        } else {
+            worktree.as_str()
         };
         let total = self.queue.line_count();
         let more = if total > 1 {
@@ -1786,24 +1778,15 @@ impl App {
         } else {
             String::new()
         };
-        Some(match target {
-            Some(id) if id != shown.id => match self.queue.line(id) {
-                Some(target) => format!("{} → line:{}*{}", mark(&shown), target.name, more),
-                None => format!("{}{}", mark(&shown), more),
-            },
-            Some(_) => format!("{}*{}", mark(&shown), more),
-            None => format!("{}{}", mark(&shown), more),
-        })
+        Some(format!(
+            "⑂ line:{}{} · ▣ {}{}",
+            shown.name, branch, place, more
+        ))
     }
 
-    /// The line a new task joins: the focused row's line, else the chosen line,
-    /// else the default line. The row under the cursor names the target because
-    /// the human pointed at it; a line chosen with l/L only answers when the
-    /// cursor has no line of its own, which is also why it is kept in step with
-    /// the cursor by `move_focus`.
-    ///
-    /// A row placed automatically (routed by text, or forked) does not hand its
-    /// line down: the next plain `a` goes where it would have gone without it.
+    /// The line a new task joins: the line under the cursor, else the default
+    /// line. The cursor names the target wherever it rests: on a line header it
+    /// chooses that line, and on a row it chooses that row's line.
     fn target_line(&self) -> Option<NodeId> {
         self.target_line_if_any()
             .or_else(|| Some(self.queue.default_line()))
@@ -1812,10 +1795,7 @@ impl App {
     /// The same target as `target_line`, but never invents the default line.
     /// Reading or drawing the surface must not change the queue.
     pub(crate) fn target_line_if_any(&self) -> Option<NodeId> {
-        self.focused()
-            .filter(|id| self.auto_placed != Some(*id))
-            .and_then(|id| self.queue.line_of(id))
-            .or_else(|| self.active_line.filter(|id| self.queue.has_line(*id)))
+        self.cursor_line()
             .or_else(|| self.queue.default_line_if_any())
     }
 
@@ -1843,27 +1823,10 @@ impl App {
         self.queue.focus_in(self.focus_scope())
     }
 
-    /// Move the focus by `delta` among the rows on screen, clamped to the
-    /// ends.
-    ///
-    /// A chosen line walks with the cursor: standing on a row of another line
-    /// is choosing that line, and a target left behind on the row the cursor
-    /// used to be on is what put later rows on the wrong line. `None` stays
-    /// `None` -- it means "whichever line the cursor is on", and writing it
-    /// here would turn every walk into an explicit choice and shut the
-    /// automatic fork out of a busy line.
+    /// Move the cursor by `delta` among the displayed items (line headers and
+    /// rows) under the current view, clamped to the ends.
     fn move_focus(&mut self, delta: isize) {
-        let before = self.queue.focus();
-        let Some(moved) = self.queue.focus_step_in(self.focus_scope(), delta) else {
-            return;
-        };
-        if Some(moved) == before {
-            return;
-        }
-        self.auto_placed = None;
-        if self.active_line.is_some() {
-            self.active_line = self.queue.line_of(moved).or(self.active_line);
-        }
+        self.queue.focus_step_in(self.focus_scope(), delta);
     }
 
     /// Where the attention goes when the task in front of you settles: away
@@ -1919,6 +1882,15 @@ impl App {
         let reading = self.queue.focus_reading(scope);
         let focus = reading.focus;
         let current = reading.current;
+        // A cursor resting on a line header is already where the human put it:
+        // there is no row to settle or repair, and no report to clear. A
+        // single-line queue draws no headers, so a header focus there falls
+        // through and settles onto its first row.
+        if reading.focus_line.is_some() && self.queue.line_count() > 1 && reading.shown {
+            self.seen = None;
+            self.cursor_epoch = None;
+            return None;
+        }
         if let Some((id, state)) = current
             && reading.shown
         {

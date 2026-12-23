@@ -174,15 +174,21 @@ fn a_chosen_line_follows_the_cursor_when_a_move_is_taken() {
         ("rust".into(), "/work/rust".into()),
         ("tokenizer".into(), "/work/rust/vendored/tks".into()),
     ]);
-    // `l` picks the default line: the new task target is now that line.
+    // `l` picks the default line: the cursor rests on its header and that is
+    // the line new tasks target.
     app.handle_key(key(KeyCode::Char('l')));
     app.handle_key(key(KeyCode::Enter));
-    assert_eq!(app.active_line, Some(app.queue.default_line()));
+    assert_eq!(app.queue.focus_line(), Some(app.queue.default_line()));
+    assert_eq!(app.queue.focus(), None);
+    // Walking down passes the default row and the other header before landing
+    // on the other row: the target follows the cursor, with no global state.
+    app.handle_key(key(KeyCode::Down));
     assert_eq!(app.queue.focus(), Some(mine));
-    // The cursor walks to the row of the other line: the target walks with it.
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(app.queue.focus_line(), Some(other));
     app.handle_key(key(KeyCode::Down));
     assert_eq!(app.queue.focus(), Some(theirs));
-    assert_eq!(app.active_line, Some(other));
+    assert_eq!(app.queue.focus_line(), None);
     // M-1 takes the move and the new row lands on the line under the cursor.
     app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT));
     app.handle_key(key(KeyCode::Enter));

@@ -721,15 +721,18 @@ opens a row only from a block that named its gap.
 ### A row is flat, and a line is a git worktree
 
 The list is flat: no key steps into or out of anything. When more than one
-line exists, each line opens with a group header (`* ▾ ⑂ line:name`) and the
-task rows hang two cells in under it, so a row reads as the line's work rather
-than as the header's sibling; a single line needs no header and no indent. A
-row belongs to a fixed **Line**, and the line is the only work boundary: the
-runner locks a line while one of its rows runs,
-so two rows on one line stay serial while two lines progress together. The
-report names the line a row stands on (`line  name · path · branch`); the list
-shows a `⑂ name` mark only when more than one line exists, since a single
-default line needs no mark on every row.
+line exists, each shown line opens with a selectable group header (`❯ ▾ ⑂
+line:name` when the cursor rests on it, `  ▾ ⑂ line:name` otherwise) and its
+task rows align directly under it (`❯ ● title`, `  ● title`); a single line
+needs no header. The cursor walks headers and rows alike, so there is no
+separate "active line": the line under the cursor -- the line of the row it
+rests on, or the line whose header it rests on -- is the line new tasks join,
+and `l` only jumps the cursor to a line's header. A row belongs to a fixed
+**Line**, and the line is the only work boundary: the runner locks a line
+while one of its rows runs, so two rows on one line stay serial while two
+lines progress together. The report names the line a row stands on (`line
+name · path · branch`); the list shows a `⑂ name` mark only when more than one
+line exists, since a single default line needs no mark on every row.
 
 A line is created as a git worktree on its own branch from a base commit (or
 adopted from an existing worktree). Before a row runs, the runner rebases the
@@ -770,7 +773,8 @@ walked back to a finished task keeps it there: a walk is not a queue move.
 `Tab` cycles the queue through all lines, non-empty lines and lines with a
 running row, keeping the default line and the cursor's line pinned; with a draft
 waiting it takes the keys to the queue and brings them back. `l` opens the line
-picker to aim new tasks at a line, move (`m`) or copy (`c`) the focused row.
+picker to move the cursor to a line's header, move (`m`) or copy (`c`) the
+focused row.
 
 ### The hot path paints cells, not widget trees
 

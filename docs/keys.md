@@ -41,18 +41,20 @@ Automatic rules remove most manual line work:
 - A task text naming two or more submodules is kept in the draft: their pending
   lines are readied and the notice asks for one row per submodule, since one
   row runs on one line.
-- If the focused line is running and a new task is added without choosing a
-  line, PEARL forks a numbered sibling line (`<line>-2`, `pearl/<line>-2`) so
-  parallel work never shares one worktree. A line chosen by hand (`L`, or
-  `Enter` in `l`) keeps its tasks running or not; every other running line
-  still forks, so choosing one line does not switch the busy-line rule off.
+- If the line under the cursor is running and a new task is added from one of
+  its rows, PEARL forks a numbered sibling line (`<line>-2`, `pearl/<line>-2`)
+  so parallel work never shares one worktree. A cursor resting on a line's
+  header is an explicit choice of that line: `L` and `l` + `Enter` leave it
+  there, and a task added from the header keeps that line's own queue. Every
+  other running line still forks, so one chosen line does not switch the
+  busy-line rule off.
 - `Tab` cycles the queue between all lines, non-empty lines and lines with a
   running row; the default line and the cursor's line stay pinned in every
-  view. `l` opens the line picker to override the target (`Enter`), move the
-  focused row (`m`), copy it as a held carrier (`c`) or fork the line under the
-  cursor (`L`) and start typing there. Outside the picker `L` forks a numbered
-  sibling from the active or focused line and opens the add draft. Naming and
-  worktrees stay lazy: the UI never runs git.
+  view. `l` opens the line picker to jump the cursor to a line's header
+  (`Enter`), move the focused row (`m`), copy it as a held carrier (`c`) or
+  fork the line under the cursor (`L`) and start typing there. Outside the
+  picker `L` forks a numbered sibling from the line under the cursor and opens
+  the add draft. Naming and worktrees stay lazy: the UI never runs git.
 
 ## The surface
 
@@ -67,8 +69,10 @@ omits its message, the tool asks the active model to write one from the diff
 and recent history; an explicit message still overrides it. Worktree removal
 stays conservative.
 
-- `a` adds a task just after the focused row on the active line; `i` puts one
-  at the front; `r` rewrites a live objective; `s` steers or answers.
+- `a` adds a task on the line under the cursor -- the header names its line, a
+  row names its own -- just after the focused row when the cursor rests on one;
+  `i` puts one at the front; `r` rewrites a live objective; `s` steers or
+  answers.
 - `Tab` cycles the queue through `all lines`, `non-empty lines` and `running
   lines`; the footer always names the current view. The default line and the
   cursor's line stay pinned, so the focused row never disappears under the
@@ -77,9 +81,11 @@ stays conservative.
 - `l` opens the work-line picker (a reusable `pearl-tui` Chooser). Every row
   shows its owner (`default`, `yours`, `pearl`), state counts (running,
   runnable, held, settled), `settled/total row(s)`, branch, worktree, first
-  question and a plain `git merge <branch>` hint. `Enter` focuses that line and
-  aims new tasks there, `m` moves the focused row onto it (queue membership
-  only; commits stay on the old branch), and `c` copies the focused row onto it
+  question and a plain `git merge <branch>` hint; its owner prefix is the only
+  marker, with no `*` target column. `Enter` puts the cursor on that line's
+  header, so new tasks join it, `m` moves the focused row onto it (queue
+  membership only; commits stay on the old branch), and `c` copies the focused
+  row onto it
   as a held carrier. A running row cannot move. The copied carrier names the
   gap the answer left, pointed at its source by `carried_from`; the source
   keeps its line and its worktree, the carrier reads the source's line as
@@ -91,7 +97,7 @@ stays conservative.
   line, puts the cursor on the copy, where `␠` sends it and `c` drops it. A
   carrier that was already sent still answers, so the key does not go dead
   after `␠`.
-- `L` forks a numbered sibling from the active or focused line (`rust-2`,
+- `L` forks a numbered sibling from the line under the cursor (`rust-2`,
   branch `pearl/rust-2`, `wt:pending`) and opens the add draft on it: `L`, the
   words, `⏎`. A line with no rows has nothing to act on yet, so the second key
   would only be `a`. A draft that was put down with `Tab` keeps the caret: the
@@ -103,16 +109,18 @@ stays conservative.
   not identity: green = at least one running row, yellow = runnable rows
   waiting, dim = idle, neutral = held. Grouped task rows do not repeat the line
   tag. very many lines collapse to
-  `lines +N more · l list`. Below it, the queue shows line groups with headers
-  (`▾ ⑂ line:rust · ⎇ main · ▣ /work/rust · N row(s) serial queue`). `Tab`
-  cycles `all lines` (every group on one screen), `non-empty lines` (groups
-  holding rows) and `running lines` (groups with a running row), while the
-  default line and the cursor's line stay pinned. The footer names the current
-  view. `l` opens the full scrollable picker with `[x-y/N]` range, and the
-  `+N more · l list` tail means the rest is one keystroke away.
+  `lines +N more · l list`. Below it, the queue shows line groups whose headers
+  are selectable rows (`❯ ▾ ⑂ line:rust · ⎇ main · ▣ /work/rust · N row(s)
+  serial queue` when the cursor rests there, `  ▾ ⑂ ...` otherwise), with their
+  task rows aligned directly beneath. `Tab` cycles `all lines` (every group on
+  one screen), `non-empty lines` (groups holding rows) and `running lines`
+  (groups with a running row), while the default line and the cursor's line
+  stay pinned. The footer names the current view. `l` opens the full scrollable
+  picker with `[x-y/N]` range, and the `+N more · l list` tail means the rest
+  is one keystroke away.
 - The top status bar keeps global readings only (model, effort, window, key
   style, memory, balance, spend); it does not repeat worktree/branch/line.
-  Those live in line group headers (`▾ ⑂ line:rust · branch ⎇ main · wt ▣ ...`)
+  Those live in line group headers (`❯ ▾ ⑂ line:rust · branch ⎇ main · wt ▣ ...`)
   and the report.
 
 ## Flow modes

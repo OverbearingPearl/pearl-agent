@@ -36,7 +36,6 @@ impl App {
                 .collect(),
             Pick::Lines => {
                 let lines = self.queue.lines();
-                let target = self.target_line_if_any();
                 let (stats, default_line) = self.queue.with_view_rows(|view| {
                     let default = view.default_line();
                     // (total, settled, running, runnable, held, first question)
@@ -64,15 +63,14 @@ impl App {
                     }
                     (stats, default)
                 });
-                // `*` means one thing only in this list: the line new tasks
-                // land on. Every line row says who owns it, what state its
-                // rows are in, where its branch and worktree stand, and how
-                // its work reaches the main line.
+                // Every line row says who owns it, what state its rows are in,
+                // where its branch and worktree stand, and how its work
+                // reaches the main line. The cursor is the only "current
+                // line"; there is no mark to reserve columns for here.
                 lines
                     .into_iter()
                     .map(|line| {
                         let default = Some(line.id) == default_line;
-                        let active = target == Some(line.id);
                         let (rows, settled, running, runnable, held, topic) = stats
                             .get(&line.id)
                             .map(|(rows, settled, running, runnable, held, topic)| {
@@ -134,8 +132,7 @@ impl App {
                             ""
                         };
                         format!(
-                            "{}{} line:{} · {} · {}/{} row(s) · branch {} · ▣{}{} · first question: {}{}{}",
-                            if active { "* " } else { "  " },
+                            "{} line:{} · {} · {}/{} row(s) · branch {} · ▣{}{} · first question: {}{}{}",
                             owner,
                             line.name,
                             state,
@@ -481,21 +478,9 @@ impl App {
             }
             Pick::Lines => {
                 if let Some(line) = self.queue.lines().into_iter().nth(at) {
-                    self.active_line = Some(line.id);
-                    self.explicit_line = Some(line.id);
-                    match self.queue.first_row_of_line(line.id) {
-                        Some(first) => {
-                            self.auto_placed = None;
-                            let _ = self.queue.focus_on(first);
-                        }
-                        None => {
-                            // An empty line has no row to stand on. Keep the
-                            // cursor where it is but let the chosen line
-                            // answer for new tasks; the first task placed
-                            // there brings the line on screen.
-                            self.auto_placed = self.queue.focus();
-                        }
-                    }
+                    // The cursor moves to the line's header. From there `a`
+                    // adds to this line, and it is the only state that says so.
+                    let _ = self.queue.focus_line_on(line.id);
                     self.notice = Some(format!("focused line:{}; new tasks go there", line.name));
                 }
                 Ok(String::new())
@@ -524,15 +509,12 @@ impl App {
             self.notice = Some(String::from("carry: no carried row waits"));
             return;
         };
-        let line = self.queue.line_of(id);
         let name = self
             .queue
             .line_of(id)
             .and_then(|line| self.queue.line(line))
             .map(|line| line.name)
             .unwrap_or_default();
-        self.active_line = line.or(self.active_line);
-        self.auto_placed = None;
         match self.queue.focus_on(id) {
             Ok(()) => {
                 let held = self
@@ -608,10 +590,6 @@ impl App {
             return;
         }
         if self.queue.line_of(id) == Some(line.id) {
-            // The human pointed at the line the row is already on; that is an
-            // explicit choice too, so do not let an earlier automatic placement
-            // keep hiding the row's line from `target_line`.
-            self.auto_placed = None;
             self.notice = Some(format!(
                 "line: focused row is already on line {}",
                 line.name
@@ -620,9 +598,6 @@ impl App {
         }
         match self.queue.assign_line(id, line.id) {
             Ok(()) => {
-                // Membership was chosen by hand, so the focused row's line now
-                // answers for new tasks instead of an earlier automatic target.
-                self.auto_placed = None;
                 self.notice = Some(format!(
                     "moved focused row to line {} (queue only; git commits stay on the old branch)",
                     line.name
@@ -823,8 +798,8 @@ impl App {
         }
     }
 
-    /// One-key `L`: fork a numbered sibling from the active/focused line and
-    /// open the add draft on it. Naming, branch and lazy worktree are all
+    /// One-key `L`: fork a numbered sibling from the line under the cursor
+    /// and open the add draft on it. Naming, branch and lazy worktree are all
     /// rule-generated.
     pub(super) fn create_line(&mut self) {
         self.create_line_from(None);
@@ -839,12 +814,9 @@ impl App {
             return;
         };
         let (id, name, branch) = self.fork_line(&target);
-        self.active_line = Some(id);
-        self.explicit_line = Some(id);
-        // The cursor is still on the row the fork came from, and that row's
-        // line would otherwise hand itself down as the target of the next `a`
-        // -- the human just asked for a new line, so the new line answers.
-        self.auto_placed = self.focused();
+        // Put the cursor on the new line's header: the next `a` belongs to the
+        // line the human just asked for.
+        let _ = self.queue.focus_line_on(id);
         // Aiming at a line that has no rows yet needs every line visible until
         // the first task lands in the fork. The empty target is the thing the
         // human already sees when `a` fires.
@@ -913,7 +885,7 @@ impl App {
     }
 
     /// Put one submodule-targeted task on that submodule's own line, unless
-    /// the target line already is that repository.
+    /// the line under the cursor already is that repository.
     fn route_submodule(&mut self, hit: &(String, String)) -> Option<(NodeId, String)> {
         let (name, repo) = hit;
         let target_repo = self
@@ -945,10 +917,11 @@ impl App {
             .target_line_if_any()
             .and_then(|id| self.queue.line(id))?;
         let busy = self.queue.line_has_running(target.id);
-        // Only the hand-chosen line is spared: walking the cursor onto any
-        // other running line forks again, so choosing one line with `L` or `l`
-        // cannot turn the busy-line rule off for every line in the session.
-        if !busy || self.explicit_line == Some(target.id) {
+        // Only a line whose header holds the cursor is spared: standing on the
+        // header is an explicit choice of that line. Walking the cursor onto a
+        // row of a running line still forks, so one hand-picked line cannot
+        // turn the busy-line rule off for every line in the session.
+        if !busy || self.queue.focus_line() == Some(target.id) {
             return None;
         }
         let (id, name, _) = self.fork_line(&target);
@@ -1061,7 +1034,6 @@ impl App {
                     .as_ref()
                     .map(|(id, _)| *id)
                     .or_else(|| self.target_line());
-                let was_auto = auto.is_some();
                 landed = self.place_in_view(
                     if append { "append" } else { "insert" },
                     request,
@@ -1071,7 +1043,6 @@ impl App {
                         Position::Now
                     },
                 );
-                self.auto_placed = if was_auto { self.focused() } else { None };
                 if let Some((_, said)) = auto
                     && let Some(note) = self.notice.take()
                 {

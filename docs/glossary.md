@@ -165,12 +165,19 @@ submodule (`name = submodule`, `branch = pearl/<name>`), a numbered sibling
 or a submodule line chosen because the task text names exactly one submodule
 by name or by path. A task naming two or more submodules readies their pending
 lines and is refused as one row (kept in the draft to split), because one row
-runs on one line. `L` forks from the active/focused line and opens the add
+runs on one line. `L` forks from the line under the cursor and opens the add
 draft on the new line, and inside `l` it forks the line under the cursor; `l`
-itself overrides the target, moves a row (`m`) or copies it as a held carrier
-(`c`). An explicit target wins unless the task
-names a submodule in another repository; a line chosen by hand keeps its own
-tasks even while running, and any other running line still forks.
+itself jumps the cursor to a line's header, moves a row (`m`) or copies it as
+a held carrier (`c`). The line under the cursor is the target unless the task
+names a submodule in another repository; a task added while the cursor rests
+on a running line's header keeps that line's own queue, and any other running
+line still forks.
+
+### Cursor line
+
+The line under the cursor: the line whose header holds the cursor, or the line
+of the row it holds. There is no separate active-line state; `l` jumps the
+cursor to a header, and `a`/`i` place into whichever line the cursor names.
 
 ### Flash
 
@@ -192,7 +199,8 @@ every view, so the focused row never disappears under the cursor.
 One strip above the queue when more than one line exists. It fills the width with the most
 active lines (running, runnable, historical activity, recent) compactly with
 `◉running ◌runnable ⋄held` and `+N more · l list`. Colour means state: green
-running, yellow runnable, dim idle, neutral held. Group headers show the full
+running, yellow runnable, dim idle, neutral held. A leading `›` marks the
+cursor line; there is no `*` target mark. Group headers show the full
 line/branch/worktree; grouped rows do not repeat the line tag.
 
 ### Naming badges
@@ -206,10 +214,11 @@ be confused.
 
 `l` opens the list of work lines. Each row shows the owner (`default`, `yours`,
 `pearl`), state counts (running, runnable, held, settled), row count, branch,
-worktree, first question and plain `git merge <branch>` hint; the default line
-and the target line are marked. Bare digits pick a numbered row directly;
-`Enter` focuses the highlighted line and aims new tasks there. `m` moves the
-focused row to the chosen line; `c` copies it as a held carrier. Moving changes
+worktree, first question and plain `git merge <branch>` hint; the owner prefix
+is the only marker, with no `*` target column. Bare digits pick a numbered row
+directly; `Enter` puts the cursor on the highlighted line's header, so new
+tasks join that line. `m` moves the focused row to the chosen line; `c` copies
+it as a held carrier. Moving changes
 queue membership only -- commits already made stay on the old branch, and a
 running row is refused until it settles. An empty line is reclaimed with its worktree
 and branch once git proves its work has merged (or its branch is gone) and the

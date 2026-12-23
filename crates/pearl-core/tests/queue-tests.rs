@@ -1504,8 +1504,22 @@ fn given_interleaved_lines_when_focus_steps_then_it_moves_one_displayed_row() {
     );
     assert_eq!(
         q.focus_step_in(RowsShown::All, 1),
+        Some(other),
+        "the next Down did not reach the next line's header"
+    );
+    assert_eq!(q.focus(), None);
+    assert_eq!(q.focus_line(), Some(other));
+    assert_eq!(
+        q.focus_step_in(RowsShown::All, 1),
         Some(other_first),
-        "the next Down did not reach the last displayed row"
+        "Down from a line header did not reach its first row"
+    );
+    assert_eq!(q.focus(), Some(other_first));
+    assert_eq!(q.focus_line(), None);
+    assert_eq!(
+        q.focus_step_in(RowsShown::All, -1),
+        Some(other),
+        "Up from the first row did not return to its line header"
     );
     assert_eq!(
         q.focus_step_in(RowsShown::All, -1),
@@ -1517,6 +1531,49 @@ fn given_interleaved_lines_when_focus_steps_then_it_moves_one_displayed_row() {
         Some(default_first),
         "the next Up did not return to the first displayed row"
     );
+}
+
+#[rstest]
+fn focus_line_names_the_target_and_focus_on_takes_the_cursor_back_to_a_row() {
+    let q = Queue::new();
+    let default = q.default_line();
+    let other = q.add_line(Line::new(
+        "other",
+        "/r",
+        "/r-other",
+        "pearl/other",
+        "",
+        true,
+    ));
+    let (row, _) = q
+        .place(Request::task("work").with_line(other), Position::Last)
+        .unwrap();
+
+    q.focus_line_on(other).unwrap();
+    assert_eq!(q.focus(), None);
+    assert_eq!(q.focus_line(), Some(other));
+    assert_eq!(
+        q.with_view_rows(|view| view.cursor_line_in(RowsShown::All)),
+        Some(other)
+    );
+    assert_eq!(
+        q.with_view_rows(|view| view.focus_line_in(RowsShown::All)),
+        Some(other)
+    );
+
+    q.focus_on(row).unwrap();
+    assert_eq!(q.focus(), Some(row));
+    assert_eq!(q.focus_line(), None);
+    assert_eq!(
+        q.with_view_rows(|view| view.cursor_line_in(RowsShown::All)),
+        Some(other)
+    );
+
+    // Moving the header cursor back onto the first line clears the old row
+    // focus, so the two cursor fields never both speak.
+    q.focus_line_on(default).unwrap();
+    assert_eq!(q.focus(), None);
+    assert_eq!(q.focus_line(), Some(default));
 }
 
 #[rstest]

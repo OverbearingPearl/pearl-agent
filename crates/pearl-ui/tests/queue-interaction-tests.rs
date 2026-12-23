@@ -1488,8 +1488,19 @@ fn running_view_steps_only_over_shown_rows() {
     app.handle_key(key(KeyCode::Up));
     assert_eq!(
         app.queue.focus(),
+        None,
+        "Up should leave the shown row for its line header"
+    );
+    assert_eq!(
+        app.queue.focus_line(),
+        Some(app.queue.default_line()),
+        "Up was not limited to the shown lines"
+    );
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(
+        app.queue.focus(),
         Some(run),
-        "Up moved onto a hidden idle row"
+        "Down returned to the hidden idle row instead of the shown running row"
     );
 }
 
@@ -1620,11 +1631,11 @@ fn selecting_an_empty_line_aims_new_tasks_and_new_forks_at_it() {
     app.handle_key(key(KeyCode::Char('l')));
     app.handle_key(key(KeyCode::Down));
     app.handle_key(key(KeyCode::Enter));
-    assert_eq!(app.active_line, Some(other));
+    assert_eq!(app.queue.focus_line(), Some(other));
     assert_eq!(
         app.queue.focus(),
-        Some(row),
-        "an empty line has no row to focus"
+        None,
+        "the cursor rests on the empty line's header, not on a row"
     );
 
     app.handle_key(key(KeyCode::Char('a')));
@@ -1679,7 +1690,7 @@ fn selecting_an_empty_line_shows_it_in_the_all_lines_view() {
     app.handle_key(key(KeyCode::Char('l')));
     app.handle_key(key(KeyCode::Down));
     app.handle_key(key(KeyCode::Enter));
-    assert_eq!(app.active_line, Some(other));
+    assert_eq!(app.queue.focus_line(), Some(other));
     assert_eq!(
         app.line_view.as_str(),
         "all lines",
@@ -1689,7 +1700,7 @@ fn selecting_an_empty_line_shows_it_in_the_all_lines_view() {
     let drawn = screen(&app, 100, 24);
     assert!(drawn.contains("view:all lines"), "{drawn}");
     assert!(
-        drawn.contains("*⑂ line:tokenizer") || drawn.contains("line:tokenizer*"),
+        drawn.contains("❯ ▾ ⑂ line:tokenizer"),
         "the chosen empty line vanished from the queue panel:\n{drawn}"
     );
     assert!(
@@ -1753,21 +1764,24 @@ fn all_lines_shows_a_group_header_for_every_empty_line() {
             "empty line {id} has no group header in all-lines view:\n{drawn}"
         );
     }
-    // The starred header keeps the same gutter as the others: every
-    // `▾ ⑂ line:` starts on the same column, so the queue does not look ragged.
+    // Every header keeps the same gutter, cursor or not: `▾ ⑂ line:` starts
+    // on the same column, so the queue does not look ragged.
     let columns: Vec<usize> = drawn
         .lines()
-        .filter_map(|line| line.find("▾ ⑂ line:"))
+        .filter_map(|line| {
+            line.find("▾ ⑂ line:")
+                .map(|byte| line[..byte].chars().count())
+        })
         .collect();
     assert_eq!(columns.len(), 3, "expected three headers:\n{drawn}");
     assert!(
         columns.windows(2).all(|pair| pair[0] == pair[1]),
-        "the starred line header is indented differently from the rest: {columns:?}\n{drawn}"
+        "a line header is indented differently from the rest: {columns:?}\n{drawn}"
     );
 }
 
 #[rstest]
-fn task_rows_hang_two_cells_in_under_their_line_header() {
+fn task_rows_align_under_their_line_header() {
     let queue = Queue::new();
     queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
     let other = queue.add_line(pearl_core::Line::new(
@@ -1799,21 +1813,27 @@ fn task_rows_hang_two_cells_in_under_their_line_header() {
     let drawn = screen(&app, 120, 24);
     let header_col = drawn
         .lines()
-        .find_map(|line| line.find("▾ ⑂ line:"))
+        .find_map(|line| {
+            line.find("▾ ⑂ line:")
+                .map(|byte| line[..byte].chars().count())
+        })
         .expect("a line header");
     let mut badge_cols: Vec<usize> = drawn
         .lines()
         .filter(|line| line.contains("work on "))
-        .map(|line| line.find('◌').expect("a task row's badge"))
+        .map(|line| {
+            let byte = line.find('◌').expect("a task row's badge");
+            line[..byte].chars().count()
+        })
         .collect();
     assert_eq!(badge_cols.len(), 2, "expected two task rows:\n{drawn}");
-    // Two cells of indent behind the header's own mark gutter, and two more
-    // for the cursor cell the focused row carries before its badge.
+    // The header's cursor gutter and the row's cursor gutter are the same
+    // two cells, so the header's `▾` and the rows' `●` share one column.
     badge_cols.sort_unstable();
     assert_eq!(
         badge_cols,
-        vec![header_col + 2, header_col + 4],
-        "task rows did not step two cells in under the header\n{drawn}"
+        vec![header_col, header_col],
+        "task rows are not aligned under the header's mark\n{drawn}"
     );
 }
 
@@ -2036,16 +2056,22 @@ fn the_line_overview_and_picker_mark_the_line_new_tasks_really_land_on() {
         .find(|line| line.contains("lines ") && line.contains("line:") && !line.contains("view:"))
         .expect("overview strip");
     assert!(
-        overview.contains("*\u{2442} line:tokenizer"),
-        "the focused row's line is where new tasks land, but it is not starred: {overview}"
+        overview.contains("\u{203a}\u{2442} line:tokenizer"),
+        "the cursor line is not marked in the overview: {overview}"
     );
     assert!(
-        !overview.contains("\u{203a}\u{2442} line:tokenizer"),
-        "the target line was marked only as the cursor line: {overview}"
+        !overview.contains('*'),
+        "the overview still reserves a star column: {overview}"
     );
     assert!(
-        drawn.contains("* \u{25be} \u{2442} line:tokenizer"),
-        "the target line's group header lacks its star:\n{drawn}"
+        drawn.lines().any(|row| row.contains("▾ ⑂ line:tokenizer")),
+        "the cursor line has no group header:\n{drawn}"
+    );
+    assert!(
+        drawn
+            .lines()
+            .any(|row| row.contains("❯") && row.contains("tokenizer row")),
+        "the cursor row is not drawn under its line header:\n{drawn}"
     );
 
     app.handle_key(key(KeyCode::Char('l')));
@@ -2055,13 +2081,13 @@ fn the_line_overview_and_picker_mark_the_line_new_tasks_really_land_on() {
         .find(|row| row.contains("line:tokenizer"))
         .expect("tokenizer row in picker");
     assert!(
-        token_pick.starts_with("* "),
-        "the picker does not mark the same target as the overview: {token_pick:?}"
+        token_pick.starts_with("yours line:tokenizer"),
+        "the picker should start with the owner and reserve no mark column: {token_pick:?}"
     );
     let banner = app.line_banner().expect("line banner");
     assert!(
-        banner.contains("line:tokenizer") && banner.contains("* · 2 lines"),
-        "the queue banner lost the target star: {banner:?}"
+        banner.contains("line:tokenizer") && banner.contains("· 2 lines") && !banner.contains('*'),
+        "the queue banner lost the line or kept a star: {banner:?}"
     );
     let _ = default_row;
 }
@@ -2618,11 +2644,11 @@ fn l_forks_the_chosen_active_line_while_the_cursor_stays_on_another() {
     app.handle_key(key(KeyCode::Char('l')));
     app.handle_key(key(KeyCode::Down));
     app.handle_key(key(KeyCode::Enter));
-    assert_eq!(app.active_line, Some(other));
+    assert_eq!(app.queue.focus_line(), Some(other));
     assert_eq!(
         app.queue.focus(),
-        Some(row),
-        "an empty line has no row to focus; the cursor stays put"
+        None,
+        "the cursor rests on the empty line's header"
     );
 
     app.handle_key(key(KeyCode::Char('L')));
@@ -2642,7 +2668,7 @@ fn l_forks_the_chosen_active_line_while_the_cursor_stays_on_another() {
 fn l_in_the_line_list_forks_the_line_under_the_cursor() {
     let queue = Queue::new();
     queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let other = queue.add_line(pearl_core::Line::new(
+    let _other = queue.add_line(pearl_core::Line::new(
         "tokenizer",
         "/work/rust/vendored/tks",
         "/work/rust/vendored/tks",
@@ -2676,9 +2702,9 @@ fn l_in_the_line_list_forks_the_line_under_the_cursor() {
         .unwrap();
     assert_eq!(forked.branch, "pearl/tokenizer-2");
     assert_eq!(forked.repo, "/work/rust/vendored/tks");
-    assert_ne!(
-        app.active_line,
-        Some(other),
+    assert_eq!(
+        app.queue.focus_line(),
+        Some(forked.id),
         "the fork did not become the line new tasks go to"
     );
 }
@@ -2761,7 +2787,7 @@ fn a_submodule_repo_spelled_differently_does_not_create_or_route_to_a_duplicate_
         "the first row did not land on the existing submodule line"
     );
 
-    app.active_line = Some(existing);
+    app.queue.focus_line_on(existing).unwrap();
     app.handle_key(key(KeyCode::Char('a')));
     type_text(&mut app, "more tokenizer work");
     app.handle_key(key(KeyCode::Enter));
@@ -2829,6 +2855,9 @@ fn moving_an_automatically_placed_row_aims_new_tasks_at_its_new_line() {
     );
 
     app.handle_key(key(KeyCode::Char('l')));
+    // The picker opens on the cursor's line (the routed row's parser line);
+    // walk to tokenizer explicitly rather than assuming a global start.
+    app.handle_key(key(KeyCode::Home));
     app.handle_key(key(KeyCode::Down));
     app.handle_key(key(KeyCode::Char('m')));
     assert_eq!(
@@ -3612,7 +3641,7 @@ fn bare_digits_choose_lines_directly_and_tab_switches_views() {
     app.handle_key(key(KeyCode::Char('2')));
     assert!(app.picker.is_none(), "2 did not commit the line picker");
     assert_eq!(
-        app.active_line,
+        app.queue.focus_line(),
         Some(other),
         "2 did not focus the second line"
     );
@@ -3628,7 +3657,7 @@ fn bare_digits_choose_lines_directly_and_tab_switches_views() {
     app.handle_key(key(KeyCode::Char('1')));
     assert!(app.picker.is_none(), "1 did not commit the line picker");
     assert_eq!(
-        app.active_line,
+        app.queue.focus_line(),
         Some(app.queue.default_line()),
         "1 did not focus the default line"
     );
@@ -3663,7 +3692,7 @@ fn picker_digits_outside_the_list_or_with_modifiers_are_ignored() {
     app.handle_key(KeyEvent::new(KeyCode::Char('4'), KeyModifiers::CONTROL));
     assert!(app.picker.is_some(), "Ctrl-4 committed the picker");
     assert_ne!(
-        app.active_line,
+        app.queue.focus_line(),
         Some(other),
         "a modified digit chose a line"
     );
@@ -3689,38 +3718,37 @@ fn endpoint_picker_takes_a_digit_for_the_address() {
 }
 
 #[rstest]
-fn the_line_picker_draws_exactly_one_star_per_row() {
+fn the_line_picker_reserves_no_star_column() {
     let (mut app, _run, idle, _other) = two_line_app();
     app.queue.focus_on(idle).unwrap();
     app.handle_key(key(KeyCode::Char('l')));
     let drawn = screen(&app, 140, 24);
-    let mut rows = 0;
-    for line in drawn.lines() {
-        if line.contains("line:") {
-            rows += 1;
-            assert!(
-                line.matches('*').count() <= 1,
-                "the line picker drew two stars on one row: {line:?}\n{drawn}"
-            );
-        }
-    }
+    let rows: Vec<&str> = drawn
+        .lines()
+        .filter(|line| line.contains("line:") && !line.contains("view:"))
+        .collect();
     assert!(
-        rows >= 2,
+        rows.len() >= 2,
         "the rendered line picker lost its rows:\n{drawn}"
     );
-    let tokenizer = drawn
-        .lines()
+    for line in &rows {
+        assert!(
+            !line.contains('*'),
+            "the line picker still draws a star column: {line:?}\n{drawn}"
+        );
+    }
+    let tokenizer = rows
+        .iter()
         .find(|line| line.contains("line:tokenizer"))
         .expect("tokenizer row in the rendered picker");
-    assert_eq!(
-        tokenizer.matches('*').count(),
-        1,
-        "the target line lost or doubled its star: {tokenizer:?}"
+    assert!(
+        tokenizer.contains("yours line:tokenizer"),
+        "the line picker row does not start with its owner: {tokenizer:?}"
     );
 }
 
 #[rstest]
-fn a_cursor_resting_on_a_row_keeps_its_line_header_on_screen() {
+fn the_cursor_rests_on_line_headers_and_steps_between_them() {
     let queue = Queue::new();
     queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
     for name in ["one", "two", "three", "four"] {
@@ -3745,41 +3773,109 @@ fn a_cursor_resting_on_a_row_keeps_its_line_header_on_screen() {
         }
     }
     let first = queue.lines()[0].id;
-    let focus = queue
+    let first_name = queue.line(first).expect("first line").name.clone();
+    let first_row = queue
         .first_row_of_line(first)
         .expect("a shown row on the first line");
-    queue.focus_on(focus).unwrap();
+    queue.focus_on(first_row).unwrap();
     let mut app = App::new(queue);
     app.set_panes(Panes::Queue);
     assert_eq!(app.line_view.as_str(), "all lines");
 
-    let focused_line_name = |app: &App| {
-        let focused = app.queue.focus().expect("a focused row");
-        let line = app.queue.line_of(focused).expect("the row's line");
-        app.queue.line(line).expect("line").name.clone()
-    };
-    for step in 0..12 {
-        let name = focused_line_name(&app);
-        let drawn = screen(&app, 120, 12);
-        assert!(
-            drawn
-                .lines()
-                .any(|row| row.contains(&format!("▾ ⑂ line:{name}"))),
-            "down step {step}: cursor on {name}'s row but its header is off screen:\n{drawn}"
-        );
+    // Up from the first row lands on its line header, which is now a cursor
+    // position of its own rather than an unselectable decoration.
+    app.handle_key(key(KeyCode::Up));
+    assert_eq!(app.queue.focus(), None);
+    assert_eq!(app.queue.focus_line(), Some(first));
+    let drawn = screen(&app, 120, 24);
+    assert!(
+        drawn
+            .lines()
+            .any(|row| row.contains(&format!("❯ ▾ ⑂ line:{first_name}"))),
+        "the cursor line header lacks the cursor gutter:\n{drawn}"
+    );
+
+    // Down leaves the header for the first row; walking further reaches every
+    // line's header as a normal queue item.
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(app.queue.focus(), Some(first_row));
+    let mut header_focus = Vec::new();
+    for _ in 0..20 {
         app.handle_key(key(KeyCode::Down));
+        if let Some(line) = app.queue.focus_line() {
+            let name = app.queue.line(line).expect("line").name;
+            let drawn = screen(&app, 120, 24);
+            assert!(
+                drawn
+                    .lines()
+                    .any(|row| row.contains(&format!("❯ ▾ ⑂ line:{name}"))),
+                "cursor rested on line:{name} but its header is not drawn:\n{drawn}"
+            );
+            header_focus.push(name);
+        }
     }
-    for step in 0..12 {
-        app.handle_key(key(KeyCode::Up));
-        let name = focused_line_name(&app);
-        let drawn = screen(&app, 120, 12);
-        assert!(
-            drawn
-                .lines()
-                .any(|row| row.contains(&format!("▾ ⑂ line:{name}"))),
-            "up step {step}: cursor on {name}'s row but its header is off screen:\n{drawn}"
-        );
+    assert_eq!(
+        header_focus,
+        vec!["one", "two", "three", "four"],
+        "stepping down did not visit every line header"
+    );
+}
+
+#[rstest]
+fn a_far_down_row_does_not_pull_its_offscreen_header_into_view() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    for name in ["one", "two", "three", "four", "five"] {
+        queue.add_line(pearl_core::Line::new(
+            name,
+            &format!("/work/rust/{name}"),
+            &format!("/work/rust/{name}"),
+            &format!("pearl/{name}"),
+            "abc",
+            true,
+        ));
     }
+    for line in queue.lines() {
+        for at in 0..2 {
+            queue
+                .place(
+                    pearl_core::Request::task(format!("work on {} {at}", line.name))
+                        .with_line(line.id),
+                    pearl_core::Position::Last,
+                )
+                .unwrap();
+        }
+    }
+    let fourth = queue
+        .lines()
+        .into_iter()
+        .find(|line| line.name == "four")
+        .expect("the line named four")
+        .id;
+    let row = queue
+        .view_ids()
+        .into_iter()
+        .find(|id| {
+            queue.line_of(*id) == Some(fourth)
+                && queue.with_task(*id, |n| n.is_some_and(|n| n.title == "work on four 1"))
+        })
+        .expect("the second row on line four");
+    queue.focus_on(row).unwrap();
+    let mut app = App::new(queue);
+    app.set_panes(Panes::Queue);
+
+    // At five rows tall the queue panel has room for two list items. The
+    // focused row's header is one item above and must stay off screen: the
+    // cursor can step onto it when the human wants it.
+    let drawn = screen(&app, 100, 5);
+    assert!(
+        drawn.contains("work on four 1"),
+        "the focused row is not visible:\n{drawn}"
+    );
+    assert!(
+        !drawn.lines().any(|row| row.contains("▾ ⑂ line:four")),
+        "the old header pull forced the offscreen header into view:\n{drawn}"
+    );
 }
 
 #[rstest]

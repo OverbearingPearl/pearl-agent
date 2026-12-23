@@ -163,6 +163,10 @@ struct Tree {
     #[serde(default, rename = "merges", skip_serializing)]
     legacy_merges: Vec<LegacyMerge>,
     focus: Option<NodeId>,
+    /// The line whose header holds the cursor. Mutually exclusive with
+    /// `focus`: the cursor rests either on one row or on one line header.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    focus_line: Option<NodeId>,
     /// A counter that moves only when something a queue row draws changes.
     /// Report-only writes (activity, reasoning, bills, notes) leave it alone,
     /// so they never force the pane to re-lay its rows.
@@ -198,9 +202,12 @@ pub struct FocusReading {
     /// Moves whenever a row, its order or the cursor changes.
     pub list_revision: u64,
     pub focus: Option<NodeId>,
+    /// The line whose header holds the cursor, when the cursor is not on a row.
+    pub focus_line: Option<NodeId>,
     /// The focused row's state, when that row exists.
     pub current: Option<(NodeId, NodeState)>,
-    /// Whether the focused row is shown under the scope this was read for.
+    /// Whether the focused row, or the focused line header, is shown under the
+    /// scope this was read for.
     pub shown: bool,
 }
 
@@ -245,11 +252,37 @@ impl<'a> ViewRows<'a> {
         self.tree.focus
     }
 
+    /// The line whose header holds the cursor, if any.
+    pub fn focus_line(&self) -> Option<NodeId> {
+        self.tree.focus_line
+    }
+
+    /// The line whose header holds the cursor when that line is shown under
+    /// `scope`.
+    pub fn focus_line_in(&self, scope: RowsShown) -> Option<NodeId> {
+        let line = self.tree.focus_line?;
+        self.tree.line_shown_in(scope, line).then_some(line)
+    }
+
     /// The focused row when it is shown under `scope`.
     pub fn focus_in(&self, scope: RowsShown) -> Option<NodeId> {
         let id = self.tree.focus?;
         let node = self.tree.nodes.get(&id)?;
         self.tree.shows_in(scope, node).then_some(id)
+    }
+
+    /// The line under the cursor, whether the cursor is on its header or on
+    /// one of its rows. A hidden cursor reads as no line.
+    pub fn cursor_line_in(&self, scope: RowsShown) -> Option<NodeId> {
+        if let Some(line) = self.tree.focus_line {
+            return self.tree.line_shown_in(scope, line).then_some(line);
+        }
+        let id = self.tree.focus?;
+        let node = self.tree.nodes.get(&id)?;
+        if !self.tree.shows_in(scope, node) {
+            return None;
+        }
+        node.line.or(self.tree.default_line)
     }
 
     pub fn position(&self, id: NodeId) -> Option<usize> {
@@ -752,6 +785,11 @@ impl Queue {
         self.tree().focus
     }
 
+    /// The line whose header holds the cursor, if any.
+    pub fn focus_line(&self) -> Option<NodeId> {
+        self.tree().focus_line
+    }
+
     pub fn place(&self, request: Request, position: Position) -> Result<(NodeId, Vec<Event>)> {
         self.tree().place(request, position, Landing::Free)
     }
@@ -894,6 +932,9 @@ impl Queue {
         let mut tree = self.tree();
         let found = tree.empty_line(line)?;
         tree.lines.retain(|held| held.id != line);
+        if tree.focus_line == Some(line) {
+            tree.focus_line = None;
+        }
         tree.list_epoch = tree.list_epoch.wrapping_add(1);
         Some(found)
     }
@@ -924,6 +965,9 @@ impl Queue {
             }
         }
         tree.lines.retain(|held| held.id != line);
+        if tree.focus_line == Some(line) {
+            tree.focus_line = Some(default);
+        }
         tree.remove_merge_rows_for(line);
         tree.list_epoch = tree.list_epoch.wrapping_add(1);
         Some(removed)
@@ -1450,11 +1494,28 @@ impl Queue {
         {
             let read: &Tree = &tree;
             read.node(id)?;
-            if read.focus == Some(id) {
+            if read.focus == Some(id) && read.focus_line.is_none() {
                 return Ok(());
             }
         }
         tree.focus_on(id)
+    }
+
+    /// Put the cursor on a line header. The next task added while the cursor
+    /// stays here belongs to this line.
+    pub fn focus_line_on(&self, line: NodeId) -> Result<()> {
+        let mut tree = self.tree();
+        {
+            let read: &Tree = &tree;
+            if !read.lines.iter().any(|held| held.id == line) {
+                return Err(QueueError::Unknown(line));
+            }
+            if read.focus.is_none() && read.focus_line == Some(line) {
+                return Ok(());
+            }
+        }
+        tree.focus_line_on(line);
+        Ok(())
     }
 
     pub fn view(&self) -> Vec<Node> {
@@ -1483,11 +1544,16 @@ impl Queue {
     pub fn focus_reading(&self, scope: RowsShown) -> FocusReading {
         let tree = self.tree();
         let node = tree.focus.and_then(|id| tree.nodes.get(&id));
+        let shown = match tree.focus_line {
+            Some(line) => tree.line_shown_in(scope, line),
+            None => node.is_some_and(|node| tree.shows_in(scope, node)),
+        };
         FocusReading {
             list_revision: tree.list_epoch,
             focus: tree.focus,
+            focus_line: tree.focus_line,
             current: node.map(|node| (node.id, node.state)),
-            shown: node.is_some_and(|node| tree.shows_in(scope, node)),
+            shown,
         }
     }
 
@@ -1525,8 +1591,20 @@ impl Queue {
     pub fn focus_step_in(&mut self, scope: RowsShown, delta: isize) -> Option<NodeId> {
         let mut tree = self.tree();
         let id = tree.step_shown_in(scope, delta)?;
-        if tree.focus != Some(id) {
-            tree.focus = Some(id);
+        let was_line = tree.lines.iter().any(|line| line.id == id);
+        let changed = if was_line {
+            tree.focus_line != Some(id) || tree.focus.is_some()
+        } else {
+            tree.focus != Some(id) || tree.focus_line.is_some()
+        };
+        if changed {
+            if was_line {
+                tree.focus = None;
+                tree.focus_line = Some(id);
+            } else {
+                tree.focus = Some(id);
+                tree.focus_line = None;
+            }
             tree.list_epoch = tree.list_epoch.wrapping_add(1);
         }
         Some(id)
@@ -1773,7 +1851,17 @@ impl Tree {
             .collect();
         missing.sort_by_key(|id| self.nodes.get(id).map(|n| n.serial).unwrap_or(0));
         self.order.extend(missing);
-        if let Some(focus) = self.focus
+        if let Some(line) = self.focus_line
+            && !self.lines.iter().any(|held| held.id == line)
+        {
+            self.focus_line = None;
+        }
+        // The two cursor fields are mutually exclusive. Snapshots written by
+        // older builds have no focus_line, so a valid row focus always wins
+        // when one is present.
+        if self.focus_line.is_some() {
+            self.focus = None;
+        } else if let Some(focus) = self.focus
             && !self.nodes.contains_key(&focus)
         {
             self.focus = self.order.first().copied();
@@ -1858,6 +1946,9 @@ impl Tree {
             return None;
         }
         self.lines.retain(|held| held.id != line);
+        if self.focus_line == Some(line) {
+            self.focus_line = None;
+        }
         self.list_epoch = self.list_epoch.wrapping_add(1);
         Some(found)
     }
@@ -1982,7 +2073,7 @@ impl Tree {
             }
             Position::Last => self.order.push(id),
         }
-        if self.focus.is_none() {
+        if self.focus.is_none() && self.focus_line.is_none() {
             self.focus = Some(id);
         }
         self.list_epoch = self.list_epoch.wrapping_add(1);
@@ -2050,7 +2141,7 @@ impl Tree {
         node.serial = self.stamped();
         self.nodes.insert(id, node);
         self.order.push(id);
-        if self.focus.is_none() {
+        if self.focus.is_none() && self.focus_line.is_none() {
             self.focus = Some(id);
         }
         self.list_epoch = self.list_epoch.wrapping_add(1);
@@ -2140,7 +2231,7 @@ impl Tree {
             }
         };
         self.order.insert(at, id);
-        if self.focus.is_none() {
+        if self.focus.is_none() && self.focus_line.is_none() {
             self.focus = Some(id);
         }
         self.list_epoch = self.list_epoch.wrapping_add(1);
@@ -2433,8 +2524,15 @@ impl Tree {
     fn focus_on(&mut self, id: NodeId) -> Result<()> {
         self.node(id)?;
         self.focus = Some(id);
+        self.focus_line = None;
         self.list_epoch = self.list_epoch.wrapping_add(1);
         Ok(())
+    }
+
+    fn focus_line_on(&mut self, line: NodeId) {
+        self.focus = None;
+        self.focus_line = Some(line);
+        self.list_epoch = self.list_epoch.wrapping_add(1);
     }
 
     /// The fixed lines in display order, each with its rank. The default line
@@ -2487,9 +2585,11 @@ impl Tree {
         if self.default_line_in() == Some(line) {
             return true;
         }
-        self.focus
-            .and_then(|id| self.line_of_node(id))
-            .is_some_and(|focused| focused == line)
+        self.focus_line == Some(line)
+            || self
+                .focus
+                .and_then(|id| self.line_of_node(id))
+                .is_some_and(|focused| focused == line)
     }
 
     /// Whether `line` is shown under `scope`.
@@ -2543,17 +2643,20 @@ impl Tree {
         None
     }
 
-    /// `id`'s position in the displayed order under `scope`, without allocating
-    /// the list.
+    /// `id`'s position in the displayed order under `scope`, including the
+    /// line headers multi-line queues draw before each shown line's rows.
     fn position_in(&self, scope: RowsShown, id: NodeId) -> Option<usize> {
         let target = self.nodes.get(&id)?;
         let target_line = target.line.or(self.default_line)?;
         let ranks = self.line_ranks();
         let target_rank = *ranks.get(&target_line)?;
-        if !self.line_shown_in(scope, target_line) {
+        let shown: std::collections::HashSet<NodeId> =
+            self.shown_lines_in(scope).into_iter().collect();
+        if !shown.contains(&target_line) {
             return None;
         }
-        let mut before_target = 0usize;
+        let multi = self.lines.len() > 1;
+        let mut counts: std::collections::HashMap<NodeId, usize> = std::collections::HashMap::new();
         let mut within = 0usize;
         let mut seen = false;
         for row in &self.order {
@@ -2563,15 +2666,11 @@ impl Tree {
             let Some(line) = node.line.or(self.default_line) else {
                 continue;
             };
-            let Some(&rank) = ranks.get(&line) else {
-                continue;
-            };
-            if !self.line_shown_in(scope, line) {
+            if !shown.contains(&line) {
                 continue;
             }
-            if rank < target_rank {
-                before_target += 1;
-            } else if rank == target_rank {
+            *counts.entry(line).or_default() += 1;
+            if line == target_line {
                 if *row == id {
                     seen = true;
                 } else if !seen {
@@ -2579,73 +2678,123 @@ impl Tree {
                 }
             }
         }
-        seen.then_some(before_target + within)
+        if !seen {
+            return None;
+        }
+        let mut before = 0usize;
+        for line in &shown {
+            let rank = *ranks.get(line)?;
+            if rank < target_rank {
+                before += counts.get(line).copied().unwrap_or(0) + usize::from(multi);
+            }
+        }
+        Some(before + usize::from(multi) + within)
     }
 
     /// Step the cursor by `delta` through the displayed order without
-    /// materialising it. The order is the same line-ranked buckets
-    /// `visible_ids` builds, walked twice: once to count each line's rows and
-    /// find the cursor, once to land on the target row.
+    /// materialising it. In a multi-line queue every shown line contributes its
+    /// header as one item, then its rows; a single-line queue has no header.
     fn step_shown_in(&self, scope: RowsShown, delta: isize) -> Option<NodeId> {
         let ranks = self.line_ranks();
         if ranks.is_empty() {
             return None;
         }
-        let rank_of = |node: &Node| -> Option<usize> {
-            let line = node.line.or(self.default_line)?;
-            let rank = *ranks.get(&line)?;
-            self.line_shown_in(scope, line).then_some(rank)
-        };
-        let mut counts = vec![0usize; ranks.len()];
-        let mut total = 0usize;
-        // The cursor's line rank and its offset within that line's bucket.
-        // Raw insertion order is not display order: lines are ranked, so the
-        // two only agree when every row is on one line.
-        let mut current = None;
+        let n = ranks.len();
+        let mut line_by_rank: Vec<Option<NodeId>> = vec![None; n];
+        for line in &self.lines {
+            if let Some(&rank) = ranks.get(&line.id) {
+                line_by_rank[rank] = Some(line.id);
+            }
+        }
+        let shown: std::collections::HashSet<NodeId> =
+            self.shown_lines_in(scope).into_iter().collect();
+        let multi = self.lines.len() > 1;
+        let mut counts = vec![0usize; n];
+        let mut current_row = None;
         for id in &self.order {
             let Some(node) = self.nodes.get(id) else {
                 continue;
             };
-            let Some(rank) = rank_of(node) else {
+            let Some(line) = node.line.or(self.default_line) else {
+                continue;
+            };
+            if !shown.contains(&line) {
+                continue;
+            }
+            let Some(&rank) = ranks.get(&line) else {
                 continue;
             };
             if self.focus == Some(*id) {
-                current = Some((rank, counts[rank]));
+                current_row = Some((rank, counts[rank]));
             }
             counts[rank] += 1;
-            total += 1;
         }
+        let mut item_counts = vec![0usize; n];
+        for rank in 0..n {
+            let Some(line) = line_by_rank[rank] else {
+                continue;
+            };
+            if shown.contains(&line) {
+                item_counts[rank] = counts[rank] + usize::from(multi);
+            }
+        }
+        let total: usize = item_counts.iter().sum();
         if total == 0 {
             return None;
         }
-        let position = match current {
-            Some((rank, within)) => counts[..rank].iter().sum::<usize>() + within,
+        let current_pos = if let Some(line) = self.focus_line {
+            line_by_rank
+                .iter()
+                .position(|held| *held == Some(line))
+                .filter(|rank| item_counts[*rank] > 0)
+                .map(|rank| item_counts[..rank].iter().sum::<usize>())
+        } else {
+            current_row.map(|(rank, within)| {
+                item_counts[..rank].iter().sum::<usize>() + usize::from(multi) + within
+            })
+        };
+        let position = match current_pos {
+            Some(position) => position,
+            None if self.focus_line.is_some() => {
+                if delta >= 0 {
+                    0
+                } else {
+                    total - 1
+                }
+            }
             None if delta >= 0 => 0,
             None => total - 1,
         };
         let target_at = (position as i128 + delta as i128).clamp(0, total as i128 - 1) as usize;
         let mut before = 0usize;
-        for (rank, &count) in counts.iter().enumerate() {
-            if count == 0 {
+        for rank in 0..n {
+            if item_counts[rank] == 0 {
                 continue;
             }
-            if target_at >= before + count {
-                before += count;
-                continue;
+            if multi {
+                if target_at == before {
+                    return line_by_rank[rank];
+                }
+                before += 1;
             }
-            let want = target_at - before;
-            let mut seen = 0usize;
-            for id in &self.order {
-                let Some(node) = self.nodes.get(id) else {
-                    continue;
-                };
-                if rank_of(node) == Some(rank) {
-                    if seen == want {
-                        return Some(*id);
+            let count = counts[rank];
+            if target_at < before + count {
+                let want = target_at - before;
+                let line = line_by_rank[rank]?;
+                let mut seen = 0usize;
+                for id in &self.order {
+                    let Some(node) = self.nodes.get(id) else {
+                        continue;
+                    };
+                    if node.line.or(self.default_line) == Some(line) {
+                        if seen == want {
+                            return Some(*id);
+                        }
+                        seen += 1;
                     }
-                    seen += 1;
                 }
             }
+            before += count;
         }
         None
     }

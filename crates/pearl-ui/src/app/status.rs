@@ -256,7 +256,7 @@ impl App {
                 ),
                 row(
                     "line",
-                    "a work line binds one repository to one worktree and branch; rows on one line run serially, lines run in parallel. `Tab` cycles all lines, non-empty lines and lines with a running row, pinning the default line and the cursor's line; `l` opens the line picker (Enter targets a line, `m` moves the focused row, `c` copies it as a held carrier, `L` forks a new numbered line), `L` outside the picker one-key forks a numbered sibling; the runner creates its worktree on first run. Integrate with plain `git merge <branch>`; a row commits only its own changed paths",
+                    "a work line binds one repository to one worktree and branch; rows on one line run serially, lines run in parallel. `Tab` cycles all lines, non-empty lines and lines with a running row, pinning the default line and the cursor's line; `l` opens the line picker (Enter moves the cursor to that line's header, `m` moves the focused row, `c` copies it as a held carrier, `L` forks a new numbered line), `L` outside the picker one-key forks a numbered sibling; the runner creates its worktree on first run. Integrate with plain `git merge <branch>`; a row commits only its own changed paths",
                     "line：工作线把一个仓库绑定到一个 worktree 和分支；同线串行、跨线并行。`Tab` 在全部线、非空线和有运行任务的线之间循环，默认线与光标所在线常驻；`l` 打开工作线选择器（回车选定目标线，`m` 移动当前行，`c` 复制为待发副本，`L` fork 新编号线），选择器外 `L` 一键 fork 编号兄弟线；runner 在首次运行时创建 worktree。用普通 `git merge <分支>` 集成；每行只提交自己改过的路径",
                 ),
                 row(

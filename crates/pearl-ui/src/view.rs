@@ -991,7 +991,7 @@ pub fn list_rows(queue: &Queue, width: usize) -> Vec<String> {
 fn list_rows_in(view: &ViewRows, width: usize) -> Vec<RowView> {
     let focus = view.focus();
     view.nodes()
-        .map(|node| row_view(view, node, width, focus))
+        .map(|node| row_view(node, width, focus))
         .collect()
 }
 
@@ -1032,6 +1032,8 @@ pub struct Listed {
     rows: std::sync::Arc<Vec<std::sync::Arc<DrawnRow>>>,
     text: std::cell::RefCell<Option<std::sync::Arc<String>>>,
     focus_row: Option<usize>,
+    /// The line whose header holds the cursor, when the cursor is not on a row.
+    focus_line: Option<pearl_core::NodeId>,
     /// Per-line `(running, waiting, held, serial, activity)` readings taken in
     /// the same pass that laid the rows out.
     line_stats: std::sync::Arc<
@@ -1046,6 +1048,7 @@ pub struct Listed {
 struct Shown {
     rows: std::sync::Arc<Vec<std::sync::Arc<DrawnRow>>>,
     focus_row: Option<usize>,
+    focus_line: Option<pearl_core::NodeId>,
     line_stats: std::sync::Arc<
         std::collections::HashMap<pearl_core::NodeId, (usize, usize, usize, u64, u64)>,
     >,
@@ -1071,9 +1074,6 @@ fn row_key(
         hash,
         &[
             state_tag(node.state),
-            // A second line appearing adds the two-cell hang to every row, so
-            // the flag belongs in the key or the old flush rows come back.
-            u8::from(view.line_count() > 1),
             u8::from(at_focus),
             u8::from(node.held),
             u8::from(node.opened_after.is_some()),
@@ -1127,6 +1127,7 @@ fn shown(app: &App, width: usize) -> Shown {
         return Shown {
             rows: std::sync::Arc::clone(&listed.rows),
             focus_row: listed.focus_row,
+            focus_line: listed.focus_line,
             line_stats: std::sync::Arc::clone(&listed.line_stats),
             running_count: listed.running_count,
             waiting_count: listed.waiting_count,
@@ -1136,83 +1137,87 @@ fn shown(app: &App, width: usize) -> Shown {
     // A view switch keeps the laid-out rows; only the cursor differs.
     let reusable = previous.as_ref().filter(|listed| listed.width == width);
     let (running_count, waiting_count) = queue.queue_counts();
-    let (ids, keys, versions, clocks, rows, focus_row, line_stats) = queue.with_view_rows(|view| {
-        let focus = view.focus_in(scope);
-        let nodes_len = view.len();
-        let mut ids = Vec::with_capacity(nodes_len);
-        let mut keys = Vec::with_capacity(nodes_len);
-        let mut versions = Vec::with_capacity(nodes_len);
-        let mut clocks = Vec::with_capacity(nodes_len);
-        let mut rows: Vec<std::sync::Arc<DrawnRow>> = Vec::with_capacity(nodes_len);
-        let mut line_stats: std::collections::HashMap<
-            pearl_core::NodeId,
-            (usize, usize, usize, u64, u64),
-        > = std::collections::HashMap::new();
-        let mut focus_row = None;
-        for (at, node) in view.nodes().enumerate() {
-            let at_focus = Some(node.id) == focus;
-            if at_focus {
-                focus_row = Some(at);
-            }
-            let worked_secs = if node.state == NodeState::Running {
-                node.worked_ms().div_euclid(1_000)
-            } else {
-                0
-            };
-            // Fast path: the same row, untouched since its last write, and
-            // with the same focus and running second. No hashing, no build.
-            let cached = reusable.and_then(|listed| {
-                let old = listed.rows.get(at)?;
-                (listed.ids.get(at) == Some(&node.id)
-                    && listed.versions.get(at) == Some(&node.list_version)
-                    && listed.clocks.get(at) == Some(&worked_secs)
-                    && old.focused == at_focus)
-                    .then(|| (listed.keys[at], std::sync::Arc::clone(old)))
-            });
-            let (key, drawn) = match cached {
-                Some((key, drawn)) => (key, drawn),
-                None => {
-                    let key = row_key(&view, node, width, focus);
-                    let kept = reusable.and_then(|listed| {
-                        (listed.keys.get(at) == Some(&key)
-                            && listed.ids.get(at) == Some(&node.id)
-                            && listed
-                                .rows
-                                .get(at)
-                                .is_some_and(|old| old.focused == at_focus))
-                        .then(|| std::sync::Arc::clone(&listed.rows[at]))
-                    });
-                    (
-                        key,
-                        kept.unwrap_or_else(|| {
-                            std::sync::Arc::new(drawn_row(&view, node, width, focus))
-                        }),
-                    )
+    let (ids, keys, versions, clocks, rows, focus_row, focus_line, line_stats) = queue
+        .with_view_rows(|view| {
+            let focus = view.focus_in(scope);
+            let focus_line = view.focus_line_in(scope);
+            let nodes_len = view.len();
+            let mut ids = Vec::with_capacity(nodes_len);
+            let mut keys = Vec::with_capacity(nodes_len);
+            let mut versions = Vec::with_capacity(nodes_len);
+            let mut clocks = Vec::with_capacity(nodes_len);
+            let mut rows: Vec<std::sync::Arc<DrawnRow>> = Vec::with_capacity(nodes_len);
+            let mut line_stats: std::collections::HashMap<
+                pearl_core::NodeId,
+                (usize, usize, usize, u64, u64),
+            > = std::collections::HashMap::new();
+            let mut focus_row = None;
+            for (at, node) in view.nodes().enumerate() {
+                let at_focus = Some(node.id) == focus;
+                if at_focus {
+                    focus_row = Some(at);
                 }
-            };
-            if let Some(line) = view.line_of(node) {
-                let entry = line_stats.entry(line.id).or_default();
-                let (running, waiting, held, serial, activity) = entry;
-                *serial = (*serial).max(node.serial);
-                *activity = activity
-                    .saturating_add(node.cost.rounds as u64)
-                    .saturating_add(node.bills.len() as u64);
-                match node.state {
-                    NodeState::Running => *running += 1,
-                    NodeState::Queued if !node.held => *waiting += 1,
-                    NodeState::Paused | NodeState::AwaitingInput => *held += 1,
-                    _ if node.held => *held += 1,
-                    _ => {}
+                let worked_secs = if node.state == NodeState::Running {
+                    node.worked_ms().div_euclid(1_000)
+                } else {
+                    0
+                };
+                // Fast path: the same row, untouched since its last write, and
+                // with the same focus and running second. No hashing, no build.
+                let cached = reusable.and_then(|listed| {
+                    let old = listed.rows.get(at)?;
+                    (listed.ids.get(at) == Some(&node.id)
+                        && listed.versions.get(at) == Some(&node.list_version)
+                        && listed.clocks.get(at) == Some(&worked_secs)
+                        && old.focused == at_focus)
+                        .then(|| (listed.keys[at], std::sync::Arc::clone(old)))
+                });
+                let (key, drawn) = match cached {
+                    Some((key, drawn)) => (key, drawn),
+                    None => {
+                        let key = row_key(&view, node, width, focus);
+                        let kept = reusable.and_then(|listed| {
+                            (listed.keys.get(at) == Some(&key)
+                                && listed.ids.get(at) == Some(&node.id)
+                                && listed
+                                    .rows
+                                    .get(at)
+                                    .is_some_and(|old| old.focused == at_focus))
+                            .then(|| std::sync::Arc::clone(&listed.rows[at]))
+                        });
+                        (
+                            key,
+                            kept.unwrap_or_else(|| {
+                                std::sync::Arc::new(drawn_row(&view, node, width, focus))
+                            }),
+                        )
+                    }
+                };
+                if let Some(line) = view.line_of(node) {
+                    let entry = line_stats.entry(line.id).or_default();
+                    let (running, waiting, held, serial, activity) = entry;
+                    *serial = (*serial).max(node.serial);
+                    *activity = activity
+                        .saturating_add(node.cost.rounds as u64)
+                        .saturating_add(node.bills.len() as u64);
+                    match node.state {
+                        NodeState::Running => *running += 1,
+                        NodeState::Queued if !node.held => *waiting += 1,
+                        NodeState::Paused | NodeState::AwaitingInput => *held += 1,
+                        _ if node.held => *held += 1,
+                        _ => {}
+                    }
                 }
+                ids.push(node.id);
+                keys.push(key);
+                versions.push(node.list_version);
+                clocks.push(worked_secs);
+                rows.push(drawn);
             }
-            ids.push(node.id);
-            keys.push(key);
-            versions.push(node.list_version);
-            clocks.push(worked_secs);
-            rows.push(drawn);
-        }
-        (ids, keys, versions, clocks, rows, focus_row, line_stats)
-    });
+            (
+                ids, keys, versions, clocks, rows, focus_row, focus_line, line_stats,
+            )
+        });
     let rows = std::sync::Arc::new(rows);
     let line_stats = std::sync::Arc::new(line_stats);
     *app.list.borrow_mut() = Some(Listed {
@@ -1227,6 +1232,7 @@ fn shown(app: &App, width: usize) -> Shown {
         rows: std::sync::Arc::clone(&rows),
         text: std::cell::RefCell::new(None),
         focus_row,
+        focus_line,
         line_stats: std::sync::Arc::clone(&line_stats),
         running_count,
         waiting_count,
@@ -1234,6 +1240,7 @@ fn shown(app: &App, width: usize) -> Shown {
     Shown {
         rows,
         focus_row,
+        focus_line,
         line_stats,
         running_count,
         waiting_count,
@@ -1272,7 +1279,7 @@ fn drawn_row(
     width: usize,
     focus: Option<pearl_core::NodeId>,
 ) -> DrawnRow {
-    let row = row_view(view, node, width, focus);
+    let row = row_view(node, width, focus);
     let at_focus = Some(node.id) == focus;
     let base = if at_focus {
         crate::style::cursor()
@@ -1324,21 +1331,13 @@ pub fn worktree_mark(line: &pearl_core::Line) -> String {
     format!("⑂ line:{name}")
 }
 
-fn row_view(
-    view: &ViewRows,
-    node: &pearl_core::Node,
-    width: usize,
-    focus: Option<pearl_core::NodeId>,
-) -> RowView {
-    // A task row hangs two cells in under its line's header whenever the
-    // list shows one: the header owns the two-column mark gutter (`* ` or
-    // `  ` before `▾`), and the row's own gutter steps in behind it, so the
-    // titles read as the line's work rather than as its siblings.
-    let indent = if view.line_count() > 1 { "  " } else { "" };
+fn row_view(node: &pearl_core::Node, width: usize, focus: Option<pearl_core::NodeId>) -> RowView {
+    // The cursor cell is the only mark gutter: there is no `*` column and no
+    // hang indent, so the row badge lines up with the line header's `▾`.
     let cursor = if Some(node.id) == focus {
-        format!("{indent}❯ ")
+        String::from("❯ ")
     } else {
-        format!("{indent}  ")
+        String::from("  ")
     };
     let badge = badge_of(node, node.held);
     let head_of_row = if badge.is_empty() {
@@ -1457,7 +1456,7 @@ fn row_spans(row: &RowView, badge: Option<Style>) -> Vec<Span<'static>> {
 }
 
 /// One-line parallel overview above the queue: up to four most relevant lines
-/// (active/focused, running, then most recently added), with a tail
+/// (cursor line, running, then most recently added), with a tail
 /// `+N more · l list`; colour is state (green running, yellow runnable, dim
 /// idle, neutral held), never identity.
 fn state_ink(running: usize, waiting: usize, held: usize) -> Style {
@@ -1478,7 +1477,6 @@ fn state_ink(running: usize, waiting: usize, held: usize) -> Style {
 
 fn line_overview(
     width: usize,
-    target: Option<pearl_core::NodeId>,
     focused: Option<pearl_core::NodeId>,
     all_lines: &[pearl_core::Line],
     stats: &std::collections::HashMap<pearl_core::NodeId, (usize, usize, usize, u64, u64)>,
@@ -1494,7 +1492,7 @@ fn line_overview(
         let key = |l: &pearl_core::Line| {
             let (running, waiting, held, serial, activity) =
                 stats.get(&l.id).copied().unwrap_or_default();
-            let focus = usize::from(Some(l.id) != target && Some(l.id) != focused);
+            let focus = usize::from(Some(l.id) != focused);
             (
                 std::cmp::Reverse(running),
                 std::cmp::Reverse(waiting),
@@ -1518,15 +1516,9 @@ fn line_overview(
         if held > 0 {
             counts.push_str(&format!(" ⋄{held}"));
         }
-        // Two different readings: `*` is where new tasks go, `›` is the line
-        // the cursor is on. Before, both were `*` and two lines could wear it.
-        let mark = if Some(line.id) == target {
-            "*"
-        } else if Some(line.id) == focused {
-            "›"
-        } else {
-            ""
-        };
+        // `›` is the single line the cursor is on: either the header it rests
+        // on, or the line of the row it rests on.
+        let mark = if Some(line.id) == focused { "›" } else { "" };
         (
             format!("{mark}⑂ line:{}{counts}", line.name),
             state_ink(running, waiting, held),
@@ -1561,7 +1553,7 @@ fn line_overview(
     Line::from(spans)
 }
 
-fn group_header(line: &pearl_core::Line, rows: usize, active: bool) -> Line<'static> {
+fn group_header(line: &pearl_core::Line, rows: usize, cursor: bool) -> Line<'static> {
     let tail = if rows == 0 {
         String::from(" · empty · a adds a task here")
     } else {
@@ -1583,12 +1575,11 @@ fn group_header(line: &pearl_core::Line, rows: usize, active: bool) -> Line<'sta
     };
     Line::from(vec![
         Span::styled(
-            // Every header keeps the two-column mark gutter the rows use for
-            // their cursor, so the star sits in front of the active line's
-            // header instead of pushing that header further right than the
-            // rest: `* ▾ ⑂ line:a` and `  ▾ ⑂ line:b` start their names on the
-            // same column.
-            format!("{}▾ ⑂ line:{}", if active { "* " } else { "  " }, line.name),
+            // Every header keeps the cursor gutter the rows use, so a header
+            // the cursor rests on wears `❯` without moving its `▾` column:
+            // `❯ ▾ ⑂ line:a` and `  ▾ ⑂ line:b` align with each other and with
+            // the task rows' badges.
+            format!("{}▾ ⑂ line:{}", if cursor { "❯ " } else { "  " }, line.name),
             style::strong(),
         ),
         Span::styled(format!("{branch} · ▣ {place}{tail}"), style::dim()),
@@ -1605,20 +1596,19 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         height: area.height.saturating_sub(2),
     };
     let multi = queue.line_count() > 1;
-    let target = app.target_line_if_any();
     let all_lines = multi.then(|| queue.lines());
     // The rows are the source of the overview's readings too, so show them
     // first and keep the line overview on the same single tree pass.
     let laid = shown(app, inner.width.saturating_sub(2) as usize);
-    let focused_line = laid
-        .focus_row
-        .and_then(|at| laid.rows.get(at))
-        .and_then(|row| row.line);
+    let cursor_line = laid.focus_line.or_else(|| {
+        laid.focus_row
+            .and_then(|at| laid.rows.get(at))
+            .and_then(|row| row.line)
+    });
     let overview = (multi && inner.height >= 2).then(|| {
         line_overview(
             inner.width as usize,
-            target,
-            focused_line,
+            cursor_line,
             all_lines.as_deref().unwrap_or(&[]),
             &laid.line_stats,
         )
@@ -1682,6 +1672,13 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
                 .iter()
                 .position(|item| matches!(item, Item::Row(row) if *row == at))
         })
+        .or_else(|| {
+            laid.focus_line.and_then(|id| {
+                items
+                    .iter()
+                    .position(|item| matches!(item, Item::Header(line) if *line == id))
+            })
+        })
         .unwrap_or(0);
     let mut start = app.list_top.get().min(items.len().saturating_sub(rows));
     if focus_item < start {
@@ -1690,20 +1687,6 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         start = focus_item + 1 - rows;
     }
     start = start.min(items.len().saturating_sub(rows));
-    // The cursor only rests on rows, but a row's line is named by the header
-    // above its first row. A window whose top is a row cut off from that
-    // header hides the line the human is looking at, so pull the header in
-    // whenever the cursor still fits below it.
-    if start > 0
-        && matches!(items[start], Item::Row(_))
-        && let Some(header) = (0..start)
-            .rev()
-            .find(|&at| matches!(items[at], Item::Header(_)))
-        && focus_item >= header
-        && focus_item - header < rows
-    {
-        start = header;
-    }
     app.list_top.set(start);
     let end = start.saturating_add(rows).min(items.len());
     enum Visible {
@@ -1728,7 +1711,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
                     visible.push(Visible::Header(group_header(
                         line,
                         rows,
-                        Some(id) == target,
+                        laid.focus_line == Some(id),
                     )));
                 }
             }
@@ -1758,16 +1741,13 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     if waiting > 0 {
         parts.push(format!("{waiting} waiting"));
     }
-    // With several lines the `lines` overview above already says which line
-    // the cursor is on (`›`) and which one takes new tasks (`*`); the banner
-    // is added only when the two differ, because that arrow is the one thing
-    // the overview cannot say. It is dropped when there is no room for it.
+    // The overview names the cursor line but not its branch or worktree, so
+    // the banner adds those when there is room. It is never duplicated.
     if let Some(banner) = app.line_banner() {
-        let wanted = !multi || banner.contains('→');
         let already = parts.iter().any(|p| p.contains("⑂ line:"));
         let room = area.width as usize;
         let used = crate::fit::width_of(&parts.join(" · ")) + crate::fit::width_of(&banner) + 4;
-        if wanted && !already && (!multi || used < room) {
+        if !already && (!multi || used < room) {
             parts.push(banner);
         }
     }

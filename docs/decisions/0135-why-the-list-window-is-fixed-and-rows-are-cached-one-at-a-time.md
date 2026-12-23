@@ -5,7 +5,8 @@ Date: 2026-12-21
 ## Status
 
 Accepted. Amends [37](0037-why-the-fold-point-is-three-eighths-of-the-window.md)'s
-centered-scroll habit for the queue list.
+centered-scroll habit for the queue list. Amended by [149](0149-let-the-queue-cursor-rest-on-line-headers.md)
+on where the cursor may rest and on the header-pull special case.
 
 ## Context
 
