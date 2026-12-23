@@ -94,7 +94,9 @@ pub struct ToolRegistry {
     scope: Scope,
     /// Discovery scopes for worktree roots, shared by every forked registry
     /// so two lanes on one line do not build two scopes for the same root.
-    scopes: Arc<Mutex<HashMap<PathBuf, Scope>>>,
+    /// Each entry remembers the launch scope's exception generation it was
+    /// built from, so a row only copies exceptions when the human added one.
+    scopes: Arc<Mutex<HashMap<PathBuf, (Scope, u64)>>>,
     /// PEARL's own runtime files (the log, its lease, index and journal):
     /// they change while a row runs but are never the row's work.
     ignored: Vec<PathBuf>,
@@ -143,29 +145,22 @@ impl ToolRegistry {
         let scope = if key == self.home_key {
             self.home_scope.clone()
         } else {
-            let exceptions = self.home_scope.exceptions();
-            let scope = {
-                let mut cache = self
-                    .scopes
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                cache
-                    .entry(key.clone())
-                    .or_insert_with(|| {
-                        let scope = Scope::new(root);
-                        for exception in &exceptions {
-                            let _ = scope.include(exception);
-                        }
-                        scope
-                    })
-                    .clone()
-            };
-            if !exceptions.is_empty() {
-                for exception in exceptions {
-                    let _ = scope.include(exception);
+            let generation = self.home_scope.exceptions_generation();
+            let mut cache = self
+                .scopes
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let entry = cache.entry(key.clone()).or_insert_with(|| {
+                let scope = Scope::new(root);
+                (scope, u64::MAX)
+            });
+            if entry.1 != generation {
+                for exception in self.home_scope.exceptions() {
+                    let _ = entry.0.include(exception);
                 }
+                entry.1 = generation;
             }
-            scope
+            entry.0.clone()
         };
         self.scope = scope;
         self.workspace = Workspace::new(root);

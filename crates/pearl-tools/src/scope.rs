@@ -46,6 +46,10 @@ pub fn skip_dir(path: &Path, name: &str) -> bool {
 struct Inner {
     /// Paths the human put back into discovery, relative to the root.
     exceptions: HashSet<PathBuf>,
+    /// Bumped whenever a new exception is added, so a scope copied into a
+    /// worktree can tell whether it needs to refresh without reading or
+    /// allocating the exception set.
+    generation: u64,
     /// Ignored paths last read from git, by root. A changed `.gitignore`
     /// only costs one fresh read at the next discovery.
     ignored: HashMap<PathBuf, HashSet<PathBuf>>,
@@ -110,7 +114,9 @@ impl Scope {
             return Err(String::from(".git is not part of the workspace's work"));
         }
         let mut guard = self.lock();
-        guard.exceptions.insert(rel.clone());
+        if guard.exceptions.insert(rel.clone()) {
+            guard.generation = guard.generation.wrapping_add(1);
+        }
         guard.ignored.remove(&self.root);
         Ok(format!("{} is in scope now", rel.display()))
     }
@@ -125,6 +131,14 @@ impl Scope {
             .collect();
         out.sort();
         out
+    }
+
+    /// A cheap marker for the exception set. A worktree copies the launch
+    /// scope's exceptions; it compares this marker to decide whether another
+    /// copy is needed, instead of re-reading and re-sorting the paths on every
+    /// row it starts.
+    pub fn exceptions_generation(&self) -> u64 {
+        self.lock().generation
     }
 
     /// The header's short reading of the scope: the default rule and how many
