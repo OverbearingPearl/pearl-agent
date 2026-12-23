@@ -220,16 +220,16 @@ impl ToolRegistry {
         else {
             return ToolOutput::err("commit needs a message; say what changed");
         };
-        let paths = self.paths_of(&self.task);
+        let asked = self.paths_of(&self.task);
         // A merge or rebase in progress is committed whole: the row may have
         // resolved conflicts with a shell command and touched no path of its
         // own, and the commit is what records the merge.
-        if paths.is_empty() && !pearl_git::worktree::in_merge(&root) {
+        if asked.is_empty() && !pearl_git::worktree::in_merge(&root) {
             return ToolOutput::ok(String::from(
                 "nothing to commit: this row has not changed any path",
             ));
         }
-        match pearl_git::worktree::commit_paths(&root, &message, &paths) {
+        match pearl_git::worktree::commit_paths(&root, &message, &asked) {
             Ok(pearl_git::worktree::CommitOutcome::Empty) => {
                 ToolOutput::ok(String::from("nothing to commit: the tree matches HEAD"))
             }
@@ -238,8 +238,27 @@ impl ToolRegistry {
                 for path in &paths {
                     self.touch(path.clone());
                 }
+                // A path git ignores is not work it will keep: the commit goes
+                // through with the rest, and the row is told what stayed out
+                // rather than left to believe it was saved.
+                let skipped: Vec<&String> = asked
+                    .iter()
+                    .filter(|path| !paths.iter().any(|landed| landed == *path))
+                    .collect();
+                let left = if skipped.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "\nignored by git, not committed: {}",
+                        skipped
+                            .iter()
+                            .map(|p| p.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                };
                 ToolOutput::ok(format!(
-                    "committed {} path(s) as {}: {}",
+                    "committed {} path(s) as {}: {}{left}",
                     paths.len(),
                     head,
                     paths.join(", ")
