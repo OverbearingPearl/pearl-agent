@@ -601,6 +601,7 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
                 checked_at == Some(i),
                 line_picker,
                 i == at,
+                app.picker_row_is_human_line(i),
                 rows.get(i).map(String::as_str).unwrap_or(""),
                 width,
             )
@@ -626,6 +627,7 @@ fn picker_body_line(
     checked: bool,
     line_picker: bool,
     selected: bool,
+    human_line: bool,
     body: &str,
     width: usize,
 ) -> Line<'static> {
@@ -647,10 +649,14 @@ fn picker_body_line(
     } else {
         style::key()
     };
+    // A line the human owns -- the launch line or a branch they brought --
+    // is underlined and weighted, so it reads apart from the Pearl-cut lines
+    // in the same list. The selected row's reverse wins over both, since the
+    // hand is already sitting on it.
     let body_style = if selected {
         style::marked()
-    } else if checked {
-        style::strong()
+    } else if checked || human_line {
+        style::typed()
     } else {
         ratatui::style::Style::default()
     };

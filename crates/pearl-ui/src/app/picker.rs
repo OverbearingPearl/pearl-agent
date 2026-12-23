@@ -89,10 +89,22 @@ impl App {
                         .unwrap_or((0, 0, None));
                     let topic = topic.unwrap_or("(no rows yet)");
                     let merge = !default && !line.branch.is_empty();
+                    // Who owns the workspace, in one word of the same
+                    // width: `default` for the launch line, `yours` for a
+                    // human-made line, `pearl` for one Pearl cut for
+                    // transient work (a fork, an auto line). The human owns
+                    // the first two; only those need a hand's mark.
+                    let owner = if default {
+                        "default"
+                    } else if line.owned {
+                        "pearl  "
+                    } else {
+                        "yours  "
+                    };
                     format!(
                         "{}{} line:{} · first question: {} · {}/{} row(s){}{}",
                         if active { "* " } else { "  " },
-                        if default { "default" } else { "       " },
+                        owner,
                         line.name,
                         topic,
                         settled,
@@ -259,6 +271,21 @@ impl App {
         self.pick_kind = kind;
         self.picker = Some(self.picker_start());
         self.notice = None;
+    }
+
+    /// Whether the line list's row `row` names a line the human owns -- the
+    /// launch line or a branch they brought themselves -- rather than one
+    /// Pearl cut for transient work. Such a row is drawn in the surface's
+    /// human-line style so the two are told apart at a glance.
+    pub fn picker_row_is_human_line(&self, row: usize) -> bool {
+        if self.pick_kind != Pick::Lines {
+            return false;
+        }
+        let lines = self.queue.lines();
+        lines
+            .get(row.saturating_sub(2))
+            .is_some_and(|line| !line.owned)
+            && row >= 2
     }
 
     /// How many rows the open list carries, without formatting any of them.

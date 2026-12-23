@@ -3878,3 +3878,86 @@ fn the_legend_offers_r_on_a_cancelled_row() {
         "a cancelled row hid the R retry key: {legends:?}"
     );
 }
+
+#[rstest]
+fn the_line_picker_marks_the_human_lines_apart_from_the_pearl_ones() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    queue.add_line(pearl_core::Line::new(
+        "tokenizer",
+        "/work/rust/vendored/tks",
+        "/work/rust/vendored/tks",
+        "feature/tokenizer",
+        "abc",
+        true,
+    ));
+    queue.add_line(
+        pearl_core::Line::new(
+            "scratch",
+            "/work/rust/scratch",
+            "/work/rust/scratch",
+            "pearl/scratch",
+            "abc",
+            true,
+        )
+        .owned(),
+    );
+    let mut app = App::new(queue);
+    app.handle_key(key(KeyCode::Char('l')));
+
+    let text = app.picker_rows();
+    let yours = text
+        .iter()
+        .find(|row| row.contains("line:tokenizer"))
+        .expect("the branch the human made is listed");
+    let pearl = text
+        .iter()
+        .find(|row| row.contains("line:scratch"))
+        .expect("the line Pearl cut is listed");
+    assert!(
+        yours.contains("yours"),
+        "the human's own branch is not named as theirs: {yours:?}"
+    );
+    assert!(
+        pearl.contains("pearl"),
+        "the line Pearl cut is not named as Pearl's: {pearl:?}"
+    );
+
+    // Park the hand on the view rows so no line row is the selected one: the
+    // reverse of the selected row would hide the difference in weight.
+    app.handle_key(key(KeyCode::Home));
+    let (width, height) = (140u16, 24u16);
+    let drawn = screen(&app, width, height);
+    let at = |needle: &str| -> (u16, u16) {
+        let (y, row) = drawn
+            .lines()
+            .enumerate()
+            .find(|(_, row)| row.contains(needle))
+            .unwrap_or_else(|| panic!("{needle:?} is not on the drawn picker:\n{drawn}"));
+        let x = row
+            .chars()
+            .collect::<Vec<char>>()
+            .windows(needle.chars().count())
+            .position(|window| window.iter().collect::<String>() == needle)
+            .expect("the needle sits inside its own row");
+        (x as u16, y as u16)
+    };
+
+    let (pearl_x, pearl_y) = at("line:scratch");
+    let (_, pearl_style) = pearl_ui::cell_style(&app, width, height, (pearl_x, pearl_y));
+    assert!(
+        !pearl_style.contains(ratatui::style::Modifier::BOLD)
+            && !pearl_style.contains(ratatui::style::Modifier::UNDERLINED),
+        "the Pearl-cut line is drawn like one of the human's own: {pearl_style:?}"
+    );
+
+    for needle in ["line:rust", "line:tokenizer"] {
+        let (x, y) = at(needle);
+        let (_, style) = pearl_ui::cell_style(&app, width, height, (x, y));
+        assert!(
+            style.contains(ratatui::style::Modifier::BOLD)
+                && style.contains(ratatui::style::Modifier::UNDERLINED),
+            "{needle} is a line the human owns but its row is not marked as theirs: {style:?}"
+        );
+    }
+}
