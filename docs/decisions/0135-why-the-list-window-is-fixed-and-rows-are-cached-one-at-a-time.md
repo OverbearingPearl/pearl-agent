@@ -34,6 +34,12 @@ edge; stepping inside the window leaves the window where it was. Paging moves
 the cursor by a page and the window follows by exactly the distance needed to
 keep the cursor visible.
 
+The cursor only rests on rows, but a row's line is named by the group header
+above the line's first row. When the window's top item would be a row cut off
+from that header, the window pulls the header in instead, as long as the cursor
+row still fits below it; the human never sees a focused row whose line is not
+named on screen.
+
 `Listed` keeps, per node, the key of the fields its row was laid out from and
 an `Arc<DrawnRow>`. A frame whose revision, running clock and width did not move
 returns the cached rows without taking the tree lock. A frame whose clock moved

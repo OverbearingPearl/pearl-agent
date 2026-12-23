@@ -3589,3 +3589,68 @@ fn the_line_picker_draws_exactly_one_star_per_row() {
         "the target line lost or doubled its star: {tokenizer:?}"
     );
 }
+
+#[rstest]
+fn a_cursor_resting_on_a_row_keeps_its_line_header_on_screen() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    for name in ["one", "two", "three", "four"] {
+        queue.add_line(pearl_core::Line::new(
+            name,
+            &format!("/work/rust/{name}"),
+            &format!("/work/rust/{name}"),
+            &format!("pearl/{name}"),
+            "abc",
+            true,
+        ));
+    }
+    for line in queue.lines() {
+        for at in 0..2 {
+            queue
+                .place(
+                    pearl_core::Request::task(format!("work on {} {at}", line.name))
+                        .with_line(line.id),
+                    pearl_core::Position::Last,
+                )
+                .unwrap();
+        }
+    }
+    let first = queue.lines()[0].id;
+    let focus = queue
+        .first_shown_in(pearl_core::RowsShown::Line(first))
+        .expect("a shown row on the first line");
+    queue.focus_on(focus).unwrap();
+    let mut app = App::new(queue);
+    app.set_panes(Panes::Queue);
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Char('a')));
+    assert_eq!(app.line_view.as_str(), "all lines");
+
+    let focused_line_name = |app: &App| {
+        let focused = app.queue.focus().expect("a focused row");
+        let line = app.queue.line_of(focused).expect("the row's line");
+        app.queue.line(line).expect("line").name.clone()
+    };
+    for step in 0..12 {
+        let name = focused_line_name(&app);
+        let drawn = screen(&app, 120, 12);
+        assert!(
+            drawn
+                .lines()
+                .any(|row| row.contains(&format!("▾ ⑂ line:{name}"))),
+            "down step {step}: cursor on {name}'s row but its header is off screen:\n{drawn}"
+        );
+        app.handle_key(key(KeyCode::Down));
+    }
+    for step in 0..12 {
+        app.handle_key(key(KeyCode::Up));
+        let name = focused_line_name(&app);
+        let drawn = screen(&app, 120, 12);
+        assert!(
+            drawn
+                .lines()
+                .any(|row| row.contains(&format!("▾ ⑂ line:{name}"))),
+            "up step {step}: cursor on {name}'s row but its header is off screen:\n{drawn}"
+        );
+    }
+}

@@ -1639,6 +1639,20 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         start = focus_item + 1 - rows;
     }
     start = start.min(items.len().saturating_sub(rows));
+    // The cursor only rests on rows, but a row's line is named by the header
+    // above its first row. A window whose top is a row cut off from that
+    // header hides the line the human is looking at, so pull the header in
+    // whenever the cursor still fits below it.
+    if start > 0
+        && matches!(items[start], Item::Row(_))
+        && let Some(header) = (0..start)
+            .rev()
+            .find(|&at| matches!(items[at], Item::Header(_)))
+        && focus_item >= header
+        && focus_item - header < rows
+    {
+        start = header;
+    }
     app.list_top.set(start);
     let end = start.saturating_add(rows).min(items.len());
     enum Visible {
