@@ -385,8 +385,8 @@ const VERBS: &[Verb] = &[
         keys: "L",
         row: Some("L new line"),
         tail: false,
-        en: "create a work line: enter a name, optionally `name @ submodule`; the runner creates its worktree on first use and never on the UI thread",
-        zh: "新建工作线：输入名字，可写 `名字 @ 子模块`；runner 在首次运行时创建 worktree，UI 线程不做 git/IO",
+        en: "fork a numbered sibling work line from the active or focused line; the runner creates its worktree on first use and never on the UI thread",
+        zh: "从当前或光标所在工作线 fork 一条编号兄弟线；runner 在首次运行时创建 worktree，UI 线程不做 git/IO",
     },
     Verb {
         group: "set",
@@ -409,8 +409,8 @@ const VERBS: &[Verb] = &[
         keys: "s",
         row: Some("s steer"),
         tail: false,
-        en: "say something to the focused task: a note while it runs, without stopping it, or the answer when it is waiting on you",
-        zh: "给当前任务说一句：它在跑就补一句提示、不打断它，它等你答话时这就是回答",
+        en: "say something to the focused task: a note while it is queued, running or paused, without stopping it, or the answer when it is waiting on you",
+        zh: "给当前任务说一句：它在排队、运行或暂停时补一句提示、不打断它，它等你答话时这就是回答",
     },
     Verb {
         group: "work",

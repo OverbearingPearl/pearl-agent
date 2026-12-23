@@ -256,8 +256,8 @@ impl App {
                 ),
                 row(
                     "line",
-                    "a work line binds one repository to one worktree and branch; rows on one line run serially, lines run in parallel. `l` cycles the active line and shows its worktree, `L` creates one (`name` or `name @ submodule`); the runner creates its worktree on first run. Integrate with plain `git merge <branch>`; a row commits only its own changed paths",
-                    "line：工作线把一个仓库绑定到一个 worktree 和分支；同线串行、跨线并行。`l` 切换当前工作线并显示 worktree，`L` 新建（`名字` 或 `名字 @ 子模块`），runner 在首次运行时创建 worktree。用普通 `git merge <分支>` 集成；每行只提交自己改过的路径",
+                    "a work line binds one repository to one worktree and branch; rows on one line run serially, lines run in parallel. `l` opens the line list (Enter targets a line, `m` moves the focused row, `a`/`r` switch views), `L` one-key forks a numbered sibling; the runner creates its worktree on first run. Integrate with plain `git merge <branch>`; a row commits only its own changed paths",
+                    "line：工作线把一个仓库绑定到一个 worktree 和分支；同线串行、跨线并行。`l` 打开工作线列表（回车选择目标线，`m` 移动当前行，`a`/`r` 切换视图），`L` 一键 fork 编号兄弟线；runner 在首次运行时创建 worktree。用普通 `git merge <分支>` 集成；每行只提交自己改过的路径",
                 ),
                 row(
                     "⋄ waiting",
@@ -266,8 +266,8 @@ impl App {
                 ),
                 row(
                     "steer",
-                    "`s` adds a note to a queued or running row, or answers its waiting question, without stopping it",
-                    "steer：`s` 给排队或运行中的行补一句话，或回答它等待的问题，不打断它",
+                    "`s` adds a note to a queued, running or paused row, or answers its waiting question, without stopping it",
+                    "steer：`s` 给排队、运行或暂停中的行补一句话，或回答它等待的问题，不打断它",
                 ),
             ],
         ));
