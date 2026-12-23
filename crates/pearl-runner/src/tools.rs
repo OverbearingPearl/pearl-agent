@@ -14,6 +14,7 @@ use pearl_tools::{EditTool, ReadTool, Scope, SearchTool, Tool, ToolOutput, Works
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Why a wait on a command ended. A command the wait killed is not the same
@@ -85,20 +86,30 @@ pub struct ToolRegistry {
     limit: Option<Duration>,
     /// The root the launch was given, and the discovery scope that belongs
     /// to it, so a row can be pointed at a topic's worktree and back again.
+    /// `home_scope` is the object the surface edits; `scope` is the scope of
+    /// the root the tools are pointed at now.
     home: PathBuf,
+    home_key: PathBuf,
     home_scope: Scope,
+    scope: Scope,
+    /// Discovery scopes for worktree roots, shared by every forked registry
+    /// so two lanes on one line do not build two scopes for the same root.
+    scopes: Arc<Mutex<HashMap<PathBuf, Scope>>>,
     /// PEARL's own runtime files (the log, its lease, index and journal):
     /// they change while a row runs but are never the row's work.
     ignored: Vec<PathBuf>,
-    /// Gitlink paths (submodule roots) of the workspace repository: a line
-    /// on the superproject may not write into another repository.
-    gitlinks: Vec<String>,
+    /// Gitlink paths (submodule roots) per workspace root, read once and
+    /// shared by every fork: a line on the superproject may not write into
+    /// another repository.
+    gitlinks_cache: Arc<Mutex<HashMap<PathBuf, Arc<Vec<String>>>>>,
+    gitlinks: Arc<Vec<String>>,
 }
 
 impl ToolRegistry {
     pub fn new(root: impl AsRef<std::path::Path>, policy: Policy) -> Self {
         let root = root.as_ref();
         let home_scope = Scope::new(root);
+        let home_key = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         Self {
             workspace: Workspace::new(root),
             policy,
@@ -110,9 +121,13 @@ impl ToolRegistry {
             row: None,
             limit: None,
             home: root.to_path_buf(),
+            home_key,
+            scope: home_scope.clone(),
             home_scope,
+            scopes: Arc::new(Mutex::new(HashMap::new())),
             ignored: Vec::new(),
-            gitlinks: Vec::new(),
+            gitlinks_cache: Arc::new(Mutex::new(HashMap::new())),
+            gitlinks: Arc::new(Vec::new()),
         }
     }
 
@@ -121,22 +136,56 @@ impl ToolRegistry {
     /// The workspace and its discovery scope follow the line.
     pub fn for_root(&mut self, root: impl AsRef<Path>) {
         let root = root.as_ref();
-        let scope = if root == self.home {
+        let key = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        // The launch scope is the surface's own object and must survive every
+        // trip through a line's worktree. A worktree gets a scope rooted at
+        // its own checkout, with the human's exceptions copied in.
+        let scope = if key == self.home_key {
             self.home_scope.clone()
         } else {
-            let scope = Scope::new(root);
-            for exception in self.home_scope.exceptions() {
-                let _ = scope.include(&exception);
+            let exceptions = self.home_scope.exceptions();
+            let scope = {
+                let mut cache = self
+                    .scopes
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                cache
+                    .entry(key.clone())
+                    .or_insert_with(|| {
+                        let scope = Scope::new(root);
+                        for exception in &exceptions {
+                            let _ = scope.include(exception);
+                        }
+                        scope
+                    })
+                    .clone()
+            };
+            if !exceptions.is_empty() {
+                for exception in exceptions {
+                    let _ = scope.include(exception);
+                }
             }
             scope
         };
-        self.home_scope = scope;
+        self.scope = scope;
         self.workspace = Workspace::new(root);
-        self.gitlinks = pearl_git::worktree::gitlink_paths(root);
+        self.gitlinks = self.gitlinks_for(&key, root);
         self.task.clear();
         self.touched.clear();
         self.base_dirty.clear();
         self.commits = 0;
+    }
+
+    /// The submodule gitlinks of `root`, read once and cached for every fork.
+    fn gitlinks_for(&self, key: &Path, root: &Path) -> Arc<Vec<String>> {
+        let mut cache = self
+            .gitlinks_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cache
+            .entry(key.to_path_buf())
+            .or_insert_with(|| Arc::new(pearl_git::worktree::gitlink_paths(root)))
+            .clone()
     }
 
     /// A second registry for another line, sharing the workspace root and the
@@ -153,9 +202,13 @@ impl ToolRegistry {
             row: None,
             limit: self.limit,
             home: self.home.clone(),
+            home_key: self.home_key.clone(),
             home_scope: self.home_scope.clone(),
+            scope: self.scope.clone(),
+            scopes: Arc::clone(&self.scopes),
             ignored: self.ignored.clone(),
-            gitlinks: self.gitlinks.clone(),
+            gitlinks_cache: Arc::clone(&self.gitlinks_cache),
+            gitlinks: Arc::clone(&self.gitlinks),
         }
     }
 
@@ -175,7 +228,9 @@ impl ToolRegistry {
     /// Share one discovery scope with the surface. Every tool that walks
     /// the tree reads the same object the human edits with a key.
     pub fn with_scope(mut self, scope: Scope) -> Self {
-        self.home_scope = scope;
+        self.home_scope = scope.clone();
+        self.scope = scope;
+        self.scopes = Arc::new(Mutex::new(HashMap::new()));
         self
     }
 
@@ -377,9 +432,9 @@ impl ToolRegistry {
         self.workspace.root()
     }
 
-    /// The discovery scope shared with the surface.
+    /// The discovery scope of the root the tools are pointed at now.
     pub fn scope(&self) -> Scope {
-        self.home_scope.clone()
+        self.scope.clone()
     }
 
     /// The sandbox policy its bash calls run under.
@@ -620,7 +675,7 @@ impl ToolRegistry {
             "search" => Some(
                 SearchTool {
                     workspace: &self.workspace,
-                    scope: self.home_scope.clone(),
+                    scope: self.scope.clone(),
                 }
                 .call(args)
                 .await
