@@ -385,7 +385,12 @@ pub fn pane_rows(app: &App, height: u16, width: u16) -> (u16, u16) {
                 }
             }
         }
-        (true, shown, distinct.len())
+        let groups = if app.line_view == crate::app::LineView::All {
+            view.line_count()
+        } else {
+            distinct.len()
+        };
+        (true, shown, groups)
     });
     let strip = usize::from(multi);
     let _ = width;
@@ -1378,13 +1383,17 @@ fn state_ink(running: usize, waiting: usize, held: usize) -> Style {
     }
 }
 
-fn line_overview(app: &App, width: usize, target: Option<pearl_core::NodeId>) -> Line<'static> {
+fn line_overview(
+    app: &App,
+    width: usize,
+    target: Option<pearl_core::NodeId>,
+    all_lines: &[pearl_core::Line],
+) -> Line<'static> {
     let queue = &app.queue;
     let focused = app.focused().and_then(|id| queue.line_of(id));
-    let mut lines = queue.lines();
     let stats: std::collections::HashMap<pearl_core::NodeId, (usize, usize, usize, u64, u64)> =
         queue.with_view_rows(|view| {
-            let mut stats: std::collections::HashMap<_, _> = lines
+            let mut stats: std::collections::HashMap<_, _> = all_lines
                 .iter()
                 .map(|line| (line.id, (0usize, 0usize, 0usize, 0u64, 0u64)))
                 .collect();
@@ -1412,6 +1421,7 @@ fn line_overview(app: &App, width: usize, target: Option<pearl_core::NodeId>) ->
     // Compare borrowed names instead of cloning one per key extraction: this
     // runs whenever the queue cache rebuilds, and the order must stay exactly
     // `(running, waiting, activity, serial, focus, name)`.
+    let mut lines: Vec<&pearl_core::Line> = all_lines.iter().collect();
     lines.sort_by(|a, b| {
         let key = |l: &pearl_core::Line| {
             let (running, waiting, _, serial, activity) =
@@ -1458,9 +1468,10 @@ fn line_overview(app: &App, width: usize, target: Option<pearl_core::NodeId>) ->
     let mut spans = vec![Span::styled(prefix, style::key())];
     let mut used = 0usize;
     let mut shown = 0usize;
-    for line in &lines {
+    let line_count = lines.len();
+    for line in lines {
         let (text, ink) = token(line);
-        let tail = if lines.len() > shown + 1 { 22 } else { 0 };
+        let tail = if line_count > shown + 1 { 22 } else { 0 };
         let extra = crate::fit::width_of(&text) + usize::from(shown > 0) * 2;
         if shown > 0 && used + extra + tail > avail {
             break;
@@ -1472,9 +1483,9 @@ fn line_overview(app: &App, width: usize, target: Option<pearl_core::NodeId>) ->
         used += extra;
         shown += 1;
     }
-    if lines.len() > shown {
+    if line_count > shown {
         spans.push(Span::styled(
-            format!("  +{} more · l list", lines.len() - shown),
+            format!("  +{} more · l list", line_count - shown),
             style::dim(),
         ));
     }
@@ -1521,8 +1532,15 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     };
     let multi = queue.line_count() > 1;
     let target = app.target_line_if_any();
-    let overview =
-        (multi && inner.height >= 2).then(|| line_overview(app, inner.width as usize, target));
+    let all_lines = multi.then(|| queue.lines());
+    let overview = (multi && inner.height >= 2).then(|| {
+        line_overview(
+            app,
+            inner.width as usize,
+            target,
+            all_lines.as_deref().unwrap_or(&[]),
+        )
+    });
     let strip_rows = usize::from(overview.is_some());
     let rows = (inner.height as usize).saturating_sub(strip_rows).max(1);
     let content = Rect {
@@ -1551,28 +1569,49 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         std::collections::HashMap::new();
     let expanded = app.expanded_line();
     let mut total = 0usize;
-    let mut last = None;
-    for (at, row) in laid.rows.iter().enumerate() {
-        let line = row.line;
-        let keep = match app.line_view {
-            crate::app::LineView::Auto => line == expanded,
-            crate::app::LineView::All => true,
-            crate::app::LineView::Running => line.is_some_and(|id| running_lines.contains(&id)),
-        };
-        if !keep {
-            continue;
-        }
-        total += 1;
-        if let Some(line) = line {
-            *counts.entry(line).or_default() += 1;
-        }
-        if multi && line != last {
-            last = line;
-            if let Some(id) = line {
-                items.push(Item::Header(id));
+    if multi && app.line_view == crate::app::LineView::All {
+        let mut at = 0usize;
+        for line in all_lines.as_deref().unwrap_or(&[]) {
+            items.push(Item::Header(line.id));
+            while let Some(row) = laid.rows.get(at) {
+                if row.line != Some(line.id) {
+                    break;
+                }
+                total += 1;
+                *counts.entry(line.id).or_default() += 1;
+                items.push(Item::Row(at));
+                at += 1;
             }
         }
-        items.push(Item::Row(at));
+        while laid.rows.get(at).is_some() {
+            total += 1;
+            items.push(Item::Row(at));
+            at += 1;
+        }
+    } else {
+        let mut last = None;
+        for (at, row) in laid.rows.iter().enumerate() {
+            let line = row.line;
+            let keep = match app.line_view {
+                crate::app::LineView::Auto => line == expanded,
+                crate::app::LineView::All => true,
+                crate::app::LineView::Running => line.is_some_and(|id| running_lines.contains(&id)),
+            };
+            if !keep {
+                continue;
+            }
+            total += 1;
+            if let Some(line) = line {
+                *counts.entry(line).or_default() += 1;
+            }
+            if multi && line != last {
+                last = line;
+                if let Some(id) = line {
+                    items.push(Item::Header(id));
+                }
+            }
+            items.push(Item::Row(at));
+        }
     }
     let focus_item = laid
         .focus_row

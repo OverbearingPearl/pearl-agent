@@ -1625,6 +1625,12 @@ fn selecting_an_empty_line_shows_it_in_the_all_lines_view() {
         drawn.contains("*⑂ line:tokenizer") || drawn.contains("line:tokenizer*"),
         "the chosen empty line vanished from the queue panel:\n{drawn}"
     );
+    assert!(
+        drawn
+            .lines()
+            .any(|line| line.contains("▾ ⑂ line:tokenizer") && line.contains("empty")),
+        "the chosen empty line has no group header in all-lines view:\n{drawn}"
+    );
 
     app.handle_key(key(KeyCode::Char('a')));
     type_text(&mut app, "next on the empty line");
@@ -1636,6 +1642,50 @@ fn selecting_an_empty_line_shows_it_in_the_all_lines_view() {
         .find(|n| n.title == "next on the empty line")
         .expect("new row");
     assert_eq!(app.queue.line_of(placed.id), Some(other));
+}
+
+#[rstest]
+fn all_lines_shows_a_group_header_for_every_empty_line() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let first_empty = queue.add_line(pearl_core::Line::new(
+        "empty-one",
+        "/work/rust/one",
+        "/work/rust/one",
+        "pearl/one",
+        "abc",
+        true,
+    ));
+    let second_empty = queue.add_line(pearl_core::Line::new(
+        "empty-two",
+        "/work/rust/two",
+        "/work/rust/two",
+        "pearl/two",
+        "abc",
+        true,
+    ));
+    let (row, _) = queue
+        .place(
+            pearl_core::Request::task("default work").with_line(queue.default_line()),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    queue.focus_on(row).unwrap();
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Home));
+    app.handle_key(key(KeyCode::Enter));
+    let drawn = screen(&app, 140, 24);
+    for (id, name) in [(first_empty, "empty-one"), (second_empty, "empty-two")] {
+        assert_eq!(app.queue.line_of(row), Some(app.queue.default_line()));
+        assert!(
+            drawn
+                .lines()
+                .any(|line| line.contains(&format!("▾ ⑂ line:{name}"))),
+            "empty line {id} has no group header in all-lines view:\n{drawn}"
+        );
+    }
 }
 
 #[rstest]
