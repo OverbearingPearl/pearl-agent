@@ -356,6 +356,45 @@ fn given_a_view_read_when_more_records_and_a_fold_are_appended_then_the_next_rea
 }
 
 #[rstest]
+fn given_a_small_log_with_a_launch_and_a_fold_when_the_view_is_read_then_only_the_run_and_the_human_turn_come_back(
+    dir: TempDir,
+) {
+    let path = dir.path().join("log.jsonl");
+    let mut store = Store::open(&path).unwrap();
+    store.append(Role::User, "before launch").unwrap();
+    store.append(Role::Assistant, "before answer").unwrap();
+    store.append_launch("net:on").unwrap();
+    store.append(Role::User, "after launch").unwrap();
+    store.append(Role::Assistant, "after answer").unwrap();
+    store
+        .append_fold(
+            "folded: the run since launch",
+            Coverage { first: 3, last: 4 },
+        )
+        .unwrap();
+    store.append(Role::Assistant, "last answer").unwrap();
+
+    let owners = std::collections::HashMap::new();
+    let (view, said) = store.read_view_scoped_spared(None, &owners, None).unwrap();
+    let shown: Vec<&str> = view.iter().map(|e| e.content.as_str()).collect();
+    assert!(
+        !shown.iter().any(|s| s.starts_with("before")),
+        "the view kept a run before the last launch: {shown:?}"
+    );
+    assert!(
+        shown.iter().any(|s| s.starts_with("folded:")),
+        "the view lost the fold summary: {shown:?}"
+    );
+    assert!(shown.iter().any(|s| *s == "last answer"));
+    let spared: Vec<&str> = said.iter().map(|e| e.content.as_str()).collect();
+    assert_eq!(
+        spared,
+        vec!["after launch"],
+        "the covered human turn was not spared exactly once"
+    );
+}
+
+#[rstest]
 fn given_a_large_log_when_it_grows_then_the_indexed_view_sees_the_new_records_and_folds(
     dir: TempDir,
 ) {

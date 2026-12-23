@@ -1182,30 +1182,25 @@ impl Store {
     }
 
     /// The same view read for a log small enough that parsing it from the
-    /// start costs less than the memory an index would keep.
+    /// start costs less than the memory an index would keep. The file is
+    /// walked once: a launch resets the records in hand, and the folds met
+    /// along the way are applied when the walk ends.
     fn read_view_streaming(
         path: &Path,
         topic: Option<&str>,
         owners: &HashMap<String, String>,
         allowed: Option<&HashSet<String>>,
     ) -> Result<(Vec<Entry>, Vec<Entry>)> {
-        let (start, folds) = Self::skim(path, topic, owners, allowed)?;
-        let gone = crate::fold::Covered::of(&folds);
-        let mut file = File::open(path)?;
-        if start > 0 {
-            file.seek(SeekFrom::Start(start))?;
-        }
-        let mut lines = Lines {
-            reader: BufReader::new(file),
-            buf: Vec::new(),
-            n: 0,
-            at: start,
-        };
-        let mut out = Vec::new();
-        let mut said = Vec::new();
+        let mut lines = Lines::open(path)?;
+        let mut folds = Vec::new();
+        let mut kept = Vec::new();
         while let Some((n, _, line)) = lines.next()? {
             let malformed = |e| Lines::malformed(n, e);
             let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
+            if skimp.role == Role::Launch {
+                kept.clear();
+                continue;
+            }
             let keeps = crate::fold::keeps(
                 skimp.role,
                 skimp.task.as_deref(),
@@ -1214,12 +1209,24 @@ impl Store {
                 owners,
                 allowed,
             );
-            let covered = gone.holds(skimp.seq);
-            if !keeps || (covered && !matches!(skimp.role, Role::User | Role::System)) {
+            if !keeps {
                 continue;
             }
+            if let Some(covers) = skimp.covers {
+                folds.push((skimp.seq, covers));
+            }
             let entry: Entry = serde_json::from_slice(line).map_err(malformed)?;
-            if covered && skimp.role == Role::User {
+            kept.push(entry);
+        }
+        let gone = crate::fold::Covered::of(&folds);
+        let mut out = Vec::with_capacity(kept.len());
+        let mut said = Vec::new();
+        for entry in kept {
+            let covered = gone.holds(entry.seq);
+            if covered && !matches!(entry.role, Role::User | Role::System) {
+                continue;
+            }
+            if covered && entry.role == Role::User {
                 if is_harness_elsewhere(&entry.content) {
                     continue;
                 }
@@ -1231,41 +1238,6 @@ impl Store {
         out.sort_by_key(Entry::accounts_from);
         said.sort_by_key(Entry::accounts_from);
         Ok((out, said))
-    }
-
-    /// Where the conversation this view is about begins, and the ranges its
-    /// summaries stand in for.
-    fn skim(
-        path: &Path,
-        topic: Option<&str>,
-        owners: &HashMap<String, String>,
-        allowed: Option<&HashSet<String>>,
-    ) -> Result<(u64, Vec<(u64, Coverage)>)> {
-        let mut lines = Lines::open(path)?;
-        let mut start = 0u64;
-        let mut folds = Vec::new();
-        while let Some((n, at, line)) = lines.next()? {
-            let malformed = |e| Lines::malformed(n, e);
-            let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
-            if skimp.role == Role::Launch {
-                start = at;
-            }
-            let Some(covers) = skimp.covers else {
-                continue;
-            };
-            let keeps = crate::fold::keeps(
-                skimp.role,
-                skimp.task.as_deref(),
-                skimp.topic.as_deref(),
-                topic,
-                owners,
-                allowed,
-            );
-            if keeps {
-                folds.push((skimp.seq, covers));
-            }
-        }
-        Ok((start, folds))
     }
 
     /// The records a window needs to come back: the run the last launch
