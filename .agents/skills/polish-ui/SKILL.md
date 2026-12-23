@@ -1,6 +1,6 @@
 ---
 name: polish-ui
-description: Audit and iteratively polish a keyboard-driven UI interaction surface -- routing, focus, targeting, drafts, overlays, pickers, rendering and edge cases -- one tested commit at a time without regressing speed, resources or token cost.
+description: Audit and iteratively polish a keyboard-driven UI interaction surface -- routing, focus, targeting, drafts, overlays, pickers, rendering and edge cases -- one tested commit at a time without regressing speed, resources or token cost, lifting every generic UI component into `pearl-tui` instead of keeping it in `pearl-ui`.
 ---
 
 # Polish the interaction surface
@@ -153,7 +153,50 @@ Every fix leaves these untouched or better:
 - A read path added gets a read-only cache-key test asserting the queue revision
   did not change.
 
-## 5. One defect, one test, one commit
+## 5. Lift what is generic into pearl-tui
+
+A fix that makes a piece of interaction reusable, or that matches an existing
+generic helper, is not finished when the pixels move: the generic part belongs
+in the `pearl-tui` repository, never copied across screens or grown inside
+`pearl-ui` (ADR 140).
+
+Ask of every fix: does this helper know about queues, rows, verbs, lines, prices
+or telemetry? If not, it is a candidate for `pearl-tui` (`pearl-input` for draft
+and completion). Triggers to look for while polishing:
+
+- A component that is already general but sits in `pearl-ui`: windowed
+  choosers (`pearl_tui::Chooser`), flash markers (`Flash`), column widths,
+  drawer scroll caches and clamp arithmetic, list padding and truncation, mark
+  and style constants, key-chord normalization, overlay close rules.
+- `crates/pearl-ui/src/tables.rs`, `paint.rs`, `terminal_copy.rs`, `snapshot.rs`
+  -- generic rendering, copy and frame-reading helpers that only need geometry,
+  styles and text.
+- Anything you are about to duplicate in a second place, or a private helper
+  `pearl-keys-playground` or another screen would want.
+
+Rules for the extraction (they are part of the same commit line):
+
+- The generic module keeps only geometry, fitting, marks, style, host and text
+  -- it depends on `pearl-terminal`, ratatui, crossterm and unicode crates,
+  never on `pearl-core`, `pearl-git`, `pearl-cost` or the queue (ADR 140).
+- Land the module in the `pearl-tui` checkout first, then bump this workspace's
+  `pearl-tui`/`pearl-input` revision in `Cargo.toml` and `Cargo.lock`, and
+  re-export it from `pearl-ui` so product code keeps its module path
+  (`pub use pearl_tui::...`; see `crates/pearl-ui/src/lib.rs`).
+- `pearl-ui` keeps only the product half: the `Host` impl, the queue/report
+  words, the naming, and the row or line that names a defect.
+- Keep the layers straight: the toolkit sits below `product` in
+  `docs/architecture.md` and `config/ci.toml`; the toolkit never imports up.
+- A moved behavior keeps its story: the test moves with the module, and the
+  product test still proves what the person sees on PEARL's screen.
+- Record a mechanism change in an ADR (`docs/decisions/`) and update
+  `docs/architecture.md` and the toolkit's README list of modules.
+
+Extracting is not a licence to add scope: do it when the fix touches that
+component or the generic helper already exists. Do not open a side quest of
+moving unrelated code while a defect is unproven.
+
+## 6. One defect, one test, one commit
 
 1. Reproduce with a failing test first: UI behavior in
    `crates/pearl-ui/tests/queue-interaction-tests.rs` (or the surface's own test
@@ -174,7 +217,7 @@ Every fix leaves these untouched or better:
 If a suspicion cannot be reproduced and no contract requires a change, leave it
 and report it unverified rather than inventing a patch.
 
-## 6. Verification recipe
+## 7. Verification recipe
 
 Run from the repo root:
 
@@ -186,6 +229,8 @@ cargo test -p pearl-ui --test queue-interaction-tests
 cargo test -p pearl-ui --test contract-tests
 cargo test -p pearl-ui --test gwt-tests
 cargo test -p pearl-core --test queue-tests
+# when a change touched the toolkit or its revision:
+cargo test -p pearl-tui -p pearl-input
 ```
 
 Start long suites detached (log plus exit file) and poll; never let a 30-second
@@ -193,7 +238,7 @@ tool timeout kill a run. Quote shell text with backticks; on macOS, in-place
 `sed` is `sed -i ''`. Finish only when lint and the full suite are green and the
 tree is clean.
 
-## 7. Where this codebase hides bugs
+## 8. Where this codebase hides bugs
 
 Queue-panel mental model:
 
@@ -227,7 +272,7 @@ High-yield inspection points (not a claim that they are fixed):
 - `docs/keys.md`, `docs/architecture.md`, `docs/glossary.md`, `README*.md` --
   drift from working keys.
 
-## 8. Definition of done
+## 9. Definition of done
 
 - Each changed behavior is pinned by a test that failed before the fix.
 - No intentional contract changed silently.
@@ -235,5 +280,8 @@ High-yield inspection points (not a claim that they are fixed):
 - Lint and full tests pass; no revision bump, clone, allocation or UI-thread wait
   regressed.
 - Fixes are separate commits; the working tree is clean.
+- A generic component that moved to `pearl-tui` was extracted in the toolkit
+  repository, its revision bumped here, and its path re-exported from
+  `pearl-ui`.
 - The final answer lists each defect, its user impact, the fix, its test and
   commit.
