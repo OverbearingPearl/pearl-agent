@@ -1065,6 +1065,7 @@ fn row_key(
         hash,
         &[
             state_tag(node.state),
+            u8::from(view.line_count() > 1),
             u8::from(at_focus),
             u8::from(guarded),
             u8::from(node.held),
@@ -1257,10 +1258,19 @@ fn row_view(
     width: usize,
     focus: Option<pearl_core::NodeId>,
 ) -> RowView {
-    let cursor = if Some(node.id) == focus { "❯ " } else { "  " };
+    // A task row hangs two cells in under its line's header whenever the
+    // list shows one: the header owns the two-column mark gutter (`* ` or
+    // `  ` before `▾`), and the row's own gutter steps in behind it, so the
+    // titles read as the line's work rather than as its siblings.
+    let indent = if view.line_count() > 1 { "  " } else { "" };
+    let cursor = if Some(node.id) == focus {
+        format!("{indent}❯ ")
+    } else {
+        format!("{indent}  ")
+    };
     let badge = badge_of(node, view.guarded(node.id));
     let head_of_row = if badge.is_empty() {
-        cursor.to_string()
+        cursor.clone()
     } else {
         format!("{cursor}{badge} ")
     };
