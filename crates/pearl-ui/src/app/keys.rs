@@ -370,6 +370,10 @@ impl App {
         if self.picture_picker {
             self.close_picture_picker();
         }
+        // A wheel moves the list out from under a half-typed chord. Leaving
+        // `g` armed would let the next `g` complete a jump the human never
+        // asked for, just as an unrelated key would.
+        self.abandon_chord();
         let contains = |rect: Rect| {
             mouse.column >= rect.x
                 && mouse.column < rect.x.saturating_add(rect.width)

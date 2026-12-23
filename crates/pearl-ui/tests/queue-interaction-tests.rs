@@ -97,6 +97,28 @@ fn an_early_key_cancels_a_half_typed_chord() {
 }
 
 #[rstest]
+fn a_wheel_cancels_a_half_typed_vim_g_chord() {
+    let (queue, ids) = rows(&["first", "second", "third"]);
+    queue.focus_on(ids[0]).unwrap();
+    let mut app = app_with_keys(Keys::Vim, queue);
+    app.set_panes(Panes::Queue);
+
+    app.handle_key(key(KeyCode::Char('g')));
+    app.handle_mouse(MouseEvent {
+        kind: MouseEventKind::ScrollDown,
+        column: 0,
+        row: 0,
+        modifiers: KeyModifiers::NONE,
+    });
+    app.handle_key(key(KeyCode::Char('g')));
+    assert_eq!(
+        app.queue.focus(),
+        Some(ids[1]),
+        "a wheel left the g chord armed, so the next g jumped the queue"
+    );
+}
+
+#[rstest]
 fn a_vim_control_g_does_not_arm_the_g_chord() {
     let (queue, ids) = rows(&["first", "second"]);
     queue.focus_on(ids[1]).unwrap();
