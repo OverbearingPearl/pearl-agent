@@ -775,13 +775,13 @@ pub fn release_line_worktree(repo: &Path, path: &Path, branch: &str) -> io::Resu
     if branch.trim().is_empty() {
         return Ok(false);
     }
-    let path_present = !path.as_os_str().is_empty() && path.exists();
-    let path = if path_present {
+    let requested_present = !path.as_os_str().is_empty() && path.exists();
+    let requested = if requested_present {
         std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
     } else {
         path.to_path_buf()
     };
-    if path_present && same_path(&repo, &path) {
+    if requested_present && same_path(&repo, &requested) {
         return Ok(false);
     }
 
@@ -794,41 +794,58 @@ pub fn release_line_worktree(repo: &Path, path: &Path, branch: &str) -> io::Resu
         .status
         .success();
 
-    if !path_present {
-        // Nothing on disk to remove. Only delete a branch that is provably
-        // already contained in the repository's current commit.
-        if !branch_exists {
-            forget_worktree_label(&path);
-            return Ok(true);
-        }
-        let contained = git(&repo, &["merge-base", "--is-ancestor", &branch_ref, "HEAD"])?;
-        if !contained.status.success() {
+    if !branch_exists {
+        if requested_present {
             return Ok(false);
         }
-        let out = git(&repo, &["branch", "-d", branch])?;
-        if !out.status.success() {
-            return Ok(false);
-        }
-        forget_worktree_label(&path);
+        forget_worktree_label(&requested);
         return Ok(true);
     }
 
-    if !path.is_dir() || !branch_exists {
+    // A branch is safe to forget when every commit it carries is either an
+    // ancestor of HEAD or patch-equivalent to a commit already in HEAD. The
+    // second arm is what lets a cherry-picked or rebased line be cleaned up:
+    // `git branch -d` would refuse it even though none of its work is missing.
+    if !branch_is_integrated(&repo, &branch_ref)? {
         return Ok(false);
     }
-    let entries = match registered_worktrees(&repo) {
-        Some(entries) => entries,
-        None => return Ok(false),
+
+    let entries = registered_worktrees(&repo).unwrap_or_default();
+    let worktree = if requested_present {
+        let Some((_, checked_out)) = entries
+            .iter()
+            .find(|(entry_path, _)| same_path(entry_path, &requested))
+        else {
+            return Ok(false);
+        };
+        if checked_out.as_deref() != Some(branch) {
+            return Ok(false);
+        }
+        Some(requested.clone())
+    } else {
+        // The line forgot its path, but the branch may still be checked out in
+        // one of the repository's linked worktrees. Clean that worktree when
+        // it is provably clean and the branch is already integrated.
+        entries
+            .iter()
+            .find(|(entry_path, entry_branch)| {
+                entry_branch.as_deref() == Some(branch) && !same_path(entry_path, &repo)
+            })
+            .map(|(entry_path, _)| entry_path.clone())
     };
-    let Some((_, checked_out)) = entries
-        .iter()
-        .find(|(entry_path, _)| same_path(entry_path, &path))
-    else {
-        return Ok(false);
+
+    let Some(path) = worktree else {
+        if requested_present {
+            return Ok(false);
+        }
+        let deleted = git(&repo, &["branch", "-D", branch])?;
+        if !deleted.status.success() {
+            return Ok(false);
+        }
+        forget_worktree_label(&requested);
+        return Ok(true);
     };
-    if checked_out.as_deref() != Some(branch) {
-        return Ok(false);
-    }
+
     if entries.iter().any(|(entry_path, entry_branch)| {
         entry_branch.as_deref() == Some(branch) && !same_path(entry_path, &path)
     }) {
@@ -842,22 +859,34 @@ pub fn release_line_worktree(repo: &Path, path: &Path, branch: &str) -> io::Resu
     if head_sha(&path).is_none() || in_merge(&path) || !dirty_paths(&path).is_empty() {
         return Ok(false);
     }
-    let contained = git(&repo, &["merge-base", "--is-ancestor", &branch_ref, "HEAD"])?;
-    if !contained.status.success() {
-        return Ok(false);
-    }
 
     let path_text = path.to_string_lossy().to_string();
     let removed = git(&repo, &["worktree", "remove", &path_text])?;
     if !removed.status.success() {
         return Ok(false);
     }
-    let deleted = git(&repo, &["branch", "-d", branch])?;
+    let deleted = git(&repo, &["branch", "-D", branch])?;
     if !deleted.status.success() {
         return Ok(false);
     }
     forget_worktree_label(&path);
     Ok(true)
+}
+
+/// Whether every commit on `branch_ref` is already in the repository's HEAD,
+/// either as an ancestor or by patch-equivalence (a cherry-pick, rebase or
+/// squash that kept the same diff). A branch with any unintegrated commit is
+/// refused so cleanup can never drop work the human has not merged.
+fn branch_is_integrated(repo: &Path, branch_ref: &str) -> io::Result<bool> {
+    let contained = git(repo, &["merge-base", "--is-ancestor", branch_ref, "HEAD"])?;
+    if contained.status.success() {
+        return Ok(true);
+    }
+    let cherry = git(repo, &["cherry", "HEAD", branch_ref])?;
+    if !cherry.status.success() {
+        return Ok(false);
+    }
+    Ok(!text(&cherry).lines().any(|line| line.starts_with('+')))
 }
 
 /// Create a linked worktree and branch for a work line. The directory is a

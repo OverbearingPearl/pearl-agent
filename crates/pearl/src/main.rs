@@ -367,6 +367,13 @@ fn surface(
             None => format!("auto-discovered {added_lines} submodule line(s); use l to choose"),
         });
     }
+    let retired_lines = pearl_agent::cleanup_empty_lines(&queue);
+    if retired_lines > 0 {
+        app.notice = Some(match app.notice.take() {
+            Some(prev) => format!("{prev}; cleaned up {retired_lines} empty merged line(s)"),
+            None => format!("cleaned up {retired_lines} empty merged line(s)"),
+        });
+    }
     pearl_agent::watch_queue(queue.clone(), store.clone());
     let (halter, runner_handle) = pearl_agent::spawn_runner_with_surface(
         root.clone(),

@@ -1285,18 +1285,21 @@ impl<P: Provider + Sync> Runner<P> {
         }
     }
 
-    /// Release a Pearl-owned line whose branch is now in main and whose rows
-    /// have all settled. The git cleanup runs conservatively before the queue
-    /// forgets the line, so a dirty or unmerged worktree stays visible.
+    /// Release an empty line whose branch is now in main. The git cleanup
+    /// runs conservatively before the queue forgets the line, so a dirty or
+    /// unmerged worktree stays visible. This is deliberately not limited to
+    /// Pearl-owned lines: a worktree whose rows are all gone and whose branch
+    /// is provably in HEAD is finished whether an older snapshot remembered
+    /// to call it owned or not.
     fn release_line(&mut self, line: NodeId) {
-        let Some(owned) = self.queue.reclaimable_line(line) else {
+        let Some(empty) = self.queue.empty_line(line) else {
             return;
         };
-        let repo = PathBuf::from(&owned.repo);
-        let path = PathBuf::from(&owned.path);
-        if pearl_git::worktree::release_line_worktree(&repo, &path, &owned.branch).unwrap_or(false)
+        let repo = PathBuf::from(&empty.repo);
+        let path = PathBuf::from(&empty.path);
+        if pearl_git::worktree::release_line_worktree(&repo, &path, &empty.branch).unwrap_or(false)
         {
-            self.queue.reclaim_line(line);
+            self.queue.retire_empty_line(line);
         }
     }
 

@@ -737,8 +737,11 @@ commit row that calls Pearl's commit tool, so the repository's commit-msg
 hook judges the message. A row commits through Pearl's commit tool in its own
 line's worktree; it never commits on its own at row end, and a drop only
 takes the row off the list. Cleaning up a line's worktree stays conservative:
-Pearl reclaims only an owned line whose branch has landed and whose rows have
-all settled (ADRs 136-139, 142).
+Pearl reclaims an empty non-default, non-submodule line once git proves its
+branch has landed (an ancestor or an equivalent patch already in HEAD) and its
+checkout is clean; a launch sweep does the same for lines left empty by an
+earlier run, including snapshots from before `owned` existed. A line holding a
+row, a submodule line and the default line stay (ADRs 136-139, 142).
 
 ### The screen goes where the attention is
 
@@ -802,8 +805,9 @@ nobody read.
 
 `c` on a finished row only withdraws it from the list: it deletes no branch
 and removes no worktree. A linked line's committed work is merged back once
-the line is idle, and its worktree is reclaimed only after that merge lands
-and its rows have settled; the branch stays until git is told otherwise. The
+the line is idle, and its worktree and branch are reclaimed only after that
+merge lands, the line holds no row, and git can prove the checkout is clean and
+fully merged. The
 model has no `revert` tool and Pearl keeps no before-image ledger: `f` answers
 "what did this row touch?" from what the runner read out of git -- the paths
 its writes named, the `git status` of its shell commands and the paths its

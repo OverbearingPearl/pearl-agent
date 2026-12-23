@@ -820,3 +820,56 @@ fn release_refuses_the_main_checkout_and_unmerged_absent_branches() {
     );
     let _ = git_out(dir.path(), &["branch", "-D", "unmerged-branch"]);
 }
+
+#[rstest]
+fn given_a_cherry_picked_line_when_released_then_its_worktree_and_branch_are_gone() {
+    let dir = repo();
+    let path = worktree(&dir, "line-b");
+    std::fs::write(path.join("b.txt"), "line work").unwrap();
+    commit_worktree(&path, "line work").unwrap();
+    // The line's diff is in main under another commit id, as a cherry-pick
+    // leaves it. It is not an ancestor, but none of its work is missing.
+    std::fs::write(dir.path().join("b.txt"), "line work").unwrap();
+    git(dir.path(), &["add", "b.txt"]);
+    git(dir.path(), &["commit", "-qm", "picked line work"]);
+
+    assert!(
+        !git_out(
+            dir.path(),
+            &["merge-base", "--is-ancestor", "line-b", "HEAD"]
+        )
+        .status
+        .success(),
+        "the fixture made the line an ancestor instead of patch-equivalent"
+    );
+    let released = release_line_worktree(dir.path(), &path, "line-b").unwrap();
+    assert!(released, "a cherry-picked line was not released");
+    assert!(!path.exists(), "the released cherry-picked worktree stayed");
+    assert!(
+        !branch_exists(dir.path(), "line-b"),
+        "the cherry-picked branch survived release"
+    );
+}
+
+#[rstest]
+fn given_a_line_that_forgot_its_path_when_released_then_its_linked_worktree_is_found_and_removed() {
+    let dir = repo();
+    let path = worktree(&dir, "line-b");
+    std::fs::write(path.join("b.txt"), "line work").unwrap();
+    commit_worktree(&path, "line work").unwrap();
+    std::fs::write(dir.path().join("b.txt"), "line work").unwrap();
+    git(dir.path(), &["add", "b.txt"]);
+    git(dir.path(), &["commit", "-qm", "picked line work"]);
+
+    let absent = dir.path().parent().unwrap().join("forgotten-path");
+    let released = release_line_worktree(dir.path(), &absent, "line-b").unwrap();
+    assert!(
+        released,
+        "a stale line without a remembered path was not cleaned up"
+    );
+    assert!(
+        !path.exists(),
+        "the linked worktree checked out on the branch stayed behind"
+    );
+    assert!(!branch_exists(dir.path(), "line-b"));
+}

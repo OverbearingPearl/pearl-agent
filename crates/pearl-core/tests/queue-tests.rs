@@ -1504,3 +1504,57 @@ fn given_interleaved_lines_when_focus_steps_then_it_moves_one_displayed_row() {
         "the next Up did not return to the first displayed row"
     );
 }
+
+#[rstest]
+fn given_zero_row_lines_when_empty_lines_are_listed_then_only_retireable_non_submodule_ones_appear()
+{
+    let q = Queue::new();
+    let default = q.default_line();
+    let empty = q.add_line(Line::new(
+        "legacy-empty",
+        "/work/rust",
+        "/work/rust-empty",
+        "pearl/legacy-empty",
+        "abc",
+        true,
+    ));
+    let sub = q.add_line(
+        Line::new("sub", "/work/rust", "", "pearl/sub", "abc", false)
+            .owned()
+            .submodule(),
+    );
+    let used = owned_work_line(&q, "used");
+    let (row, _) = q
+        .place(Request::task("work").with_line(used), Position::Last)
+        .unwrap();
+
+    let ids: Vec<pearl_core::NodeId> = q.empty_lines().into_iter().map(|line| line.id).collect();
+    assert_eq!(
+        ids,
+        vec![empty],
+        "empty-line selection leaked the default, a submodule, or a line with a row"
+    );
+    assert!(
+        q.empty_line(default).is_none(),
+        "the default line was offered for retirement"
+    );
+    assert!(
+        q.empty_line(sub).is_none(),
+        "a submodule line was offered for retirement"
+    );
+    assert!(
+        q.empty_line(used).is_none(),
+        "a line with a row was offered for retirement"
+    );
+
+    let removed = q
+        .retire_empty_line(empty)
+        .expect("an empty line should retire");
+    assert_eq!(removed.id, empty);
+    assert!(!q.has_line(empty), "the retired line stayed in the queue");
+    assert!(
+        q.has_line(used),
+        "retiring an empty line disturbed a used line"
+    );
+    assert_eq!(q.get(row).unwrap().line, Some(used));
+}

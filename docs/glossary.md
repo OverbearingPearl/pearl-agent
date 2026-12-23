@@ -206,12 +206,11 @@ worktree state, branch, row count and plain `git merge <branch>` hint. Bare
 digits pick a numbered row directly; `Enter` chooses the highlighted one. `m`
 moves the focused row to the chosen line. Moving changes queue membership only
 -- commits already made stay on the old branch, and a running row is refused
-until it settles. A line created by the surface is reclaimed with its worktree
-and branch only once its work has merged, no row on it is still active and it
-holds no row at all: a line that ever carried a row keeps its worktree so the
-human can go on from its context, even after every change merged. A submodule
-line is never removed, even when it is empty or its submodule is no longer
-discovered under the launch root.
+until it settles. An empty line is reclaimed with its worktree
+and branch once git proves its work has merged (or its branch is gone) and the
+checkout is clean; a line that still holds a row keeps its worktree. A submodule
+line and the default line are never removed, even when empty or when a
+submodule is no longer discovered under the launch root.
 
 ### Pending line
 

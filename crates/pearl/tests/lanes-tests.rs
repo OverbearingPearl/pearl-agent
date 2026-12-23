@@ -137,3 +137,149 @@ async fn given_two_fixed_lines_and_one_lane_when_driven_then_they_run_one_after_
         "one lane let two lines run at once"
     );
 }
+
+#[rstest]
+fn given_a_zero_row_line_whose_commit_is_cherry_picked_when_cleanup_runs_then_the_line_and_worktree_are_gone()
+ {
+    let dir = repo();
+    let path = worktree(&dir, "line-b");
+    std::fs::write(path.join("b.txt"), "line work").unwrap();
+    pearl_git::testkit::git(&path, &["add", "b.txt"]);
+    pearl_git::testkit::git(&path, &["commit", "-qm", "line work"]);
+    // Main has the same change under a different commit id: a cherry-pick,
+    // which `git branch -d` cannot recognise on its own.
+    std::fs::write(dir.path().join("b.txt"), "line work").unwrap();
+    pearl_git::testkit::git(dir.path(), &["add", "b.txt"]);
+    pearl_git::testkit::git(dir.path(), &["commit", "-qm", "picked line work"]);
+
+    let queue = Queue::new();
+    queue.set_default_line(
+        &dir.path().to_string_lossy(),
+        &dir.path().to_string_lossy(),
+        "main",
+        &pearl_git::worktree::head_sha(dir.path()).unwrap_or_default(),
+    );
+    let line = queue.add_line(pearl_core::Line::new(
+        "line-b",
+        dir.path().to_string_lossy(),
+        path.to_string_lossy(),
+        "line-b",
+        "",
+        true,
+    ));
+
+    assert_eq!(
+        pearl_agent::cleanup_empty_lines(&queue),
+        1,
+        "the empty, fully cherry-picked line was not cleaned up"
+    );
+    assert!(
+        !queue.has_line(line),
+        "the cleaned line stayed in the queue"
+    );
+    assert!(!path.exists(), "the cleaned line's worktree stayed");
+    assert!(
+        !pearl_git::testkit::git_out(
+            dir.path(),
+            &["show-ref", "--verify", "--quiet", "refs/heads/line-b"]
+        )
+        .status
+        .success(),
+        "the cleaned line's branch stayed"
+    );
+}
+
+#[rstest]
+fn given_empty_mixed_lines_when_cleanup_runs_then_only_the_fully_merged_one_is_retired() {
+    let dir = repo();
+    let merged = worktree(&dir, "line-merged");
+    let unmerged = worktree(&dir, "line-unmerged");
+    std::fs::write(unmerged.join("side.txt"), "not in main").unwrap();
+    pearl_git::testkit::git(&unmerged, &["add", "side.txt"]);
+    pearl_git::testkit::git(&unmerged, &["commit", "-qm", "side work"]);
+    let dirty = worktree(&dir, "line-dirty");
+    std::fs::write(dirty.join("wip.txt"), "uncommitted").unwrap();
+
+    let queue = Queue::new();
+    queue.set_default_line(
+        &dir.path().to_string_lossy(),
+        &dir.path().to_string_lossy(),
+        "main",
+        &pearl_git::worktree::head_sha(dir.path()).unwrap_or_default(),
+    );
+    let merged_line = queue.add_line(pearl_core::Line::new(
+        "line-merged",
+        dir.path().to_string_lossy(),
+        merged.to_string_lossy(),
+        "line-merged",
+        "",
+        true,
+    ));
+    let unmerged_line = queue.add_line(pearl_core::Line::new(
+        "line-unmerged",
+        dir.path().to_string_lossy(),
+        unmerged.to_string_lossy(),
+        "line-unmerged",
+        "",
+        true,
+    ));
+    let dirty_line = queue.add_line(pearl_core::Line::new(
+        "line-dirty",
+        dir.path().to_string_lossy(),
+        dirty.to_string_lossy(),
+        "line-dirty",
+        "",
+        true,
+    ));
+    let submodule = queue.add_line(
+        pearl_core::Line::new(
+            "sub",
+            dir.path().to_string_lossy(),
+            "",
+            "pearl/sub",
+            "",
+            false,
+        )
+        .owned()
+        .submodule(),
+    );
+    let used = queue.add_line(pearl_core::Line::new(
+        "used",
+        dir.path().to_string_lossy(),
+        "",
+        "pearl/used",
+        "",
+        false,
+    ));
+    queue
+        .place(Request::task("still here").with_line(used), Position::Last)
+        .unwrap();
+
+    assert_eq!(
+        pearl_agent::cleanup_empty_lines(&queue),
+        1,
+        "cleanup did not retire exactly the finished empty line"
+    );
+    assert!(!queue.has_line(merged_line));
+    assert!(!merged.exists(), "the merged line's clean worktree stayed");
+    assert!(
+        queue.has_line(unmerged_line),
+        "cleanup dropped a line with unmerged commits"
+    );
+    assert!(unmerged.exists(), "cleanup removed an unmerged worktree");
+    assert!(
+        queue.has_line(dirty_line),
+        "cleanup dropped a line with uncommitted work"
+    );
+    assert!(dirty.exists(), "cleanup removed a dirty worktree");
+    assert!(
+        queue.has_line(submodule),
+        "cleanup dropped a submodule line"
+    );
+    assert!(queue.has_line(used), "cleanup dropped a line with a row");
+
+    for path in [&unmerged, &dirty] {
+        let text = path.to_string_lossy().to_string();
+        let _ = pearl_git::testkit::git_out(dir.path(), &["worktree", "remove", "--force", &text]);
+    }
+}

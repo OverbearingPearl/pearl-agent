@@ -589,6 +589,45 @@ pub fn auto_lines(queue: &Queue, repos: &[(String, std::path::PathBuf)]) -> usiz
     added
 }
 
+/// Retire every non-default, non-submodule work line that holds no row and
+/// whose branch is already integrated into its repository. Git is the judge:
+/// a missing branch, an ancestor branch, and a cherry-picked branch whose
+/// patch is already in HEAD all count as merged; a dirty checkout, an
+/// unmerged branch, or a worktree Pearl cannot prove safe is kept. This runs
+/// on launch because lines made before `owned` existed, or lines whose merge
+/// happened outside the runner, would otherwise sit empty forever.
+///
+/// Returns how many lines were retired.
+pub fn cleanup_empty_lines(queue: &Queue) -> usize {
+    let default_repo = queue
+        .default_line_if_any()
+        .and_then(|id| queue.line(id))
+        .map(|line| line.repo)
+        .unwrap_or_default();
+    let mut retired = 0;
+    for line in queue.empty_lines() {
+        let repo = if line.repo.is_empty() {
+            default_repo.as_str()
+        } else {
+            line.repo.as_str()
+        };
+        if repo.is_empty() {
+            continue;
+        }
+        let path = std::path::Path::new(&line.path);
+        let released = pearl_git::worktree::release_line_worktree(
+            std::path::Path::new(repo),
+            path,
+            &line.branch,
+        )
+        .unwrap_or(false);
+        if released && queue.retire_empty_line(line.id).is_some() {
+            retired += 1;
+        }
+    }
+    retired
+}
+
 /// The queue the last run left, put back on a fresh handle with everything
 /// unfinished held: a restore is a reading of the list, never a spending of the
 /// human's money (ADR 29). Returns how many tasks came back held.

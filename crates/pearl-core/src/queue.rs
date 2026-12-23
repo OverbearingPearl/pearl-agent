@@ -864,6 +864,31 @@ impl Queue {
         self.tree().prune_pending_line(line)
     }
 
+    /// Every non-default, non-submodule line that holds no row and has no
+    /// pending merge. The caller must prove through git that the line's
+    /// branch is already integrated (or gone) before retiring one; this list
+    /// does not touch the filesystem and never decides safety on its own.
+    pub fn empty_lines(&self) -> Vec<Line> {
+        self.tree().empty_lines()
+    }
+
+    /// One line that may be retired without disturbing any row or merge, or
+    /// `None` when it is the default, a submodule line, or still in use.
+    pub fn empty_line(&self, line: NodeId) -> Option<Line> {
+        self.tree().empty_line(line)
+    }
+
+    /// Forget an empty line after its worktree and branch have been proven
+    /// safe to release. The caller holds the git proof; this only re-checks
+    /// that no row or merge still depends on the line.
+    pub fn retire_empty_line(&self, line: NodeId) -> Option<Line> {
+        let mut tree = self.tree();
+        let found = tree.empty_line(line)?;
+        tree.lines.retain(|held| held.id != line);
+        tree.list_epoch = tree.list_epoch.wrapping_add(1);
+        Some(found)
+    }
+
     /// Remove a reclaimed line from the queue. Only an owned, unlinked-free
     /// line that holds no row at all and is not a submodule line can be
     /// reclaimed; the caller must have already released its worktree and
@@ -1815,6 +1840,37 @@ impl Tree {
         }
         self.lines.retain(|held| held.id != line);
         self.list_epoch = self.list_epoch.wrapping_add(1);
+        Some(found)
+    }
+
+    /// Lines that hold nothing at all: not the default, not a submodule, no
+    /// row and no pending merge.
+    fn empty_lines(&self) -> Vec<Line> {
+        self.lines
+            .iter()
+            .filter(|line| self.empty_line(line.id).is_some())
+            .cloned()
+            .collect()
+    }
+
+    fn empty_line(&self, line: NodeId) -> Option<Line> {
+        let found = self.lines.iter().find(|held| held.id == line)?.clone();
+        if found.submodule {
+            return None;
+        }
+        let default = self
+            .default_line
+            .filter(|id| self.lines.iter().any(|held| held.id == *id))
+            .or_else(|| self.lines.first().map(|held| held.id));
+        if default == Some(line) {
+            return None;
+        }
+        if self.merges.iter().any(|merge| merge.line == line) {
+            return None;
+        }
+        if self.nodes.values().any(|node| node.line == Some(line)) {
+            return None;
+        }
         Some(found)
     }
 
