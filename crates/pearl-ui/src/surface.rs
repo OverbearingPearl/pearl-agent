@@ -537,11 +537,9 @@ fn draw_read(app: &App, frame: &mut ratatui::Frame, area: Rect) {
         ),
         style::strong(),
     )];
-    let text = match &app.read_text {
-        Some(text) => text.clone(),
-        None => app.request_text(),
-    };
-    let body: Vec<Line> = crate::view::wrap(&text, width)
+    let owned = app.read_text.is_none().then(|| app.request_text());
+    let text = app.read_text.as_deref().or(owned.as_deref()).unwrap_or("");
+    let body: Vec<Line> = crate::view::wrap(text, width)
         .into_iter()
         .map(Line::raw)
         .collect();
