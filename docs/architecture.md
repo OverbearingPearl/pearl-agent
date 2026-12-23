@@ -716,8 +716,11 @@ opens a row only from a block that named its gap.
 
 ### A row is flat, and a line is a git worktree
 
-The list is flat: every row is drawn at the same indent, and no key
-steps into or out of anything. A row belongs to a fixed **Line**, and the line
+The list is flat: no key steps into or out of anything. When more than one
+line exists, each line opens with a group header (`* ▾ ⑂ line:name`) and the
+task rows hang two cells in under it, so a row reads as the line's work rather
+than as the header's sibling; a single line needs no header and no indent. A
+row belongs to a fixed **Line**, and the line
 is the only work boundary: the runner locks a line while one of its rows runs,
 so two rows on one line stay serial while two lines progress together. The
 report names the line a row stands on (`line  name · path · branch`); the list

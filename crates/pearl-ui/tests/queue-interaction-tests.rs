@@ -1753,6 +1753,61 @@ fn all_lines_shows_a_group_header_for_every_empty_line() {
 }
 
 #[rstest]
+fn task_rows_hang_two_cells_in_under_their_line_header() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let other = queue.add_line(pearl_core::Line::new(
+        "tokenizer",
+        "/work/rust/vendored/tks",
+        "/work/rust/vendored/tks",
+        "pearl/tokenizer",
+        "abc",
+        true,
+    ));
+    for (title, line) in [
+        ("work on main", queue.default_line()),
+        ("work on tokenizer", other),
+    ] {
+        queue
+            .place(
+                pearl_core::Request::task(title).with_line(line),
+                pearl_core::Position::Last,
+            )
+            .unwrap();
+    }
+    let first = queue.lines()[0].id;
+    let focus = queue
+        .first_shown_in(pearl_core::RowsShown::Line(first))
+        .expect("a shown row");
+    queue.focus_on(focus).unwrap();
+    let mut app = App::new(queue);
+    app.set_panes(Panes::Queue);
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Char('a')));
+    assert_eq!(app.line_view.as_str(), "all lines");
+
+    let drawn = screen(&app, 120, 24);
+    let header_col = drawn
+        .lines()
+        .find_map(|line| line.find("▾ ⑂ line:"))
+        .expect("a line header");
+    let mut badge_cols: Vec<usize> = drawn
+        .lines()
+        .filter(|line| line.contains("work on "))
+        .map(|line| line.find('◌').expect("a task row's badge"))
+        .collect();
+    assert_eq!(badge_cols.len(), 2, "expected two task rows:\n{drawn}");
+    // Two cells of indent behind the header's own mark gutter, and two more
+    // for the cursor cell the focused row carries before its badge.
+    badge_cols.sort_unstable();
+    assert_eq!(
+        badge_cols,
+        vec![header_col + 2, header_col + 4],
+        "task rows did not step two cells in under the header\n{drawn}"
+    );
+}
+
+#[rstest]
 fn s_steers_a_paused_row_instead_of_refusing_it() {
     let queue = Queue::new();
     let (id, _) = queue.append("paused work");
