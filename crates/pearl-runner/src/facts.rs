@@ -164,14 +164,25 @@ pub fn price_anchor(
 /// A row that never says what it will cost still has to face the human with
 /// some number, or the promised line flickers in and out with the model's
 /// mood. A guess read as a guess is honest; a missing line is not.
-pub fn estimated_plan(rows: &[(String, Option<&'static str>, Option<pearl_core::Plan>, pearl_cost::Cost)]) -> Option<pearl_core::Plan> {
+pub fn estimated_plan(
+    rows: &[(
+        String,
+        Option<&'static str>,
+        Option<pearl_core::Plan>,
+        pearl_cost::Cost,
+    )],
+) -> Option<pearl_core::Plan> {
     let rows: Vec<_> = rows.iter().filter(|r| r.3.rounds > 0).collect();
     if rows.is_empty() {
         return None;
     }
     let rounds = median_u32(rows.iter().map(|r| r.3.rounds).collect());
     let up = median_u32(rows.iter().map(|r| r.3.up).collect());
-    let minutes = median_u32(rows.iter().map(|r| ((r.3.ms as f64) / 60_000.0).round() as u32).collect());
+    let minutes = median_u32(
+        rows.iter()
+            .map(|r| ((r.3.ms as f64) / 60_000.0).round() as u32)
+            .collect(),
+    );
     Some(pearl_core::Plan::estimate(rounds, up, minutes))
 }
 

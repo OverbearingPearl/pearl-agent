@@ -58,11 +58,15 @@ impl App {
                     }
                     (stats, default)
                 });
+                // `*` means one thing only in this list: the line new tasks
+                // land on. The two view rows, which sit above the line rows
+                // in the same card, take `●` for the view in hand so a star
+                // never appears twice on one screen for two different facts.
                 let mut rows = vec![
                     format!(
                         "{} view: all lines (parallel queues)",
                         if self.line_view == LineView::All {
-                            "*"
+                            "●"
                         } else {
                             " "
                         }
@@ -70,7 +74,7 @@ impl App {
                     format!(
                         "{} view: running lines only",
                         if self.line_view == LineView::Running {
-                            "*"
+                            "●"
                         } else {
                             " "
                         }
