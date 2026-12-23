@@ -188,6 +188,49 @@ struct Tree {
     state_changed: bool,
 }
 
+/// The display order of fixed lines, plus a by-id index when the queue has
+/// enough lines that searching the order for every row would add up. Most
+/// queues carry one or two lines, where the small linear scan is cheaper than
+/// building a map.
+struct LineOrder {
+    ids: Vec<NodeId>,
+    by_id: Option<HashMap<NodeId, usize>>,
+}
+
+impl LineOrder {
+    const HASH_THRESHOLD: usize = 4;
+
+    fn new(ids: Vec<NodeId>) -> Self {
+        let by_id = (ids.len() > Self::HASH_THRESHOLD).then(|| {
+            ids.iter()
+                .copied()
+                .enumerate()
+                .map(|(at, id)| (id, at))
+                .collect()
+        });
+        Self { ids, by_id }
+    }
+
+    fn len(&self) -> usize {
+        self.ids.len()
+    }
+
+    fn get(&self, at: usize) -> Option<NodeId> {
+        self.ids.get(at).copied()
+    }
+
+    fn position(&self, id: NodeId) -> Option<usize> {
+        match &self.by_id {
+            Some(by_id) => by_id.get(&id).copied(),
+            None => self.ids.iter().position(|held| *held == id),
+        }
+    }
+
+    fn into_ids(self) -> Vec<NodeId> {
+        self.ids
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Landing {
     Free,
@@ -2720,19 +2763,19 @@ impl Tree {
 
     /// The shown line ids, default first and then in declaration order.
     fn shown_lines_in(&self, scope: RowsShown) -> Vec<NodeId> {
-        let ordered = self.ordered_lines();
         if scope == RowsShown::All {
-            return ordered;
+            return self.ordered_lines();
         }
         // One pass over the rows tells every line whether it qualifies, rather
         // than asking each line to walk the whole tree.
+        let ordered = LineOrder::new(self.ordered_lines());
         let mut has_rows = vec![false; ordered.len()];
         let mut running = vec![false; ordered.len()];
         for node in self.nodes.values() {
             let Some(line) = node.line.or(self.default_line) else {
                 continue;
             };
-            let Some(at) = ordered.iter().position(|held| *held == line) else {
+            let Some(at) = ordered.position(line) else {
                 continue;
             };
             has_rows[at] = true;
@@ -2744,6 +2787,7 @@ impl Tree {
         let focus_line = self.focus_line;
         let focus_owned = self.focus.and_then(|id| self.line_of_node(id));
         ordered
+            .into_ids()
             .into_iter()
             .enumerate()
             .filter_map(|(at, line)| {
@@ -2774,17 +2818,26 @@ impl Tree {
 
     /// The first displayed row under `scope`, without allocating the list.
     fn first_shown_in(&self, scope: RowsShown) -> Option<NodeId> {
-        for line in self.shown_lines_in(scope) {
-            if let Some(id) = self
-                .order
-                .iter()
-                .copied()
-                .find(|id| self.line_of_node(*id) == Some(line))
-            {
-                return Some(id);
+        let shown = LineOrder::new(self.shown_lines_in(scope));
+        if shown.len() == 0 {
+            return None;
+        }
+        let mut first: Option<(usize, NodeId)> = None;
+        for id in &self.order {
+            let Some(node) = self.nodes.get(id) else {
+                continue;
+            };
+            let Some(line) = node.line.or(self.default_line) else {
+                continue;
+            };
+            let Some(at) = shown.position(line) else {
+                continue;
+            };
+            if first.is_none_or(|(best, _)| at < best) {
+                first = Some((at, *id));
             }
         }
-        None
+        first.map(|(_, id)| id)
     }
 
     /// `id`'s position in the displayed order under `scope`, including the
@@ -2792,10 +2845,10 @@ impl Tree {
     fn position_in(&self, scope: RowsShown, id: NodeId) -> Option<usize> {
         let target = self.nodes.get(&id)?;
         let target_line = target.line.or(self.default_line)?;
-        let shown = self.shown_lines_in(scope);
-        let target_at = shown.iter().position(|line| *line == target_line)?;
+        let shown = LineOrder::new(self.shown_lines_in(scope));
+        let target_at = shown.position(target_line)?;
         let multi = self.lines.len() > 1;
-        let mut before = if multi { target_at } else { 0 };
+        let mut before = 0usize;
         let mut within = 0usize;
         let mut seen = false;
         for row in &self.order {
@@ -2805,28 +2858,25 @@ impl Tree {
             let Some(line) = node.line.or(self.default_line) else {
                 continue;
             };
-            if !shown.contains(&line) {
-                continue;
-            }
             if line == target_line {
                 if *row == id {
                     seen = true;
                 } else if !seen {
                     within += 1;
                 }
-            } else if shown[..target_at].contains(&line) {
+            } else if shown.position(line).is_some_and(|at| at < target_at) {
                 before += 1;
             }
         }
-        seen.then_some(before + usize::from(multi) + within)
+        seen.then_some(before + target_at + usize::from(multi) + within)
     }
 
     /// Step the cursor by `delta` through the displayed order without
     /// materialising it. In a multi-line queue every shown line contributes its
     /// header as one item, then its rows; a single-line queue has no header.
     fn step_shown_in(&self, scope: RowsShown, delta: isize) -> Option<NodeId> {
-        let shown = self.shown_lines_in(scope);
-        if shown.is_empty() {
+        let shown = LineOrder::new(self.shown_lines_in(scope));
+        if shown.len() == 0 {
             return None;
         }
         let multi = self.lines.len() > 1;
@@ -2839,7 +2889,7 @@ impl Tree {
             let Some(line) = node.line.or(self.default_line) else {
                 continue;
             };
-            let Some(at) = shown.iter().position(|held| *held == line) else {
+            let Some(at) = shown.position(line) else {
                 continue;
             };
             if self.focus == Some(*id) {
@@ -2857,8 +2907,7 @@ impl Tree {
         }
         let current_pos = if let Some(line) = self.focus_line {
             shown
-                .iter()
-                .position(|held| *held == line)
+                .position(line)
                 .map(|at| item_counts[..at].iter().sum::<usize>())
         } else {
             current_row.map(|(at, within)| {
@@ -2879,22 +2928,23 @@ impl Tree {
         };
         let target_at = (position as i128 + delta as i128).clamp(0, total as i128 - 1) as usize;
         let mut before = 0usize;
-        for (at, line) in shown.iter().enumerate() {
+        for at in 0..shown.len() {
             if multi {
                 if target_at == before {
-                    return Some(*line);
+                    return shown.get(at);
                 }
                 before += 1;
             }
             let count = counts[at];
             if target_at < before + count {
                 let want = target_at - before;
+                let line = shown.get(at)?;
                 let mut seen = 0usize;
                 for id in &self.order {
                     let Some(node) = self.nodes.get(id) else {
                         continue;
                     };
-                    if node.line.or(self.default_line) == Some(*line) {
+                    if node.line.or(self.default_line) == Some(line) {
                         if seen == want {
                             return Some(*id);
                         }
@@ -2907,37 +2957,29 @@ impl Tree {
         None
     }
 
-    /// Every displayed row under `scope`, in display order. Only for the
-    /// slow paths that need the list itself (a view switch or a cursor repair).
+    /// Every displayed row under `scope`, in display order.
     fn shown_ids_in(&self, scope: RowsShown) -> Vec<NodeId> {
-        match scope {
-            RowsShown::All => self.visible_ids(),
-            _ => {
-                let shown: std::collections::HashSet<NodeId> =
-                    self.shown_lines_in(scope).into_iter().collect();
-                if shown.is_empty() {
-                    return Vec::new();
-                }
-                self.visible_ids()
-                    .into_iter()
-                    .filter(|id| {
-                        self.nodes
-                            .get(id)
-                            .and_then(|node| node.line.or(self.default_line))
-                            .is_some_and(|line| shown.contains(&line))
-                    })
-                    .collect()
-            }
-        }
+        self.visible_ids_in(scope)
     }
 
+    /// Every row under `scope`, grouped in the order its line is shown.
+    fn visible_ids_in(&self, scope: RowsShown) -> Vec<NodeId> {
+        self.visible_ids_for_lines(self.shown_lines_in(scope))
+    }
+
+    /// Every row, grouped in display line order.
     fn visible_ids(&self) -> Vec<NodeId> {
-        let ordered = self.ordered_lines();
-        if ordered.is_empty() {
+        self.visible_ids_for_lines(self.ordered_lines())
+    }
+
+    /// Group `order` by `lines`, keeping the given line order and the order
+    /// rows were placed in.
+    fn visible_ids_for_lines(&self, lines: Vec<NodeId>) -> Vec<NodeId> {
+        if lines.is_empty() {
             return Vec::new();
         }
-        if ordered.len() == 1 {
-            let line = ordered[0];
+        if lines.len() == 1 {
+            let line = lines[0];
             return self
                 .order
                 .iter()
@@ -2949,7 +2991,8 @@ impl Tree {
                 })
                 .collect();
         }
-        let mut buckets: Vec<Vec<NodeId>> = (0..ordered.len()).map(|_| Vec::new()).collect();
+        let lines = LineOrder::new(lines);
+        let mut buckets: Vec<Vec<NodeId>> = (0..lines.len()).map(|_| Vec::new()).collect();
         for id in &self.order {
             let Some(node) = self.nodes.get(id) else {
                 continue;
@@ -2957,7 +3000,7 @@ impl Tree {
             let Some(line) = node.line.or(self.default_line) else {
                 continue;
             };
-            if let Some(at) = ordered.iter().position(|held| *held == line) {
+            if let Some(at) = lines.position(line) {
                 buckets[at].push(*id);
             }
         }

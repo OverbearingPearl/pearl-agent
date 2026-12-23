@@ -1708,6 +1708,109 @@ fn given_interleaved_lines_when_focus_steps_then_it_moves_one_displayed_row() {
 }
 
 #[rstest]
+fn given_many_lines_when_a_filtered_view_is_stepped_then_positions_follow_the_displayed_order() {
+    let mut q = Queue::new();
+    let default = q.default_line();
+    let alpha = owned_work_line(&q, "alpha");
+    let beta = owned_work_line(&q, "beta");
+    let empty = q.add_line(
+        Line::new(
+            "empty",
+            "/work/rust",
+            "/work/rust-empty",
+            "pearl/empty",
+            "abc",
+            true,
+        )
+        .owned(),
+    );
+    let epsilon = owned_work_line(&q, "epsilon");
+    let (default_row, _) = q
+        .place(Request::task("default").with_line(default), Position::Last)
+        .unwrap();
+    let (alpha_first, _) = q
+        .place(Request::task("alpha one").with_line(alpha), Position::Last)
+        .unwrap();
+    let (alpha_second, _) = q
+        .place(Request::task("alpha two").with_line(alpha), Position::Last)
+        .unwrap();
+    let (beta_row, _) = q
+        .place(Request::task("beta").with_line(beta), Position::Last)
+        .unwrap();
+    let (epsilon_row, _) = q
+        .place(Request::task("epsilon").with_line(epsilon), Position::Last)
+        .unwrap();
+    q.start(alpha_first).unwrap();
+    q.focus_on(beta_row).unwrap();
+
+    assert_eq!(
+        q.shown_lines(RowsShown::NonEmpty),
+        vec![default, alpha, beta, epsilon],
+        "an empty unpinned line appeared in the non-empty view"
+    );
+    assert_eq!(
+        q.shown_ids(RowsShown::NonEmpty),
+        vec![
+            default_row,
+            alpha_first,
+            alpha_second,
+            beta_row,
+            epsilon_row
+        ],
+        "the filtered view lost the line grouping order"
+    );
+    assert_eq!(
+        q.position_in(RowsShown::NonEmpty, alpha_second),
+        Some(4),
+        "a row on a later line missed its header or the earlier rows"
+    );
+
+    assert_eq!(
+        q.focus_step_in(RowsShown::NonEmpty, -1),
+        Some(beta),
+        "Up from a row did not land on its line header"
+    );
+    assert_eq!(
+        q.focus_step_in(RowsShown::NonEmpty, -1),
+        Some(alpha_second),
+        "Up from a header did not reach the previous line's last row"
+    );
+    q.focus_on(beta_row).unwrap();
+
+    assert_eq!(
+        q.shown_lines(RowsShown::Running),
+        vec![default, alpha, beta],
+        "the running view did not keep the running, default, and cursor lines"
+    );
+    assert_eq!(
+        q.shown_ids(RowsShown::Running),
+        vec![default_row, alpha_first, alpha_second, beta_row],
+        "the running view grouped rows under hidden lines"
+    );
+    assert_eq!(
+        q.position_in(RowsShown::Running, beta_row),
+        Some(6),
+        "a pinned cursor row missed the headers ahead of it"
+    );
+    assert_eq!(
+        q.position_in(RowsShown::Running, epsilon_row),
+        None,
+        "a row on a hidden line still had a displayed position"
+    );
+
+    q.focus_line_on(empty).unwrap();
+    assert_eq!(
+        q.shown_lines(RowsShown::Running),
+        vec![default, alpha, empty],
+        "the cursor's empty line was not pinned in the running view"
+    );
+    assert!(
+        !q.shown_ids(RowsShown::Running).contains(&beta_row),
+        "a row on an unpinned quiet line stayed in the running view"
+    );
+}
+
+#[rstest]
 fn focus_line_names_the_target_and_focus_on_takes_the_cursor_back_to_a_row() {
     let q = Queue::new();
     let default = q.default_line();
