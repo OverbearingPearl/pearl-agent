@@ -160,13 +160,15 @@ unit the runner locks: two rows on one line run one after another, two lines
 run beside each other), and the default line is the launch directory on the
 branch it is already on. A new line is added with its own worktree and branch.
 Before a row runs, the line's worktree is rebased onto the repository's
-current commit; once the line is idle, its committed work is merged back into
-the current branch. Neither step invents a commit message in git: a merge
-commit or a resolved sync is finished through Pearl's commit tool, which asks
-the model to write a meaningful message from the diff and recent history when
-the call omits one, and the repository's commit-msg hook judges it. Reclaiming
-a line's worktree stays
-conservative (ADRs 138, 139, 142).
+current commit. A linked line's committed work is merged back by a merge row
+queued on the default line: the request immediately adds the row there, the
+default line's serial queue holds it behind existing work, and it becomes
+runnable once the source line is idle. Neither step invents a commit message
+in git: a merge commit or a resolved sync is finished through Pearl's commit
+tool, which asks the model to write a meaningful message from the diff and
+recent history when the call omits one, and the repository's commit-msg hook
+judges it. Reclaiming a line's worktree stays conservative (ADRs 138, 139,
+142).
 
 Below the list is the report of the focused row: its answer, failure reason,
 bills, the line it stands on, or — while it runs — the act it is on, or
@@ -731,8 +733,10 @@ default line needs no mark on every row.
 
 A line is created as a git worktree on its own branch from a base commit (or
 adopted from an existing worktree). Before a row runs, the runner rebases the
-line's worktree onto the repository's current commit; once the line is idle,
-its committed work is merged back into the current branch. Neither step
+line's worktree onto the repository's current commit. Committed work on a
+linked line is merged back by a merge row on the default line, requested as
+soon as the line has work to land: the row waits in that line's serial queue
+behind earlier work and runs when the source line is idle. Neither step
 invents a commit message in git: a non-fast-forward merge is staged with
 `MERGE_HEAD` and a conflicted sync is left mid-rebase, each waiting for a
 commit row that calls Pearl's commit tool. The tool asks the model to write a
@@ -812,10 +816,10 @@ copy of every written byte on disk was the largest thing the tool owned that
 nobody read.
 
 `c` on a finished row only withdraws it from the list: it deletes no branch
-and removes no worktree. A linked line's committed work is merged back once
-the line is idle, and its worktree and branch are reclaimed only after that
-merge lands, the line holds no row, and git can prove the checkout is clean and
-fully merged. The
+and removes no worktree. A linked line's committed work is merged back by a
+row queued on the default line, and its worktree and branch are reclaimed only
+after that merge lands, the line holds no row, and git can prove the checkout
+is clean and fully merged. The
 model has no `revert` tool and Pearl keeps no before-image ledger: `f` answers
 "what did this row touch?" from what the runner read out of git -- the paths
 its writes named, the `git status` of its shell commands and the paths its
@@ -1329,7 +1333,7 @@ throw away, and with nothing open it asks to leave: an idle surface quits at
 once, while a running row starts a graceful stop that halts new dispatch and
 lets the row in flight settle before exiting; a second `q` or `C-c` leaves at
 once, and the queue snapshot is written before the terminal is handed back, so
-no edit or pending merge request is lost and the next launch recovers it. The
+no edit or pending merge row is lost and the next launch recovers it. The
 same door answers `q`, and a prompt takes text only while neither is held. `C-M-v` in the emacs keyboard still pages the
 report: motion is asked first, and it is the layer that names its own chords.
 
@@ -1687,19 +1691,21 @@ framework is git: a line's worktree holds the changes until the model commits
 them with Pearl's commit tool, and taking anything back is `git reset`,
 `git revert` or `git restore` on the branch the human is reading. A row's end
 does not commit on its own and does not invent a message: uncommitted changes
-stay in the line's worktree and the row says so. A linked line's committed
-work is rebased onto the current commit and merged back into the current
-branch once the line is idle. Pearl never invents a commit message inside git
-for either step: a non-fast-forward merge is staged with `MERGE_HEAD` and a
-conflicted sync is left mid-rebase, each waiting for a commit row that calls
-Pearl's commit tool. That tool asks the model to write a meaningful message from
-the diff and recent history when the call omits one, and the repository's
-commit-msg hook then checks it. When
-the merge conflicts, Pearl queues a resolve row first, on the line whose
-checkout holds the merge -- a submodule line's merge is resolved in the
-submodule's own checkout, not the superproject's -- and the resolved merge is
-committed the same way. A plain directory outside git still runs rows; it
-simply has no commit to make.
+stay in the line's worktree and the row says so. Each linked line's merge is
+requested as a real row on the default line: it is queued immediately so the
+default line's serial queue schedules it, and it becomes runnable once the
+source line is idle. When it runs, it syncs the source worktree, merges its
+branch into the current branch, and may spawn a resolve or commit row ahead of
+itself on the line whose checkout holds the merge -- a submodule line's merge
+is resolved in the submodule's own checkout, not the superproject's -- before
+trying again. Pearl never invents a commit message inside git for either step:
+a non-fast-forward merge is staged with `MERGE_HEAD` and a conflicted sync is
+left mid-rebase, each waiting for a commit row that calls Pearl's commit tool.
+That tool asks the model to write a meaningful message from the diff and recent
+history when the call omits one, and the repository's commit-msg hook then
+checks it. A merge that still fails after its retries is left on the list as a
+failed row rather than dropped. A plain directory outside git still runs rows;
+it simply has no commit to make.
 
 A fixed line's worktree is created outside Pearl by `git worktree add` (or
 adopted from an existing checkout) and recorded as a `Line` with its path,

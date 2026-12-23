@@ -747,7 +747,20 @@ async fn given_a_non_fast_forward_line_merge_when_it_drains_then_the_commit_tool
         3,
         "the merged line did not produce a merge commit: {parents}"
     );
-    assert!(queue.next_merge().is_none(), "the merge request stayed");
+    let merges: Vec<_> = rows
+        .iter()
+        .filter(|node| node.merge_of == Some(line))
+        .collect();
+    assert_eq!(
+        merges.len(),
+        1,
+        "no merge row recorded the merge: {merges:?}"
+    );
+    assert_eq!(merges[0].state, NodeState::Done, "{:?}", merges[0]);
+    assert!(
+        queue.merge_row_for(line).is_none(),
+        "the merge row did not settle"
+    );
     assert_eq!(
         std::fs::read_to_string(dir.path().join("side.txt")).unwrap(),
         "side"

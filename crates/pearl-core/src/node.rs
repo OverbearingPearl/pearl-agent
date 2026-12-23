@@ -90,18 +90,6 @@ impl Line {
     }
 }
 
-/// A line asking for its branch to be merged back into the repository's
-/// current branch. Queued when a row on the line commits, drained on the
-/// default line once that line has nothing unsettled.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MergeRequest {
-    /// The line whose branch is waiting to merge.
-    pub line: NodeId,
-    /// How many resolve rows this request has already had.
-    #[serde(default)]
-    pub attempts: u32,
-}
-
 /// A unit of intent the human places on the queue.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
@@ -246,6 +234,13 @@ pub struct Node {
     /// A row Pearl opened to resolve a merge or sync conflict.
     #[serde(default, skip_serializing_if = "is_false")]
     pub resolve: bool,
+    /// A merge row: the line whose branch this row merges into its own
+    /// (the default/main) line. `None` for ordinary work rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_of: Option<NodeId>,
+    /// How many resolve or commit rows this merge row has opened so far.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub merge_attempts: u32,
     /// A checkout this row works in instead of its line's worktree. Pearl sets
     /// this on a merge resolve row whose merge sits in another checkout, such
     /// as a submodule's own repository.
@@ -265,6 +260,10 @@ pub struct Node {
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 impl Node {
@@ -301,6 +300,8 @@ impl Node {
             carried_from: None,
             carried_rev: None,
             resolve: false,
+            merge_of: None,
+            merge_attempts: 0,
             workspace: None,
             held: false,
             report_version: 0,

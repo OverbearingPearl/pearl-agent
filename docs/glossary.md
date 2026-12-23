@@ -436,17 +436,19 @@ worktree; lines run beside each other.
 The git worktree a fixed line owns: created with `git worktree add` (or adopted
 from an existing checkout), on its own branch from a base commit. Its rows write
 there without a write lock; a row commits there through Pearl's commit tool.
-The runner rebases the worktree onto the current commit before a row and merges
-an idle line's committed work back; a commit either step needs is finished
-through Pearl's commit tool, which writes the message through the model when the
-call omits one, so the repository's commit-msg hook judges it. Reclaiming a
-line's worktree stays conservative.
+The runner rebases the worktree onto the current commit before a row and
+queues a merge row on the default line for the line's committed work; the
+default line's serial queue runs it once the source line is idle. A commit
+either step needs is finished through Pearl's commit tool, which writes the
+message through the model when the call omits one, so the repository's
+commit-msg hook judges it. Reclaiming a line's worktree stays conservative.
 
 ### Trunk
 
 The launch directory on the branch the human has checked out. The default line
 works there; other lines are independent linked worktrees, and their committed
-work is merged back through Pearl's commit tool once they are idle.
+work is merged back by rows queued on the default line through Pearl's commit
+tool.
 
 ### Thinking
 

@@ -114,41 +114,104 @@ fn given_a_queued_row_on_another_line_when_the_default_line_takes_a_resolve_then
 }
 
 #[test]
-fn given_a_line_that_committed_when_it_asks_to_merge_then_the_request_waits_until_the_line_is_idle()
-{
+fn given_a_line_that_committed_when_it_asks_to_merge_then_a_merge_row_queues_on_the_default_line() {
     let (q, line, row) = with_linked_line();
+    let default = q.default_line();
     assert!(q.request_merge(line));
+    let merge = q
+        .merge_row_for(line)
+        .expect("asking to merge creates a merge row immediately");
     assert_eq!(
-        q.next_merge(),
-        None,
-        "a line with a waiting row is not merged yet"
+        q.line_of(merge),
+        Some(default),
+        "the merge row belongs to the default line"
     );
-    assert!(!q.merge_ready());
-    q.start(row).unwrap();
-    assert_eq!(q.next_merge(), None, "a running row holds the merge back");
-    q.complete(row, "done").unwrap();
-    let request = q
-        .next_merge()
-        .expect("the line is idle now, so the merge may run");
-    assert_eq!(request.line, line);
-    assert_eq!(request.attempts, 0);
-    assert!(
-        q.request_merge(line),
-        "asking twice for the same line is one request"
+    assert_eq!(
+        q.get(merge).unwrap().merge_of,
+        Some(line),
+        "the merge row names the line whose branch it merges"
+    );
+    assert_eq!(
+        q.get(merge).unwrap().state,
+        NodeState::Queued,
+        "the merge row starts queued on the default line"
+    );
+    assert_eq!(
+        q.get(merge).unwrap().merge_attempts,
+        0,
+        "a fresh merge row has not resolved anything yet"
     );
 
+    // The source line still has a queued row, so the merge must wait even
+    // though the default line itself is idle.
+    assert_ne!(q.next_queued(), Some(merge));
+    q.start(row).unwrap();
+    assert_eq!(
+        q.next_queued(),
+        None,
+        "a running row on the source line holds the merge back"
+    );
+    q.complete(row, "done").unwrap();
+    assert_eq!(
+        q.next_queued(),
+        Some(merge),
+        "once the source line is idle the merge row is runnable"
+    );
+
+    assert!(q.request_merge(line), "asking twice is one merge row");
+    let merge_rows = q
+        .view()
+        .into_iter()
+        .filter(|node| node.merge_of == Some(line))
+        .count();
+    assert_eq!(merge_rows, 1);
+
     q.drop_merge(line);
-    assert_eq!(q.next_merge(), None);
+    assert_eq!(q.merge_row_for(line), None);
+    assert_eq!(q.next_queued(), None);
+}
+
+#[test]
+fn given_work_already_queued_on_the_default_line_when_a_merge_is_requested_then_it_queues_behind_it()
+ {
+    let (q, line, row) = with_linked_line();
+    q.start(row).unwrap();
+    q.complete(row, "done").unwrap();
+    let (queued, _) = q.append("finish the current default-line work first");
+    assert!(q.request_merge(line));
+    let merge = q.merge_row_for(line).unwrap();
+
+    assert_eq!(
+        q.next_queued(),
+        Some(queued),
+        "the default line runs its existing work before the merge row"
+    );
+    assert!(
+        at(&q, queued) < at(&q, merge),
+        "the merge row sits behind the work already on the default line"
+    );
+    q.start(queued).unwrap();
+    q.complete(queued, "done").unwrap();
+    assert_eq!(
+        q.next_queued(),
+        Some(merge),
+        "the merge row runs as soon as the default line is free"
+    );
 }
 
 #[test]
 fn given_a_merge_request_when_a_resolve_row_needs_one_more_try_then_the_attempt_count_is_kept() {
     let (q, line, row) = with_linked_line();
-    q.request_merge(line);
     q.start(row).unwrap();
     q.complete(row, "done").unwrap();
-    q.retry_merge(line, 2);
-    assert_eq!(q.next_merge().unwrap().attempts, 2);
+    q.request_merge(line);
+    let merge = q.merge_row_for(line).unwrap();
+    q.retry_merge_row(merge, 2);
+    assert_eq!(
+        q.get(merge).unwrap().merge_attempts,
+        2,
+        "the merge row remembers how many resolve rows it opened"
+    );
 }
 
 #[test]

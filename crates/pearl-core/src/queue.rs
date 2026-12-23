@@ -62,7 +62,7 @@ use thiserror::Error;
 
 use crate::event::Event;
 use crate::id::NodeId;
-use crate::node::{Frame, Line, MergeRequest, Node, NodeState, Position, Request, Steering};
+use crate::node::{Frame, Line, Node, NodeState, Position, Request, Steering};
 use crate::verb::Verb;
 
 /// An illegal transition or a reference to a node that is not there.
@@ -137,6 +137,15 @@ impl Drop for TreeGuard<'_> {
     }
 }
 
+/// A merge request as older snapshots wrote it. `heal` turns each into a
+/// merge row on the default line and then forgets it.
+#[derive(Debug, Clone, Deserialize)]
+struct LegacyMerge {
+    line: NodeId,
+    #[serde(default)]
+    attempts: u32,
+}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct Tree {
     #[serde(default)]
@@ -149,9 +158,10 @@ struct Tree {
     default_line: Option<NodeId>,
     #[serde(default)]
     serial: u64,
-    /// Lines whose branch is waiting to merge back, in the order they asked.
-    #[serde(default)]
-    merges: Vec<MergeRequest>,
+    /// Merge requests from older snapshots, read once and turned into merge
+    /// rows on the default line by `heal`. New snapshots hold rows instead.
+    #[serde(default, rename = "merges", skip_serializing)]
+    legacy_merges: Vec<LegacyMerge>,
     focus: Option<NodeId>,
     /// A counter that moves only when something a queue row draws changes.
     /// Report-only writes (activity, reasoning, bills, notes) leave it alone,
@@ -914,57 +924,52 @@ impl Queue {
             }
         }
         tree.lines.retain(|held| held.id != line);
-        tree.merges.retain(|merge| merge.line != line);
+        tree.remove_merge_rows_for(line);
         tree.list_epoch = tree.list_epoch.wrapping_add(1);
         Some(removed)
     }
 
-    /// Ask for a line's branch to be merged back into the repository's current
-    /// branch once the line has nothing unsettled. Idempotent per line.
+    /// Ask for a line's branch to be merged back into the default line. This
+    /// immediately adds a queued row to the default line, so that line's
+    /// serial queue decides when the merge runs. Idempotent while the line
+    /// already has an unsettled merge row.
     pub fn request_merge(&self, line: NodeId) -> bool {
         let mut tree = self.tree();
         if tree.lines.iter().all(|l| l.id != line) {
             return false;
         }
-        if !tree.merges.iter().any(|m| m.line == line) {
-            tree.merges.push(MergeRequest { line, attempts: 0 });
+        if tree.merge_row_for(line).is_some() {
+            return true;
         }
+        tree.create_merge_row(line);
         true
     }
 
-    /// The oldest merge request whose line has no queued or running row.
-    pub fn next_merge(&self) -> Option<MergeRequest> {
-        let tree = self.tree();
-        tree.merges.iter().find(|m| tree.line_idle(m.line)).cloned()
+    /// The unsettled merge row waiting to merge `line` into the default line.
+    pub fn merge_row_for(&self, line: NodeId) -> Option<NodeId> {
+        self.tree().merge_row_for(line)
     }
 
-    pub fn merge_ready(&self) -> bool {
-        self.next_merge().is_some() && self.default_idle()
-    }
-
-    /// Whether the default line has nothing waiting on it: no queued or running
-    /// row. Merges drain only then, so a resolve row on the default line always
-    /// goes first.
-    pub fn default_idle(&self) -> bool {
-        let tree = self.tree();
-        match tree
-            .default_line
-            .or_else(|| tree.lines.first().map(|l| l.id))
-        {
-            Some(line) => tree.line_idle(line),
-            None => true,
-        }
-    }
-
-    /// Drop a merge request: the branch is in, or Pearl gave up on it.
+    /// Drop every merge row for a line: the branch is in, or Pearl gave up on
+    /// it.
     pub fn drop_merge(&self, line: NodeId) {
-        self.tree().merges.retain(|m| m.line != line);
+        self.tree().remove_merge_rows_for(line);
     }
 
-    /// Remember how many resolve rows a still-waiting request has had.
-    pub fn retry_merge(&self, line: NodeId, attempts: u32) {
-        if let Some(m) = self.tree().merges.iter_mut().find(|m| m.line == line) {
-            m.attempts = attempts;
+    /// Drop one merge row.
+    pub fn drop_merge_row(&self, row: NodeId) {
+        self.tree().remove_node(row);
+    }
+
+    /// Remember how many resolve rows a still-waiting merge row has had.
+    pub fn retry_merge_row(&self, row: NodeId, attempts: u32) {
+        let mut tree = self.tree();
+        if let Some(node) = tree.nodes.get_mut(&row) {
+            if node.merge_of.is_some() {
+                node.merge_attempts = attempts;
+                Tree::mark_node_changed(node);
+                tree.list_epoch = tree.list_epoch.wrapping_add(1);
+            }
         }
     }
 
@@ -1773,6 +1778,7 @@ impl Tree {
         {
             self.focus = self.order.first().copied();
         }
+        self.migrate_legacy_merges();
         self.list_epoch = self.list_epoch.wrapping_add(1);
     }
 
@@ -1814,7 +1820,7 @@ impl Tree {
         if default == Some(line) {
             return None;
         }
-        if self.merges.iter().any(|merge| merge.line == line) {
+        if self.has_unsettled_merge_for(line) {
             return None;
         }
         if self.nodes.values().any(|node| node.line == Some(line)) {
@@ -1845,7 +1851,7 @@ impl Tree {
         if default == Some(line) {
             return None;
         }
-        if self.merges.iter().any(|merge| merge.line == line) {
+        if self.has_unsettled_merge_for(line) {
             return None;
         }
         if self.nodes.values().any(|node| node.line == Some(line)) {
@@ -1878,7 +1884,7 @@ impl Tree {
         if default == Some(line) {
             return None;
         }
-        if self.merges.iter().any(|merge| merge.line == line) {
+        if self.has_unsettled_merge_for(line) {
             return None;
         }
         if self.nodes.values().any(|node| node.line == Some(line)) {
@@ -2004,6 +2010,95 @@ impl Tree {
                     _ => false,
                 }
         })
+    }
+
+    /// Whether a line still has a merge row that has not settled.
+    fn has_unsettled_merge_for(&self, line: NodeId) -> bool {
+        self.merge_row_for(line).is_some()
+    }
+
+    /// The newest unsettled merge row for `line`.
+    fn merge_row_for(&self, line: NodeId) -> Option<NodeId> {
+        self.nodes
+            .values()
+            .filter(|node| node.merge_of == Some(line) && !node.is_settled())
+            .max_by_key(|node| node.serial)
+            .map(|node| node.id)
+    }
+
+    /// Add a queued merge row at the end of the default line. The line's
+    /// serial order, not a separate request list, decides when it runs.
+    fn create_merge_row(&mut self, line: NodeId) -> Option<NodeId> {
+        let branch = self
+            .lines
+            .iter()
+            .find(|held| held.id == line)?
+            .branch
+            .clone();
+        let default = self.default_line_id();
+        let into = self
+            .lines
+            .iter()
+            .find(|held| held.id == default)
+            .map(|held| held.branch.clone())
+            .filter(|held| !held.is_empty() && *held != branch)
+            .unwrap_or_else(|| String::from("main"));
+        let title = format!("Merge {branch} into {into}");
+        let id = NodeId::new();
+        let mut node = Node::new(id, Some(default), title);
+        node.merge_of = Some(line);
+        node.serial = self.stamped();
+        self.nodes.insert(id, node);
+        self.order.push(id);
+        if self.focus.is_none() {
+            self.focus = Some(id);
+        }
+        self.list_epoch = self.list_epoch.wrapping_add(1);
+        Some(id)
+    }
+
+    /// Forget one row and its position without requiring it to be settled.
+    fn remove_node(&mut self, id: NodeId) {
+        if self.nodes.remove(&id).is_none() {
+            return;
+        }
+        self.order.retain(|row| *row != id);
+        if self.focus == Some(id) {
+            self.focus = self.order.last().copied();
+        }
+        self.list_epoch = self.list_epoch.wrapping_add(1);
+    }
+
+    /// Remove every merge row that names `line` as its source.
+    fn remove_merge_rows_for(&mut self, line: NodeId) {
+        let rows: Vec<NodeId> = self
+            .nodes
+            .values()
+            .filter(|node| node.merge_of == Some(line))
+            .map(|node| node.id)
+            .collect();
+        for row in rows {
+            self.remove_node(row);
+        }
+    }
+
+    /// Turn merge requests from older snapshots into merge rows on the default
+    /// line.
+    fn migrate_legacy_merges(&mut self) {
+        let legacy = std::mem::take(&mut self.legacy_merges);
+        for merge in legacy {
+            if self.lines.iter().all(|held| held.id != merge.line) {
+                continue;
+            }
+            if self.merge_row_for(merge.line).is_some() {
+                continue;
+            }
+            if let Some(row) = self.create_merge_row(merge.line) {
+                if let Some(node) = self.nodes.get_mut(&row) {
+                    node.merge_attempts = merge.attempts;
+                }
+            }
+        }
     }
 
     /// Open a row Pearl itself asked for: before `before` when given, otherwise
@@ -2298,6 +2393,9 @@ impl Tree {
         n.question = None;
         n.activity = None;
         n.handover = None;
+        if n.merge_of.is_some() {
+            n.merge_attempts = 0;
+        }
         Ok(vec![self.set_state(id, NodeState::Queued)?])
     }
 
@@ -2743,8 +2841,28 @@ impl Tree {
     }
 
     fn ready(&self, id: NodeId) -> bool {
-        self.nodes
-            .get(&id)
-            .is_some_and(|node| node.state == NodeState::Queued && !node.held)
+        self.nodes.get(&id).is_some_and(|node| {
+            node.state == NodeState::Queued
+                && !node.held
+                && node.merge_of.is_none_or(|source| {
+                    // Normally the merge row lives on the default line and the
+                    // source is another line; wait until that line has no
+                    // queued or running row. When both are the same line (a
+                    // test or a one-line queue), its own row must not count.
+                    if self.line_of_node(id) == Some(source) {
+                        !self.nodes.values().any(|other| {
+                            other.id != id
+                                && self.line_of_node(other.id) == Some(source)
+                                && match other.state {
+                                    NodeState::Running => true,
+                                    NodeState::Queued => !other.held,
+                                    _ => false,
+                                }
+                        })
+                    } else {
+                        self.line_idle(source)
+                    }
+                })
+        })
     }
 }

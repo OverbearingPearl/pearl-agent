@@ -3,7 +3,7 @@
 
 #![cfg(not(windows))]
 
-use pearl_core::{Position, Queue, Request};
+use pearl_core::{NodeState, Position, Queue, Request};
 use pearl_git::testkit::{repo, worktree};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
@@ -183,15 +183,22 @@ async fn given_a_line_waiting_to_merge_when_the_lines_are_served_then_the_merge_
         queue.request_merge(line_b),
         "a line in the queue takes a merge request"
     );
-    assert!(
-        queue.merge_ready(),
-        "an idle line with a merge request is ready to drain"
+    let merge = queue
+        .merge_row_for(line_b)
+        .expect("the request created a merge row on the default line");
+    assert_eq!(
+        queue.line_of(merge),
+        Some(queue.default_line()),
+        "the merge row runs on the default line"
     );
 
     let (tx, rx) = tokio::sync::watch::channel(false);
     let serving = tokio::spawn(async move { runner.serve_lanes(rx, 2).await });
     let drained = tokio::time::timeout(Duration::from_secs(5), async {
-        while queue.next_merge().is_some() {
+        while queue
+            .get(merge)
+            .is_some_and(|node| !matches!(node.state, NodeState::Done | NodeState::Failed))
+        {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
@@ -201,7 +208,12 @@ async fn given_a_line_waiting_to_merge_when_the_lines_are_served_then_the_merge_
 
     assert!(
         drained.is_ok(),
-        "the merge request stayed pending while the lines were served"
+        "the merge row stayed pending while the lines were served"
+    );
+    assert_eq!(
+        queue.get(merge).map(|node| node.state),
+        Some(NodeState::Done),
+        "the merge row settled as done"
     );
     result.unwrap();
 }

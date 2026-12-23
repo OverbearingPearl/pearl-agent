@@ -84,28 +84,6 @@ impl<I: Copy + Eq + Hash> LineClaims<I> {
         queue.next_queued_except(&held).is_some()
     }
 
-    /// Whether a line is claimed by a worker right now.
-    pub fn is_held(&self, line: Option<I>) -> bool
-    where
-        I: Copy + Eq + Hash,
-    {
-        self.lock().contains(&line)
-    }
-
-    /// Claim one named line -- the default line when a merge is ready to run
-    /// and no root row holds it. Selection and the claim are one act.
-    pub fn claim(&self, line: Option<I>) -> bool
-    where
-        I: Copy + Eq + Hash,
-    {
-        let mut busy = self.lock();
-        if busy.contains(&line) {
-            return false;
-        }
-        busy.insert(line);
-        true
-    }
-
     /// Hand the line back when the row settles or fails.
     pub fn put(&self, line: Option<I>) {
         self.lock().remove(&line);

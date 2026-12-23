@@ -21,10 +21,11 @@ systems, with nothing for you to install:
   with `git worktree add` (or adopted from a checkout), so its rows write,
   commit and test there with no lock and nothing another line wrote beside
   them. The runner syncs a line's worktree by rebasing it onto the current
-  commit and merges an idle line's committed work back; a merge commit or a
-  resolved sync is committed only through Pearl's commit tool, which asks the
-  model to write a meaningful message from the diff when the call omits one, so
-  the repository's commit-msg hook can refuse it. Worktree
+  commit and queues each linked line's merge as a row on the default line, so
+  that line's serial queue runs it once the source line is idle; a merge commit
+  or a resolved sync is committed only through Pearl's commit tool, which asks
+  the model to write a meaningful message from the diff when the call omits
+  one, so the repository's commit-msg hook can refuse it. Worktree
   removal stays conservative: Pearl reclaims only an empty non-default line
   outside a submodule's main line whose branch has landed and whose checkout
   is clean, and never removes unmerged or dirty work (ADRs 138, 139, 142).
