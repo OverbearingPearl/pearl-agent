@@ -31,6 +31,7 @@ pub fn one_line(text: &str) -> String {
     out
 }
 
+pub mod carry;
 pub mod event;
 pub mod id;
 pub mod next;
