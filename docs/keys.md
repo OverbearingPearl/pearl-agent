@@ -40,8 +40,8 @@ Automatic rules remove most manual line work:
   line, PEARL forks a numbered sibling line (`<line>-2`, `pearl/<line>-2`) so
   parallel work never shares one worktree.
 - `l` opens the line list to override the target (`Enter`) or move the focused
-  row (`m`); `L` creates a custom line. Naming and worktrees stay lazy: the UI
-  never runs git.
+  row (`m`); `L` one-key forks a numbered sibling. Naming and worktrees stay
+  lazy: the UI never runs git.
 
 ## The surface
 
@@ -97,10 +97,10 @@ cannot write another repository); `L` and `l` remain available. The mode is save
 `S`. `L` flashes the new `line:<name>` badge inverted in the queue's top-left
 for one second.
 - One line belongs to exactly one git repository. For a superproject with
-  submodules, `main` targets the superproject; `auth @ pearl-agent` targets
-  that submodule and cuts its worktree from the submodule's own HEAD. A
-  superproject line never stages or commits a submodule gitlink and refuses
-  file-tool writes inside it, so work in the submodule on its own line.
+  submodules, `main` targets the superproject; each submodule line cuts its
+  worktree from the submodule's own HEAD. A superproject line never stages or
+  commits a submodule gitlink and refuses file-tool writes inside it, so work
+  in the submodule on its own line.
 - A row commits only the paths it actually changed. Unrelated dirty files in
   the human's checkout are never swept into a row's commit.
 - `␠` pauses or starts a row. A just-written row waits in `⋄` until released.

@@ -103,8 +103,9 @@ what a row hands on is one line and not a second conversation.
 
 ### Steering
 
-An annotation on a queued or running node, drained at the round boundary. The
-human's "also consider X", guaranteed not to be forgotten (ADR 10).
+An annotation on a queued, running or paused node, drained at the round
+boundary; when the node is waiting on the human, `s` supplies the answer
+instead. The human's "also consider X", guaranteed not to be forgotten (ADR 10).
 
 ### Follow-up
 
@@ -130,9 +131,10 @@ list is the one moment they are not ready to pay for it. `␠` lets one row go,
 `Line` is a first-class work line bound to exactly one git repository: the
 superproject or one of its submodules. It owns a branch, a base commit and a
 worktree path. The launch's default line works in the launch directory on the
-current branch; `L` creates a **pending line** without doing git I/O, and the
-runner binds it to a linked worktree cut from the chosen repository's HEAD on
-its first row. `l` cycles the active line. Rows on one line run serially and
+current branch; `L` forks a numbered **pending line** from the active or
+focused line without doing git I/O, and the runner binds it to a linked worktree
+cut from the source line's repository HEAD on its first row. `l` opens the line
+list to target a line or move the focused row. Rows on one line run serially and
 different lines run in parallel, capped adaptively (2–4, `PEARL_LANES`
 overrides). A row commits only its own changed paths; submodule gitlinks are
 never staged from a superproject line.

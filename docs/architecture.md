@@ -1547,7 +1547,7 @@ uses a node id as a capability.
 A task is written with `a` (insert just after the focused row, or at the end
 when nothing is focused) or `i` (put it at the front of the list); `r`
 rewrites a live objective in place and `s`
-steers a queued or running row or answers a waiting question. There is no
+steers a queued, running or paused row or answers a waiting question. There is no
 separate draft type: `Request` is a new task not yet
 placed, and `Position` is simply `After` the focus, `Last` at the end, or
 `Now` at the front. Placing refuses a title with nothing in it
@@ -1566,8 +1566,9 @@ under way.
 
 ### The runtime operations
 
-- **Follow-up** appends a new node; **steering** annotates a queued or running
-  node and drains at the round boundary (ADR 10).
+- **Follow-up** appends a new node; **steering** annotates a queued, running or
+  paused node and drains at the round boundary (ADR 10); when the human is
+  asked, `s` supplies the answer.
 - **Hold** pauses without an urgent successor; **run** puts a paused node back
   in line (`Queued`, frame kept), or lets go of a row just written and still
   held -- only the runner dispatches, so a row marked `Running` by anyone else
