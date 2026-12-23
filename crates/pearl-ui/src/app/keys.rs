@@ -588,6 +588,7 @@ impl App {
                     self.did("pause", outcome);
                 }
             }
+            KeyCode::Char('C') => self.jump_to_latest_carrier(),
             KeyCode::Char('c') => {
                 if let Some(id) = self.target("cancel") {
                     match self.c_verb(id) {

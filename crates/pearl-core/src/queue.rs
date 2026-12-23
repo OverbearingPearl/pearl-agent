@@ -919,6 +919,22 @@ impl Queue {
     /// already holds this reading is left alone, one holding an older reading
     /// is cancelled and withdrawn first, and a line that already has another
     /// source's carrier is skipped so the line never collects a pile.
+    /// The newest row opened to carry another line's answer, preferring one
+    /// still held: the one `C` jumps to. A carrier that was already sent still
+    /// answers, so the key does not go dead the moment `␠` is pressed.
+    pub fn latest_carrier(&self) -> Option<NodeId> {
+        let tree = self.tree();
+        let ids = tree.visible_ids();
+        let find = |waiting: bool| {
+            ids.iter().rev().copied().find(|id| {
+                tree.nodes.get(id).is_some_and(|n| {
+                    n.carried_from.is_some() && (!waiting || (n.held && !n.is_settled()))
+                })
+            })
+        };
+        find(true).or_else(|| find(false))
+    }
+
     pub fn carry_offers(&self, row: NodeId) -> Result<Vec<Event>> {
         let (node, lines, rev) = {
             let read = self.tree();

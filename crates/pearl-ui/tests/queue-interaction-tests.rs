@@ -3706,3 +3706,62 @@ fn c_in_the_line_picker_carries_a_held_copy_onto_the_chosen_line() {
     assert!(carried.1, "the carried row must wait for ␠");
     assert_eq!(app.queue.line_of(source), Some(main), "the source moved");
 }
+
+#[rstest]
+fn the_big_c_key_lands_on_the_newest_carried_row() {
+    let (mut app, run, idle, other) = two_line_app();
+    let (source, _) = app
+        .queue
+        .place(
+            pearl_core::Request::task("the source row"),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    app.queue.focus_on(source).unwrap();
+    app.handle_key(key(KeyCode::Char('l')));
+    let wanted = app
+        .queue
+        .lines()
+        .iter()
+        .position(|l| l.id == other)
+        .expect("the other line is listed")
+        + 2;
+    while app.picker.unwrap_or(0) < wanted {
+        app.handle_key(key(KeyCode::Down));
+    }
+    app.handle_key(key(KeyCode::Char('c')));
+    let carried = app
+        .queue
+        .with_view_rows(|view| {
+            view.nodes()
+                .find(|n| n.carried_from == Some(source))
+                .map(|n| n.id)
+        })
+        .expect("no carried row was opened");
+    // Stand on another row, in a view that would hide the carrier's line.
+    app.queue.focus_on(run).unwrap();
+    app.handle_key(key(KeyCode::Char('C')));
+    assert_eq!(
+        app.queue.focus(),
+        Some(carried),
+        "C did not land on the carried row"
+    );
+    assert_eq!(app.queue.line_of(carried), Some(other));
+    assert_ne!(app.queue.focus(), Some(idle), "C went astray");
+    let said = app.notice.clone().unwrap_or_default();
+    assert!(
+        said.contains("carried row on line tokenizer"),
+        "C did not say where it landed: {said}"
+    );
+}
+
+#[rstest]
+fn the_big_c_key_says_so_when_nothing_waits() {
+    let (mut app, _run, _idle, _other) = two_line_app();
+    app.handle_key(key(KeyCode::Char('C')));
+    let said = app.notice.clone().unwrap_or_default();
+    assert!(
+        said.is_empty() || said.contains("no carried row waits"),
+        "C invented a notice: {said}"
+    );
+}

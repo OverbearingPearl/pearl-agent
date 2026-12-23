@@ -70,6 +70,10 @@ branch; merging, rebasing or removing a worktree is plain git.
   context, and nothing is paid until `␠`.
   Navigation follows the chosen keyboard style: plain arrows/PgUp/PgDn,
   vim `j/k` and `C-u/C-d`, emacs `C-n/C-p` and `C-u/C-d`; Home/End jump.
+- `C` jumps to the newest row carried over from another line: it makes that
+  line active, expands it (a running-only view falls back to Auto), and puts
+  the cursor on the copy, where `␠` sends it and `c` drops it. A carrier that
+  was already sent still answers, so the key does not go dead after `␠`.
 - `L` is one key, no prompt: it forks a numbered sibling from the active or
   focused line (`rust-2`, branch `pearl/rust-2`, `wt:pending`). The runner
   creates its linked worktree on first run, never on the UI thread.

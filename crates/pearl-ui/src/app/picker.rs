@@ -476,6 +476,43 @@ impl App {
         self.picker = None;
     }
 
+    /// `C`: put the cursor on the newest carried row, and expand its line so it
+    /// is on screen at all. Auto expands the focused row's line, so focusing
+    /// the carrier is what brings its line into view; the line view falls back
+    /// to Auto when a running-only view would hide it.
+    pub(super) fn jump_to_latest_carrier(&mut self) {
+        self.notice = None;
+        let Some(id) = self.queue.latest_carrier() else {
+            self.notice = Some(String::from("carry: no carried row waits"));
+            return;
+        };
+        let line = self.queue.line_of(id);
+        let name = self
+            .queue
+            .line_of(id)
+            .and_then(|line| self.queue.line(line))
+            .map(|line| line.name)
+            .unwrap_or_default();
+        if self.line_view == LineView::Running {
+            self.line_view = LineView::Auto;
+        }
+        self.active_line = line.or(self.active_line);
+        self.auto_placed = None;
+        match self.queue.focus_on(id) {
+            Ok(()) => {
+                let held = self
+                    .queue
+                    .with_task(id, |node| node.is_some_and(|n| n.held));
+                self.notice = Some(if held {
+                    format!("carried row on line {name}: ␠ sends it, c drops it")
+                } else {
+                    format!("carried row on line {name} is already sent")
+                });
+            }
+            Err(why) => self.notice = Some(format!("carry: {}", self.reason(&why))),
+        }
+    }
+
     /// Carry the focused row's answer onto the line under the picker cursor:
     /// a held row naming its gap, pointed at the source by `carried_from`. The
     /// source keeps its line and its worktree; nothing is paid until `␠`.

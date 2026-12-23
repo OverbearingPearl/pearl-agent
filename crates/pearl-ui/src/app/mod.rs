@@ -375,6 +375,14 @@ const VERBS: &[Verb] = &[
     },
     Verb {
         group: "work",
+        keys: "C",
+        row: Some("C carried"),
+        tail: false,
+        en: "jump to the newest row carried over from another line: it opens that line and puts the cursor on the copy, where `␠` sends it and `c` drops it",
+        zh: "跳到最新一条从别的线带过来的行：展开它所在的线并把光标放到那份副本上，`␠` 送出，`c` 丢弃",
+    },
+    Verb {
+        group: "work",
         keys: "l",
         row: Some("l lines"),
         tail: false,
