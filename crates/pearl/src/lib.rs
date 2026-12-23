@@ -543,29 +543,23 @@ pub fn knobs_at(model: &str, house: &str, path: &std::path::Path) -> pearl_setti
 /// Auto-provision one pending line for every submodule the launch sees, so a
 /// submodule needs no manual `L` and its branch/worktree follow one rule:
 /// name = submodule name, branch = `pearl/<name>`, cut lazily by the runner.
+/// A submodule line is never removed, even when it is empty or its submodule is
+/// no longer discovered: a submodule always branches from its own repository
+/// and its line is the human's way back to that work.
 pub fn auto_lines(queue: &Queue, repos: &[(String, std::path::PathBuf)]) -> usize {
-    // A submodule that is no longer declared or checked out is an obsolete
-    // placeholder. Drop its unused pending line; a linked line is left to the
-    // runner because it may hold a worktree or an unmerged branch.
-    for line in queue.lines() {
-        if line.owned && !line.linked && line.path.is_empty() {
-            let known = repos.iter().any(|(_, path)| {
-                let path = path.to_string_lossy();
-                pearl_core::same_repo(&line.repo, &path)
-            });
-            if !known {
-                queue.prune_pending_line(line.id);
-            }
-        }
-    }
     let mut added = 0;
     for (name, path) in repos.iter().skip(1) {
         let path = path.to_string_lossy().to_string();
-        if queue
+        if let Some(line) = queue
             .lines()
-            .iter()
-            .any(|line| pearl_core::same_repo(&line.repo, &path))
+            .into_iter()
+            .find(|line| pearl_core::same_repo(&line.repo, &path))
         {
+            // A snapshot written before submodule lines were marked still
+            // holds one; mark it now so it is never reclaimed.
+            if !line.submodule {
+                queue.add_line(line.submodule());
+            }
             continue;
         }
         let slug: String = name
@@ -585,7 +579,11 @@ pub fn auto_lines(queue: &Queue, repos: &[(String, std::path::PathBuf)]) -> usiz
             branch = format!("pearl/{}-{n}", if slug.is_empty() { "line" } else { slug });
             n += 1;
         }
-        queue.add_line(pearl_core::Line::new(name, path, "", &branch, "", false).owned());
+        queue.add_line(
+            pearl_core::Line::new(name, path, "", &branch, "", false)
+                .owned()
+                .submodule(),
+        );
         added += 1;
     }
     added

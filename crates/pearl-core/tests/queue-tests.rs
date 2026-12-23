@@ -999,10 +999,9 @@ fn owned_work_line(q: &Queue, name: &str) -> pearl_core::NodeId {
 }
 
 #[rstest]
-fn given_an_owned_line_with_settled_rows_when_reclaimed_then_history_moves_to_default() {
+fn given_an_owned_line_with_a_settled_row_when_reclaimed_then_the_line_stays() {
     let q = Queue::new();
     let line = owned_work_line(&q, "temp");
-    let default = q.default_line();
     let (row, _) = q
         .place(Request::task("work").with_line(line), Position::Last)
         .unwrap();
@@ -1019,29 +1018,67 @@ fn given_an_owned_line_with_settled_rows_when_reclaimed_then_history_moves_to_de
 
     let before = q.revision();
     assert!(
-        q.reclaimable_line(line).is_some(),
-        "an owned line with only settled rows should be reclaimable"
+        q.reclaimable_line(line).is_none(),
+        "a line holding a settled row was reclaimable, losing its context"
     );
     assert_eq!(
         q.revision(),
         before,
         "checking reclamation mutated the queue"
     );
+    assert!(
+        q.reclaim_line(line).is_none(),
+        "reclaim_line dropped a line that still holds a row"
+    );
+    assert!(q.has_line(line), "the line holding a row was removed");
+    assert_eq!(q.line_of(row), Some(line));
+}
 
+#[rstest]
+fn given_an_owned_line_with_no_row_when_reclaimed_then_history_moves_to_default() {
+    let q = Queue::new();
+    let default = q.default_line();
+    let line = owned_work_line(&q, "temp");
+    assert!(
+        q.reclaimable_line(line).is_some(),
+        "an owned line with no row at all should be reclaimable"
+    );
     let removed = q.reclaim_line(line).expect("reclaim should succeed");
     assert_eq!(removed.id, line);
     assert!(!q.has_line(line), "reclaim left the line in the queue");
-    assert_eq!(
-        q.line_of(row),
-        Some(default),
-        "settled history was not reassigned to the default line"
-    );
-    assert_eq!(q.get(row).unwrap().line, Some(default));
     assert_eq!(
         q.lines().first().map(|held| held.id),
         Some(default),
         "the default line is no longer first"
     );
+}
+
+#[rstest]
+fn given_an_empty_submodule_line_when_reclaimed_or_pruned_then_it_stays() {
+    let q = Queue::new();
+    q.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let pending = q.ensure_pending_line("sub", "/work/rust/sub").0;
+    assert!(
+        q.prune_pending_line(pending).is_none(),
+        "an empty pending submodule line was pruned"
+    );
+    let linked = q.add_line(
+        Line::new(
+            "sub-linked",
+            "/work/rust/sub",
+            "/work/rust-sub",
+            "pearl/sub-linked",
+            "abc",
+            true,
+        )
+        .owned()
+        .submodule(),
+    );
+    assert!(
+        q.reclaimable_line(linked).is_none(),
+        "an empty submodule work line was reclaimable"
+    );
+    assert!(q.has_line(pending) && q.has_line(linked));
 }
 
 #[rstest]
@@ -1119,14 +1156,6 @@ fn reclamation_refuses_manual_busy_unbound_and_merging_lines() {
     );
 
     let merging = owned_work_line(&q, "merging");
-    let (merge_row, _) = q
-        .place(
-            Request::task("merge work").with_line(merging),
-            Position::Last,
-        )
-        .unwrap();
-    q.start(merge_row).unwrap();
-    q.complete(merge_row, "done").unwrap();
     assert!(q.request_merge(merging));
     assert!(
         q.reclaimable_line(merging).is_none(),
@@ -1140,7 +1169,7 @@ fn reclamation_refuses_manual_busy_unbound_and_merging_lines() {
     q.drop_merge(merging);
     assert!(
         q.reclaimable_line(merging).is_some(),
-        "the line stayed blocked after its merge request was dropped"
+        "an empty owned line stayed blocked after its merge request was dropped"
     );
 }
 

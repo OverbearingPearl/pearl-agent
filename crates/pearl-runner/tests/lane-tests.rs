@@ -208,7 +208,7 @@ async fn given_a_line_waiting_to_merge_when_the_lines_are_served_then_the_merge_
 
 #[rstest]
 #[tokio::test]
-async fn given_an_owned_line_when_its_work_merges_then_the_worktree_is_reclaimed() {
+async fn given_an_owned_line_with_a_row_when_its_work_merges_then_the_line_and_worktree_stay() {
     let dir = repo();
     let mut runner = runner(&dir, Slow::default());
     let path_b = worktree(&dir, "line-b");
@@ -239,24 +239,72 @@ async fn given_an_owned_line_when_its_work_merges_then_the_worktree_is_reclaimed
         "the row did not settle"
     );
     assert!(
-        !runner.queue.has_line(line_b),
-        "the merged owned line stayed in the queue"
+        runner.queue.has_line(line_b),
+        "a line holding its merged row was cleared, losing its context"
     );
     assert_eq!(
         runner.queue.line_of(row),
-        Some(runner.queue.default_line()),
-        "the settled row was not kept on the default line"
+        Some(line_b),
+        "the row was moved off its own line"
     );
-    assert!(!path_b.exists(), "the reclaimed worktree stayed on disk");
+    assert!(path_b.exists(), "a line with a row lost its worktree");
     let branch = pearl_git::testkit::git_out(dir.path(), &["branch", "--list", "line-b"]);
     assert!(
-        String::from_utf8_lossy(&branch.stdout).trim().is_empty(),
-        "the reclaimed branch survived"
+        !String::from_utf8_lossy(&branch.stdout).trim().is_empty(),
+        "a line with a row lost its branch"
     );
     assert!(
         dir.path().join("b.txt").exists(),
         "the merged work did not land in the main checkout"
     );
+
+    let path_text = path_b.to_string_lossy().to_string();
+    let _ = pearl_git::testkit::git_out(dir.path(), &["worktree", "remove", "--force", &path_text]);
+    let _ = pearl_git::testkit::git_out(dir.path(), &["branch", "-D", "line-b"]);
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_submodule_line_when_its_work_merges_then_the_line_stays() {
+    let dir = repo();
+    let mut runner = runner(&dir, Slow::default());
+    let path_b = worktree(&dir, "sub");
+    let line_b = runner.queue.add_line(
+        pearl_core::Line::new(
+            "sub",
+            dir.path().to_string_lossy(),
+            path_b.to_string_lossy(),
+            "pearl/sub",
+            &pearl_git::worktree::head_sha(dir.path()).unwrap_or_default(),
+            true,
+        )
+        .owned()
+        .submodule(),
+    );
+    let (row, _) = runner
+        .queue
+        .place(
+            Request::task("second line work").with_line(line_b),
+            Position::Last,
+        )
+        .unwrap();
+
+    runner.run_lanes(2).await.unwrap();
+
+    assert_eq!(
+        runner.queue.get(row).map(|node| node.state),
+        Some(pearl_core::NodeState::Done),
+        "the row did not settle"
+    );
+    assert!(
+        runner.queue.has_line(line_b),
+        "a submodule line was cleared after its work merged"
+    );
+    assert!(path_b.exists(), "a submodule worktree was removed");
+
+    let path_text = path_b.to_string_lossy().to_string();
+    let _ = pearl_git::testkit::git_out(dir.path(), &["worktree", "remove", "--force", &path_text]);
+    let _ = pearl_git::testkit::git_out(dir.path(), &["branch", "-D", "pearl/sub"]);
 }
 
 #[rstest]

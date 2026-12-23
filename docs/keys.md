@@ -28,8 +28,10 @@ Automatic rules remove most manual line work:
 
 - Launch discovers one pending line per submodule (`line:<submodule>`,
   `branch:pearl/<submodule>`); its worktree is cut from that submodule's own
-  repository on first run. An unused pending submodule line is dropped once
-  the submodule is no longer discovered; used lines are reclaimed after merge.
+  repository on first run. A submodule line is never removed, even when it is
+  empty: it always branches from the submodule's own repository. A line that
+  holds a row is kept after merge so its context stays at hand; only an empty
+  owned line is reclaimed.
 - A task text that names exactly one known submodule (by declared name or by
   path under the superproject) routes to that submodule's line, even when the
   superproject line was the target; a superproject line never writes into a

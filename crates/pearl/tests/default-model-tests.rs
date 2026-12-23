@@ -37,7 +37,7 @@ fn submodules_get_one_pending_auto_line_and_second_launch_adds_none() {
 }
 
 #[rstest]
-fn stale_auto_submodule_lines_are_pruned_when_the_submodule_disappears() {
+fn submodule_lines_stay_when_the_submodule_disappears_even_when_empty() {
     let queue = pearl_core::Queue::new();
     queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
     let repos = vec![
@@ -69,18 +69,19 @@ fn stale_auto_submodule_lines_are_pruned_when_the_submodule_disappears() {
         "",
         false,
     ));
+    assert!(
+        line.submodule,
+        "auto-discovered submodule line was not marked"
+    );
     assert_eq!(
         pearl_agent::auto_lines(&queue, &repos[..1]),
         0,
         "a gone submodule should not add a line"
     );
     assert!(
-        !queue.has_line(line.id),
-        "stale auto submodule line was not pruned"
+        queue.has_line(line.id),
+        "a submodule line was removed when its submodule disappeared"
     );
-    assert!(
-        queue.has_line(linked),
-        "a linked worktree line was pruned before its work settled"
-    );
+    assert!(queue.has_line(linked), "a linked worktree line was pruned");
     assert!(queue.has_line(manual), "a manually adopted line was pruned");
 }

@@ -871,7 +871,10 @@ impl App {
         } else {
             target.repo.clone()
         };
-        let line = pearl_core::Line::new(&name, repo, "", &branch, &target.base, false).owned();
+        let mut line = pearl_core::Line::new(&name, repo, "", &branch, &target.base, false).owned();
+        // A sibling of a submodule line works in the same submodule repository,
+        // so it is a submodule line too and is never reclaimed.
+        line.submodule = target.submodule;
         let id = self.queue.add_line(line);
         (id, name, branch)
     }

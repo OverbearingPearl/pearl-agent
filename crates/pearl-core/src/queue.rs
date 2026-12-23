@@ -515,7 +515,11 @@ impl Queue {
             branch = format!("pearl/{slug}-{n}");
             n += 1;
         }
-        let id = self.add_line(Line::new(name, repo, "", &branch, "", false).owned());
+        let id = self.add_line(
+            Line::new(name, repo, "", &branch, "", false)
+                .owned()
+                .submodule(),
+        );
         (id, branch, true)
     }
 
@@ -770,25 +774,27 @@ impl Queue {
         tree.open_resolve(line, title.into(), None)
     }
 
-    /// Return a Pearl-owned line that has done all its work and may be
-    /// reclaimed, without changing the queue. The check is deliberately
-    /// conservative: the default line, manually created lines, lines with a
-    /// pending merge, busy/held rows, unbound pending lines, and lines whose
-    /// worktree or branch is missing are all refused.
+    /// Return a Pearl-owned line that may be reclaimed, without changing the
+    /// queue. The check is deliberately conservative: the default line,
+    /// manually created lines, submodule lines, lines holding any row (even a
+    /// settled one, whose context the human may still need), lines with a
+    /// pending merge, unbound pending lines, and lines whose worktree or
+    /// branch is missing are all refused.
     pub fn reclaimable_line(&self, line: NodeId) -> Option<Line> {
         self.tree().reclaimable_line(line)
     }
 
-    /// Remove an owned, unlinked pending line that no row or merge still
-    /// references. This is queue-only bookkeeping for placeholders whose
-    /// repository disappeared; no worktree or branch exists to release.
+    /// Remove an owned, non-submodule, unlinked pending line that no row or
+    /// merge still references. A submodule line is never removed, even when
+    /// empty: it is the human's way back into that submodule's own branch.
     pub fn prune_pending_line(&self, line: NodeId) -> Option<Line> {
         self.tree().prune_pending_line(line)
     }
 
-    /// Remove a reclaimed line from the queue while preserving its settled
-    /// history rows by reassigning them to the default line. The caller must
-    /// have already released the line's git worktree and branch safely.
+    /// Remove a reclaimed line from the queue. Only an owned, unlinked-free
+    /// line that holds no row at all and is not a submodule line can be
+    /// reclaimed; the caller must have already released its worktree and
+    /// branch safely.
     pub fn reclaim_line(&self, line: NodeId) -> Option<Line> {
         let mut tree = self.tree();
         let removed = tree.reclaimable_line(line)?;
@@ -1603,10 +1609,13 @@ impl Tree {
     }
 
     /// Strict reclamation check: only a Pearl-owned, non-default, linked line
-    /// with all work settled, no held rows and no pending merge qualifies.
+    /// that holds no row at all and has no pending merge qualifies. A line
+    /// holding any row is kept even after it settled and merged, because the
+    /// human may continue that line's work from its context; a submodule line
+    /// is never reclaimed, even when empty.
     fn reclaimable_line(&self, line: NodeId) -> Option<Line> {
         let found = self.lines.iter().find(|held| held.id == line)?.clone();
-        if !found.owned {
+        if !found.owned || found.submodule {
             return None;
         }
         let default = self
@@ -1619,10 +1628,7 @@ impl Tree {
         if self.merges.iter().any(|merge| merge.line == line) {
             return None;
         }
-        let busy = self.nodes.values().any(|node| {
-            self.line_of_node(node.id) == Some(line) && (!node.is_settled() || node.held)
-        });
-        if busy {
+        if self.nodes.values().any(|node| node.line == Some(line)) {
             return None;
         }
         if !found.linked
@@ -1636,10 +1642,11 @@ impl Tree {
     }
 
     /// Remove an unused, unlinked, Pearl-owned pending line. Rows, pending
-    /// merges, manually adopted lines and the default line all keep it.
+    /// merges, manually adopted lines, submodule lines and the default line
+    /// all keep it.
     fn prune_pending_line(&mut self, line: NodeId) -> Option<Line> {
         let found = self.lines.iter().find(|held| held.id == line)?.clone();
-        if !found.owned || found.linked || !found.path.is_empty() {
+        if !found.owned || found.submodule || found.linked || !found.path.is_empty() {
             return None;
         }
         let default = self

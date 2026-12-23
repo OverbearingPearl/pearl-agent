@@ -46,6 +46,12 @@ pub struct Line {
     /// stay unowned so Pearl never removes a workspace the human owns.
     #[serde(default)]
     pub owned: bool,
+    /// Whether this line was provisioned for a submodule repository. A
+    /// submodule line is never removed, even when it holds no row: the
+    /// submodule still branches from its own repository and the human may
+    /// return to it.
+    #[serde(default)]
+    pub submodule: bool,
 }
 
 impl Line {
@@ -66,6 +72,7 @@ impl Line {
             base: base.into(),
             linked,
             owned: false,
+            submodule: false,
         }
     }
 
@@ -73,6 +80,12 @@ impl Line {
     /// its work is merged and no row still depends on it.
     pub fn owned(mut self) -> Self {
         self.owned = true;
+        self
+    }
+
+    /// Mark this line as a submodule line, which is never removed.
+    pub fn submodule(mut self) -> Self {
+        self.submodule = true;
         self
     }
 }
