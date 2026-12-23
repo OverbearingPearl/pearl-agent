@@ -378,6 +378,19 @@ fn given_a_superproject_with_a_submodule_when_repositories_are_listed_then_the_s
 }
 
 #[rstest]
+fn given_a_repository_without_gitmodules_when_repositories_are_listed_then_only_the_root_is_named()
+{
+    let dir = repo();
+    let repos = pearl_git::worktree::repositories(dir.path());
+    assert_eq!(
+        repos.len(),
+        1,
+        "a repository without submodules listed more: {repos:?}"
+    );
+    assert_eq!(repos[0].1, std::fs::canonicalize(dir.path()).unwrap());
+}
+
+#[rstest]
 fn given_changed_paths_including_a_submodule_when_committed_then_the_gitlink_is_not_staged() {
     let sub = repo();
     let sup = repo();

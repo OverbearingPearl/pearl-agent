@@ -751,7 +751,11 @@ pub fn repositories(root: &Path) -> Vec<(String, PathBuf)> {
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| String::from("root"));
     let mut out = vec![(root_name, root.clone())];
-    let file = root.join(".gitmodules").to_string_lossy().to_string();
+    let modules = root.join(".gitmodules");
+    if !modules.is_file() {
+        return out;
+    }
+    let file = modules.to_string_lossy().to_string();
     let Ok(out_git) = git(
         &root,
         &[
