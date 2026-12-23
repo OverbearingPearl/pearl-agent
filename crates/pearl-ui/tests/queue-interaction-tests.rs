@@ -3824,3 +3824,57 @@ fn the_big_c_key_says_so_when_nothing_waits() {
         "C invented a notice: {said}"
     );
 }
+
+#[rstest]
+fn a_cancelled_row_keeps_the_cursor_so_r_retries_it() {
+    let (queue, ids) = rows(&["first", "second"]);
+    queue.start(ids[0]).unwrap();
+    queue.focus_on(ids[0]).unwrap();
+    let mut app = App::new(queue);
+    // A frame drew while the first row was running, so the surface saw it.
+    let _ = screen(&app, 100, 20);
+    app.follow();
+
+    app.handle_key(key(KeyCode::Char('c')));
+    assert_eq!(
+        app.queue.get(ids[0]).unwrap().state,
+        pearl_core::NodeState::Cancelled,
+        "c did not cancel the running row"
+    );
+    assert_eq!(
+        app.queue.focus(),
+        Some(ids[0]),
+        "the cursor ran off the cancelled row, so R could not retry it"
+    );
+
+    app.handle_key(key(KeyCode::Char('R')));
+    assert_eq!(
+        app.queue.get(ids[0]).unwrap().state,
+        pearl_core::NodeState::Queued,
+        "R did not retry the cancelled row: {:?}",
+        app.notice
+    );
+    assert_eq!(
+        app.queue.get(ids[1]).unwrap().state,
+        pearl_core::NodeState::Queued,
+        "R landed on the next row instead"
+    );
+}
+
+#[rstest]
+fn the_legend_offers_r_on_a_cancelled_row() {
+    let (queue, ids) = rows(&["the work"]);
+    queue.start(ids[0]).unwrap();
+    queue.cancel(ids[0]).unwrap();
+    queue.focus_on(ids[0]).unwrap();
+    let app = App::new(queue);
+    let legends: Vec<String> = app
+        .key_groups()
+        .into_iter()
+        .flat_map(|(_, items)| items)
+        .collect();
+    assert!(
+        legends.iter().any(|item| item.contains("retry")),
+        "a cancelled row hid the R retry key: {legends:?}"
+    );
+}
