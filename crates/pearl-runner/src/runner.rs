@@ -1170,6 +1170,7 @@ impl<P: Provider + Sync> Runner<P> {
             Ok(pearl_git::worktree::MergeOutcome::Merged)
             | Ok(pearl_git::worktree::MergeOutcome::UpToDate) => {
                 self.queue.drop_merge(request.line);
+                self.release_line(request.line);
                 Ok(None)
             }
             Ok(pearl_git::worktree::MergeOutcome::Conflicts(paths)) => {
@@ -1233,6 +1234,21 @@ impl<P: Provider + Sync> Runner<P> {
                 }
                 Ok(None)
             }
+        }
+    }
+
+    /// Release a Pearl-owned line whose branch is now in main and whose rows
+    /// have all settled. The git cleanup runs conservatively before the queue
+    /// forgets the line, so a dirty or unmerged worktree stays visible.
+    fn release_line(&mut self, line: NodeId) {
+        let Some(owned) = self.queue.reclaimable_line(line) else {
+            return;
+        };
+        let repo = PathBuf::from(&owned.repo);
+        let path = PathBuf::from(&owned.path);
+        if pearl_git::worktree::release_line_worktree(&repo, &path, &owned.branch).unwrap_or(false)
+        {
+            self.queue.reclaim_line(line);
         }
     }
 

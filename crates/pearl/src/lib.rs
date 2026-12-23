@@ -571,7 +571,7 @@ pub fn auto_lines(queue: &Queue, repos: &[(String, std::path::PathBuf)]) -> usiz
             branch = format!("pearl/{}-{n}", if slug.is_empty() { "line" } else { slug });
             n += 1;
         }
-        queue.add_line(pearl_core::Line::new(name, path, "", &branch, "", false));
+        queue.add_line(pearl_core::Line::new(name, path, "", &branch, "", false).owned());
         added += 1;
     }
     added

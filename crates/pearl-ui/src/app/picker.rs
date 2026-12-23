@@ -773,7 +773,7 @@ impl App {
         } else {
             target.repo.clone()
         };
-        let line = pearl_core::Line::new(&name, repo, "", &branch, &target.base, false);
+        let line = pearl_core::Line::new(&name, repo, "", &branch, &target.base, false).owned();
         let id = self.queue.add_line(line);
         (id, name, branch)
     }

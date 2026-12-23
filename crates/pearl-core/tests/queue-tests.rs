@@ -982,3 +982,191 @@ fn reading_the_default_line_without_creating_one_does_not_move_the_revision() {
         "reading an established default line invalidated every cached view"
     );
 }
+
+fn owned_work_line(q: &Queue, name: &str) -> pearl_core::NodeId {
+    q.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    q.add_line(
+        Line::new(
+            name,
+            "/work/rust",
+            format!("/work/rust-{name}"),
+            format!("pearl/{name}"),
+            "abc",
+            true,
+        )
+        .owned(),
+    )
+}
+
+#[rstest]
+fn given_an_owned_line_with_settled_rows_when_reclaimed_then_history_moves_to_default() {
+    let q = Queue::new();
+    let line = owned_work_line(&q, "temp");
+    let default = q.default_line();
+    let (row, _) = q
+        .place(Request::task("work").with_line(line), Position::Last)
+        .unwrap();
+    assert!(
+        q.reclaimable_line(line).is_none(),
+        "a queued row did not keep its line alive"
+    );
+    q.start(row).unwrap();
+    assert!(
+        q.reclaimable_line(line).is_none(),
+        "a running row did not keep its line alive"
+    );
+    q.complete(row, "done").unwrap();
+
+    let before = q.revision();
+    assert!(
+        q.reclaimable_line(line).is_some(),
+        "an owned line with only settled rows should be reclaimable"
+    );
+    assert_eq!(
+        q.revision(),
+        before,
+        "checking reclamation mutated the queue"
+    );
+
+    let removed = q.reclaim_line(line).expect("reclaim should succeed");
+    assert_eq!(removed.id, line);
+    assert!(!q.has_line(line), "reclaim left the line in the queue");
+    assert_eq!(
+        q.line_of(row),
+        Some(default),
+        "settled history was not reassigned to the default line"
+    );
+    assert_eq!(q.get(row).unwrap().line, Some(default));
+    assert_eq!(
+        q.lines().first().map(|held| held.id),
+        Some(default),
+        "the default line is no longer first"
+    );
+}
+
+#[rstest]
+fn reclamation_refuses_manual_busy_unbound_and_merging_lines() {
+    let q = Queue::new();
+    q.set_default_line("/work/rust", "/work/rust", "main", "abc");
+
+    let manual = q.add_line(Line::new(
+        "manual",
+        "/work/rust",
+        "/work/manual",
+        "pearl/manual",
+        "abc",
+        true,
+    ));
+    let (row, _) = q
+        .place(
+            Request::task("manual work").with_line(manual),
+            Position::Last,
+        )
+        .unwrap();
+    q.start(row).unwrap();
+    q.complete(row, "done").unwrap();
+    assert!(
+        q.reclaimable_line(manual).is_none(),
+        "a manually created line became reclaimable after settling"
+    );
+
+    let unlinked = q.add_line(
+        Line::new(
+            "unlinked",
+            "/work/rust",
+            "/work/unlinked",
+            "pearl/unlinked",
+            "abc",
+            false,
+        )
+        .owned(),
+    );
+    assert!(
+        q.reclaimable_line(unlinked).is_none(),
+        "an unlinked line was treated as a reclaimable worktree"
+    );
+
+    let unbound =
+        q.add_line(Line::new("unbound", "/work/rust", "", "pearl/unbound", "abc", true).owned());
+    assert!(
+        q.reclaimable_line(unbound).is_none(),
+        "a line without a worktree path was reclaimable"
+    );
+
+    let branchless = q.add_line(
+        Line::new(
+            "branchless",
+            "/work/rust",
+            "/work/branchless",
+            "",
+            "abc",
+            true,
+        )
+        .owned(),
+    );
+    assert!(
+        q.reclaimable_line(branchless).is_none(),
+        "a line without a branch was reclaimable"
+    );
+
+    let held = owned_work_line(&q, "held");
+    let _ = q
+        .place_held(Request::task("held work").with_line(held), Position::Last)
+        .unwrap();
+    assert!(
+        q.reclaimable_line(held).is_none(),
+        "a held row did not keep its line alive"
+    );
+
+    let merging = owned_work_line(&q, "merging");
+    let (merge_row, _) = q
+        .place(
+            Request::task("merge work").with_line(merging),
+            Position::Last,
+        )
+        .unwrap();
+    q.start(merge_row).unwrap();
+    q.complete(merge_row, "done").unwrap();
+    assert!(q.request_merge(merging));
+    assert!(
+        q.reclaimable_line(merging).is_none(),
+        "a pending merge did not keep its line alive"
+    );
+    assert!(
+        q.reclaim_line(merging).is_none(),
+        "reclaim_line crossed a pending merge"
+    );
+    assert!(q.has_line(merging));
+    q.drop_merge(merging);
+    assert!(
+        q.reclaimable_line(merging).is_some(),
+        "the line stayed blocked after its merge request was dropped"
+    );
+}
+
+#[rstest]
+fn line_ownership_survives_serialization_and_old_snapshots_stay_manual() {
+    let q = Queue::new();
+    let line = owned_work_line(&q, "temp");
+    let json = serde_json::to_string(&q).unwrap();
+    let back: Queue = serde_json::from_str(&json).unwrap();
+    assert!(
+        back.line(line).expect("line after roundtrip").owned,
+        "owned flag was lost on serialization"
+    );
+    assert!(back.reclaimable_line(line).is_some());
+
+    let mut legacy: serde_json::Value = serde_json::from_str(&json).unwrap();
+    for row in legacy["lines"].as_array_mut().expect("lines array") {
+        row.as_object_mut().expect("line object").remove("owned");
+    }
+    let old: Queue = serde_json::from_str(&legacy.to_string()).unwrap();
+    assert!(
+        !old.line(line).expect("line after legacy load").owned,
+        "a snapshot without the owned field claimed ownership"
+    );
+    assert!(
+        old.reclaimable_line(line).is_none(),
+        "a legacy snapshot let Pearl reclaim a manual line"
+    );
+}

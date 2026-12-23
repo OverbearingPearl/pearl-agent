@@ -609,6 +609,156 @@ fn gitlinks(root: &Path) -> Vec<String> {
         .collect()
 }
 
+/// The absolute common git directory shared by a repository and its linked
+/// worktrees. `None` when `dir` is not a checkout.
+fn common_git_dir(dir: &Path) -> Option<PathBuf> {
+    let out = git(
+        dir,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let path = PathBuf::from(text(&out));
+    if path.as_os_str().is_empty() {
+        return None;
+    }
+    Some(std::fs::canonicalize(&path).unwrap_or(path))
+}
+
+/// Every registered worktree of `repo`, as `(path, checked-out branch)`.
+fn registered_worktrees(repo: &Path) -> Option<Vec<(PathBuf, Option<String>)>> {
+    let out = git(repo, &["worktree", "list", "--porcelain"]).ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let mut entries: Vec<(PathBuf, Option<String>)> = Vec::new();
+    let mut current: Option<PathBuf> = None;
+    let mut branch: Option<String> = None;
+    let flush = |entries: &mut Vec<(PathBuf, Option<String>)>,
+                 current: &mut Option<PathBuf>,
+                 branch: &mut Option<String>| {
+        if let Some(path) = current.take() {
+            entries.push((path, branch.take()));
+        }
+    };
+    for line in text(&out).lines() {
+        if let Some(rest) = line.strip_prefix("worktree ") {
+            flush(&mut entries, &mut current, &mut branch);
+            current = Some(PathBuf::from(rest));
+        } else if let Some(rest) = line.strip_prefix("branch refs/heads/") {
+            branch = Some(rest.to_string());
+        } else if line.is_empty() {
+            flush(&mut entries, &mut current, &mut branch);
+        }
+    }
+    flush(&mut entries, &mut current, &mut branch);
+    Some(entries)
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    real(a) == real(b)
+}
+
+/// Safely release the linked worktree and branch of a reclaimed work line.
+///
+/// Returns `Ok(true)` only when the worktree and branch are gone (or already
+/// absent) and it was safe to remove them. Refuses dirty or in-progress
+/// checkouts, the main checkout, unmerged branches, branches checked out
+/// elsewhere, and checkouts that do not belong to `repo`. It never forces a
+/// removal and never deletes an unmerged branch.
+pub fn release_line_worktree(repo: &Path, path: &Path, branch: &str) -> io::Result<bool> {
+    let repo = std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
+    if branch.trim().is_empty() {
+        return Ok(false);
+    }
+    let path_present = !path.as_os_str().is_empty() && path.exists();
+    let path = if path_present {
+        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    } else {
+        path.to_path_buf()
+    };
+    if path_present && same_path(&repo, &path) {
+        return Ok(false);
+    }
+
+    let repo_common = common_git_dir(&repo);
+    if repo_common.is_none() {
+        return Ok(false);
+    }
+    let branch_ref = format!("refs/heads/{branch}");
+    let branch_exists = git(&repo, &["show-ref", "--verify", "--quiet", &branch_ref])?
+        .status
+        .success();
+
+    if !path_present {
+        // Nothing on disk to remove. Only delete a branch that is provably
+        // already contained in the repository's current commit.
+        if !branch_exists {
+            forget_worktree_label(&path);
+            return Ok(true);
+        }
+        let contained = git(&repo, &["merge-base", "--is-ancestor", &branch_ref, "HEAD"])?;
+        if !contained.status.success() {
+            return Ok(false);
+        }
+        let out = git(&repo, &["branch", "-d", branch])?;
+        if !out.status.success() {
+            return Ok(false);
+        }
+        forget_worktree_label(&path);
+        return Ok(true);
+    }
+
+    if !path.is_dir() || !branch_exists {
+        return Ok(false);
+    }
+    let entries = match registered_worktrees(&repo) {
+        Some(entries) => entries,
+        None => return Ok(false),
+    };
+    let Some((_, checked_out)) = entries
+        .iter()
+        .find(|(entry_path, _)| same_path(entry_path, &path))
+    else {
+        return Ok(false);
+    };
+    if checked_out.as_deref() != Some(branch) {
+        return Ok(false);
+    }
+    if entries.iter().any(|(entry_path, entry_branch)| {
+        entry_branch.as_deref() == Some(branch) && !same_path(entry_path, &path)
+    }) {
+        return Ok(false);
+    }
+    // A linked worktree shares the repository's git directory; an unrelated
+    // repository nested at the same path would not.
+    if common_git_dir(&path) != repo_common {
+        return Ok(false);
+    }
+    if head_sha(&path).is_none() || in_merge(&path) || !dirty_paths(&path).is_empty() {
+        return Ok(false);
+    }
+    let contained = git(&repo, &["merge-base", "--is-ancestor", &branch_ref, "HEAD"])?;
+    if !contained.status.success() {
+        return Ok(false);
+    }
+
+    let path_text = path.to_string_lossy().to_string();
+    let removed = git(&repo, &["worktree", "remove", &path_text])?;
+    if !removed.status.success() {
+        return Ok(false);
+    }
+    let deleted = git(&repo, &["branch", "-d", branch])?;
+    if !deleted.status.success() {
+        return Ok(false);
+    }
+    forget_worktree_label(&path);
+    Ok(true)
+}
+
 /// Create a linked worktree and branch for a work line. The directory is a
 /// sibling of the repository named `.pearl-line-<repo>-<slug>`, so it is never
 /// tracked by the repository itself.

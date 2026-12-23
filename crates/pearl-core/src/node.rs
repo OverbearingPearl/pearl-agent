@@ -41,6 +41,11 @@ pub struct Line {
     /// Whether `path` is a linked worktree rather than the main checkout.
     #[serde(default)]
     pub linked: bool,
+    /// Whether Pearl created this line for transient work and may reclaim it
+    /// once every row settled and the branch merged. Manual and adopted lines
+    /// stay unowned so Pearl never removes a workspace the human owns.
+    #[serde(default)]
+    pub owned: bool,
 }
 
 impl Line {
@@ -60,7 +65,15 @@ impl Line {
             branch: branch.into(),
             base: base.into(),
             linked,
+            owned: false,
         }
+    }
+
+    /// Mark this line as Pearl-owned, eligible for automatic reclamation once
+    /// its work is merged and no row still depends on it.
+    pub fn owned(mut self) -> Self {
+        self.owned = true;
+        self
     }
 }
 

@@ -4,11 +4,11 @@
 
 #![cfg(not(windows))]
 
-use pearl_git::testkit::{commit_count, git, git_out, repo};
+use pearl_git::testkit::{commit_count, git, git_out, repo, worktree};
 use pearl_git::worktree::{
     CommitOutcome, MergeOutcome, SyncOutcome, commit_paths, commit_worktree, conflict_paths,
     dirty_paths, discover, finish_merge, head_sha, in_merge, merge_into_main, merge_subject,
-    require, sync_from_main,
+    release_line_worktree, require, sync_from_main,
 };
 use rstest::rstest;
 use std::path::Path;
@@ -457,4 +457,121 @@ fn given_overlapping_submodule_names_when_a_task_names_one_then_only_that_one_is
         vec![1, 2],
         "a task naming both submodules must still report both"
     );
+}
+
+fn branch_exists(dir: &Path, branch: &str) -> bool {
+    let out = git_out(dir, &["branch", "--list", branch]);
+    out.status.success() && !String::from_utf8_lossy(&out.stdout).trim().is_empty()
+}
+
+fn remove_worktree_for_test(dir: &TempDir, path: &Path, branch: &str) {
+    let text = path.to_string_lossy().to_string();
+    let _ = git_out(dir.path(), &["worktree", "remove", "--force", &text]);
+    let _ = git_out(dir.path(), &["branch", "-D", branch]);
+}
+
+#[rstest]
+fn given_a_merged_line_worktree_when_released_then_dir_and_branch_are_gone() {
+    let dir = repo();
+    let path = worktree(&dir, "line-b");
+    std::fs::write(path.join("b.txt"), "line work").unwrap();
+    commit_worktree(&path, "line work").unwrap();
+    let merged = merge_into_main(dir.path(), "line-b").unwrap();
+    assert!(
+        matches!(merged, MergeOutcome::Merged | MergeOutcome::UpToDate),
+        "the line did not merge: {merged:?}"
+    );
+    assert!(
+        !release_line_worktree(dir.path(), &path, "another-branch").unwrap(),
+        "a mismatched branch name released the worktree"
+    );
+    assert!(path.exists(), "the mismatched release removed the worktree");
+
+    let released = release_line_worktree(dir.path(), &path, "line-b").unwrap();
+    assert!(released, "a clean merged worktree was not released");
+    assert!(
+        !path.exists(),
+        "the released worktree directory stayed on disk"
+    );
+    assert!(
+        !branch_exists(dir.path(), "line-b"),
+        "the merged branch survived release"
+    );
+    assert!(
+        dir.path().join("b.txt").exists(),
+        "the merged work did not land in the main checkout"
+    );
+}
+
+#[rstest]
+fn given_a_dirty_merged_worktree_when_released_then_it_stays() {
+    let dir = repo();
+    let path = worktree(&dir, "line-b");
+    std::fs::write(path.join("b.txt"), "line work").unwrap();
+    commit_worktree(&path, "line work").unwrap();
+    merge_into_main(dir.path(), "line-b").unwrap();
+    std::fs::write(path.join("dirty.txt"), "not committed").unwrap();
+
+    let released = release_line_worktree(dir.path(), &path, "line-b").unwrap();
+    assert!(!released, "a dirty worktree was released");
+    assert!(path.exists(), "a dirty worktree directory was removed");
+    assert!(
+        branch_exists(dir.path(), "line-b"),
+        "the dirty worktree's branch was deleted"
+    );
+    remove_worktree_for_test(&dir, &path, "line-b");
+}
+
+#[rstest]
+fn given_an_unmerged_worktree_when_released_then_it_stays() {
+    let dir = repo();
+    let path = worktree(&dir, "line-b");
+    std::fs::write(path.join("b.txt"), "unmerged work").unwrap();
+    commit_worktree(&path, "line work").unwrap();
+
+    let released = release_line_worktree(dir.path(), &path, "line-b").unwrap();
+    assert!(!released, "an unmerged branch was released");
+    assert!(path.exists(), "an unmerged worktree directory was removed");
+    assert!(
+        branch_exists(dir.path(), "line-b"),
+        "an unmerged branch was deleted"
+    );
+    remove_worktree_for_test(&dir, &path, "line-b");
+}
+
+#[rstest]
+fn release_refuses_the_main_checkout_and_unmerged_absent_branches() {
+    let dir = repo();
+    assert!(
+        !release_line_worktree(dir.path(), dir.path(), "main").unwrap(),
+        "the main checkout was released"
+    );
+
+    let absent = dir.path().parent().unwrap().join("pearl-no-such-line");
+    assert!(
+        release_line_worktree(dir.path(), &absent, "no-such-branch").unwrap(),
+        "an absent worktree and branch should be a safe no-op"
+    );
+
+    git(dir.path(), &["branch", "stale-merged", "HEAD"]);
+    assert!(
+        release_line_worktree(dir.path(), &absent, "stale-merged").unwrap(),
+        "an absent worktree's already-merged branch was not cleaned up"
+    );
+    assert!(!branch_exists(dir.path(), "stale-merged"));
+
+    git(dir.path(), &["checkout", "-q", "-b", "unmerged-branch"]);
+    std::fs::write(dir.path().join("u.txt"), "u").unwrap();
+    git(dir.path(), &["add", "u.txt"]);
+    git(dir.path(), &["commit", "-qm", "unmerged"]);
+    git(dir.path(), &["checkout", "-q", "main"]);
+    assert!(
+        !release_line_worktree(dir.path(), &absent, "unmerged-branch").unwrap(),
+        "an unmerged absent branch was deleted"
+    );
+    assert!(
+        branch_exists(dir.path(), "unmerged-branch"),
+        "the unmerged branch disappeared"
+    );
+    let _ = git_out(dir.path(), &["branch", "-D", "unmerged-branch"]);
 }

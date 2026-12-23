@@ -496,7 +496,7 @@ impl Queue {
             branch = format!("pearl/{slug}-{n}");
             n += 1;
         }
-        let id = self.add_line(Line::new(name, repo, "", &branch, "", false));
+        let id = self.add_line(Line::new(name, repo, "", &branch, "", false).owned());
         (id, branch, true)
     }
 
@@ -749,6 +749,43 @@ impl Queue {
         let mut tree = self.tree();
         let line = tree.default_line_id();
         tree.open_resolve(line, title.into(), None)
+    }
+
+    /// Return a Pearl-owned line that has done all its work and may be
+    /// reclaimed, without changing the queue. The check is deliberately
+    /// conservative: the default line, manually created lines, lines with a
+    /// pending merge, busy/held rows, unbound pending lines, and lines whose
+    /// worktree or branch is missing are all refused.
+    pub fn reclaimable_line(&self, line: NodeId) -> Option<Line> {
+        self.tree().reclaimable_line(line)
+    }
+
+    /// Remove a reclaimed line from the queue while preserving its settled
+    /// history rows by reassigning them to the default line. The caller must
+    /// have already released the line's git worktree and branch safely.
+    pub fn reclaim_line(&self, line: NodeId) -> Option<Line> {
+        let mut tree = self.tree();
+        let removed = tree.reclaimable_line(line)?;
+        let default = tree
+            .default_line
+            .filter(|id| *id != line && tree.lines.iter().any(|held| held.id == *id))
+            .or_else(|| {
+                tree.lines
+                    .iter()
+                    .find(|held| held.id != line)
+                    .map(|held| held.id)
+            })?;
+        if tree.default_line != Some(default) {
+            tree.default_line = Some(default);
+        }
+        for node in tree.nodes.values_mut() {
+            if node.line == Some(line) {
+                node.line = Some(default);
+            }
+        }
+        tree.lines.retain(|held| held.id != line);
+        tree.merges.retain(|merge| merge.line != line);
+        Some(removed)
     }
 
     /// Ask for a line's branch to be merged back into the repository's current
@@ -1425,6 +1462,39 @@ impl Tree {
     fn line_of_node(&self, id: NodeId) -> Option<NodeId> {
         let node = self.nodes.get(&id)?;
         Some(node.line.unwrap_or(self.default_line?))
+    }
+
+    /// Strict reclamation check: only a Pearl-owned, non-default, linked line
+    /// with all work settled, no held rows and no pending merge qualifies.
+    fn reclaimable_line(&self, line: NodeId) -> Option<Line> {
+        let found = self.lines.iter().find(|held| held.id == line)?.clone();
+        if !found.owned {
+            return None;
+        }
+        let default = self
+            .default_line
+            .filter(|id| self.lines.iter().any(|held| held.id == *id))
+            .or_else(|| self.lines.first().map(|held| held.id));
+        if default == Some(line) {
+            return None;
+        }
+        if self.merges.iter().any(|merge| merge.line == line) {
+            return None;
+        }
+        let busy = self.nodes.values().any(|node| {
+            self.line_of_node(node.id) == Some(line) && (!node.is_settled() || node.held)
+        });
+        if busy {
+            return None;
+        }
+        if !found.linked
+            || found.repo.is_empty()
+            || found.path.is_empty()
+            || found.branch.is_empty()
+        {
+            return None;
+        }
+        Some(found)
     }
 
     fn set_state(&mut self, id: NodeId, to: NodeState) -> Result<Event> {
