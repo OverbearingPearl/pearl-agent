@@ -682,6 +682,7 @@ fn draw_help(app: &App, frame: &mut ratatui::Frame, area: Rect) {
     let lines = help_body(app, width);
     let room = chunks[1].height as usize;
     app.help_page.set(room.max(1));
+    app.help_total.set(lines.len());
     let last = lines.len().saturating_sub(room);
     let at = app.help_at.min(last);
     frame.render_widget(Paragraph::new(help_header(app, width)), chunks[0]);
@@ -719,7 +720,10 @@ fn help_header(app: &App, width: usize) -> Line<'static> {
 
 fn help_footer(app: &App, width: usize, at: usize, visible: usize, page: usize) -> Line<'static> {
     let zh = app.help_lang == Lang::Zh;
-    let total = app.help_len();
+    let total = match app.help_total.get() {
+        0 => app.help_len(),
+        total => total,
+    };
     let left = format!(
         "{} {}",
         app.read_motion(),

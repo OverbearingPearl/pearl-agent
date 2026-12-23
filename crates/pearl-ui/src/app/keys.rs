@@ -55,6 +55,7 @@ impl App {
             if !self.scroll_help(key) {
                 self.help = false;
                 self.help_at = 0;
+                self.help_total.set(0);
             }
             return;
         }
@@ -96,6 +97,7 @@ impl App {
             self.abandon_chord();
             self.help = true;
             self.help_at = 0;
+            self.help_total.set(0);
             return;
         }
         if key.code == KeyCode::Char('d')

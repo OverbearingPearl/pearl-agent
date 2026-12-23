@@ -352,6 +352,7 @@ impl App {
                     Lang::En => Lang::Zh,
                     Lang::Zh => Lang::En,
                 };
+                self.help_total.set(0);
                 return true;
             }
             KeyCode::Down => 1,
@@ -370,7 +371,11 @@ impl App {
             KeyCode::Char('v') if style == Keys::Emacs && alt_only => -10,
             _ => return false,
         };
-        let last = self.help_len().saturating_sub(self.help_page.get().max(1));
+        let total = match self.help_total.get() {
+            0 => self.help_len(),
+            total => total,
+        };
+        let last = total.saturating_sub(self.help_page.get().max(1));
         // Clamp the stored offset before moving, too: the glass may have grown
         // since the last draw, and a raw offset past the new end would swallow
         // the first step back up.

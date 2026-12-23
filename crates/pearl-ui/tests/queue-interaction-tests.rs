@@ -2960,6 +2960,42 @@ fn chords_do_not_scroll_telemetry() {
 }
 
 #[rstest]
+fn the_key_screen_caches_its_drawn_line_count_and_clears_it_on_close() {
+    let (queue, ids) = rows(&["first"]);
+    queue.focus_on(ids[0]).unwrap();
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char('?')));
+    assert!(app.help, "? did not open the key screen");
+    let _ = screen(&app, 100, 10);
+    let total = app.help_total.get();
+    assert_eq!(
+        total,
+        app.help_len(),
+        "the cached key-screen total drifted from the body it drew"
+    );
+    assert!(
+        total > app.help_page.get(),
+        "test needs a scrollable screen"
+    );
+
+    app.handle_key(key(KeyCode::End));
+    assert_eq!(
+        app.help_at,
+        total - app.help_page.get(),
+        "End did not use the cached total to land on the last page"
+    );
+
+    app.handle_key(key(KeyCode::Esc));
+    assert!(!app.help, "Esc did not close the key screen");
+    assert_eq!(
+        app.help_total.get(),
+        0,
+        "a closed key screen kept its old total for the next open"
+    );
+}
+
+#[rstest]
 fn vim_page_keys_scroll_the_key_screen_instead_of_closing_it() {
     let (queue, ids) = rows(&["first"]);
     queue.focus_on(ids[0]).unwrap();

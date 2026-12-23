@@ -921,6 +921,10 @@ pub struct App {
     /// The body rows the key screen was last given, so the next scroll can
     /// clamp against what is actually on the glass.
     pub help_page: std::cell::Cell<usize>,
+    /// The key screen's total body line count as last drawn, so neither its
+    /// footer nor a scroll key has to rebuild every help group to know it.
+    /// Zero means "not measured yet".
+    pub help_total: std::cell::Cell<usize>,
     /// The language the key screen is written in. A reading choice, not a
     /// keystroke: it survives scrolling and closes with the screen.
     pub help_lang: Lang,
@@ -1100,6 +1104,7 @@ impl App {
             pick_kind: Pick::Model,
             help_at: 0,
             help_page: std::cell::Cell::new(1),
+            help_total: std::cell::Cell::new(0),
             help_lang: Lang::En,
             key_probe: None,
             clipboard: None,
@@ -1955,6 +1960,7 @@ impl App {
         if self.help {
             self.help = false;
             self.help_at = 0;
+            self.help_total.set(0);
             return;
         }
         if self.read {
