@@ -383,13 +383,19 @@ impl StateLog {
     /// have grown past the base and past the floor. A busy day of edits then
     /// costs one bounded file instead of an ever-longer chain.
     fn maybe_compact(&mut self) -> Result<(), StoreError> {
+        // Deltas below the floor can never trigger a compaction. Short-circuit
+        // before serializing the base: a busy line applies deltas many times
+        // per row and the base is the largest value in the journal.
+        if self.since_base < COMPACT_FLOOR {
+            return Ok(());
+        }
         let base_bytes = self
             .base
             .as_ref()
             .map(Value::to_string)
             .map(|text| text.len())
             .unwrap_or(0);
-        if self.since_base >= COMPACT_FLOOR && self.since_base >= base_bytes {
+        if self.since_base >= base_bytes {
             self.compact()?;
         }
         Ok(())
