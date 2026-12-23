@@ -54,3 +54,4 @@ pearl-*.jsonl.idx
 
 # Cargo check target cache
 .cargo-check-target/
+pearl-shell-failures.jsonl
