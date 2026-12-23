@@ -200,7 +200,10 @@ pub struct Node {
     pub round_started: Option<std::time::Instant>,
     #[serde(skip)]
     pub round_first: Option<std::time::Instant>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The current activity line. Transient: it is drawn live and never
+    /// persisted, so a queue snapshot can borrow the tree instead of copying
+    /// it to strip this field.
+    #[serde(skip)]
     pub activity: Option<String>,
     #[serde(default, skip_serializing)]
     pub reasoning: Option<String>,

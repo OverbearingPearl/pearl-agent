@@ -1235,13 +1235,11 @@ impl Queue {
         }
     }
 
+    /// The serialized list for the state journal. `activity` is transient and
+    /// `changed_to`/`restore` already cap `changed_paths`, so this borrows the
+    /// tree under its lock instead of copying and rewriting every row.
     pub fn log_snapshot(&self) -> String {
-        let mut tree = (*self.tree()).clone();
-        for node in tree.nodes.values_mut() {
-            node.activity = None;
-            node.changed_paths.truncate(KEPT_CHANGED_PATHS);
-        }
-        serde_json::to_string(&tree).unwrap_or_default()
+        serde_json::to_string(&*self.tree()).unwrap_or_default()
     }
 
     pub fn rehydrate(&self, id: NodeId, report: crate::Report) {
