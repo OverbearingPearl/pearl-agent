@@ -894,6 +894,17 @@ fn lay_out(
             lines.extend(move_rows(i + 1, mv, width, dim, app.settings.keys()));
         }
     }
+    if settled {
+        // The answer is over. Without a mark the eye kept scrolling for a
+        // sentence that was not coming: a heavy rule, unlike the light
+        // `── ` the panes open with, so the end is told apart from a heading.
+        lines.push(Line::default());
+        let heavy = format!("━{}━ end ━", "━".repeat(width.saturating_sub(8)));
+        lines.push(Line::styled(
+            crate::fit::head(&heavy, width.max(1)),
+            style::border(),
+        ));
+    }
     (lines, settled.then_some(answer_at))
 }
 
@@ -1742,7 +1753,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     if let Some(id) = app.flashing_line()
         && let Some(line) = queue.line(id)
     {
-        let badge = format!(" ⚡ ⑂ line:{} ", line.name);
+        let badge = format!(" ⑂ line:{} ", line.name);
         let width = crate::fit::width_of(&badge).min(area.width.saturating_sub(1) as usize) as u16;
         let badge_line = Line::from(Span::styled(badge, style::marked()));
         frame.render_widget(

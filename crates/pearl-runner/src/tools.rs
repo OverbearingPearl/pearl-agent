@@ -437,7 +437,7 @@ impl ToolRegistry {
         if self.policy != Policy::ReadOnly {
             specs.push(ToolSpec::new(
                 "commit",
-                "Commit the paths this row changed in its worktree; unrelated dirty or staged files are left alone. Optional `message`.",
+                &commit_about(&self.workspace.root()),
                 json!({"type":"object","properties":{"message":{"type":"string"}}}),
             ));
         }
@@ -769,6 +769,24 @@ const CAPTURE_FILE: &str = ".pearl-out";
 const BASH_ABOUT: &str = "Run a shell command in the workspace (cmd.exe on Windows), confined by the sandbox policy; use cmd and git.";
 #[cfg(not(windows))]
 const BASH_ABOUT: &str = "Run a shell command in the workspace (sh on Unix), confined by the sandbox policy. Returns its exit code and output.";
+
+/// What the commit tool tells the model about writing a message: the house
+/// prose prompt when the repository keeps one at `ci/commit-message-prompt.md`,
+/// and the built-in sentence when it does not.
+fn commit_about(root: &Path) -> String {
+    let base = String::from(
+        "Commit the paths this row changed in its worktree; unrelated dirty or staged files are left alone. Optional `message`.",
+    );
+    let Ok(prompt) = std::fs::read_to_string(root.join("ci").join("commit-message-prompt.md"))
+    else {
+        return base;
+    };
+    let prompt = prompt.trim();
+    if prompt.is_empty() {
+        return base;
+    }
+    format!("{base}\n\nWrite the message in this style:\n\n{prompt}")
+}
 
 fn err(e: pearl_tools::ToolError) -> ToolOutput {
     ToolOutput::err(e.to_string())

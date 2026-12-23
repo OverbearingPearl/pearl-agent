@@ -396,10 +396,13 @@ fn styled_header(text: &str, flash: &pearl_tui::Flash) -> Line<'static> {
         if i > 0 {
             spans.push(Span::styled(sep.to_string(), style::dim()));
         }
+        // A label and its reading are one item; the reading is what a band
+        // can leave, so the label keeps its plain weight and only the number
+        // is painted. `bal !` and `bal ~!` are a low balance, not a failure.
+        let low = item.starts_with("bal !") || item.starts_with("bal ~!");
+        let loud = low || over_mem(item);
         let base = if i == 0 {
             style::cursor()
-        } else if item.starts_with("bal !") || item.starts_with("bal ~!") {
-            style::failed()
         } else if i == 1
             || item.starts_with('↑')
             || item.starts_with("mem ")
@@ -419,9 +422,13 @@ fn styled_header(text: &str, flash: &pearl_tui::Flash) -> Line<'static> {
         };
         let flashing = (item.contains("(m|M)") && flash.is_active("model"))
             || (item.contains("(e|E)") && flash.is_active("effort"))
-            || (item.ends_with("(A)") && flash.is_active("flow"));
+            || (item.ends_with("(A)") && flash.is_active("flow"))
+            || (item.contains("(w|W)") && flash.is_active("window"))
+            || (item.ends_with("(\\)") && flash.is_active("keys"));
         if flashing {
             spans.push(Span::styled(item.to_string(), style::marked()));
+        } else if loud {
+            push_loud(&mut spans, item);
         } else {
             push_hint(&mut spans, item, base);
         }
@@ -432,6 +439,53 @@ fn styled_header(text: &str, flash: &pearl_tui::Flash) -> Line<'static> {
 /// The key hint at the end of a reading (`(m|M)`, `(w|W)`, `(\)`) is
 /// furniture: the value is what the eye reads, the parenthesis is what the
 /// hand reaches for.
+/// Whether a `mem` item has left the band, in megabytes: the number the item
+/// says after its label, read the same way the status row spells it.
+fn over_mem(item: &str) -> bool {
+    let Some(rest) = item.strip_prefix("mem ") else {
+        return false;
+    };
+    let number: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    let scale = match rest[number.len()..].chars().next() {
+        Some('G') => 1024.0,
+        Some('M') => 1.0,
+        _ => 0.0,
+    };
+    number.parse::<f64>().is_ok_and(|n| n * scale > 100.0)
+}
+
+/// A reading past its band: its label stays quiet, the value carries `alert`,
+/// and any key hint stays the furniture it was.
+fn push_loud(spans: &mut Vec<Span<'static>>, item: &str) {
+    // `split_hint` and `alert()` land in pearl-tui once that line's commit is
+    // pushed; until then the same split is done here and the reading wears the
+    // one red this palette owns.
+    let (reading, hint) = match item.rfind('(') {
+        Some(at) if item.ends_with(')') && !item[at..].contains(' ') => {
+            (item[..at].trim_end(), Some(&item[at..]))
+        }
+        _ => (item, None),
+    };
+    let alert = pearl_tui::style::failed();
+    let (label, value) = match reading.split_once(' ') {
+        Some((label, value)) if label == "bal" || label == "mem" => (label, value),
+        _ => ("", reading),
+    };
+    if label.is_empty() {
+        spans.push(Span::styled(reading.to_string(), alert));
+    } else {
+        spans.push(Span::styled(format!("{label} "), style::strong()));
+        let value = value.trim_start_matches('!').trim_start_matches('~');
+        spans.push(Span::styled(value.to_string(), alert));
+    }
+    if let Some(hint) = hint {
+        spans.push(Span::styled(hint.to_string(), style::dim()));
+    }
+}
+
 fn push_hint(spans: &mut Vec<Span<'static>>, item: &str, base: ratatui::style::Style) {
     if let Some(at) = item.rfind('(')
         && item.ends_with(')')

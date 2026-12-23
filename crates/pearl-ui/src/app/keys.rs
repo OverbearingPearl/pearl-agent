@@ -468,6 +468,7 @@ impl App {
             KeyCode::Char('M') => self.open_picker(Pick::Model),
             KeyCode::Char('E') => self.open_picker(Pick::Effort),
             KeyCode::Char('w') => {
+                self.flash.flash("window");
                 let was = self.settings.window();
                 self.settings.cycle_window();
                 if self.settings.window() == was {
@@ -480,6 +481,7 @@ impl App {
             KeyCode::Char('W') => self.open_picker(Pick::Window),
             KeyCode::Char('T') => self.toggle_thinking(),
             KeyCode::Char('\\') => {
+                self.flash.flash("keys");
                 self.settings.cycle_keys();
                 self.pending_g = None;
                 self.chord_x = false;

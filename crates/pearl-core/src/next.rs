@@ -96,7 +96,10 @@ fn block(answer: &str) -> Option<(usize, usize, Offer)> {
     let mut body = 0;
     let mut at = 0;
     for line in answer.split_inclusive('\n') {
-        let said = line.trim();
+        // A model that wraps the block in a quote still wrote a block: the
+        // `> ` is prose dressing, not part of the fence, and leaving it on
+        // made the whole block render as a quotation nobody can press.
+        let said = unquoted(line);
         match inside {
             Some(tag) => {
                 if said.starts_with("```") {
@@ -198,13 +201,22 @@ fn lines_of(body: &str) -> Vec<String> {
         .collect()
 }
 
+/// One line with any blockquote markers taken off, trimmed.
+fn unquoted(line: &str) -> &str {
+    let mut said = line.trim();
+    while let Some(rest) = said.strip_prefix('>') {
+        said = rest.trim_start();
+    }
+    said
+}
+
 /// One line of a block with its list marker taken off.
 fn markerless(line: &str) -> String {
-    let said = line.trim();
-    let said = ["- ", "* ", "+ ", "> "]
+    let said = unquoted(line);
+    let said = ["- ", "* ", "+ "]
         .iter()
         .find_map(|marker| said.strip_prefix(marker))
-        .unwrap_or(said);
+        .unwrap_or(&said);
     let digits = said.bytes().take_while(u8::is_ascii_digit).count();
     if digits > 0
         && let Some(rest) = said[digits..].strip_prefix(['.', ')'])
