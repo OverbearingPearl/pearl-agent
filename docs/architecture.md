@@ -888,6 +888,10 @@ appended since it was saved; the tail since the last save is at most a quarter
 of a megabyte. A log rewritten shorter, a different inode, or a changed file of
 the same length discards the index and rebuilds it.
 
+A log too small for an index to pay for itself is read from the start in one
+pass instead: a launch clears the records in hand, the folds met along the way
+are collected, and their ranges are applied when the walk ends (ADR 150).
+
 One window per directory is what makes that safe. The log file carries a
 claim beside it (`pearl-log.lock`), taken exclusively when the log opens and
 released when the last handle closes; a second window is told the directory is
@@ -1013,9 +1017,12 @@ needs to read what the answer changed, not take its word for it. The names come
 from git as the row goes -- each write names its path, a shell command asks
 `git status`, and a commit carries its own paths -- and belong to the row's
 task, never to the whole tree: two work lines can write at once without one
-row claiming the other's files. The same paths feed `f`. A row restored from an
-older log keeps its count and has no names; the count still reads true. A row
-that promised more rounds than it spent adds its two numbers to that line --
+row claiming the other's files. When the row's last write was its own commit,
+settling trusts the paths that commit landed and asks git no further status
+question; a write or shell command after the commit withdraws that trust and
+gives the check back to git (ADR 151). The same paths feed `f`. A row restored
+from an older log keeps its count and has no names; the count still reads true.
+A row that promised more rounds than it spent adds its two numbers to that line --
 `nothing in the tree changed; promised ~3 rounds, spent 1` -- because a row that
 announced work and a row that answered a question both end this way, and the
 price is the one thing on the screen that tells them apart.

@@ -5,6 +5,14 @@ re-established on the tree before the change, measured with the command named
 below, then measured again on the same machine and release build. A target that
 was missed states its number and why. `None` is unmeasured, never zero.
 
+The baseline is commit `f6cbdf56`, which follows the cursor-on-header,
+delete-keeps-line and per-row-state leak fixes. The measured range
+`f6cbdf56..47c2a38b` holds the remaining multi-line git work and the halve
+optimizations. Runs were taken on macOS (Darwin 27.2.0 arm64, Apple M4 10-core,
+16 GB) on a shared host, so load drifts between runs. Timing figures are
+medians, not single readings; differences of a few points are within that drift,
+and the budgets in `config/ci.toml` are the gate.
+
 ## Commands
 
 | Axis | Command |
@@ -19,28 +27,33 @@ was missed states its number and why. `None` is unmeasured, never zero.
 Startup is measured through a real 140x32 PTY against a release binary built
 with `cargo build --release -p pearl-agent`: three cold launches in empty git
 repositories, three warm launches in one of them, and three reopen launches
-with a copy of the 8.4 MB log and its state journal. The table reports the
-median process-start-to-first-byte (`first_ms`), steady RSS and open handles.
-The script is in the repository so the number can be re-taken.
+with a copy of the 8.6 MB log and its 49,870-byte state journal. The table
+reports the median process-start-to-first-byte (`first_ms`), `frame_ms`, steady
+RSS and open handles. The script is in the repository so the number can be
+re-taken.
 
 ## Summary
 
 | Axis | Baseline | After | Target | Result |
 |---|---|---|---|---|
-| Code volume (`make size`) | 100 files, 23,067 significant lines | 105 files, 23,814 significant lines | −50% | **missed**, +3.2% |
-| Code volume (all `.rs`) | 32,685 lines, 106 files | 33,585 lines, 111 files | −50% | **missed**, +2.8% |
-| `queue_place_request` | 1,161.5 ns | 411.5 ns | ≤ 580.8 ns | **met**, −64.6% |
-| `runner_replay_history` | 112,187.3 ns | 28,067.9 ns | ≤ 56,093.7 ns | **met**, −75.0% |
-| `surface_key_to_screen` | 351,083.3 ns | 45,524.3 ns | ≤ 175,541.7 ns | **met**, −87.0% |
-| Startup cold `first_ms` | 322.2 ms | 337.3 ms | ≤ 161.1 ms | **missed**, +4.7% |
-| Startup warm `first_ms` | 333.4 ms | 340.8 ms | ≤ 166.7 ms | **missed**, +2.2% |
-| Startup reopen `first_ms` | 386.7 ms | 391.7 ms | ≤ 193.4 ms | **missed**, +1.3% |
-| RSS cold / warm / reopen | 10,432 / 10,544 / 27,120 KB | 10,480 / 10,608 / 27,120 KB | −50% | **missed**, +0.5% / +0.6% / 0.0% |
+| Code volume (`make size`) | 113 files, 40,970 significant lines | 113 files, 41,776 significant lines | −50% | **missed**, +2.0% |
+| Code volume (all `.rs`) | 119 files, 53,007 lines | 119 files, 54,040 lines | −50% | **missed**, +1.9% |
+| `queue_place_request` | 301.5 ns | 303.5 ns | ≤ 580.8 ns | **budget met**, +0.7% |
+| `runner_replay_history` | 24,633.3 ns | 20,330.6 ns | ≤ 56,093.7 ns | **budget met**, −17.5% |
+| `surface_key_to_screen` | 32,075.7 ns | 32,492.3 ns | ≤ 175,541.7 ns | **budget met**, +1.3% |
+| Startup cold `first_ms` | 93.2 ms | 79.6 ms | ≤ 46.6 ms | **missed**, −14.6% |
+| Startup warm `first_ms` | 133.1 ms | 121.5 ms | ≤ 66.6 ms | **missed**, −8.7% |
+| Startup reopen `first_ms` | 168.2 ms | 155.5 ms | ≤ 84.1 ms | **missed**, −7.6% |
+| RSS cold / warm / reopen | 10,576 / 10,656 / 27,296 KB | 10,576 / 10,704 / 27,472 KB | −50% | **missed**, 0.0% / +0.5% / +0.6% |
 | Open handles | 17 | 17 | −50% | **missed**, unchanged |
-| Token cost, total tokens | 38,363,760 | 38,363,760 | −50% | **missed**, unchanged |
-| JSONL for the same work | 8,260,752 B (7,715 conversation entries) | 7,316,661 B repacked | smaller | **met on repack**, −11.4% |
+| Token cost, total tokens | 38,941,237 | 38,941,237 | −50% | **missed**, unchanged |
+| JSONL for the same work | 8,592,139 B (7,955 lines) | 7,486,701 B repacked | smaller | **met on repack**, −13% |
 | `make lint` | 0 warnings | 0 warnings | green | **met** |
-| `make test` | 357 passed, 63.710 s | 366 passed, 62.428 s | green | **met** |
+| `make test` | 597 passed, 31.757 s | 609 passed, 27.795 s | green | **met**, −12.5% |
+
+Only `runner_replay_history` moved meaningfully toward a halve; the other two
+hot-path benches stayed within host noise, and the startup, resource and code
+volume targets were missed. The budgets all pass.
 
 ## 1. Hot path and smoothness — `make perf`
 
@@ -50,126 +63,179 @@ write `target/criterion/<name>/new/estimates.json` themselves, so
 `ci/run-perf.sh` reads them like any criterion run. Criterion is not vendored
 here, which is why the timing loop is the bench's own.
 
-| Bench | What it times | Baseline | After |
-|---|---|---|---|
-| `queue_place_request` | placing one request in an empty queue | 1,161.5 ns | 411.5 ns |
-| `runner_replay_history` | a 400-round task history rebuilt into wire messages | 112,187.3 ns | 28,067.9 ns |
-| `surface_key_to_screen` | one key press plus a full 140x32 draw over 40 settled rows | 351,083.3 ns | 45,524.3 ns |
+| Bench | What it times | Baseline | After | Change |
+|---|---|---|---|---|
+| `queue_place_request` | placing one request in an empty queue | 301.5 ns | 303.5 ns | +0.7% |
+| `runner_replay_history` | a 400-round task history rebuilt into wire messages | 24,633.3 ns | 20,330.6 ns | −17.5% |
+| `surface_key_to_screen` | one key press plus a full 140x32 draw over 40 settled rows | 32,075.7 ns | 32,492.3 ns | +1.3% |
 
-The clean final `make perf` run is the table above; a `make perf-check` run on
-the same tree measured 438.1 / 29,559.4 / 46,855.6 ns and passed the budgets in
-`config/ci.toml`. The host is shared, so a single run can drift; the gate is the
-budget, not one point. The three changes behind the numbers are:
+Each figure is the median of five alternating warm runs of the baseline and
+final builds. One first run taken immediately after rebuilding measured
+973.8 / 60,626.7 / 42,963.2 ns and was excluded as build and page-cache noise.
+All three budgets in `config/ci.toml` pass (580.8 / 56,093.7 / 175,541.7 ns).
 
-- `NodeId::new` draws one seed per process and mints each id from an atomic
-  serial instead of one OS random draw per placement; `Tree::place` also stopped
-  cloning the request title (ADR 145).
-- `replay`/`replay_owned` build a `ReplayPlan` in one pass, parse each `calls`
-  JSON once, and clone only text that survives into a message (ADR 143).
-- The surface hot path paints cells directly through `paint::Paint` instead of
-  `Paragraph`/`List`/`Block`, and snapshots reuse a thread-local terminal
-  buffer per size; the status legend reads the queue once per frame instead of
-  once per key (ADR 146).
+The changes behind the numbers:
+
+- Replay skips tool-pair normalization when the plan contains no calls to pair
+  (`e9bfd887`), on top of the one-pass replay plan recorded in ADR 143. That is
+  the whole of the replay improvement.
+- The queue no longer builds a filtered list per caller
+  (`1de98416`), indexes shown lines once per scan (`197001e0`), avoids
+  allocating busy-line lists when claiming work (`a9d56e92`), serializes
+  snapshots without copying (`9260713e`), watches serialized state instead of
+  every write (`cc1564aa`), keeps running costs out of the state watcher
+  (`b5e7153e`), and skips base serialization below the compaction floor
+  (`cf2ebdd2`). `queue_place_request` times one placement into an empty queue,
+  which none of those scans touch, so the bench stays flat within noise.
+- The surface path was already direct-painted (ADR 146). This round saved a
+  little work in idle snapshots and state copying, but a full 140x32 draw is
+  still dominated by painting 40 rows; the probe measured idle screens at
+  435.3 → 430.9 us and frames at 808–949 → 801–960 us across 1/8/32 lines, so
+  the bench correctly reads flat on a shared host.
+- Small log views read history once: decoded records are cached and small logs
+  indexed (`d6db04fe`), small logs no longer keep an index they do not need
+  (`fe6d31a0`), and the remaining streaming path walks the log once instead of
+  twice (`b1183b6b`, ADR 150). On synthetic logs a view read fell from 5.7 to
+  4.0 ms at 1,000 lines, 22.9 to 15.8 ms at 4,000 lines and 68.4 to 47.3 ms at
+  12,000 lines. The indexed 8.6 MB log path was unchanged at about 5 ms.
+- Settling a row whose own commit landed all changed paths skips the follow-up
+  `git status` (`47c2a38b`, ADR 151). The trust is withdrawn if a shell command
+  or file tool writes after the commit.
 
 `ttft` and `tpot` are not end-to-end speed meters for a change in this repo
 unless new rounds are run; the recorded log's readings are below and are
 unchanged because no prompt, fold or round policy changed.
 
-## 2. Startup and resources — `scripts/startup-bench.py`
+## 2. Multi-line work and memory
+
+With several lines open, rows on every line settle concurrently. Each
+settlement used to run several git subprocesses: read HEAD, check dirty paths,
+list gitlinks, read operation state, discover the repository, resolve identity
+and commit. A probe on this host measured a single call at 7,043 us for
+`head_sha`, 7,347 us for `dirty_paths`, 6,602 us for `gitlink_paths`,
+27,245 us for `sync_from_main` and 6,585 us for `discover`. Multiplied across
+rows and lines, those subprocesses competed for the same cores and made the
+extra lines feel slower instead of faster.
+
+The round removed most of that work:
+
+- `f2fab1fa` reads HEAD and operation state from the filesystem instead of
+  spawning git; `568a31e9` reads refs and commits worktrees with fewer git
+  processes.
+- `5b9c923c` avoids per-row git process costs when the tree is quiet and
+  `bac230cf` reuses cached git facts while settling a row.
+- `47c2a38b` trusts the row's own landing commit for the paths it wrote
+  (ADR 151), which removes one more status process from every committed row.
+- Earlier in the same repair, `37e4965a` reused launch scopes and gitlinks
+  across worktree roots, `9fcf775a` resolved git identity only for commands
+  that commit, and `f6cbdf56` skipped missing gitmodules during discovery.
+- `6501d580` forgets the per-row runner and fold state once a row settles. Two
+  open lines no longer retain state that belongs to rows already finished; the
+  gauge story covers that release.
+
+A temporary debug probe (not committed) measured the last two commits of the
+range on the same code, one test at a time:
+
+| Workload | Before (`bac230cf`) | After (`47c2a38b`) |
+|---|---|---|
+| commit worktrees, lanes 1/2/4, 20 rows | 981 / 636 / 440 ms | 848 / 570 / 404 ms |
+| lane throughput, lanes 1/2/4/8, 160 rows | 286 / 146 / 80 / 93 ms | 182 / 93 / 64 / 73 ms |
+| realistic log, lanes 1/2/4/8, 160 rows | 2,999 / 1,538 / 796 / 585 ms | 1,654 / 850 / 443 / 331 ms |
+| rounds, 48 rows, lines 1/4/8 × lanes 1/2/4 | 777/780/772 · 497/264/159 · 475/255/169 ms | 717/708/709 · 432/232/142 · 415/223/150 ms |
+| real worktree, lanes 1/2/4, 16 rows | 38 / 34 / 32 ms | 38 / 33 / 31 ms |
+
+The first three rows are where the round's git and log work shows. The per-frame
+queue probes stayed flat as expected: `next_queued` 410.1/442.2/440.1 →
+400.4/441.7/437.2 ns and `lines()` 303.2/958.5/3,425.5 → 302.9/952.7/3,447.8 ns
+at 1/8/32 lines. Throughput still flattens at 8 lanes on this shared 10-core
+host, so a line count beyond the machine's spare cores buys little; the
+difference is that a row now costs milliseconds of work rather than tens of
+milliseconds of subprocesses.
+
+## 3. Startup and resources — `scripts/startup-bench.py`
 
     cargo build --release -p pearl-agent
     python3 scripts/startup-bench.py target/release/pearl pearl-log.jsonl pearl-state.jsonl
 
-Medians of three launches each:
+Medians of three alternating launches each:
 
 | Launch | `first_ms` baseline | `first_ms` after | `frame_ms` baseline | `frame_ms` after | RSS KB baseline | RSS KB after | handles |
 |---|---|---|---|---|---|---|---|
-| cold | 322.2 | 337.3 | 407.0 | 426.7 | 10,432 | 10,480 | 17 → 17 |
-| warm | 333.4 | 340.8 | 417.0 | 432.0 | 10,544 | 10,608 | 17 → 17 |
-| reopen | 386.7 | 391.7 | 469.2 | 494.8 | 27,120 | 27,120 | 17 → 17 |
+| cold | 93.2 | 79.6 | 182.9 | 169.9 | 10,576 | 10,576 | 17 → 17 |
+| warm | 133.1 | 121.5 | 223.7 | 209.0 | 10,656 | 10,704 | 17 → 17 |
+| reopen | 168.2 | 155.5 | 258.4 | 239.3 | 27,296 | 27,472 | 17 → 17 |
 
-The −50% startup and resource targets were **missed**: the numbers moved by
-a few percent in either direction, which is run-to-run drift on a shared host.
-The launch path still reads and opens the whole log and seeds the gauge from
-every bill before the first frame; this pass did not touch that path. The reopen
-row is the visible cost: 8.4 MB of log and 7,561 bytes of state add roughly
-55 ms and 16 MB of resident memory over a cold launch. Open handles did not
-grow: the reused terminal buffer is one allocation per size, not one per frame.
+The startup and resource halve targets were **missed**. `first_ms` improved by
+8–15%, which is more than the noise seen elsewhere but far short of half; RSS
+and open handles did not move. The launch path still reads and opens the whole
+log and seeds the gauge from every bill before the first frame. The reopen row
+shows the visible cost: the 8.6 MB log and 49,870 bytes of state add roughly
+76 ms and 16.7 MB of resident memory over a cold launch. The gains that did
+land came from the round's git, queue and log work rather than a dedicated
+startup fast path; no handles leaked, and the reused terminal buffer is one
+allocation per size, not one per frame.
 
-## 3. Token cost, ttft and tpot — `scripts/token-cost.py`
+## 4. Token cost, ttft and tpot — `scripts/token-cost.py`
 
-The meter had a defect: it read only plain `content`, so 186 bills stored in
-the log's `z1:` envelope were skipped and reported as unreadable. It now
-unpacks `z1:` (plain text and broken envelopes still fall back) and counts
-every bill. The corrected baseline over `pearl-log.jsonl` is:
+    pearl-log.jsonl: 1767 bills, 0 unreadable lines
+      prompt   up         37,657,070  (cached 35,375,104, 93.9%)
+      answer   down        1,284,167  (thinking 927,835)
+      wait     ms         19,928,435  over 1,767 rounds
+      ttft     ms          5,901,159  over 1,586 measured rounds (mean 3,721 ms)
+      decode   tpot              5.83  ms/token over 1,151,263 tokens (171.5 tok/s)
+      rows                        66  (26.8 rounds/row)
+      total tokens        38,941,237
 
-    pearl-log.jsonl: 1726 bills, 0 unreadable lines
-      prompt   up         37,096,755  (cached 34,862,080, 94.0%)
-      answer   down        1,267,005  (thinking 919,674)
-      wait     ms         19,419,973  over 1,726 rounds
-      ttft     ms          5,770,756  over 1,545 measured rounds (mean 3,735 ms)
-      decode   tpot              5.84  ms/token over 1,134,101 tokens (171.2 tok/s)
-      rows                        62  (27.8 rounds/row)
-      total tokens        38,363,760
+Baseline and after are identical. No prompt, fold, handover or round policy was
+changed in this pass, and no new model calls were made, so the same log yields
+the same bill. The 181 bills without streaming timing are excluded from `ttft`
+and `tpot` rather than counted as zero. The tokens are 93.9% cache-served, so
+any future prompt change must be read against the 6.1% that was new.
 
-After: identical. No prompt, fold, handover or round policy was changed in this
-pass, and no new model calls were made, so the same log yields the same bill.
-The 181 bills without streaming timing are excluded from `ttft` and `tpot`
-rather than counted as zero. The tokens are 94.0% cache-served, so any future
-prompt change must be read against the 6.0% that was new.
-
-## 4. Code volume — `make size`
+## 5. Code volume — `make size`
 
     make size
     git ls-files --cached --others --exclude-standard '*.rs' | xargs wc -l
 
-Baseline: `make size` reported 100 files and 23,067 significant lines; all
-Rust files (including `ci/tools`) were 32,685 lines across 106 files. After:
-105 files and 23,814 significant lines; all Rust files 33,585 lines across 111
-files. The −50% target (≤ 11,533 significant lines) was **missed** by a wide
-margin: the tree grew 3.2%.
+Baseline: `make size` reported 113 files and 40,970 significant lines; all
+Rust files were 53,007 lines across 119 files. After: 113 files and 41,776
+significant lines; all Rust files 54,040 lines across 119 files. The −50%
+target was **missed**: the tree grew 2.0% by significant lines (1.9% for all
+`.rs`).
 
-Why: the pass added `crates/pearl-ui/src/paint.rs` (435 lines) to replace the
-widget path on the hot surface, plus four `gwt!` story files (650 lines) that
-pin the new mechanisms and the edge cases they fix; the optimizations in
-tracked files are a net +256 lines, mostly the replay plan and the pack guard.
-Reaching −50% would require deleting half the product's existing mechanisms,
-which is a different task from making this system faster. No duplicate
-mechanism was introduced: there is one painter, one replay plan, one pack
-comparison and one status read.
+Why: the round added 12 `gwt!` stories (376 raw test lines) pinning the new git,
+queue, log and state paths, and 658 raw production lines. Almost all of that
+growth is in the new filesystem worktree reader and commit path
+(`pearl-git/src/worktree.rs`, +315 net), the one-pass queue grouping and index
+(`pearl-core/src/queue.rs`, +128 net), and the cached/one-pass log and runner
+facts. The optimizations inside those files are mostly rewrites that keep the
+same mechanisms; no second mechanism was introduced. Reaching −50% would mean
+deleting half the product's existing behavior, which is a different task from
+making it faster.
 
-## 5. JSONL size
+## 6. JSONL size
 
     wc -lc pearl-log.jsonl pearl-state.jsonl
     cp pearl-log.jsonl /tmp/compact-demo.jsonl
     target/release/pearl compact --log /tmp/compact-demo.jsonl
 
 The recorded log is append-only, so the file on disk did not change during the
-pass: 7,775 lines / 8,422,099 bytes, with `pearl-state.jsonl` at 4 lines /
-7,561 bytes. Two measurements show the mechanism:
+pass: 7,955 lines / 8,592,139 bytes, with `pearl-state.jsonl` at 65 lines /
+49,870 bytes. Repacking a copy drops the file to 7,486,701 bytes across 7,895
+lines, 13% smaller for the same recorded work (`compact` drops queue snapshots
+by contract). The log is larger than in the previous report because it is the
+live append-only record, not because this pass added entries.
 
-- **Pack guard** (`crates/pearl-log/src/entry.rs`): 61 entries in the recorded
-  log had been stored larger than their plain text under the old
-  deflate-length comparison, 17,797 excess bytes. `pack` now keeps the `z1:`
-  envelope only when the whole stored string is shorter than plain, so no new
-  entry can expand (ADR 144). A fixture with barely-compressible text fails
-  without the guard and passes with it.
-- **Repack** (`pearl compact` on a copy): the file goes from 8,422,099 to
-  7,316,661 bytes. `compact` drops queue snapshots by contract (60 entries,
-  161,347 bytes); for the same 7,715 conversation entries, bytes fall from
-  8,260,752 to 7,316,661, which is 11.4% smaller for the same recorded work.
-
-The target "smaller JSONL" is met on the repack path and guaranteed for future
-writes; comparing the untouched append-only file against itself cannot show a
-change.
-
-## 6. Checks
+## 7. Checks
 
     make lint
     make test
 
-Baseline: `make lint` reported `OK: 0 warning(s)`; `make test` reported 357
-passed in 63.710 s. After: `make lint` reported 0 warnings; `make test`
-reported 366 passed in 62.428 s. The nine new tests are the `gwt!` stories added with the
-mechanisms (three in `pearl-core`, two in `pearl-runner`, two in `pearl-ui`, two
-in `pearl-log`).
+Baseline: `make lint` reported `OK: 0 warning(s)`; `make test` reported 597
+passed in 31.757 s (nextest summary; 32.51 s wall). After: `make lint` reported
+0 warnings; `make test` reported 609 passed in 27.795 s (28.50 s wall), a 12.5%
+reduction in nextest time with 12 more tests. The new stories are three in
+`pearl-core` (state revision and filtered multi-line views), seven in
+`pearl-git` (filesystem HEAD reads, packed refs, linked worktrees, identity and
+line branches), one in `pearl-log` (a launch plus a fold read in one pass) and
+one in `pearl` (a late write after a row commits). No test was deleted.
