@@ -1445,3 +1445,62 @@ fn given_running_and_queued_rows_when_the_running_clock_is_read_then_only_runnin
         "running rows were not summed on the running clock"
     );
 }
+
+#[rstest]
+fn given_interleaved_lines_when_focus_steps_then_it_moves_one_displayed_row() {
+    let mut q = Queue::new();
+    let default = q.default_line();
+    let other = q.add_line(Line::new(
+        "other",
+        "/r",
+        "/r-other",
+        "pearl/other",
+        "",
+        true,
+    ));
+    let (other_first, _) = q
+        .place(
+            Request::task("other first").with_line(other),
+            Position::Last,
+        )
+        .unwrap();
+    let (default_first, _) = q
+        .place(
+            Request::task("default first").with_line(default),
+            Position::Last,
+        )
+        .unwrap();
+    let (default_second, _) = q
+        .place(
+            Request::task("default second").with_line(default),
+            Position::Last,
+        )
+        .unwrap();
+    assert_eq!(
+        q.shown_ids(RowsShown::All),
+        vec![default_first, default_second, other_first],
+        "display order groups rows by line"
+    );
+
+    q.focus_on(default_first).unwrap();
+    assert_eq!(
+        q.focus_step_in(RowsShown::All, 1),
+        Some(default_second),
+        "one Down skipped a displayed row"
+    );
+    assert_eq!(
+        q.focus_step_in(RowsShown::All, 1),
+        Some(other_first),
+        "the next Down did not reach the last displayed row"
+    );
+    assert_eq!(
+        q.focus_step_in(RowsShown::All, -1),
+        Some(default_second),
+        "one Up skipped a displayed row"
+    );
+    assert_eq!(
+        q.focus_step_in(RowsShown::All, -1),
+        Some(default_first),
+        "the next Up did not return to the first displayed row"
+    );
+}

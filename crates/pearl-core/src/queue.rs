@@ -2397,7 +2397,10 @@ impl Tree {
         };
         let mut counts = vec![0usize; ranks.len()];
         let mut total = 0usize;
-        let mut current_at = None;
+        // The cursor's line rank and its offset within that line's bucket.
+        // Raw insertion order is not display order: lines are ranked, so the
+        // two only agree when every row is on one line.
+        let mut current = None;
         for id in &self.order {
             let Some(node) = self.nodes.get(id) else {
                 continue;
@@ -2406,7 +2409,7 @@ impl Tree {
                 continue;
             };
             if self.focus == Some(*id) {
-                current_at = Some((rank, counts[rank], total));
+                current = Some((rank, counts[rank]));
             }
             counts[rank] += 1;
             total += 1;
@@ -2414,18 +2417,19 @@ impl Tree {
         if total == 0 {
             return None;
         }
-        let target_at = match current_at {
-            Some((_, _, at)) => (at as isize + delta).clamp(0, total as isize - 1) as usize,
+        let position = match current {
+            Some((rank, within)) => counts[..rank].iter().sum::<usize>() + within,
             None if delta >= 0 => 0,
             None => total - 1,
         };
+        let target_at = (position as i128 + delta as i128).clamp(0, total as i128 - 1) as usize;
         let mut before = 0usize;
-        for rank in 0..counts.len() {
-            if counts[rank] == 0 {
+        for (rank, &count) in counts.iter().enumerate() {
+            if count == 0 {
                 continue;
             }
-            if target_at >= before + counts[rank] {
-                before += counts[rank];
+            if target_at >= before + count {
+                before += count;
                 continue;
             }
             let want = target_at - before;
