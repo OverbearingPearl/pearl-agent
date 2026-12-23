@@ -3160,6 +3160,14 @@ fn skipped(entry: &Entry, newest_system: Option<u64>) -> bool {
 /// built while a round runs, so a line cannot be poisoned by a round whose
 /// results landed in a different order from its calls.
 fn normalize_tool_pairs(messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
+    // Most rounds carry no calls at all. Normalizing those would copy every
+    // message into a second vector only to move it back unchanged.
+    if messages
+        .iter()
+        .all(|message| message.role != Role::Tool && message.tool_calls.is_empty())
+    {
+        return messages;
+    }
     let mut out = Vec::with_capacity(messages.len());
     let mut iter = messages.into_iter().peekable();
     while let Some(message) = iter.next() {
@@ -3262,7 +3270,11 @@ pub fn replay(entries: &[Entry]) -> Vec<ChatMessage> {
             }
         }
     }
-    normalize_tool_pairs(messages)
+    if asked.is_empty() {
+        messages
+    } else {
+        normalize_tool_pairs(messages)
+    }
 }
 
 /// The same replay, taking ownership of entries so their text moves into the
@@ -3313,7 +3325,11 @@ pub fn replay_owned(entries: Vec<Entry>) -> Vec<ChatMessage> {
             }
         }
     }
-    normalize_tool_pairs(messages)
+    if asked.is_empty() {
+        messages
+    } else {
+        normalize_tool_pairs(messages)
+    }
 }
 
 /// One ordinary text message, with its pictures and the note for any picture
