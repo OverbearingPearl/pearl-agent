@@ -1,14 +1,14 @@
 ---
 name: halve
-description: Re-establish the baseline from the current state, then halve code volume, latency, startup time, resource use, jank, token cost and the JSONL log, with docs, glossary and tests updated in the same pass.
+description: Re-establish the baseline from the current state, then halve code volume, latency, startup time, resource use, jank, token cost, the JSONL log and `make test` time, with docs, glossary and tests updated in the same pass.
 ---
 
 # Halve the system
 
 Use when the task asks for a whole-system efficiency pass: half the code, half
-the cost, half the startup wait, half the resources, twice the speed and
-smoothness, a smaller log. Every axis is a promise with a number behind it, not
-a direction.
+the cost, half the startup wait, half the test time, half the resources, twice
+the speed and smoothness, a smaller log. Every axis is a promise with a number
+behind it, not a direction.
 
 ## 1. Re-establish the baseline first
 
@@ -35,7 +35,13 @@ number. Record the command and the number for each axis:
   per round, from the log.
 - **JSONL size**: bytes and entry count for the same recorded work, and the
   index and state journal beside it.
-- **Checks**: `make test` count and wall time, `make lint` state.
+- **Checks**: `make lint` state.
+- **Test time**: `time make test` -- wall time and passed count on the same
+  host after a warm build, with the sample stated (median of repeated runs; say
+  whether nextest ran). Name the slowest stories and the per-crate split from
+  `cargo nextest run --workspace --timings` so the baseline points at the few
+  minutes that can actually be cut. Record build time separately from test time
+  when the gate spends most of its minutes compiling.
 
 If an axis has no meter yet, build the smallest reading first and put it in the
 baseline. Keep the baseline in a scratch note; every later number is read
@@ -46,13 +52,15 @@ against it.
 1. **Code volume −50%**.
 2. **Speed +50%**: `ttft`, `tpot`, whole-answer time, and anything else the
    work waits on.
-3. **Startup −50%**: cold launch, warm launch and reopen, from process start
+3. **Test time −50%**: `make test` from start to the last line, with the story
+   count no lower than the baseline and the whole gate still green.
+4. **Startup −50%**: cold launch, warm launch and reopen, from process start
    to the first frame the person can act on.
-4. **Resource use −50%**: no memory leaks, no short-lived spikes, a low level
+5. **Resource use −50%**: no memory leaks, no short-lived spikes, a low level
    kept throughout.
-5. **Smoothness +50%**: no jank is tolerated at all.
-6. **Token cost −50%**.
-7. **JSONL log smaller**: cut its size further for the same work.
+6. **Smoothness +50%**: no jank is tolerated at all.
+7. **Token cost −50%**.
+8. **JSONL log smaller**: cut its size further for the same work.
 
 One axis moving at the expense of another does not count. Re-measure after each
 round of change and compare against the baseline.
@@ -88,6 +96,37 @@ Means include, but are not limited to:
   frequency, scope and technique. Narrow per-change stories (`gwt!` in
   `crates/<unit>/tests/`); the whole `make test` before settling; never re-run
   the world every round.
+
+### Test time
+
+The same wall clock as `make test`, from start to the last line, including the
+build the gate pays for. Cut the work, never the coverage.
+
+- **Measure at story level first**: the slowest stories and the per-crate build
+  split name the few minutes worth cutting. A suite that waits on one test
+  binary, one fixture or one lock is not made faster by revisiting the fast
+  stories.
+- **Remove waiting**: replace fixed sleeps, polling loops and retry backoff with
+  a condition wait, a channel or a controlled clock; a timeout is for failing
+  fast, not for pacing. A story waiting for an event waits on the event.
+- **Share expensive setup**: build a repository, log, home directory, binary or
+  price catalog once per test binary (fixture, `OnceLock`, seed copied on write)
+  and let each story take the state its assertion needs. Never re-walk the
+  workspace or rebuild the same tree per story.
+- **Parallelise the suite**: read the scheduler before the code. A thread cap or
+  serial override chosen for one platform throttles the others -- this repo's
+  `.config/nextest.toml` runs every platform at `test-threads = 2` for Windows
+  process startup; scope such a cap per platform or per test group, bind ports
+  to 0, give each story its own temp directory, and split a binary whose long
+  tail serialises the run into groups that can go side by side. Keep a global
+  lock only where the story claims a shared machine resource.
+- **Compile less for the gate**: fewer test-only crates and targets, lighter
+  test dependencies, nothing generated on the gate's rebuild path, one shared
+  build. Time the gate warm and from a build; it pays both.
+- **Never buy time with coverage**: no story deleted, skipped, ignored,
+  weakened or left out of the gate; no timeout shortened until a loaded machine
+  flakes. Add the stories the change needs first, and keep the passed count at
+  or above the baseline.
 
 ### Startup
 
@@ -188,8 +227,9 @@ Means include, but are not limited to:
 
 - Update every claim the change moves: `README.md` and `README.zh-CN.md` in
   sync, section for section, same commit; `docs/architecture.md`;
-  `docs/roadmap.md`; an ADR (`scripts/adr new "Title"`) for each decision that
-  changes a mechanism.
+  `docs/roadmap.md`; `docs/perf.md` with the before and after number, command
+  and sample for every axis, test time included; an ADR (`scripts/adr new
+  "Title"`) for each decision that changes a mechanism.
 - **Glossary** (`docs/glossary.md`) keeps up with the code: remove every term
   no longer used, add every new term and every term a reader must know, one
   word for one thing. When the ecosystem's word would import a claim PEARL
@@ -201,10 +241,14 @@ Means include, but are not limited to:
   in `crates/pearl/tests/`. A story asserts what the person observes, fails
   without the feature, and has one `when`. Cover each new meter and each
   mechanism you changed. `rstest` stays for fixtures and `#[case]` tables.
+  A faster suite keeps every story and its assertion: a test-time change is
+  proved by the before and after command, sample and count, not by a smaller
+  run.
 - `make lint` and `make test` are green before the row settles.
 
 ## 4. Report the comparison
 
 Give the baseline and the after number for every axis, with the command that
-produced each. A target that was missed says its number and why; a target
+produced each; for test time state the sample, the passed count and whether
+nextest ran. A target that was missed says its number and why; a target
 without a measurement was not reached.
