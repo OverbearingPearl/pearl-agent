@@ -130,10 +130,20 @@ pub fn discover(workspace_root: &Path) -> Option<Repository> {
     require(workspace_root).ok()
 }
 
+/// Whether `dir` is a checkout top level, read from its `.git` entry without
+/// starting git. A vanished worktree and a plain directory both answer false;
+/// anything unusual falls through to `discover`.
+pub fn is_checkout(dir: &Path) -> bool {
+    dir.is_dir() && (dir.join(".git").is_dir() || checkout_git_dir(dir).is_some())
+}
+
 impl Repository {
     /// The user's current branch, named as `git branch` shows it; detached
     /// HEAD falls back to the short commit.
     pub fn current_branch(&self) -> Option<String> {
+        if let Some(name) = read_branch(&self.root) {
+            return Some(name);
+        }
         let out = git(&self.root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok()?;
         if out.status.success() {
             let name = text(&out);
@@ -150,8 +160,143 @@ impl Repository {
     }
 }
 
+/// A checkout's git directory, read from `.git` without starting git.
+///
+/// A normal checkout keeps `.git` as a directory; a linked worktree or a
+/// submodule keeps a `.git` file naming the directory that holds its `HEAD`
+/// and operation state. `None` means the layout is not one of those, so the
+/// caller falls back to asking git (which also handles an enclosing
+/// repository when `dir` is below its top).
+fn checkout_git_dir(dir: &Path) -> Option<PathBuf> {
+    let dot = dir.join(".git");
+    if dot.is_dir() {
+        return Some(dot);
+    }
+    let body = std::fs::read_to_string(&dot).ok()?;
+    let rest = body.trim().strip_prefix("gitdir:")?.trim();
+    if rest.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(rest);
+    let gitdir = if path.is_absolute() {
+        path
+    } else {
+        dir.join(path)
+    };
+    gitdir.is_dir().then_some(gitdir)
+}
+
+/// The shared git directory of a checkout: the directory itself for a normal
+/// repository, or the `commondir` a linked worktree names.
+fn shared_git_dir(gitdir: &Path) -> PathBuf {
+    if let Ok(body) = std::fs::read_to_string(gitdir.join("commondir")) {
+        let name = body.trim();
+        if !name.is_empty() {
+            let path = PathBuf::from(name);
+            let path = if path.is_absolute() {
+                path
+            } else {
+                gitdir.join(path)
+            };
+            return std::fs::canonicalize(&path).unwrap_or(path);
+        }
+    }
+    gitdir.to_path_buf()
+}
+
+fn is_commit_id(text: &str) -> bool {
+    (text.len() == 40 || text.len() == 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+enum RefRead {
+    Commit(String),
+    Missing,
+    Unreadable,
+}
+
+/// Resolve a ref by reading loose refs and then `packed-refs`, so ordinary
+/// reads do not pay for a git process. `Unreadable` hands the question back to
+/// git.
+fn read_ref(gitdir: &Path, shared: &Path, name: &str, depth: u8) -> RefRead {
+    if depth > 4 || name.is_empty() {
+        return RefRead::Unreadable;
+    }
+    for base in [gitdir, shared] {
+        let path = base.join(name);
+        if let Ok(body) = std::fs::read_to_string(&path) {
+            let body = body.trim();
+            if let Some(target) = body.strip_prefix("ref:") {
+                return read_ref(gitdir, shared, target.trim(), depth + 1);
+            }
+            return if is_commit_id(body) {
+                RefRead::Commit(body.to_string())
+            } else {
+                RefRead::Unreadable
+            };
+        }
+    }
+    for base in [shared, gitdir] {
+        let Ok(body) = std::fs::read_to_string(base.join("packed-refs")) else {
+            continue;
+        };
+        for line in body.lines() {
+            if line.starts_with('#') || line.starts_with('^') {
+                continue;
+            }
+            let mut parts = line.split_whitespace();
+            let (Some(sha), Some(found)) = (parts.next(), parts.next()) else {
+                continue;
+            };
+            if found == name {
+                return if is_commit_id(sha) {
+                    RefRead::Commit(sha.to_string())
+                } else {
+                    RefRead::Unreadable
+                };
+            }
+        }
+    }
+    RefRead::Missing
+}
+
+/// `HEAD` read from the filesystem: `Some(Some(sha))` is a commit,
+/// `Some(None)` an unborn branch, and `None` a layout worth asking git about.
+fn read_head(dir: &Path) -> Option<Option<String>> {
+    let gitdir = checkout_git_dir(dir)?;
+    let body = std::fs::read_to_string(gitdir.join("HEAD")).ok()?;
+    let body = body.trim();
+    if let Some(target) = body.strip_prefix("ref:") {
+        let shared = shared_git_dir(&gitdir);
+        return match read_ref(&gitdir, &shared, target.trim(), 0) {
+            RefRead::Commit(sha) => Some(Some(sha)),
+            RefRead::Missing => Some(None),
+            RefRead::Unreadable => None,
+        };
+    }
+    is_commit_id(body).then(|| Some(body.to_string()))
+}
+
+/// The branch named by `HEAD` when it is a local branch, or the short commit
+/// when it is detached. `None` hands the question back to git.
+fn read_branch(dir: &Path) -> Option<String> {
+    let gitdir = checkout_git_dir(dir)?;
+    let body = std::fs::read_to_string(gitdir.join("HEAD")).ok()?;
+    let body = body.trim();
+    if let Some(target) = body.strip_prefix("ref:") {
+        let name = target.trim().strip_prefix("refs/heads/")?;
+        return (!name.is_empty()).then(|| name.to_string());
+    }
+    is_commit_id(body).then(|| body[..7].to_string())
+}
+
 /// The `HEAD` commit of a checkout, or `None` before its first commit.
 pub fn head_sha(dir: &Path) -> Option<String> {
+    if !dir.is_dir() {
+        return None;
+    }
+    if let Some(head) = read_head(dir) {
+        return head;
+    }
     let out = git(dir, &["rev-parse", "--verify", "HEAD^{commit}"]).ok()?;
     if !out.status.success() {
         return None;
@@ -164,6 +309,9 @@ pub fn head_sha(dir: &Path) -> Option<String> {
 /// them: a row commits through its own tool or in a shell, and the branch is
 /// the one record of what the row's work came to.
 pub fn commits_since(dir: &Path, before: &str) -> u32 {
+    if head_sha(dir).as_deref() == Some(before) {
+        return 0;
+    }
     let range = format!("{before}..HEAD");
     let Ok(out) = git(dir, &["rev-list", "--count", &range]) else {
         return 0;
@@ -299,25 +447,43 @@ fn clip_text(text: &str, limit: usize) -> String {
 
 /// Whether a checkout has a merge or a rebase in progress.
 pub fn in_merge(dir: &Path) -> bool {
+    if let Some(gitdir) = checkout_git_dir(dir) {
+        return gitdir.join("MERGE_HEAD").exists() || rebase_in_progress(&gitdir);
+    }
     let Ok(out) = git(dir, &["rev-parse", "--verify", "-q", "MERGE_HEAD"]) else {
         return false;
     };
     if out.status.success() {
         return true;
     }
-    rebasing(dir)
+    rebasing_git(dir)
+}
+
+/// Whether operation state under a checkout's git directory says a rebase is
+/// stopped part-way.
+fn rebase_in_progress(gitdir: &Path) -> bool {
+    gitdir.join("rebase-merge").exists() || gitdir.join("rebase-apply").exists()
 }
 
 /// Whether a rebase is stopped part-way in a checkout.
 fn rebasing(dir: &Path) -> bool {
-    let Ok(out) = git(dir, &["rev-parse", "--git-path", "rebase-merge"]) else {
-        return false;
-    };
-    let path = text(&out);
-    if path.is_empty() {
-        return false;
+    if let Some(gitdir) = checkout_git_dir(dir) {
+        return rebase_in_progress(&gitdir);
     }
-    Path::new(&path).exists() || dir.join(&path).exists()
+    rebasing_git(dir)
+}
+
+fn rebasing_git(dir: &Path) -> bool {
+    for name in ["rebase-merge", "rebase-apply"] {
+        let Ok(out) = git(dir, &["rev-parse", "--git-path", name]) else {
+            continue;
+        };
+        let path = text(&out);
+        if !path.is_empty() && (Path::new(&path).exists() || dir.join(&path).exists()) {
+            return true;
+        }
+    }
+    false
 }
 
 /// The paths a merge still has in conflict, relative to the checkout's top
@@ -422,6 +588,9 @@ pub fn sync_from_main(worktree_root: &Path, main_root: &Path) -> io::Result<Sync
     let Some(main_head) = head_sha(main_root) else {
         return Ok(SyncOutcome::UpToDate);
     };
+    if head_sha(worktree_root).as_deref() == Some(main_head.as_str()) {
+        return Ok(SyncOutcome::UpToDate);
+    }
     let contains = git(
         worktree_root,
         &["merge-base", "--is-ancestor", &main_head, "HEAD"],

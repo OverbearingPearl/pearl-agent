@@ -7,7 +7,7 @@
 use pearl_git::testkit::{commit_count, git, git_out, repo, repo_ignoring, worktree};
 use pearl_git::worktree::{
     CommitOutcome, MergeOutcome, SyncOutcome, change_summary, commit_paths, commit_worktree,
-    conflict_paths, dirty_paths, discover, head_sha, in_merge, merge_into_main,
+    conflict_paths, dirty_paths, discover, head_sha, in_merge, is_checkout, merge_into_main,
     release_line_worktree, require, sync_from_main,
 };
 use rstest::rstest;
@@ -48,6 +48,55 @@ fn given_a_repository_when_discovered_then_its_root_and_branch_are_read() {
     );
     let sha = head_sha(dir.path()).unwrap();
     assert_eq!(sha.len(), 40, "head is not a full commit id: {sha}");
+}
+
+#[rstest]
+fn given_packed_refs_when_head_is_read_then_the_same_commit_is_named() {
+    let dir = repo();
+    let before = git(dir.path(), &["rev-parse", "HEAD"]);
+    git(dir.path(), &["pack-refs", "--all"]);
+    assert_eq!(head_sha(dir.path()).as_deref(), Some(before.as_str()));
+    assert_eq!(
+        discover(dir.path()).unwrap().current_branch().as_deref(),
+        Some("main")
+    );
+    assert!(is_checkout(dir.path()));
+}
+
+#[rstest]
+fn given_an_unborn_repository_when_head_is_read_then_there_is_none() {
+    let dir = TempDir::new().unwrap();
+    git(dir.path(), &["init", "-q", "-b", "main"]);
+    assert_eq!(head_sha(dir.path()), None);
+    assert!(is_checkout(dir.path()));
+}
+
+#[rstest]
+fn given_a_plain_directory_when_asked_if_it_is_a_checkout_then_it_is_not() {
+    let dir = TempDir::new().unwrap();
+    assert!(!is_checkout(dir.path()));
+}
+
+#[rstest]
+fn given_a_linked_worktree_when_its_head_is_read_then_it_matches_git() {
+    let dir = repo();
+    let wt = worktree(&dir, "line");
+    let expect = git(&wt, &["rev-parse", "HEAD"]);
+    assert_eq!(head_sha(&wt).as_deref(), Some(expect.as_str()));
+    assert_eq!(
+        discover(&wt).unwrap().current_branch().as_deref(),
+        Some("line")
+    );
+    std::fs::write(wt.join("a.txt"), "line work").unwrap();
+    git(&wt, &["commit", "-qam", "line work"]);
+    let expect = git(&wt, &["rev-parse", "HEAD"]);
+    assert_eq!(head_sha(&wt).as_deref(), Some(expect.as_str()));
+    git(&wt, &["checkout", "-q", "--detach"]);
+    assert_eq!(
+        discover(&wt).unwrap().current_branch().as_deref(),
+        Some(&expect[..7])
+    );
+    std::fs::remove_dir_all(&wt).ok();
 }
 
 #[rstest]
