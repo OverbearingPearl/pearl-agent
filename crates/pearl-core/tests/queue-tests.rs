@@ -1561,6 +1561,21 @@ fn given_interleaved_lines_when_focus_steps_then_it_moves_one_displayed_row() {
         vec![default_first, default_second, other_first],
         "display order groups rows by line"
     );
+    assert_eq!(
+        q.position_in(RowsShown::All, default_first),
+        Some(1),
+        "a row's displayed position must count its line's header"
+    );
+    assert_eq!(
+        q.position_in(RowsShown::All, default_second),
+        Some(2),
+        "a row's position must count the rows ahead of it on its line"
+    );
+    assert_eq!(
+        q.position_in(RowsShown::All, other_first),
+        Some(4),
+        "a row on a later line must count every earlier header and row"
+    );
 
     q.focus_on(default_first).unwrap();
     assert_eq!(

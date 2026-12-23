@@ -316,12 +316,18 @@ impl<'a> ViewRows<'a> {
 
     pub fn line(&self, id: NodeId) -> Option<&'a Line> {
         let at = self.tree.nodes.get(&id)?.line.or(self.tree.default_line)?;
+        if self.tree.lines.len() <= 1 {
+            return self.tree.lines.first().filter(|line| line.id == at);
+        }
         self.line_by_id.get(&at).copied()
     }
 
     /// The work line a row belongs to, when the node is already in hand.
     pub fn line_of(&self, node: &Node) -> Option<&'a Line> {
         let at = node.line.or(self.tree.default_line)?;
+        if self.tree.lines.len() <= 1 {
+            return self.tree.lines.first().filter(|line| line.id == at);
+        }
         self.line_by_id.get(&at).copied()
     }
 
@@ -382,7 +388,11 @@ impl Queue {
         let guard = self.tree();
         let tree: &Tree = &guard;
         let ids = tree.visible_ids();
-        let line_by_id = tree.lines.iter().map(|line| (line.id, line)).collect();
+        let line_by_id = if tree.lines.len() <= 1 {
+            std::collections::HashMap::new()
+        } else {
+            tree.lines.iter().map(|line| (line.id, line)).collect()
+        };
         read(ViewRows {
             tree,
             ids,
@@ -2567,26 +2577,23 @@ impl Tree {
         self.list_epoch = self.list_epoch.wrapping_add(1);
     }
 
-    /// The fixed lines in display order, each with its rank. The default line
-    /// comes first, then the rest as they were added.
-    fn line_ranks(&self) -> std::collections::HashMap<NodeId, usize> {
-        let mut ranks = std::collections::HashMap::with_capacity(self.lines.len());
-        let mut at = 0usize;
+    /// The fixed lines in display order: the default line first, then the
+    /// rest as they were added. The list is small, so one ordered vector beats
+    /// building a rank map on every read.
+    fn ordered_lines(&self) -> Vec<NodeId> {
+        let mut ordered = Vec::with_capacity(self.lines.len());
         if let Some(default) = self
             .default_line
             .filter(|id| self.lines.iter().any(|line| line.id == *id))
         {
-            ranks.insert(default, at);
-            at += 1;
+            ordered.push(default);
         }
         for line in &self.lines {
-            if Some(line.id) == self.default_line {
-                continue;
+            if Some(line.id) != self.default_line {
+                ordered.push(line.id);
             }
-            ranks.insert(line.id, at);
-            at += 1;
         }
-        ranks
+        ordered
     }
 
     /// Whether a line has at least one row running right now.
@@ -2631,22 +2638,53 @@ impl Tree {
         }
         match scope {
             RowsShown::All => true,
-            RowsShown::NonEmpty => self.line_has_rows(line) || self.is_pinned_line(line),
-            RowsShown::Running => self.line_has_running(line) || self.is_pinned_line(line),
+            _ if self.is_pinned_line(line) => true,
+            RowsShown::NonEmpty => self.line_has_rows(line),
+            RowsShown::Running => self.line_has_running(line),
         }
     }
 
     /// The shown line ids, default first and then in declaration order.
     fn shown_lines_in(&self, scope: RowsShown) -> Vec<NodeId> {
-        let ranks = self.line_ranks();
-        let mut shown: Vec<(usize, NodeId)> = self
-            .lines
-            .iter()
-            .filter(|line| self.line_shown_in(scope, line.id))
-            .filter_map(|line| ranks.get(&line.id).map(|rank| (*rank, line.id)))
-            .collect();
-        shown.sort_by_key(|(rank, _)| *rank);
-        shown.into_iter().map(|(_, id)| id).collect()
+        let ordered = self.ordered_lines();
+        if scope == RowsShown::All {
+            return ordered;
+        }
+        // One pass over the rows tells every line whether it qualifies, rather
+        // than asking each line to walk the whole tree.
+        let mut has_rows = vec![false; ordered.len()];
+        let mut running = vec![false; ordered.len()];
+        for node in self.nodes.values() {
+            let Some(line) = node.line.or(self.default_line) else {
+                continue;
+            };
+            let Some(at) = ordered.iter().position(|held| *held == line) else {
+                continue;
+            };
+            has_rows[at] = true;
+            if node.state == NodeState::Running {
+                running[at] = true;
+            }
+        }
+        let default = self.default_line_in();
+        let focus_line = self.focus_line;
+        let focus_owned = self.focus.and_then(|id| self.line_of_node(id));
+        ordered
+            .into_iter()
+            .enumerate()
+            .filter_map(|(at, line)| {
+                let qualifies = match scope {
+                    RowsShown::All => true,
+                    RowsShown::NonEmpty => has_rows[at],
+                    RowsShown::Running => running[at],
+                };
+                (qualifies
+                    || Some(line) == default
+                    || Some(line) == focus_line
+                    || Some(line) == focus_owned)
+                    .then_some(line)
+            })
+            .collect()
     }
 
     /// Whether `node` is shown under `scope`.
@@ -2680,15 +2718,10 @@ impl Tree {
     fn position_in(&self, scope: RowsShown, id: NodeId) -> Option<usize> {
         let target = self.nodes.get(&id)?;
         let target_line = target.line.or(self.default_line)?;
-        let ranks = self.line_ranks();
-        let target_rank = *ranks.get(&target_line)?;
-        let shown: std::collections::HashSet<NodeId> =
-            self.shown_lines_in(scope).into_iter().collect();
-        if !shown.contains(&target_line) {
-            return None;
-        }
+        let shown = self.shown_lines_in(scope);
+        let target_at = shown.iter().position(|line| *line == target_line)?;
         let multi = self.lines.len() > 1;
-        let mut counts: std::collections::HashMap<NodeId, usize> = std::collections::HashMap::new();
+        let mut before = if multi { target_at } else { 0 };
         let mut within = 0usize;
         let mut seen = false;
         for row in &self.order {
@@ -2701,47 +2734,29 @@ impl Tree {
             if !shown.contains(&line) {
                 continue;
             }
-            *counts.entry(line).or_default() += 1;
             if line == target_line {
                 if *row == id {
                     seen = true;
                 } else if !seen {
                     within += 1;
                 }
+            } else if shown[..target_at].contains(&line) {
+                before += 1;
             }
         }
-        if !seen {
-            return None;
-        }
-        let mut before = 0usize;
-        for line in &shown {
-            let rank = *ranks.get(line)?;
-            if rank < target_rank {
-                before += counts.get(line).copied().unwrap_or(0) + usize::from(multi);
-            }
-        }
-        Some(before + usize::from(multi) + within)
+        seen.then_some(before + usize::from(multi) + within)
     }
 
     /// Step the cursor by `delta` through the displayed order without
     /// materialising it. In a multi-line queue every shown line contributes its
     /// header as one item, then its rows; a single-line queue has no header.
     fn step_shown_in(&self, scope: RowsShown, delta: isize) -> Option<NodeId> {
-        let ranks = self.line_ranks();
-        if ranks.is_empty() {
+        let shown = self.shown_lines_in(scope);
+        if shown.is_empty() {
             return None;
         }
-        let n = ranks.len();
-        let mut line_by_rank: Vec<Option<NodeId>> = vec![None; n];
-        for line in &self.lines {
-            if let Some(&rank) = ranks.get(&line.id) {
-                line_by_rank[rank] = Some(line.id);
-            }
-        }
-        let shown: std::collections::HashSet<NodeId> =
-            self.shown_lines_in(scope).into_iter().collect();
         let multi = self.lines.len() > 1;
-        let mut counts = vec![0usize; n];
+        let mut counts = vec![0usize; shown.len()];
         let mut current_row = None;
         for id in &self.order {
             let Some(node) = self.nodes.get(id) else {
@@ -2750,39 +2765,30 @@ impl Tree {
             let Some(line) = node.line.or(self.default_line) else {
                 continue;
             };
-            if !shown.contains(&line) {
-                continue;
-            }
-            let Some(&rank) = ranks.get(&line) else {
+            let Some(at) = shown.iter().position(|held| *held == line) else {
                 continue;
             };
             if self.focus == Some(*id) {
-                current_row = Some((rank, counts[rank]));
+                current_row = Some((at, counts[at]));
             }
-            counts[rank] += 1;
+            counts[at] += 1;
         }
-        let mut item_counts = vec![0usize; n];
-        for rank in 0..n {
-            let Some(line) = line_by_rank[rank] else {
-                continue;
-            };
-            if shown.contains(&line) {
-                item_counts[rank] = counts[rank] + usize::from(multi);
-            }
-        }
+        let item_counts: Vec<usize> = counts
+            .iter()
+            .map(|count| count + usize::from(multi))
+            .collect();
         let total: usize = item_counts.iter().sum();
         if total == 0 {
             return None;
         }
         let current_pos = if let Some(line) = self.focus_line {
-            line_by_rank
+            shown
                 .iter()
-                .position(|held| *held == Some(line))
-                .filter(|rank| item_counts[*rank] > 0)
-                .map(|rank| item_counts[..rank].iter().sum::<usize>())
+                .position(|held| *held == line)
+                .map(|at| item_counts[..at].iter().sum::<usize>())
         } else {
-            current_row.map(|(rank, within)| {
-                item_counts[..rank].iter().sum::<usize>() + usize::from(multi) + within
+            current_row.map(|(at, within)| {
+                item_counts[..at].iter().sum::<usize>() + usize::from(multi) + within
             })
         };
         let position = match current_pos {
@@ -2799,26 +2805,22 @@ impl Tree {
         };
         let target_at = (position as i128 + delta as i128).clamp(0, total as i128 - 1) as usize;
         let mut before = 0usize;
-        for rank in 0..n {
-            if item_counts[rank] == 0 {
-                continue;
-            }
+        for (at, line) in shown.iter().enumerate() {
             if multi {
                 if target_at == before {
-                    return line_by_rank[rank];
+                    return Some(*line);
                 }
                 before += 1;
             }
-            let count = counts[rank];
+            let count = counts[at];
             if target_at < before + count {
                 let want = target_at - before;
-                let line = line_by_rank[rank]?;
                 let mut seen = 0usize;
                 for id in &self.order {
                     let Some(node) = self.nodes.get(id) else {
                         continue;
                     };
-                    if node.line.or(self.default_line) == Some(line) {
+                    if node.line.or(self.default_line) == Some(*line) {
                         if seen == want {
                             return Some(*id);
                         }
@@ -2856,11 +2858,12 @@ impl Tree {
     }
 
     fn visible_ids(&self) -> Vec<NodeId> {
-        if self.lines.is_empty() {
+        let ordered = self.ordered_lines();
+        if ordered.is_empty() {
             return Vec::new();
         }
-        if self.lines.len() == 1 {
-            let line = self.lines[0].id;
+        if ordered.len() == 1 {
+            let line = ordered[0];
             return self
                 .order
                 .iter()
@@ -2872,8 +2875,7 @@ impl Tree {
                 })
                 .collect();
         }
-        let ranks = self.line_ranks();
-        let mut buckets: Vec<Vec<NodeId>> = (0..ranks.len()).map(|_| Vec::new()).collect();
+        let mut buckets: Vec<Vec<NodeId>> = (0..ordered.len()).map(|_| Vec::new()).collect();
         for id in &self.order {
             let Some(node) = self.nodes.get(id) else {
                 continue;
@@ -2881,8 +2883,8 @@ impl Tree {
             let Some(line) = node.line.or(self.default_line) else {
                 continue;
             };
-            if let Some(&rank) = ranks.get(&line) {
-                buckets[rank].push(*id);
+            if let Some(at) = ordered.iter().position(|held| *held == line) {
+                buckets[at].push(*id);
             }
         }
         let mut out = Vec::with_capacity(self.order.len());
@@ -2894,13 +2896,14 @@ impl Tree {
 
     /// Every task's work line, keyed by the name a log stamps it with.
     fn owners(&self) -> HashMap<String, String> {
-        self.nodes
-            .iter()
-            .filter_map(|(id, node)| {
-                let line = node.line.or(self.default_line)?;
-                Some((id.to_string(), line.to_string()))
-            })
-            .collect()
+        let mut owners = HashMap::with_capacity(self.nodes.len());
+        for (id, node) in &self.nodes {
+            let Some(line) = node.line.or(self.default_line) else {
+                continue;
+            };
+            owners.insert(id.to_string(), line.to_string());
+        }
+        owners
     }
 
     /// The rows whose words may go into a request for `id`: its own line up to
@@ -2909,7 +2912,6 @@ impl Tree {
     /// times. The carrier reads the source; the source never sees the carrier.
     fn context_tasks(&self, id: NodeId) -> std::collections::HashSet<String> {
         const CARRY_HOPS: usize = 2;
-        let rows = self.visible_ids();
         let mut out = std::collections::HashSet::new();
         let mut seen: std::collections::HashSet<NodeId> = std::collections::HashSet::new();
         let mut next = Some((id, CARRY_HOPS));
@@ -2917,15 +2919,20 @@ impl Tree {
             if !seen.insert(row) {
                 continue;
             }
-            let Some(at) = rows.iter().position(|held| *held == row) else {
-                continue;
-            };
             let Some(line) = self.line_of_node(row) else {
                 continue;
             };
-            for held in &rows[..=at] {
-                if self.line_of_node(*held) == Some(line) {
+            // In display order a line's rows keep the order they were placed
+            // in, so the slice up to `row` is one pass over `order`.
+            for held in &self.order {
+                let Some(node) = self.nodes.get(held) else {
+                    continue;
+                };
+                if node.line.or(self.default_line) == Some(line) {
                     out.insert(held.to_string());
+                    if *held == row {
+                        break;
+                    }
                 }
             }
             if hops > 0
