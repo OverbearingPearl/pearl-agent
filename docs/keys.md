@@ -112,7 +112,8 @@ stays conservative.
   `lines +N more · l list`. Below it, the queue shows line groups whose headers
   are selectable rows (`❯ ▾ ⑂ line:rust · ⎇ main · ▣ /work/rust · N row(s)
   serial queue` when the cursor rests there, `  ▾ ⑂ ...` otherwise), with their
-  task rows aligned directly beneath. `Tab` cycles `all lines` (every group on
+  task rows hanging off it under a `↳` that stands in the header's `⑂` column
+  (`❯   ↳ ● title`, the `↳` under the header's `⑂`). `Tab` cycles `all lines` (every group on
   one screen), `non-empty lines` (groups holding rows) and `running lines`
   (groups with a running row), while the default line and the cursor's line
   stay pinned. The footer names the current view. `l` opens the full scrollable

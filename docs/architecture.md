@@ -723,7 +723,8 @@ opens a row only from a block that named its gap.
 The list is flat: no key steps into or out of anything. When more than one
 line exists, each shown line opens with a selectable group header (`❯ ▾ ⑂
 line:name` when the cursor rests on it, `  ▾ ⑂ line:name` otherwise) and its
-task rows align directly under it (`❯ ● title`, `  ● title`); a single line
+task rows hang off it with `↳` in the column the header's `⑂` holds
+(`❯   ↳ ● title`, `    ↳ ● title`); a single line
 needs no header. The cursor walks headers and rows alike, so there is no
 separate "active line": the line under the cursor -- the line of the row it
 rests on, or the line whose header it rests on -- is the line new tasks join,

@@ -1334,14 +1334,16 @@ pub fn worktree_mark(line: &pearl_core::Line) -> String {
 fn row_view(node: &pearl_core::Node, width: usize, focus: Option<pearl_core::NodeId>) -> RowView {
     // The cursor cell is the only mark gutter: there is no `*` column, and
     // the cursor keeps column 0 whether it stands on a line header or on a
-    // row. `↳ ` is what hangs a row off its line -- it sits in the cell the
-    // header's `▾` occupies, so the two align without the hand moving.
+    // row. `↳` is what hangs a row off its line, and the line wears `⑂` for
+    // its worktree, so the two sit in the same column: `❯ ▾ ⑂ line:a` over
+    // `❯   ↳ ● title`. The two cells between the cursor and the mark are the
+    // header's `▾ `, which a row has no fold state to fill.
     let cursor = if Some(node.id) == focus {
         String::from("❯ ")
     } else {
         String::from("  ")
     };
-    let hang = format!("{cursor}↳ ");
+    let hang = format!("{cursor}  ↳ ");
     let badge = badge_of(node, node.held);
     let head_of_row = if badge.is_empty() {
         hang.clone()
@@ -1579,9 +1581,10 @@ fn group_header(line: &pearl_core::Line, rows: usize, cursor: bool) -> Line<'sta
     Line::from(vec![
         Span::styled(
             // Every header keeps the cursor gutter the rows use, so a header
-            // the cursor rests on wears `❯` without moving its `▾` column:
-            // `❯ ▾ ⑂ line:a` and `  ▾ ⑂ line:b` align with each other and with
-            // the task rows' badges.
+            // the cursor rests on wears `❯` without moving its `▾` or `⑂`
+            // column: `❯ ▾ ⑂ line:a` and `  ▾ ⑂ line:b` align with each other,
+            // and their `⑂` stands in the column a task row's `↳` occupies,
+            // so a line's rows read as hanging from its own mark.
             format!("{}▾ ⑂ line:{}", if cursor { "❯ " } else { "  " }, line.name),
             style::strong(),
         ),
