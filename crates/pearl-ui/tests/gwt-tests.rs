@@ -485,3 +485,68 @@ gwt! {
         );
     }
 }
+
+gwt! {
+    given "a settings surface at default effort with no list open"
+    when "the user presses E"
+    then "no list opens and the effort stays where it was" {
+        let settings = pearl_settings::Settings::new("deepseek-chat");
+        let mut app = App::new(Queue::new()).with_settings(settings);
+        let before = app.settings.effort();
+        app.handle_key(key(KeyCode::Char('E')));
+        assert!(
+            app.picker.is_none(),
+            "E still opened a list for a setting that only steps"
+        );
+        assert_eq!(
+            app.settings.effort(),
+            before,
+            "E moved the effort without opening a list"
+        );
+    }
+}
+
+gwt! {
+    given "a settings surface at the default window with no list open"
+    when "the user presses W"
+    then "no list opens and the window stays where it was" {
+        let settings = pearl_settings::Settings::new("deepseek-chat");
+        let mut app = App::new(Queue::new()).with_settings(settings);
+        let before = app.settings.window();
+        app.handle_key(key(KeyCode::Char('W')));
+        assert!(
+            app.picker.is_none(),
+            "W still opened a list for a setting that only steps"
+        );
+        assert_eq!(
+            app.settings.window(),
+            before,
+            "W moved the window without opening a list"
+        );
+    }
+}
+
+gwt! {
+    given "a settings surface at default effort and the default window"
+    when "the user steps the effort with e and sets the window by name with :window"
+    then "the lower-case step and the config line still reach the ladder the lists offered" {
+        let settings = pearl_settings::Settings::new("deepseek-chat");
+        let mut app = App::new(Queue::new()).with_settings(settings);
+        app.handle_key(key(KeyCode::Char('e')));
+        assert!(
+            app.settings.effort().is_some(),
+            "e did not step the effort off auto"
+        );
+        app.handle_key(key(KeyCode::Char(':')));
+        typed(&mut app, "window 32000");
+        assert_eq!(
+            app.settings.window(),
+            32_000,
+            ":window no longer sets a size the list offered"
+        );
+        assert!(
+            app.picker.is_none(),
+            "setting the window by name opened a list"
+        );
+    }
+}
