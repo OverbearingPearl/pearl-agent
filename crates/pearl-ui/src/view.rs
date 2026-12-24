@@ -1736,7 +1736,11 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         )
     };
     let mut parts = vec![range];
-    parts.push(format!("view:{}", app.line_view.as_str()));
+    // The reading is where the key is learned: nothing else on the surface
+    // ever printed the key that cycles the view, and the row does not carry it
+    // because Tab changes the shape of the list, not the row in front of the
+    // cursor (ADR 74).
+    parts.push(format!("view:{} (Tab)", app.line_view.as_str()));
     let (running_n, waiting) = (laid.running_count, laid.waiting_count);
     if running_n > 0 {
         parts.push(format!("{running_n} running"));

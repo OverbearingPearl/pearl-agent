@@ -71,7 +71,10 @@ stays conservative.
   `i` puts one at the front; `r` rewrites a live objective; `s` steers or
   answers.
 - `Tab` cycles the queue through `all lines`, `non-empty lines` and `running
-  lines`; the footer always names the current view. The default line and the
+  lines`; the footer always names the current view and carries the key that
+  changes it (`view:all lines (Tab)`), because nothing else on the surface
+  prints it -- the row leaves Tab out, since it changes the shape of the list
+  rather than the focused row. The default line and the
   cursor's line stay pinned, so the focused row never disappears under the
   cursor. With a draft waiting, `Tab` instead parks the draft and takes the
   keys to the queue, and one more `Tab` returns to the words.

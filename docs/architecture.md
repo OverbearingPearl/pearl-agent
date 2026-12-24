@@ -772,7 +772,9 @@ its own -- hands the cursor to the next row that still has work. A human who
 walked back to a finished task keeps it there: a walk is not a queue move.
 `Tab` cycles the queue through all lines, non-empty lines and lines with a
 running row, keeping the default line and the cursor's line pinned; with a draft
-waiting it takes the keys to the queue and brings them back. `l` opens the line
+waiting it takes the keys to the queue and brings them back. The rule prints the
+view it chose with its key beside it (`view:running lines (Tab)`): Tab is a
+reading's key, not a row's, so it is learned where the reading is. `l` opens the line
 picker to move the cursor to a line's header, move (`m`) or copy (`c`) the
 focused row.
 

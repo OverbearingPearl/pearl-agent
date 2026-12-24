@@ -377,3 +377,24 @@ gwt! {
         );
     }
 }
+
+gwt! {
+    given "a human reading the queue's rule and wondering how the view was chosen"
+    when "they look at the view reading on the queue's rule"
+    then "the key that cycles the view is printed beside the view it chose" {
+        let queue = Queue::new();
+        queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+        let mut app = App::new(queue);
+        let drawn = screen(&app, 120, 24);
+        assert!(
+            drawn.contains("view:all lines (Tab)"),
+            "the rule's view reading does not name the key that changes it:\n{drawn}"
+        );
+        app.handle_key(key(KeyCode::Tab));
+        let cycled = screen(&app, 120, 24);
+        assert!(
+            cycled.contains("view:non-empty lines (Tab)"),
+            "the reading dropped the key once the view changed:\n{cycled}"
+        );
+    }
+}
