@@ -926,9 +926,10 @@ so a log written before the guard can still shrink.
 ### The window is visible while it fills
 
 A fold that happens silently is indistinguishable from a model that forgot. The
-runner reports each request's billed prompt tokens and each fold into a `Gauge`
-handle; the surface reads the same handle, so the status row shows the fill
-against the configured window and how many times history has folded. The
+runner reports each request's billed prompt tokens, how much of it the endpoint
+served from cache, and each fold into a `Gauge` handle; the surface reads the
+same handle, so the status row shows the fill against the configured window,
+the latest round's cache share, and how many times history has folded. The
 reading is the provider's own token count, not an estimate.
 
 The fold count is the focused line's own, not the directory's. A fold is one
@@ -1359,10 +1360,15 @@ Every reading that has a key names it beside itself:
 money closes the
 row in `↑601.2k+540.0k ↓17.7k 2m30s`, spelled exactly as a task's row spells
 it: the prompt split into what was new and what the cache handed back, then
-completion and time. The row carries no rate of its own. `cache 90%` was the
-same fact as that split, told as a third number the human had to divide before
-it said anything, and a row that says one thing twice is a row read twice. The
-money closes the row and does not yield to a long path -- the ground is fitted
+completion and time. The latest round's cache share sits with the spend
+readings as `cache 93%`: the share of the latest billed request's prompt the
+endpoint served from cache, across every line the launch runs -- the same
+request whose fill the window shows. It is not the launch total in the money's
+`+` half, so a prefix that just stopped being cached is seen on the next answer
+instead of dissolving into an old average. Below nine tenths the reading takes
+`!` and its percentage alone takes `alert` (`cache !87%` before styling); it
+says nothing until a request reports its share, because an unknown rate is not
+a zero rate. The money closes the row and does not yield to a long path -- the ground is fitted
 from the left, and everything after it used to fall off the end with it -- but
 it does yield to the names: a row with no room for both keeps the window and the way
 out of a mode, gives up the bill's time before the bill, and the bill before

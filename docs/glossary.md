@@ -494,6 +494,17 @@ An optional estimate a row may write: `rounds`, `tokens` and `minutes`. The
 harness no longer asks for it, retries an answer without it, or anchors it
 against earlier rows. The report still displays one if a provider writes it.
 
+### Cache share
+
+The status row's `cache 93%` is the share of the latest billed request's prompt
+the endpoint served from cache, across every line the launch runs -- the same
+request the window fill stands at. Below nine tenths it reads `cache !87%`
+before styling and its percentage alone takes `alert`. It is not the launch
+total in the money's `+` half: a prefix that just stopped being cached should
+say so on the next answer instead of dissolving into an old average. Nothing is
+printed before a request reports its share, because an unknown rate is not a
+zero rate.
+
 ### Cost
 
 Tokens up, tokens down, elapsed time and a round count for one request, summed

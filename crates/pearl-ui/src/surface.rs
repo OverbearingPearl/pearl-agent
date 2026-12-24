@@ -399,8 +399,11 @@ fn styled_header(text: &str, flash: &pearl_tui::Flash, over: bool) -> Line<'stat
         }
         // A label and its reading are one item; the reading is what a band
         // can leave, so the label keeps its plain weight and only the number
-        // is painted. `bal !` and `bal ~!` are a low balance, not a failure.
-        let low = item.starts_with("bal !") || item.starts_with("bal ~!");
+        // is painted. `bal !` and `bal ~!` are a low balance, and `cache !`
+        // is a latest round mostly billed fresh; both are warnings, not
+        // failures.
+        let low =
+            item.starts_with("bal !") || item.starts_with("bal ~!") || item.starts_with("cache !");
         let loud = low || over_mem(item);
         let base = if i == 0 {
             style::cursor()
@@ -488,7 +491,9 @@ fn push_loud(spans: &mut Vec<Span<'static>>, item: &str) {
     let (reading, hint) = pearl_tui::style::split_hint(item);
     let alert = pearl_tui::style::alert();
     let (label, value) = match reading.split_once(' ') {
-        Some((label, value)) if label == "bal" || label == "mem" => (label, value),
+        Some((label, value)) if label == "bal" || label == "mem" || label == "cache" => {
+            (label, value)
+        }
         _ => ("", reading),
     };
     if label.is_empty() {
@@ -1203,6 +1208,18 @@ mod tests {
             vec![
                 ("mem ".to_string(), style::strong()),
                 ("128M".to_string(), style::alert()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_low_cache_share_alerts_only_the_percentage() {
+        let spans = painted("cache !87%");
+        assert_eq!(
+            spans,
+            vec![
+                ("cache ".to_string(), style::strong()),
+                ("87%".to_string(), style::alert()),
             ]
         );
     }

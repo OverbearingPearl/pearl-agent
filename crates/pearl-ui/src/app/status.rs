@@ -5,6 +5,9 @@
 
 use super::*;
 
+/// Below this share the latest round's cache reading carries `!` and `alert`.
+const LOW_CACHE_SHARE: u32 = 90;
+
 impl App {
     /// What is in force, in one line. A knob nobody can read is a knob nobody
     /// trusts: the human has to see the model and the window they are on.
@@ -867,6 +870,7 @@ impl App {
             format!("{}(\\)", self.settings.keys().as_str()),
         ];
         items.extend(self.gauge.beside(self.focused()));
+        items.extend(self.cache_item());
         if let Some(mem) = &self.footprint {
             items.push(format!("mem {mem}"));
         }
@@ -877,6 +881,18 @@ impl App {
             items.push(money);
         }
         items
+    }
+
+    /// The launch's latest round cache hit rate, beside the spend readings.
+    /// Marked `!` below nine tenths so the warning survives a surface with no
+    /// colour; nothing is shown before a round reports its cache share, since
+    /// an unknown rate is not a zero rate.
+    fn cache_item(&self) -> Option<String> {
+        let rate = self.gauge.last_cache_rate()?;
+        Some(format!(
+            "cache {}{rate}%",
+            if rate < LOW_CACHE_SHARE { "!" } else { "" }
+        ))
     }
 
     /// The second status row: the last few minutes of spend, as money. A
@@ -940,8 +956,12 @@ impl App {
         for part in self.gauge.beside(self.focused()) {
             beside = format!("{beside}{sep}{part}");
         }
+        let cache = match self.cache_item() {
+            Some(cache) => format!("{sep}{cache}"),
+            None => String::new(),
+        };
         format!(
-            "{model} (m|M){sep}{effort} (e|E){sep}{} (w|W){sep}{}(\\){beside}{sep}mem {mem}{balance}{total}",
+            "{model} (m|M){sep}{effort} (e|E){sep}{} (w|W){sep}{}(\\){beside}{cache}{sep}mem {mem}{balance}{total}",
             self.gauge
                 .fill_and_fold(self.settings.window(), self.settings.fold_at()),
             self.settings.keys().as_str()

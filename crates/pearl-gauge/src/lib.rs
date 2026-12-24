@@ -18,6 +18,9 @@ use pearl_cost::{Bill, Cost};
 #[derive(Debug, Default)]
 struct Reading {
     prompt_tokens: u32,
+    /// How many of the latest request's prompt tokens the provider served
+    /// from cache, or `None` until a request reported its cache share.
+    last_cached: Option<u32>,
     /// Folds, counted against the line whose history was folded. One count
     /// for the whole directory said "something folded" about a row the human
     /// was looking at and never folded, and said nothing about which line
@@ -63,7 +66,9 @@ impl Gauge {
 
     /// What the last request was billed for, in the provider's own tokens.
     pub fn spent(&self, prompt_tokens: u32) {
-        self.reading().prompt_tokens = prompt_tokens;
+        let mut r = self.reading();
+        r.prompt_tokens = prompt_tokens;
+        r.last_cached = None;
     }
 
     /// Record a request's billed prompt and how much of it the provider
@@ -71,6 +76,7 @@ impl Gauge {
     pub fn spent_with_cache(&self, prompt_tokens: u32, cached: u32) {
         let mut r = self.reading();
         r.prompt_tokens = prompt_tokens;
+        r.last_cached = Some(cached);
         r.prompt_total += u64::from(prompt_tokens);
         r.cache_hit += u64::from(cached);
     }
@@ -93,6 +99,23 @@ impl Gauge {
             return None;
         }
         Some((r.cache_hit * 100 / r.prompt_total) as u32)
+    }
+
+    /// The share of the latest billed request's prompt the provider served
+    /// from cache, across every line this launch runs -- the same round the
+    /// status row's window fill stands at -- or `None` before a request has
+    /// reported its cache share.
+    ///
+    /// `cache_rate` sums the whole launch; this is the one round whose fill
+    /// the window shows, so a prefix that just stopped being cached is seen
+    /// on the next answer instead of being averaged into an old total.
+    pub fn last_cache_rate(&self) -> Option<u32> {
+        let r = self.reading();
+        let cached = r.last_cached?.min(r.prompt_tokens);
+        if r.prompt_tokens == 0 {
+            return None;
+        }
+        Some((u64::from(cached) * 100 / u64::from(r.prompt_tokens)) as u32)
     }
 
     pub fn prompt_tokens(&self) -> u32 {

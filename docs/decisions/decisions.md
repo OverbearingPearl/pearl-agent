@@ -149,4 +149,5 @@
 | 0150 | [Read a small log view in one pass](0150-read-a-small-log-view-in-one-pass.md) | Accepted |
 | 0151 | [Trust a row's own commit when settling](0151-trust-a-row-s-own-commit-when-settling.md) | Accepted |
 | 0152 | [Let `a` land on the line the cursor named](0152-let-a-land-on-the-line-the-cursor-named.md) | Accepted. Amends [149](0149-let-the-queue-cursor-rest-on-line-headers.md) on what a key that adds a task may do to the line it names. |
+| 0153 | [Show the latest round's cache share on the status row](0153-show-the-latest-round-s-cache-share-on-the-status-row.md) | Accepted. |
 

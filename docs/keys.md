@@ -119,8 +119,9 @@ stays conservative.
   stay pinned. The footer names the current view. `l` opens the full scrollable
   picker with `[x-y/N]` range, and the `+N more · l list` tail means the rest
   is one keystroke away.
-- The top status bar keeps global readings only (model, effort, window, key
-  style, memory, balance, spend); it does not repeat worktree/branch/line.
+- The top status bar keeps global readings only (model, effort, flow, window,
+  key style, the latest round's cache share, memory, balance, spend); it does
+  not repeat worktree/branch/line.
   Those live in line group headers (`❯ ▾ ⑂ line:rust · branch ⎇ main · wt ▣ ...`)
   and the report.
 

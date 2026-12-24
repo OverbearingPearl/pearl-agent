@@ -439,3 +439,24 @@ gwt! {
         );
     }
 }
+
+gwt! {
+    given "a launch whose earlier rounds rode the endpoint's cache and whose latest round was billed mostly fresh"
+    when "the surface draws its status row"
+    then "the cache reading names that latest round and marks the drop below nine tenths" {
+        let gauge = pearl_gauge::Gauge::new();
+        gauge.spent_with_cache(10_000, 9_500);
+        gauge.spent_with_cache(20_000, 10_000);
+        let app = App::new(Queue::new()).with_gauge(gauge);
+        let drawn = screen(&app, 120, 24);
+        let head = drawn.lines().next().unwrap_or_default();
+        assert!(
+            head.contains("cache 50%"),
+            "the status row did not name the latest round's cache share: {head:?}"
+        );
+        assert!(
+            !head.contains("cache 65%"),
+            "the status row averaged the launch's rounds instead of naming the last: {head:?}"
+        );
+    }
+}

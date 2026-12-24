@@ -124,3 +124,46 @@ fn given_a_fold_when_the_row_is_forgotten_then_the_count_is_gone() {
     gauge.forget(id);
     assert_eq!(gauge.folds(id), 0);
 }
+
+#[rstest]
+fn given_nothing_billed_when_the_latest_cache_rate_is_read_then_it_is_unknown() {
+    let gauge = Gauge::new();
+    assert_eq!(gauge.last_cache_rate(), None);
+    gauge.spent(12_000);
+    assert_eq!(
+        gauge.last_cache_rate(),
+        None,
+        "a prompt size with no cache report invented a rate"
+    );
+}
+
+/// The status row shows the one round the window fill stands at, not the
+/// launch's running average: a prefix that just stopped being cached should
+/// read as a fall on the next answer, not be averaged into an old total.
+#[rstest]
+fn given_two_rounds_when_the_latest_cache_rate_is_read_then_it_names_only_the_last() {
+    let gauge = Gauge::new();
+    gauge.spent_with_cache(10_000, 9_500);
+    assert_eq!(gauge.last_cache_rate(), Some(95));
+    gauge.spent_with_cache(20_000, 10_000);
+    assert_eq!(gauge.last_cache_rate(), Some(50));
+    assert_eq!(
+        gauge.cache_rate(),
+        Some(65),
+        "the launch total no longer sums every billed prompt"
+    );
+}
+
+#[rstest]
+fn given_a_round_that_served_nothing_from_cache_then_the_rate_is_zero() {
+    let gauge = Gauge::new();
+    gauge.spent_with_cache(1_000, 0);
+    assert_eq!(gauge.last_cache_rate(), Some(0));
+}
+
+#[rstest]
+fn given_a_cache_count_larger_than_the_prompt_then_the_rate_is_capped() {
+    let gauge = Gauge::new();
+    gauge.spent_with_cache(1_000, 1_200);
+    assert_eq!(gauge.last_cache_rate(), Some(100));
+}

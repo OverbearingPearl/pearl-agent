@@ -290,3 +290,49 @@ fn the_window_numerator_warns_only_after_the_fold_point() {
         "the window and the share must stay quiet beside a loud numerator: {head:?}"
     );
 }
+
+/// The latest round's cache share warns below nine tenths and only there:
+/// the label stays strong and the percentage alone carries `alert`.
+#[rstest]
+#[case(10_000, 9_500, "95%", false)]
+#[case(10_000, 9_000, "90%", false)]
+#[case(10_000, 8_900, "89%", true)]
+fn the_cache_share_warns_only_below_ninety_percent(
+    #[case] prompt: u32,
+    #[case] cached: u32,
+    #[case] value: &str,
+    #[case] loud: bool,
+) {
+    let gauge = pearl_gauge::Gauge::new();
+    gauge.spent_with_cache(prompt, cached);
+    let app = App::new(Queue::new()).with_gauge(gauge);
+    let head = screen(&app, 120, 24)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    let reading = format!("cache {value}");
+    let at = head
+        .find(&reading)
+        .unwrap_or_else(|| panic!("no {reading:?} in {head:?}"));
+    let value_at = at + "cache ".len();
+    let column = unicode_width::UnicodeWidthStr::width(&head[..value_at]);
+    let alert = pearl_ui::style::alert();
+    let cells: Vec<_> = (column..column + value.len())
+        .map(|x| pearl_ui::cell_style(&app, 120, 24, (x as u16, 0)))
+        .collect();
+    let looks_loud = |cell: (ratatui::style::Color, ratatui::style::Modifier)| {
+        cell.1.contains(ratatui::style::Modifier::BOLD) && alert.fg.is_none_or(|hue| cell.0 == hue)
+    };
+    if loud {
+        assert!(
+            cells.iter().all(|cell| looks_loud(*cell)),
+            "{reading:?} below ninety percent is not in alert: {head:?}"
+        );
+    } else {
+        assert!(
+            !cells.iter().any(|cell| looks_loud(*cell)),
+            "{reading:?} at or above ninety percent must stay quiet: {head:?}"
+        );
+    }
+}
