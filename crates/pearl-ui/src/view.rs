@@ -1332,18 +1332,21 @@ pub fn worktree_mark(line: &pearl_core::Line) -> String {
 }
 
 fn row_view(node: &pearl_core::Node, width: usize, focus: Option<pearl_core::NodeId>) -> RowView {
-    // The cursor cell is the only mark gutter: there is no `*` column and no
-    // hang indent, so the row badge lines up with the line header's `▾`.
+    // The cursor cell is the only mark gutter: there is no `*` column, and
+    // the cursor keeps column 0 whether it stands on a line header or on a
+    // row. `↳ ` is what hangs a row off its line -- it sits in the cell the
+    // header's `▾` occupies, so the two align without the hand moving.
     let cursor = if Some(node.id) == focus {
         String::from("❯ ")
     } else {
         String::from("  ")
     };
+    let hang = format!("{cursor}↳ ");
     let badge = badge_of(node, node.held);
     let head_of_row = if badge.is_empty() {
-        cursor.clone()
+        hang.clone()
     } else {
-        format!("{cursor}{badge} ")
+        format!("{hang}{badge} ")
     };
     let room = width.saturating_sub(2 + crate::fit::width_of(&head_of_row));
     let mut tail = String::new();
@@ -1399,7 +1402,7 @@ fn row_view(node: &pearl_core::Node, width: usize, focus: Option<pearl_core::Nod
     let badge_at = if badge.is_empty() {
         None
     } else {
-        Some(cursor.chars().count())
+        Some(hang.chars().count())
     };
     let hint_len = hint.chars().count();
     let hint_at = head_of_row.chars().count() + head.chars().count();

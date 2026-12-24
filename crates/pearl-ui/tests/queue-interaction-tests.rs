@@ -1827,13 +1827,15 @@ fn task_rows_align_under_their_line_header() {
         })
         .collect();
     assert_eq!(badge_cols.len(), 2, "expected two task rows:\n{drawn}");
-    // The header's cursor gutter and the row's cursor gutter are the same
-    // two cells, so the header's `▾` and the rows' `●` share one column.
+    // Every task row hangs off its line with `↳` in the cell the header's
+    // `▾` occupies, so the row's badge sits two cells past the header's mark.
+    // The cursor's own two cells stay in column 0 for both, which is what
+    // keeps the hand findable while it moves between header and rows.
     badge_cols.sort_unstable();
     assert_eq!(
         badge_cols,
-        vec![header_col, header_col],
-        "task rows are not aligned under the header's mark\n{drawn}"
+        vec![header_col + 2, header_col + 2],
+        "task rows do not hang under the header's mark\n{drawn}"
     );
 }
 
