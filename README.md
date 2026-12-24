@@ -108,8 +108,9 @@ The guarantees, their cost and the boundaries are in
 
 The product is built from this workspace; the provider crates, the money and
 clipboard workspaces, the `pearl-chat` and `pearl-keys-playground` CLIs, the
-`pearl-jira` scenario host, the editor crates and the story crate live in
-repositories of their own so a host can take only what it needs.
+`pearl-jira` scenario host, the editor crates, the terminal and generic TUI
+crates and the story crate live in repositories of their own so a host can take only what it
+needs.
 
 | Crate | Role | Repository |
 |-------|------|------------|
@@ -133,6 +134,7 @@ repositories of their own so a host can take only what it needs.
 | [`pearl-price`](https://github.com/OverbearingPearl/pearl-money) | model prices, discounts, bill estimates | money workspace |
 | [`pearl-balance`](https://github.com/OverbearingPearl/pearl-money) | account balances and credits | money workspace |
 | [`pearl-money`](https://github.com/OverbearingPearl/pearl-money) | price and balance CLI | money workspace |
+| [`pearl-terminal`](https://github.com/OverbearingPearl/pearl-terminal) | shared terminal lease: probe, guard and event loop | terminal workspace |
 | [`pearl-tui`](https://github.com/OverbearingPearl/pearl-tui) | generic terminal UI toolkit: geometry, fitting, marks, style, host loop | tui workspace |
 | [`pearl-input`](https://github.com/OverbearingPearl/pearl-tui) | draft layout, caret placement and path completion | tui workspace |
 | [`pearl-clipboard`](https://github.com/OverbearingPearl/pearl-clipboard) | system clipboard for words and pixels | clipboard workspace |
@@ -148,6 +150,7 @@ repositories of their own so a host can take only what it needs.
 | [`pearl-vim`](https://github.com/OverbearingPearl/pearl-vim) | vim keys as a state machine | editor |
 | [`pearl-emacs`](https://github.com/OverbearingPearl/pearl-emacs) | emacs keys as a state machine | editor |
 | [`pearl-gwt`](https://github.com/OverbearingPearl/pearl-gwt) | Given-When-Then stories | tests |
+| [`pearl-gwt-macros`](https://github.com/OverbearingPearl/pearl-gwt) | the `gwt!` story macro | tests |
 | [`pearl-keys-playground`](https://github.com/OverbearingPearl/pearl-keys-playground) | try the three key styles | demo |
 
 The editor crates build on `pearl-text`, the protocol crate builds on the
@@ -326,7 +329,9 @@ flowchart TB
     vim --> text
     agent -. stories .-> gwt
     core -. stories .-> gwt
+    git -. stories .-> gwt
     keys_playground -. stories .-> gwt
+    log -. stories .-> gwt
     runner -. stories .-> gwt
     ui -. stories .-> gwt
     linkStyle default stroke-width:1.2px;

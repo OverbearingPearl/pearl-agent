@@ -104,8 +104,9 @@ pearl-chat "summarize this repo"
 ## 家族
 
 产品由本工作区构建；provider crate、money 与 clipboard 工作区、
-非交互式 `pearl-chat` 与 `pearl-keys-playground` CLI、编辑器 crate 和
-story crate 各自独立成库，这样宿主可以只取用自己需要的部分。
+非交互式 `pearl-chat` 与 `pearl-keys-playground` CLI、`pearl-jira` 场景宿主、
+编辑器 crate、终端与通用 TUI crate 与 story crate 各自独立成库，这样宿主可以只取用
+自己需要的部分。
 
 | Crate | 角色 | 仓库 |
 |-------|------|------|
@@ -129,6 +130,7 @@ story crate 各自独立成库，这样宿主可以只取用自己需要的部�
 | [`pearl-price`](https://github.com/OverbearingPearl/pearl-money) | 模型定价、折扣与花费估算 | money 工作区 |
 | [`pearl-balance`](https://github.com/OverbearingPearl/pearl-money) | 账户余额与积分查询 | money 工作区 |
 | [`pearl-money`](https://github.com/OverbearingPearl/pearl-money) | 定价与余额查询 CLI | money 工作区 |
+| [`pearl-terminal`](https://github.com/OverbearingPearl/pearl-terminal) | 共享终端租约：探测、守护与事件循环 | terminal 工作区 |
 | [`pearl-tui`](https://github.com/OverbearingPearl/pearl-tui) | 通用终端 UI 工具库：几何、适配、markdown 渲染、样式、宿主循环 | tui 工作区 |
 | [`pearl-input`](https://github.com/OverbearingPearl/pearl-tui) | 草稿排版、光标定位与路径补全 | tui 工作区 |
 | [`pearl-clipboard`](https://github.com/OverbearingPearl/pearl-clipboard) | 系统剪贴板的文字与图片 | clipboard 工作区 |
@@ -144,16 +146,12 @@ story crate 各自独立成库，这样宿主可以只取用自己需要的部�
 | [`pearl-vim`](https://github.com/OverbearingPearl/pearl-vim) | vim 按键的状态机 | 编辑器 |
 | [`pearl-emacs`](https://github.com/OverbearingPearl/pearl-emacs) | emacs 按键的状态机 | 编辑器 |
 | [`pearl-gwt`](https://github.com/OverbearingPearl/pearl-gwt) | Given-When-Then 故事 | 测试 |
+| [`pearl-gwt-macros`](https://github.com/OverbearingPearl/pearl-gwt) | `gwt!` 故事宏 | 测试 |
 | [`pearl-keys-playground`](https://github.com/OverbearingPearl/pearl-keys-playground) | 试用三种按键风格 | 演示 |
 
 两个编辑器 crate 都建立在 `pearl-text` 之上，协议 crate 建立在 provider 契约之上，
 可执行程序通过 `pearl-protocols` 选择协议。业务 crate 只依赖契约。
 家族里没有任何东西反过来依赖产品。
-`pearl-context` 与 `pearl-runtime` 位于核心层之下，`pearl-image` 位于
-核心层底部，`pearl-provider` 是核心层之下的协议契约。`pearl-instructions`
-读取树为其中的工作携带的 `AGENTS.md`，`pearl-skills` 读取树与 pearl 的 home
-提供的 `SKILL.md` 技能，它站在 `pearl-instructions` 之上，好让同一棵树的
-指示与技能遵守同一套优先级。
 
 ### 谁依赖谁
 
@@ -324,26 +322,31 @@ flowchart TB
     vim --> text
     agent -. stories .-> gwt
     core -. stories .-> gwt
+    git -. stories .-> gwt
     keys_playground -. stories .-> gwt
+    log -. stories .-> gwt
     runner -. stories .-> gwt
     ui -. stories .-> gwt
     linkStyle default stroke-width:1.2px;
 ```
 <!-- pearl-deps:end -->
 
-工作区内部的依赖遵守分层顺序：`pearl-image` 位于 core 层最底部，
-`pearl-provider` 作为协议契约定在 core 之下。`pearl-instructions` 读取树
-为其中的工作携带的 `AGENTS.md`，`pearl-skills` 读取树与 pearl 的 home 提供的
-`SKILL.md` 技能，它站在 `pearl-instructions` 之上，好让同一棵树的指示与技能
-遵守同一套优先级。`pearl-price` 与 `pearl-balance`
+工作区内部的依赖遵守分层顺序：`pearl-context` 与 `pearl-runtime` 位于 core 层
+之下，`pearl-image` 位于 core 层最底部，`pearl-provider` 作为协议契约定在
+core 之下。`pearl-instructions` 读取树为其中的工作携带的 `AGENTS.md`，
+`pearl-skills` 读取树与 pearl 的 home 提供的 `SKILL.md` 技能，它站在
+`pearl-instructions` 之上，好让同一棵树的指示与技能遵守同一套优先级。
+`pearl-price` 与 `pearl-balance`
 位于 money 工作区：定价是模型事实，余额是 house/账户事实，都不属于队列。
 这些层次在 `config/ci.toml` 里声明，`make lint` 会拒绝违反分层的依赖。
 第三方 crate 没有画进图里：它们都是叶子，不带任何 PEARL 的规则。
 业务 crate 只依赖 `pearl-provider`；可执行程序通过 `pearl-protocols` 选择协议。
 `pearl-clipboard` 是封装系统剪贴板与终端复制机制的独立适配器；
 `pearl-chat` 是建立在 provider crate 与 `pearl-price` 之上的独立程序，
-`pearl-keys-playground` 是建立在编辑器与剪贴板 crate 之上的独立演示程序，
-它们都不属于本工作区。`pearl-git` 负责 git 事实——worktree、工作位置、忽略规则
+`pearl-keys-playground` 是建立在编辑器、剪贴板与通用 TUI crate 之上的独立演示程序，
+它们都不属于本工作区。产品界面 crate `pearl-ui` 就在本工作区里，
+建立在通用 `pearl-tui` 与 `pearl-input` crate 之上。
+`pearl-git` 负责 git 事实——worktree、工作位置、忽略规则
 与按行路径提交——让工具层和产品共用同一套 git 调用封装。
 
 ## 文档索引
