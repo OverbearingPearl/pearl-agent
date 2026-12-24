@@ -395,11 +395,7 @@ fn live_line(number: usize, ms: u64, first: Option<u64>, width: usize) -> String
 /// jumps a different number of rows than the window shows is a page key that
 /// lies about what a page is.
 pub fn pane_rows(app: &App, height: u16, width: u16) -> (u16, u16) {
-    let (multi, rows_shown, groups) = app.queue.with_view_rows(|view| {
-        let multi = view.line_count() > 1;
-        if !multi {
-            return (false, view.len(), 0);
-        }
+    let (_, rows_shown, groups) = app.queue.with_view_rows(|view| {
         let shown: std::collections::HashSet<pearl_core::NodeId> =
             view.shown_lines_in(app.focus_scope()).into_iter().collect();
         let visible = view
@@ -411,13 +407,9 @@ pub fn pane_rows(app: &App, height: u16, width: u16) -> (u16, u16) {
             .count();
         (true, visible, shown.len())
     });
-    let strip = usize::from(multi);
+    let strip = 1;
     let _ = width;
-    let need = if multi {
-        (rows_shown + strip + groups).max(2)
-    } else {
-        rows_shown
-    };
+    let need = (rows_shown + strip + groups).max(2);
     let content_needed = u16::try_from(need).unwrap_or(u16::MAX);
     let half = (height / 2).max(2);
     let rows = match app.panes {
@@ -1648,8 +1640,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         width: area.width.saturating_sub(2),
         height: area.height.saturating_sub(2),
     };
-    let multi = queue.line_count() > 1;
-    let all_lines = multi.then(|| queue.lines());
+    let all_lines = Some(queue.lines());
     // The rows are the source of the overview's readings too, so show them
     // first and keep the line overview on the same single tree pass.
     let laid = shown(app, inner.width.saturating_sub(2) as usize);
@@ -1658,7 +1649,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
             .and_then(|at| laid.rows.get(at))
             .and_then(|row| row.line)
     });
-    let overview = (multi && inner.height >= 2).then(|| {
+    let overview = (inner.height >= 2).then(|| {
         line_overview(
             inner.width as usize,
             cursor_line,
@@ -1692,7 +1683,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     let mut counts: std::collections::HashMap<pearl_core::NodeId, usize> =
         std::collections::HashMap::with_capacity(all_lines.as_deref().map_or(0, <[_]>::len));
     let mut total = 0usize;
-    if multi {
+    {
         for line in all_lines.as_deref().unwrap_or(&[]) {
             if !shown_lines.contains(&line.id) {
                 continue;
@@ -1711,11 +1702,6 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
                 total += 1;
                 items.push(Item::Row(at));
             }
-        }
-    } else {
-        for at in 0..laid.rows.len() {
-            total += 1;
-            items.push(Item::Row(at));
         }
     }
     let focus_item = laid
@@ -1805,7 +1791,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         let already = parts.iter().any(|p| p.contains("⑂ line:"));
         let room = area.width as usize;
         let used = crate::fit::width_of(&parts.join(" · ")) + crate::fit::width_of(&banner) + 4;
-        if !already && (!multi || used < room) {
+        if !already && used < room {
             parts.push(banner);
         }
     }
