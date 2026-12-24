@@ -265,10 +265,9 @@ impl Cost {
     /// The same reading with a different figure in the `↑` place.
     ///
     /// A round does not add the tokens it reads: it re-reads the conversation
-    /// and bills for all of it. A bill that says what it added puts that figure
-    /// in the `↑` place and lets the cost's own split follow it -- what was
-    /// new, what the cache served -- so the line says both things and leaves
-    /// the whole charge in the ledger the row sums.
+    /// and bills for all of it. A bill that knows the split puts its fresh
+    /// figure and the provider's cached figure in the `↑` place, so the line
+    /// says both things and leaves the whole charge in the ledger the row sums.
     pub fn describe_as(&self, up: &str) -> String {
         format!("↑{up} ↓{} {}", tokens(self.down), elapsed(self.ms))
     }
@@ -324,14 +323,15 @@ impl RoundOutcome {
 pub struct Bill {
     /// The provider's bill for this one request.
     pub cost: Cost,
-    /// How much of that prompt this round had not been billed for before.
+    /// The part of that prompt the cache did not serve, in the provider's
+    /// prompt-token count.
     ///
     /// The bill above is the whole conversation the request read, because that
-    /// is what a provider charges for. The growth is the part that is new, and
-    /// a row of bills that climb is the conversation climbing rather than each
-    /// round spending more. `None` when the round is the first of its task, or
-    /// when the record was written before this was measured: the bill then
-    /// says its prompt was all new, and `↑1.0k+0` says that once.
+    /// is what a provider charges for. Fresh is the half the bill line names
+    /// in front of the cached half; the two sum to the prompt the round cost,
+    /// so a row of bills says what each round sent fresh and what the cache
+    /// handed back. `None` when the record was written before this split was
+    /// kept: the bill then falls back to the charge's own split.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added: Option<u32>,
     /// What the request asked for, in the width of a line.
@@ -411,7 +411,7 @@ impl Bill {
     }
 
     /// A bill for a round that knows what it did and how much of what it read
-    /// was new.
+    /// the cache did not serve.
     pub fn reading(cost: Cost, added: u32, note: impl Into<String>) -> Self {
         Self {
             cost,
@@ -433,15 +433,15 @@ impl Bill {
 
     /// The bill the way a line prints it.
     ///
-    /// `↑6.8k+77.8k` is what this round added and what the cache served it: the
-    /// second figure is the provider's own cached count, not the remainder of
-    /// the first, so a round the cache served nothing prints a zero and means
-    /// it. `↑0.5k+1.0k` is a round that re-read a conversation it already knew;
-    /// `↑1.0k+0` is the first round after a model change, where a cache is kept
-    /// per model and the whole prompt came back at full price.
+    /// `↑6.8k+77.8k` is the fresh part of the prompt and what the cache served
+    /// it: the second figure is the provider's own cached count, capped at the
+    /// charge, so a round the cache served nothing prints a zero and means it.
+    /// When both halves are known they sum to the prompt the round cost:
+    /// `↑0.5k+1.0k` is a round that re-read a conversation it already knew, and
+    /// `↑1.0k+0` is a first round whose prompt was all fresh.
     ///
-    /// The first round of a task, or a bill read back from an older log, has no
-    /// growth to name and falls back to the charge's own split.
+    /// A bill read back from an older log has no fresh count to name and falls
+    /// back to the charge's own split.
     pub fn bill(&self) -> String {
         match self.added {
             Some(added) if added < self.cost.up => {

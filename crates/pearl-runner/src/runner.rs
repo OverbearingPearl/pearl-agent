@@ -239,12 +239,6 @@ pub struct Runner<P: Provider> {
     /// bill is final only once its tools have run, so it is written after the
     /// round rather than inside it.
     billed: usize,
-    /// What the last request of the task in flight was billed for. A request
-    /// re-reads the whole conversation and is charged for all of it, so the
-    /// part a round added is this round's prompt less the one before it. It is
-    /// cleared when a fold rewrites the conversation, because the round after
-    /// a fold has read everything in its window afresh.
-    read: Option<u32>,
     /// What the view weighed when that request went out, in the meter's own
     /// scale. The bill is a floor for the next round's decision only together
     /// with the reading it was taken against: the view has grown since, and
@@ -316,7 +310,6 @@ impl<P: Provider + Sync> Runner<P> {
             row_head: None,
             request: None,
             billed: 0,
-            read: None,
             read_view: 0,
             ceiling: None,
             spend_told: std::collections::HashMap::new(),
@@ -609,7 +602,6 @@ impl<P: Provider + Sync> Runner<P> {
         )?;
         self.gauge.folded(id);
         self.queue.folded(id);
-        self.read = None;
         self.cache.entry(id).or_default().after_fold();
         self.read_view = self
             .view_for_request()?
@@ -767,14 +759,14 @@ impl<P: Provider + Sync> Runner<P> {
         cost.cached = usage.cached_tokens;
         cost.reasoning = reasoning_tokens;
         cost.actual_usd_nano = usage.cost_nano_usd;
-        let added = self.read.map(|was| billed.saturating_sub(was));
-        self.read = Some(billed);
+        // The bill prints the prompt as fresh plus cached. Fresh is the part
+        // the cache did not serve; comparing this round's prompt with the last
+        // one instead made a fold look free and a re-read after a fold look
+        // new.
+        let fresh = billed.saturating_sub(cost.cached.min(billed));
         let at = stamped_now();
         let house = self.provider.house();
-        let mut bill = match added {
-            Some(added) => pearl_cost::Bill::reading(cost, added, note).at(at),
-            None => pearl_cost::Bill::doing(cost, note).at(at),
-        };
+        let mut bill = pearl_cost::Bill::reading(cost, fresh, note).at(at);
         bill.estimate = self.pending_estimate.take();
         let mut bill = bill.model(asked_model);
         if !house.is_empty() {
@@ -787,12 +779,7 @@ impl<P: Provider + Sync> Runner<P> {
             self.gauge.charge_for_model(cost, at, house, asked_model);
         }
         self.tell_the_spend(id, rounds == 1);
-        self.tell_the_cache(
-            id,
-            added.is_some_and(|a| a > 0),
-            billed,
-            cost.cached.min(billed),
-        );
+        self.tell_the_cache(id, fresh > 0, billed, cost.cached.min(billed));
         let estimated = wire_total(messages, &self.meter);
         self.meter.observe(estimated, billed);
     }
@@ -951,7 +938,6 @@ impl<P: Provider + Sync> Runner<P> {
             row_head: None,
             request: None,
             billed: 0,
-            read: None,
             read_view: 0,
             ceiling: None,
             spend_told: std::collections::HashMap::new(),
@@ -1824,7 +1810,12 @@ impl<P: Provider + Sync> Runner<P> {
             tools.for_task(id.to_string());
         }
         self.billed = self.queue.get(id).map(|n| n.bills.len()).unwrap_or(0);
-        self.read = None;
+        // A runner carries one row's conversation at a time. The fold count
+        // and view left by the previous row must not decide whether this
+        // row's first fold is news or how its first estimate is scaled.
+        self.last_fold = 0;
+        self.read_view = 0;
+        self.pending_estimate = None;
         let topic = self.queue.line_of(id);
         self.task = Some(id);
         self.topic = topic.map(|h| h.to_string());

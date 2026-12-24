@@ -995,13 +995,14 @@ row. The total is the provider's own count across the row's rounds, and most
 of it is the conversation carried into every request rather than the row's own
 appetite -- the notice names both numbers, because a total that read as the
 row's own spend would read as a lie to anyone who checked, and a total that
-read as work done would read as a result. `600 of it new` is the sum of what
-each round's bill said was not billed before (`Bill::added`), which is the
-only part of the number the row itself spent; on this repository's own log a
-row that stopped at 605.0k had added 33.9k, and the human reading that line
-was the one who worked it out by hand. The notice reports the two numbers and
-stops there: what to do about a long row is the human's call, and the help
-page carries the keys that make a new line.
+read as work done would read as a result. `600 of it new` is the sum of the
+fresh half each round's bill carries (`Bill::added`), the part the endpoint's
+cache did not serve -- the only part of the number the row paid full price
+for; on this repository's own log a row that stopped at 605.0k had sent 33.9k
+fresh, and the human reading that line was the one who worked it out by hand.
+The notice reports the two numbers and stops there: what to do about a long
+row is the human's call, and the help page carries the keys that make a new
+line.
 
 One price arrives without the row asking for it. A page written by the row
 moves the head of the conversation, and a cache is a promise about prefixes,

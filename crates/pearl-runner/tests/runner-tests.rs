@@ -1241,3 +1241,182 @@ async fn given_no_failed_call_when_run_then_no_round_failures_log_is_written() {
         "a run with no failed round wrote a failures log"
     );
 }
+
+/// A provider that reads once and then answers, reporting the second prompt
+/// as smaller than the first with most of it served from cache.
+struct CachedThenShrunk {
+    calls: AtomicUsize,
+}
+
+impl Provider for CachedThenShrunk {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        let tool_calls = if n == 0 {
+            vec![ToolCall {
+                id: "call_1".into(),
+                kind: "function".into(),
+                function: Function {
+                    name: "read".into(),
+                    arguments: r#"{"path":"a.txt"}"#.into(),
+                },
+            }]
+        } else {
+            vec![]
+        };
+        let usage = if n == 0 {
+            pearl_provider::Usage {
+                prompt_tokens: 10_000,
+                completion_tokens: 100,
+                cached_tokens: 0,
+                ..Default::default()
+            }
+        } else {
+            pearl_provider::Usage {
+                prompt_tokens: 6_000,
+                completion_tokens: 100,
+                cached_tokens: 5_000,
+                ..Default::default()
+            }
+        };
+        Ok(Completion {
+            content: if n == 0 {
+                "looking".into()
+            } else {
+                "finished".into()
+            },
+            reasoning: None,
+            model: "mock".into(),
+            tool_calls,
+            usage,
+        })
+    }
+}
+
+#[tokio::test]
+async fn given_a_cached_prompt_that_shrank_when_billed_then_fresh_is_what_the_cache_did_not_serve()
+{
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "hello").unwrap();
+    let store = Store::open(dir.path().join("s.jsonl")).unwrap();
+    let provider = CachedThenShrunk {
+        calls: AtomicUsize::new(0),
+    };
+    let settings = pearl_settings::Settings::new("mock");
+    settings.apply("window 1000").unwrap();
+    let mut a = Runner::new(Queue::new(), provider, store, "mock")
+        .with_settings(settings)
+        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
+    let (id, _) = a.queue.append("read it and answer");
+    a.run().await.unwrap();
+
+    let node = a.queue.get(id).unwrap();
+    assert_eq!(node.bills.len(), 2);
+    assert_eq!(
+        node.bills[0].added,
+        Some(10_000),
+        "the first prompt was all fresh"
+    );
+    assert_eq!(
+        node.bills[1].added,
+        Some(1_000),
+        "fresh is the part the cache did not serve, not prompt growth"
+    );
+    assert!(
+        node.bills[1].describe().contains("↑1.0k+5.0k"),
+        "the round printed the wrong split: {}",
+        node.bills[1].describe()
+    );
+    let fresh: u32 = node.bills.iter().filter_map(|bill| bill.added).sum();
+    assert_eq!(fresh, 11_000);
+    assert!(
+        node.notices
+            .iter()
+            .any(|notice| notice.contains("11.0k of it new")),
+        "the spend notice counted prompt growth instead of fresh tokens: {:?}",
+        node.notices
+    );
+}
+
+/// A provider that asks for five file reads in one round and then answers.
+/// Five outputs cross the four-result keep line, so the next request folds one.
+struct FiveReadsThenFinal {
+    calls: AtomicUsize,
+}
+
+impl Provider for FiveReadsThenFinal {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        let tool_calls = if n % 2 == 0 {
+            (0..5)
+                .map(|i| ToolCall {
+                    id: format!("call_{i}"),
+                    kind: "function".into(),
+                    function: Function {
+                        name: "read".into(),
+                        arguments: format!(r#"{{"path":"f{i}.txt"}}"#),
+                    },
+                })
+                .collect()
+        } else {
+            vec![]
+        };
+        Ok(Completion {
+            content: if n % 2 == 0 {
+                "reading".into()
+            } else {
+                "finished".into()
+            },
+            reasoning: None,
+            model: "mock".into(),
+            tool_calls,
+            usage: Default::default(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn given_two_rows_that_each_fold_when_run_then_both_rows_report_their_own_fold() {
+    let dir = TempDir::new().unwrap();
+    let body = "x".repeat(120);
+    for i in 0..5 {
+        let text = (0..60)
+            .map(|line| format!("{line} {body}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(dir.path().join(format!("f{i}.txt")), text).unwrap();
+    }
+    let store = Store::open(dir.path().join("s.jsonl")).unwrap();
+    let provider = FiveReadsThenFinal {
+        calls: AtomicUsize::new(0),
+    };
+    let settings = pearl_settings::Settings::new("mock");
+    settings.apply("window 1000").unwrap();
+    let mut a = Runner::new(Queue::new(), provider, store, "mock")
+        .with_settings(settings)
+        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
+    let (first, _) = a.queue.append("first row");
+    let (second, _) = a.queue.append("second row");
+    a.run().await.unwrap();
+
+    for id in [first, second] {
+        let node = a.queue.get(id).unwrap();
+        let folds = node
+            .notices
+            .iter()
+            .filter(|notice| notice.contains("folded 1 older tool outputs"))
+            .count();
+        assert_eq!(
+            folds, 1,
+            "a row's fold count leaked into the next row: {:?}",
+            node.notices
+        );
+    }
+}

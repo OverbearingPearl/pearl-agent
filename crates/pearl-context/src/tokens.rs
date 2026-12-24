@@ -92,8 +92,12 @@ impl Meter {
 
     /// Teach the meter what a request actually cost. `estimated` is what this
     /// meter predicted for the messages that were sent; `billed` is what the
-    /// provider reported. A sample outside the band, or one taken on a request
-    /// too small to measure, is ignored rather than averaged in.
+    /// provider reported. The estimate already includes the current weight, so
+    /// `billed / estimated` is the factor that weight is off by, not a new
+    /// weight: multiplying by it moves the meter to the billed scale without
+    /// the next request undoing the lesson. A sample outside the band, or one
+    /// taken on a request too small to measure, is ignored rather than
+    /// averaged in.
     pub fn observe(&mut self, estimated: u32, billed: u32) {
         if estimated < MIN_CALIBRATION_ESTIMATE || billed == 0 {
             return;
@@ -102,7 +106,7 @@ impl Meter {
         if !(SAMPLE_MIN..=SAMPLE_MAX).contains(&ratio) {
             return;
         }
-        self.weight = ratio.clamp(WEIGHT_MIN, WEIGHT_MAX);
+        self.weight = (self.weight * ratio).clamp(WEIGHT_MIN, WEIGHT_MAX);
         self.samples += 1;
     }
 }
