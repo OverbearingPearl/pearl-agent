@@ -959,8 +959,7 @@ impl ToolRegistry {
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let wrapped = format!("{{ {command} ; }}");
-            self.bash_into(&wrapped, sandbox::Sink::File(capture.path()), policy, limit)
+            self.bash_into(command, sandbox::Sink::File(capture.path()), policy, limit)
                 .await
         }
     }

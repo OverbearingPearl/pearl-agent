@@ -88,6 +88,72 @@ async fn given_a_pearl_out_directory_when_bash_runs_then_the_shell_still_starts(
     );
 }
 
+#[cfg(not(windows))]
+#[tokio::test]
+async fn given_a_heredoc_when_bash_runs_then_the_command_reaches_the_shell_verbatim() {
+    let work = tempfile::tempdir().unwrap();
+    let mut tools = ToolRegistry::new(work.path(), Policy::WorkspaceWrite);
+
+    let output = tools
+        .call(
+            "bash",
+            serde_json::json!({
+                "command": "cat <<'EOF'\nhello-from-heredoc\nEOF\n"
+            }),
+        )
+        .await;
+
+    assert!(!output.is_error, "bash failed: {}", output.content);
+    assert!(
+        output.content.contains("hello-from-heredoc"),
+        "the heredoc output was not captured: {}",
+        output.content
+    );
+}
+
+#[cfg(not(windows))]
+#[tokio::test]
+async fn given_a_trailing_semicolon_when_bash_runs_then_it_is_not_doubled() {
+    let work = tempfile::tempdir().unwrap();
+    let mut tools = ToolRegistry::new(work.path(), Policy::WorkspaceWrite);
+
+    let output = tools
+        .call(
+            "bash",
+            serde_json::json!({"command": "printf 'after-semicolon\\n';"}),
+        )
+        .await;
+
+    assert!(!output.is_error, "bash failed: {}", output.content);
+    assert!(
+        output.content.contains("after-semicolon"),
+        "the command output was not captured: {}",
+        output.content
+    );
+}
+
+#[cfg(not(windows))]
+#[tokio::test]
+async fn given_an_unparseable_command_when_bash_runs_then_the_shell_complaint_is_captured() {
+    let work = tempfile::tempdir().unwrap();
+    let mut tools = ToolRegistry::new(work.path(), Policy::WorkspaceWrite);
+
+    let output = tools
+        .call("bash", serde_json::json!({"command": "if then"}))
+        .await;
+
+    assert!(
+        output.is_error,
+        "a parse error was not reported: {}",
+        output.content
+    );
+    assert!(
+        output.content.contains("syntax error"),
+        "the shell complaint did not reach the capture: {}",
+        output.content
+    );
+}
+
 #[tokio::test]
 async fn given_a_pearl_scratch_path_when_a_file_tool_writes_then_it_is_refused() {
     let work = tempfile::tempdir().unwrap();

@@ -46,9 +46,11 @@ C runtime's rules, while `cmd.exe` parses the raw line itself and does not undo
 those escapes, so a command containing a quote would arrive mangled. On Windows
 the command is written to a per-op batch file in the workspace and that file is
 invoked; the only text on the command line is a relative script name and the
-output redirection. On Unix the existing `{ command ; } > capture` wrapper is
-used. The capture file is named relative to the workspace on both, so no path
-ever has to survive a parser.
+output redirection. On Unix the command is passed to `sh -c` exactly as the
+model wrote it, and its stdout and stderr are handed the capture file at spawn,
+so no shell syntax is changed and no path has to survive a parser. (An earlier
+`{ command ; } > capture` wrapper was removed because it turned a heredoc's
+closing delimiter into a syntax error.)
 
 ## Consequences
 
