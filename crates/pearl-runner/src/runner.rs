@@ -11,7 +11,7 @@
 
 use crate::facts;
 use crate::tools::{ToolRegistry, path_matches};
-use pearl_context::fold::{Fold, KEEP_RESULTS, RESULT_STEP, fold_results};
+use pearl_context::fold::{Fold, RESULT_STEP, fold_results};
 use pearl_context::{CacheWatch, Meter, estimate_text, truncate_output};
 use pearl_core::{Event, NodeId, NodeState, Queue, Scheduler};
 use pearl_gauge::Gauge;
@@ -1977,7 +1977,8 @@ impl<P: Provider + Sync> Runner<P> {
             let total_rounds = base_rounds.saturating_add(rounds);
             let closing = total_rounds >= round_hard;
             let point = self.fold_at();
-            let (mut request_messages, folded) = fold_request(&messages, point, &self.meter);
+            let (mut request_messages, folded) =
+                fold_request(&messages, point, self.settings.ttl(), &self.meter);
             let folded_count = folded.folded;
             let fold_before = self.last_fold;
             if folded_count > fold_before {
@@ -2867,13 +2868,14 @@ fn entry_tokens(entry: &Entry, meter: &Meter) -> u32 {
 fn fold_request(
     messages: &[ChatMessage],
     point: u32,
+    keep: usize,
     meter: &Meter,
 ) -> (Vec<ChatMessage>, pearl_context::Folded) {
     let mut out = messages.to_vec();
     if wire_total(&out, meter) <= point {
         return (out, pearl_context::Folded::default());
     }
-    let rule = Fold::new(KEEP_RESULTS, RESULT_STEP).metered(*meter);
+    let rule = Fold::new(keep, RESULT_STEP).metered(*meter);
     let folded = fold_results(
         &mut out,
         |m| (m.role == Role::Tool).then_some((None, m.content.as_str())),
@@ -3748,7 +3750,8 @@ mod wire_weight_tests {
         let point = content_only + 1;
         assert!(wire_total(&messages, &meter) > point);
 
-        let (folded_messages, folded) = fold_request(&messages, point, &meter);
+        let (folded_messages, folded) =
+            fold_request(&messages, point, pearl_context::KEEP_RESULTS, &meter);
 
         assert_eq!(folded.folded, 8);
         assert_eq!(
@@ -3781,7 +3784,7 @@ mod wire_weight_tests {
         let point = content_only + 1;
         assert!(wire_total(&messages, &meter) > point);
 
-        let (out, folded) = fold_request(&messages, point, &meter);
+        let (out, folded) = fold_request(&messages, point, pearl_context::KEEP_RESULTS, &meter);
 
         assert_eq!(folded.folded, 8);
         let calls: Vec<&ToolCall> = out.iter().flat_map(|m| m.tool_calls.iter()).collect();
@@ -3804,6 +3807,34 @@ mod wire_weight_tests {
     }
 
     #[test]
+    fn given_a_larger_ttl_when_the_history_folds_then_fewer_results_are_stubbed() {
+        let meter = Meter::new();
+        let mut messages = vec![
+            ChatMessage::new(Role::System, "system"),
+            ChatMessage::new(Role::User, "run the work"),
+        ];
+        for n in 0..40 {
+            messages.push(ChatMessage::tool_result(
+                format!("call-{n}"),
+                format!("result {n}: {}", "y".repeat(1_000)),
+            ));
+        }
+        let point = wire_total(&messages, &meter) / 4;
+
+        let (_, short) = fold_request(&messages, point, 4, &meter);
+        let (_, long) = fold_request(&messages, point, 16, &meter);
+
+        assert_eq!(short.whole, 8, "four kept plus the step remainder");
+        assert_eq!(long.whole, 16);
+        assert!(
+            short.folded > long.folded,
+            "a shorter ttl did not fold more: {} vs {}",
+            short.folded,
+            long.folded
+        );
+    }
+
+    #[test]
     fn given_a_calibrated_meter_when_results_fold_then_the_carried_weight_uses_it() {
         let plain = Meter::new();
         let meter = meter_at(2.0);
@@ -3821,19 +3852,19 @@ mod wire_weight_tests {
             .iter()
             .rev()
             .filter(|m| m.role == Role::Tool)
-            .take(KEEP_RESULTS)
+            .take(pearl_context::KEEP_RESULTS)
             .map(|m| plain.tokens(&m.content))
             .sum();
         let meter_carried: u32 = messages
             .iter()
             .rev()
             .filter(|m| m.role == Role::Tool)
-            .take(KEEP_RESULTS)
+            .take(pearl_context::KEEP_RESULTS)
             .map(|m| meter.tokens(&m.content))
             .sum();
         let point = wire_total(&messages, &meter) / 2;
 
-        let (_, folded) = fold_request(&messages, point, &meter);
+        let (_, folded) = fold_request(&messages, point, pearl_context::KEEP_RESULTS, &meter);
 
         assert_eq!(folded.folded, 8);
         assert_eq!(folded.whole, 4);

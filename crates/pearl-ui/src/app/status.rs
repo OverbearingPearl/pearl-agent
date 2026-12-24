@@ -867,6 +867,7 @@ impl App {
                 self.gauge
                     .fill_and_fold(self.settings.window(), self.settings.fold_at())
             ),
+            format!("ttl {} (t)", self.settings.ttl()),
             format!("{}(\\)", self.settings.keys().as_str()),
         ];
         items.extend(self.gauge.beside(self.focused()));
@@ -961,9 +962,10 @@ impl App {
             None => String::new(),
         };
         format!(
-            "{model} (m|M){sep}{effort} (e|E){sep}{} (w|W){sep}{}(\\){beside}{cache}{sep}mem {mem}{balance}{total}",
+            "{model} (m|M){sep}{effort} (e|E){sep}{} (w|W){sep}ttl {} (t){sep}{}(\\){beside}{cache}{sep}mem {mem}{balance}{total}",
             self.gauge
                 .fill_and_fold(self.settings.window(), self.settings.fold_at()),
+            self.settings.ttl(),
             self.settings.keys().as_str()
         )
     }

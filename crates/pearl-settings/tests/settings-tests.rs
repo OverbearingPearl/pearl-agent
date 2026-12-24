@@ -120,6 +120,59 @@ fn given_a_settings_when_it_is_described_then_the_line_names_what_is_in_force() 
 }
 
 #[rstest]
+fn given_defaults_when_ttl_is_read_then_four_results_ride_whole() {
+    let settings = Settings::new("m");
+    assert_eq!(pearl_settings::DEFAULT_TTL, 4);
+    assert_eq!(settings.ttl(), 4);
+    assert!(
+        settings.describe().contains("ttl 4"),
+        "{}",
+        settings.describe()
+    );
+}
+
+#[rstest]
+fn given_a_settings_line_when_ttl_is_named_then_it_changes_and_validates() {
+    let settings = Settings::new("m");
+    let said = settings.apply("ttl 8").unwrap();
+    assert_eq!(settings.ttl(), 8);
+    assert!(said.contains("8"), "{said}");
+    for bad in ["ttl 0", "ttl 65", "ttl wide", "ttl"] {
+        assert!(settings.apply(bad).is_err(), "{bad} was accepted");
+        assert_eq!(settings.ttl(), 8, "{bad} changed the ttl");
+    }
+}
+
+#[rstest]
+fn given_a_ttl_when_it_is_cycled_then_it_walks_the_ladder_and_wraps() {
+    let s = Settings::new("m");
+    let first = s.ttl();
+    s.cycle_ttl();
+    assert_ne!(s.ttl(), first);
+    let mut steps = 1;
+    while s.ttl() != first && steps < 32 {
+        s.cycle_ttl();
+        steps += 1;
+    }
+    assert_eq!(s.ttl(), first, "the ttl ladder did not wrap");
+    assert!(steps > 2, "the ladder stopped at {steps} steps");
+}
+
+#[rstest]
+fn given_a_ttl_when_saved_and_loaded_then_it_comes_back() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("config");
+    let s = Settings::new("deepseek-chat");
+    s.apply("ttl 16").unwrap();
+    s.save(&path).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.lines().any(|l| l == "ttl 16"), "{text}");
+    let back = Settings::new("deepseek-chat");
+    back.load(&path).unwrap();
+    assert_eq!(back.ttl(), 16);
+}
+
+#[rstest]
 fn given_a_model_when_it_is_cycled_then_it_moves_to_the_next_and_wraps() {
     let s = Settings::new("deepseek-chat");
     s.apply("add - deepseek-reasoner").unwrap();

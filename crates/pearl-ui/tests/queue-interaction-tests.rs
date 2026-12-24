@@ -4329,3 +4329,23 @@ fn the_report_ends_on_a_rule_that_says_so_in_the_middle() {
         );
     }
 }
+
+#[rstest]
+fn pressing_t_walks_the_tool_result_ttl_and_the_header_shows_it() {
+    let mut app = App::new(Queue::new());
+    let drawn = screen(&app, 160, 24);
+    let head = drawn.lines().next().unwrap_or_default();
+    assert!(
+        head.contains("ttl 4 (t)"),
+        "the header did not name the tool-result ttl: {head:?}"
+    );
+    app.handle_key(key(KeyCode::Char('t')));
+    assert_eq!(app.settings.ttl(), 8, "t did not step the ttl");
+    assert!(app.flash.is_active("ttl"), "the ttl reading did not flash");
+    let drawn = screen(&app, 160, 24);
+    let head = drawn.lines().next().unwrap_or_default();
+    assert!(
+        head.contains("ttl 8 (t)"),
+        "the header did not follow the ttl: {head:?}"
+    );
+}

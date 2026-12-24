@@ -21,6 +21,11 @@ pub use pearl_provider::Effort;
 /// overrides it.
 pub const DEFAULT_WINDOW: u32 = 128_000;
 
+/// How many of the newest tool results a request carries whole before the
+/// older ones fold to stubs. Four keeps the work in hand while leaving older
+/// rounds cheap to re-send; a smaller number trades recall for wire weight.
+pub const DEFAULT_TTL: usize = 4;
+
 #[derive(Debug)]
 struct Knobs {
     /// What the human may choose between, and which one is chosen. The list
@@ -32,6 +37,10 @@ struct Knobs {
     /// context folds at a fixed three eighths of it, so there is one number in
     /// force and no second budget to keep in agreement.
     window: u32,
+    /// The tool-result TTL: how many of the newest tool outputs ride whole.
+    /// Older ones fold to stubs, so a smaller value makes the cached prefix
+    /// shorter while a larger one keeps more of the work in hand.
+    ttl: usize,
     keys: Keys,
     flow: Flow,
     /// A dialect the human stated, overriding the house's. None means read it
@@ -126,6 +135,7 @@ impl Settings {
                 chosen: 0,
                 effort: None,
                 window: DEFAULT_WINDOW,
+                ttl: DEFAULT_TTL,
                 keys: Keys::Plain,
                 flow: Flow::default(),
                 dialect: None,
@@ -219,6 +229,15 @@ impl Settings {
         self.knobs().window
     }
 
+    /// How many newest tool results stay whole. The rest fold to stubs.
+    pub fn ttl(&self) -> usize {
+        self.knobs().ttl
+    }
+
+    pub fn set_ttl(&self, n: usize) {
+        self.knobs().ttl = n.clamp(1, 64);
+    }
+
     /// Where context work folds: a fixed three eighths of the model window.
     /// The window is the only context-size knob the human sets; the ratio is
     /// a product invariant, so there is no second number that can drift out of
@@ -240,7 +259,7 @@ impl Settings {
         let words: Vec<&str> = line.split_whitespace().collect();
         let key = *words
             .first()
-            .ok_or("nothing to set: models, model, effort, mode, window, keys, dialect")?;
+            .ok_or("nothing to set: models, model, effort, mode, window, ttl, keys, dialect")?;
         match key {
             "models" => {
                 return Ok(self
@@ -340,11 +359,21 @@ impl Settings {
                 k.window = n;
                 Ok(format!("window {n}, folds at {}", Self::fold_point_of(&k)))
             }
+            "ttl" => {
+                let n: usize = value
+                    .parse()
+                    .map_err(|_| "ttl is a number of tool results kept whole")?;
+                if !(1..=64).contains(&n) {
+                    return Err(String::from("ttl keeps 1 to 64 tool results whole"));
+                }
+                k.ttl = n;
+                Ok(format!("ttl {n}"))
+            }
             "trigger" | "budget" => Err(String::from(
                 "context folds at 3/8 of the window; only window is settable",
             )),
             other => Err(format!(
-                "no setting called {other}: models, add, remove, edit, choose, model, effort, refused, window, keys, dialect"
+                "no setting called {other}: models, add, remove, edit, choose, model, effort, refused, window, ttl, keys, dialect"
             )),
         }
     }
@@ -617,6 +646,27 @@ impl Settings {
         };
     }
 
+    /// The next tool-result TTL on the ladder. The fold line moves with it:
+    /// fewer whole results means the stubs start closer to the live work.
+    pub fn cycle_ttl(&self) {
+        let ladder = Self::ttls();
+        let mut k = self.knobs();
+        k.ttl = match ladder.iter().position(|n| *n == k.ttl) {
+            Some(i) => ladder[(i + 1) % ladder.len()],
+            None => ladder
+                .iter()
+                .copied()
+                .find(|n| *n > k.ttl)
+                .unwrap_or(ladder[0]),
+        };
+    }
+
+    /// The TTL steps the key walks. One list, so the cycle and any picker
+    /// cannot disagree about what the setting can be.
+    pub fn ttls() -> Vec<usize> {
+        vec![1, 2, 4, 8, 16, 32]
+    }
+
     /// The sizes the window key walks. One list, so the key that cycles and
     /// the list that chooses cannot offer different sizes.
     pub fn windows() -> Vec<u32> {
@@ -675,6 +725,7 @@ impl Settings {
             }
         }
         lines.push(format!("window {}", k.window));
+        lines.push(format!("ttl {}", k.ttl));
         lines.push(format!("keys {}", k.keys.as_str()));
         lines.push(format!("mode {}", k.flow.as_str()));
         if let Some(d) = k.dialect {
@@ -730,10 +781,11 @@ impl Settings {
         let k = self.knobs();
         let effort = k.effort.map(Effort::as_str).unwrap_or("auto");
         format!(
-            "{} | effort {effort} | window {} | folds at {}",
+            "{} | effort {effort} | window {} | folds at {} | ttl {}",
             k.candidates[k.chosen].label(),
             k.window,
-            Self::fold_point_of(&k)
+            Self::fold_point_of(&k),
+            k.ttl
         )
     }
 }

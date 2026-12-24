@@ -503,6 +503,14 @@ const VERBS: &[Verb] = &[
     },
     Verb {
         group: "set",
+        keys: "t",
+        row: None,
+        tail: false,
+        en: "walk the tool-result ttl: how many newest tool outputs ride whole before older ones fold to stubs; Type `: ttl <n>` for 1 to 64",
+        zh: "切换工具结果 TTL：最新多少个工具输出完整保留，更早的折叠为摘要；输入 `: ttl <n>` 可设 1 到 64",
+    },
+    Verb {
+        group: "set",
         keys: "\\",
         row: None,
         tail: false,

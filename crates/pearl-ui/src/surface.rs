@@ -428,6 +428,7 @@ fn styled_header(text: &str, flash: &pearl_tui::Flash, over: bool) -> Line<'stat
             || (item.contains("(e|E)") && flash.is_active("effort"))
             || (item.ends_with("(A)") && flash.is_active("flow"))
             || (item.contains("(w|W)") && flash.is_active("window"))
+            || (item.contains("(t)") && flash.is_active("ttl"))
             || (item.ends_with("(\\)") && flash.is_active("keys"));
         if flashing {
             spans.push(Span::styled(item.to_string(), style::marked()));

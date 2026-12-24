@@ -480,6 +480,17 @@ impl App {
                 }
             }
             KeyCode::Char('W') => self.open_picker(Pick::Window),
+            KeyCode::Char('t') => {
+                self.flash.flash("ttl");
+                let was = self.settings.ttl();
+                self.settings.cycle_ttl();
+                if self.settings.ttl() == was {
+                    self.notice = Some(format!(
+                        "ttl: nothing to step to -- the ladder is one size ({}); `ttl <n>` takes 1 to 64",
+                        self.settings.ttl()
+                    ));
+                }
+            }
             KeyCode::Char('T') => self.toggle_thinking(),
             KeyCode::Char('\\') => {
                 self.flash.flash("keys");
