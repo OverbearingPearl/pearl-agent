@@ -52,6 +52,13 @@ pub struct Line {
     /// baseline; `Some(path)` makes it a workline.
     #[serde(default, alias = "path", skip_serializing_if = "Option::is_none")]
     pub worktree: Option<String>,
+    /// Whether this workline was planned by a fork and its checkout has not
+    /// been materialized yet. A planned line has neither a worktree directory
+    /// nor a git branch: both are created by the runner on the first row. The
+    /// flag lets cleanup keep the line the human just forked while still
+    /// retiring a materialized line whose checkout was already removed.
+    #[serde(default)]
+    pub planned: bool,
     /// The commit the line started from.
     #[serde(default)]
     pub base: String,
@@ -102,6 +109,7 @@ impl Line {
             repo: repo.into(),
             branch: branch.into(),
             worktree: (!path.is_empty()).then_some(path),
+            planned: false,
             base: base.into(),
             linked,
             owned: false,
@@ -121,6 +129,7 @@ impl Line {
             repo: repo.into(),
             branch: branch.into(),
             worktree: None,
+            planned: false,
             base: String::new(),
             linked: false,
             owned: false,
@@ -144,6 +153,7 @@ impl Line {
             repo: repo.into(),
             branch: branch.into(),
             worktree: (!worktree.is_empty()).then_some(worktree),
+            planned: false,
             base: base.into(),
             linked: true,
             owned: false,
@@ -155,6 +165,15 @@ impl Line {
     /// its work is merged and no row still depends on it.
     pub fn owned(mut self) -> Self {
         self.owned = true;
+        self
+    }
+
+    /// Mark this workline as planned: its worktree path and branch are
+    /// declared, but the runner has not materialized either yet. The first row
+    /// clears the flag through `Queue::bind_line` or
+    /// `Queue::mark_line_materialized`.
+    pub fn planned(mut self) -> Self {
+        self.planned = true;
         self
     }
 

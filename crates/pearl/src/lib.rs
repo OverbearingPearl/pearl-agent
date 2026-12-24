@@ -593,9 +593,14 @@ pub fn auto_lines(queue: &Queue, repos: &[(String, std::path::PathBuf)]) -> usiz
 /// before `owned` existed, or lines whose merge happened outside the runner,
 /// would otherwise sit empty until the next launch.
 ///
+/// A planned fork that never materialized has neither a worktree directory nor
+/// a branch; no draft survives a restart, so launch cleanup forgets it. A line
+/// whose checkout was materialized and later vanished is retired once git
+/// proves there is nothing left to lose.
+///
 /// Returns how many lines were retired.
 pub fn cleanup_empty_lines(queue: &Queue) -> usize {
-    pearl_runner::sweep_empty_lines(queue)
+    pearl_runner::cleanup_empty_lines(queue)
 }
 
 /// The queue the last run left, put back on a fresh handle with everything

@@ -1732,7 +1732,7 @@ impl<P: Provider + Sync> Runner<P> {
         let Some(empty) = self.queue.empty_line(line) else {
             return;
         };
-        release_empty_line(&self.queue, &empty);
+        release_empty_line(&self.queue, &empty, false);
     }
 
     /// Keep the worktree of an empty merged line from waiting for the next
@@ -2177,6 +2177,12 @@ impl<P: Provider + Sync> Runner<P> {
                         return Ok(RowStep::Ran(id));
                     }
                 }
+            } else if held.planned {
+                // The checkout was already standing on the line's branch (for
+                // example after a restart between creation and binding). The
+                // plan is real now, so live cleanup may reclaim it later.
+                let _ = self.queue.mark_line_materialized(held.id);
+                line = self.queue.line(held.id);
             }
         }
         // A row on a line the human has moved on from starts by bringing that
@@ -3103,13 +3109,27 @@ impl<P: Provider + Sync> Runner<P> {
 /// HEAD all count as merged; a dirty checkout, an unmerged branch, or a
 /// worktree Pearl cannot prove safe is kept.
 ///
-/// A launch runs this once at startup; the serving runner also runs it on a
-/// timer so a line emptied while the launch is running is reclaimed without a
-/// restart. Returns how many lines were retired.
+/// A planned line (a fork whose checkout the runner has not materialized yet)
+/// is kept: the human may still be typing its first task. The runner runs this
+/// on a timer and after a drain, so a materialized line emptied while the
+/// launch runs is reclaimed without a restart. Returns how many lines were
+/// retired.
 pub fn sweep_empty_lines(queue: &Queue) -> usize {
+    sweep_empty_lines_with(queue, false)
+}
+
+/// Clean up at launch, before any surface can hold an unsaved draft. Like
+/// `sweep_empty_lines`, except a plan that survived a restart with neither a
+/// worktree directory nor a branch is forgotten: no draft survives a restart,
+/// so such a line is an abandoned fork rather than one being written into.
+pub fn cleanup_empty_lines(queue: &Queue) -> usize {
+    sweep_empty_lines_with(queue, true)
+}
+
+fn sweep_empty_lines_with(queue: &Queue, prune_planned: bool) -> usize {
     let mut retired = 0;
     for line in queue.empty_lines() {
-        if release_empty_line(queue, &line) {
+        if release_empty_line(queue, &line, prune_planned) {
             retired += 1;
         }
     }
@@ -3126,22 +3146,30 @@ fn sweep_serialized(queue: &Queue, releases: &std::sync::Mutex<()>) {
 /// proves that safe. The queue's `empty_lines`/`empty_line` already refuse the
 /// default line, a submodule's main line, a line holding a row, and one with
 /// an unsettled merge; git refuses a dirty or unmerged checkout.
-fn release_empty_line(queue: &Queue, line: &pearl_core::Line) -> bool {
+fn release_empty_line(queue: &Queue, line: &pearl_core::Line, prune_planned: bool) -> bool {
     let Some(worktree) = line.worktree_path() else {
         return false;
     };
     if line.repo.is_empty() || !line.has_linked_worktree() {
         return false;
     }
-    // A freshly forked line is planned but not materialized until its first
-    // row runs: it has neither a worktree directory nor a git branch yet.
-    // Sweeping it here would erase the line the human just created with `L`
-    // while they are still typing its task; the runner materializes it on
-    // that first run instead.
     let repo = Path::new(&line.repo);
-    if !Path::new(worktree).exists() && !pearl_git::worktree::branch_exists(repo, &line.branch) {
-        return false;
+    if line.planned {
+        // A live sweep must never erase the line the human just created with
+        // `L` while they are still typing its task. At launch no draft can
+        // survive, so a plan with neither a directory nor a branch is stale
+        // and can be forgotten without touching git.
+        if !prune_planned {
+            return false;
+        }
+        if !Path::new(worktree).exists() && !pearl_git::worktree::branch_exists(repo, &line.branch)
+        {
+            return queue.retire_empty_line(line.id).is_some();
+        }
     }
+    // `release_line_worktree` also returns true when both the worktree and the
+    // branch are already gone, which is how a materialized line whose checkout
+    // was removed outside Pearl finally retires instead of lingering forever.
     let released =
         pearl_git::worktree::release_line_worktree(repo, Path::new(worktree), &line.branch)
             .unwrap_or(false);

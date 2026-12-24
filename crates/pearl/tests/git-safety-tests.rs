@@ -399,8 +399,11 @@ async fn given_a_planned_workline_when_its_first_row_runs_then_its_worktree_is_c
     let repo_path = dir.path().to_string_lossy().to_string();
     let planned = Line::planned_worktree(&repo_path, "auth");
     let queue = Queue::new();
-    let pending =
-        queue.add_line(Line::workline("auth", &repo_path, &planned, "pearl/auth", "").owned());
+    let pending = queue.add_line(
+        Line::workline("auth", &repo_path, &planned, "pearl/auth", "")
+            .owned()
+            .planned(),
+    );
     let mut runner = runner(&queue, dir.path(), Scripted::text());
     let (id, _) = queue
         .place(
@@ -1317,8 +1320,11 @@ async fn given_a_forked_default_workline_when_its_row_names_one_submodule_then_t
     let repo_path = sup.root.path().to_string_lossy().to_string();
     let planned = Line::planned_worktree(&repo_path, "rust-2");
     let queue = Queue::new();
-    let fork = queue
-        .add_line(Line::workline("rust-2", &repo_path, &planned, "pearl/rust-2", "main").owned());
+    let fork = queue.add_line(
+        Line::workline("rust-2", &repo_path, &planned, "pearl/rust-2", "main")
+            .owned()
+            .planned(),
+    );
     let (id, _) = queue
         .place(
             Request::task("fix tokenizer").with_line(fork),
@@ -1349,8 +1355,11 @@ async fn given_a_forked_default_workline_when_its_row_names_two_submodules_then_
     let repo_path = sup.root.path().to_string_lossy().to_string();
     let planned = Line::planned_worktree(&repo_path, "rust-2");
     let queue = Queue::new();
-    let fork = queue
-        .add_line(Line::workline("rust-2", &repo_path, &planned, "pearl/rust-2", "main").owned());
+    let fork = queue.add_line(
+        Line::workline("rust-2", &repo_path, &planned, "pearl/rust-2", "main")
+            .owned()
+            .planned(),
+    );
     let (id, _) = queue
         .place(
             Request::task("sync tokenizer with parser").with_line(fork),
@@ -1385,8 +1394,11 @@ async fn given_a_forked_default_workline_when_its_row_commits_then_it_merges_int
     let repo_path = dir.path().to_string_lossy().to_string();
     let planned = Line::planned_worktree(&repo_path, "rust-2");
     let queue = Queue::new();
-    let fork = queue
-        .add_line(Line::workline("rust-2", &repo_path, &planned, "pearl/rust-2", "main").owned());
+    let fork = queue.add_line(
+        Line::workline("rust-2", &repo_path, &planned, "pearl/rust-2", "main")
+            .owned()
+            .planned(),
+    );
     let (id, _) = queue
         .place(
             Request::task("add forked.txt").with_line(fork),
@@ -1451,6 +1463,7 @@ async fn given_a_forked_submodule_baseline_when_its_row_commits_then_it_merges_b
             "main",
         )
         .owned()
+        .planned()
         .submodule(),
     );
     let (id, _) = queue

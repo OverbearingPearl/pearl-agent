@@ -855,6 +855,68 @@ fn given_a_bound_line_when_the_same_worktree_is_bound_again_then_the_revision_do
 }
 
 #[rstest]
+fn given_a_planned_line_when_it_is_bound_or_materialized_then_the_plan_flag_clears() {
+    let q = Queue::new();
+    q.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let planned = q.add_line(
+        Line::workline(
+            "rust-2",
+            "/work/rust",
+            "/work/rust-2",
+            "pearl/rust-2",
+            "main",
+        )
+        .owned()
+        .planned(),
+    );
+    assert!(
+        q.line(planned).expect("planned line").planned,
+        "the builder did not set the plan flag"
+    );
+    assert!(
+        q.empty_lines().iter().any(|line| line.id == planned),
+        "a planned line must still be visible to cleanup"
+    );
+    q.bind_line(
+        planned,
+        "/work/rust",
+        "/work/rust-2",
+        "pearl/rust-2",
+        "main",
+        true,
+    )
+    .unwrap();
+    assert!(
+        !q.line(planned).expect("bound line").planned,
+        "binding a planned line did not materialize it"
+    );
+
+    let planned_again = q.add_line(
+        Line::workline(
+            "rust-3",
+            "/work/rust",
+            "/work/rust-3",
+            "pearl/rust-3",
+            "main",
+        )
+        .owned()
+        .planned(),
+    );
+    assert!(
+        q.mark_line_materialized(planned_again),
+        "marking a planned line materialized reported no change"
+    );
+    assert!(
+        !q.line(planned_again).expect("materialized line").planned,
+        "the materialized line kept its plan flag"
+    );
+    assert!(
+        !q.mark_line_materialized(planned_again),
+        "an already materialized line reported a change"
+    );
+}
+
+#[rstest]
 fn given_an_identical_line_when_it_is_added_again_then_the_revision_does_not_move() {
     let q = Queue::new();
     let line = Line::new("temp", "/work/temp", "", "pearl/temp", "abc", false);

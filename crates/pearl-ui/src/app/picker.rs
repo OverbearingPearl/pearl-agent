@@ -918,7 +918,9 @@ impl App {
                 }
             });
         let worktree = pearl_core::Line::planned_worktree(&repo, &slug);
-        let mut line = pearl_core::Line::workline(&name, repo, worktree, &branch, &base).owned();
+        let mut line = pearl_core::Line::workline(&name, repo, worktree, &branch, &base)
+            .owned()
+            .planned();
         let launch_root = self.queue.launch_root();
         if !launch_root.is_empty() && line.is_submodule(&launch_root) {
             line.submodule = true;

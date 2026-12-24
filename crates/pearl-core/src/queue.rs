@@ -791,7 +791,8 @@ impl Queue {
     }
 
     /// Bind a line to the worktree the runner created for it, or to its
-    /// repository checkout when `path` is empty.
+    /// repository checkout when `path` is empty. Binding materializes the
+    /// line: a planned fork stops being planned once a checkout exists.
     pub fn bind_line(
         &self,
         id: NodeId,
@@ -810,7 +811,8 @@ impl Queue {
                 .iter()
                 .find(|line| line.id == id)
                 .ok_or(QueueError::Unknown(id))?;
-            if line.repo.as_str() == repo
+            if !line.planned
+                && line.repo.as_str() == repo
                 && line.worktree == worktree
                 && line.branch.as_str() == branch
                 && line.base.as_str() == base
@@ -829,8 +831,25 @@ impl Queue {
         line.branch = branch.to_string();
         line.base = base.to_string();
         line.linked = linked && line.is_workline();
+        line.planned = false;
         tree.mark_list_changed();
         Ok(())
+    }
+
+    /// Mark a planned line as materialized without rewriting its metadata.
+    /// Called when the runner finds the checkout already standing on the line's
+    /// branch, so the plan is no longer merely a promise.
+    pub fn mark_line_materialized(&self, id: NodeId) -> bool {
+        let mut tree = self.tree();
+        let Some(line) = tree.lines.iter_mut().find(|line| line.id == id) else {
+            return false;
+        };
+        if !line.planned {
+            return false;
+        }
+        line.planned = false;
+        tree.mark_list_changed();
+        true
     }
 
     /// The baseline line for `repo`, if one exists.

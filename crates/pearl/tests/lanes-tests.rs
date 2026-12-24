@@ -341,7 +341,7 @@ fn given_an_empty_submodule_sibling_when_cleanup_runs_then_it_retires_but_the_ma
 }
 
 #[rstest]
-fn given_a_freshly_forked_workline_when_cleanup_runs_then_the_pending_line_stays() {
+fn given_a_freshly_forked_workline_when_the_live_sweep_runs_then_the_pending_line_stays() {
     let dir = repo();
     let repo_text = dir.path().to_string_lossy().to_string();
     let queue = Queue::new();
@@ -355,16 +355,83 @@ fn given_a_freshly_forked_workline_when_cleanup_runs_then_the_pending_line_stays
     // the first row. Until then the line has no directory and no git branch.
     let planned = pearl_core::Line::planned_worktree(&repo_text, "rust-2");
     let forked = queue.add_line(
-        pearl_core::Line::workline("rust-2", &repo_text, &planned, "pearl/rust-2", "main").owned(),
+        pearl_core::Line::workline("rust-2", &repo_text, &planned, "pearl/rust-2", "main")
+            .owned()
+            .planned(),
     );
 
     assert_eq!(
-        pearl_agent::cleanup_empty_lines(&queue),
+        pearl_runner::sweep_empty_lines(&queue),
         0,
-        "cleanup retired a freshly forked line before its first row could run"
+        "the live sweep retired a freshly forked line before its first row could run"
     );
     assert!(
         queue.has_line(forked),
         "the workline created by L vanished from the queue"
+    );
+}
+
+#[rstest]
+fn given_a_planned_fork_abandoned_across_a_restart_when_launch_cleanup_runs_then_it_is_forgotten() {
+    let dir = repo();
+    let repo_text = dir.path().to_string_lossy().to_string();
+    let queue = Queue::new();
+    queue.set_default_line(
+        &repo_text,
+        &repo_text,
+        "main",
+        &pearl_git::worktree::head_sha(dir.path()).unwrap_or_default(),
+    );
+    // No draft survives a restart. A plan whose checkout was never created is
+    // therefore an abandoned fork, not a line the human is still typing into.
+    let planned = pearl_core::Line::planned_worktree(&repo_text, "rust-2");
+    let forked = queue.add_line(
+        pearl_core::Line::workline("rust-2", &repo_text, &planned, "pearl/rust-2", "main")
+            .owned()
+            .planned(),
+    );
+
+    assert_eq!(
+        pearl_agent::cleanup_empty_lines(&queue),
+        1,
+        "launch cleanup kept a plan whose checkout never existed"
+    );
+    assert!(
+        !queue.has_line(forked),
+        "the abandoned plan stayed in the queue"
+    );
+    assert!(
+        !std::path::Path::new(&planned).exists(),
+        "launch cleanup created a worktree for an abandoned plan"
+    );
+}
+
+#[rstest]
+fn given_a_materialized_empty_line_whose_checkout_vanished_when_the_live_sweep_runs_then_it_retires()
+ {
+    let dir = repo();
+    let repo_text = dir.path().to_string_lossy().to_string();
+    let queue = Queue::new();
+    queue.set_default_line(
+        &repo_text,
+        &repo_text,
+        "main",
+        &pearl_git::worktree::head_sha(dir.path()).unwrap_or_default(),
+    );
+    // The line was materialized once, so it is not a plan. Its worktree and
+    // branch were both removed outside Pearl; it must not stay immortal.
+    let planned = pearl_core::Line::planned_worktree(&repo_text, "rust-2");
+    let stale = queue.add_line(
+        pearl_core::Line::workline("rust-2", &repo_text, &planned, "pearl/rust-2", "main").owned(),
+    );
+
+    assert_eq!(
+        pearl_runner::sweep_empty_lines(&queue),
+        1,
+        "the sweep left a line whose checkout and branch were both gone"
+    );
+    assert!(
+        !queue.has_line(stale),
+        "the vanished workline stayed in the queue"
     );
 }

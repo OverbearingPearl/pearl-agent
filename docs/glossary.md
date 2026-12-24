@@ -248,7 +248,9 @@ no longer discovered under the launch root.
 A planned workline created by the TUI with a name, repository root, branch and
 planned worktree path, but whose worktree directory does not exist yet. It costs
 no UI-thread git call; the runner creates the worktree and binds the line before
-its first row runs.
+its first row runs. The live sweep keeps a pending line while the human types;
+launch cleanup forgets one that survived a restart without a checkout, since no
+draft survives a restart.
 
 ### Draft
 

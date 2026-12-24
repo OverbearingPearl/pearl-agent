@@ -772,10 +772,14 @@ workline once git proves its branch has landed (an ancestor or an equivalent
 patch already in HEAD) and its checkout is clean; the same sweep runs at launch
 and while the runner serves, so lines left empty by an earlier run, a merge
 outside the runner, or a cancelled last row do not wait for the next launch
-(including snapshots from before `owned` existed). A line holding a row and
-every baseline -- the default baseline and every submodule baseline -- stay,
-even when empty or no longer discovered, while empty worklines retire
-(ADRs 136-139, 142).
+(including snapshots from before `owned` existed). A line whose checkout and
+branch were both removed outside Pearl retires on the next sweep instead of
+lingering forever. A freshly forked line is **planned** until its first row
+creates the checkout: the live sweep keeps it so the human can finish typing,
+while launch cleanup forgets a plan that survived a restart with no checkout
+because no draft survives a restart. A line holding a row and every baseline --
+the default baseline and every submodule baseline -- stay, even when empty or
+no longer discovered, while empty worklines retire (ADRs 136-139, 142).
 
 ### The screen goes where the attention is
 
