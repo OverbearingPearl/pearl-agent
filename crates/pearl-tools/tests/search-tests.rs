@@ -111,3 +111,30 @@ async fn a_named_ignored_directory_says_it_is_outside_discovery() {
     );
     assert!(out.content.contains("press X"), "{}", out.content);
 }
+
+#[tokio::test]
+async fn a_search_many_matches_answers_under_the_wire_bound_and_names_the_rest() {
+    let work = tempfile::tempdir().unwrap();
+    let line = format!("needle {}\n", "x".repeat(200));
+    write(&work.path().join("big.txt"), &line.repeat(300));
+    let scope = Scope::new(work.path());
+    let workspace = Workspace::new(work.path());
+    let mut tool = SearchTool {
+        workspace: &workspace,
+        scope,
+    };
+
+    let out = tool.call(json!({"text": "needle"})).await.unwrap();
+
+    assert!(!out.is_error);
+    assert!(
+        out.content.len() < 7_500,
+        "a search exceeded the tool bound: {} bytes",
+        out.content.len()
+    );
+    assert!(
+        out.content.contains("more matches"),
+        "the truncated answer did not say matches remain: {}",
+        out.content
+    );
+}

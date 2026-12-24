@@ -1070,7 +1070,7 @@ and pays only for the new tail; the path rides that tail because it must be
 repeated for every round the model has not seen it.
 
 Tool results are bounded once, at the edge of the wire, by
-`pearl_context::truncate_output`: the middle of a result over 1,500 characters
+`pearl_context::truncate_output`: the middle of a result over 8,000 characters
 is removed and the head and tail remain. The same result therefore projects to
 the same bytes on every replay, the log still keeps the whole text, and no
 round rewrites an older output to move a fold line. A request that carries the
@@ -1115,11 +1115,10 @@ the row that met it -- `window: the endpoint would not take 105.8k -- folding at
 force, and the difference is theirs to fix.
 
 A page covers from the first entry to a boundary the loop computes, not to the
-watermark: every entry at or after the oldest of the twelve newest tool outputs
+watermark: every tool output named by the live `ttl` knob (four by default)
 stays readable, backed up so an exchange -- a question and its answer, a call
-and its results -- is whole on one side of the cut, and capped at a quarter of
-the fold point with the newest four entries always kept (ADR 75). Nothing else
-is drawn from the fold point, and there is no separate tail setting: a smaller
+and its results -- is whole on one side of the cut. Nothing else is drawn from
+the fold point, and there is no second token budget for the tail: a smaller
 window makes a tighter page, not a page that reclaims nothing. A tail that would
 be the whole view is the other end of the same rule: the page would replace
 nothing, so it is not taken, and the round that wrote it is told so in the next
@@ -1674,7 +1673,7 @@ retries.
 The log is the full append-only record. `view(entries)` hides what a later page
 covers, and the source is untouched: the queue lives outside the model context,
 so no projection can drop it (ADR 7). When the context reaches the fold point --
-seven eighths of the window by default -- the status line asks the row for a
+three eighths of the window by default -- the status line asks the row for a
 short `carry` page. The row writes it in an answer, the loop stores it as a
 `Role::Fold` entry with the `covers` range it stands in for (ADR 16), and keeps
 the newest work readable. No second model call is made. A page heavier than the
@@ -1682,7 +1681,10 @@ rows it would replace is refused; a page that replaces nothing is not taken.
 
 `pearl_context` bounds one tool result when it first enters the view; older
 results are never rewritten afterwards. That is the cache rule: bytes before
-the new tail stay where the provider last saw them. A window the endpoint
+the new tail stay where the provider last saw them. A repeated read or search
+is answered by the seq that first answered it, and a write or shell command
+invalidates only the entries it can have made stale; the log still keeps every
+original output, and `read {"seq": N}` recalls it. A window the endpoint
 refuses is retried under the learned ceiling by leaving whole old rounds out of
 the request, one at a time; the log keeps them, and the row is told once how
 many were left out. A fold is counted on the row and in the gauge, so the

@@ -105,6 +105,47 @@ The guarantees, their cost and the boundaries are in
 [docs/safety.md](docs/safety.md). The reason PEARL exists is in
 [docs/story.md](docs/story.md).
 
+## Cost and speed
+
+The bill is the sum of what every round re-sends, not the size of the window
+alone. PEARL keeps that sum down with deterministic rules rather than a
+model-written compressor:
+
+- **A stable prefix is cheaper than a rewritten one.** History folds at three
+  eighths of the window (`128k` folds at `48k`; a larger window re-sends more
+  on every round, so it is not a cost saving by itself). Folding is a projection
+  over the append-only log: the row writes one carry page, older entries become
+  stubs, and the new head is paid once. There is no second model call, and no
+  compressor that would add fresh bytes and break the cache.
+- **A repeated read or search points at its first answer.** The runner
+  remembers which log entry answered each file range and search pattern. A
+  complete repeat becomes `[the loop: ... already in this conversation at
+  seq N ...]`, and `read {"seq": N}` recalls the original bytes. `edit`,
+  `write` and `bash` invalidate the affected entries; the log still keeps every
+  original result.
+- **Tool results are bounded when they enter the view.** One result is capped
+  at 8,000 characters, search returns at most 100 matches and about 6 KiB of
+  lines, and the tail keeps the original log entry addressable by `seq`. Old
+  results are never rewritten afterwards, so bytes before the new tail stay
+  where the provider cached them.
+- **The wire carries mappings, not raw history metadata.** Long provider call
+  ids are shortened deterministically (`c1`, `c2`, ...) for the request while
+  the log keeps the original ids. Repeated instructions and redundant round
+  facts are not re-injected. The runtime statement asks for brief reasoning and
+  no restatement of code already held, while effort stays the human's setting;
+  stored chain of thought is not replayed upstream.
+- **Concurrency is a live knob, not a machine guess.** Two work lines run by
+  default and up to eight can be allowed with `N` or `: lanes <n>`, while the
+  launch keeps a capped worker fleet ready. Lines share the endpoint's prefix
+  cache and GPU batch, so an unbounded default mostly adds queueing delay and
+  cache eviction (Little's law; vLLM Automatic Prefix Caching, SGLang
+  RadixAttention, PagedAttention). Rows on one line stay serial; `N` and
+  `: lanes` take effect on the next poll without a restart.
+- **The tool-result ttl is already live.** `t` or `: ttl <n>` sets how many
+  newest tool outputs ride whole when history folds (1 to 64, default 4). It is
+  a fold-time retention count, not a wall-clock expiry: a wall-clock timer
+  would rewrite the prefix between rounds and throw the cache away.
+
 ## The family
 
 The product is built from this workspace; the provider crates, the money and

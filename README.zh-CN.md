@@ -101,6 +101,17 @@ pearl-chat "summarize this repo"
 [docs/safety.md](docs/safety.md)。PEARL 为什么长成这个形状，见
 [docs/story.md](docs/story.md)。
 
+## 成本与速度
+
+账单是每一轮重发内容之和，不只是窗口大小。PEARL 用确定性的规则压低它，而不是让模型再写一个压缩器：
+
+- **稳定前缀比重写前缀便宜。** 历史在窗口的八分之三处折叠（`128k` 在 `48k` 折叠；更大的窗口每轮重发更多，本身并不省钱）。折叠是对只追加日志的投影：行写出一页 carry，旧条目变成桩，新头只付一次。没有第二次模型调用，也没有会引入新字节、破坏缓存的压缩器。
+- **重复 read / search 回指第一次答案。** runner 记住每个文件范围和搜索模式由哪个日志条目回答。完整重复会变成 `[the loop: ... already in this conversation at seq N ...]`，而 `read {"seq": N}` 可召回原始字节。`edit`、`write` 与 `bash` 会让受影响条目失效；日志仍保留全部原始结果。
+- **工具结果进入视图时只裁剪一次。** 单个结果上限 8,000 字符，search 最多返回 100 条命中且约 6 KiB 行，尾部保留可按 `seq` 寻址的原始日志条目。旧结果之后永不被重写，因此新尾之前的字节停留在 provider 缓存的位置。
+- **上行携带映射，而不是原始历史元数据。** 长 provider call id 在请求中确定性地缩短为 `c1`、`c2`……，日志保留原 id；重复指令与冗余轮次事实不再反复注入。运行时声明要求推理简短、不重述已持有的代码，而 effort 仍由人设置；存储的 chain of thought 不会回放到上游。
+- **并发是实时旋钮，不是机器猜测。** 默认同时运行两条工作线，最多可用 `N` 或 `: lanes <n>` 放开到八条，同时启动时保留一个有上限的 worker 池待命。多条工作线共享端点的前缀缓存与 GPU batch，无上限的默认值主要增加排队延迟和缓存驱逐（Little 定律；vLLM Automatic Prefix Caching、SGLang RadixAttention、PagedAttention）。同一工作线上的行仍然串行；`N` 与 `: lanes` 在下一次轮询生效，无需重启。
+- **工具结果 ttl 已经可实时调节。** `t` 或 `: ttl <n>` 设置历史折叠时保留多少个最新工具输出为完整（1 到 64，默认 4）。它是折叠时的保留计数，不是墙钟过期：墙钟计时会在轮次之间重写前缀，从而丢掉缓存。
+
 ## 家族
 
 产品由本工作区构建；provider crate、money 与 clipboard 工作区、

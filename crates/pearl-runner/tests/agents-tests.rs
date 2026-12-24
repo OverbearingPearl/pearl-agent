@@ -164,3 +164,145 @@ gwt! {
         );
     }
 }
+
+/// A provider that asks for the same read twice, or reads then writes then
+/// reads, so the harness's repeat handling can be observed on the wire.
+struct Repeats {
+    asked: Mutex<Vec<CompletionRequest>>,
+    calls: Mutex<usize>,
+    mutate: bool,
+}
+
+impl Provider for Repeats {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        self.asked.lock().unwrap().push(request);
+        let mut calls = self.calls.lock().unwrap();
+        let round = *calls;
+        *calls += 1;
+        let call = |id: &str, name: &str, arguments: &str| ToolCall {
+            id: id.into(),
+            kind: "function".into(),
+            function: pearl_provider::Function {
+                name: name.into(),
+                arguments: arguments.into(),
+            },
+        };
+        if round == 0 {
+            return Ok(Completion {
+                content: String::new(),
+                reasoning: None,
+                model: "mock".into(),
+                tool_calls: vec![call(
+                    "call_00_round0_read_the_whole_file",
+                    "read",
+                    r#"{"path":"a.txt"}"#,
+                )],
+                usage: Default::default(),
+            });
+        }
+        if self.mutate && round == 1 {
+            return Ok(Completion {
+                content: String::new(),
+                reasoning: None,
+                model: "mock".into(),
+                tool_calls: vec![call(
+                    "call_01_round1_write_the_new_file",
+                    "write",
+                    r#"{"path":"a.txt","content":"beta\n"}"#,
+                )],
+                usage: Default::default(),
+            });
+        }
+        let second = if self.mutate { 2 } else { 1 };
+        if round == second {
+            return Ok(Completion {
+                content: String::new(),
+                reasoning: None,
+                model: "mock".into(),
+                tool_calls: vec![call(
+                    "call_02_round2_read_the_whole_file",
+                    "read",
+                    r#"{"path":"a.txt"}"#,
+                )],
+                usage: Default::default(),
+            });
+        }
+        Ok(Completion::text("done", "mock"))
+    }
+}
+
+fn repeat_runner(dir: &TempDir, mutate: bool) -> Runner<Repeats> {
+    let store = Store::open(dir.path().join("log.jsonl")).unwrap();
+    Runner::new(
+        Queue::new(),
+        Repeats {
+            asked: Mutex::new(Vec::new()),
+            calls: Mutex::new(0),
+            mutate,
+        },
+        store,
+        "mock",
+    )
+    .with_settings(Settings::new("mock"))
+    .with_tools(dir.path(), Policy::WorkspaceWrite)
+}
+
+#[tokio::test]
+async fn given_the_same_read_asked_again_the_second_answer_points_at_the_first_seq() {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "alpha\nbeta\n").unwrap();
+    let mut runner = repeat_runner(&dir, false);
+    let (id, _) = runner.queue.append("read twice");
+
+    runner.run().await.unwrap();
+
+    assert_eq!(runner.queue.get(id).unwrap().state, NodeState::Done);
+    let asked = runner.provider().asked.lock().unwrap();
+    let last = asked.last().expect("a final request was sent");
+    let pointed: Vec<String> = last
+        .messages
+        .iter()
+        .filter(|m| m.role == pearl_provider::Role::Tool)
+        .map(|m| m.content.clone())
+        .collect();
+    assert!(
+        pointed
+            .iter()
+            .any(|m| m.contains("already in this conversation at seq")),
+        "the repeated read sent its whole output again: {pointed:?}"
+    );
+}
+
+#[tokio::test]
+async fn given_a_write_between_two_reads_the_second_read_is_not_deduplicated() {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "alpha\nbeta\n").unwrap();
+    let mut runner = repeat_runner(&dir, true);
+    let (id, _) = runner.queue.append("read, write, read");
+
+    runner.run().await.unwrap();
+
+    assert_eq!(runner.queue.get(id).unwrap().state, NodeState::Done);
+    let asked = runner.provider().asked.lock().unwrap();
+    let last = asked.last().expect("a final request was sent");
+    let tool_results: Vec<String> = last
+        .messages
+        .iter()
+        .filter(|m| m.role == pearl_provider::Role::Tool)
+        .map(|m| m.content.clone())
+        .collect();
+    assert!(
+        !tool_results
+            .iter()
+            .any(|m| m.contains("already in this conversation at seq")),
+        "a read after a write was treated as already current: {tool_results:?}"
+    );
+    assert!(
+        tool_results.iter().any(|m| m.contains("beta")),
+        "the read after the write did not show the new file: {tool_results:?}"
+    );
+}

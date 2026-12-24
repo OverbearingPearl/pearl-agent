@@ -155,4 +155,6 @@
 | 0156 | [Price each tool result once against the fold point](0156-price-each-tool-result-once-against-the-fold-point.md) | Accepted. |
 | 0157 | [Keep commit messages and instructions off hidden model calls and off the repeated prompt](0157-keep-commit-messages-and-instructions-off-hidden-model-calls-and-off-the-repeated-prompt.md) | Accepted. |
 | 0158 | [Cap the live line count while the fleet keeps its workers](0158-cap-the-live-line-count-while-the-fleet-keeps-its-workers.md) | Accepted. |
+| 0159 | [Point a repeated read at the entry that already answered it](0159-point-a-repeated-read-at-the-entry-that-already-answered-it.md) | Accepted. |
+| 0160 | [Shorten historical call ids and keep reasoning to the next call](0160-shorten-historical-call-ids-and-keep-reasoning-to-the-next-call.md) | Accepted. |
 

@@ -29,7 +29,7 @@ pub struct ReadTool<'a> {
 }
 
 /// Lines one read shows before it stops, whatever the byte budget says.
-const READ_LINES: usize = 1000;
+pub const READ_LINES: usize = 1000;
 /// Characters one line shows before it is cut. A minified bundle is one line
 /// of a hundred thousand characters, and a window of lines is no budget at all
 /// against it.
@@ -209,6 +209,18 @@ pub fn log_entry_lines(
         ));
     }
     Ok(out)
+}
+
+/// The paths and line range a read asks for, with the same defaults and
+/// clamps the read tool uses. A caller that keeps a map of what was already
+/// read asks this rather than repeating the parsing and drifting from it.
+pub fn read_window(args: &Value) -> Option<(Vec<String>, usize, usize)> {
+    let paths = asked_paths(args).ok()?;
+    let offset = arg_num(args, "offset").unwrap_or(1).max(1);
+    let limit = arg_num(args, "limit")
+        .unwrap_or(READ_LINES)
+        .clamp(1, READ_LINES);
+    Some((paths, offset, limit))
 }
 
 /// The paths a read was asked for: a list, or the one path of a single read.

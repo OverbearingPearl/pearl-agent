@@ -17,12 +17,12 @@ use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
 /// Matches one search returns before it stops.
-const MATCHES: usize = 200;
+const MATCHES: usize = 100;
 /// Bytes one search puts in the conversation.
-const BYTES: usize = 32 * 1024;
+const BYTES: usize = 6 * 1024;
 /// Characters of a matching line shown. A hit in a minified bundle is a line
 /// of a hundred thousand characters and the match is somewhere inside it.
-const LINE_CHARS: usize = 400;
+const LINE_CHARS: usize = 300;
 /// Files larger than this are not read: a search is for source, and a data
 /// file of tens of megabytes would be read line by line to find nothing.
 const FILE_BYTES: u64 = 2 * 1024 * 1024;

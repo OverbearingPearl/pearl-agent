@@ -245,7 +245,7 @@ fn given_a_new_conversation_when_the_ground_is_written_then_the_model_is_told_wh
     let shown = store.read().unwrap();
     let said = shown
         .iter()
-        .find(|e| e.content.contains("You work inside"))
+        .find(|e| e.content.contains("Your workspace is"))
         .map(|e| e.content.clone())
         .expect("the conversation does not say where the work stands");
     assert!(
@@ -302,7 +302,7 @@ fn given_a_message_that_asks_for_no_work_when_the_ground_is_written_then_it_says
         .read()
         .unwrap()
         .iter()
-        .find(|e| e.content.contains("You work inside"))
+        .find(|e| e.content.contains("Your workspace is"))
         .map(|e| e.content.clone())
         .expect("the conversation does not say what the work is");
     assert!(
@@ -310,8 +310,8 @@ fn given_a_message_that_asks_for_no_work_when_the_ground_is_written_then_it_says
         "the model is not told a greeting needs no tool: {said}"
     );
     assert!(
-        said.contains("complete it"),
-        "the model is not told the message is its whole task: {said}"
+        said.contains("be efficient and accurate"),
+        "the model is not told to act efficiently: {said}"
     );
 }
 
@@ -344,7 +344,7 @@ fn given_a_log_whose_ground_was_written_by_an_older_build_when_it_is_opened_then
     let shown = store.read().unwrap();
     let grounds: Vec<&pearl_log::Entry> = shown
         .iter()
-        .filter(|e| e.content.contains("You work inside"))
+        .filter(|e| e.role == pearl_log::Role::System)
         .collect();
     assert_eq!(grounds.len(), 2, "the log lost or multiplied its ground");
     let current = grounds[1].content.clone();

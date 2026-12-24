@@ -1873,7 +1873,12 @@ impl<P: Provider + Sync> Runner<P> {
         let mut rounds = 0;
         let mut taught = false;
         let mut single_calls = 0usize;
-        let mut seen_reads: std::collections::HashMap<String, (usize, bool)> =
+        // What this task already read or searched, keyed to the log entry
+        // that answered it. A repeat is answered with that seq instead of the
+        // same bytes again; a mutation clears what it made stale.
+        let mut seen_reads: std::collections::HashMap<String, Vec<(usize, usize, u64)>> =
+            std::collections::HashMap::new();
+        let mut seen_searches: std::collections::HashMap<String, u64> =
             std::collections::HashMap::new();
         let mut overflowed = false;
         loop {
@@ -1900,7 +1905,6 @@ impl<P: Provider + Sync> Runner<P> {
             let folded_count = folded.folded;
             let fold_before = self.last_fold;
             if folded_count > fold_before {
-                seen_reads.clear();
                 self.last_fold = folded_count;
                 // The stubs moved the middle of the conversation, so this
                 // request carries a prefix no cache holds: billed whole by
@@ -1931,6 +1935,7 @@ impl<P: Provider + Sync> Runner<P> {
                 closing,
                 static_prefix_tokens(&messages, &specs, &self.meter),
             ));
+            shorten_call_ids(&mut request_messages);
             request_messages.push(ChatMessage::new(
                 Role::User,
                 facts::status(
@@ -2307,37 +2312,65 @@ impl<P: Provider + Sync> Runner<P> {
                                 );
                             }
                             let mut notes: Vec<String> = Vec::new();
-                            match call.function.name.as_str() {
-                                "read" => {
-                                    let mut paths: Vec<String> = Vec::new();
-                                    if let Some(path) = args.get("path").and_then(Value::as_str) {
-                                        paths.push(path.to_string());
-                                    }
-                                    if let Some(list) = args.get("paths").and_then(Value::as_array)
-                                    {
-                                        for path in list.iter().filter_map(Value::as_str) {
-                                            paths.push(path.to_string());
+                            let mut pointer: Option<String> = None;
+                            let name = call.function.name.as_str();
+                            // A write makes every earlier read of that path
+                            // and every earlier search stale. A shell command
+                            // may touch anything, so it clears both maps.
+                            match name {
+                                "edit" | "write" => {
+                                    match args.get("path").and_then(Value::as_str) {
+                                        Some(path) => {
+                                            seen_reads.remove(path);
                                         }
+                                        None => seen_reads.clear(),
                                     }
-                                    for path in paths {
-                                        if let Some((round, warned)) = seen_reads.get_mut(&path) {
-                                            if !*warned {
-                                                *warned = true;
-                                                notes.push(format!(
-                                                    "{path} was already read in round {round}"
-                                                ));
-                                            }
-                                        } else {
-                                            seen_reads.insert(path, (rounds, false));
-                                        }
-                                    }
+                                    seen_searches.clear();
                                 }
                                 "bash" => {
+                                    seen_reads.clear();
+                                    seen_searches.clear();
                                     if let Some(command) =
                                         args.get("command").and_then(Value::as_str)
                                         && let Some(nudge) = sed_range_nudge(command)
                                     {
                                         notes.push(nudge);
+                                    }
+                                }
+                                "read" if args.get("seq").is_none() => {
+                                    if let Some((paths, offset, limit)) =
+                                        pearl_tools::read_window(args)
+                                    {
+                                        let to = offset.saturating_add(limit).saturating_sub(1);
+                                        let covered: Vec<Option<u64>> = paths
+                                            .iter()
+                                            .map(|path| {
+                                                seen_reads.get(path).and_then(|spans| {
+                                                    seen_covering(spans, offset, to)
+                                                })
+                                            })
+                                            .collect();
+                                        if let Some(seq) = covered.iter().copied().flatten().next()
+                                            && covered.iter().all(Option::is_some)
+                                        {
+                                            let named = if paths.len() == 1 {
+                                                format!("{} lines {offset}-{to}", paths[0])
+                                            } else {
+                                                format!("these {} files", paths.len())
+                                            };
+                                            pointer = Some(format!(
+                                                "{named} are already in this conversation at seq {seq}; call read {{\"seq\":{seq}}} if you need them again instead of reading the same lines"
+                                            ));
+                                        }
+                                    }
+                                }
+                                "search" => {
+                                    if let Some(key) = search_key(args)
+                                        && let Some(seq) = seen_searches.get(&key)
+                                    {
+                                        pointer = Some(format!(
+                                            "this exact search was already answered at seq {seq}; call read {{\"seq\":{seq}}} if you need the matches again"
+                                        ));
                                     }
                                 }
                                 _ => {}
@@ -2351,7 +2384,34 @@ impl<P: Provider + Sync> Runner<P> {
                                 .store
                                 .append_answered(call.id.clone(), output.content.clone())?;
                             seqs.insert(call.id.clone(), seq);
-                            let mut said = truncate_output(&output.content);
+                            let mut said = match pointer {
+                                Some(why) => format!("[the loop: {why}]"),
+                                None => {
+                                    match name {
+                                        "read" if args.get("seq").is_none() => {
+                                            if let Some((paths, offset, limit)) =
+                                                pearl_tools::read_window(args)
+                                            {
+                                                let to =
+                                                    offset.saturating_add(limit).saturating_sub(1);
+                                                for path in paths {
+                                                    seen_reads
+                                                        .entry(path)
+                                                        .or_default()
+                                                        .push((offset, to, seq));
+                                                }
+                                            }
+                                        }
+                                        "search" => {
+                                            if let Some(key) = search_key(args) {
+                                                seen_searches.insert(key, seq);
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                    truncate_output(&output.content)
+                                }
+                            };
                             for note in notes {
                                 said.push_str(&format!("\n[the loop: {note}]"));
                             }
@@ -2773,6 +2833,83 @@ fn entry_tokens(entry: &Entry, meter: &Meter) -> u32 {
 /// Fold the wire copy of a conversation at the fold point. The log is
 /// untouched: the rule is a pure function of the same bytes, so every replay
 /// produces the same view.
+/// The log entry whose read already covers `from..=to`, if one does.
+fn seen_covering(spans: &[(usize, usize, u64)], from: usize, to: usize) -> Option<u64> {
+    spans
+        .iter()
+        .filter(|(first, last, _)| *first <= from && *last >= to)
+        .min_by_key(|(first, last, _)| last.saturating_sub(*first))
+        .map(|(_, _, seq)| *seq)
+}
+
+/// The identity of a search call: the same pattern, path, glob and case
+/// setting asks the same question and deserves the same entry back.
+fn search_key(args: &Value) -> Option<String> {
+    let text = args.get("text").and_then(Value::as_str)?;
+    let path = args.get("path").and_then(Value::as_str).unwrap_or("");
+    let glob = args.get("glob").and_then(Value::as_str).unwrap_or("");
+    let ignore = args
+        .get("ignore_case")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    Some(format!(
+        "{text}\u{001f}{path}\u{001f}{glob}\u{001f}{ignore}"
+    ))
+}
+
+/// Replace long provider call ids with short deterministic ones for the wire.
+///
+/// The ordering is the message order, so the same history always maps to the
+/// same ids and the cached prefix stays intact round after round. The log and
+/// the tool-result index keep the provider's original ids; only the bytes sent
+/// upstream shrink. A call and its result always receive the same name.
+fn shorten_call_ids(messages: &mut [ChatMessage]) {
+    let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for message in messages.iter() {
+        for call in &message.tool_calls {
+            used.insert(call.id.clone());
+        }
+        if let Some(id) = &message.tool_call_id {
+            used.insert(id.clone());
+        }
+    }
+    let long = |id: &str| id.chars().count() > 8;
+    if !messages.iter().any(|message| {
+        message.tool_calls.iter().any(|call| long(&call.id))
+            || message.tool_call_id.as_deref().is_some_and(long)
+    }) {
+        return;
+    }
+    let mut map: HashMap<String, String> = HashMap::new();
+    let mut next = 1usize;
+    let mut fresh = |id: &str, map: &mut HashMap<String, String>| -> String {
+        if let Some(short) = map.get(id) {
+            return short.clone();
+        }
+        let mut candidate = format!("c{next}");
+        next += 1;
+        while used.contains(&candidate) {
+            candidate = format!("c{next}");
+            next += 1;
+        }
+        used.insert(candidate.clone());
+        map.insert(id.to_string(), candidate.clone());
+        candidate
+    };
+    for message in messages.iter_mut() {
+        for call in &mut message.tool_calls {
+            if long(&call.id) {
+                call.id = fresh(&call.id, &mut map);
+            }
+        }
+        if let Some(id) = message.tool_call_id.clone()
+            && long(&id)
+        {
+            message.tool_call_id = Some(fresh(&id, &mut map));
+        }
+    }
+}
+
 fn fold_request(
     messages: &[ChatMessage],
     point: u32,
@@ -3646,6 +3783,64 @@ mod wire_weight_tests {
         meter.observe(2_000, (2_000.0 * weight).round() as u32);
         assert!((meter.weight() - weight).abs() < 1e-9);
         meter
+    }
+
+    #[test]
+    fn given_long_call_ids_when_the_request_is_shortened_twice_then_the_prefix_is_stable() {
+        let call = |id: &str| ToolCall {
+            id: id.into(),
+            kind: "function".into(),
+            function: Function {
+                name: "read".into(),
+                arguments: "{}".into(),
+            },
+        };
+        let mut messages = vec![
+            ChatMessage::assistant_calls(vec![call("call_00_rlRl35Eq3f1UD38cey9k0591")]),
+            ChatMessage::tool_result("call_00_rlRl35Eq3f1UD38cey9k0591", "alpha"),
+        ];
+        shorten_call_ids(&mut messages);
+        let first_call = messages[0].tool_calls[0].id.clone();
+        assert!(first_call.chars().count() <= 8, "{first_call}");
+        assert_eq!(
+            messages[1].tool_call_id.as_deref(),
+            Some(first_call.as_str())
+        );
+
+        messages.extend([
+            ChatMessage::assistant_calls(vec![call("call_01_ANMwWELvdksV2NcPRIWS7044")]),
+            ChatMessage::tool_result("call_01_ANMwWELvdksV2NcPRIWS7044", "beta"),
+        ]);
+        shorten_call_ids(&mut messages);
+        assert_eq!(messages[0].tool_calls[0].id, first_call);
+        assert_eq!(
+            messages[1].tool_call_id.as_deref(),
+            Some(first_call.as_str())
+        );
+        assert_eq!(
+            messages[2].tool_calls[0].id,
+            messages[3].tool_call_id.clone().unwrap()
+        );
+        assert_ne!(messages[2].tool_calls[0].id, messages[0].tool_calls[0].id);
+    }
+
+    #[test]
+    fn given_read_spans_when_a_range_is_covered_then_the_original_seq_is_found() {
+        let spans = vec![(1, 100, 11), (40, 60, 12)];
+        assert_eq!(seen_covering(&spans, 10, 40), Some(11));
+        assert_eq!(seen_covering(&spans, 45, 55), Some(12));
+        assert_eq!(seen_covering(&spans, 90, 120), None);
+    }
+
+    #[test]
+    fn given_the_same_search_when_it_is_keyed_then_the_answer_is_the_same_key() {
+        let a = search_key(&json!({"text": "fn main", "path": "src", "glob": "*.rs"}));
+        let b = search_key(&json!({"text": "fn main", "path": "src", "glob": "*.rs"}));
+        let c = search_key(
+            &json!({"text": "fn main", "path": "src", "glob": "*.rs", "ignore_case": true}),
+        );
+        assert_eq!(a, b);
+        assert_ne!(a, c);
     }
 
     #[test]

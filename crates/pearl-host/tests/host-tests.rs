@@ -41,7 +41,7 @@ async fn given_a_scenario_run_when_it_settles_then_the_outcome_is_structured_and
         .find(|e| e.role == Role::System)
         .expect("a system entry");
     assert!(system.content.contains("SCENARIO SKILL"));
-    assert!(system.content.contains("You work inside"));
+    assert!(system.content.contains("Your workspace is"));
     let queue = Queue::new();
     restore_queue(&store, &queue).unwrap();
     assert_eq!(queue.find_by_key("jira:PROJ-1:u1"), Some(outcome.id));
