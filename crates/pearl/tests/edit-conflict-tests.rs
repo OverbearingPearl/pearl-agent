@@ -64,6 +64,8 @@ async fn given_a_line_row_writes_a_file_when_it_settles_then_the_worktree_commit
     let dir = TempDir::new().unwrap();
     let root = dir.path();
     git(root, &["init", "-q", "-b", "main"]);
+    git(root, &["config", "user.name", "tester"]);
+    git(root, &["config", "user.email", "tester@example.com"]);
     std::fs::write(root.join("shared.txt"), "base").unwrap();
     git(root, &["add", "shared.txt"]);
     git(root, &["commit", "-qm", "base"]);
@@ -183,6 +185,8 @@ async fn given_a_row_that_commits_in_a_shell_when_it_settles_then_the_branch_cou
     let dir = TempDir::new().unwrap();
     let root = dir.path();
     git(root, &["init", "-q", "-b", "main"]);
+    git(root, &["config", "user.name", "tester"]);
+    git(root, &["config", "user.email", "tester@example.com"]);
     std::fs::write(root.join("shared.txt"), "base").unwrap();
     git(root, &["add", "shared.txt"]);
     git(root, &["commit", "-qm", "base"]);

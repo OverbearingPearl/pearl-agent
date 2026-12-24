@@ -110,10 +110,13 @@ fn walk(root: &Path, rel: &Path, found: &mut Vec<Found>) {
     }
     let dir = root.join(rel);
     if let Some(words) = read_words(&dir) {
-        found.push(Found {
-            path: rel.join(NAME),
-            words,
-        });
+        let mut path = rel.join(NAME);
+        // A path in the ground is always written with `/`, so the words read
+        // the same on Windows as on the other platforms.
+        if cfg!(windows) {
+            path = PathBuf::from(path.to_string_lossy().replace('\\', "/"));
+        }
+        found.push(Found { path, words });
     }
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return;

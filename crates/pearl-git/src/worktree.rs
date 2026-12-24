@@ -802,7 +802,7 @@ pub fn merge_into_main(main_root: &Path, branch: &str) -> io::Result<MergeOutcom
     // themselves, with no merge commit. Only work committed after the line was
     // last brought up to date needs a merge commit, and that commit's message
     // is written and checked through Pearl's commit tool.
-    let out = git(main_root, &["merge", "--no-commit", branch])?;
+    let out = git_with_identity(main_root, &["merge", "--no-commit", branch])?;
     if out.status.success() {
         return Ok(if in_merge(main_root) {
             MergeOutcome::NeedsCommit
