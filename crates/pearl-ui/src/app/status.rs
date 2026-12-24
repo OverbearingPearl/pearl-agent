@@ -63,7 +63,9 @@ impl App {
         };
         let Some((state, held)) = focused else {
             return match verb.keys {
-                "a" | "i" | "l" | "L" | "d" | "/" | "T" | "S" | ":" | "1|2|3" => Some(spell(row)),
+                "a" | "i" | "l" | "L" | "d" | "/" | "T" | "S" | "X" | ":" | "1|2|3" => {
+                    Some(spell(row))
+                }
                 "!" => resume_stopped.then(|| spell(row)),
                 _ => None,
             };

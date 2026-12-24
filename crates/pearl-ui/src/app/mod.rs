@@ -352,7 +352,7 @@ const VERBS: &[Verb] = &[
     Verb {
         group: "look",
         keys: "X",
-        row: None,
+        row: Some("X scope"),
         tail: false,
         en: "put a git-ignored path into discovery: name the path and press Enter; the header keeps the exceptions in sight",
         zh: "把一个被 git 忽略的路径纳入可搜索范围：输入路径回车，顶栏会一直显示这些例外",

@@ -4141,6 +4141,43 @@ fn the_legend_offers_r_on_a_cancelled_row() {
 }
 
 #[rstest]
+fn the_legend_and_the_key_screen_offer_x_for_the_scope() {
+    let app = App::new(Queue::new());
+    let legends: Vec<String> = app
+        .key_groups()
+        .into_iter()
+        .flat_map(|(_, items)| items)
+        .collect();
+    assert!(
+        legends.iter().any(|item| item == "X scope"),
+        "the bottom row hid the X scope key: {legends:?}"
+    );
+    let keys: Vec<String> = app
+        .help_groups()
+        .into_iter()
+        .flat_map(|(_, _, rows)| rows)
+        .map(|row| row.keys)
+        .collect();
+    assert!(
+        keys.iter().any(|keys| keys == "X"),
+        "the key screen hid the X scope key: {keys:?}"
+    );
+
+    let drawn = screen(&app, 160, 30);
+    assert!(
+        drawn.contains("X scope"),
+        "the drawn bottom row hid the X scope key:\n{drawn}"
+    );
+    let mut app = app;
+    app.help = true;
+    let drawn = screen(&app, 160, 80);
+    assert!(
+        drawn.contains("put a git-ignored path into discovery"),
+        "the drawn key screen hid the X scope row:\n{drawn}"
+    );
+}
+
+#[rstest]
 fn the_line_picker_marks_the_human_lines_apart_from_the_pearl_ones() {
     let queue = Queue::new();
     queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
