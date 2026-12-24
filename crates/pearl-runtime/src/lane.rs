@@ -27,12 +27,18 @@ pub trait LineQueue {
     fn line_of(&self, id: Self::Id) -> Option<Self::Id>;
 }
 
-/// The lines a launch has in flight. A runner claims one row at a time, and
-/// holds its line until that row settles; another runner can then take a row
+/// The rows a launch has in flight. A runner claims one row at a time, and
+/// holds the row's line until it settles; another runner can then take a row
 /// from a different line without either of them hearing about the other's
 /// conversation.
+///
+/// Claims are keyed by row, not by a snapshot of its line. A row may be
+/// auto-routed to another line while it runs; its claim follows the row, so
+/// the line it left is free at once and the line it moved to is protected.
 pub struct LineClaims<I> {
-    busy: Arc<Mutex<HashSet<Option<I>>>>,
+    /// The claimed row identities. Busy lines are read from the queue's
+    /// current line for each row, never cached here.
+    busy: Arc<Mutex<HashSet<I>>>,
     /// How many lines may be held at once. The fleet may start more workers
     /// than this; the gate keeps the live count at the human's setting and
     /// lets a status-bar change take effect without restarting the launch.
@@ -69,7 +75,7 @@ impl<I: fmt::Debug> fmt::Debug for LineClaims<I> {
 }
 
 impl<I> LineClaims<I> {
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashSet<Option<I>>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashSet<I>> {
         self.busy.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -87,6 +93,12 @@ impl<I> LineClaims<I> {
 }
 
 impl<I: Copy + Eq + Hash> LineClaims<I> {
+    /// The lines currently held by claimed rows, read through the queue so a
+    /// row that changed lines carries its claim with it.
+    fn busy_lines<Q: LineQueue<Id = I>>(&self, queue: &Q, busy: &HashSet<I>) -> HashSet<Option<I>> {
+        busy.iter().map(|id| queue.line_of(*id)).collect()
+    }
+
     /// Take the first runnable row whose line nobody holds. Selection and the
     /// claim are one act under one lock, so two runners cannot be handed the
     /// same line.
@@ -95,8 +107,9 @@ impl<I: Copy + Eq + Hash> LineClaims<I> {
         if busy.len() >= self.limit.load(Ordering::Relaxed) {
             return None;
         }
-        let id = queue.next_queued_except(&busy)?;
-        busy.insert(queue.line_of(id));
+        let lines = self.busy_lines(queue, &busy);
+        let id = queue.next_queued_except(&lines)?;
+        busy.insert(id);
         Some(id)
     }
 
@@ -108,11 +121,25 @@ impl<I: Copy + Eq + Hash> LineClaims<I> {
         if busy.len() >= self.limit.load(Ordering::Relaxed) {
             return false;
         }
-        queue.next_queued_except(&busy).is_some()
+        let lines = self.busy_lines(queue, &busy);
+        queue.next_queued_except(&lines).is_some()
     }
 
-    /// Hand the line back when the row settles or fails.
-    pub fn put(&self, line: Option<I>) {
-        self.lock().remove(&line);
+    /// Hand the row back when it settles or fails. Releasing by row identity
+    /// means a claim cannot leak if the row moved to another line while it
+    /// ran.
+    pub fn put(&self, id: I) {
+        self.lock().remove(&id);
+    }
+
+    /// Whether another claimed row currently sits on the same line as `id`.
+    /// Called after a running row is auto-routed to a new line: if the answer
+    /// is true, the caller defers the row instead of running two rows on one
+    /// line at once.
+    pub fn line_is_held_by_other<Q: LineQueue<Id = I>>(&self, queue: &Q, id: I) -> bool {
+        let target = queue.line_of(id);
+        let busy = self.lock();
+        busy.iter()
+            .any(|other| *other != id && queue.line_of(*other) == target)
     }
 }

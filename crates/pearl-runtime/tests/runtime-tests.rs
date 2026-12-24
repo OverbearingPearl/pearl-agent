@@ -57,6 +57,17 @@ impl LineQueue for Lines {
     }
 }
 
+impl Lines {
+    fn move_to(&self, id: u64, line: Option<u64>) {
+        let mut rows = self.rows.lock().unwrap();
+        let row = rows
+            .iter_mut()
+            .find(|(row, _)| *row == id)
+            .expect("row missing");
+        row.1 = line;
+    }
+}
+
 #[rstest]
 fn given_one_line_held_when_another_worker_claims_then_it_gets_a_row_from_another_line() {
     let queue = Lines {
@@ -67,7 +78,7 @@ fn given_one_line_held_when_another_worker_claims_then_it_gets_a_row_from_anothe
     let second = claims.take(&queue).unwrap();
     assert_ne!(first, second);
     assert!(claims.take(&queue).is_none());
-    claims.put(queue.line_of(first));
+    claims.put(first);
     assert_eq!(claims.take(&queue).unwrap(), first);
 }
 
@@ -133,5 +144,54 @@ fn given_a_line_limit_when_claims_are_taken_then_only_that_many_lines_run() {
     assert!(
         !claims.has_free(&queue),
         "the lowered limit still let another line in"
+    );
+}
+
+#[rstest]
+fn given_a_claimed_row_when_it_moves_to_another_line_then_its_old_line_is_free() {
+    let queue = Lines {
+        rows: Mutex::new(vec![(1, Some(10)), (2, Some(10)), (3, Some(20))]),
+    };
+    let claims = LineClaims::default();
+    assert_eq!(claims.take(&queue), Some(1), "the first row was not taken");
+
+    queue.move_to(1, Some(20));
+
+    assert_eq!(
+        claims.take(&queue),
+        Some(2),
+        "the old line stayed busy after its claimed row moved"
+    );
+    assert_eq!(
+        claims.take(&queue),
+        None,
+        "the line the moved row joined was treated as free"
+    );
+}
+
+#[rstest]
+fn given_two_claimed_rows_when_one_moves_onto_the_others_line_then_the_conflict_is_reported() {
+    let queue = Lines {
+        rows: Mutex::new(vec![(1, Some(10)), (2, Some(20))]),
+    };
+    let claims = LineClaims::default();
+    assert_eq!(claims.take(&queue), Some(1));
+    assert_eq!(claims.take(&queue), Some(2));
+    assert!(!claims.line_is_held_by_other(&queue, 1));
+
+    queue.move_to(1, Some(20));
+
+    assert!(
+        claims.line_is_held_by_other(&queue, 1),
+        "two claimed rows on one line were not reported as a conflict"
+    );
+    assert!(
+        claims.line_is_held_by_other(&queue, 2),
+        "the conflict was only visible from one side"
+    );
+    claims.put(1);
+    assert!(
+        !claims.line_is_held_by_other(&queue, 2),
+        "releasing the moved row did not release its new line"
     );
 }

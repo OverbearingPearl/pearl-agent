@@ -1461,10 +1461,9 @@ impl<P: Provider + Sync> Runner<P> {
             .as_ref()
             .and_then(|claims| claims.take(&self.queue))
         {
-            let line = self.queue.line_of(id);
             let ran = self.step_from(Some(id)).await;
             if let Some(claims) = &self.claims {
-                claims.put(line);
+                claims.put(id);
             }
             return ran;
         }
@@ -2131,6 +2130,17 @@ impl<P: Provider + Sync> Runner<P> {
                         0,
                         format!("git: task targets submodule {name}; moved row to line:{name} · branch ⎇ {branch}"),
                     );
+                    // The claim follows the row to its new line. If another
+                    // worker already holds that line, leave the row queued
+                    // there and let a later step take it, rather than running
+                    // two rows on one line at once.
+                    if self
+                        .claims
+                        .as_ref()
+                        .is_some_and(|claims| claims.line_is_held_by_other(&self.queue, id))
+                    {
+                        return Ok(RowStep::Deferred(id));
+                    }
                     line = self.queue.line(line_id);
                 }
             }

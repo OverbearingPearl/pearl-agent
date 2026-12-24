@@ -82,10 +82,35 @@ impl Provider for Slow {
     }
 }
 
+/// A provider that holds a text answer long enough for another line to start.
+#[derive(Clone, Default)]
+struct Linger {
+    active: Arc<AtomicUsize>,
+    most: Arc<AtomicUsize>,
+}
+
+impl Provider for Linger {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most.fetch_max(now, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        self.active.fetch_sub(1, Ordering::SeqCst);
+        Ok(Completion::text("done", "mock"))
+    }
+}
+
 fn runner(dir: &TempDir, slow: Slow) -> Runner<Arc<Slow>> {
+    runner_with(dir, slow, Settings::new("mock"))
+}
+
+fn runner_with(dir: &TempDir, slow: Slow, settings: Settings) -> Runner<Arc<Slow>> {
     let store = Store::open(dir.path().join("lanes.jsonl")).unwrap();
     Runner::new(Queue::new(), Arc::new(slow), store, "mock")
-        .with_settings(Settings::new("mock"))
+        .with_settings(settings)
         .with_tools(dir.path(), Policy::WorkspaceWrite)
 }
 
@@ -272,7 +297,6 @@ async fn given_two_rows_on_one_line_when_the_lines_are_driven_then_they_run_one_
 async fn given_a_line_waiting_to_merge_when_the_lines_are_served_then_the_merge_drains() {
     let dir = repo();
     let mut runner = runner(&dir, Slow::default());
-    let queue = runner.queue.clone();
     let path_b = worktree(&dir, "line-b");
     let line_b = queue.add_line(pearl_core::Line::new(
         "line-b",
@@ -626,4 +650,140 @@ async fn given_empty_dirty_and_unmerged_lines_when_served_then_only_the_clean_me
         "an unmerged line was reclaimed while serving"
     );
     result.unwrap();
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_three_lines_when_the_live_limit_rises_to_three_then_the_third_row_starts() {
+    let dir = repo();
+    let slow = Slow::default();
+    let settings = Settings::new("mock");
+    let mut runner = runner_with(&dir, slow.clone(), settings.clone());
+    let head = pearl_git::worktree::head_sha(dir.path()).unwrap_or_default();
+    let path_b = worktree(&dir, "line-b");
+    let line_b = runner.queue.add_line(pearl_core::Line::new(
+        "line-b",
+        dir.path().to_string_lossy(),
+        path_b.to_string_lossy(),
+        "line-b",
+        &head,
+        true,
+    ));
+    let path_c = worktree(&dir, "line-c");
+    let line_c = runner.queue.add_line(pearl_core::Line::new(
+        "line-c",
+        dir.path().to_string_lossy(),
+        path_c.to_string_lossy(),
+        "line-c",
+        &head,
+        true,
+    ));
+    runner
+        .queue
+        .place(Request::task("first line work"), Position::Last)
+        .unwrap();
+    runner
+        .queue
+        .place(
+            Request::task("second line work").with_line(line_b),
+            Position::Last,
+        )
+        .unwrap();
+    runner
+        .queue
+        .place(
+            Request::task("third line work").with_line(line_c),
+            Position::Last,
+        )
+        .unwrap();
+
+    settings.set_lanes(2);
+    let queue = runner.queue.clone();
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let serving =
+        tokio::spawn(async move { runner.serve_lanes(rx, pearl_settings::MAX_LANES).await });
+    let reached_two = tokio::time::timeout(Duration::from_secs(5), async {
+        while slow.calls.load(Ordering::SeqCst) < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    assert!(reached_two.is_ok(), "two rows never started with lanes 2");
+    assert_eq!(
+        slow.most.load(Ordering::SeqCst),
+        2,
+        "more than two lines ran under a limit of two"
+    );
+
+    settings.set_lanes(3);
+    let reached_three = tokio::time::timeout(Duration::from_secs(5), async {
+        while slow.most.load(Ordering::SeqCst) < 3 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    tx.send(true).unwrap();
+    let _ = serving.await.unwrap();
+    assert!(
+        reached_three.is_ok(),
+        "raising the live limit to three did not start the third line"
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_row_auto_routed_to_a_submodule_when_another_default_row_waits_then_both_run_together()
+ {
+    let sup = repo();
+    let sub = repo();
+    let sub_url = sub.path().to_string_lossy().to_string();
+    pearl_git::testkit::git(
+        sup.path(),
+        &["submodule", "add", "-q", &sub_url, "libs/sub"],
+    );
+    pearl_git::testkit::git(sup.path(), &["commit", "-qm", "add submodule"]);
+
+    let linger = Linger::default();
+    let store = Store::open(sup.path().join("lanes.jsonl")).unwrap();
+    let mut runner = Runner::new(Queue::new(), Arc::new(linger.clone()), store, "mock")
+        .with_settings(Settings::new("mock"))
+        .with_tools(sup.path(), Policy::WorkspaceWrite);
+    let (routed, _) = runner
+        .queue
+        .place(Request::task("fix libs/sub"), Position::Last)
+        .unwrap();
+    let (waiting, _) = runner
+        .queue
+        .place(Request::task("other default work"), Position::Last)
+        .unwrap();
+
+    runner.run_lanes(2).await.unwrap();
+
+    assert!(
+        linger.most.load(Ordering::SeqCst) >= 2,
+        "the default line stayed claimed after the first row auto-routed, so the waiting row never started"
+    );
+    assert_eq!(
+        runner.queue.get(routed).map(|node| node.state),
+        Some(NodeState::Done)
+    );
+    assert_eq!(
+        runner.queue.get(waiting).map(|node| node.state),
+        Some(NodeState::Done)
+    );
+    let routed_line = runner
+        .queue
+        .line_of(routed)
+        .and_then(|id| runner.queue.line(id))
+        .expect("the routed row has no line");
+    assert_eq!(routed_line.name, "sub");
+    let waiting_line = runner
+        .queue
+        .line_of(waiting)
+        .and_then(|id| runner.queue.line(id))
+        .expect("the waiting row has no line");
+    assert!(
+        runner.queue.line_is_default(&waiting_line),
+        "the waiting row was moved off the default line"
+    );
 }

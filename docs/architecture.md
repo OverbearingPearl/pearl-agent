@@ -1690,8 +1690,11 @@ under way.
 The surface and the runners are the same log. `Queue` is a handle over one
 queue behind a mutex, so the surface edits what the runners drain and neither
 holds a copy (ADR 17). A launch forks one runner per work line, and each runner
-claims a row whose line nobody holds, then keeps that line until the row
-settles: two lines progress together while rows on one line stay serial. The
+claims a row whose line nobody holds, then follows that row's line until the
+row settles: if a run auto-routes a row to a submodule line, its claim leaves
+the old line at once and protects the new one (or defers the row when another
+worker already holds it). Two lines progress together while rows on one line
+stay serial. The
 runners share the queue, log, gauge and an `Arc` of the provider; each has its
 own conversation state and points its tools at its line's checkout -- the
 linked worktree for a workline, the repository checkout for a baseline. Rows
