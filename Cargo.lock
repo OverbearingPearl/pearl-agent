@@ -1718,7 +1718,7 @@ dependencies = [
 [[package]]
 name = "pearl-anthropic-messages"
 version = "0.7.1"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=6318f436a06da1c568daada3f70b5a74d9286a3d#6318f436a06da1c568daada3f70b5a74d9286a3d"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=c5a657f3248236a9ba1dbfe1fd6e1c9391472eab#c5a657f3248236a9ba1dbfe1fd6e1c9391472eab"
 dependencies = [
  "futures-util",
  "pearl-provider",
@@ -1795,7 +1795,7 @@ dependencies = [
 [[package]]
 name = "pearl-gemini-generate-content"
 version = "0.7.1"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=6318f436a06da1c568daada3f70b5a74d9286a3d#6318f436a06da1c568daada3f70b5a74d9286a3d"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=c5a657f3248236a9ba1dbfe1fd6e1c9391472eab#c5a657f3248236a9ba1dbfe1fd6e1c9391472eab"
 dependencies = [
  "futures-util",
  "pearl-provider",
@@ -1893,7 +1893,7 @@ dependencies = [
 [[package]]
 name = "pearl-openai-chat-completions"
 version = "0.7.1"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=6318f436a06da1c568daada3f70b5a74d9286a3d#6318f436a06da1c568daada3f70b5a74d9286a3d"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=c5a657f3248236a9ba1dbfe1fd6e1c9391472eab#c5a657f3248236a9ba1dbfe1fd6e1c9391472eab"
 dependencies = [
  "futures-util",
  "pearl-provider",
@@ -1905,7 +1905,7 @@ dependencies = [
 [[package]]
 name = "pearl-openai-responses"
 version = "0.7.1"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=6318f436a06da1c568daada3f70b5a74d9286a3d#6318f436a06da1c568daada3f70b5a74d9286a3d"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=c5a657f3248236a9ba1dbfe1fd6e1c9391472eab#c5a657f3248236a9ba1dbfe1fd6e1c9391472eab"
 dependencies = [
  "futures-util",
  "pearl-provider",
@@ -1927,7 +1927,7 @@ dependencies = [
 [[package]]
 name = "pearl-protocols"
 version = "0.7.1"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=6318f436a06da1c568daada3f70b5a74d9286a3d#6318f436a06da1c568daada3f70b5a74d9286a3d"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=c5a657f3248236a9ba1dbfe1fd6e1c9391472eab#c5a657f3248236a9ba1dbfe1fd6e1c9391472eab"
 dependencies = [
  "pearl-anthropic-messages",
  "pearl-gemini-generate-content",
@@ -1939,7 +1939,7 @@ dependencies = [
 [[package]]
 name = "pearl-provider"
 version = "0.7.1"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=6318f436a06da1c568daada3f70b5a74d9286a3d#6318f436a06da1c568daada3f70b5a74d9286a3d"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=c5a657f3248236a9ba1dbfe1fd6e1c9391472eab#c5a657f3248236a9ba1dbfe1fd6e1c9391472eab"
 dependencies = [
  "serde",
  "serde_json",

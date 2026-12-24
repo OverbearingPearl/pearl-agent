@@ -4,7 +4,7 @@
 //! model is wrong mid-task, and restarting throws the log away. The surface
 //! and the runner hold the same settings, so an edit is felt by the next round.
 
-use pearl_settings::{Effort, Settings};
+use pearl_settings::{Dialect, Effort, Settings};
 use rstest::rstest;
 
 #[rstest]
@@ -21,6 +21,18 @@ fn given_a_settings_line_when_the_model_is_named_then_it_changes_and_says_so() {
     let said = settings.apply("model deepseek-reasoner").unwrap();
     assert_eq!(settings.model(), "deepseek-reasoner");
     assert!(said.contains("deepseek-reasoner"), "{said}");
+}
+
+#[rstest]
+fn given_a_deepseek_house_when_the_dialect_is_read_then_it_keeps_the_deepseek_dialect() {
+    let settings = Settings::new("deepseek-flash");
+    assert_eq!(
+        settings.dialect(),
+        Dialect::DeepSeek,
+        "the DeepSeek house was silently downgraded to the compatibility dialect"
+    );
+    settings.apply("effort high").unwrap();
+    assert_eq!(settings.effort(), Some(Effort::High));
 }
 
 #[rstest]

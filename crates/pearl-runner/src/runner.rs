@@ -3380,6 +3380,11 @@ fn normalize_tool_pairs(messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
         }
         let mut assistant = ChatMessage::assistant_calls(calls.clone());
         assistant.content = message.content;
+        // DeepSeek thinking mode requires `reasoning_content` on an assistant
+        // tool-call turn. When a caller supplied it, keep it through the
+        // normalization; when it is absent the provider fills the empty
+        // string on the wire at no prompt cost.
+        assistant.reasoning_content = message.reasoning_content;
         out.push(assistant);
         for call in calls {
             if let Some(result) = results.remove(&call.id) {
@@ -3719,6 +3724,19 @@ mod wire_weight_tests {
         meter.observe(2_000, (2_000.0 * weight).round() as u32);
         assert!((meter.weight() - weight).abs() < 1e-9);
         meter
+    }
+
+    #[test]
+    fn given_reasoning_on_a_tool_call_turn_when_pairs_are_normalized_then_it_survives() {
+        let message = ChatMessage::assistant_calls(vec![call_with_arguments("call-1", 4)])
+            .with_reasoning("the model thought this through");
+        let out = normalize_tool_pairs(vec![message, ChatMessage::tool_result("call-1", "done")]);
+
+        assert_eq!(
+            out[0].reasoning_content.as_deref(),
+            Some("the model thought this through"),
+            "normalization dropped reasoning_content and broke DeepSeek replay"
+        );
     }
 
     #[test]

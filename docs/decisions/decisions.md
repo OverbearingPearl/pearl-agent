@@ -151,4 +151,5 @@
 | 0152 | [Let `a` land on the line the cursor named](0152-let-a-land-on-the-line-the-cursor-named.md) | Accepted. Amends [149](0149-let-the-queue-cursor-rest-on-line-headers.md) on |
 | 0153 | [Show the latest round's cache share on the status row](0153-show-the-latest-round-s-cache-share-on-the-status-row.md) | Accepted. |
 | 0154 | [Keep the commit prompt and status wording off the wire](0154-keep-the-commit-prompt-and-status-wording-off-the-wire.md) | Accepted. |
+| 0155 | [Speak DeepSeek reasoning without replaying its cost](0155-speak-deepseek-reasoning-without-replaying-its-cost.md) | Accepted. |
 
