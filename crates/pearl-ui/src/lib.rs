@@ -16,7 +16,11 @@ pub mod tables;
 pub mod terminal_copy;
 mod view;
 
-pub use pearl_terminal::screen::{Screen, pop_key_flags, push_key_flags, restore};
+pub use pearl_terminal::screen::{pop_key_flags, push_key_flags, restore};
+pub use pearl_terminal::{
+    Encoding, Enter, Platform, Screen, Support, Terminal, acknowledge, ground, notice, platform,
+    probe, suggest,
+};
 pub use pearl_tui::frame;
 pub use pearl_tui::frame::{Insets, Offset, Region, Surface};
 pub use pearl_tui::testkit::{buffer_text, test_terminal};
@@ -39,8 +43,8 @@ pub mod draft {
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub use app::{
-    App, BalanceSlot, BalanceState, HelpRow, Input, InputKind, Lang, Mode, Panes, Pick, key,
-    offered_keys, steering, wordmark,
+    App, BalanceSlot, BalanceState, Binding, HelpRow, Input, InputKind, Lang, Mode, Panes, Pick,
+    bindings, key, needs_encoded_chords, offered_keys, steering, wordmark,
 };
 pub use draft::Placed;
 /// How many columns a piece of text takes on the glass.
@@ -61,7 +65,7 @@ use std::time::{Duration, Instant};
 use crossterm::cursor::SetCursorStyle;
 use crossterm::event::{KeyEvent, MouseEvent};
 use pearl_tui::{Host, RunConfig};
-use ratatui::Terminal;
+use ratatui::Terminal as TuiTerminal;
 use ratatui::backend::TestBackend;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
@@ -97,7 +101,7 @@ thread_local! {
     /// size should pay for that once, not on every frame. The draw callback
     /// paints the whole frame, so a reused backend holds exactly the same
     /// cells a fresh one would.
-    static DRAW_TERMINAL: RefCell<Option<(u16, u16, Terminal<TestBackend>)>> = const { RefCell::new(None) };
+    static DRAW_TERMINAL: RefCell<Option<(u16, u16, TuiTerminal<TestBackend>)>> = const { RefCell::new(None) };
 }
 
 /// Draw one full frame at `width` x `height` on the thread-local terminal and
@@ -519,8 +523,12 @@ where
         self.app.quit
     }
 
+    fn terminal(&mut self, info: &Terminal) {
+        self.app.set_terminal(info);
+    }
+
     fn enhanced(&mut self, capable: bool) {
-        self.app.keys_capable = capable;
+        self.app.set_enhanced(capable);
     }
 }
 

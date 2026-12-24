@@ -185,27 +185,40 @@ impl App {
             en: String::from(en),
             zh: String::from(zh),
         };
-        let rules = motions(self.settings.keys(), self.keys_capable);
+        let rules = crate::app::bindings(self.settings.keys(), self.support);
         let mut look: Vec<HelpRow> = Vec::new();
         for window in ["queue", "report"] {
-            let line = |said: fn(&Motion) -> &'static str| -> String {
+            let line = |pick: bool| -> String {
                 rules
                     .iter()
                     .filter(|rule| rule.window == window)
-                    .map(|rule| format!("{} {}", rule.keys, said(rule)))
+                    .map(|rule| {
+                        format!(
+                            "{} {}",
+                            rule.keys,
+                            if pick {
+                                rule.en.as_str()
+                            } else {
+                                rule.zh.as_str()
+                            }
+                        )
+                    })
                     .collect::<Vec<_>>()
                     .join(pearl_core::FIELD_SEP)
             };
             look.push(HelpRow {
                 keys: String::from(window),
-                en: line(|rule| rule.en),
-                zh: format!("{}  {}", window_names(window), line(|rule| rule.zh)),
+                en: line(true),
+                zh: format!("{}  {}", window_names(window), line(false)),
             });
         }
         let mut groups: Vec<(&'static str, &'static str, Vec<HelpRow>)> = Vec::new();
         for verb in VERBS {
             let (en, zh) = group_names(verb.group);
             let keys = verb_keys(verb, self.settings.keys());
+            if self.support != pearl_terminal::Support::Full && needs_encoded_chords(&keys) {
+                continue;
+            }
             match groups.iter_mut().find(|(name, _, _)| *name == en) {
                 Some((_, _, rows)) => rows.push(row(&keys, verb.en, verb.zh)),
                 None => {
@@ -246,6 +259,14 @@ impl App {
                     zh: String::from(zh),
                 })
                 .collect(),
+        };
+        let editor_rows: Vec<HelpRow> = if self.support == pearl_terminal::Support::Full {
+            editor_rows
+        } else {
+            editor_rows
+                .into_iter()
+                .filter(|row| !needs_encoded_chords(&row.keys))
+                .collect()
         };
         if !editor_rows.is_empty() {
             groups.push(("editor", "编辑器键位", editor_rows));
@@ -1000,6 +1021,9 @@ impl App {
     /// the eye already is, and a rule that lists what every hand can press
     /// buries what this hand presses.
     pub fn read_motion(&self) -> &'static str {
+        if self.support != pearl_terminal::Support::Full {
+            return "⇧⇩|PgUp|PgDn";
+        }
         match self.settings.keys() {
             Keys::Plain => "⇧⇩|PgUp|PgDn",
             Keys::Vim => "j|k|f|b",
@@ -1027,6 +1051,12 @@ impl App {
     /// hint to spend at 120 columns, and a hint that reads `PgUp|PgDn` still
     /// names the keys. `?` keeps the sentences (`screen`, `ends`, `half`).
     pub fn motion_hints(&self) -> (String, String) {
+        if self.support != pearl_terminal::Support::Full {
+            return (
+                String::from("⇧⇩ task⋮ PgUp|PgDn⋮ Home|End⋮ Tab view"),
+                String::from("Alt+⇧⇩ line⋮ Alt+PgUp|PgDn screen⋮ Alt+Home|End ends"),
+            );
+        }
         match self.settings.keys() {
             Keys::Plain => (
                 String::from("⇧⇩ task⋮ PgUp|PgDn⋮ Home|End⋮ Tab view"),

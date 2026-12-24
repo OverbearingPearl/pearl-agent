@@ -192,6 +192,7 @@ impl App {
         let alt_only = alt && !ctrl;
         let ctrl_only = ctrl && !alt;
         let ctrl_alt = ctrl && alt;
+        let chords = self.support == pearl_terminal::Support::Full && self.keys_capable;
 
         // A half-typed chord owns only the key that completes it. Any other
         // key cancels it before the ordinary motion and action matching, so a
@@ -227,6 +228,14 @@ impl App {
             }
         }
 
+        // A letter wearing Ctrl or Alt is the chord the enhanced encoding
+        // makes distinct; on a plain terminal it folds into another key.
+        if !chords
+            && (ctrl || alt)
+            && matches!(key.code, KeyCode::Char(c) if c.is_ascii_alphabetic())
+        {
+            return false;
+        }
         let qpage = self.queue_page.get() as isize;
         let rpage = self.report_page.get() as isize;
         match key.code {
@@ -642,14 +651,15 @@ impl App {
     pub(super) fn draft_map(&self) -> std::rc::Rc<KeyMap> {
         let style = self.settings.keys();
         let vim = self.vim.mode();
-        if let Some((was, mode, map)) = self.draft_keys.borrow().as_ref()
+        if let Some((was, mode, support, map)) = self.draft_keys.borrow().as_ref()
             && *was == style
             && *mode == vim
+            && *support == self.support
         {
             return std::rc::Rc::clone(map);
         }
         let map = std::rc::Rc::new(self.draft_map_of(style, vim));
-        *self.draft_keys.borrow_mut() = Some((style, vim, std::rc::Rc::clone(&map)));
+        *self.draft_keys.borrow_mut() = Some((style, vim, self.support, std::rc::Rc::clone(&map)));
         map
     }
 
@@ -665,12 +675,24 @@ impl App {
             },
         };
         let map = map.bind(Key::enter(), Command::Submit);
-        if style == Keys::Vim && vim != pearl_vim::Mode::Insert {
+        let map = if style == Keys::Vim && vim != pearl_vim::Mode::Insert {
+            map
+        } else {
+            map.bind(Key::shift_enter(), Command::Break)
+                .bind(Key::enter().ctrl(), Command::Break)
+                .bind(Key::ch('j').ctrl(), Command::Break)
+        };
+        if self.support == pearl_terminal::Support::Full {
             return map;
         }
-        map.bind(Key::shift_enter(), Command::Break)
-            .bind(Key::enter().ctrl(), Command::Break)
-            .bind(Key::ch('j').ctrl(), Command::Break)
+        let mut trimmed = KeyMap::new();
+        for (key, command) in map.entries() {
+            let letter = matches!(key.code, Code::Char(c) if c.is_ascii_alphabetic());
+            if !(letter && (key.ctrl || key.alt)) {
+                trimmed = trimmed.bind(key, command);
+            }
+        }
+        trimmed
     }
 
     /// A key while the caret is in the draft. The style decides what the keys

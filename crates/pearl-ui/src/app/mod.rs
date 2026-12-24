@@ -17,6 +17,7 @@ use pearl_core::{NodeId, NodeState, Position, Queue, QueueError, Request, RowsSh
 use pearl_gauge::Gauge;
 use pearl_price::Card;
 use pearl_settings::{Effort, Keys, Settings};
+use pearl_terminal::{Encoding as TerminalEncoding, Support, Terminal};
 use pearl_text::{Buffer, Code, Command, Encoding, Key, KeyMap, Outcome, Plain};
 use pearl_tools::Scope;
 
@@ -182,6 +183,115 @@ fn motions(style: Keys, capable: bool) -> Vec<Motion> {
             ),
         ],
     }
+}
+
+/// One keyed row the help screen and `pearl --usage` can print.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Binding {
+    pub window: &'static str,
+    pub keys: String,
+    pub en: String,
+    pub zh: String,
+}
+
+impl Binding {
+    /// Whether any key in this row needs the enhanced keyboard encoding.
+    pub fn needs_encoded_chords(&self) -> bool {
+        needs_encoded_chords(&self.keys)
+    }
+}
+
+/// Whether a written key needs the enhanced keyboard encoding: a letter
+/// carrying Ctrl or Alt is folded into another byte on a plain terminal.
+pub fn needs_encoded_chords(keys: &str) -> bool {
+    keys.split(|c: char| c == '|' || c.is_whitespace())
+        .filter(|token| !token.is_empty())
+        .any(|token| {
+            let mut rest = token;
+            loop {
+                if let Some(tail) = rest
+                    .strip_prefix("Alt+")
+                    .or_else(|| rest.strip_prefix("C-M-"))
+                    .or_else(|| rest.strip_prefix("M-C-"))
+                    .or_else(|| rest.strip_prefix("M-"))
+                    .or_else(|| rest.strip_prefix("C-"))
+                    .or_else(|| rest.strip_prefix("S-"))
+                {
+                    rest = tail;
+                } else {
+                    break;
+                }
+            }
+            let mut chars = rest.chars();
+            matches!((chars.next(), chars.next()), (Some(c), None) if c.is_ascii_alphabetic())
+        })
+}
+
+/// Every binding this style can offer, before the terminal tier trims it.
+fn full_bindings(style: Keys) -> Vec<Binding> {
+    let mut all: Vec<Binding> = motions(style, true)
+        .into_iter()
+        .map(|m| Binding {
+            window: m.window,
+            keys: m.keys,
+            en: String::from(m.en),
+            zh: String::from(m.zh),
+        })
+        .collect();
+    for verb in VERBS {
+        all.push(Binding {
+            window: verb.group,
+            keys: verb_keys(verb, style),
+            en: String::from(verb.en),
+            zh: String::from(verb.zh),
+        });
+    }
+    let editor: Vec<(String, String, String)> = match style {
+        Keys::Plain => pearl_text::plain_help()
+            .into_iter()
+            .map(|(keys, meaning)| {
+                (
+                    String::from(keys),
+                    String::from(meaning),
+                    format!("{meaning}（编辑器原表）"),
+                )
+            })
+            .collect(),
+        Keys::Vim => pearl_vim::help()
+            .into_iter()
+            .zip(pearl_vim::help_zh())
+            .map(|((keys, meaning), (_, zh))| {
+                (String::from(keys), String::from(meaning), String::from(zh))
+            })
+            .collect(),
+        Keys::Emacs => pearl_emacs::help()
+            .into_iter()
+            .zip(pearl_emacs::help_zh())
+            .map(|((keys, meaning), (_, zh))| {
+                (String::from(keys), String::from(meaning), String::from(zh))
+            })
+            .collect(),
+    };
+    for (keys, en, zh) in editor {
+        all.push(Binding {
+            window: "editor",
+            keys,
+            en,
+            zh,
+        });
+    }
+    all
+}
+
+/// The bindings this style can honestly offer on a terminal of `support`.
+pub fn bindings(style: Keys, support: Support) -> Vec<Binding> {
+    let all = full_bindings(style);
+    if support == Support::Full {
+        return all;
+    }
+    all.into_iter()
+        .filter(|binding| !binding.needs_encoded_chords())
+        .collect()
 }
 
 /// The Chinese name a window's rule carries on the screen.
@@ -1086,8 +1196,14 @@ pub struct App {
     /// Building it means asking the editor for its whole table and binding the
     /// host's three keys over it; doing that once per typed character charged
     /// every key press for a table nothing had changed.
-    pub(crate) draft_keys: std::cell::RefCell<Option<(Keys, pearl_vim::Mode, std::rc::Rc<KeyMap>)>>,
+    pub(crate) draft_keys:
+        std::cell::RefCell<Option<(Keys, pearl_vim::Mode, Support, std::rc::Rc<KeyMap>)>>,
     pub keys_capable: bool,
+    /// The support tier the terminal reached at launch. Bindings that need
+    /// the enhanced keyboard encoding are cut when this is not `Full`.
+    pub support: Support,
+    /// The terminal's own name, as the probe reported it.
+    pub terminal_name: String,
     /// The task the cursor was on, and the state it was in, as of the last
     /// frame. A task that settles has to be noticed once: noticed twice it
     /// would drag the cursor off the answer the human is reading.
@@ -1208,7 +1324,9 @@ impl App {
             balance_at: None,
             rate: None,
             cards: Vec::new(),
-            keys_capable: false,
+            keys_capable: true,
+            support: Support::Full,
+            terminal_name: String::from("unknown terminal"),
             seen: None,
             line_repos: Vec::new(),
             line_view: LineView::All,
@@ -1218,6 +1336,33 @@ impl App {
             quit: false,
             stopping: false,
         }
+    }
+
+    /// Take the terminal the host probed before the screen entered.
+    pub fn set_terminal(&mut self, info: &Terminal) {
+        self.terminal_name = info.name().to_string();
+        self.support = info.support();
+        self.keys_capable =
+            info.support() == Support::Full && info.encoding() == TerminalEncoding::Enhanced;
+    }
+
+    /// The screen answered whether the enhanced key flags went on. A full
+    /// terminal that refused them falls back to the degraded tier.
+    pub fn set_enhanced(&mut self, capable: bool) {
+        self.keys_capable = capable && self.support == Support::Full;
+        if !capable && self.support == Support::Full {
+            self.support = Support::Degraded;
+        }
+    }
+
+    /// The support tier this launch reached.
+    pub fn support(&self) -> Support {
+        self.support
+    }
+
+    /// The terminal's own name, as the probe reported it.
+    pub fn terminal_name(&self) -> &str {
+        &self.terminal_name
     }
 
     /// Whether anything on the surface is alive on its own: queued work or a
@@ -1912,10 +2057,9 @@ impl App {
         let focus = reading.focus;
         let current = reading.current;
         // A cursor resting on a line header is already where the human put it:
-        // there is no row to settle or repair, and no report to clear. A
-        // single-line queue draws no headers, so a header focus there falls
-        // through and settles onto its first row.
-        if reading.focus_line.is_some() && self.queue.line_count() > 1 && reading.shown {
+        // there is no row to settle or repair, and no report to clear. Every
+        // shown line draws its header, including the default one.
+        if reading.focus_line.is_some() && reading.shown {
             self.seen = None;
             self.cursor_epoch = None;
             return None;
