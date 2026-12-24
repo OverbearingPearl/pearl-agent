@@ -1622,10 +1622,11 @@ impl<P: Provider + Sync> Runner<P> {
         };
         // A merge resolve row runs where the merge is in progress, on the line
         // it belongs to: it must not be rerouted, cut a worktree, or sync the
-        // line's worktree underneath itself. A row on the default line whose
-        // text names several submodules is fanned out once onto each named
-        // submodule's baseline. Anywhere else -- a submodule line, or a row
-        // already fanned out -- the text runs as written.
+        // line's worktree underneath itself. A row on the default *baseline*
+        // whose text names submodules is auto-routed: several names fan out
+        // once onto each named submodule's baseline, one name moves the row.
+        // Anywhere else -- a default workline forked with `L`, a submodule
+        // line, or a row already fanned out -- the text runs as written.
         if workspace.is_none() {
             let is_split = self
                 .queue
@@ -1635,9 +1636,11 @@ impl<P: Provider + Sync> Runner<P> {
             let on_default = line
                 .as_ref()
                 .is_some_and(|held| self.queue.line_is_default(held));
+            let on_default_baseline =
+                on_default && line.as_ref().is_some_and(|held| held.is_baseline());
             let repos = pearl_git::worktree::repositories(&base);
             let hits = pearl_git::worktree::named_submodules(&repos, &task_text);
-            if hits.len() >= 2 && on_default && !is_split {
+            if hits.len() >= 2 && on_default_baseline && !is_split {
                 let mut names = Vec::with_capacity(hits.len());
                 for at in &hits {
                     let (name, path) = (repos[*at].0.clone(), repos[*at].1.clone());
@@ -1661,7 +1664,7 @@ impl<P: Provider + Sync> Runner<P> {
                 );
                 return Ok(RowStep::Ran(id));
             }
-            if hits.len() == 1 && !is_split {
+            if hits.len() == 1 && !is_split && on_default_baseline {
                 let (name, path) = (repos[hits[0]].0.clone(), repos[hits[0]].1.clone());
                 let repo = path.to_string_lossy().to_string();
                 let same = line
@@ -2672,12 +2675,18 @@ fn release_empty_line(queue: &Queue, line: &pearl_core::Line) -> bool {
     if line.repo.is_empty() || !line.has_linked_worktree() {
         return false;
     }
-    let released = pearl_git::worktree::release_line_worktree(
-        Path::new(&line.repo),
-        Path::new(worktree),
-        &line.branch,
-    )
-    .unwrap_or(false);
+    // A freshly forked line is planned but not materialized until its first
+    // row runs: it has neither a worktree directory nor a git branch yet.
+    // Sweeping it here would erase the line the human just created with `L`
+    // while they are still typing its task; the runner materializes it on
+    // that first run instead.
+    let repo = Path::new(&line.repo);
+    if !Path::new(worktree).exists() && !pearl_git::worktree::branch_exists(repo, &line.branch) {
+        return false;
+    }
+    let released =
+        pearl_git::worktree::release_line_worktree(repo, Path::new(worktree), &line.branch)
+            .unwrap_or(false);
     released && queue.retire_empty_line(line.id).is_some()
 }
 

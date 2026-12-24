@@ -1308,3 +1308,194 @@ async fn given_an_out_of_tree_submodule_baseline_when_a_row_writes_and_commits_t
         "the row left its own line"
     );
 }
+
+#[rstest]
+#[tokio::test]
+async fn given_a_forked_default_workline_when_its_row_names_one_submodule_then_the_row_stays_on_the_fork()
+ {
+    let sup = superproject_with(&[("tokenizer", "vendored/tks")]);
+    let repo_path = sup.root.path().to_string_lossy().to_string();
+    let planned = Line::planned_worktree(&repo_path, "rust-2");
+    let queue = Queue::new();
+    let fork = queue
+        .add_line(Line::workline("rust-2", &repo_path, &planned, "pearl/rust-2", "main").owned());
+    let (id, _) = queue
+        .place(
+            Request::task("fix tokenizer").with_line(fork),
+            Position::Last,
+        )
+        .unwrap();
+    let mut runner = runner(&queue, sup.root.path(), Scripted::text());
+    runner.run().await.unwrap();
+
+    assert_eq!(
+        queue.line_of(id),
+        Some(fork),
+        "the forked default workline lost its row to a submodule baseline"
+    );
+    assert_eq!(queue.get(id).unwrap().state, NodeState::Done);
+    assert!(
+        Path::new(&planned).is_dir(),
+        "the fork's worktree was never created: {planned}"
+    );
+    std::fs::remove_dir_all(&planned).ok();
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_forked_default_workline_when_its_row_names_two_submodules_then_the_fork_keeps_it()
+{
+    let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
+    let repo_path = sup.root.path().to_string_lossy().to_string();
+    let planned = Line::planned_worktree(&repo_path, "rust-2");
+    let queue = Queue::new();
+    let fork = queue
+        .add_line(Line::workline("rust-2", &repo_path, &planned, "pearl/rust-2", "main").owned());
+    let (id, _) = queue
+        .place(
+            Request::task("sync tokenizer with parser").with_line(fork),
+            Position::Last,
+        )
+        .unwrap();
+    let mut runner = runner(&queue, sup.root.path(), Scripted::text());
+    runner.run().await.unwrap();
+
+    assert_eq!(
+        queue.line_of(id),
+        Some(fork),
+        "the forked default workline was split onto submodule lines"
+    );
+    assert_eq!(queue.get(id).unwrap().state, NodeState::Done);
+    assert!(
+        queue.view().iter().all(|node| node.split_from.is_none()),
+        "a row on a fork was fanned out to submodule lines"
+    );
+    assert!(
+        Path::new(&planned).is_dir(),
+        "the fork's worktree was never created: {planned}"
+    );
+    std::fs::remove_dir_all(&planned).ok();
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_forked_default_workline_when_its_row_commits_then_it_merges_into_the_default_baseline()
+ {
+    let dir = repo();
+    let repo_path = dir.path().to_string_lossy().to_string();
+    let planned = Line::planned_worktree(&repo_path, "rust-2");
+    let queue = Queue::new();
+    let fork = queue
+        .add_line(Line::workline("rust-2", &repo_path, &planned, "pearl/rust-2", "main").owned());
+    let (id, _) = queue
+        .place(
+            Request::task("add forked.txt").with_line(fork),
+            Position::Last,
+        )
+        .unwrap();
+    let mut runner = runner(
+        &queue,
+        dir.path(),
+        Scripted::doing(vec![
+            ("write", write_args("forked.txt")),
+            ("commit", commit_args("Fork work")),
+        ]),
+    );
+    runner.run().await.unwrap();
+
+    assert_eq!(queue.line_of(id), Some(fork));
+    assert_eq!(queue.get(id).unwrap().state, NodeState::Done);
+    assert!(
+        dir.path().join("forked.txt").exists(),
+        "the fork's commit was not merged into the default baseline"
+    );
+    assert_eq!(
+        git(dir.path(), &["log", "-1", "--format=%s"]),
+        "Fork work",
+        "the default baseline did not receive the fork's commit"
+    );
+    let merge = queue
+        .view()
+        .into_iter()
+        .find(|node| node.merge_of == Some(fork))
+        .expect("no merge row was queued for the fork");
+    assert_eq!(
+        queue.line_of(merge.id),
+        Some(queue.default_line()),
+        "the fork's merge was not hosted on the default baseline"
+    );
+    assert_eq!(merge.state, NodeState::Done, "{merge:?}");
+    std::fs::remove_dir_all(&planned).ok();
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_forked_submodule_baseline_when_its_row_commits_then_it_merges_back_to_that_baseline()
+ {
+    let sup = superproject_with(&[("tokenizer", "vendored/tks")]);
+    let sub = std::fs::canonicalize(sup.root.path().join("vendored/tks")).unwrap();
+    let sub_text = sub.to_string_lossy().to_string();
+    let planned = Line::planned_worktree(&sub_text, "tokenizer-2");
+    let queue = Queue::new();
+    let baseline = queue.add_line(
+        Line::baseline("tokenizer", &sub_text, "main")
+            .owned()
+            .submodule(),
+    );
+    let fork = queue.add_line(
+        Line::workline(
+            "tokenizer-2",
+            &sub_text,
+            &planned,
+            "pearl/tokenizer-2",
+            "main",
+        )
+        .owned()
+        .submodule(),
+    );
+    let (id, _) = queue
+        .place(
+            Request::task("add inner2.txt").with_line(fork),
+            Position::Last,
+        )
+        .unwrap();
+    let super_head = git(sup.root.path(), &["rev-parse", "HEAD"]);
+    let mut runner = runner(
+        &queue,
+        sup.root.path(),
+        Scripted::doing(vec![
+            ("write", write_args("inner2.txt")),
+            ("commit", commit_args("Inner fork work")),
+        ]),
+    );
+    runner.run().await.unwrap();
+
+    assert_eq!(queue.line_of(id), Some(fork));
+    assert_eq!(queue.get(id).unwrap().state, NodeState::Done);
+    assert!(
+        Path::new(&planned).is_dir(),
+        "the submodule fork's worktree was never created: {planned}"
+    );
+    assert_eq!(
+        git(&sub, &["log", "-1", "--format=%s"]),
+        "Inner fork work",
+        "the fork's commit was not merged back into the submodule baseline"
+    );
+    let merge = queue
+        .view()
+        .into_iter()
+        .find(|node| node.merge_of == Some(fork))
+        .expect("no merge row was queued for the submodule fork");
+    assert_eq!(
+        queue.line_of(merge.id),
+        Some(baseline),
+        "the submodule fork's merge was not hosted on its own baseline"
+    );
+    assert_eq!(merge.state, NodeState::Done, "{merge:?}");
+    assert_eq!(
+        git(sup.root.path(), &["rev-parse", "HEAD"]),
+        super_head,
+        "the submodule fork's merge changed the superproject checkout"
+    );
+    std::fs::remove_dir_all(&planned).ok();
+}

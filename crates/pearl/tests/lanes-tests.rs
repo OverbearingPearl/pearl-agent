@@ -339,3 +339,32 @@ fn given_an_empty_submodule_sibling_when_cleanup_runs_then_it_retires_but_the_ma
         "cleanup kept the submodule sibling's worktree"
     );
 }
+
+#[rstest]
+fn given_a_freshly_forked_workline_when_cleanup_runs_then_the_pending_line_stays() {
+    let dir = repo();
+    let repo_text = dir.path().to_string_lossy().to_string();
+    let queue = Queue::new();
+    queue.set_default_line(
+        &repo_text,
+        &repo_text,
+        "main",
+        &pearl_git::worktree::head_sha(dir.path()).unwrap_or_default(),
+    );
+    // `L` plans the worktree path and branch now; the runner creates both on
+    // the first row. Until then the line has no directory and no git branch.
+    let planned = pearl_core::Line::planned_worktree(&repo_text, "rust-2");
+    let forked = queue.add_line(
+        pearl_core::Line::workline("rust-2", &repo_text, &planned, "pearl/rust-2", "main").owned(),
+    );
+
+    assert_eq!(
+        pearl_agent::cleanup_empty_lines(&queue),
+        0,
+        "cleanup retired a freshly forked line before its first row could run"
+    );
+    assert!(
+        queue.has_line(forked),
+        "the workline created by L vanished from the queue"
+    );
+}

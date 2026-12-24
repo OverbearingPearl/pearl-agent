@@ -410,7 +410,7 @@ fn branch_commit(dir: &Path, branch: &str) -> Option<String> {
 
 /// Whether a local branch exists, or `None` when the layout is unusual enough
 /// to ask git.
-fn branch_exists(dir: &Path, branch: &str) -> Option<bool> {
+fn branch_ref_present(dir: &Path, branch: &str) -> Option<bool> {
     if !dir.is_dir() || branch.is_empty() {
         return None;
     }
@@ -423,9 +423,17 @@ fn branch_exists(dir: &Path, branch: &str) -> Option<bool> {
     }
 }
 
+/// Whether a local branch exists in `repo`.
+pub fn branch_exists(repo: &Path, branch: &str) -> bool {
+    if branch.trim().is_empty() || !repo.is_dir() {
+        return false;
+    }
+    branch_ref_exists(repo, branch).unwrap_or(false)
+}
+
 /// Whether a branch exists, falling back to git for unusual checkouts.
 fn branch_ref_exists(repo: &Path, branch: &str) -> io::Result<bool> {
-    if let Some(exists) = branch_exists(repo, branch) {
+    if let Some(exists) = branch_ref_present(repo, branch) {
         return Ok(exists);
     }
     let out = git(
