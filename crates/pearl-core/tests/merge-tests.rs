@@ -27,6 +27,56 @@ fn at(q: &Queue, id: pearl_core::NodeId) -> usize {
     q.view_ids().iter().position(|i| *i == id).unwrap()
 }
 
+/// Given a superproject queue with a submodule's own main line holding no row,
+/// and a numbered work line inside that same submodule repository.
+fn with_submodule_lines() -> (Queue, pearl_core::NodeId, pearl_core::NodeId) {
+    let q = Queue::new();
+    q.set_default_line("/repo", "/repo", "master", "abc");
+    let shared = q.add_line(
+        Line::new("pearl-agent", "/repo/pearl-agent", "", "main", "abc", false)
+            .owned()
+            .submodule(),
+    );
+    let work = q.add_line(
+        Line::new(
+            "pearl-agent-2",
+            "/repo/pearl-agent",
+            "/repo/.pearl-line-pearl-agent-2",
+            "pearl/pearl-agent-2",
+            "abc",
+            true,
+        )
+        .owned()
+        .submodule(),
+    );
+    (q, shared, work)
+}
+
+#[test]
+fn given_a_line_in_a_submodule_when_a_merge_is_requested_then_the_merge_row_sits_on_that_submodule_s_main_line()
+ {
+    let (q, shared, work) = with_submodule_lines();
+    assert!(q.request_merge(work));
+    let merge = q
+        .merge_row_for(work)
+        .expect("the request created a merge row");
+    assert_eq!(
+        q.line_of(merge),
+        Some(shared),
+        "the merge row belongs to the line of the repository the merge lands in"
+    );
+    assert_ne!(
+        q.line_of(merge),
+        Some(q.default_line()),
+        "and not to the default line of another repository"
+    );
+    assert_eq!(
+        q.get(merge).unwrap().title,
+        "Merge pearl/pearl-agent-2 into main",
+        "the title names the branch the submodule's own checkout has"
+    );
+}
+
 #[test]
 fn given_a_row_waiting_on_a_sync_when_a_conflict_then_the_resolve_row_sits_right_before_it() {
     let (q, line, row) = with_linked_line();

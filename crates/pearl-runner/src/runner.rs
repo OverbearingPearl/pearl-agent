@@ -1226,10 +1226,19 @@ impl<P: Provider + Sync> Runner<P> {
                 }
             }
         }
-        let into = default_line
-            .as_ref()
-            .map(|held| held.branch.clone())
+        // The branch the merge lands in is whatever the repository's main
+        // checkout has checked out: `merge_into_main` merges into HEAD there,
+        // and that checkout can be a submodule whose branch differs from the
+        // default line's.
+        let into = pearl_git::worktree::discover(&main_root)
+            .and_then(|repo| repo.current_branch())
             .filter(|branch| !branch.is_empty() && *branch != line.branch)
+            .or_else(|| {
+                default_line
+                    .as_ref()
+                    .map(|held| held.branch.clone())
+                    .filter(|branch| !branch.is_empty() && *branch != line.branch)
+            })
             .unwrap_or_else(|| String::from("main"));
         let outcome = pearl_git::worktree::merge_into_main(&main_root, &line.branch);
         match outcome {

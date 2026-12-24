@@ -2244,26 +2244,41 @@ impl Tree {
             .map(|node| node.id)
     }
 
-    /// Add a queued merge row at the end of the default line. The line's
-    /// serial order, not a separate request list, decides when it runs.
+    /// The line a merge row for `source` belongs to: the main line of the
+    /// repository the merge lands in, so a submodule's merge shows under that
+    /// submodule's own line instead of the default line of another repository.
+    /// The default line answers when no such line exists.
+    fn merge_host_line(&self, source: &Line) -> NodeId {
+        if source.submodule {
+            if let Some(held) = self.lines.iter().find(|held| {
+                held.id != source.id
+                    && held.submodule
+                    && same_repo(&held.repo, &source.repo)
+                    && self.is_submodule_main_line(held)
+            }) {
+                return held.id;
+            }
+        }
+        self.default_line_id()
+    }
+
+    /// Add a queued merge row at the end of the line whose repository the
+    /// merge lands in: the default line, or a submodule's own main line. That
+    /// line's serial order, not a separate request list, decides when it runs.
     fn create_merge_row(&mut self, line: NodeId) -> Option<NodeId> {
-        let branch = self
-            .lines
-            .iter()
-            .find(|held| held.id == line)?
-            .branch
-            .clone();
-        let default = self.default_line_id();
+        let source = self.lines.iter().find(|held| held.id == line)?.clone();
+        let branch = source.branch.clone();
+        let host = self.merge_host_line(&source);
         let into = self
             .lines
             .iter()
-            .find(|held| held.id == default)
+            .find(|held| held.id == host)
             .map(|held| held.branch.clone())
             .filter(|held| !held.is_empty() && *held != branch)
             .unwrap_or_else(|| String::from("main"));
         let title = format!("Merge {branch} into {into}");
         let id = NodeId::new();
-        let mut node = Node::new(id, Some(default), title);
+        let mut node = Node::new(id, Some(host), title);
         node.merge_of = Some(line);
         node.serial = self.stamped();
         self.nodes.insert(id, node);
