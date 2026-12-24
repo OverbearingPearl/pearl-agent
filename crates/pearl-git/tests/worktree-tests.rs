@@ -8,10 +8,10 @@ use pearl_git::testkit::{commit_count, git, git_out, repo, repo_ignoring, worktr
 use pearl_git::worktree::{
     CommitOutcome, MergeOutcome, SyncOutcome, change_summary, commit_paths, commit_worktree,
     conflict_paths, create_worktree, dirty_paths, discover, head_sha, in_merge, is_checkout,
-    merge_into_main, release_line_worktree, require, sync_from_main,
+    line_checkout_ready, merge_into_main, release_line_worktree, require, sync_from_main,
 };
 use rstest::rstest;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 #[rstest]
@@ -257,6 +257,89 @@ fn given_no_line_branch_when_a_worktree_is_created_then_a_new_branch_is_made() {
         .expect("a missing branch should be created for the line");
     assert_eq!(git(&path, &["branch", "--show-current"]), "line-fresh");
     remove_worktree_for_test(&dir, &path, "line-fresh");
+}
+
+/// The sibling path `create_worktree` derives from a canonical repository.
+fn line_worktree_path(dir: &TempDir, slug: &str) -> PathBuf {
+    let repo = std::fs::canonicalize(dir.path()).unwrap();
+    repo.parent().unwrap().join(format!(
+        ".pearl-line-{}-{slug}",
+        repo.file_name().unwrap().to_string_lossy()
+    ))
+}
+
+#[rstest]
+fn given_a_plain_directory_at_the_line_path_when_a_worktree_is_created_then_it_is_refused() {
+    let dir = repo();
+    let path = line_worktree_path(&dir, "taken");
+    std::fs::create_dir_all(&path).unwrap();
+    std::fs::write(path.join("human.txt"), "keep me").unwrap();
+
+    let err = create_worktree(dir.path(), "taken", "line-taken", "HEAD")
+        .expect_err("a plain directory was reused as a worktree");
+    assert!(err.to_string().contains("not a git checkout"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(path.join("human.txt")).unwrap(),
+        "keep me",
+        "the refused path was touched"
+    );
+    std::fs::remove_dir_all(&path).unwrap();
+}
+
+#[rstest]
+fn given_a_checkout_on_another_branch_at_the_line_path_when_created_then_it_is_refused() {
+    let dir = repo();
+    let path = line_worktree_path(&dir, "taken");
+    git(
+        dir.path(),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "other-branch",
+            path.to_str().unwrap(),
+        ],
+    );
+
+    let err = create_worktree(dir.path(), "taken", "line-taken", "HEAD")
+        .expect_err("a checkout on the wrong branch was reused");
+    let said = err.to_string();
+    assert!(
+        said.contains("other-branch") && said.contains("line-taken"),
+        "{said}"
+    );
+    assert!(
+        !line_checkout_ready(dir.path(), &path, "line-taken"),
+        "the wrong-branch checkout looked ready"
+    );
+    remove_worktree_for_test(&dir, &path, "other-branch");
+}
+
+#[rstest]
+fn given_an_existing_line_checkout_when_a_worktree_is_created_then_it_is_reused() {
+    let dir = repo();
+    let path = create_worktree(dir.path(), "same", "line-same", "HEAD").unwrap();
+    assert!(line_checkout_ready(dir.path(), &path, "line-same"));
+
+    let again = create_worktree(dir.path(), "same", "line-same", "HEAD")
+        .expect("an existing checkout on the expected branch should be reused");
+    assert_eq!(again, path);
+    remove_worktree_for_test(&dir, &path, "line-same");
+}
+
+#[rstest]
+fn given_a_vanished_registered_worktree_when_a_worktree_is_created_then_it_is_restored() {
+    let dir = repo();
+    let path = create_worktree(dir.path(), "gone", "line-gone", "HEAD").unwrap();
+    std::fs::remove_dir_all(&path).unwrap();
+
+    let restored = create_worktree(dir.path(), "gone", "line-gone", "HEAD")
+        .expect("a vanished worktree left a registration that blocked its return");
+    assert_eq!(restored, path);
+    assert!(is_checkout(&restored), "the worktree was not restored");
+    assert_eq!(git(&restored, &["branch", "--show-current"]), "line-gone");
+    remove_worktree_for_test(&dir, &restored, "line-gone");
 }
 
 #[rstest]

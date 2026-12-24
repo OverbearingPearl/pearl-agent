@@ -189,6 +189,25 @@ pub fn is_checkout(dir: &Path) -> bool {
     dir.is_dir() && (dir.join(".git").is_dir() || checkout_git_dir(dir).is_some())
 }
 
+/// Whether `path` is a link of `repo`'s checkout currently standing on
+/// `branch`. Both the shared git directory and the checked-out branch must
+/// match, so a plain directory, a stale checkout on another branch, or an
+/// unrelated repository nested at the same path is refused.
+pub fn line_checkout_ready(repo: &Path, path: &Path, branch: &str) -> bool {
+    if branch.trim().is_empty() || !is_checkout(path) {
+        return false;
+    }
+    let Some(repo_common) = common_git_dir(repo) else {
+        return false;
+    };
+    if common_git_dir(path) != Some(repo_common) {
+        return false;
+    }
+    discover(path)
+        .and_then(|found| found.current_branch())
+        .is_some_and(|on| on == branch)
+}
+
 impl Repository {
     /// The user's current branch, named as `git branch` shows it; detached
     /// HEAD falls back to the short commit.
@@ -1378,7 +1397,34 @@ pub fn create_worktree(repo: &Path, slug: &str, branch: &str, base: &str) -> io:
         .unwrap_or(&repo)
         .join(format!(".pearl-line-{name}-{slug}"));
     if path.exists() {
-        return Ok(path);
+        if line_checkout_ready(&repo, &path, branch) {
+            return Ok(path);
+        }
+        let why = if is_checkout(&path) {
+            match discover(&path).and_then(|found| found.current_branch()) {
+                Some(on) => format!("it is checked out on {on}, not {branch}"),
+                None => format!("it is not standing on {branch}"),
+            }
+        } else {
+            String::from("it is not a git checkout")
+        };
+        return Err(io::Error::other(format!(
+            "cannot reuse the line worktree at {}: {why}",
+            path.display()
+        )));
+    }
+    // A directory that vanished leaves its worktree registration behind, and
+    // git refuses to add the same path until the stale entry is pruned. The
+    // directory is already gone, so pruning removes only bookkeeping.
+    let stale_registration = registered_worktrees(&repo)
+        .unwrap_or_default()
+        .iter()
+        .any(|(entry, _)| same_path(entry, &path));
+    if stale_registration {
+        let pruned = git(&repo, &["worktree", "prune"])?;
+        if !pruned.status.success() {
+            return Err(failed("cannot clear the vanished line worktree", &pruned));
+        }
     }
     let path_text = path.to_string_lossy().to_string();
     let exists = branch_ref_exists(&repo, branch)?;
