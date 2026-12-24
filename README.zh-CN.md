@@ -117,6 +117,8 @@ story crate 各自独立成库，这样宿主可以只取用自己需要的部�
 | `pearl-context` | 上下文压缩与前缀缓存策略 | 本工作区 |
 | `pearl-runtime` | 共享句柄、工作线协调与 worker 生命周期 | 本工作区 |
 | `pearl-image` | 图片证据与请求用的图片部件 | 本工作区 |
+| `pearl-instructions` | 树为其中的工作携带的 `AGENTS.md` 指示 | 本工作区 |
+| `pearl-skills` | 树与 pearl 的 home 提供的 `SKILL.md` 技能 | 本工作区 |
 | `pearl-log` | 只追加日志，折叠即投影 | 本工作区 |
 | `pearl-runner` | 把队列干空的循环 | 本工作区 |
 | `pearl-host` | 场景宿主的嵌入门面：一次运行与结构化结果 | 本工作区 |
@@ -148,7 +150,10 @@ story crate 各自独立成库，这样宿主可以只取用自己需要的部�
 可执行程序通过 `pearl-protocols` 选择协议。业务 crate 只依赖契约。
 家族里没有任何东西反过来依赖产品。
 `pearl-context` 与 `pearl-runtime` 位于核心层之下，`pearl-image` 位于
-核心层底部，`pearl-provider` 是核心层之下的协议契约。
+核心层底部，`pearl-provider` 是核心层之下的协议契约。`pearl-instructions`
+读取树为其中的工作携带的 `AGENTS.md`，`pearl-skills` 读取树与 pearl 的 home
+提供的 `SKILL.md` 技能，它站在 `pearl-instructions` 之上，好让同一棵树的
+指示与技能遵守同一套优先级。
 
 ### 谁依赖谁
 
@@ -190,7 +195,9 @@ flowchart TB
         cost("pearl-cost")
         gauge("pearl-gauge")
         image("pearl-image")
+        instructions("pearl-instructions")
         settings("pearl-settings")
+        skills("pearl-skills")
     end
 
     subgraph runtime_layer["runtime"]
@@ -227,7 +234,7 @@ flowchart TB
     style core_layer fill:transparent,stroke-width:1.2px
     style runtime_layer fill:transparent,stroke-width:1.2px
 
-    class agent,context,core,cost,gauge,git,host,image,log,runner,runtime,sandbox,settings,tools,ui crate;
+    class agent,context,core,cost,gauge,git,host,image,instructions,log,runner,runtime,sandbox,settings,skills,tools,ui crate;
     class anthropic_messages,balance,chat,clipboard,emacs,gemini_generate_content,gwt,gwt_macros,input,jira,keys_playground,money,openai_chat_completions,openai_responses,price,protocols,provider,terminal,text,tui,vim external;
 
     agent --> adapters_layer
@@ -296,15 +303,20 @@ flowchart TB
     runner --> runtime_layer
     settings --> provider
     settings --> runtime
+    skills --> instructions
     tools --> git
     tui --> terminal
     ui --> adapters_layer
     ui --> balance
     ui --> clipboard
-    ui --> core_layer
+    ui --> core
+    ui --> cost
     ui --> emacs
+    ui --> gauge
+    ui --> image
     ui --> input
     ui --> price
+    ui --> settings
     ui --> terminal
     ui --> text
     ui --> tui
@@ -320,7 +332,10 @@ flowchart TB
 <!-- pearl-deps:end -->
 
 工作区内部的依赖遵守分层顺序：`pearl-image` 位于 core 层最底部，
-`pearl-provider` 作为协议契约定在 core 之下。`pearl-price` 与 `pearl-balance`
+`pearl-provider` 作为协议契约定在 core 之下。`pearl-instructions` 读取树
+为其中的工作携带的 `AGENTS.md`，`pearl-skills` 读取树与 pearl 的 home 提供的
+`SKILL.md` 技能，它站在 `pearl-instructions` 之上，好让同一棵树的指示与技能
+遵守同一套优先级。`pearl-price` 与 `pearl-balance`
 位于 money 工作区：定价是模型事实，余额是 house/账户事实，都不属于队列。
 这些层次在 `config/ci.toml` 里声明，`make lint` 会拒绝违反分层的依赖。
 第三方 crate 没有画进图里：它们都是叶子，不带任何 PEARL 的规则。

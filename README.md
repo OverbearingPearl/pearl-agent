@@ -121,6 +121,8 @@ repositories of their own so a host can take only what it needs.
 | `pearl-context` | context compression and prefix-cache policy | this workspace |
 | `pearl-runtime` | shared handles, lane coordination, worker lifecycle | this workspace |
 | `pearl-image` | image evidence and wire-ready picture parts | this workspace |
+| `pearl-instructions` | `AGENTS.md` instructions a tree carries for the work in it | this workspace |
+| `pearl-skills` | `SKILL.md` skills a tree and pearl's home offer | this workspace |
 | `pearl-log` | append-only log, fold as projection | this workspace |
 | `pearl-runner` | the loop that drains the queue | this workspace |
 | `pearl-host` | embedding face for scenario hosts: one run, structured outcome | this workspace |
@@ -195,7 +197,9 @@ flowchart TB
         cost("pearl-cost")
         gauge("pearl-gauge")
         image("pearl-image")
+        instructions("pearl-instructions")
         settings("pearl-settings")
+        skills("pearl-skills")
     end
 
     subgraph runtime_layer["runtime"]
@@ -232,7 +236,7 @@ flowchart TB
     style core_layer fill:transparent,stroke-width:1.2px
     style runtime_layer fill:transparent,stroke-width:1.2px
 
-    class agent,context,core,cost,gauge,git,host,image,log,runner,runtime,sandbox,settings,tools,ui crate;
+    class agent,context,core,cost,gauge,git,host,image,instructions,log,runner,runtime,sandbox,settings,skills,tools,ui crate;
     class anthropic_messages,balance,chat,clipboard,emacs,gemini_generate_content,gwt,gwt_macros,input,jira,keys_playground,money,openai_chat_completions,openai_responses,price,protocols,provider,terminal,text,tui,vim external;
 
     agent --> adapters_layer
@@ -301,15 +305,20 @@ flowchart TB
     runner --> runtime_layer
     settings --> provider
     settings --> runtime
+    skills --> instructions
     tools --> git
     tui --> terminal
     ui --> adapters_layer
     ui --> balance
     ui --> clipboard
-    ui --> core_layer
+    ui --> core
+    ui --> cost
     ui --> emacs
+    ui --> gauge
+    ui --> image
     ui --> input
     ui --> price
+    ui --> settings
     ui --> terminal
     ui --> text
     ui --> tui
@@ -327,7 +336,10 @@ flowchart TB
 Dependencies inside the workspace follow the layer order: `pearl-context`
 and `pearl-runtime` sit below the core layer, `pearl-image` sits at the bottom
 of the core layer, and `pearl-provider` sits beneath the core as the protocol
-contract. `pearl-price` and `pearl-balance` live in the money
+contract. `pearl-instructions` reads the `AGENTS.md` files a tree carries and
+`pearl-skills` reads the `SKILL.md` skills the tree and pearl's home offer,
+standing on `pearl-instructions` so one tree's instructions and its skills
+speak the same precedence. `pearl-price` and `pearl-balance` live in the money
 workspace: prices are model facts, balances are house/account facts, and
 neither belongs to the queue. `config/ci.toml` declares the workspace layers,
 and `make lint` refuses a dependency that crosses against them. The diagram
