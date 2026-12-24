@@ -5,7 +5,9 @@ Date: 2026-12-24
 ## Status
 
 Accepted. Amends [135](0135-why-the-list-window-is-fixed-and-rows-are-cached-one-at-a-time.md)
-on where the cursor may rest and on the header-pull special case.
+on where the cursor may rest and on the header-pull special case. Amended by
+[152](0152-let-a-land-on-the-line-the-cursor-named.md): `a` always lands on the
+line the cursor named, and a running line no longer forks by itself.
 
 ## Context
 

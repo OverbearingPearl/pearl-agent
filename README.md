@@ -72,10 +72,10 @@ pearl-chat "summarize this repo"
   (`Enter` moves the cursor to a line's header, `m` moves the focused row, `c`
   copies it as a held carrier, `L` forks a line), while `L` one-key forks a
   numbered sibling; names are labelled `line:` /
-  `branch:` / `wt:`; submodules are auto-discovered; a task naming one
-  submodule (by name or path) routes to that submodule's line, a task naming
-  two or more readies their pending lines and asks for one row per submodule,
-  and a busy line auto-forks. Multiple lines show a coloured overview strip with
+  `branch:` / `wt:`; submodules are auto-discovered, and a task naming two or
+  more of them readies their pending lines and asks for one row per submodule.
+  `a` always lands on the line under the cursor, running or not. Multiple
+  lines show a coloured overview strip with
   `●running ▶runnable ○held` counts per line, and the runner creates each
   line's worktree on first use. Submodule work gets its own line cut from
   the submodule's repository; a superproject line refuses writes inside a

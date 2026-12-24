@@ -50,7 +50,7 @@ DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
 同一工作线上的行按顺序执行，多条工作线并行执行。默认工作线就是启动目录当前
 所在的分支。一行结束时只提交这一行实际改过的路径：不会带走你工作树里原有的
 未提交改动，也不会提交 submodule 指针；合并、变基和清理 worktree 交给 git。
-命名严格区分：`line:rust` 是工作线（默认线取启动仓库目录名），`branch:main` 是分支，`wt:/path`（或 `wt:pending`）是 worktree。启动时会为每个 submodule 自动登记一条 pending 线（`branch:pearl/<名字>`）；任务文本点名一个 submodule（名字或路径）时自动路由到该线；同时点名两个以上 submodule 时准备好各自的 pending 线并保留草稿，提示拆成每个 submodule 一行；光标可以在工作线行首与任务行之间自由移动，新任务始终归入光标所在的工作线；`l` 只是快速把光标跳到某条线的行首。当前线在跑时，若光标停在它的某条任务行上，新增任务会自动 fork 编号并行线（`rust-2`）；光标停在该线行首则视为明确选择，不再 fork，无需手工按 `L`。在主界面按 `Tab` 在全部线、非空线和有运行任务的线之间循环，默认线与光标所在线始终常驻。
+命名严格区分：`line:rust` 是工作线（默认线取启动仓库目录名），`branch:main` 是分支，`wt:/path`（或 `wt:pending`）是 worktree。启动时会为每个 submodule 自动登记一条 pending 线（`branch:pearl/<名字>`）；同时点名两个以上 submodule 的任务会准备好各自的 pending 线并保留草稿，提示拆成每个 submodule 一行；光标可以在工作线行首与任务行之间自由移动，`a` 永远落在光标所在的工作线上——不管这条线是否正在跑；`l` 只是快速把光标跳到某条线的行首。在主界面按 `Tab` 在全部线、非空线和有运行任务的线之间循环，默认线与光标所在线始终常驻。
 
 按 `l` 打开工作线选择器（显示归属、状态计数、worktree、分支、行数、首个问题与 `git merge` 提示）：
 `⏎` 把光标移到该线行首，新任务随之归入该线；`m` 把当前行移动到该线；`c` 复制为待发副本；`L` 从该线 fork 编号

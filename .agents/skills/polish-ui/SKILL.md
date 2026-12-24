@@ -87,8 +87,8 @@ target? Record only reproducible defects.
   empty chosen line remains visible after selection.
 - Moving rows changes membership only; running rows refuse; same-row is a no-op;
   refusals leave the picker open.
-- Fork/new-line rules: lazy names and worktrees, busy auto-fork, cautious mode,
-  and submodule routing precedence.
+- Fork/new-line rules: lazy names and worktrees, `L` as the only way to fork,
+  and `a` always landing on the line under the cursor, running or not.
 
 ### C. Drafts, questions and media
 

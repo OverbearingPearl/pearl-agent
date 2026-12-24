@@ -1561,7 +1561,7 @@ fn running_view_focus_repairs_when_its_line_stops_running() {
 }
 
 #[rstest]
-fn a_task_routed_while_watching_running_lines_stays_visible() {
+fn a_task_added_while_watching_running_lines_stays_visible() {
     let queue = Queue::new();
     queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
     let (run, _) = queue
@@ -1598,12 +1598,12 @@ fn a_task_routed_while_watching_running_lines_stays_visible() {
     assert_eq!(
         app.line_view.as_str(),
         "running lines",
-        "routing a row must not silently switch the queue view"
+        "adding a row must not silently switch the queue view"
     );
     let drawn = screen(&app, 140, 30);
     assert!(
         drawn.contains("fix vendored/tks/src/lib.rs"),
-        "the routed row's line is pinned as the cursor line but not drawn:\n{drawn}"
+        "the new row's line is pinned as the cursor line but not drawn:\n{drawn}"
     );
 }
 
@@ -2417,7 +2417,7 @@ fn vim_control_d_still_pages_the_picker() {
 }
 
 #[rstest]
-fn a_running_row_without_an_explicit_line_still_forks_the_default_line() {
+fn a_running_row_without_an_explicit_line_still_takes_the_new_task() {
     let queue = Queue::new();
     queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
     let (run, _) = queue
@@ -2437,10 +2437,11 @@ fn a_running_row_without_an_explicit_line_still_forks_the_default_line() {
     app.handle_key(key(KeyCode::Enter));
 
     let lines = app.queue.lines();
-    let forked = lines
-        .iter()
-        .find(|line| line.name == "rust-2")
-        .unwrap_or_else(|| panic!("a default-line running row did not fork: {lines:?}"));
+    assert_eq!(
+        lines.len(),
+        1,
+        "a task on a running line forked behind the cursor's back: {lines:?}"
+    );
     let placed = app
         .queue
         .view()
@@ -2449,8 +2450,8 @@ fn a_running_row_without_an_explicit_line_still_forks_the_default_line() {
         .expect("second row");
     assert_eq!(
         app.queue.line_of(placed.id),
-        Some(forked.id),
-        "the parallel task stayed on the busy default line"
+        Some(app.queue.default_line()),
+        "the task left the line the cursor named"
     );
 }
 
@@ -2785,8 +2786,8 @@ fn a_submodule_repo_spelled_differently_does_not_create_or_route_to_a_duplicate_
         .expect("first row");
     assert_eq!(
         app.queue.line_of(first.id),
-        Some(existing),
-        "the first row did not land on the existing submodule line"
+        Some(app.queue.default_line()),
+        "the surface retargeted a task the cursor put on the superproject line"
     );
 
     app.queue.focus_line_on(existing).unwrap();

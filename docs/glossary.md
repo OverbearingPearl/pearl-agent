@@ -151,27 +151,24 @@ the submodule's own HEAD, not the superproject's.
 
 ### Flow mode
 
-`aggressive` (default) runs up to 256 rounds per row and enables automatic
-submodule routing and busy-line forks. `cautious` halves the round budgets and
-turns busy-line forks off; submodule routing remains because one line cannot
-write another repository. Set with `:mode aggressive|cautious`, saved
-with the other knobs.
+`aggressive` (default) runs up to 256 rounds per row. `cautious` halves the
+round budgets. Neither changes where a task lands: the line under the cursor is
+the line that takes it. Set with `:mode aggressive|cautious`, saved with the
+other knobs.
 
 ### Auto line
 
 A line provisioned by rule instead of by hand: one pending line per discovered
-submodule (`name = submodule`, `branch = pearl/<name>`), a numbered sibling
-(`<line>-2`, `pearl/<line>-2`) forked when a task is added to a running line,
-or a submodule line chosen because the task text names exactly one submodule
-by name or by path. A task naming two or more submodules readies their pending
-lines and is refused as one row (kept in the draft to split), because one row
-runs on one line. `L` forks from the line under the cursor and opens the add
-draft on the new line, and inside `l` it forks the line under the cursor; `l`
-itself jumps the cursor to a line's header, moves a row (`m`) or copies it as
-a held carrier (`c`). The line under the cursor is the target unless the task
-names a submodule in another repository; a task added while the cursor rests
-on a running line's header keeps that line's own queue, and any other running
-line still forks.
+submodule (`name = submodule`, `branch = pearl/<name>`), readied at launch or
+when a task names two or more submodules, and a numbered sibling
+(`<line>-2`, `pearl/<line>-2`) forked by `L`. A task naming two or more
+submodules readies their pending lines and is refused as one row (kept in the
+draft to split), because one row runs on one line. `L` forks from the line
+under the cursor and opens the add draft on the new line, and inside `l` it
+forks the line under the cursor; `l` itself jumps the cursor to a line's
+header, moves a row (`m`) or copies it as a held carrier (`c`). The line under
+the cursor is the target, running or not: nothing relocates a task the human
+placed.
 
 ### Cursor line
 

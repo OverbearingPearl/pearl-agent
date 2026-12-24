@@ -402,8 +402,8 @@ const VERBS: &[Verb] = &[
         keys: "A",
         row: None,
         tail: false,
-        en: "toggle flow mode between aggressive (long autonomous runs, automatic line routing/forking) and cautious (half round budget, no automatic line changes)",
-        zh: "在 aggressive（更长自主运行、自动路由/分叉线）与 cautious（轮次预算减半、关闭自动改线）之间切换",
+        en: "toggle flow mode between aggressive (long autonomous runs) and cautious (half the round budget)",
+        zh: "在 aggressive（更长自主运行）与 cautious（轮次预算减半）之间切换",
     },
     Verb {
         group: "work",
@@ -727,6 +727,12 @@ pub struct Input {
     /// its words and its rows: `Tab` takes the keys to the work and brings
     /// them back without asking the human to write it twice.
     pub focused: bool,
+    /// The line the draft was opened on. A draft belongs to the line the
+    /// cursor named when the key was pressed, not to whatever the cursor
+    /// walks onto while the words are being typed: a row that settles under
+    /// the cursor carries it to the next one, and the words were not written
+    /// for that row's line.
+    pub line: Option<NodeId>,
 }
 
 impl Input {
@@ -737,7 +743,14 @@ impl Input {
             pictures: Vec::new(),
             killed: String::new(),
             focused: true,
+            line: None,
         }
+    }
+
+    /// Bind the draft to the line it was opened on.
+    pub fn on(mut self, line: Option<NodeId>) -> Self {
+        self.line = line;
+        self
     }
 }
 

@@ -659,7 +659,11 @@ impl App {
             }),
             _ => String::new(),
         };
-        self.mode = Mode::Input(Input::new(kind, buffer));
+        // The draft belongs to the line the cursor names as the key is pressed.
+        // A row that settles while the words are typed carries the cursor on to
+        // the next row, and those words were not written for that row's line.
+        let line = self.cursor_line();
+        self.mode = Mode::Input(Input::new(kind, buffer).on(line));
         self.recenter = None;
     }
 
@@ -681,8 +685,9 @@ impl App {
         let settled = self
             .queue
             .with_task(aim, |node| node.map(|n| n.is_settled()).unwrap_or(true));
+        let line = self.queue.line_of(aim);
         if !settled {
-            self.keep_draft(kind, text, pictures);
+            self.keep_draft_at(kind, line, text, pictures);
             return;
         }
         let said = match (text.trim().is_empty(), pictures.is_empty()) {
@@ -693,7 +698,8 @@ impl App {
             }
             (true, true) => "the draft is kept as a new task: Tab back, Enter adds it",
         };
-        self.keep_draft_saying(InputKind::Append, text, pictures, said);
+        self.keep_draft_at(InputKind::Append, line, text, pictures);
+        self.note_after(said);
     }
 
     /// Put words back on the line, put down, after the queue refused them.
@@ -707,12 +713,30 @@ impl App {
             (false, true) => "the words are kept: Tab back to them",
             (false, false) => "the words and pictures are kept: Tab back to them",
         };
-        self.keep_draft_saying(kind, text, pictures, said);
+        self.keep_draft_saying(kind, None, text, pictures, said);
+    }
+
+    /// The same, keeping the line the draft was opened on: a kept draft is the
+    /// same draft, and it must still answer to the line the human chose for it.
+    fn keep_draft_at(
+        &mut self,
+        kind: InputKind,
+        line: Option<NodeId>,
+        text: String,
+        pictures: Vec<StagedImage>,
+    ) {
+        let said = match (text.trim().is_empty(), pictures.is_empty()) {
+            (true, _) => "the pictures are kept: Tab back to them",
+            (false, true) => "the words are kept: Tab back to them",
+            (false, false) => "the words and pictures are kept: Tab back to them",
+        };
+        self.keep_draft_saying(kind, line, text, pictures, said);
     }
 
     pub(super) fn keep_draft_saying(
         &mut self,
         kind: InputKind,
+        line: Option<NodeId>,
         text: String,
         pictures: Vec<StagedImage>,
         said: &str,
@@ -720,7 +744,7 @@ impl App {
         if text.trim().is_empty() && pictures.is_empty() {
             return;
         }
-        let mut input = Input::new(kind, text);
+        let mut input = Input::new(kind, text).on(line);
         input.pictures = pictures;
         input.focused = false;
         self.mode = Mode::Input(input);
@@ -884,53 +908,6 @@ impl App {
             .collect()
     }
 
-    /// Put one submodule-targeted task on that submodule's own line, unless
-    /// the line under the cursor already is that repository.
-    fn route_submodule(&mut self, hit: &(String, String)) -> Option<(NodeId, String)> {
-        let (name, repo) = hit;
-        let target_repo = self
-            .target_line_if_any()
-            .and_then(|id| self.queue.line(id))
-            .map(|line| line.repo)
-            .unwrap_or_default();
-        if pearl_core::same_repo(&target_repo, repo) {
-            return None;
-        }
-        let (id, branch, created) = self.queue.ensure_pending_line(name, repo);
-        if created {
-            Some((id, format!("auto line:{name} · branch ⎇ {branch}")))
-        } else {
-            Some((id, format!("auto line:{name}")))
-        }
-    }
-
-    /// A busy inherited line forks a numbered sibling; the line the human
-    /// chose by hand is respected (its tasks join it running or not) and a
-    /// task naming a submodule is routed by `route_submodule` instead.
-    fn auto_line_for(&mut self, text: &str) -> Option<(NodeId, String)> {
-        // A task with no words is refused by the queue; do not leave a
-        // freshly forked line behind for a row that never lands.
-        if text.trim().is_empty() || self.settings.flow() == pearl_settings::Flow::Cautious {
-            return None;
-        }
-        let target = self
-            .target_line_if_any()
-            .and_then(|id| self.queue.line(id))?;
-        let busy = self.queue.line_has_running(target.id);
-        // Only a line whose header holds the cursor is spared: standing on the
-        // header is an explicit choice of that line. Walking the cursor onto a
-        // row of a running line still forks, so one hand-picked line cannot
-        // turn the busy-line rule off for every line in the session.
-        if !busy || self.queue.focus_line() == Some(target.id) {
-            return None;
-        }
-        let (id, name, _) = self.fork_line(&target);
-        Some((
-            id,
-            format!("line:{} is running: forked line:{name}", target.name),
-        ))
-    }
-
     fn auto_slug(&self, name: &str) -> String {
         let slug: String = name
             .chars()
@@ -977,6 +954,10 @@ impl App {
         };
         let kind = input.kind;
         let aim = kind.aim();
+        // The line the draft was opened on: the words land on the line the
+        // cursor named as `a` was pressed, not on whatever row the cursor
+        // walked to while they were being typed.
+        let opened_on = input.line;
         // Take the staged bytes instead of cloning them: a draft may hold
         // megabytes of pictures and a commit should move them, not copy them.
         let mut pictures = std::mem::take(&mut input.pictures);
@@ -993,6 +974,7 @@ impl App {
                     ));
                     self.keep_draft_saying(
                         kind,
+                        opened_on,
                         text,
                         pictures,
                         "the pictures are kept: Tab back to them",
@@ -1014,7 +996,7 @@ impl App {
                     } else {
                         InputKind::InsertNow
                     };
-                    let mut kept = Input::new(kind, text);
+                    let mut kept = Input::new(kind, text).on(opened_on);
                     kept.pictures = pictures;
                     self.mode = Mode::Input(kept);
                     self.notice = Some(format!(
@@ -1024,16 +1006,14 @@ impl App {
                     ));
                     return;
                 }
-                let auto = if hits.len() == 1 {
-                    self.route_submodule(&hits[0])
-                } else {
-                    self.auto_line_for(&text)
-                };
+                // The line the draft was opened on is the line the row lands
+                // on, running or not: `a` belongs to the cursor, and a cursor
+                // resting on a row of a running line named that line on
+                // purpose. A superproject row that turns out to touch a
+                // submodule is moved by the runner, which knows the rails;
+                // the surface never quietly retargets the words.
                 let mut request = Request::task(text);
-                request.line = auto
-                    .as_ref()
-                    .map(|(id, _)| *id)
-                    .or_else(|| self.target_line());
+                request.line = opened_on.or_else(|| self.target_line());
                 landed = self.place_in_view(
                     if append { "append" } else { "insert" },
                     request,
@@ -1043,11 +1023,6 @@ impl App {
                         Position::Now
                     },
                 );
-                if let Some((_, said)) = auto
-                    && let Some(note) = self.notice.take()
-                {
-                    self.notice = Some(format!("{note} · {said}"));
-                }
             }
             InputKind::Steer(id) => {
                 let outcome = self.queue.steer(id, text.clone());
@@ -1072,7 +1047,13 @@ impl App {
                             let pictures = std::mem::take(&mut pictures);
                             let said = "the answer is kept: Tab back to it";
                             self.notice = Some(format!("{why} -- {said}"));
-                            self.keep_draft_saying(InputKind::Answer(id), text, pictures, said);
+                            self.keep_draft_saying(
+                                InputKind::Answer(id),
+                                opened_on,
+                                text,
+                                pictures,
+                                said,
+                            );
                             return;
                         }
                     }

@@ -34,20 +34,17 @@ Automatic rules remove most manual line work:
   submodule's main line -- including numbered submodule siblings such as
   `agent-2` -- is reclaimed once git proves its branch has landed and its
   checkout is clean.
-- A task text that names exactly one known submodule (by declared name or by
-  path under the superproject) routes to that submodule's line, even when the
-  superproject line was the target; a superproject line never writes into a
-  submodule repository.
+- The surface never retargets a task: `a` puts the row on the line under the
+  cursor and nowhere else. A row that names a submodule while sitting on a
+  superproject line is moved by the runner, which knows the rails and says so
+  on the row; a superproject line still never writes into a submodule
+  repository.
 - A task text naming two or more submodules is kept in the draft: their pending
   lines are readied and the notice asks for one row per submodule, since one
   row runs on one line.
-- If the line under the cursor is running and a new task is added from one of
-  its rows, PEARL forks a numbered sibling line (`<line>-2`, `pearl/<line>-2`)
-  so parallel work never shares one worktree. A cursor resting on a line's
-  header is an explicit choice of that line: `L` and `l` + `Enter` leave it
-  there, and a task added from the header keeps that line's own queue. Every
-  other running line still forks, so one chosen line does not switch the
-  busy-line rule off.
+- A running line does not fork by itself: adding a task to it appends to its
+  serial queue, as on any other line. Parallel work is asked for with `L`, or
+  with `l` + `L` on the line to fork.
 - `Tab` cycles the queue between all lines, non-empty lines and lines with a
   running row; the default line and the cursor's line stay pinned in every
   view. `l` opens the line picker to jump the cursor to a line's header
@@ -129,10 +126,9 @@ The status bar shows the flow mode beside reasoning effort as `aggr (A)` or
 `caut (A)`; `A` toggles it directly. Changing model (`m`), effort (`e`) or flow
 (`A`) flashes that header item inverted for one second via the shared
 `pearl_tui::Flash` component (uppercase pickers `M`/`E` do not flash). ``:mode aggressive`` (default) gives
-longer autonomous runs (round hard limit 256) and enables automatic submodule
-routing and busy-line forks. `cautious` halves the round budgets and disables
-busy-line forks (submodule targets still route, because a superproject line
-cannot write another repository); `L` and `l` remain available. The mode is saved with
+longer autonomous runs (round hard limit 256). `cautious` halves the round
+budgets. Neither mode changes where a task lands: `a` puts the row on the line
+under the cursor either way, and `L` and `l` remain available. The mode is saved with
 `S`. `L` flashes the new `line:<name>` badge inverted in the queue's top-left
 for one second.
 - One line belongs to exactly one git repository. For a superproject with

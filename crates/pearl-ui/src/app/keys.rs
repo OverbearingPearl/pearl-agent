@@ -960,6 +960,7 @@ impl App {
             });
             return;
         };
+        let line = self.cursor_line();
         match &mut self.mode {
             Mode::Input(input) if takes_a_move(&input.kind) => {
                 let end = input.draft.len_chars();
@@ -982,7 +983,7 @@ impl App {
                 ));
             }
             Mode::Normal => {
-                let mut input = Input::new(InputKind::Append, said);
+                let mut input = Input::new(InputKind::Append, said).on(line);
                 let end = input.draft.len_chars();
                 input.draft.set_caret(end);
                 self.mode = Mode::Input(input);

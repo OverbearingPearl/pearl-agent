@@ -48,19 +48,31 @@ gwt! {
 
 gwt! {
     given "a task touches a submodule before the user knew it needed its own line"
-    when "the user creates `auth @ pearl-agent` and adds the follow-up"
-    then "the line is pending, visible in the queue, and the report states the git merge hint" {
+    when "the user adds it from the superproject line"
+    then "the row stays on the line under the cursor and the surface invents no line" {
         let mut app = bound_app();
         app.handle_key(key(KeyCode::Char('a')));
         typed(&mut app, "update pearl-agent submodule");
-        let auth = app.queue.lines().into_iter().find(|l| l.name == "pearl-agent").expect("auto line");
-        assert_eq!(auth.branch, "pearl/pearl-agent");
-        assert!(auth.path.is_empty());
-        let drawn = screen(&app, 150, 34);
-        for needle in ["⑂ line:pearl-agent", "▣ pending", "branch ⎇ pearl/pearl-agent", "⎇ pearl/pearl-agent", "git merge pearl/pearl-agent"] {
-            assert!(drawn.contains(needle), "missing {needle} for pending line:\n{drawn}");
-        }
-        assert!(app.line_banner().unwrap().contains("line:pearl-agent"));
+        let rows = app.queue.view();
+        let row = rows
+            .iter()
+            .find(|n| n.title == "update pearl-agent submodule")
+            .expect("the row was not placed");
+        assert_eq!(
+            app.queue.line_of(row.id),
+            Some(app.queue.default_line()),
+            "`a` named a line the cursor was not on"
+        );
+        assert_eq!(
+            app.queue.lines().len(),
+            1,
+            "the surface provisioned a line of its own"
+        );
+        assert!(
+            !app.notice.clone().unwrap_or_default().contains("auto line:"),
+            "the notice claimed a move the surface did not make: {:?}",
+            app.notice
+        );
     }
 }
 
@@ -123,7 +135,7 @@ gwt! {
 gwt! {
     given "a lazy user never presses L: main is running and a task names a submodule"
     when "they add two tasks"
-    then "the busy line forks automatically and the submodule task routes to its auto line" {
+    then "both land on the line under the cursor and nothing forked or moved behind their back" {
         let mut app = bound_app();
         app.handle_key(key(KeyCode::Char('a')));
         typed(&mut app, "first work");
@@ -133,37 +145,27 @@ gwt! {
         typed(&mut app, "second parallel work");
         let rows = app.queue.view();
         let second = rows.iter().find(|n| n.title == "second parallel work").expect("second row");
-        let forked = app.queue.line(second.line.unwrap()).expect("fork line");
-        assert_eq!(forked.name, "rust-2");
-        assert_eq!(forked.branch, "pearl/rust-2");
+        assert_eq!(
+            app.queue.line_of(second.id),
+            Some(app.queue.default_line()),
+            "a running line forked behind the cursor's back"
+        );
         app.handle_key(key(KeyCode::Char('a')));
         typed(&mut app, "fix pearl-agent tests");
         let rows = app.queue.view();
         let sub = rows.iter().find(|n| n.title == "fix pearl-agent tests").expect("sub row");
-        let sub_line = app.queue.line(sub.line.unwrap()).expect("sub line");
-        assert_eq!(sub_line.name, "pearl-agent");
-        assert_eq!(sub_line.branch, "pearl/pearl-agent");
-        assert!(sub_line.path.is_empty(), "worktree must stay lazy");
-        let notice = app.notice.clone().unwrap_or_default();
-        assert!(notice.contains("auto line:pearl-agent"), "{notice}");
-        let drawn = screen(&app, 150, 34);
-        assert!(drawn.contains("lines ") && drawn.contains("◉1"), "no per-line concurrency overview:\n{drawn}");
-        assert!(drawn.contains("line:rust-2") && drawn.contains("line:pearl-agent"), "lines missing from overview:\n{drawn}");
-        assert!(drawn.contains("▾ ⑂ line:pearl-agent") && drawn.contains("serial queue"), "expanded serial queue missing:\n{drawn}");
-        app.queue.complete(first, "done").unwrap();
-        // The cursor is still on the auto-routed row, so the next `a` belongs
-        // to that line unless the human jumps back with `l`. The target is the
-        // cursor, not a hidden global "current line".
-        app.handle_key(key(KeyCode::Char('l')));
-        app.handle_key(key(KeyCode::Char('1')));
-        app.handle_key(key(KeyCode::Char('a')));
-        typed(&mut app, "普通追问不点名子模块");
-        let rows = app.queue.view();
-        let plain = rows.iter().find(|n| n.title == "普通追问不点名子模块").expect("plain row");
-        let line = app.queue.line(plain.line.unwrap()).expect("plain line");
-        assert_eq!(line.name, "rust", "the task did not follow the cursor back to the default line");
+        assert_eq!(
+            app.queue.line_of(sub.id),
+            Some(app.queue.default_line()),
+            "`a` retargeted words the cursor wrote on the superproject line"
+        );
+        assert_eq!(
+            app.queue.lines().len(),
+            1,
+            "the surface invented a line nobody asked for"
+        );
         let all = screen(&app, 150, 40);
-        for needle in ["view:all", "▾ ⑂ line:rust", "▾ ⑂ line:rust-2", "▾ ⑂ line:pearl-agent", "first work", "second parallel work", "fix pearl-agent tests"] {
+        for needle in ["view:all", "▾ ⑂ line:rust", "first work", "second parallel work", "fix pearl-agent tests"] {
             assert!(all.contains(needle), "all-lines view missing {needle}:\n{all}");
         }
     }
@@ -172,7 +174,7 @@ gwt! {
 gwt! {
     given "a user forked one line by hand with L while main was running"
     when "they walk back onto the main row and add a task"
-    then "the running line forks a numbered sibling again instead of swallowing the task" {
+    then "the task joins the line the cursor is on, running or not" {
         let mut app = bound_app();
         app.handle_key(key(KeyCode::Char('a')));
         typed(&mut app, "first work");
@@ -204,8 +206,8 @@ gwt! {
             "the line chosen by hand did not answer its own task"
         );
 
-        // Walking onto the running line forks again: one hand-picked line must
-        // not turn the busy-line rule off for every other line.
+        // Walking back onto the running line adds to it, running or not: the
+        // cursor named it, and the human has `L` for a fork.
         for _ in 0..8 {
             if app.queue.focus() == Some(first) {
                 break;
@@ -221,12 +223,11 @@ gwt! {
             .into_iter()
             .find(|n| n.title == "parallel work on main")
             .expect("parallel row");
-        let forked = app.queue.line(parallel.line.unwrap()).expect("parallel line");
         assert_eq!(
-            forked.name, "rust-3",
-            "the running line swallowed the task after another line was chosen by hand"
+            app.queue.line_of(parallel.id),
+            Some(app.queue.default_line()),
+            "the running line under the cursor did not take its own task"
         );
-        assert_eq!(forked.branch, "pearl/rust-3");
     }
 }
 
@@ -262,28 +263,34 @@ fn multi_repo_app() -> App {
 
 gwt! {
     given "a task on the superproject line names a file inside one submodule"
-    when "the user adds that task"
-    then "the row goes to that submodule's line and its worktree stays lazy" {
+    when "the user adds it twice from the superproject line"
+    then "both rows stay on the line the cursor named and the surface draws in no submodule" {
         let mut app = multi_repo_app();
         app.handle_key(key(KeyCode::Char('a')));
         typed(&mut app, "fix vendored/tks/src/lib.rs");
         let rows = app.queue.view();
         assert_eq!(rows.len(), 1, "the row was not placed: {rows:?}");
-        let line = app.queue.line(rows[0].line.unwrap()).expect("row has no line");
-        assert_eq!(line.name, "tokenizer");
-        assert_eq!(line.branch, "pearl/tokenizer");
-        assert_eq!(line.repo, "/work/rust/vendored/tks");
-        assert!(line.path.is_empty(), "the worktree must wait for the runner");
-        let notice = app.notice.clone().unwrap_or_default();
-        assert!(notice.contains("auto line:tokenizer"), "{notice}");
+        assert_eq!(
+            app.queue.line_of(rows[0].id),
+            Some(app.queue.default_line()),
+            "`a` moved the words to a line the cursor was not on"
+        );
+        assert_eq!(
+            app.queue.lines().len(),
+            1,
+            "the surface provisioned a submodule line of its own"
+        );
 
         app.queue.focus_line_on(app.queue.default_line()).unwrap();
         app.handle_key(key(KeyCode::Char('a')));
         typed(&mut app, "support tokenizer streaming");
         let rows = app.queue.view();
         let second = rows.iter().find(|n| n.title == "support tokenizer streaming").expect("second row");
-        let line = app.queue.line(second.line.unwrap()).expect("second row has no line");
-        assert_eq!(line.name, "tokenizer", "an explicit superproject line still cannot swallow submodule work");
+        assert_eq!(
+            app.queue.line_of(second.id),
+            Some(app.queue.default_line()),
+            "the second row left the cursor's line"
+        );
     }
 }
 
