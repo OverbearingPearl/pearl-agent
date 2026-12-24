@@ -365,8 +365,7 @@ impl<'a> ViewRows<'a> {
         self.tree.shown_ids_in(scope)
     }
 
-    /// Whether the queue keeps more than one fixed work line. A single line
-    /// is the common case and needs no mark on every row.
+    /// Whether the queue keeps more than one fixed work line.
     pub fn marks_lines(&self) -> bool {
         self.tree.lines.len() > 1
     }
@@ -2856,13 +2855,12 @@ impl Tree {
     }
 
     /// `id`'s position in the displayed order under `scope`, including the
-    /// line headers multi-line queues draw before each shown line's rows.
+    /// line header drawn before each shown line's rows.
     fn position_in(&self, scope: RowsShown, id: NodeId) -> Option<usize> {
         let target = self.nodes.get(&id)?;
         let target_line = target.line.or(self.default_line)?;
         let shown = LineOrder::new(self.shown_lines_in(scope));
         let target_at = shown.position(target_line)?;
-        let multi = self.lines.len() > 1;
         let mut before = 0usize;
         let mut within = 0usize;
         let mut seen = false;
@@ -2883,18 +2881,17 @@ impl Tree {
                 before += 1;
             }
         }
-        seen.then_some(before + target_at + usize::from(multi) + within)
+        seen.then_some(before + target_at + 1 + within)
     }
 
     /// Step the cursor by `delta` through the displayed order without
-    /// materialising it. In a multi-line queue every shown line contributes its
-    /// header as one item, then its rows; a single-line queue has no header.
+    /// materialising it. Every shown line contributes its header as one item,
+    /// then its rows.
     fn step_shown_in(&self, scope: RowsShown, delta: isize) -> Option<NodeId> {
         let shown = LineOrder::new(self.shown_lines_in(scope));
         if shown.len() == 0 {
             return None;
         }
-        let multi = self.lines.len() > 1;
         let mut counts = vec![0usize; shown.len()];
         let mut current_row = None;
         for id in &self.order {
@@ -2912,10 +2909,7 @@ impl Tree {
             }
             counts[at] += 1;
         }
-        let item_counts: Vec<usize> = counts
-            .iter()
-            .map(|count| count + usize::from(multi))
-            .collect();
+        let item_counts: Vec<usize> = counts.iter().map(|count| count + 1).collect();
         let total: usize = item_counts.iter().sum();
         if total == 0 {
             return None;
@@ -2925,9 +2919,7 @@ impl Tree {
                 .position(line)
                 .map(|at| item_counts[..at].iter().sum::<usize>())
         } else {
-            current_row.map(|(at, within)| {
-                item_counts[..at].iter().sum::<usize>() + usize::from(multi) + within
-            })
+            current_row.map(|(at, within)| item_counts[..at].iter().sum::<usize>() + 1 + within)
         };
         let position = match current_pos {
             Some(position) => position,
@@ -2944,12 +2936,10 @@ impl Tree {
         let target_at = (position as i128 + delta as i128).clamp(0, total as i128 - 1) as usize;
         let mut before = 0usize;
         for at in 0..shown.len() {
-            if multi {
-                if target_at == before {
-                    return shown.get(at);
-                }
-                before += 1;
+            if target_at == before {
+                return shown.get(at);
             }
+            before += 1;
             let count = counts[at];
             if target_at < before + count {
                 let want = target_at - before;

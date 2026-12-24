@@ -33,6 +33,14 @@ gwt! {
         for needle in ["⑂ line:rust", "⎇ main", "▣ /work/rust"] {
             assert!(drawn.contains(needle), "missing {needle} on the default-line surface:\n{drawn}");
         }
+        assert!(
+            drawn.lines().any(|line| line.contains("▾ ⑂ line:rust")),
+            "the single default line has no group header:\n{drawn}"
+        );
+        assert!(
+            drawn.contains("lines ›⑂ line:rust"),
+            "the single default line has no overview strip:\n{drawn}"
+        );
         assert!(app.line_banner().unwrap().contains("line:rust"));
         assert!(drawn.contains("aggr (A)"), "flow mode missing from status bar:\n{drawn}");
         app.handle_key(key(KeyCode::Char('A')));

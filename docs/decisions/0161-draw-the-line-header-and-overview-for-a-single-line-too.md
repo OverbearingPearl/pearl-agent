@@ -28,16 +28,22 @@ idiom that the multi-line queue uses.
 
 ## Decision
 
-The queue always draws one group header per line and one overview strip above
-the list, whatever the number of lines. The cursor may rest on the header of
-the only line exactly as it may on any other. `pane_rows` no longer branches
-on `line_count() > 1`; the strip and the headers are always counted.
+Whenever the queue carries a line, it draws one overview strip above the list
+and one group header per shown line, whatever the number of lines. A queue
+with no line yet draws neither and never invents a line. The cursor may rest
+on the header of the only line exactly as it may on any other, so core
+position, stepping and cursor carry count every shown line's header as one
+item whether the queue holds one line or many. `pane_rows` no longer branches
+on `line_count() > 1`; the strip and the headers are counted whenever a line
+exists.
 
 ## Consequences
 
 - One layout for one line and for many; the keys and the reading do not
   change shape when a line is forked.
 - The line mark (`⑂ name`) and the overview appear in a single-line queue too.
+- `gg`/Home lands on the only line's header, and Up from its first row rests
+  there before stepping across it.
 
 Cost: a single-line queue spends a few rows on a header and an overview that
 mostly repeat the rule above the list.

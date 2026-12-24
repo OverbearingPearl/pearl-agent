@@ -39,8 +39,13 @@ fn a_vim_half_chord_is_cancelled_by_an_unrelated_key() {
     app.handle_key(key(KeyCode::Char('g')));
     assert_eq!(
         app.queue.focus(),
-        Some(ids[0]),
-        "completed gg did not jump to the top"
+        None,
+        "completed gg did not land on the line header at the top"
+    );
+    assert_eq!(
+        app.queue.focus_line(),
+        Some(app.queue.default_line()),
+        "completed gg did not jump to the top of the list"
     );
 }
 
@@ -64,8 +69,13 @@ fn an_early_key_cancels_a_half_typed_chord() {
     app.handle_key(key(KeyCode::Char('g')));
     assert_eq!(
         app.queue.focus(),
-        Some(ids[0]),
-        "a fresh gg did not jump to the top"
+        None,
+        "a fresh gg did not land on the line header at the top"
+    );
+    assert_eq!(
+        app.queue.focus_line(),
+        Some(app.queue.default_line()),
+        "a fresh gg did not jump to the top of the list"
     );
 
     let (queue, ids) = rows(&["first", "second"]);
@@ -3416,7 +3426,18 @@ fn modified_tab_does_not_toggle_overlay_state() {
 fn drawing_an_empty_queue_does_not_create_a_line() {
     let queue = Queue::new();
     let before = queue.revision();
-    let _ = pearl_ui::render_to_string(&queue, 80, 24);
+    let drawn = pearl_ui::render_to_string(&queue, 80, 24);
+    assert!(
+        !drawn.contains("\u{25be} \u{2442} line:"),
+        "an empty queue drew a line header:\n{drawn}"
+    );
+    assert!(
+        !drawn.lines().any(|line| line
+            .trim_start_matches('\u{2502}')
+            .trim_start()
+            .starts_with("lines ")),
+        "an empty queue drew a line overview:\n{drawn}"
+    );
     assert_eq!(
         queue.line_count(),
         0,
@@ -3495,6 +3516,22 @@ fn an_empty_queue_shows_its_default_line_without_creating_a_row() {
     assert!(
         drawn.contains("\u{2387} main"),
         "default branch missing on an empty queue:\n{drawn}"
+    );
+    assert!(
+        drawn
+            .lines()
+            .any(|line| line.contains("\u{25be} \u{2442} line:rust")),
+        "the default line has no group header:\n{drawn}"
+    );
+    // An empty queue has no row and no header for the cursor to rest on, so
+    // the overview names the only line without painting the focus mark.
+    assert!(
+        drawn.contains("lines \u{2442} line:rust"),
+        "the default line has no overview strip:\n{drawn}"
+    );
+    assert!(
+        drawn.contains("empty \u{00b7} a adds a task here"),
+        "the empty default line lost its empty header hint:\n{drawn}"
     );
     assert_eq!(
         app.queue.revision(),
@@ -3847,6 +3884,43 @@ fn the_cursor_rests_on_line_headers_and_steps_between_them() {
         header_focus,
         vec!["one", "two", "three", "four"],
         "stepping down did not visit every line header"
+    );
+}
+
+#[rstest]
+fn the_cursor_rests_on_the_only_lines_header() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let (row, _) = queue.append("only task");
+    queue.focus_on(row).unwrap();
+    let mut app = App::new(queue);
+    app.set_panes(Panes::Queue);
+    let line = app.queue.default_line();
+
+    app.handle_key(key(KeyCode::Up));
+    assert_eq!(
+        app.queue.focus(),
+        None,
+        "Up from the only row did not rest on its line header"
+    );
+    assert_eq!(app.queue.focus_line(), Some(line));
+    let drawn = screen(&app, 100, 24);
+    assert!(
+        drawn
+            .lines()
+            .any(|text| text.contains("\u{276f} \u{25be} \u{2442} line:rust")),
+        "the single line header lacks the cursor gutter:\n{drawn}"
+    );
+    assert!(
+        drawn.contains("lines \u{203a}\u{2442} line:rust"),
+        "the overview did not mark the single line under the cursor:\n{drawn}"
+    );
+
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(
+        app.queue.focus(),
+        Some(row),
+        "Down from the only line header did not return to its row"
     );
 }
 

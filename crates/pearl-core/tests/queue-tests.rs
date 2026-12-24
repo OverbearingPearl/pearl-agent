@@ -1563,12 +1563,31 @@ fn given_a_two_row_queue_when_focus_steps_clamp_then_the_list_revision_stays_put
     let mut q = Queue::new();
     let (first, _) = q.append("one");
     let (second, _) = q.append("two");
+    let line = q.default_line();
 
+    // Up from the first row lands on the single line's header, which is a
+    // displayed item exactly as it is in a multi-line queue.
     assert_eq!(
         q.focus_step_in(RowsShown::All, -1),
-        Some(first),
-        "a clamped step left the first row"
+        Some(line),
+        "Up from the first row did not rest on its line header"
     );
+    assert_eq!(q.focus(), None);
+    assert_eq!(q.focus_line(), Some(line));
+
+    let before = q.list_revision();
+    assert_eq!(
+        q.focus_step_in(RowsShown::All, -1),
+        Some(line),
+        "a clamped step left the line header"
+    );
+    assert_eq!(
+        q.list_revision(),
+        before,
+        "a clamped focus step invalidated the list's row cache"
+    );
+
+    assert_eq!(q.focus_step_in(RowsShown::All, 1), Some(first));
     let before = q.list_revision();
     assert_eq!(q.focus_step_in(RowsShown::All, 1), Some(second));
     assert_ne!(
@@ -1584,6 +1603,37 @@ fn given_a_two_row_queue_when_focus_steps_clamp_then_the_list_revision_stays_put
         before,
         "a clamped focus step invalidated the list's row cache"
     );
+}
+
+#[rstest]
+fn given_a_single_line_when_focus_steps_then_its_header_is_shown_and_stepped() {
+    let mut q = Queue::new();
+    let (first, _) = q.append("one");
+    let (second, _) = q.append("two");
+    let line = q.default_line();
+
+    assert_eq!(
+        q.position_in(RowsShown::All, first),
+        Some(1),
+        "the first row's displayed position must count its line header"
+    );
+    assert_eq!(
+        q.position_in(RowsShown::All, second),
+        Some(2),
+        "the second row's displayed position must count its line header"
+    );
+
+    q.focus_on(first).unwrap();
+    assert_eq!(q.focus_step_in(RowsShown::All, -1), Some(line));
+    assert_eq!(q.focus(), None);
+    assert_eq!(q.focus_line(), Some(line));
+    assert_eq!(
+        q.focus_step_in(RowsShown::All, 1),
+        Some(first),
+        "Down from the single line header did not reach its first row"
+    );
+    assert_eq!(q.focus(), Some(first));
+    assert_eq!(q.focus_line(), None);
 }
 
 #[rstest]

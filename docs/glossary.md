@@ -194,7 +194,8 @@ every view, so the focused row never disappears under the cursor.
 
 ### Line overview
 
-One strip above the queue when more than one line exists. It fills the width with the most
+One strip above the queue whenever a line exists, including the single
+default line. It fills the width with the most
 active lines (running, runnable, historical activity, recent) compactly with
 `◉running ◌runnable ⋄held` and `+N more · l list`. Colour means state: green
 running, yellow runnable, dim idle, neutral held. A leading `›` marks the

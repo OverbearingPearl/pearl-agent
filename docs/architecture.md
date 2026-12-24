@@ -722,20 +722,20 @@ opens a row only from a block that named its gap.
 
 ### A row is flat, and a line is a git worktree
 
-The list is flat: no key steps into or out of anything. When more than one
-line exists, each shown line opens with a selectable group header (`❯ ▾ ⑂
-line:name` when the cursor rests on it, `  ▾ ⑂ line:name` otherwise) and its
-task rows hang off it with `↳` in the column the header's `⑂` holds
-(`❯   ↳ ● title`, `    ↳ ● title`); a single line
-needs no header. The cursor walks headers and rows alike, so there is no
-separate "active line": the line under the cursor -- the line of the row it
-rests on, or the line whose header it rests on -- is the line new tasks join,
-and `l` only jumps the cursor to a line's header. A row belongs to a fixed
-**Line**, and the line is the only work boundary: the runner locks a line
-while one of its rows runs, so two rows on one line stay serial while two
-lines progress together. The report names the line a row stands on (`line
-name · path · branch`); the list shows a `⑂ name` mark only when more than one
-line exists, since a single default line needs no mark on every row.
+The list is flat: no key steps into or out of anything. Every shown line
+opens with a selectable group header (`❯ ▾ ⑂ line:name` when the cursor rests
+on it, `  ▾ ⑂ line:name` otherwise), including when the queue holds only the
+default line, and its task rows hang off it with `↳` in the column the
+header's `⑂` holds (`❯   ↳ ● title`, `    ↳ ● title`). The cursor walks
+headers and rows alike, so there is no separate "active line": the line under
+the cursor -- the line of the row it rests on, or the line whose header it
+rests on -- is the line new tasks join, and `l` only jumps the cursor to a
+line's header. A row belongs to a fixed **Line**, and the line is the only
+work boundary: the runner locks a line while one of its rows runs, so two
+rows on one line stay serial while two lines progress together. The report
+names the line a row stands on (`line name · path · branch`); the overview
+strip above the list and every group header carry the `⑂ name` mark, so the
+shape of the list does not change when a second line is forked.
 
 A line is created as a git worktree on its own branch from a base commit (or
 adopted from an existing worktree). Before a row runs, the runner checks that
@@ -768,8 +768,9 @@ numbered submodule siblings retire like any other transient work line
 Two panes, a rule under each rather than a box around each: the sides of the
 screen hold text. The list windows around the cursor and says where the window
 sits in the whole (`queue 33-40 of 40`), so a long queue never hides the task
-being worked. It names the line count when more than one line exists, and the
-report names the focused row's line. The report follows the newest line, and `PgUp`/`PgDn` hold it back
+being worked. The overview strip above it names the shown lines (and the rule
+adds a line count once more than one exists), and the report names the focused
+row's line. The report follows the newest line, and `PgUp`/`PgDn` hold it back
 to read; moving the cursor resumes following, because a new task's answer should
 not arrive behind a scroll offset from the last one. The cursor is the
 attention, so the queue moves it and never the other way round: `a` and `i` put
