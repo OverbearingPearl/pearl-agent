@@ -3,3 +3,10 @@
 A persistent, editable tree of work the runner drains..
 
 Part of the [PEARL](https://github.com/OverbearingPearl/pearl-agent) family.
+
+## In the family
+
+- **Built on:** `pearl-cost`, `pearl-image`, `pearl-runtime`, and `pearl-gwt`
+  for its stories.
+- **Used by:** `pearl-agent`, `pearl-gauge`, `pearl-host`, `pearl-runner`,
+  `pearl-ui`.

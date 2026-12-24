@@ -13,3 +13,8 @@ home where the two share a name.
 into the few lines the ground carries -- each skill's name and description, never
 its body. `answer(home, root, name)` is what the `skill` tool says when the model
 asks for one by name: the body, or why no skill goes by that name.
+
+## In the family
+
+- **Built on:** `pearl-instructions`.
+- **Used by:** `pearl-runner`.

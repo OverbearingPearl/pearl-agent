@@ -18,3 +18,12 @@ A release binary per platform is also available on the [releases
 page](https://github.com/OverbearingPearl/pearl-agent/releases).
 
 Part of the [PEARL](https://github.com/OverbearingPearl/pearl-agent) family.
+
+## In the family
+
+- **Built on:** `pearl-balance`, `pearl-clipboard`, `pearl-core`,
+  `pearl-cost`, `pearl-gauge`, `pearl-git`, `pearl-host`, `pearl-log`,
+  `pearl-price`, `pearl-protocols`, `pearl-provider`, `pearl-runner`,
+  `pearl-runtime`, `pearl-sandbox`, `pearl-settings`, `pearl-tools`, `pearl-ui`, and `pearl-gwt`
+  for its stories.
+- **Used by:** nobody.

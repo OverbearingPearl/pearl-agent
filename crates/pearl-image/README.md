@@ -11,5 +11,4 @@ outbound request carries. It owns no terminal, no provider and no queue.
 ## In the family
 
 - **Built on:** nothing.
-- **Used by:** `pearl-core`, `pearl-log`, `pearl-provider`, `pearl-runner` and
-  `pearl-tui`.
+- **Used by:** `pearl-core`, `pearl-log`, `pearl-runner` and `pearl-ui`.

@@ -10,4 +10,5 @@ Part of the [PEARL](https://github.com/OverbearingPearl/pearl-agent) family.
 
 - **Built on:** nothing from PEARL.
 - **Used by:** `pearl-core` (shared handles), `pearl-runner` (lanes and
-  workers), and `pearl-agent` (launch lifecycle).
+  workers), `pearl-gauge` and `pearl-settings` (readings and knobs), and
+  `pearl-agent` (launch lifecycle).

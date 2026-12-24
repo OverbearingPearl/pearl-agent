@@ -10,3 +10,8 @@ user-level `AGENTS.md` kept there: words for every project, said before the
 tree's own and losing to them where the two disagree. `block(root)` turns both
 into the words the ground carries, or into nothing at all when neither says
 anything.
+
+## In the family
+
+- **Built on:** nothing from PEARL.
+- **Used by:** `pearl-runner`, `pearl-skills`.
