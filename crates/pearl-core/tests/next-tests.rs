@@ -2,6 +2,7 @@
 //! kinds its moves wear, and the kinds a block may not wear twice.
 
 use pearl_core::next::split;
+use pearl_gwt::gwt;
 use rstest::rstest;
 
 #[rstest]
@@ -32,4 +33,50 @@ fn given_a_block_with_two_moves_of_kindless_prose_when_it_is_read_then_both_are_
     let (_, offer) = split(answer);
     assert_eq!(offer.moves.len(), 2);
     assert!(offer.moves.iter().all(|mv| mv.kind.is_none()));
+}
+
+gwt! {
+    given "a model writes a block whose kind is dressed in backticks and bold, with a wide colon"
+    when "the answer is read for the moves it offers"
+    then "each key carries the kind the model named and the sentence without the dressing" {
+        let answer = "done\n\n```next\nleft: the retry loop\n`fix:` tighten the loop\n**check:** run the lane stories\nread：look at the log\n```";
+        let (_, offer) = split(answer);
+        assert_eq!(offer.left, "the retry loop");
+        let kinds: Vec<Option<&str>> = offer.moves.iter().map(|mv| mv.kind).collect();
+        assert_eq!(kinds, vec![Some("fix"), Some("check"), Some("read")]);
+        let said: Vec<&str> = offer.moves.iter().map(|mv| mv.said.as_str()).collect();
+        assert_eq!(
+            said,
+            vec!["tighten the loop", "run the lane stories", "look at the log"]
+        );
+    }
+}
+
+gwt! {
+    given "a model dresses the left line itself in backticks or writes its colon wide"
+    when "the answer is read for the gap it names"
+    then "the line still opens the block and the gap is named" {
+        let answer = "done\n\n```next\n`left:` the retry loop\nfix: tighten the loop\n```";
+        let (said, offer) = split(answer);
+        assert_eq!(said, "done");
+        assert_eq!(offer.left, "the retry loop");
+        assert_eq!(offer.moves.len(), 1);
+        assert_eq!(offer.moves[0].kind, Some("fix"));
+
+        let wide = "done\n\n```next\nleft： the retry loop\nfix: tighten the loop\n```";
+        let (_, offer) = split(wide);
+        assert_eq!(offer.left, "the retry loop");
+    }
+}
+
+gwt! {
+    given "a model writes a kindless sentence with an underscore inside it"
+    when "the answer is read for the moves it offers"
+    then "the sentence is offered as the model wrote it, underscore and all" {
+        let answer = "done\n\n```next\nleft: the retry loop\nrename the loop_var and rerun\n```";
+        let (_, offer) = split(answer);
+        assert_eq!(offer.moves.len(), 1);
+        assert_eq!(offer.moves[0].kind, None);
+        assert_eq!(offer.moves[0].said, "rename the loop_var and rerun");
+    }
 }

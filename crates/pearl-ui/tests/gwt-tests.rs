@@ -398,3 +398,44 @@ gwt! {
         );
     }
 }
+
+gwt! {
+    given "a report whose move has words wider than the pane left beside the key"
+    when "the report is laid out in a pane too narrow for the key and the word together"
+    then "the move wraps between its words and never a letter per row" {
+        let queue = Queue::new();
+        let (id, _) = queue.append("polish the report");
+        queue.start(id).unwrap();
+        queue
+            .complete(id, "done\n\n```next\nleft: the loop\nfix: tighten the loop\n```")
+            .unwrap();
+        let app = App::new(queue);
+        let rows: Vec<String> = pearl_ui::report_lines(&app, 16)
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect::<String>()
+            })
+            .collect();
+        let at = rows
+            .iter()
+            .position(|row| row.contains("next"))
+            .expect("the offer had no heading");
+        let taken: Vec<&str> = rows[at + 1..]
+            .iter()
+            .take_while(|row| !row.trim().is_empty())
+            .map(String::as_str)
+            .collect();
+        let said = taken.join(" ");
+        assert!(
+            said.contains("tighten") && said.contains("loop"),
+            "the move lost its words in the narrow pane:\n{rows:#?}"
+        );
+        assert!(
+            !taken.iter().any(|row| row.trim().chars().count() <= 2),
+            "the move broke down to a letter per row:\n{taken:#?}"
+        );
+    }
+}

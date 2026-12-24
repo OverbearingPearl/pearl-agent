@@ -227,8 +227,14 @@ fn move_rows(
     };
     let lead = format!("{}{number} {badge}", key_name(keys));
     let hang = crate::fit::width_of(&lead);
-    let room = width.saturating_sub(hang).max(1);
-    wrap(&mv.said, room)
+    // `wrap` counts cells and breaks a word where the room runs out, so a pane
+    // only a column or two wider than the key drew `fix: tighten it` as one
+    // letter per row. The floor is the longest word the sentence carries: a
+    // word is the smallest thing a move can be read as, and a row that has to
+    // leave the pane to keep one whole is the lesser fault.
+    let floor = longest_word(&mv.said).min(width.max(1)).max(1);
+    let room = width.saturating_sub(hang).max(floor);
+    wrap_words(&mv.said, room)
         .into_iter()
         .enumerate()
         .map(|(i, line)| {
@@ -239,6 +245,47 @@ fn move_rows(
             Line::styled(format!("{pad}{line}"), dim)
         })
         .collect()
+}
+
+/// A sentence wrapped between its words rather than between its cells.
+///
+/// `wrap` counts cells and knows nothing of words, which is right for prose and
+/// wrong for a move: with the room a narrow pane leaves beside the key, a cell
+/// count splits `tighten` into `tighten`/` the loo`/`p`, and a move broken
+/// mid-word is the one thing the three keys had to be compared on. A word
+/// wider than the room is the only thing left whole past the margin, and with
+/// the floor above it is never wider.
+fn wrap_words(said: &str, room: usize) -> Vec<String> {
+    let room = room.max(1);
+    let mut rows: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut width = 0;
+    for word in said.split_whitespace() {
+        let cell = crate::fit::width_of(word);
+        if !current.is_empty() && width + 1 + cell > room {
+            rows.push(std::mem::take(&mut current));
+            width = 0;
+        }
+        if !current.is_empty() {
+            current.push(' ');
+            width += 1;
+        }
+        current.push_str(word);
+        width += cell;
+    }
+    if !current.is_empty() || rows.is_empty() {
+        rows.push(current);
+    }
+    rows
+}
+
+/// The widest word a sentence carries, in cells: what a wrapped move may not
+/// be broken below, so the reader never gets a letter per row.
+fn longest_word(said: &str) -> usize {
+    said.split_whitespace()
+        .map(crate::fit::width_of)
+        .max()
+        .unwrap_or(1)
 }
 
 /// What the surface calls the modifier on the glass: `M-` where the human chose

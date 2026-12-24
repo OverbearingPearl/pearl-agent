@@ -148,7 +148,7 @@ fn repeats(moves: &[Move]) -> bool {
 /// The gap a block's first line names, if it names one: the text after
 /// `left:`, which has to say something to be a gap.
 fn left_of(line: &str) -> Option<String> {
-    let said = line.trim();
+    let said = undressed(line);
     let head = said.get(..LEFT.len())?;
     if !head.eq_ignore_ascii_case(LEFT) {
         return None;
@@ -164,7 +164,8 @@ fn left_of(line: &str) -> Option<String> {
 /// the kinds are a closed list, so a colon in what the model meant to say
 /// cannot turn the sentence into a kind nobody can draw.
 fn move_of(line: &str) -> Move {
-    if let Some((word, rest)) = line.split_once(':') {
+    let said = undressed(line);
+    if let Some((word, rest)) = said.split_once(':') {
         let word = word.trim().to_ascii_lowercase();
         let rest = rest.trim();
         if let Some(kind) = KINDS.iter().find(|kind| **kind == word)
@@ -180,6 +181,53 @@ fn move_of(line: &str) -> Move {
         kind: None,
         said: line.to_string(),
     }
+}
+
+/// The characters a model reaches for when it dresses a word: a kind written
+/// `` `fix:` `` or `**fix:**` is the same kind wearing a font, and read with
+/// the font still on, it is neither a kind nor a sentence a key would send.
+const DRESSING: [char; 3] = ['`', '*', '_'];
+
+/// The colon a keyboard set to a wide layout puts where `left:` and the kinds
+/// are written with an ASCII one, and which no reader takes for a colon.
+const WIDE_COLON: char = '：';
+
+/// One line of a block as the reader compares it: the dressing taken off the
+/// word at its head, and a wide colon made the one the reader looks for.
+///
+/// The dressing wraps the word and its colon together -- `` `fix:` ``,
+/// `**fix:**` -- so the run before the colon comes off the word, the same run
+/// comes off the head of the sentence, and a sentence that opened inside
+/// dressing loses the close at its end. Nothing else is touched: an
+/// underscore inside a sentence is the model's own markdown, and it stays
+/// where the model wrote it.
+fn undressed(line: &str) -> String {
+    let said: String = line.trim().replace(WIDE_COLON, ":");
+    let Some((head, rest)) = said.split_once(':') else {
+        return said.trim_matches(DRESSING).trim().to_string();
+    };
+    let head = head.trim();
+    let opens = head.chars().take_while(|c| DRESSING.contains(c)).count();
+    let closes = head
+        .chars()
+        .rev()
+        .take_while(|c| DRESSING.contains(c))
+        .count();
+    let word = head.trim_matches(DRESSING).trim();
+    let mut tail = rest.trim();
+    for _ in 0..opens + closes {
+        let Some(first) = tail.chars().next().filter(|c| DRESSING.contains(c)) else {
+            break;
+        };
+        tail = &tail[first.len_utf8()..];
+    }
+    let tail = tail.trim();
+    let tail = if opens > 0 || closes > 0 {
+        tail.trim_end_matches(DRESSING).trim()
+    } else {
+        tail
+    };
+    format!("{word}:{tail}")
 }
 
 /// The tag a fence line opens, if it opens one: `None` for the lines inside a
