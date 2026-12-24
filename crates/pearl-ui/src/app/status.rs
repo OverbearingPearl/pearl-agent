@@ -1018,21 +1018,29 @@ impl App {
         }
     }
 
+    /// The queue's hint also carries `Tab`: the row leaves it out because it
+    /// changes the shape of the list rather than the row in front of the cursor
+    /// (ADR 74), and the title's dim view reading is no place for a key to be
+    /// learned. The queue's hint is the one that has to hold `Tab view` beside
+    /// the keys that move the queue, so its motion words are dropped to the
+    /// bare pairs: with the line's banner in the title the rule has 39 cells of
+    /// hint to spend at 120 columns, and a hint that reads `PgUp|PgDn` still
+    /// names the keys. `?` keeps the sentences (`screen`, `ends`, `half`).
     pub fn motion_hints(&self) -> (String, String) {
         match self.settings.keys() {
             Keys::Plain => (
-                String::from("⇧⇩ task⋮ PgUp|PgDn screen⋮ Home|End ends"),
+                String::from("⇧⇩ task⋮ PgUp|PgDn⋮ Home|End⋮ Tab view"),
                 String::from("Alt+⇧⇩ line⋮ Alt+PgUp|PgDn screen⋮ Alt+Home|End ends"),
             ),
             Keys::Vim => (
-                String::from("j|k task⋮ f|b screen⋮ C-d|C-u half⋮ gg|G ends"),
+                String::from("j|k task⋮ f|b⋮ C-d|C-u⋮ gg|G⋮ Tab view"),
                 String::from("M-j|M-k line⋮ M-f|M-b screen⋮ M-C-d|M-C-u half⋮ M-gg|M-G ends"),
             ),
             Keys::Emacs => {
                 let (page_down, page_up) = self.emacs_page();
                 let (oldest, newest) = self.emacs_ends();
                 (
-                    String::from("C-n|C-p task⋮ C-v|M-v screen⋮ M-/|M-\\ ends"),
+                    String::from("C-n|C-p task⋮ C-v|M-v⋮ M-/|M-\\⋮ Tab view"),
                     format!("M-n|M-p line⋮ {page_down}|{page_up} screen⋮ {oldest}|{newest} ends"),
                 )
             }

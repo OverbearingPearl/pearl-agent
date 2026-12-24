@@ -485,7 +485,7 @@ the new objective at its next boundary.
 The keys that move a window are written on that window's own rule, right-
 aligned: the name of what the window shows stays at the left, and the keys that
 move it end the same line. ` ── queue 1-2 of 9 ────  ⇧⇩ task⋮ PgUp|PgDn screen⋮
-Home|End ends ──`. A short rule and a space open the name; a space
+Home|End ends⋮ Tab view ──`. A short rule and a space open the name; a space
 ends it, two cells of air start the hint, and two characters of rule close the
 line after it: a hint that runs
 into the corner reads as a rule that was severed rather than one that ends. The
@@ -779,9 +779,12 @@ its own -- hands the cursor to the next row that still has work. A human who
 walked back to a finished task keeps it there: a walk is not a queue move.
 `Tab` cycles the queue through all lines, non-empty lines and lines with a
 running row, keeping the default line and the cursor's line pinned; with a draft
-waiting it takes the keys to the queue and brings them back. The rule prints the
-view it chose with its key beside it (`view:running lines (Tab)`): Tab is a
-reading's key, not a row's, so it is learned where the reading is. `l` opens the line
+waiting it takes the keys to the queue and brings them back. The list's name
+rides in the rule's title (`view:running lines`) and the key that changes it
+rides in the rule's hint with the keys that move the queue (`Tab view`): the row
+leaves Tab out because it changes the shape of the list rather than the row in
+front of the cursor, and the title's dim shimmer is not where a key is learned.
+`l` opens the line
 picker to move the cursor to a line's header, move (`m`) or copy (`c`) the
 focused row.
 
