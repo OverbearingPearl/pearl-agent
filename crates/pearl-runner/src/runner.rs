@@ -50,13 +50,6 @@ pub type SurfaceRead = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>
 /// itself: the body lives in the tree or in pearl's home, not in the workspace
 /// tools.
 const SKILL: &str = "skill";
-/// The phrase that tells a mock or a real model this request is asking for a
-/// commit message rather than for work on the row. It is part of the system
-/// prompt, so a test provider can answer it without spending a scripted call.
-const COMMIT_MESSAGE_MARKER: &str = "Write one meaningful git commit message";
-/// How the loop asks its model for a commit message when the commit tool call
-/// did not carry one.
-const COMMIT_MESSAGE_PROMPT: &str = "Write one meaningful git commit message for the changes described by the user. Reply with the commit message only: no code fences, no commentary, no surrounding quotes. The first line is a complete imperative sentence, capitalized, without a conventional prefix such as feat: or fix:, and no longer than 72 characters. When the change needs it, add a blank line and a short body saying what changed and why. If the work brings a branch into the repository, describe what the work does instead of writing only 'Merge branch ...'. Follow the repository's style and recent history when they are given.";
 /// How often a serving launch looks for work lines that were emptied while it
 /// was running. A line can empty without a row settling (the human withdraws
 /// or cancels its last row, or its branch is merged outside the runner), so
@@ -69,87 +62,6 @@ fn wants_ask(c: &pearl_provider::Completion) -> bool {
             || t.function.name == REQUEST_IMAGE
             || t.function.name == SURFACE
             || t.function.name == SKILL
-    })
-}
-
-/// Whether a commit call already carries a usable message. A missing or blank
-/// message is filled by the active model before the tool sees it.
-fn has_commit_message(args: &Value) -> bool {
-    args.get("message")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .map(|message| !message.is_empty())
-        .unwrap_or(false)
-}
-
-fn with_commit_message(mut args: Value, message: String) -> Value {
-    if let Some(object) = args.as_object_mut() {
-        object.insert("message".to_string(), Value::String(message));
-        args
-    } else {
-        serde_json::json!({ "message": message })
-    }
-}
-
-/// Strip the wrappers a model sometimes puts around the one line the commit
-/// tool needs: a code fence, surrounding quotes, or leading commentary.
-fn clean_commit_message(raw: &str) -> Option<String> {
-    let mut text = raw.trim();
-    if let Some(rest) = text.strip_prefix("```") {
-        let body = match rest.find('\n') {
-            Some(at) => &rest[at + 1..],
-            None => rest,
-        };
-        let body = body.trim_end();
-        text = body.strip_suffix("```").unwrap_or(body).trim();
-    }
-    for quote in ['"', '\'', '`'] {
-        if text.len() >= 2 && text.starts_with(quote) && text.ends_with(quote) {
-            text = text[quote.len_utf8()..text.len() - quote.len_utf8()].trim();
-        }
-    }
-    if text.is_empty() {
-        return None;
-    }
-    Some(text.chars().take(8_000).collect())
-}
-
-/// Ask the active provider to write one commit message from the brief the
-/// commit tool prepared. The request carries no tools and is not billed to the
-/// row: it is a small side call whose only job is the log's sentence.
-async fn write_commit_message<P: Provider + Sync>(
-    provider: &P,
-    settings: &Settings,
-    brief: &str,
-) -> Result<String, ProviderError> {
-    debug_assert!(COMMIT_MESSAGE_PROMPT.contains(COMMIT_MESSAGE_MARKER));
-    let request = CompletionRequest {
-        model: settings.model(),
-        effort: settings.effort(),
-        dialect: settings.dialect(),
-        window: settings.window(),
-        messages: vec![
-            ChatMessage::new(Role::System, COMMIT_MESSAGE_PROMPT),
-            ChatMessage::new(Role::User, brief),
-        ],
-        tools: Vec::new(),
-    };
-    let mut on_delta = |_delta: pearl_provider::Delta| {};
-    let answer = tokio::time::timeout(
-        std::time::Duration::from_secs(REQUEST_TIMEOUT_SECS),
-        provider.stream(request, &mut on_delta),
-    )
-    .await;
-    let completion = match answer {
-        Ok(result) => result?,
-        Err(_) => {
-            return Err(ProviderError::Transport(format!(
-                "commit message request timed out after {REQUEST_TIMEOUT_SECS}s"
-            )));
-        }
-    };
-    clean_commit_message(&completion.content).ok_or_else(|| {
-        ProviderError::Transport(String::from("the model returned an empty commit message"))
     })
 }
 
@@ -2320,29 +2232,7 @@ impl<P: Provider + Sync> Runner<P> {
                         } else {
                             for (at, args) in &asked {
                                 let call = &completion.tool_calls[*at];
-                                let mut args = args.clone();
-                                if call.function.name == "commit" && !has_commit_message(&args) {
-                                    if let Some(brief) = tools.commit_brief() {
-                                        match write_commit_message(
-                                            &self.provider,
-                                            &self.settings,
-                                            &brief,
-                                        )
-                                        .await
-                                        {
-                                            Ok(message) => {
-                                                args = with_commit_message(args, message);
-                                            }
-                                            Err(error) => {
-                                                outputs.push(pearl_tools::ToolOutput::err(format!(
-                                                    "could not write a commit message through the model ({error}); call commit again with an explicit message"
-                                                )));
-                                                continue;
-                                            }
-                                        }
-                                    }
-                                }
-                                outputs.push(tools.call(&call.function.name, args).await);
+                                outputs.push(tools.call(&call.function.name, args.clone()).await);
                             }
                         }
                         for (at, call) in completion
@@ -2376,11 +2266,14 @@ impl<P: Provider + Sync> Runner<P> {
                         }
                         let single_reminder = if asked.len() == 1 {
                             single_calls += 1;
-                            (single_calls >= 3).then(|| {
-                                format!(
-                                    "{single_calls} rounds in a row have each asked for one call; the calls you already know you need belong in one message"
-                                )
-                            })
+                            if single_calls == 3 {
+                                single_calls = 0;
+                                Some(String::from(
+                                    "three rounds in a row each asked for one call; calls you already know you need belong in one message",
+                                ))
+                            } else {
+                                None
+                            }
                         } else {
                             single_calls = 0;
                             None

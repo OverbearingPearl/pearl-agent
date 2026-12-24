@@ -23,7 +23,6 @@ fn repo() -> TempDir {
 struct Scripted {
     calls: AtomicUsize,
     plan: Vec<(&'static str, String)>,
-    commit_message: &'static str,
 }
 
 impl Scripted {
@@ -31,7 +30,6 @@ impl Scripted {
         Self {
             calls: AtomicUsize::new(0),
             plan: Vec::new(),
-            commit_message: "Describe the committed change",
         }
     }
 
@@ -39,30 +37,16 @@ impl Scripted {
         Self {
             calls: AtomicUsize::new(0),
             plan,
-            commit_message: "Describe the committed change",
         }
-    }
-
-    fn generating(mut self, message: &'static str) -> Self {
-        self.commit_message = message;
-        self
     }
 }
 
 impl Provider for Scripted {
     async fn stream(
         &self,
-        request: CompletionRequest,
+        _request: CompletionRequest,
         _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
     ) -> Result<Completion, ProviderError> {
-        // The commit tool's message request is a side call, not a scripted
-        // step; answer it without advancing the row's plan.
-        if request.messages.iter().any(|m| {
-            m.content
-                .contains("Write one meaningful git commit message")
-        }) {
-            return Ok(Completion::text(self.commit_message, "mock"));
-        }
         let at = self.calls.fetch_add(1, Ordering::SeqCst);
         if let Some((name, arguments)) = self.plan.get(at) {
             // An empty tool name answers without calling a tool, so a row
@@ -374,8 +358,7 @@ async fn given_unrelated_dirty_work_when_the_commit_tool_is_called_then_only_the
 
 #[rstest]
 #[tokio::test]
-async fn given_a_commit_without_a_message_when_the_tool_is_called_then_the_model_writes_the_message()
- {
+async fn given_a_commit_without_a_message_when_called_then_the_model_retries_with_one() {
     let dir = repo();
     let queue = Queue::new();
     let mut runner = runner(
@@ -384,15 +367,16 @@ async fn given_a_commit_without_a_message_when_the_tool_is_called_then_the_model
         Scripted::doing(vec![
             ("write", write_args("owned.txt")),
             ("commit", String::from("{}")),
-        ])
-        .generating("Add the file the row wrote"),
+            ("commit", commit_args("Add the file the row wrote")),
+            ("", String::new()),
+        ]),
     );
     let (id, _) = queue.append("write without a message");
     runner.run().await.unwrap();
     assert_eq!(
         git(dir.path(), &["log", "-1", "--format=%s"]),
         "Add the file the row wrote",
-        "the commit tool did not ask the model for a message"
+        "the retry's commit message did not land"
     );
     assert_eq!(
         git(
@@ -642,10 +626,9 @@ async fn given_a_sync_conflict_when_the_resolve_row_runs_then_a_commit_row_finis
         Scripted::doing(vec![
             ("write", write_args("base.txt")),
             ("", String::new()),
-            ("commit", String::from("{}")),
+            ("commit", commit_args("Resolve the line rebase")),
             ("", String::new()),
-        ])
-        .generating("Resolve the line rebase"),
+        ]),
     );
     let (id, _) = queue
         .place(
@@ -732,10 +715,9 @@ async fn given_a_non_fast_forward_line_merge_when_it_drains_then_the_commit_tool
         dir.path(),
         Scripted::doing(vec![
             ("commit", commit_args("wrong style merge")),
-            ("commit", String::from("{}")),
+            ("commit", commit_args("Project: merge line-b")),
             ("", String::new()),
-        ])
-        .generating("Project: merge line-b"),
+        ]),
     );
     let line = queue.add_line(Line::new(
         "line-b",

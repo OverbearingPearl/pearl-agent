@@ -722,7 +722,7 @@ impl ToolRegistry {
             specs.push(ToolSpec::new(
                 "commit",
                 &commit_about(&self.workspace.root()),
-                json!({"type":"object","properties":{"message":{"type":"string","description":"optional commit message in the repository's style; omit it and Pearl writes one from the diff through the model"}}}),
+                json!({"type":"object","properties":{"message":{"type":"string","description":"commit message in the repository's style"}},"required":["message"]}),
             ));
         }
         specs
@@ -845,34 +845,6 @@ impl ToolRegistry {
         } else {
             Vec::new()
         }
-    }
-
-    /// What the runner needs to ask the model for a commit message when a
-    /// commit call omits one. `None` means there is nothing to commit, so no
-    /// model request is spent. The brief carries the row's task, the
-    /// repository's commit-style prompt, and the pending changes.
-    pub fn commit_brief(&self) -> Option<String> {
-        let root = self.workspace.root().to_path_buf();
-        let asked = self.paths_of(&self.task);
-        if asked.is_empty() && !pearl_git::worktree::in_merge(&root) {
-            return None;
-        }
-        let mut brief = String::new();
-        let task = self.task.trim();
-        if !task.is_empty() {
-            brief.push_str(&format!("Task: {task}\n\n"));
-        }
-        if let Some(style) = commit_style(&root) {
-            brief.push_str("Repository commit style:\n");
-            brief.push_str(&style);
-            brief.push_str("\n\n");
-        }
-        let summary = pearl_git::worktree::change_summary(&root, &asked);
-        if !summary.trim().is_empty() {
-            brief.push_str("Pending changes and recent history:\n");
-            brief.push_str(&summary);
-        }
-        Some(brief)
     }
 
     /// How many commits this task made through the commit tool, when any.
@@ -1124,19 +1096,12 @@ const BASH_ABOUT: &str = "Run a shell command in the workspace (sh on Unix), con
 /// written, so its bytes are not resent in every request's tool schemas.
 fn commit_about(root: &Path) -> String {
     let mut base = String::from(
-        "Commit the paths this row changed in its worktree; unrelated dirty or staged files are left alone. Omit `message` and Pearl writes one from the diff through the model; pass `message` to override it. The message must match the repository's commit style.",
+        "Commit the paths this row changed in its worktree; unrelated dirty or staged files are left alone. Pass the commit `message`, written in the repository's style.",
     );
     if root.join("ci").join("commit-message-prompt.md").is_file() {
         base.push_str(" The style lives in ci/commit-message-prompt.md.");
     }
     base
-}
-
-/// The repository's own commit-message prose, when it keeps one.
-fn commit_style(root: &Path) -> Option<String> {
-    let prompt = std::fs::read_to_string(root.join("ci").join("commit-message-prompt.md")).ok()?;
-    let prompt = prompt.trim();
-    (!prompt.is_empty()).then(|| prompt.to_string())
 }
 
 /// Whether a path a row naming (relative, or absolute under a root) is the

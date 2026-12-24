@@ -153,4 +153,5 @@
 | 0154 | [Keep the commit prompt and status wording off the wire](0154-keep-the-commit-prompt-and-status-wording-off-the-wire.md) | Accepted. |
 | 0155 | [Speak DeepSeek reasoning without replaying its cost](0155-speak-deepseek-reasoning-without-replaying-its-cost.md) | Accepted. |
 | 0156 | [Price each tool result once against the fold point](0156-price-each-tool-result-once-against-the-fold-point.md) | Accepted. |
+| 0157 | [Keep commit messages and instructions off hidden model calls and off the repeated prompt](0157-keep-commit-messages-and-instructions-off-hidden-model-calls-and-off-the-repeated-prompt.md) | Accepted. |
 

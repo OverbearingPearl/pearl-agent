@@ -158,7 +158,7 @@ gwt! {
         assert_eq!(system.content, words);
         assert!(
             system.content.contains("AGENTS.md")
-                && system.content.contains("`skill` tool"),
+                && system.content.contains("`skill`"),
             "the folded request lost the project conventions pointer: {}",
             system.content
         );

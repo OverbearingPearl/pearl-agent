@@ -23,7 +23,11 @@ const SKIP: &[&str] = &["target", "node_modules", "venv", "vendor"];
 /// few paragraphs, and a file larger than this is a document rather than a
 /// contract with the work.
 const MAX_FILES: usize = 8;
-const MAX_BYTES: usize = 32 * 1024;
+const MAX_BYTES: usize = 8 * 1024;
+/// The whole instruction block is capped too: eight files at the per-file cap
+/// would still be a long document on every request. Kept bodies are charged
+/// against this budget in the order they are said.
+const MAX_TOTAL: usize = 16 * 1024;
 
 /// The name the user-level file is said under: the ground says where the words
 /// came from, and pearl's home is not under the root the work stands in.
@@ -82,6 +86,29 @@ pub fn block_for(home: Option<&Path>, root: &Path) -> String {
     if user.is_none() && tree.is_empty() {
         return String::new();
     }
+
+    // A body repeated in more than one file says nothing new. Keep the first
+    // copy (the user-level file, then the root, then the nearer files) and
+    // charge only kept bodies against the whole-block budget.
+    let mut seen: Vec<String> = Vec::new();
+    let mut left = MAX_TOTAL;
+    let mut keep = |file: Found| -> Option<Found> {
+        if seen.iter().any(|words| words == &file.words) {
+            return None;
+        }
+        if file.words.len() > left {
+            return None;
+        }
+        left -= file.words.len();
+        seen.push(file.words.clone());
+        Some(file)
+    };
+    let user = user.and_then(&mut keep);
+    let tree: Vec<Found> = tree.into_iter().filter_map(&mut keep).collect();
+    if user.is_none() && tree.is_empty() {
+        return String::new();
+    }
+
     let mut said = String::new();
     if let Some(file) = user {
         said.push_str(
@@ -276,5 +303,52 @@ mod tests {
         assert_eq!(home_found(home.path()), None);
         assert_eq!(block_for(Some(home.path()), root.path()), "");
         assert_eq!(block_for(None, root.path()), "");
+    }
+
+    #[rstest]
+    fn given_identical_instructions_in_two_files_when_the_ground_is_written_then_they_are_said_once()
+     {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(dir.path().join(NAME), "run the suite before you answer\n").unwrap();
+        std::fs::create_dir_all(dir.path().join("crates/x")).unwrap();
+        std::fs::write(
+            dir.path().join("crates/x").join(NAME),
+            "run the suite before you answer\r\n",
+        )
+        .unwrap();
+
+        let said = block(dir.path());
+
+        assert_eq!(
+            said.matches("run the suite before you answer").count(),
+            1,
+            "a repeated body was sent twice: {said}"
+        );
+        assert!(said.contains("AGENTS.md"));
+    }
+
+    #[rstest]
+    fn given_many_large_instruction_files_when_the_ground_is_written_then_the_block_stays_bounded()
+    {
+        let dir = TempDir::new().unwrap();
+        for n in 0..3 {
+            let sub = if n == 0 {
+                dir.path().to_path_buf()
+            } else {
+                dir.path().join(format!("crates/x{n}"))
+            };
+            std::fs::create_dir_all(&sub).unwrap();
+            std::fs::write(sub.join(NAME), format!("{n}").repeat(MAX_BYTES)).unwrap();
+        }
+
+        let said = block(dir.path());
+
+        let bodies = MAX_BYTES * 2;
+        assert!(
+            said.len() < bodies + 1024,
+            "the whole instruction block exceeded its budget: {} bytes",
+            said.len()
+        );
+        assert!(!said.contains(&"2".repeat(MAX_BYTES)), "a third body fit");
     }
 }
