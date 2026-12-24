@@ -480,6 +480,10 @@ fn push_over_window(spans: &mut Vec<Span<'static>>, item: &str, base: ratatui::s
 
 /// A reading past its band: its label stays quiet, the value carries `alert`,
 /// and any key hint stays the furniture it was.
+///
+/// A balance carries a countdown to its next refresh beside the money. The
+/// countdown is not what is low -- only the amount is -- so it keeps the
+/// weight it has on a calm balance instead of taking `alert` with the money.
 fn push_loud(spans: &mut Vec<Span<'static>>, item: &str) {
     let (reading, hint) = pearl_tui::style::split_hint(item);
     let alert = pearl_tui::style::alert();
@@ -491,12 +495,30 @@ fn push_loud(spans: &mut Vec<Span<'static>>, item: &str) {
         spans.push(Span::styled(reading.to_string(), alert));
     } else {
         spans.push(Span::styled(format!("{label} "), style::strong()));
-        let value = value.trim_start_matches('!').trim_start_matches('~');
-        spans.push(Span::styled(value.to_string(), alert));
+        let value = value.trim_start_matches(['!', '~']);
+        let countdown = (label == "bal")
+            .then(|| value.rsplit_once(' '))
+            .flatten()
+            .filter(|(_, when)| is_countdown(when));
+        if let Some((money, when)) = countdown {
+            spans.push(Span::styled(money.to_string(), alert));
+            spans.push(Span::styled(format!(" {when}"), style::strong()));
+        } else {
+            spans.push(Span::styled(value.to_string(), alert));
+        }
     }
     if let Some(hint) = hint {
         spans.push(Span::styled(hint.to_string(), style::dim()));
     }
+}
+
+/// Whether a token closing a balance reading is its refresh countdown: a
+/// whole number of seconds (`280s`) or the overdue word (`due`).
+fn is_countdown(token: &str) -> bool {
+    token == "due"
+        || token
+            .strip_suffix('s')
+            .is_some_and(|secs| !secs.is_empty() && secs.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn push_hint(spans: &mut Vec<Span<'static>>, item: &str, base: ratatui::style::Style) {
@@ -1119,4 +1141,69 @@ fn card_plain(text: &str, width: usize, paint: ratatui::style::Style) -> Line<'s
     }
     spans.push(Span::styled(" │", style::border()));
     Line::from(spans)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn painted(item: &str) -> Vec<(String, ratatui::style::Style)> {
+        let mut spans = Vec::new();
+        push_loud(&mut spans, item);
+        spans
+            .into_iter()
+            .map(|span| (span.content.into_owned(), span.style))
+            .collect()
+    }
+
+    #[test]
+    fn a_low_balance_alerts_only_the_money() {
+        let spans = painted("bal !¥4.8 280s");
+        assert_eq!(
+            spans,
+            vec![
+                ("bal ".to_string(), style::strong()),
+                ("¥4.8".to_string(), style::alert()),
+                (" 280s".to_string(), style::strong()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_stale_low_balance_keeps_the_countdown_strong_beside_a_due_mark() {
+        let spans = painted("bal ~!¥4.8 due");
+        assert_eq!(
+            spans,
+            vec![
+                ("bal ".to_string(), style::strong()),
+                ("¥4.8".to_string(), style::alert()),
+                (" due".to_string(), style::strong()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_money_unit_with_a_space_stays_with_the_alert_money() {
+        let spans = painted("bal !7.5 SGD 280s");
+        assert_eq!(
+            spans,
+            vec![
+                ("bal ".to_string(), style::strong()),
+                ("7.5 SGD".to_string(), style::alert()),
+                (" 280s".to_string(), style::strong()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_loud_memory_reading_stays_whole_under_alert() {
+        let spans = painted("mem 128M");
+        assert_eq!(
+            spans,
+            vec![
+                ("mem ".to_string(), style::strong()),
+                ("128M".to_string(), style::alert()),
+            ]
+        );
+    }
 }
