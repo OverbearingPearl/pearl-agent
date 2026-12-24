@@ -7,7 +7,9 @@ Date: 2026-12-24
 Accepted. Amends [135](0135-why-the-list-window-is-fixed-and-rows-are-cached-one-at-a-time.md)
 on where the cursor may rest and on the header-pull special case. Amended by
 [152](0152-let-a-land-on-the-line-the-cursor-named.md): `a` always lands on the
-line the cursor named, and a running line no longer forks by itself.
+line the cursor named, and a running line no longer forks by itself. Amended by
+[161](0161-draw-the-line-header-and-overview-for-a-single-line-too.md): the
+header and the overview are drawn for a single-line queue as well.
 
 ## Context
 
@@ -32,10 +34,10 @@ line picker marked a target the human could not see in the list.
 
 ## Decision
 
-In a multi-line queue every shown line's header is an item in the flat list
-order, before that line's rows. The cursor walks headers and rows alike and
-rests either on a row (`focus`) or on a line header (`focus_line`), never both.
-A single-line queue still draws no header.
+Every shown line's header is an item in the flat list order, before that
+line's rows, whether the queue holds one line or many. The cursor walks headers
+and rows alike and rests either on a row (`focus`) or on a line header
+(`focus_line`), never both.
 
 The header's cursor gutter is `❯ ` or `  `, aligned with the task rows' cursor
 gutter; rows no longer hang two cells in under the header. There is no `*`
@@ -59,8 +61,8 @@ global current-line state left to keep in step.
 
 Fewer states and fewer layout columns: the cursor position says everything,
 and a line header can be selected directly. Moving the cursor up from a line's
-first row lands on its header before the previous line, so stepping through a
-multi-line queue visits every header.
+first row lands on its header before the previous line, so stepping through the
+queue visits every header.
 
-Cost: multi-line queues have one more cursor stop per line, and the header-pull
+Cost: a queue has one more cursor stop per line, and the header-pull
 special case is gone.

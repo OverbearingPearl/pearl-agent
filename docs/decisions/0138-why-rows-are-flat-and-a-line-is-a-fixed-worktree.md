@@ -6,7 +6,9 @@ Date: 2026-12-21
 
 Accepted. Supersedes [11](0011-why-the-view-is-single-focus-and-flat.md),
 [81](0081-why-a-row-typed-into-a-line-waits-like-every-other-row.md) and
-[132](0132-why-every-topic-owns-a-git-worktree.md).
+[132](0132-why-every-topic-owns-a-git-worktree.md). Amended by
+[161](0161-draw-the-line-header-and-overview-for-a-single-line-too.md) on the
+line mark, which is now drawn for a single line too.
 
 ## Context
 
@@ -42,8 +44,8 @@ always a separate worktree and branch.
    run in parallel.
 3. A row's end commits its changes in its own line's worktree on that line's
    branch. A plain directory outside git still runs rows and makes no commit.
-4. The list shows a line mark (`⑂ name`) only when more than one line exists;
-   the report always names the focused row's line.
+4. The list shows a line mark (`⑂ name`) for every line, including the only
+   one; the report always names the focused row's line (as amended by 161).
 
 ## Consequences
 
