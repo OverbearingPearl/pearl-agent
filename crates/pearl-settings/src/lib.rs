@@ -10,4 +10,4 @@ mod settings;
 
 pub use catalog::Candidate;
 pub use dialect::Dialect;
-pub use settings::{Effort, Flow, Keys, Settings};
+pub use settings::{DEFAULT_WINDOW, Effort, Flow, Keys, Settings};

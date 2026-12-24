@@ -501,7 +501,9 @@ fn refresh_index_inner(path: &Path, index: &mut LogIndex) -> Result<()> {
 
 /// A workspace-change note the harness wrote as a user turn before `Note`
 /// existed. It is not the human's word, so a fold takes it rather than
-/// sparing it, just as a fold takes a `Note` today.
+/// sparing it, just as a fold takes a `Note` today, and a request drops it
+/// even when no fold covers it: an old multi-megabyte note must not ride the
+/// wire again.
 fn is_harness_elsewhere(content: &str) -> bool {
     content.starts_with("elsewhere in this workspace, other work changed ")
 }
@@ -1164,10 +1166,13 @@ impl Store {
                     (*entry).clone()
                 }
             };
+            // A workspace-change note the old harness wrote as a user turn is
+            // never the human's word, covered or not: a fold must not spare it
+            // and a fresh request must not send a multi-megabyte stale note.
+            if meta.role == Role::User && is_harness_elsewhere(&entry.content) {
+                continue;
+            }
             if gone.holds(entry.seq) && meta.role == Role::User {
-                if is_harness_elsewhere(&entry.content) {
-                    continue;
-                }
                 said.push(entry);
             } else {
                 out.push(entry);
@@ -1222,14 +1227,16 @@ impl Store {
         let mut out = Vec::with_capacity(kept.len());
         let mut said = Vec::new();
         for entry in kept {
+            // Same rule as the indexed read: an old harness workspace note
+            // stored as a user turn is dropped whether or not a fold covers it.
+            if entry.role == Role::User && is_harness_elsewhere(&entry.content) {
+                continue;
+            }
             let covered = gone.holds(entry.seq);
             if covered && !matches!(entry.role, Role::User | Role::System) {
                 continue;
             }
             if covered && entry.role == Role::User {
-                if is_harness_elsewhere(&entry.content) {
-                    continue;
-                }
                 said.push(entry);
             } else {
                 out.push(entry);

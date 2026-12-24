@@ -15,6 +15,12 @@ use crate::catalog::{Candidate, complete_endpoint, protocol_complaint};
 
 pub use pearl_provider::Effort;
 
+/// The context window a launch uses when no config or prompt has named one:
+/// 128k, with the fixed three-eighths fold point at 48k. A file that omits
+/// `window` leaves this default in force; an explicit `window` line still
+/// overrides it.
+pub const DEFAULT_WINDOW: u32 = 128_000;
+
 #[derive(Debug)]
 struct Knobs {
     /// What the human may choose between, and which one is chosen. The list
@@ -119,7 +125,7 @@ impl Settings {
                 candidates: vec![Candidate::new("", model.into())],
                 chosen: 0,
                 effort: None,
-                window: 128_000,
+                window: DEFAULT_WINDOW,
                 keys: Keys::Plain,
                 flow: Flow::default(),
                 dialect: None,
@@ -615,7 +621,14 @@ impl Settings {
     /// the list that chooses cannot offer different sizes.
     pub fn windows() -> Vec<u32> {
         vec![
-            16_000, 32_000, 64_000, 128_000, 200_000, 256_000, 400_000, 1_000_000,
+            16_000,
+            32_000,
+            64_000,
+            DEFAULT_WINDOW,
+            200_000,
+            256_000,
+            400_000,
+            1_000_000,
         ]
     }
 

@@ -21,81 +21,38 @@ const HEAD_CHARS: usize = 60;
 /// Below this an output is cheaper to carry than to describe.
 const KEEP_BYTES: usize = 200;
 
-/// The share of the fold point the work in hand may weigh.
+/// The rule one fold follows: how many outputs the work in hand may hold and
+/// how often the line it leaves them above may move.
 ///
-/// Without a weight the tail is bounded by a count alone, and a count is not a
-/// size: twelve outputs of forty kilobytes each is a tail bigger than the fold
-/// point, so the fold buys nothing, the request is refused for length, and the
-/// fallback drops whole rounds from the front -- the one path in which a
-/// request really loses words. A quarter is the largest share that still leaves
-/// the folded conversation visibly smaller than the point it was folded at.
-const TAIL_SHARE: u32 = 4;
-
-/// The least the work in hand may weigh, so a small window still carries the
-/// output it has just asked for.
-const TAIL_FLOOR: u32 = 1_000;
-
-/// What the tail of a request may weigh, in the meter's scale.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Budget {
-    tokens: u32,
-}
-
-impl Budget {
-    /// The allowance that follows from a fold point.
-    pub fn of(at: u32) -> Self {
-        Self {
-            tokens: (at / TAIL_SHARE).max(TAIL_FLOOR),
-        }
-    }
-
-    /// How much the newest outputs, carried whole, may weigh between them.
-    pub fn tokens(&self) -> u32 {
-        self.tokens
-    }
-}
-
-/// The rule one fold follows: how many outputs the work in hand may hold, how
-/// often the line it leaves them above may move, and what that tail may weigh.
-///
-/// These three numbers are one decision and are kept in one place for that
-/// reason. The line position is priced in cache misses -- bytes before it are
-/// the prefix an endpoint charges a tenth for, so it moves once every `step`
-/// rounds and not once a round. The tail is not priced that way at all: it sits
-/// after the line, where every round writes new bytes, so trimming it costs no
-/// hit and can be decided afresh on each request. Splitting the same three
-/// numbers between this crate and its callers is what let a tail be bounded by
-/// a count while nothing bounded it by a weight.
+/// Both numbers are one decision and are kept in one place for that reason.
+/// The line position is priced in cache misses -- bytes before it are the
+/// prefix an endpoint charges a tenth for, so it moves once every `step`
+/// rounds and not once a round. The tail is bounded by the count of outputs it
+/// holds, not by a second token budget (ADR 148): the fold point is the only
+/// weight in the loop.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Fold {
     keep: usize,
     step: usize,
-    tail: Budget,
     meter: Meter,
 }
 
 impl Fold {
-    /// The rule for a conversation folded at `at`, in the meter's scale.
-    pub fn new(keep: usize, step: usize, at: u32) -> Self {
+    /// The rule for a conversation: keep the newest `keep` outputs whole and
+    /// fold their older ones in groups of `step`.
+    pub fn new(keep: usize, step: usize) -> Self {
         Self {
             keep,
             step: step.max(1),
-            tail: Budget::of(at),
             meter: Meter::new(),
         }
     }
 
     /// The same rule, weighed in the provider's scale rather than in
-    /// characters: a budget in tokens is only a budget if the count is in
-    /// tokens.
+    /// characters: a count in tokens is only a count if the meter says so.
     pub fn metered(mut self, meter: Meter) -> Self {
         self.meter = meter;
         self
-    }
-
-    /// What the work in hand may weigh.
-    pub fn tail(&self) -> Budget {
-        self.tail
     }
 }
 
@@ -113,19 +70,19 @@ pub struct Folded {
 /// Shorten the older outputs in a conversation to a line saying what was
 /// there.
 ///
-/// The newest outputs are carried whole, as many as the tail budget allows and
-/// never more than `keep`: they are the work in hand, and a round that cannot
-/// be shown the output it has just asked for has nothing to answer from. Of the
-/// older ones only whole groups of `step` are folded, so the line they are
-/// folded at moves once every `step` rounds instead of every round -- that is
-/// what a prefix cache is paid for, and a line that moved every round would
-/// rewrite the middle of the conversation and make everything after it a miss.
+/// The newest `keep` outputs are carried whole: they are the work in hand, and
+/// a round that cannot be shown the output it has just asked for has nothing to
+/// answer from. Of the older ones only whole groups of `step` are folded, so
+/// the line they are folded at moves once every `step` rounds instead of
+/// every round -- that is what a prefix cache is paid for, and a line that
+/// moved every round would rewrite the middle of the conversation and make
+/// everything after it a miss (ADR 148).
 ///
-/// `part` answers, for one message, whether it is an output at all, what it
-/// weighs, and where the whole of it can be asked for again (ADR 79); `text`
-/// reaches the one field that changes. The conversation is a copy either way:
-/// the log keeps every output whole, and a human reading the file finds what
-/// the command actually printed (ADR 7).
+/// `part` answers, for one message, whether it is an output at all and where
+/// the whole of it can be asked for again (ADR 79); `text` reaches the one
+/// field that changes. The conversation is a copy either way: the log keeps
+/// every output whole, and a human reading the file finds what the command
+/// actually printed (ADR 7).
 pub fn fold_results<T>(
     messages: &mut [T],
     part: impl Fn(&T) -> Option<(Option<u64>, &str)>,

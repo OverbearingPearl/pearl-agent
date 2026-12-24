@@ -16,6 +16,27 @@ fn given_no_config_file_when_knobs_load_then_official_deepseek_flash_is_chosen()
         settings.candidates()[0].endpoint.is_empty(),
         "official endpoint should be the launch fallback"
     );
+    assert_eq!(
+        settings.window(),
+        128_000,
+        "a launch with no config file must default to the 128k context window"
+    );
+    assert_eq!(settings.fold_at(), 48_000);
+}
+
+#[rstest]
+fn given_a_config_without_a_window_when_knobs_load_then_the_context_defaults_to_128k() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("config");
+    std::fs::write(&path, "candidate - deepseek-chat\nchoose 1\neffort low\n").unwrap();
+    let settings = pearl_agent::knobs_at("deepseek-flash", "deepseek", &path);
+    assert_eq!(settings.model(), "deepseek-chat");
+    assert_eq!(
+        settings.window(),
+        128_000,
+        "a config that never named a window must leave the 128k default in force"
+    );
+    assert_eq!(settings.fold_at(), 48_000);
 }
 
 #[rstest]

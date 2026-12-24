@@ -58,7 +58,8 @@ fn given_a_settings_line_when_the_window_is_named_then_the_threshold_moves_with_
 #[rstest]
 fn given_the_defaults_when_the_fold_point_is_read_then_it_is_three_eighths_of_the_window() {
     let settings = Settings::new("m");
-    assert_eq!(settings.window(), 128_000);
+    assert_eq!(pearl_settings::DEFAULT_WINDOW, 128_000);
+    assert_eq!(settings.window(), pearl_settings::DEFAULT_WINDOW);
     assert_eq!(settings.fold_at(), 48_000);
 }
 
@@ -174,6 +175,32 @@ fn given_no_config_file_when_it_is_loaded_then_the_defaults_stand() {
     let s = Settings::new("deepseek-chat");
     assert_eq!(s.load(dir.path().join("absent")).unwrap(), 0);
     assert_eq!(s.model(), "deepseek-chat");
+    assert_eq!(
+        s.window(),
+        128_000,
+        "a launch with no config file must start at the 128k default"
+    );
+    assert_eq!(s.fold_at(), 48_000);
+}
+
+#[rstest]
+fn given_a_config_without_a_window_when_it_is_loaded_then_the_128k_default_stands() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("config");
+    std::fs::write(
+        &path,
+        "candidate - deepseek-chat\nchoose 1\nmode cautious\nkeys vim\n",
+    )
+    .unwrap();
+    let s = Settings::new("deepseek-chat");
+    s.load(&path).unwrap();
+    assert_eq!(s.model(), "deepseek-chat");
+    assert_eq!(
+        s.window(),
+        128_000,
+        "a config that never named a window must not change the context default"
+    );
+    assert_eq!(s.fold_at(), 48_000);
 }
 
 #[rstest]
@@ -186,6 +213,10 @@ fn given_a_saved_config_when_it_is_read_as_text_then_it_is_the_same_language_as_
     s.save(&path).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.lines().any(|l| l == "effort low"), "{text}");
+    assert!(
+        text.lines().any(|l| l == "window 128000"),
+        "a config written before the window was set must name the 128k default: {text}"
+    );
 }
 
 #[rstest]

@@ -408,7 +408,6 @@ impl<P: Provider + Sync> Runner<P> {
         }
     }
 
-    /// Fold history at a different window or different fractions.
     /// Share the live configuration with the surface, so a knob set there
     /// is in force for the next request rather than the next process.
     pub fn with_settings(mut self, settings: Settings) -> Self {
@@ -666,9 +665,9 @@ impl<P: Provider + Sync> Runner<P> {
         let replaced: u32 = view
             .iter()
             .filter(|e| e.seq <= boundary && e.role != EntryRole::System)
-            .map(|e| estimate_text(&e.content))
+            .map(|e| entry_tokens(e, &self.meter))
             .sum();
-        let paid = estimate_text(&page);
+        let paid = self.meter.tokens(&page);
         if paid >= replaced {
             let _ = self.noticed(
                 id,
@@ -692,7 +691,7 @@ impl<P: Provider + Sync> Runner<P> {
         self.read_view = self
             .view_for_request()?
             .iter()
-            .fold(0u32, |n, e| n.saturating_add(e.weighed_tokens()));
+            .fold(0u32, |n, e| n.saturating_add(entry_tokens(e, &self.meter)));
         let tail = match kept {
             0 => String::from("the tail did not fit, so the page covers everything"),
             1 => String::from("kept the last 1 entry readable"),
@@ -871,21 +870,7 @@ impl<P: Provider + Sync> Runner<P> {
             billed,
             cost.cached.min(billed),
         );
-        let calls: Vec<String> = messages
-            .iter()
-            .filter(|m| !m.tool_calls.is_empty())
-            .map(|m| serde_json::to_string(&m.tool_calls).unwrap_or_default())
-            .collect();
-        let estimated = self.meter.total(
-            messages
-                .iter()
-                .map(|m| m.content.as_str())
-                .chain(calls.iter().map(|c| c.as_str())),
-        ) + messages.iter().fold(0u32, |n, m| {
-            n.saturating_add(m.image_parts.iter().fold(0u32, |sum, part| {
-                sum.saturating_add(pearl_image::estimate_tokens(&part.bytes, None, None))
-            }))
-        });
+        let estimated = wire_total(messages, &self.meter);
         self.meter.observe(estimated, billed);
     }
 
@@ -1941,7 +1926,7 @@ impl<P: Provider + Sync> Runner<P> {
             let total_rounds = base_rounds.saturating_add(rounds);
             let closing = total_rounds >= round_hard;
             let point = self.fold_at();
-            let (mut request_messages, folded) = fold_request(&messages, point);
+            let (mut request_messages, folded) = fold_request(&messages, point, &self.meter);
             let folded_count = folded.folded;
             let fold_before = self.last_fold;
             if folded_count > fold_before {
@@ -1962,10 +1947,7 @@ impl<P: Provider + Sync> Runner<P> {
                 );
             }
             let prev_view = self.read_view;
-            self.read_view = request_messages
-                .iter()
-                .map(|m| estimate_text(&m.content))
-                .sum::<u32>();
+            self.read_view = wire_total(&request_messages, &self.meter);
             let bills = self
                 .queue
                 .get(id)
@@ -1977,7 +1959,7 @@ impl<P: Provider + Sync> Runner<P> {
                 prev_view,
                 folded_count > fold_before,
                 closing,
-                static_prefix_tokens(&messages, &specs),
+                static_prefix_tokens(&messages, &specs, &self.meter),
             ));
             request_messages.push(ChatMessage::new(
                 Role::User,
@@ -2036,7 +2018,7 @@ impl<P: Provider + Sync> Runner<P> {
                     let shown = self.view_for_request()?;
                     let sent = shown
                         .iter()
-                        .fold(0u32, |n, e| n.saturating_add(e.weighed_tokens()));
+                        .fold(0u32, |n, e| n.saturating_add(entry_tokens(e, &self.meter)));
                     let learned = self.ceiling.map_or(sent, |seen| seen.min(sent));
                     self.ceiling = Some(learned);
                     let _ = self.queue.note(
@@ -2044,7 +2026,7 @@ impl<P: Provider + Sync> Runner<P> {
                         format!("the window was full ({status}): asking for a page"),
                     );
                     messages = self.messages()?;
-                    let dropped = trim_to_fold(&mut messages, self.fold_at());
+                    let dropped = trim_to_fold(&mut messages, self.fold_at(), &self.meter);
                     self.queue.window_full(id, dropped);
                     if dropped > 0 {
                         messages.insert(1, ChatMessage::new(Role::User, facts::left_out(dropped)));
@@ -2089,14 +2071,14 @@ impl<P: Provider + Sync> Runner<P> {
             let note = work(&completion, root.as_deref());
             self.learn(
                 id,
-                &messages,
+                &request.messages,
                 completion.usage,
                 began.elapsed().as_millis() as u64,
                 timing,
                 note,
                 rounds,
                 &asked_model,
-                request_images(&messages),
+                request_images(&request.messages),
                 completion
                     .reasoning
                     .as_deref()
@@ -2647,17 +2629,21 @@ fn answer_note(content: &str) -> String {
 /// The part of every request that does not change when old history is
 /// folded: the system statement and the tool schemas. After a fold the cache
 /// can still serve this much; predicting zero was needlessly pessimistic.
-fn static_prefix_tokens(messages: &[ChatMessage], specs: &[pearl_provider::ToolSpec]) -> u32 {
+fn static_prefix_tokens(
+    messages: &[ChatMessage],
+    specs: &[pearl_provider::ToolSpec],
+    meter: &Meter,
+) -> u32 {
     let system = messages
         .first()
         .filter(|m| m.role == Role::System)
-        .map(|m| estimate_text(&m.content))
+        .map(|m| meter.tokens(&m.content))
         .unwrap_or(0);
     let tools = specs.iter().fold(0u32, |sum, spec| {
         let args = serde_json::to_string(&spec.parameters).unwrap_or_default();
-        sum.saturating_add(estimate_text(&spec.name))
-            .saturating_add(estimate_text(&spec.description))
-            .saturating_add(estimate_text(&args))
+        sum.saturating_add(meter.tokens(&spec.name))
+            .saturating_add(meter.tokens(&spec.description))
+            .saturating_add(meter.tokens(&args))
     });
     system.saturating_add(tools)
 }
@@ -2735,16 +2721,51 @@ fn retryable_provider_error(error: &ProviderError) -> bool {
     }
 }
 
+/// What one message weighs on the wire, in the meter's scale: its text, the
+/// JSON of the tool calls it carries, and its pictures. Weighing the same count
+/// `learn` calibrates against means the fold point, the status line and the
+/// provider's bill all speak in one unit.
+fn wire_tokens(message: &ChatMessage, meter: &Meter) -> u32 {
+    let mut n = meter.tokens(&message.content);
+    if !message.tool_calls.is_empty() {
+        let calls = serde_json::to_string(&message.tool_calls).unwrap_or_default();
+        n = n.saturating_add(meter.tokens(&calls));
+    }
+    for part in &message.image_parts {
+        n = n.saturating_add(pearl_image::estimate_tokens(&part.bytes, None, None));
+    }
+    n
+}
+
+/// The wire weight of a whole request, in the meter's scale.
+fn wire_total(messages: &[ChatMessage], meter: &Meter) -> u32 {
+    messages
+        .iter()
+        .fold(0u32, |n, m| n.saturating_add(wire_tokens(m, meter)))
+}
+
+/// The wire weight of one logged entry: content, calls and pictures, in the
+/// meter's scale. Mirrors `wire_tokens` on the log side of the seam.
+fn entry_tokens(entry: &Entry, meter: &Meter) -> u32 {
+    let words = entry
+        .weighed()
+        .fold(0u32, |n, text| n.saturating_add(meter.tokens(text)));
+    words.saturating_add(entry.image_tokens())
+}
+
 /// Fold the wire copy of a conversation at the fold point. The log is
 /// untouched: the rule is a pure function of the same bytes, so every replay
 /// produces the same view.
-fn fold_request(messages: &[ChatMessage], point: u32) -> (Vec<ChatMessage>, pearl_context::Folded) {
+fn fold_request(
+    messages: &[ChatMessage],
+    point: u32,
+    meter: &Meter,
+) -> (Vec<ChatMessage>, pearl_context::Folded) {
     let mut out = messages.to_vec();
-    let weighed = out.iter().map(|m| estimate_text(&m.content)).sum::<u32>();
-    if weighed <= point {
+    if wire_total(&out, meter) <= point {
         return (out, pearl_context::Folded::default());
     }
-    let rule = Fold::new(KEEP_RESULTS, RESULT_STEP, point);
+    let rule = Fold::new(KEEP_RESULTS, RESULT_STEP).metered(*meter);
     let folded = fold_results(
         &mut out,
         |m| (m.role == Role::Tool).then_some((None, m.content.as_str())),
@@ -2758,8 +2779,8 @@ fn fold_request(messages: &[ChatMessage], point: u32) -> (Vec<ChatMessage>, pear
 /// fold point. The first request and the system statement stay, and an
 /// assistant's tool calls leave together with their results so the endpoint
 /// never receives a torn pair.
-fn trim_to_fold(messages: &mut Vec<ChatMessage>, fold: u32) -> usize {
-    let weigh = |m: &ChatMessage| estimate_text(&m.content);
+fn trim_to_fold(messages: &mut Vec<ChatMessage>, fold: u32, meter: &Meter) -> usize {
+    let weigh = |m: &ChatMessage| wire_tokens(m, meter);
     let has_system = messages.first().is_some_and(|m| m.role == Role::System);
     let keep_first = if has_system {
         messages
@@ -3541,5 +3562,160 @@ impl<P: Provider + Send + Sync + 'static> Worker for Runner<P> {
                 Ok(Runner::step(self).await?.is_some())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod wire_weight_tests {
+    use super::*;
+    use pearl_provider::{Function, ToolSpec};
+    use serde_json::json;
+
+    fn call_with_arguments(id: &str, argument_bytes: usize) -> ToolCall {
+        ToolCall {
+            id: id.to_string(),
+            kind: String::from("function"),
+            function: Function {
+                name: String::from("workspace"),
+                arguments: format!("{{\"input\":\"{}\"}}", "x".repeat(argument_bytes)),
+            },
+        }
+    }
+
+    fn meter_at(weight: f64) -> Meter {
+        let mut meter = Meter::new();
+        meter.observe(2_000, (2_000.0 * weight).round() as u32);
+        assert!((meter.weight() - weight).abs() < 1e-9);
+        meter
+    }
+
+    #[test]
+    fn given_tool_calls_when_a_message_is_weighed_then_its_calls_count_too() {
+        let meter = Meter::new();
+        let calls = vec![call_with_arguments("call-1", 4_000)];
+        let message = ChatMessage::assistant_calls(calls.clone());
+        let calls_json = serde_json::to_string(&calls).unwrap();
+
+        assert_eq!(wire_tokens(&message, &meter), meter.tokens(&calls_json));
+        assert!(wire_tokens(&message, &meter) > 0);
+    }
+
+    #[test]
+    fn given_a_conversation_pushed_over_only_by_its_calls_when_folded_then_the_old_results_fold() {
+        let meter = Meter::new();
+        let mut messages = vec![
+            ChatMessage::new(Role::System, "system"),
+            ChatMessage::new(Role::User, "run the work"),
+            ChatMessage::assistant_calls(vec![call_with_arguments("call-1", 20_000)]),
+        ];
+        for n in 0..12 {
+            messages.push(ChatMessage::tool_result(
+                format!("call-{n}"),
+                format!("result {n}: {}", "y".repeat(1_000)),
+            ));
+        }
+        let content_only: u32 = messages.iter().map(|m| meter.tokens(&m.content)).sum();
+        let point = content_only + 1;
+        assert!(wire_total(&messages, &meter) > point);
+
+        let (folded_messages, folded) = fold_request(&messages, point, &meter);
+
+        assert_eq!(folded.folded, 8);
+        assert_eq!(
+            folded_messages
+                .iter()
+                .filter(|m| m.content.starts_with("[folded:"))
+                .count(),
+            8
+        );
+    }
+
+    #[test]
+    fn given_a_calibrated_meter_when_results_fold_then_the_carried_weight_uses_it() {
+        let plain = Meter::new();
+        let meter = meter_at(2.0);
+        let mut messages = vec![
+            ChatMessage::new(Role::System, "system"),
+            ChatMessage::new(Role::User, "run the work"),
+        ];
+        for n in 0..12 {
+            messages.push(ChatMessage::tool_result(
+                format!("call-{n}"),
+                format!("result {n}: {}", "y".repeat(1_000)),
+            ));
+        }
+        let plain_carried: u32 = messages
+            .iter()
+            .rev()
+            .filter(|m| m.role == Role::Tool)
+            .take(KEEP_RESULTS)
+            .map(|m| plain.tokens(&m.content))
+            .sum();
+        let meter_carried: u32 = messages
+            .iter()
+            .rev()
+            .filter(|m| m.role == Role::Tool)
+            .take(KEEP_RESULTS)
+            .map(|m| meter.tokens(&m.content))
+            .sum();
+        let point = wire_total(&messages, &meter) / 2;
+
+        let (_, folded) = fold_request(&messages, point, &meter);
+
+        assert_eq!(folded.folded, 8);
+        assert_eq!(folded.whole, 4);
+        assert_eq!(folded.carried, meter_carried);
+        assert!(folded.carried > plain_carried);
+    }
+
+    #[test]
+    fn given_a_call_heavy_assistant_when_trimmed_then_the_call_and_its_result_leave_together() {
+        let meter = Meter::new();
+        let mut messages = vec![
+            ChatMessage::new(Role::System, "system"),
+            ChatMessage::new(Role::User, "task"),
+            ChatMessage::assistant_calls(vec![call_with_arguments("call-1", 20_000)]),
+            ChatMessage::tool_result("call-1", "result"),
+        ];
+
+        let dropped = trim_to_fold(&mut messages, 100, &meter);
+
+        assert_eq!(dropped, 1);
+        assert_eq!(messages.len(), 2);
+        assert!(messages.iter().all(|m| m.tool_calls.is_empty()));
+        assert!(messages.iter().all(|m| m.role != Role::Tool));
+    }
+
+    #[test]
+    fn given_the_same_content_and_calls_when_weighed_as_message_and_entry_then_the_counts_match() {
+        let meter = meter_at(1.5);
+        let calls = vec![call_with_arguments("call-1", 3_000)];
+        let calls_json = serde_json::to_string(&calls).unwrap();
+        let message = ChatMessage::assistant_calls(calls.clone());
+        let mut entry = Entry::new(7, EntryRole::Assistant, "");
+        entry.calls = Some(calls_json);
+
+        assert_eq!(wire_tokens(&message, &meter), entry_tokens(&entry, &meter));
+        assert_eq!(
+            wire_total(std::slice::from_ref(&message), &meter),
+            entry_tokens(&entry, &meter)
+        );
+    }
+
+    #[test]
+    fn given_a_calibrated_meter_when_the_static_prefix_is_weighed_then_the_meter_scales_it() {
+        let plain = Meter::new();
+        let meter = meter_at(2.0);
+        let messages = vec![ChatMessage::new(Role::System, "you are an agent")];
+        let specs = vec![ToolSpec::new(
+            "read",
+            "read a file from the workspace",
+            json!({"type": "object", "properties": {"path": {"type": "string"}}}),
+        )];
+
+        let raw = static_prefix_tokens(&messages, &specs, &plain);
+        let scaled = static_prefix_tokens(&messages, &specs, &meter);
+
+        assert_eq!(scaled, raw * 2);
     }
 }

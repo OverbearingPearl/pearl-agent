@@ -325,6 +325,72 @@ fn given_an_old_harness_note_stored_as_user_when_a_fold_covers_it_then_it_is_not
 }
 
 #[rstest]
+fn given_an_uncovered_old_harness_note_stored_as_user_when_the_view_is_read_then_it_is_dropped(
+    dir: TempDir,
+) {
+    let path = dir.path().join("log.jsonl");
+    let mut store = Store::open(&path).unwrap();
+    store.append(Role::User, "do the work").unwrap();
+    store
+        .append(
+            Role::User,
+            "elsewhere in this workspace, other work changed a.txt",
+        )
+        .unwrap();
+    store
+        .append(Role::Note, "a normal note for the model")
+        .unwrap();
+    store.append(Role::Assistant, "answer").unwrap();
+
+    let owners = std::collections::HashMap::new();
+    let (view, said) = store.read_view_scoped_spared(None, &owners, None).unwrap();
+    assert!(
+        !view.iter().any(|e| e.content.contains("elsewhere")),
+        "an uncovered legacy harness note rode the wire: {view:?}"
+    );
+    assert!(
+        view.iter()
+            .any(|e| e.content == "a normal note for the model"),
+        "a real note was dropped with it: {view:?}"
+    );
+    assert!(
+        said.is_empty(),
+        "nothing was covered, so nothing is spared: {said:?}"
+    );
+}
+
+#[rstest]
+fn given_a_large_log_with_an_uncovered_old_harness_note_then_the_indexed_read_drops_it(
+    dir: TempDir,
+) {
+    let path = dir.path().join("log.jsonl");
+    let mut store = Store::open(&path).unwrap();
+    let filler = "x".repeat(9 * 1024 * 1024);
+    store
+        .append(Role::User, format!("first task {filler}"))
+        .unwrap();
+    store
+        .append(
+            Role::User,
+            "elsewhere in this workspace, other work changed a.txt",
+        )
+        .unwrap();
+    store.append(Role::Assistant, "answer").unwrap();
+
+    let owners = std::collections::HashMap::new();
+    let (view, said) = store.read_view_scoped_spared(None, &owners, None).unwrap();
+    assert!(
+        !view.iter().any(|e| e.content.contains("elsewhere")),
+        "the indexed read kept an uncovered legacy harness note: {} entries",
+        view.len()
+    );
+    assert!(
+        said.is_empty(),
+        "nothing was covered, so nothing is spared: {said:?}"
+    );
+}
+
+#[rstest]
 fn given_a_view_read_when_more_records_and_a_fold_are_appended_then_the_next_read_sees_them(
     dir: TempDir,
 ) {

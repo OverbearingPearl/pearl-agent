@@ -16,7 +16,7 @@ claim nobody has built.
 
 | Crate | Layer | Responsibility |
 |-------|-------|----------------|
-| `pearl-context` | runtime | Context policy: tool-output folding, tail budget, token meter and cache-fall watch. |
+| `pearl-context` | runtime | Context policy: tool-output folding, token meter and cache-fall watch. |
 | `pearl-runtime` | runtime | Shared handles, line claims, worker lifecycle and periodic watchers. |
 | `pearl-core` | core | The task queue: node data, the state machine, the scheduler. The moat. |
 | `pearl-cost` | core | What work took in tokens and time: per-round bills and the running cost. |
@@ -1537,10 +1537,10 @@ the kept file read over them, the result handed to the agent. A one-shot run
 that built its own defaults would answer a different question from the one
 the human configured, and the file is the only statement of what that was. The
 window lives here rather than in `FoldPolicy`, which keeps only what a fold
-retains — one source of truth, and the fold's own tail budget is scaled to the
-window in force so a small window can still reclaim room. A status line above
-the keys names the model, the effort, and the window with the share of it the
-history folds at.
+retains — one source of truth, and the fold point is the only weight in the
+loop: the tail is bounded by the count of entries it leaves readable (ADR 148).
+A status line above the keys names the model, the effort, and the window with
+the share of it the history folds at.
 
 The fold share is fixed at three eighths, so a 128k window folds at 48k. The
 share is late because a stable prefix is cheap to carry through a provider
