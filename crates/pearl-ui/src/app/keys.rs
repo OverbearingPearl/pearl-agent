@@ -509,14 +509,11 @@ impl App {
                 self.chord_x = false;
             }
             KeyCode::Char(':') => self.prompt(InputKind::Config),
-            KeyCode::Tab => {
-                if matches!(self.mode, Mode::Input(_)) {
-                    if let Mode::Input(input) = &mut self.mode {
-                        input.focused = true;
-                    }
+            KeyCode::Tab => self.cycle_line_view(),
+            KeyCode::Enter => {
+                if let Mode::Input(input) = &mut self.mode {
+                    input.focused = true;
                     self.notice = None;
-                } else {
-                    self.cycle_line_view();
                 }
             }
             KeyCode::Char('y') => self.yank_document("copy"),
@@ -808,7 +805,7 @@ impl App {
     pub(super) fn draft_refusal(&self) -> Option<&'static str> {
         match &self.mode {
             Mode::Input(input) if input.focused => None,
-            Mode::Input(_) => Some("the draft is put down: Tab back to it"),
+            Mode::Input(_) => Some("the draft is put down: Enter back to it"),
             Mode::Normal => Some("no draft open: press s on the row first"),
         }
     }
@@ -864,9 +861,9 @@ impl App {
             }
         }
         self.notice = Some(String::from(if words {
-            "the draft is kept: Tab back to it, ␛ drops it"
+            "the draft is kept: Enter back to it, ␛ drops it"
         } else {
-            "the question waits: Tab back to it, ␛ drops it"
+            "the question waits: Enter back to it, ␛ drops it"
         }));
     }
 
@@ -995,7 +992,7 @@ impl App {
                     true => String::from(
                         "the move is in the line after your words: ⏎ sends it, ␛ drops the line",
                     ),
-                    false => String::from("the move is in the draft: Tab back to it, ␛ drops it"),
+                    false => String::from("the move is in the draft: Enter back to it, ␛ drops it"),
                 });
             }
             Mode::Input(_) => {
@@ -1064,7 +1061,7 @@ impl App {
             return None;
         };
         if !input.focused {
-            return Some(String::from("Tab to return"));
+            return Some(String::from("Enter to return"));
         }
         let query = match self.settings.keys() {
             Keys::Plain => self.plain.query(),

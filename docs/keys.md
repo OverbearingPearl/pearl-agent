@@ -77,8 +77,9 @@ stays conservative.
   since it changes the shape of the list rather than the focused row. The
   default line and the
   cursor's line stay pinned, so the focused row never disappears under the
-  cursor. With a draft waiting, `Tab` instead parks the draft and takes the
-  keys to the queue, and one more `Tab` returns to the words.
+  cursor. With a draft focused, `Tab` parks the draft and takes the keys to
+  the queue; `Enter` returns to the words, and while the draft is parked `Tab`
+  still cycles the queue view.
 - `l` opens the work-line picker (a reusable `pearl-tui` Chooser). Every row
   shows its owner (`default`, `yours`, `pearl`), state counts (running,
   runnable, held, settled), `settled/total row(s)`, branch, worktree, first

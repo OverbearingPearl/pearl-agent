@@ -359,11 +359,11 @@ const VERBS: &[Verb] = &[
     },
     Verb {
         group: "work",
-        keys: "Tab",
+        keys: "Tab|⏎",
         row: None,
         tail: false,
-        en: "with no draft open, cycle the queue through all lines, non-empty lines and lines with a running row; while a draft waits, take the keys to the queue and bring them back to the words with one more Tab; Esc puts a draft down and a second Esc drops it",
-        zh: "没有草稿时在全部线、非空线和有运行任务的线之间循环；草稿等待时把按键交给队列，再按一次 Tab 回到草稿；Esc 放下草稿，再按一次丢弃",
+        en: "when the queue has the keys, cycle the queue through all lines, non-empty lines and lines with a running row; Tab parks a focused draft and Enter brings it back to the words; Esc puts a draft down and a second Esc drops it",
+        zh: "队列持有按键时在全部线、非空线和有运行任务的线之间循环；Tab 把正在编辑的草稿放下，Enter 回到草稿继续写；Esc 放下草稿，再按一次丢弃",
     },
     Verb {
         group: "work",

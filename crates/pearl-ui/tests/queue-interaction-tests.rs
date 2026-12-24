@@ -967,21 +967,21 @@ fn a_refused_config_line_keeps_its_words_for_a_retry() {
         panic!("the refused config line was dropped");
     };
     assert_eq!(input.draft.text(), "model", "the refused words were lost");
-    assert!(!input.focused, "a refused draft must be kept behind Tab");
+    assert!(!input.focused, "a refused draft must be kept behind Enter");
     let notice = app.notice.as_deref().unwrap_or_default();
     assert!(
         notice.contains("model needs a value"),
         "the settings refusal vanished: {notice}"
     );
     assert!(
-        notice.contains("words are kept") && notice.contains("Tab back"),
+        notice.contains("words are kept") && notice.contains("Enter back"),
         "the notice did not say how to retry: {notice}"
     );
 
-    app.handle_key(key(KeyCode::Tab));
+    app.handle_key(key(KeyCode::Enter));
     assert!(
         matches!(&app.mode, Mode::Input(input) if input.focused && input.draft.text() == "model"),
-        "Tab did not return to the kept config line"
+        "Enter did not return to the kept config line"
     );
     type_text(&mut app, " deepseek-reasoner");
     app.handle_key(key(KeyCode::Enter));
@@ -1007,7 +1007,7 @@ fn a_refused_scope_path_keeps_its_words_for_a_retry() {
         "the scope refusal vanished: {notice}"
     );
     assert!(
-        notice.contains("words are kept") && notice.contains("Tab back"),
+        notice.contains("words are kept") && notice.contains("Enter back"),
         "the notice did not say how to retry: {notice}"
     );
 }
@@ -1041,7 +1041,7 @@ fn a_refused_model_id_keeps_its_words_for_a_retry() {
         "the model id refusal vanished: {notice}"
     );
     assert!(
-        notice.contains("words are kept") && notice.contains("Tab back"),
+        notice.contains("words are kept") && notice.contains("Enter back"),
         "the notice did not say how to retry: {notice}"
     );
 }
@@ -1140,7 +1140,7 @@ fn blurring_a_draft_cancels_its_picture_picker() {
     app.handle_key(ctrl_alt('k'));
     app.handle_key(key(KeyCode::Tab));
     assert!(matches!(&app.mode, Mode::Input(input) if !input.focused));
-    app.handle_key(key(KeyCode::Tab));
+    app.handle_key(key(KeyCode::Enter));
     app.handle_key(key(KeyCode::Char('1')));
     let Mode::Input(input) = &app.mode else {
         panic!("the draft vanished");
@@ -1201,7 +1201,7 @@ fn refusing_a_steer_keeps_the_words_and_picture_as_a_new_task() {
     );
 
     // The kept new task carries its picture once it lands.
-    app.handle_key(key(KeyCode::Tab));
+    app.handle_key(key(KeyCode::Enter));
     app.handle_key(key(KeyCode::Enter));
     let all = app.queue.view();
     assert_eq!(
@@ -3029,11 +3029,11 @@ fn c_l_placement_does_not_leak_past_the_key_or_the_draft() {
     app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
     assert_eq!(app.draft_placed(40, 4).unwrap().caret.0, 2);
     app.handle_key(key(KeyCode::Esc));
-    app.handle_key(key(KeyCode::Tab));
+    app.handle_key(key(KeyCode::Enter));
     let placed = app.draft_placed(40, 4).expect("draft is back");
     assert_eq!(
         placed.caret.0, 3,
-        "the placement leaked across put-down and Tab"
+        "the placement leaked across put-down and Enter"
     );
 }
 
@@ -3680,6 +3680,31 @@ fn bare_digits_choose_lines_directly_and_tab_switches_views() {
     assert_eq!(app.line_view.as_str(), "running lines");
     app.handle_key(key(KeyCode::Tab));
     assert_eq!(app.line_view.as_str(), "all lines");
+}
+
+#[rstest]
+fn a_parked_draft_leaves_tab_to_the_queue_view_and_enter_to_the_words() {
+    let mut app = App::new(Queue::new());
+    app.handle_key(key(KeyCode::Char('a')));
+    type_text(&mut app, "draft");
+    app.handle_key(key(KeyCode::Esc));
+    assert!(matches!(&app.mode, Mode::Input(input) if !input.focused));
+
+    app.handle_key(key(KeyCode::Tab));
+    assert_eq!(app.line_view.as_str(), "non-empty lines");
+    app.handle_key(key(KeyCode::Tab));
+    assert_eq!(app.line_view.as_str(), "running lines");
+
+    app.handle_key(key(KeyCode::Enter));
+    assert!(
+        matches!(&app.mode, Mode::Input(input) if input.focused && input.draft.text() == "draft"),
+        "Enter did not bring the parked draft back"
+    );
+    assert_eq!(
+        app.line_view.as_str(),
+        "running lines",
+        "returning to the draft changed the queue view"
+    );
 }
 
 #[rstest]

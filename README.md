@@ -69,7 +69,9 @@ pearl-chat "summarize this repo"
   cursor walks line headers and task rows alike, and the line under the cursor
   is where new tasks land; `l` jumps straight to a line's header. `Tab` cycles
   the queue through all lines, non-empty lines and lines with a running row,
-  pinning the default line and the cursor's line. `l` opens the line picker
+  pinning the default line and the cursor's line; a focused draft is parked
+  with `Tab` and brought back with `Enter`, and while parked `Tab` still
+  cycles the view. `l` opens the line picker
   (`Enter` moves the cursor to a line's header, `m` moves the focused row, `c`
   copies it as a held carrier, `L` forks a line), while `L` one-key forks a
   numbered sibling; names are labelled `line:` /

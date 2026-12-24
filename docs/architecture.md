@@ -591,8 +591,8 @@ into the end of the string. The keys inside the draft are the chosen style's:
 emacs's `C-a`/`C-e`/`C-f`/`C-b`/`C-n`/`C-p`, `M-f`/`M-b`, `C-k`/`C-u`/`C-y`,
 `C-w`/`M-w`, `C-Space` and `C-/`, and vim's Normal and Insert modes with
 `h`/`j`/`k`/`l`, `0`/`$`/`w`/`b`, `x`/`dd`/`cc`/`yy`/`p`, `v` and `u`. What
-all three share is small on purpose: `⏎` places the task, `Tab` leaves the
-draft, `Esc` puts it down.
+all three share is small on purpose: `⏎` places the task (and brings a
+put-down draft back), `Tab` leaves the draft, `Esc` puts it down.
 
 The editors are not the surface's: the buffer and the keys they speak live in
 `pearl-text`, and the two styles are `pearl-emacs` and `pearl-vim`, each a
@@ -633,8 +633,9 @@ Four rules keep that from overflowing:
   spare, then scrolls with the caret.
 - **A row is one line tall.** A task holding a paragraph shows its first line,
   `…`, and `(v shows it all)`; the whole of it is behind `v`.
-- **`Tab` is one stop, not a ring, while a draft waits.** It takes the keys to the queue and brings
-  them back to the words, so reading the report while writing costs one
+- **`Tab` parks a draft; `Enter` brings it back.** `Tab` takes the keys to the
+  queue, where a second `Tab` cycles the queue view, and `Enter` returns to the
+  words, so reading the report or changing the view while writing costs one
   keystroke and loses nothing. There is no tabbing between the queue and the
   report: bare keys are the queue's and `Alt` is the report's, and a focus ring
   would make the two rules say different things depending on what had focus.
@@ -778,8 +779,8 @@ and only a row that stopped without one -- a cancel, a failure with no words of
 its own -- hands the cursor to the next row that still has work. A human who
 walked back to a finished task keeps it there: a walk is not a queue move.
 `Tab` cycles the queue through all lines, non-empty lines and lines with a
-running row, keeping the default line and the cursor's line pinned; with a draft
-waiting it takes the keys to the queue and brings them back. The list's name
+running row, keeping the default line and the cursor's line pinned; it parks a
+focused draft, and `Enter` brings the words back. The list's name
 rides in the rule's title (`view:running lines`) and the key that changes it
 rides in the rule's hint with the keys that move the queue (`Tab view`): the row
 leaves Tab out because it changes the shape of the list rather than the row in
@@ -1652,8 +1653,8 @@ under way.
   one `c drop` forgets the row leaving git untouched; **retry** queues a
   finished one again.
 - A sentence whose row settled while it was being typed is refused by the row
-  and kept by the surface as a task one `Tab` and one `Enter` away: retyping
-  is the human paying for a race they did not run.
+  and kept by the surface as a task one `Enter` back and one `Enter` to place
+  away: retyping is the human paying for a race they did not run.
 - An agent confirmation is a state (`AwaitingInput`), not a new task, so it
   never swallows queued work; a background question never steals the caret.
 
