@@ -1909,7 +1909,7 @@ impl<P: Provider + Sync> Runner<P> {
         self.store.in_topic(self.topic.clone());
         self.store.in_task(Some(id.to_string()));
         let (round_soft, round_hard) = match self.settings.flow() {
-            pearl_settings::Flow::Aggressive => (ROUND_HARD, ROUND_HARD * 8),
+            pearl_settings::Flow::Aggressive => (ROUND_HARD, ROUND_HARD * 2),
             pearl_settings::Flow::Cautious => (ROUND_SOFT / 2, ROUND_HARD / 2),
         };
         let (title, steering): (String, Vec<String>) = self
@@ -2880,6 +2880,28 @@ fn fold_request(
         |m| &mut m.content,
         &rule,
     );
+    if folded.folded > 0 {
+        // A folded result's call still rides in the assistant message above
+        // it. The id and name keep the pair valid, and the arguments -- often
+        // the largest bytes on the wire after a long command -- belong to the
+        // output that just became a stub. Blanking them in the same step keeps
+        // the seam stable and leaves no torn call/result pair.
+        let mut folded_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for (before, after) in messages.iter().zip(out.iter()) {
+            if after.role == Role::Tool && after.content != before.content {
+                if let Some(id) = &after.tool_call_id {
+                    folded_ids.insert(id.clone());
+                }
+            }
+        }
+        for message in &mut out {
+            for call in &mut message.tool_calls {
+                if folded_ids.contains(&call.id) {
+                    call.function.arguments = String::from("{}");
+                }
+            }
+        }
+    }
     (out, folded)
 }
 
@@ -3735,6 +3757,49 @@ mod wire_weight_tests {
                 .filter(|m| m.content.starts_with("[folded:"))
                 .count(),
             8
+        );
+    }
+
+    #[test]
+    fn given_paired_calls_when_their_results_fold_then_the_arguments_go_with_them() {
+        let meter = Meter::new();
+        let mut messages = vec![
+            ChatMessage::new(Role::System, "system"),
+            ChatMessage::new(Role::User, "run the work"),
+        ];
+        for n in 0..12 {
+            messages.push(ChatMessage::assistant_calls(vec![call_with_arguments(
+                &format!("call-{n}"),
+                500,
+            )]));
+            messages.push(ChatMessage::tool_result(
+                format!("call-{n}"),
+                format!("result {n}: {}", "y".repeat(1_000)),
+            ));
+        }
+        let content_only: u32 = messages.iter().map(|m| meter.tokens(&m.content)).sum();
+        let point = content_only + 1;
+        assert!(wire_total(&messages, &meter) > point);
+
+        let (out, folded) = fold_request(&messages, point, &meter);
+
+        assert_eq!(folded.folded, 8);
+        let calls: Vec<&ToolCall> = out.iter().flat_map(|m| m.tool_calls.iter()).collect();
+        assert_eq!(calls.len(), 12, "every call keeps its place in the pair");
+        assert!(
+            calls[..8]
+                .iter()
+                .all(|call| call.function.arguments == "{}")
+        );
+        assert!(
+            calls[8..]
+                .iter()
+                .all(|call| call.function.arguments != "{}")
+        );
+        assert!(
+            calls
+                .iter()
+                .all(|call| call.kind == "function" && call.function.name == "workspace")
         );
     }
 
