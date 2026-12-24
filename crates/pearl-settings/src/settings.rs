@@ -26,6 +26,16 @@ pub const DEFAULT_WINDOW: u32 = 128_000;
 /// rounds cheap to re-send; a smaller number trades recall for wire weight.
 pub const DEFAULT_TTL: usize = 4;
 
+/// How many work lines one launch drives at once. Two keeps the shared
+/// endpoint's prefix cache warm; more lines multiply the context each round
+/// sends and lengthen every answer's queue behind the others.
+pub const DEFAULT_LANES: usize = 2;
+
+/// The most work lines one launch may drive. The worker fleet is started at
+/// this size and the live limit gates how many may claim a row, so lowering
+/// or raising the lane count in the status bar takes effect without a restart.
+pub const MAX_LANES: usize = 8;
+
 #[derive(Debug)]
 struct Knobs {
     /// What the human may choose between, and which one is chosen. The list
@@ -41,6 +51,8 @@ struct Knobs {
     /// Older ones fold to stubs, so a smaller value makes the cached prefix
     /// shorter while a larger one keeps more of the work in hand.
     ttl: usize,
+    /// How many work lines may be in flight at once.
+    lanes: usize,
     keys: Keys,
     flow: Flow,
     /// A dialect the human stated, overriding the house's. None means read it
@@ -136,6 +148,7 @@ impl Settings {
                 effort: None,
                 window: DEFAULT_WINDOW,
                 ttl: DEFAULT_TTL,
+                lanes: DEFAULT_LANES,
                 keys: Keys::Plain,
                 flow: Flow::default(),
                 dialect: None,
@@ -238,6 +251,17 @@ impl Settings {
         self.knobs().ttl = n.clamp(1, 64);
     }
 
+    /// How many work lines may run at once. The worker fleet is always
+    /// started at `MAX_LANES`; this number gates how many may take a row, so
+    /// the status bar can change it while the work is already running.
+    pub fn lanes(&self) -> usize {
+        self.knobs().lanes
+    }
+
+    pub fn set_lanes(&self, n: usize) {
+        self.knobs().lanes = n.clamp(1, MAX_LANES);
+    }
+
     /// Where context work folds: a fixed three eighths of the model window.
     /// The window is the only context-size knob the human sets; the ratio is
     /// a product invariant, so there is no second number that can drift out of
@@ -257,9 +281,9 @@ impl Settings {
     /// parses, so a typo cannot leave half a configuration in force.
     pub fn apply(&self, line: &str) -> Result<String, String> {
         let words: Vec<&str> = line.split_whitespace().collect();
-        let key = *words
-            .first()
-            .ok_or("nothing to set: models, model, effort, mode, window, ttl, keys, dialect")?;
+        let key = *words.first().ok_or(
+            "nothing to set: models, model, effort, mode, window, ttl, lanes, keys, dialect",
+        )?;
         match key {
             "models" => {
                 return Ok(self
@@ -369,11 +393,21 @@ impl Settings {
                 k.ttl = n;
                 Ok(format!("ttl {n}"))
             }
+            "lanes" => {
+                let n: usize = value
+                    .parse()
+                    .map_err(|_| "lanes is a number of work lines")?;
+                if !(1..=MAX_LANES).contains(&n) {
+                    return Err(format!("lanes runs 1 to {MAX_LANES} work lines at once"));
+                }
+                k.lanes = n;
+                Ok(format!("lanes {n}"))
+            }
             "trigger" | "budget" => Err(String::from(
                 "context folds at 3/8 of the window; only window is settable",
             )),
             other => Err(format!(
-                "no setting called {other}: models, add, remove, edit, choose, model, effort, refused, window, ttl, keys, dialect"
+                "no setting called {other}: models, add, remove, edit, choose, model, effort, refused, window, ttl, lanes, keys, dialect"
             )),
         }
     }
@@ -667,6 +701,21 @@ impl Settings {
         vec![1, 2, 4, 8, 16, 32]
     }
 
+    /// The next live lane limit on the ladder.
+    pub fn cycle_lanes(&self) {
+        let ladder = Self::lane_counts();
+        let mut k = self.knobs();
+        k.lanes = match ladder.iter().position(|n| *n == k.lanes) {
+            Some(i) => ladder[(i + 1) % ladder.len()],
+            None => ladder[0],
+        };
+    }
+
+    /// The lane counts the key walks, from one line to the fleet's ceiling.
+    pub fn lane_counts() -> Vec<usize> {
+        vec![1, 2, 3, 4, 6, MAX_LANES]
+    }
+
     /// The sizes the window key walks. One list, so the key that cycles and
     /// the list that chooses cannot offer different sizes.
     pub fn windows() -> Vec<u32> {
@@ -726,6 +775,7 @@ impl Settings {
         }
         lines.push(format!("window {}", k.window));
         lines.push(format!("ttl {}", k.ttl));
+        lines.push(format!("lanes {}", k.lanes));
         lines.push(format!("keys {}", k.keys.as_str()));
         lines.push(format!("mode {}", k.flow.as_str()));
         if let Some(d) = k.dialect {
@@ -781,11 +831,12 @@ impl Settings {
         let k = self.knobs();
         let effort = k.effort.map(Effort::as_str).unwrap_or("auto");
         format!(
-            "{} | effort {effort} | window {} | folds at {} | ttl {}",
+            "{} | effort {effort} | window {} | folds at {} | ttl {} | lanes {}",
             k.candidates[k.chosen].label(),
             k.window,
             Self::fold_point_of(&k),
-            k.ttl
+            k.ttl,
+            k.lanes
         )
     }
 }

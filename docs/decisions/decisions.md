@@ -154,4 +154,5 @@
 | 0155 | [Speak DeepSeek reasoning without replaying its cost](0155-speak-deepseek-reasoning-without-replaying-its-cost.md) | Accepted. |
 | 0156 | [Price each tool result once against the fold point](0156-price-each-tool-result-once-against-the-fold-point.md) | Accepted. |
 | 0157 | [Keep commit messages and instructions off hidden model calls and off the repeated prompt](0157-keep-commit-messages-and-instructions-off-hidden-model-calls-and-off-the-repeated-prompt.md) | Accepted. |
+| 0158 | [Cap the live line count while the fleet keeps its workers](0158-cap-the-live-line-count-while-the-fleet-keeps-its-workers.md) | Accepted. |
 

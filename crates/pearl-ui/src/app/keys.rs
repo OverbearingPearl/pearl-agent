@@ -492,6 +492,16 @@ impl App {
                 }
             }
             KeyCode::Char('T') => self.toggle_thinking(),
+            KeyCode::Char('N') => {
+                self.flash.flash("lanes");
+                self.settings.cycle_lanes();
+                self.notice = Some(format!(
+                    "lanes {}: at most {} line(s) in flight; `: lanes <n>` takes 1 to {}",
+                    self.settings.lanes(),
+                    self.settings.lanes(),
+                    pearl_settings::MAX_LANES
+                ));
+            }
             KeyCode::Char('\\') => {
                 self.flash.flash("keys");
                 self.settings.cycle_keys();

@@ -64,7 +64,8 @@ pearl-chat "summarize this repo"
 - A visible flat task queue editable while the runner works, with a fixed
   viewport that scrolls only when the cursor walks past an edge. Every row
   belongs to a work line: one git repository, one linked worktree, branch and
-  base commit. Rows on one line run serially; lines run in parallel. The
+  base commit. Rows on one line run serially; lines run in parallel, two at a
+  time by default, with `N` or `: lanes <n>` setting the live cap. The
   cursor walks line headers and task rows alike, and the line under the cursor
   is where new tasks land; `l` jumps straight to a line's header. `Tab` cycles
   the queue through all lines, non-empty lines and lines with a running row,

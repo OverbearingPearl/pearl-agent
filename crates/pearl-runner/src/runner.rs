@@ -3603,7 +3603,12 @@ impl<P: Provider + Send + Sync + 'static> Worker for Runner<P> {
 
     fn ready(&self) -> bool {
         match &self.claims {
-            Some(claims) => claims.has_free(&self.queue),
+            Some(claims) => {
+                // The human can lower or raise the lane count while the
+                // work runs; the gate reads the live setting every poll.
+                claims.set_limit(self.settings.lanes());
+                claims.has_free(&self.queue)
+            }
             None => self.queue.next_queued().is_some(),
         }
     }

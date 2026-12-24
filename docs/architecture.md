@@ -376,7 +376,8 @@ end up outside what is on screen.
 
 The first line leads with the name and carries what the log is and where it
 stands: ` 𝗣𝗘𝗔𝗥𝗟⋮ deepseek/deepseek-chat (m|M)⋮ auto (e|E)⋮
-0k/128k ⅞ (w|W)⋮ plain(\)⋮ write:~/proj⋮ git:main*8⋮ mem 14M`. The
+0k/128k ⅞ (w|W)⋮ plain(\\)⋮ write:~/proj⋮ ttl 4 (t)⋮
+lanes 2 (N)⋮ mem 14M`. The
 last line carries the keys, actions before motions. Both rows speak one
 punctuation: `⋮ ` (U+22EE, East Asian Neutral, with a trailing space) stands
 between fields on either row; `|` inside a key hint or a motion names alternate keys, never a
@@ -400,9 +401,9 @@ once per refresh, so the item names the directory the writes land in rather
 than one that means something only in the shell the runner was started from --
 and once it is absolute, `~` can shorten it.
 
-`:` keeps its place beside the settings keys: `m`/`e`/`w` step a ladder and
+`:` keeps its place beside the settings keys: `m`/`e`/`w`/`t`/`N` step a ladder and
 `M`/`E`/`W` open it to choose from, and `:` is the way to name a value off it --
-another house's model or a window of 90000.
+another house's model, a window of 90000, or `: lanes 2`.
 
 ### No pane focus: every key names its window
 
@@ -1660,7 +1661,10 @@ settles: two lines progress together while rows on one line stay serial. The
 runners share the queue, log, gauge and an `Arc` of the provider; each has its
 own conversation state and points its tools at its line's worktree. Each line
 writes its own worktree, so lines never wait on a write lock. `serve_lanes`
-waits on a `watch` channel when no line has work, so an empty queue is a state
+starts a fleet up to the lane ceiling and waits on a `watch` channel when no
+line has work; a shared `LineClaims` gate reads the live lane
+setting on every poll, so at most that many lines are in flight and a change
+from the status row takes effect without a restart. An empty queue is a state
 and not the end of the process. A provider that refuses fails the node, not the
 log: the queue's other lines still run, and the failed badge is what the human
 retries.

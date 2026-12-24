@@ -405,3 +405,56 @@ fn given_cautious_mode_when_saved_and_loaded_it_survives() {
     loaded.load(&path).unwrap();
     assert_eq!(loaded.flow(), pearl_settings::Flow::Cautious);
 }
+
+#[rstest]
+fn given_defaults_when_lanes_is_read_then_two_lines_may_run_at_once() {
+    let settings = Settings::new("m");
+    assert_eq!(pearl_settings::DEFAULT_LANES, 2);
+    assert_eq!(settings.lanes(), 2);
+    assert!(
+        settings.describe().contains("lanes 2"),
+        "{}",
+        settings.describe()
+    );
+}
+
+#[rstest]
+fn given_a_settings_line_when_lanes_is_named_then_it_changes_and_validates() {
+    let settings = Settings::new("m");
+    let said = settings.apply("lanes 4").unwrap();
+    assert_eq!(settings.lanes(), 4);
+    assert!(said.contains("4"), "{said}");
+    for bad in ["lanes 0", "lanes 9", "lanes wide", "lanes"] {
+        assert!(settings.apply(bad).is_err(), "{bad} was accepted");
+        assert_eq!(settings.lanes(), 4, "{bad} changed the lanes");
+    }
+}
+
+#[rstest]
+fn given_lanes_when_it_is_cycled_then_it_walks_the_ladder_and_wraps() {
+    let s = Settings::new("m");
+    let first = s.lanes();
+    s.cycle_lanes();
+    assert_ne!(s.lanes(), first);
+    let mut steps = 1;
+    while s.lanes() != first && steps < 32 {
+        s.cycle_lanes();
+        steps += 1;
+    }
+    assert_eq!(s.lanes(), first, "the lanes ladder did not wrap");
+    assert!(steps > 2, "the ladder stopped at {steps} steps");
+}
+
+#[rstest]
+fn given_lanes_when_it_is_saved_and_loaded_then_it_comes_back() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("config");
+    let s = Settings::new("deepseek-chat");
+    s.apply("lanes 6").unwrap();
+    s.save(&path).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.lines().any(|l| l == "lanes 6"), "{text}");
+    let back = Settings::new("deepseek-chat");
+    back.load(&path).unwrap();
+    assert_eq!(back.lanes(), 6);
+}

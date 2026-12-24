@@ -165,7 +165,7 @@ gwt! {
             "the surface invented a line nobody asked for"
         );
         let all = screen(&app, 150, 40);
-        for needle in ["view:all", "▾ ⑂ line:rust", "first work", "second parallel work", "fix pearl-agent tests"] {
+        for needle in ["view:all", "⑂ line:rust", "first work", "second parallel work", "fix pearl-agent tests"] {
             assert!(all.contains(needle), "all-lines view missing {needle}:\n{all}");
         }
     }

@@ -113,3 +113,25 @@ async fn given_a_worker_that_says_ready_but_runs_nothing_when_served_then_it_wai
         "a worker whose advance ran nothing was asked {calls} times in 120ms"
     );
 }
+
+#[rstest]
+fn given_a_line_limit_when_claims_are_taken_then_only_that_many_lines_run() {
+    let queue = Lines {
+        rows: Mutex::new(vec![(1, Some(10)), (2, Some(20)), (3, Some(30))]),
+    };
+    let claims = LineClaims::default();
+    claims.set_limit(1);
+    let first = claims.take(&queue).unwrap();
+    assert!(
+        claims.take(&queue).is_none(),
+        "a second line passed the gate"
+    );
+    claims.set_limit(2);
+    let second = claims.take(&queue).unwrap();
+    assert_ne!(first, second);
+    claims.set_limit(1);
+    assert!(
+        !claims.has_free(&queue),
+        "the lowered limit still let another line in"
+    );
+}

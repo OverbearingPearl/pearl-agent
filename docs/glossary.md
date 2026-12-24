@@ -137,8 +137,9 @@ cut from the source line's repository HEAD on its first row. `Tab` cycles the
 queue views (`all lines`, `non-empty lines`, `running lines`); `l` opens the
 line picker to target a line, move the focused row (`m`) or copy it (`c`). Rows
 on one line run serially and
-different lines run in parallel, capped adaptively (2–4, `PEARL_LANES`
-overrides). Pearl's commit tool commits only the row's own changed paths,
+different lines run in parallel, capped by the live lane setting (two by
+default, one to eight via `: lanes <n>` or `N`; `PEARL_LANES` sets the launch
+value). Pearl's commit tool commits only the row's own changed paths,
 writes the message through the model when the call omits one, and never stages
 submodule gitlinks from a superproject line.
 
@@ -427,9 +428,11 @@ terminal that refuses gets the text in a file whose path the notice names.
 
 ### Lane
 
-A worker slot in the adaptive pool (2–4 by machine size, or `PEARL_LANES`). A
-lane claims a free line, so effective parallelism follows ready lines rather
-than a fixed count.
+A worker slot in the fleet. The launch starts enough workers for the ceiling
+(eight), while the live lane setting -- two by default, one to eight via
+`: lanes <n>`, `N`, or `PEARL_LANES` -- gates how many lines may be in flight
+at once. A lane claims a free line, so effective parallelism follows ready
+lines rather than a fixed count.
 
 ### Work line
 
@@ -581,8 +584,9 @@ there is no count to show.
 ### Settings
 
 The knobs in force: the model, the thinking effort, the context window and the
-fraction of it at which history folds. A handle shared by the surface and the
-runner, so `:` changes them for the next request rather than the next process.
+fraction of it at which history folds, the tool-result ttl, and the live lane
+count. A handle shared by the surface and the runner, so `:` changes them for
+the next request rather than the next process.
 
 ### Refusal
 

@@ -120,8 +120,11 @@ stays conservative.
   picker with `[x-y/N]` range, and the `+N more · l list` tail means the rest
   is one keystroke away.
 - The top status bar keeps global readings only (model, effort, flow, window,
-  key style, the latest round's cache share, memory, balance, spend); it does
-  not repeat worktree/branch/line.
+  tool-result ttl, live lane count, key style, the latest round's cache share,
+  memory, balance, spend); it does not repeat worktree/branch/line. `t` cycles
+  the ttl and `N` cycles the lane count; `: ttl <n>` and `: lanes <n>` name a
+  value directly. Both take effect on the next poll or fold, without a
+  restart, and `S` keeps them with the other settings.
   Those live in line group headers (`❯ ▾ ⑂ line:rust · branch ⎇ main · wt ▣ ...`)
   and the report.
 

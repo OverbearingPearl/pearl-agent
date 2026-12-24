@@ -868,6 +868,7 @@ impl App {
                     .fill_and_fold(self.settings.window(), self.settings.fold_at())
             ),
             format!("ttl {} (t)", self.settings.ttl()),
+            format!("lanes {} (N)", self.settings.lanes()),
             format!("{}(\\)", self.settings.keys().as_str()),
         ];
         items.extend(self.gauge.beside(self.focused()));

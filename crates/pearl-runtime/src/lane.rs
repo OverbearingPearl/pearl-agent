@@ -10,6 +10,7 @@
 use std::collections::HashSet;
 use std::fmt;
 use std::hash::Hash;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// What the claims need from a queue: which row is next on a free line, and
@@ -32,12 +33,17 @@ pub trait LineQueue {
 /// conversation.
 pub struct LineClaims<I> {
     busy: Arc<Mutex<HashSet<Option<I>>>>,
+    /// How many lines may be held at once. The fleet may start more workers
+    /// than this; the gate keeps the live count at the human's setting and
+    /// lets a status-bar change take effect without restarting the launch.
+    limit: Arc<AtomicUsize>,
 }
 
 impl<I> Clone for LineClaims<I> {
     fn clone(&self) -> Self {
         Self {
             busy: Arc::clone(&self.busy),
+            limit: Arc::clone(&self.limit),
         }
     }
 }
@@ -46,6 +52,7 @@ impl<I> Default for LineClaims<I> {
     fn default() -> Self {
         Self {
             busy: Arc::new(Mutex::new(HashSet::new())),
+            limit: Arc::new(AtomicUsize::new(usize::MAX)),
         }
     }
 }
@@ -53,13 +60,29 @@ impl<I> Default for LineClaims<I> {
 impl<I: fmt::Debug> fmt::Debug for LineClaims<I> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let busy = self.busy.lock().unwrap_or_else(|e| e.into_inner());
-        f.debug_struct("LineClaims").field("busy", &*busy).finish()
+        let limit = self.limit.load(Ordering::Relaxed);
+        f.debug_struct("LineClaims")
+            .field("busy", &*busy)
+            .field("limit", &limit)
+            .finish()
     }
 }
 
 impl<I> LineClaims<I> {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashSet<Option<I>>> {
         self.busy.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Set how many lines may be in flight. A running fleet reads this on
+    /// every poll, so a lower limit stops new claims and a higher one lets
+    /// idle workers take rows again.
+    pub fn set_limit(&self, limit: usize) {
+        self.limit.store(limit.max(1), Ordering::Relaxed);
+    }
+
+    /// How many lines the claims allow at once.
+    pub fn limit(&self) -> usize {
+        self.limit.load(Ordering::Relaxed)
     }
 }
 
@@ -69,6 +92,9 @@ impl<I: Copy + Eq + Hash> LineClaims<I> {
     /// same line.
     pub fn take<Q: LineQueue<Id = I>>(&self, queue: &Q) -> Option<I> {
         let mut busy = self.lock();
+        if busy.len() >= self.limit.load(Ordering::Relaxed) {
+            return None;
+        }
         let id = queue.next_queued_except(&busy)?;
         busy.insert(queue.line_of(id));
         Some(id)
@@ -79,6 +105,9 @@ impl<I: Copy + Eq + Hash> LineClaims<I> {
     /// flight; it does not claim anything.
     pub fn has_free<Q: LineQueue<Id = I>>(&self, queue: &Q) -> bool {
         let busy = self.lock();
+        if busy.len() >= self.limit.load(Ordering::Relaxed) {
+            return false;
+        }
         queue.next_queued_except(&busy).is_some()
     }
 

@@ -511,6 +511,14 @@ const VERBS: &[Verb] = &[
     },
     Verb {
         group: "set",
+        keys: "N",
+        row: None,
+        tail: false,
+        en: "walk the number of work lines that may be in flight at once; lowering it keeps the shared endpoint\'s prefix cache warm and shortens every answer\'s queue",
+        zh: "切换同时运行的工作线数量；调低可保持共享端点的前缀缓存命中，并缩短每轮回答的排队时间",
+    },
+    Verb {
+        group: "set",
         keys: "\\",
         row: None,
         tail: false,

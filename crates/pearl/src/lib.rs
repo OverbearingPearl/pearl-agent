@@ -385,19 +385,17 @@ pub fn keep_before_fresh(path: &std::path::Path) -> std::io::Result<Option<PathB
 /// names the same ground the runner is held to.
 pub const RUNNER_POLICY: Policy = Policy::WorkspaceWrite;
 
-/// How many work lines one launch may run at once, scaled to the machine and
-/// overridable with `PEARL_LANES`. Effective concurrency still follows the
-/// ready lines: a line never runs two rows on its one worktree at once.
-pub fn lanes() -> usize {
+/// How many work lines one launch runs at once: `PEARL_LANES` when the
+/// environment names one, else the live setting (two by default). The worker
+/// fleet is started at the ceiling and the claims gate reads the setting, so
+/// a status-bar change takes effect while the work is already running.
+pub fn lanes(settings: &pearl_settings::Settings) -> usize {
     std::env::var("PEARL_LANES")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
         .filter(|n| *n > 0)
-        .unwrap_or_else(|| {
-            std::thread::available_parallelism()
-                .map(|n| n.get().div_ceil(2).clamp(2, 4))
-                .unwrap_or(2)
-        })
+        .map(|n| n.clamp(1, pearl_settings::MAX_LANES))
+        .unwrap_or_else(|| settings.lanes())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -493,6 +491,7 @@ fn spawn_runner_with<P: Provider + Send + Sync + 'static>(
     tokio::task::JoinHandle<Result<usize, RunnerError>>,
 ) {
     let model = settings.model();
+    settings.set_lanes(lanes(&settings));
     let mut runner = Runner::new(queue, std::sync::Arc::new(provider), store, model)
         .with_settings(settings)
         .with_tools_scoped(root, RUNNER_POLICY, scope)
@@ -502,7 +501,8 @@ fn spawn_runner_with<P: Provider + Send + Sync + 'static>(
         runner = runner.with_surface(surface);
     }
     let (halt, rx) = tokio::sync::watch::channel(false);
-    let handle = tokio::spawn(async move { runner.serve_lanes(rx, lanes()).await });
+    let fleet = pearl_settings::MAX_LANES;
+    let handle = tokio::spawn(async move { runner.serve_lanes(rx, fleet).await });
     (halt, handle)
 }
 
