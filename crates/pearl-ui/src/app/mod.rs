@@ -317,9 +317,6 @@ pub fn offered_keys(style: Keys, capable: bool) -> Vec<(&'static str, String)> {
             offered.push((group, name));
         }
     }
-    if let Some(tail) = VERBS.iter().find(|verb| verb.tail) {
-        offered.push((group_names(tail.group).0, String::from("?")));
-    }
     for rule in motions(style, capable) {
         for name in counted(&rule.keys) {
             offered.push(("look", name));
@@ -442,6 +439,14 @@ const VERBS: &[Verb] = &[
         tail: false,
         en: "open the telemetry dashboard: spend curves, tokens, latency, cache, memory, context window, the queue and the current house and model, on a screen of their own; Tab switches the time span and the keyboard's own motion keys scroll",
         zh: "打开遥测仪表盘：花费曲线、token、延迟、缓存、内存、上下文窗口、队列以及当前供应商和模型的明细，独占一屏；Tab 切换时间跨度，当前按键风格的移动键滚动",
+    },
+    Verb {
+        group: "look",
+        keys: "?",
+        row: None,
+        tail: false,
+        en: "open this table: every key the screen answers, grouped by what the hand is doing, with the editor's own keys below; scroll with the keyboard's own motion keys and close it with ␛",
+        zh: "打开这张表：屏幕上每个按键，按手上的事分组，下面是编辑器自己的按键；用当前按键风格的移动键滚动，␛ 关掉",
     },
     Verb {
         group: "look",

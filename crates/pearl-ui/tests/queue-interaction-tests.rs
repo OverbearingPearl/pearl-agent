@@ -4277,6 +4277,42 @@ fn the_legend_and_the_key_screen_offer_x_for_the_scope() {
     );
 }
 
+/// The key a hand presses to reach the table is a row of the table: the row
+/// that carries it says so, in the first group the screen reads, so a human
+/// looking up the key they just pressed finds it named rather than missing.
+#[rstest]
+fn the_key_screen_names_the_key_that_opens_it() {
+    let app = App::new(Queue::new());
+    let keys: Vec<String> = app
+        .help_groups()
+        .into_iter()
+        .flat_map(|(_, _, rows)| rows)
+        .map(|row| row.keys)
+        .collect();
+    assert!(
+        keys.iter().any(|keys| keys == "?"),
+        "the key screen did not name the ? that opens it: {keys:?}"
+    );
+    // `pearl --usage` reads the same table; one row means one count, not two.
+    let offered = pearl_ui::offered_keys(Keys::Plain, false);
+    assert_eq!(
+        offered.iter().filter(|(_, key)| key == "?").count(),
+        1,
+        "the inventory counted the ? more than once: {offered:?}"
+    );
+    // The bottom row keeps its own hardcoded `? keys` at the tail, so the new
+    // row must not repeat it among the readings.
+    let legends: Vec<String> = app
+        .key_groups()
+        .into_iter()
+        .flat_map(|(_, items)| items)
+        .collect();
+    assert!(
+        legends.iter().all(|item| !item.contains('?')),
+        "the bottom row printed ? twice: {legends:?}"
+    );
+}
+
 #[rstest]
 fn the_line_picker_marks_the_human_lines_apart_from_the_pearl_ones() {
     let queue = Queue::new();
