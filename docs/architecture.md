@@ -1688,7 +1688,11 @@ run of four edits to one file that took four rounds.
 A `bash` call runs the platform's own shell -- `sh -c` on Unix, `cmd /C` on
 Windows, with the command carried in a batch file where cmd's own quoting rules
 make argv unusable (ADR 19) -- under the OS confinement policy. Its output is
-captured through a scratch file (`.pearl-out`, ignored by git) and reaches the
+captured through a per-call scratch file: under the OS temp directory on Unix,
+and a unique `.pearl-out-<pid>-<n>` in the workspace root on Windows, where
+`cmd` needs a real path for its redirection. No fixed name a command could
+collide with is reused, and the file is removed as soon as its output is read
+(ignored by git through `.pearl-*`) before it reaches the
 model, so the compiler is the feedback channel (ADR 13). A long output is cut
 at the last whole character its byte budget affords, never inside one. What a
 command changed is asked of `git status` afterwards; nothing keeps a copy of

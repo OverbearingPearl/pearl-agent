@@ -14,6 +14,7 @@ use pearl_tools::{EditTool, ReadTool, Scope, SearchTool, Tool, ToolOutput, Works
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -56,6 +57,102 @@ fn stamp(path: &Path) -> Stamp {
             (meta.len(), mtime)
         }
         Err(_) => (0, 0),
+    }
+}
+
+/// A fresh scratch file one shell call's output lands in.
+///
+/// It must never be a fixed name in the workspace: a command (or the model)
+/// that creates a directory called `.pearl-out` would otherwise make every
+/// later shell call fail with `Is a directory` before the shell could start.
+/// Each call takes the next name and opens it with `create_new`, so an
+/// existing file or directory at one name is skipped rather than reused.
+///
+/// On Unix the capture lives in the OS temp directory and the child only
+/// inherits its open handle. On Windows `cmd` needs a real path for its
+/// redirection and parses the command line itself, so the capture is a unique
+/// `.pearl-out-<pid>-<n>` in the workspace root -- already ignored by
+/// `.pearl-*` -- and never the fixed `.pearl-out`. The file is removed when
+/// this guard drops, on every exit path including a timeout.
+struct Capture {
+    path: PathBuf,
+    script: Option<PathBuf>,
+}
+
+impl Capture {
+    fn new(root: &Path) -> std::io::Result<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let dir = {
+            #[cfg(target_os = "windows")]
+            {
+                root.to_path_buf()
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let _ = root;
+                std::env::temp_dir()
+            }
+        };
+        for _ in 0..256 {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = dir.join(format!(".pearl-out-{}-{n}", std::process::id()));
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            match options.open(&path) {
+                Ok(_) => return Ok(Self { path, script: None }),
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::AlreadyExists
+                        || e.kind() == std::io::ErrorKind::IsADirectory =>
+                {
+                    continue;
+                }
+                Err(e) => {
+                    return Err(std::io::Error::new(
+                        e.kind(),
+                        format!("{}: {e}", path.display()),
+                    ));
+                }
+            }
+        }
+        Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!("no unused capture name was available in {}", dir.display()),
+        ))
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// On Windows the command goes into a batch file because `cmd` parses the
+    /// raw command line and does not undo the C runtime's quoting (ADR 19).
+    /// The script shares the capture's unique stem, so neither is ever the
+    /// fixed `.pearl-out` name a model can collide with.
+    #[cfg(target_os = "windows")]
+    fn write_script(&mut self, command: &str) -> std::io::Result<PathBuf> {
+        use std::io::Write as _;
+        let script = self.path.with_extension("cmd");
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&script)?;
+        file.write_all(format!("@echo off\r\n{command}\r\n").as_bytes())?;
+        self.script = Some(script.clone());
+        Ok(script)
+    }
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+        if let Some(script) = &self.script {
+            let _ = std::fs::remove_file(script);
+        }
     }
 }
 
@@ -166,8 +263,12 @@ impl ToolRegistry {
                 .scopes
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let ignored = self.ignored.clone();
             let entry = cache.entry(key.clone()).or_insert_with(|| {
                 let scope = Scope::new(root);
+                for path in &ignored {
+                    scope.hide(path);
+                }
                 (scope, u64::MAX)
             });
             if entry.1 != generation {
@@ -241,9 +342,15 @@ impl ToolRegistry {
         }
     }
 
-    /// Name files PEARL writes for itself, never workspace work.
+    /// Name files PEARL writes for itself, never workspace work. They are
+    /// hidden from discovery whatever git says, so a search cannot land in
+    /// the running conversation log.
     pub fn with_ignored(mut self, paths: impl IntoIterator<Item = PathBuf>) -> Self {
         self.ignored = paths.into_iter().collect();
+        for path in &self.ignored {
+            self.home_scope.hide(path);
+            self.scope.hide(path);
+        }
         self
     }
 
@@ -259,6 +366,10 @@ impl ToolRegistry {
     pub fn with_scope(mut self, scope: Scope) -> Self {
         self.home_scope = scope.clone();
         self.scope = scope;
+        for path in &self.ignored {
+            self.home_scope.hide(path);
+            self.scope.hide(path);
+        }
         self.scopes = Arc::new(Mutex::new(HashMap::new()));
         self
     }
@@ -437,6 +548,22 @@ impl ToolRegistry {
             .unwrap_or_default()
             .to_string();
         let label = self.workspace.label(&rel);
+        let full = self.workspace.root().join(&label);
+        let reserved = Path::new(&label)
+            .components()
+            .filter_map(|part| part.as_os_str().to_str())
+            .any(pearl_tools::scope::pearl_runtime)
+            || self.ignored.iter().any(|ignored| same_path(&full, ignored));
+        if reserved {
+            let said = format!(
+                "{label} is in Pearl's own `.pearl-*` scratch and runtime namespace; choose another path"
+            );
+            return ToolOutput {
+                content: said.clone(),
+                is_error: true,
+                notice: Some(said),
+            };
+        }
         if let Some(link) = self
             .gitlinks
             .iter()
@@ -483,6 +610,7 @@ impl ToolRegistry {
             }
         }
         if !output.is_error {
+            self.scope.invalidate();
             self.touch(label);
         }
         output
@@ -623,13 +751,16 @@ impl ToolRegistry {
         self.committed = None;
         self.ensure_base_dirty();
 
-        let capture_name = CAPTURE_FILE.to_string();
-        let capture = self.workspace.root().join(&capture_name);
+        let mut capture = match Capture::new(self.workspace.root()) {
+            Ok(capture) => capture,
+            Err(e) => return ToolOutput::err(format!("cannot create the shell capture: {e}")),
+        };
         let mut output = self
-            .run_capturing(command, &capture_name, &capture, policy, limit)
+            .run_capturing(command, &mut capture, policy, limit)
             .await;
-        let text = std::fs::read_to_string(&capture).unwrap_or_default();
-        let _ = std::fs::remove_file(&capture);
+        let text = std::fs::read_to_string(capture.path()).unwrap_or_default();
+        drop(capture);
+        self.scope.invalidate();
         self.touch_dirty();
 
         const LIMIT: usize = 8000;
@@ -768,31 +899,24 @@ impl ToolRegistry {
         }
     }
 
-    /// Run the command with its output captured to `path`. `_capture` is the
-    /// relative name used when the capture lives in the workspace root.
+    /// Run the command with its output captured to `capture`.
     async fn run_capturing(
         &self,
         command: &str,
-        _capture: &str,
-        path: &std::path::Path,
+        capture: &mut Capture,
         policy: Policy,
         limit: Option<Duration>,
     ) -> ToolOutput {
         #[cfg(target_os = "windows")]
         {
-            let script_name = format!("{_capture}.cmd");
-            let script = path
-                .parent()
-                .unwrap_or_else(|| self.workspace.root())
-                .join(&script_name);
-            if let Err(e) = std::fs::write(&script, format!("@echo off\r\n{command}\r\n")) {
-                return ToolOutput::err(format!("cannot write the op script: {e}"));
-            }
-            let _ = std::fs::File::create(path);
+            let script = match capture.write_script(command) {
+                Ok(script) => script,
+                Err(e) => return ToolOutput::err(format!("cannot write the op script: {e}")),
+            };
             if policy != Policy::WorkspaceWrite {
                 let _ = sandbox::permit_report(
                     &self.workspace.root().to_string_lossy(),
-                    &[&script, path],
+                    &[&script, capture.path()],
                 );
             }
             let named = |p: &std::path::Path| {
@@ -804,17 +928,15 @@ impl ToolRegistry {
                     format!("\"{}\"", p.display())
                 }
             };
-            let ran = format!("{} > {} 2>&1", named(&script), named(path));
-            let output = self
+            let ran = format!("{} > {} 2>&1", named(&script), named(capture.path()));
+            return self
                 .bash_into(&ran, sandbox::Sink::None, policy, limit)
                 .await;
-            let _ = std::fs::remove_file(&script);
-            return output;
         }
         #[cfg(not(target_os = "windows"))]
         {
             let wrapped = format!("{{ {command} ; }}");
-            self.bash_into(&wrapped, sandbox::Sink::File(path), policy, limit)
+            self.bash_into(&wrapped, sandbox::Sink::File(capture.path()), policy, limit)
                 .await
         }
     }
@@ -934,10 +1056,6 @@ impl ToolRegistry {
 const BASH_DEFAULT_SECS: u64 = 120;
 const BASH_MAX_SECS: u64 = 600;
 
-/// The scratch file a shell command's output lands in before it is read into
-/// the answer. `.pearl*` paths are ignored by git.
-const CAPTURE_FILE: &str = ".pearl-out";
-
 /// What the shell tool tells the model about the shell it is talking to.
 ///
 /// The platform's own utilities are named because the others cannot start:
@@ -999,4 +1117,47 @@ fn ceil(text: &str, at: usize) -> usize {
         at += 1;
     }
     at
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_shell_capture_gets_a_fresh_name_and_cleans_up() {
+        let root = tempfile::tempdir().unwrap();
+        let first = Capture::new(root.path()).unwrap();
+        let second = Capture::new(root.path()).unwrap();
+        assert_ne!(first.path(), second.path());
+        assert!(first.path().is_file());
+        assert!(second.path().is_file());
+        let first_path = first.path().to_path_buf();
+        let second_path = second.path().to_path_buf();
+        drop(first);
+        drop(second);
+        assert!(
+            !first_path.exists(),
+            "the guard left its capture behind: {}",
+            first_path.display()
+        );
+        assert!(
+            !second_path.exists(),
+            "the guard left its capture behind: {}",
+            second_path.display()
+        );
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn a_unix_capture_does_not_live_in_the_workspace() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join(".pearl-out")).unwrap();
+        let capture = Capture::new(root.path()).unwrap();
+        assert!(
+            !capture.path().starts_with(root.path()),
+            "the capture landed in the worktree: {}",
+            capture.path().display()
+        );
+        assert!(capture.path().is_file());
+    }
 }

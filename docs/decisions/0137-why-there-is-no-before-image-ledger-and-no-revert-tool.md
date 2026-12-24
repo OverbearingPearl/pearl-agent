@@ -45,7 +45,9 @@ already reading.
    `revert`/`revert_all` methods are removed. Undo is git's, on the line's
    worktree and branch.
 2. A shell command no longer captures the tree on either side. Its output lands
-   in one ignored scratch file (`.pearl-out`) and is read back into the answer.
+   in a per-call ignored scratch file (the OS temp directory on Unix; a unique
+   `.pearl-out-<pid>-<n>` in the workspace root on Windows) and is read back
+   into the answer, then removed.
    After a command succeeds, the registry asks `git status --porcelain -z` which
    paths changed and records them for the row's task.
 3. A write records its own path; a `commit` call records the paths of the commit

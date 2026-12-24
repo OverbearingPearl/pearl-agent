@@ -48,3 +48,104 @@ fn given_a_worktree_when_the_registry_returns_home_then_the_launch_scope_survive
             .contains(&String::from("notes.txt"))
     );
 }
+
+#[tokio::test]
+async fn given_a_pearl_out_directory_when_bash_runs_then_the_shell_still_starts() {
+    let work = tempfile::tempdir().unwrap();
+    let obstacle = work.path().join(".pearl-out");
+    std::fs::create_dir(&obstacle).unwrap();
+    std::fs::write(obstacle.join("model-file"), "not a capture").unwrap();
+    let mut tools = ToolRegistry::new(work.path(), Policy::WorkspaceWrite);
+
+    let output = tools
+        .call(
+            "bash",
+            serde_json::json!({"command": "printf 'hello-from-shell\\n'"}),
+        )
+        .await;
+
+    assert!(!output.is_error, "bash failed: {}", output.content);
+    assert!(
+        output.content.contains("hello-from-shell"),
+        "the shell did not capture its output: {}",
+        output.content
+    );
+    assert!(
+        work.path().join(".pearl-out").join("model-file").exists(),
+        "the command or the capture touched the pre-existing directory"
+    );
+    let leftovers: Vec<String> = std::fs::read_dir(work.path())
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(".pearl-out-"))
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "a shell capture was left in the worktree: {leftovers:?}"
+    );
+}
+
+#[tokio::test]
+async fn given_a_pearl_scratch_path_when_a_file_tool_writes_then_it_is_refused() {
+    let work = tempfile::tempdir().unwrap();
+    let mut tools = ToolRegistry::new(work.path(), Policy::WorkspaceWrite);
+
+    let refused = tools
+        .call(
+            "write",
+            serde_json::json!({"path": ".pearl-out/cmp.py", "content": "print(1)"}),
+        )
+        .await;
+    assert!(refused.is_error, "write into .pearl-* was allowed");
+    assert!(
+        refused.content.contains("namespace"),
+        "the refusal did not name the reserved namespace: {}",
+        refused.content
+    );
+    assert!(
+        !work.path().join(".pearl-out").exists(),
+        "the refusal still created the directory"
+    );
+
+    let allowed = tools
+        .call(
+            "write",
+            serde_json::json!({"path": "notes.txt", "content": "ok"}),
+        )
+        .await;
+    assert!(
+        !allowed.is_error,
+        "a normal write failed: {}",
+        allowed.content
+    );
+    assert_eq!(
+        std::fs::read_to_string(work.path().join("notes.txt")).unwrap(),
+        "ok"
+    );
+}
+
+#[tokio::test]
+async fn given_a_registered_runtime_file_when_a_file_tool_writes_then_it_is_refused() {
+    let work = tempfile::tempdir().unwrap();
+    let log = work.path().join("pearl-log.jsonl");
+    std::fs::write(&log, "existing log\n").unwrap();
+    let mut tools =
+        ToolRegistry::new(work.path(), Policy::WorkspaceWrite).with_ignored([log.clone()]);
+
+    let refused = tools
+        .call(
+            "write",
+            serde_json::json!({"path": "pearl-log.jsonl", "content": "clobbered"}),
+        )
+        .await;
+    assert!(
+        refused.is_error,
+        "a runtime record was writable through a file tool"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "existing log\n",
+        "the runtime record changed"
+    );
+}
