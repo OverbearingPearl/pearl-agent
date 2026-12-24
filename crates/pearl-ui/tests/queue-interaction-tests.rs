@@ -2717,9 +2717,154 @@ fn l_in_the_line_list_forks_the_line_under_the_cursor() {
     assert_eq!(forked.branch, "pearl/tokenizer-2");
     assert_eq!(forked.repo, "/work/rust/vendored/tks");
     assert_eq!(
+        app.picker,
+        app.queue
+            .lines()
+            .iter()
+            .position(|line| line.id == forked.id),
+        "the picker did not stay open on the line it just forked"
+    );
+    assert_eq!(
+        app.queue.focus(),
+        Some(row),
+        "forking in the picker dropped the focused row that m/c act on"
+    );
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(
         app.queue.focus_line(),
         Some(forked.id),
-        "the fork did not become the line new tasks go to"
+        "Enter on the forked line did not make it the line new tasks go to"
+    );
+}
+
+#[rstest]
+fn fork_in_the_line_picker_then_m_moves_the_focused_row_onto_the_new_line() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let (row, _) = queue
+        .place(
+            pearl_core::Request::task("old work").with_line(queue.default_line()),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    queue.focus_on(row).unwrap();
+    let mut app = App::new(queue);
+
+    // The human wants a new empty line to hold a row that already exists:
+    // open the line list, fork from the pointed line, move the focused row.
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Char('L')));
+    let forked = app
+        .queue
+        .lines()
+        .into_iter()
+        .find(|line| line.name == "rust-2")
+        .expect("the picker did not fork a new line");
+    assert_eq!(
+        app.picker,
+        app.queue
+            .lines()
+            .iter()
+            .position(|line| line.id == forked.id),
+        "the picker is not standing on the new empty line"
+    );
+    assert_eq!(app.queue.focus(), Some(row), "the source row lost focus");
+    assert!(
+        forked.is_workline() && forked.planned,
+        "the destination is not a planned workline"
+    );
+
+    app.handle_key(key(KeyCode::Char('m')));
+    assert_eq!(
+        app.queue.line_of(row),
+        Some(forked.id),
+        "m did not move the focused row onto the new line"
+    );
+    assert!(app.picker.is_none(), "moving did not close the picker");
+    assert!(
+        !app.queue
+            .empty_lines()
+            .iter()
+            .any(|line| line.id == forked.id),
+        "the new line still reads as empty after receiving the row"
+    );
+}
+
+#[rstest]
+fn fork_in_the_line_picker_then_c_carries_the_focused_row_onto_the_new_line() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let (row, _) = queue
+        .place(
+            pearl_core::Request::task("old work").with_line(queue.default_line()),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    queue.focus_on(row).unwrap();
+    let main = queue.default_line();
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Char('L')));
+    let forked = app
+        .queue
+        .lines()
+        .into_iter()
+        .find(|line| line.name == "rust-2")
+        .expect("the picker did not fork a new line");
+    app.handle_key(key(KeyCode::Char('c')));
+
+    let carried = app
+        .queue
+        .view()
+        .into_iter()
+        .find(|node| node.carried_from == Some(row))
+        .expect("c opened no carried row");
+    assert_eq!(
+        carried.line,
+        Some(forked.id),
+        "the copy landed on the wrong line"
+    );
+    assert!(
+        carried.held,
+        "the carried copy must wait for space before it runs"
+    );
+    assert_eq!(app.queue.line_of(row), Some(main), "the source moved");
+    assert!(app.picker.is_none(), "carrying did not close the picker");
+}
+
+#[rstest]
+fn fork_in_the_line_picker_with_no_focused_row_leaves_the_new_line_selected() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Char('L')));
+    let forked = app
+        .queue
+        .lines()
+        .into_iter()
+        .find(|line| line.name == "rust-2")
+        .expect("the picker did not fork a new line");
+    assert_eq!(
+        app.picker,
+        app.queue
+            .lines()
+            .iter()
+            .position(|line| line.id == forked.id),
+        "the picker did not land on the new line"
+    );
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(app.queue.focus_line(), Some(forked.id));
+    app.handle_key(key(KeyCode::Char('a')));
+    let pearl_ui::Mode::Input(draft) = &app.mode else {
+        panic!("a did not open an add draft on the new line");
+    };
+    assert_eq!(
+        draft.line,
+        Some(forked.id),
+        "the add draft after Enter is aimed at the wrong line"
     );
 }
 

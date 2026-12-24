@@ -431,6 +431,138 @@ async fn given_a_planned_workline_when_its_first_row_runs_then_its_worktree_is_c
     std::fs::remove_dir_all(&planned).ok();
 }
 
+#[rstest]
+#[tokio::test]
+async fn given_an_existing_row_moved_to_a_planned_workline_when_it_runs_then_it_lands_on_that_line()
+{
+    let dir = repo();
+    let repo_path = dir.path().to_string_lossy().to_string();
+    let planned = Line::planned_worktree(&repo_path, "moved");
+    let queue = Queue::new();
+    let default = queue.default_line();
+    let (row, _) = queue
+        .place(Request::task("move then run"), Position::Last)
+        .unwrap();
+    let moved = queue.add_line(
+        Line::workline("moved", &repo_path, &planned, "pearl/moved", "main")
+            .owned()
+            .planned(),
+    );
+    // A row written on the old line and moved onto the freshly forked empty
+    // line: the destination stays planned until this row actually runs.
+    queue.assign_line(row, moved).unwrap();
+    assert_eq!(queue.line_of(row), Some(moved));
+
+    let mut runner = runner(
+        &queue,
+        dir.path(),
+        Scripted::doing(vec![
+            ("write", write_args("moved.txt")),
+            ("commit", commit_args("Moved work")),
+        ]),
+    );
+    runner.run().await.unwrap();
+
+    assert_ne!(moved, default);
+    assert_eq!(queue.line_of(row), Some(moved));
+    assert_eq!(queue.get(row).unwrap().state, NodeState::Done);
+    assert!(
+        Path::new(&planned).is_dir(),
+        "the moved row never materialized its planned worktree: {planned}"
+    );
+    assert_eq!(
+        git(dir.path(), &["log", "-1", "--format=%s"]),
+        "Moved work",
+        "the moved row's commit was not merged into the repository baseline"
+    );
+    let merge = queue
+        .view()
+        .into_iter()
+        .find(|node| node.merge_of == Some(moved))
+        .expect("no merge row was queued for the moved workline");
+    assert_eq!(
+        queue.line_of(merge.id),
+        Some(default),
+        "the moved row's merge was hosted on the wrong line"
+    );
+    assert_eq!(merge.state, NodeState::Done, "{merge:?}");
+    std::fs::remove_dir_all(&planned).ok();
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_moved_row_on_a_planned_submodule_workline_when_it_runs_then_it_merges_to_the_submodule_baseline()
+ {
+    let sup = superproject_with(&[("tokenizer", "vendored/tks")]);
+    let sub = std::fs::canonicalize(sup.root.path().join("vendored/tks")).unwrap();
+    let sub_text = sub.to_string_lossy().to_string();
+    let planned = Line::planned_worktree(&sub_text, "tokenizer-2");
+    let queue = Queue::new();
+    let baseline = queue.add_line(
+        Line::baseline("tokenizer", &sub_text, "main")
+            .owned()
+            .submodule(),
+    );
+    let (row, _) = queue
+        .place(
+            Request::task("add inner2.txt").with_line(baseline),
+            Position::Last,
+        )
+        .unwrap();
+    let moved = queue.add_line(
+        Line::workline(
+            "tokenizer-2",
+            &sub_text,
+            &planned,
+            "pearl/tokenizer-2",
+            "main",
+        )
+        .owned()
+        .planned()
+        .submodule(),
+    );
+    queue.assign_line(row, moved).unwrap();
+    let super_head = git(sup.root.path(), &["rev-parse", "HEAD"]);
+    let mut runner = runner(
+        &queue,
+        sup.root.path(),
+        Scripted::doing(vec![
+            ("write", write_args("inner2.txt")),
+            ("commit", commit_args("Moved inner work")),
+        ]),
+    );
+    runner.run().await.unwrap();
+
+    assert_eq!(queue.line_of(row), Some(moved));
+    assert_eq!(queue.get(row).unwrap().state, NodeState::Done);
+    assert!(
+        Path::new(&planned).is_dir(),
+        "the moved submodule row never materialized its planned worktree: {planned}"
+    );
+    assert_eq!(
+        git(&sub, &["log", "-1", "--format=%s"]),
+        "Moved inner work",
+        "the moved submodule row was not merged into its own baseline"
+    );
+    let merge = queue
+        .view()
+        .into_iter()
+        .find(|node| node.merge_of == Some(moved))
+        .expect("no merge row was queued for the moved submodule workline");
+    assert_eq!(
+        queue.line_of(merge.id),
+        Some(baseline),
+        "the moved submodule merge was hosted on the superproject default line"
+    );
+    assert_eq!(merge.state, NodeState::Done, "{merge:?}");
+    assert_eq!(
+        git(sup.root.path(), &["rev-parse", "HEAD"]),
+        super_head,
+        "the moved submodule merge changed the superproject checkout"
+    );
+    std::fs::remove_dir_all(&planned).ok();
+}
+
 struct Superproject {
     root: TempDir,
     _sources: Vec<TempDir>,

@@ -182,10 +182,13 @@ fanned out into one row on each named submodule's baseline, and the original
 row settles with `split into N submodule lines: ...`. On a submodule line, or on
 a row already fanned out, the text runs as written: naming several submodules
 never refuses sending. `L` forks from the line under the cursor and opens the
-add draft on the new line, and inside `l` it forks the line under the cursor;
-`l` itself jumps the cursor to a line's header, moves a row (`m`) or copies it
-as a held carrier (`c`). The line under the cursor is the target, running or
-not; the surface never relocates a task the human placed.
+add draft on the new line, and inside `l` it forks the line under the cursor
+and leaves the picker standing on the new empty line with the focused row
+intact, so `m` moves that row onto it or `c` copies it there as a held carrier
+(`Enter` then makes the new line the cursor's line). `l` itself jumps the
+cursor to a line's header, moves a row (`m`) or copies it as a held carrier
+(`c`). The line under the cursor is the target, running or not; the surface
+never relocates a task the human placed.
 
 ### Cursor line
 

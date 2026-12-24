@@ -509,8 +509,8 @@ const VERBS: &[Verb] = &[
         keys: "L",
         row: Some("L new line"),
         tail: false,
-        en: "fork a numbered sibling workline from the line under the cursor and open the add draft on it; the runner creates its worktree on first use and never on the UI thread",
-        zh: "从光标所在线 fork 一条编号兄弟 workline 并直接进入它的添加草稿；runner 在首次运行时创建 worktree，UI 线程不做 git/IO",
+        en: "fork a numbered sibling workline from the line under the cursor; outside `l` it opens the add draft on the new line, inside `l` it keeps the picker on the new line so `m` moves or `c` copies the focused row onto it; the runner creates its worktree on first use and never on the UI thread",
+        zh: "从光标所在线 fork 一条编号兄弟 workline；在 `l` 外直接进入它的添加草稿，在 `l` 内则停在新线上，可用 `m` 移动或 `c` 复制当前行；runner 在首次运行时创建 worktree，UI 线程不做 git/IO",
     },
     Verb {
         group: "set",

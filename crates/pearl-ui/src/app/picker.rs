@@ -449,12 +449,7 @@ impl App {
                 self.carry_focused_to_picked_line(at);
             }
             KeyCode::Char('L') if bare && self.pick_kind == Pick::Lines => {
-                self.picker = None;
-                // The cursor names the line to fork, the way `m` already does:
-                // pointing at `tokenizer` and pressing `L` must not silently
-                // fork whatever line the queue was aimed at.
-                let pointed = self.queue.lines().into_iter().nth(at).map(|line| line.id);
-                self.create_line_from(pointed);
+                self.fork_picked_line(at);
             }
             KeyCode::Esc | KeyCode::Char('q') if bare => self.picker = None,
             KeyCode::Char('M') if bare && self.pick_kind == Pick::Model => self.picker = None,
@@ -462,6 +457,34 @@ impl App {
             KeyCode::Char('W') if bare && self.pick_kind == Pick::Window => self.picker = None,
             _ => {}
         }
+    }
+
+    /// Fork the line under the picker cursor and keep the list open on the new
+    /// empty line. The source row stays focused, so `m` moves it here and `c`
+    /// carries it here without leaving the picker; Enter commits the new line
+    /// as the cursor's line. The cursor names the line to fork, the way `m`
+    /// names the line to move onto: pointing at `tokenizer` and pressing `L`
+    /// must not silently fork whatever line the queue was aimed at.
+    fn fork_picked_line(&mut self, at: usize) {
+        let Some(target) = self.queue.lines().into_iter().nth(at) else {
+            self.notice = Some(String::from(
+                "line: choose a line row to fork a new line from",
+            ));
+            return;
+        };
+        let (id, name, branch) = self.fork_line(&target);
+        self.line_view = LineView::All;
+        self.flash.flash(format!("line:{id}"));
+        let new_at = self
+            .queue
+            .lines()
+            .iter()
+            .position(|line| line.id == id)
+            .unwrap_or(0);
+        self.picker = Some(new_at);
+        self.notice = Some(format!(
+            "created line:{name} · branch ⑂ {branch} · wt pending (first run) · m moves the focused row here · c copies it here · ⏎ focuses it"
+        ));
     }
 
     /// Commit the row under the cursor through the same path for Enter and a

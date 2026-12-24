@@ -164,7 +164,12 @@ same repository. The launch directory's repository is the default line: the
 default baseline, or a forked default workline. Every other line in a
 superproject is a submodule line at any nesting depth, including submodules
 whose directories live outside the superproject. A new line is added with its
-own worktree and branch.
+own worktree and branch. Forking a line with `L` inside the line picker leaves
+the picker standing on the new empty line with the focused row still in hand,
+so `m` moves that row onto it and `c` copies it there; the line's planned
+worktree is created when its first row runs, and a row moved onto the line
+keeps that destination through the run and merges back to the same
+repository's baseline.
 
 Before a row runs, the runner rebases a workline's worktree onto the
 repository's current commit. A workline's committed work is merged back by a
