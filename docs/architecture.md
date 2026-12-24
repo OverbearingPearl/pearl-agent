@@ -737,8 +737,12 @@ name · path · branch`); the list shows a `⑂ name` mark only when more than o
 line exists, since a single default line needs no mark on every row.
 
 A line is created as a git worktree on its own branch from a base commit (or
-adopted from an existing worktree). Before a row runs, the runner rebases the
-line's worktree onto the repository's current commit. Committed work on a
+adopted from an existing worktree). Before a row runs, the runner checks that
+the line's worktree still exists as a checkout of that repository on the
+line's own branch: a vanished registration is pruned and the worktree rebuilt
+on its branch, while a path holding anything else is refused without being
+deleted and the row fails with the reason. The runner then rebases the line's
+worktree onto the repository's current commit. Committed work on a
 linked line is merged back by a merge row on the default line, requested as
 soon as the line has work to land: the row waits in that line's serial queue
 behind earlier work and runs when the source line is idle. Neither step

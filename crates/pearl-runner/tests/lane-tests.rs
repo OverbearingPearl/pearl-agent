@@ -10,6 +10,7 @@ use pearl_provider::{Completion, CompletionRequest, Function, Provider, Provider
 use pearl_runner::{Policy, Runner};
 use pearl_settings::Settings;
 use rstest::rstest;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -144,6 +145,105 @@ async fn given_two_fixed_lines_when_the_lines_are_driven_then_their_rows_run_tog
             "no commit on {branch}"
         );
     }
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_line_whose_worktree_vanished_when_dispatched_then_it_is_rebuilt_before_tools_run()
+{
+    let dir = repo();
+    let mut runner = runner(&dir, Slow::default());
+    let head = pearl_git::worktree::head_sha(dir.path()).unwrap_or_default();
+    let path_b = pearl_git::worktree::create_worktree(dir.path(), "line-b", "line-b", &head)
+        .expect("the line worktree starts on disk");
+    let line_b = runner.queue.add_line(pearl_core::Line::new(
+        "line-b",
+        dir.path().to_string_lossy(),
+        path_b.to_string_lossy(),
+        "line-b",
+        &head,
+        true,
+    ));
+    let (row, _) = runner
+        .queue
+        .place(
+            Request::task("second line work").with_line(line_b),
+            Position::Last,
+        )
+        .unwrap();
+    std::fs::remove_dir_all(&path_b).expect("simulate a vanished worktree");
+
+    runner.step().await.unwrap();
+
+    assert_eq!(
+        runner.queue.get(row).map(|node| node.state),
+        Some(NodeState::Done),
+        "the row failed instead of rebuilding its line's worktree"
+    );
+    let line = runner.queue.line(line_b).unwrap();
+    assert!(
+        pearl_git::worktree::is_checkout(Path::new(&line.path)),
+        "the dispatch ran without a checkout at {}",
+        line.path
+    );
+    assert!(
+        Path::new(&line.path).join("b.txt").exists(),
+        "the rebuilt worktree did not receive the row's work"
+    );
+
+    // The row queued a merge but did not run it, so clean the line up here.
+    let _ = pearl_git::testkit::git_out(dir.path(), &["worktree", "remove", "--force", &line.path]);
+    let _ = pearl_git::testkit::git_out(dir.path(), &["branch", "-D", "line-b"]);
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_plain_directory_at_a_line_path_when_dispatched_then_the_row_fails_cleanly() {
+    let dir = repo();
+    let mut runner = runner(&dir, Slow::default());
+    let head = pearl_git::worktree::head_sha(dir.path()).unwrap_or_default();
+    let repo = std::fs::canonicalize(dir.path()).unwrap();
+    let path_b = repo.parent().unwrap().join(format!(
+        ".pearl-line-{}-line-b",
+        repo.file_name().unwrap().to_string_lossy()
+    ));
+    std::fs::create_dir_all(&path_b).unwrap();
+    std::fs::write(path_b.join("human.txt"), "keep me").unwrap();
+    let line_b = runner.queue.add_line(pearl_core::Line::new(
+        "line-b",
+        dir.path().to_string_lossy(),
+        path_b.to_string_lossy(),
+        "line-b",
+        &head,
+        true,
+    ));
+    let (row, _) = runner
+        .queue
+        .place(
+            Request::task("second line work").with_line(line_b),
+            Position::Last,
+        )
+        .unwrap();
+
+    runner.step().await.unwrap();
+
+    let node = runner.queue.get(row).unwrap();
+    assert_eq!(
+        node.state,
+        NodeState::Failed,
+        "a bad worktree path let the row run anyway"
+    );
+    let error = node.error.unwrap_or_default();
+    assert!(
+        error.contains("cannot reuse the line worktree"),
+        "the failure did not explain the bad checkout: {error}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(path_b.join("human.txt")).unwrap(),
+        "keep me",
+        "the refused path was altered"
+    );
+    std::fs::remove_dir_all(&path_b).unwrap();
 }
 
 #[rstest]

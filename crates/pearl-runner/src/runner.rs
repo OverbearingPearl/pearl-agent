@@ -1348,11 +1348,9 @@ impl<P: Provider + Sync> Runner<P> {
             }
         };
         if !pearl_git::worktree::is_checkout(&root) {
-            // A worktree that vanished has no row left to trigger release; try
-            // to clear the line if its branch is already safe to remove.
-            if line.linked {
-                self.release_line(line.id);
-            }
+            // A row's end is not a reason to retire its line: a missing
+            // worktree is repaired before the next dispatch, and releasing
+            // from here could drop a line the human still has work on.
             return Ok(());
         }
         let mut changed = self
@@ -1610,6 +1608,15 @@ impl<P: Provider + Sync> Runner<P> {
         let mut line = self.queue.line_of(id).and_then(|lid| self.queue.line(lid));
         let workspace = self.queue.get(id).and_then(|node| node.workspace);
         let workspace = workspace.as_deref().filter(|root| !root.is_empty());
+        if let Some(root) = workspace
+            && !Path::new(root).is_dir()
+        {
+            self.queue.start(id)?;
+            let _ = self
+                .queue
+                .fail(id, format!("workspace {root}: no such directory"));
+            return Ok(RowStep::Ran(id));
+        }
         let task_text = self
             .queue
             .get(id)
@@ -1672,7 +1679,6 @@ impl<P: Provider + Sync> Runner<P> {
         }
         if workspace.is_none()
             && let Some(held) = &line
-            && held.path.is_empty()
             && !held.branch.is_empty()
             && Some(held.id) != Some(self.queue.default_line())
         {
@@ -1681,37 +1687,40 @@ impl<P: Provider + Sync> Runner<P> {
             } else {
                 PathBuf::from(&held.repo)
             };
-            let slug: String = held
-                .name
-                .chars()
-                .map(|c| {
-                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                        c.to_ascii_lowercase()
-                    } else {
-                        '-'
-                    }
-                })
-                .collect();
-            let slug = slug.trim_matches('-');
-            let slug = if slug.is_empty() { "line" } else { slug };
-            match pearl_git::worktree::create_worktree(&repo, slug, &held.branch, &held.base) {
-                Ok(path) => {
-                    let repo_text = repo.to_string_lossy().to_string();
-                    let path_text = path.to_string_lossy().to_string();
-                    let base = held.base.clone();
-                    let _ = self.queue.bind_line(
-                        held.id,
-                        &repo_text,
-                        &path_text,
+            // A line whose worktree vanished, or whose directory is no longer
+            // the checkout on its branch, is repaired before any tool is
+            // pointed at it. `create_worktree` refuses a path it cannot prove
+            // is the expected checkout, so human files are never overwritten.
+            let ready = !held.path.is_empty()
+                && (!held.linked
+                    || held.path == held.repo
+                    || pearl_git::worktree::line_checkout_ready(
+                        &repo,
+                        Path::new(&held.path),
                         &held.branch,
-                        &base,
-                        true,
-                    );
-                    line = self.queue.line(held.id);
-                }
-                Err(e) => {
-                    let _ = self.queue.fail(id, format!("line {}: {e}", held.name));
-                    return Ok(RowStep::Ran(id));
+                    ));
+            if !ready {
+                let slug = line_slug(&held.name);
+                match pearl_git::worktree::create_worktree(&repo, &slug, &held.branch, &held.base) {
+                    Ok(path) => {
+                        let repo_text = repo.to_string_lossy().to_string();
+                        let path_text = path.to_string_lossy().to_string();
+                        let base = held.base.clone();
+                        let _ = self.queue.bind_line(
+                            held.id,
+                            &repo_text,
+                            &path_text,
+                            &held.branch,
+                            &base,
+                            true,
+                        );
+                        line = self.queue.line(held.id);
+                    }
+                    Err(e) => {
+                        self.queue.start(id)?;
+                        let _ = self.queue.fail(id, format!("line {}: {e}", held.name));
+                        return Ok(RowStep::Ran(id));
+                    }
                 }
             }
         }
@@ -3111,6 +3120,26 @@ fn act(tool: &str, args: &Value, root: Option<&Path>) -> String {
         }
     }
     tool.to_string()
+}
+
+/// The filesystem-safe slug a line's worktree uses, derived from its name.
+fn line_slug(name: &str) -> String {
+    let slug: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let slug = slug.trim_matches('-');
+    if slug.is_empty() {
+        String::from("line")
+    } else {
+        slug.to_string()
+    }
 }
 
 /// A command as a model writes it usually opens with the workspace's own
