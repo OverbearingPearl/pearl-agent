@@ -317,7 +317,17 @@ impl Tool for SearchTool<'_> {
         "Find lines containing text, across the workspace."
     }
     async fn call(&mut self, args: Value) -> Result<ToolOutput, ToolError> {
-        let pattern = arg_str(&args, "text")?;
+        // `text` is the documented field; `pattern` is the name every other
+        // search tool gives it, and a model that reaches for it meant the
+        // same question. Accept both rather than costing a round to correct.
+        let pattern = match arg_str(&args, "text") {
+            Ok(text) => text,
+            Err(missing) => args
+                .get("pattern")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .ok_or(missing)?,
+        };
         let within = args.get("path").and_then(Value::as_str).map(str::to_string);
         let ignore_case = args
             .get("ignore_case")
@@ -341,13 +351,16 @@ impl Tool for SearchTool<'_> {
                 )));
             }
             let among = match &names {
-                Some(glob) => format!(" in files named {glob:?}"),
+                Some(glob) => format!(" in files matching {glob:?}"),
                 None => String::new(),
             };
             let mut said = format!(
                 "no lines contain {pattern:?}{among} ({} files searched)",
                 found.files
             );
+            if found.files == 0 && names.is_some() {
+                said.push_str("; the glob matched no files");
+            }
             if found.skipped > 0 {
                 said.push_str(&format!(
                     "; {} hidden path{} skipped by the scope (name a file directly, or press X to include a path)",

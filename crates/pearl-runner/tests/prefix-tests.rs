@@ -58,6 +58,10 @@ fn given_a_runtime_statement_when_it_is_written_then_it_is_short_and_has_no_flow
     let estimate = pearl_context::estimate_text(&words);
     assert!(estimate < 900, "runtime statement estimate: {estimate}");
     assert!(words.contains("```plan"));
+    assert!(
+        words.contains("read {\"seq\": N}"),
+        "the runtime statement does not say a folded result is recoverable: {words}"
+    );
     for forbidden in ["subagent", "still owed"] {
         assert!(
             !words.contains(forbidden),

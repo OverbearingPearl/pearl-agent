@@ -171,6 +171,8 @@ struct Repeats {
     asked: Mutex<Vec<CompletionRequest>>,
     calls: Mutex<usize>,
     mutate: bool,
+    /// A bash command to run between the two reads, instead of the write.
+    between: Option<&'static str>,
 }
 
 impl Provider for Repeats {
@@ -204,6 +206,39 @@ impl Provider for Repeats {
                 usage: Default::default(),
             });
         }
+        if let Some(command) = self.between {
+            if round == 1 {
+                let arguments = format!(
+                    r#"{{"command":{}}}"#,
+                    serde_json::to_string(command).unwrap()
+                );
+                return Ok(Completion {
+                    content: String::new(),
+                    reasoning: None,
+                    model: "mock".into(),
+                    tool_calls: vec![call(
+                        "call_01_round1_shell_between_reads",
+                        "bash",
+                        &arguments,
+                    )],
+                    usage: Default::default(),
+                });
+            }
+            if round == 2 {
+                return Ok(Completion {
+                    content: String::new(),
+                    reasoning: None,
+                    model: "mock".into(),
+                    tool_calls: vec![call(
+                        "call_02_round2_read_the_whole_file",
+                        "read",
+                        r#"{"path":"a.txt"}"#,
+                    )],
+                    usage: Default::default(),
+                });
+            }
+            return Ok(Completion::text("done", "mock"));
+        }
         if self.mutate && round == 1 {
             return Ok(Completion {
                 content: String::new(),
@@ -236,6 +271,14 @@ impl Provider for Repeats {
 }
 
 fn repeat_runner(dir: &TempDir, mutate: bool) -> Runner<Repeats> {
+    repeat_runner_with(dir, mutate, None)
+}
+
+fn repeat_runner_with(
+    dir: &TempDir,
+    mutate: bool,
+    between: Option<&'static str>,
+) -> Runner<Repeats> {
     let store = Store::open(dir.path().join("log.jsonl")).unwrap();
     Runner::new(
         Queue::new(),
@@ -243,6 +286,7 @@ fn repeat_runner(dir: &TempDir, mutate: bool) -> Runner<Repeats> {
             asked: Mutex::new(Vec::new()),
             calls: Mutex::new(0),
             mutate,
+            between,
         },
         store,
         "mock",
@@ -304,5 +348,61 @@ async fn given_a_write_between_two_reads_the_second_read_is_not_deduplicated() {
     assert!(
         tool_results.iter().any(|m| m.contains("beta")),
         "the read after the write did not show the new file: {tool_results:?}"
+    );
+}
+
+#[tokio::test]
+async fn given_a_read_only_shell_between_two_reads_the_second_read_still_points_at_the_first_seq() {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "alpha\nbeta\n").unwrap();
+    let mut runner = repeat_runner_with(&dir, false, Some("grep -n alpha a.txt | head -5"));
+    let (id, _) = runner.queue.append("read, look, read");
+
+    runner.run().await.unwrap();
+
+    assert_eq!(runner.queue.get(id).unwrap().state, NodeState::Done);
+    let asked = runner.provider().asked.lock().unwrap();
+    let last = asked.last().expect("a final request was sent");
+    let tool_results: Vec<String> = last
+        .messages
+        .iter()
+        .filter(|m| m.role == pearl_provider::Role::Tool)
+        .map(|m| m.content.clone())
+        .collect();
+    assert!(
+        tool_results
+            .iter()
+            .any(|m| m.contains("already in this conversation at seq")),
+        "a read-only shell command cleared the repeat memory: {tool_results:?}"
+    );
+}
+
+#[tokio::test]
+async fn given_a_mutating_shell_between_two_reads_the_second_read_is_not_deduplicated() {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "alpha\nbeta\n").unwrap();
+    let mut runner = repeat_runner_with(&dir, false, Some("echo gamma > a.txt"));
+    let (id, _) = runner.queue.append("read, write by shell, read");
+
+    runner.run().await.unwrap();
+
+    assert_eq!(runner.queue.get(id).unwrap().state, NodeState::Done);
+    let asked = runner.provider().asked.lock().unwrap();
+    let last = asked.last().expect("a final request was sent");
+    let tool_results: Vec<String> = last
+        .messages
+        .iter()
+        .filter(|m| m.role == pearl_provider::Role::Tool)
+        .map(|m| m.content.clone())
+        .collect();
+    assert!(
+        !tool_results
+            .iter()
+            .any(|m| m.contains("already in this conversation at seq")),
+        "a shell write left the old read current: {tool_results:?}"
+    );
+    assert!(
+        tool_results.iter().any(|m| m.contains("gamma")),
+        "the read after the shell write did not show the new file: {tool_results:?}"
     );
 }

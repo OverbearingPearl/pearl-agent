@@ -1091,7 +1091,9 @@ commands run, and without the path the model spent a round asking `pwd` and
 then prefixed every shell call with a `cd` it had to reconstruct. The status
 line is not stored, so the next request shares every stored message before it
 and pays only for the new tail; the path rides that tail because it must be
-repeated for every round the model has not seen it.
+repeated for every round the model has not seen it. Once a task has folded the
+same line names the `read {"seq": N}` door, because a stub's `[seq N]` alone
+left the model re-running the command that produced it (ADR 162).
 
 Tool results are bounded once, at the edge of the wire, by
 `pearl_context::truncate_output`: the middle of a result over 8,000 characters
@@ -1708,9 +1710,10 @@ rows it would replace is refused; a page that replaces nothing is not taken.
 `pearl_context` bounds one tool result when it first enters the view; older
 results are never rewritten afterwards. That is the cache rule: bytes before
 the new tail stay where the provider last saw them. A repeated read or search
-is answered by the seq that first answered it, and a write or shell command
-invalidates only the entries it can have made stale; the log still keeps every
-original output, and `read {"seq": N}` recalls it. A window the endpoint
+is answered by the seq that first answered it; a write, or a shell command that
+can write, invalidates the entries it can have made stale, while a read-only
+shell keeps them (ADR 162). The log still keeps every original output, and
+`read {"seq": N}` recalls it. A window the endpoint
 refuses is retried under the learned ceiling by leaving whole old rounds out of
 the request, one at a time; the log keeps them, and the row is told once how
 many were left out. A fold is counted on the row and in the gauge, so the
@@ -1911,7 +1914,12 @@ for `grep`, `sed` and `head`. The row names the range: `read src/x.rs:1200-1399`
 `search` is the other half of that habit: the same log held 166 `grep`
 invocations. It returns `path:line:text` across the workspace, skipping git's
 ignored paths and the operational directories (`.git`, `target`, `node_modules`,
-`dist`, `.cache`), capped at 200 matches and 32 KiB with the rest counted. The
+`dist`, `.cache`), capped at 100 matches and 6 KiB with the rest counted. It
+takes `text` (also accepted as `pattern`) and an optional `glob`; a glob with no
+`/` matches the file name, so `*.rs` finds nested files, while a glob with `/`
+matches the workspace-relative path, where `**` spans any number of directories
+(`crates/**/*.rs`) (ADR 162). A glob that matches no file says so instead of
+reporting a clean workspace. The
 same scope is read by a baseline and by the copy a child gets, so what cannot
 be found is also not captured or copied. A person can put one ignored path back
 with `X` and a typed path; the first line carries `scope+N` while that many

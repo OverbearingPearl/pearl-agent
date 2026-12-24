@@ -158,4 +158,5 @@
 | 0159 | [Point a repeated read at the entry that already answered it](0159-point-a-repeated-read-at-the-entry-that-already-answered-it.md) | Accepted. |
 | 0160 | [Shorten historical call ids and keep reasoning to the next call](0160-shorten-historical-call-ids-and-keep-reasoning-to-the-next-call.md) | Accepted. |
 | 0161 | [Draw the line header and overview for a single line too](0161-draw-the-line-header-and-overview-for-a-single-line-too.md) | Accepted. Amends [138](0138-why-rows-are-flat-and-a-line-is-a-fixed-worktree.md) |
+| 0162 | [Keep the repeat memory across read-only shells and match search globs by path](0162-keep-the-repeat-memory-across-read-only-shells-and-match-search-globs-by-path.md) | Accepted. Amends [159](0159-point-a-repeated-read-at-the-entry-that-already-answered-it.md) |
 

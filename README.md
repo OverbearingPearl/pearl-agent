@@ -122,13 +122,15 @@ model-written compressor:
   eighths of the window (`128k` folds at `48k`; a larger window re-sends more
   on every round, so it is not a cost saving by itself). Folding is a projection
   over the append-only log: the row writes one carry page, older entries become
-  stubs, and the new head is paid once. There is no second model call, and no
-  compressor that would add fresh bytes and break the cache.
+  stubs, and the new head is paid once. A stub keeps its `[seq N]`, so
+  `read {"seq": N}` restores the original output. There is no second model call,
+  and no compressor that would add fresh bytes and break the cache.
 - **A repeated read or search points at its first answer.** The runner
   remembers which log entry answered each file range and search pattern. A
   complete repeat becomes `[the loop: ... already in this conversation at
   seq N ...]`, and `read {"seq": N}` recalls the original bytes. `edit`,
-  `write` and `bash` invalidate the affected entries; the log still keeps every
+  `write` and a shell command that may write invalidate the affected entries;
+  a shell command that only looks keeps them, and the log still keeps every
   original result.
 - **Tool results are bounded when they enter the view.** One result is capped
   at 8,000 characters, search returns at most 100 matches and about 6 KiB of

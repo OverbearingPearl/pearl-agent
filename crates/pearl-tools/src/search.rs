@@ -77,17 +77,43 @@ pub fn lines(
     lines_with_scope(root, within, pattern, ignore_case, None, &Scope::new(root))
 }
 
-/// Whether a file's name answers to a narrowing like `*.rs`.
+/// Whether a file's relative path answers to a narrowing like `*.rs` or
+/// `crates/**/*.rs`.
 ///
 /// This is the shell's `--include`, and it is here because a shell grep was
 /// reached for to get it: the log this tool was written from has a command
 /// asking for "melpa" in five kinds of file, and it read a build directory
 /// of thirty-three gigabytes to answer. The narrowing is the part that made
 /// the shell look necessary, so the search took it.
-fn named(path: &Path, glob: &str) -> bool {
+///
+/// A glob with no `/` is matched against the file name, as `--include` is;
+/// a glob with a `/` is matched against the path from the workspace root,
+/// where `**` stands for any number of directories.
+fn named(root: &Path, path: &Path, glob: &str) -> bool {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
+    let glob = glob
+        .trim_start_matches("./")
+        .trim_start_matches('/')
+        .trim_end_matches('/');
+    if glob.is_empty() {
+        return false;
+    }
+    if !glob.contains('/') {
+        return segment(name, glob);
+    }
+    let rel = path.strip_prefix(root).unwrap_or(path);
+    let parts: Vec<&str> = rel
+        .components()
+        .filter_map(|part| part.as_os_str().to_str())
+        .collect();
+    let pattern: Vec<&str> = glob.split('/').filter(|part| !part.is_empty()).collect();
+    path_matches(&pattern, &parts)
+}
+
+/// Whether one path segment answers to one glob segment (`*` and `?`).
+fn segment(name: &str, glob: &str) -> bool {
     let (glob, name) = (glob.as_bytes(), name.as_bytes());
     let (mut g, mut n) = (0usize, 0usize);
     let (mut star, mut mark) = (usize::MAX, 0usize);
@@ -111,6 +137,22 @@ fn named(path: &Path, glob: &str) -> bool {
         g += 1;
     }
     g == glob.len()
+}
+
+/// Whether a path's segments answer to a glob's segments, with `**` matching
+/// zero or more of them.
+fn path_matches(pattern: &[&str], parts: &[&str]) -> bool {
+    let Some((first, rest)) = pattern.split_first() else {
+        return parts.is_empty();
+    };
+    if *first == "**" {
+        return path_matches(rest, parts)
+            || (!parts.is_empty() && path_matches(pattern, &parts[1..]));
+    }
+    let Some((part, tail)) = parts.split_first() else {
+        return false;
+    };
+    segment(part, first) && path_matches(rest, tail)
 }
 
 /// Find lines under one scope. The scope is the same handle the surface
@@ -150,7 +192,7 @@ pub fn lines_with_scope(
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             if dir.is_file() {
-                if names.is_some_and(|glob| !named(&dir, glob)) {
+                if names.is_some_and(|glob| !named(root, &dir, glob)) {
                     continue;
                 }
                 read_one(
@@ -181,7 +223,7 @@ pub fn lines_with_scope(
                 found.skipped += 1;
                 continue;
             }
-            if names.is_some_and(|glob| !named(&path, glob)) {
+            if names.is_some_and(|glob| !named(root, &path, glob)) {
                 continue;
             }
             read_one(

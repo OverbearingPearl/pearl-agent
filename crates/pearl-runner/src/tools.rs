@@ -697,7 +697,7 @@ impl ToolRegistry {
             ),
             ToolSpec::new(
                 "search",
-                "Find literal text across the workspace as path:line:text; optional `path`, `glob`, `ignore_case`. Honors .gitignore and skips ignored directories.",
+                "Find literal text across the workspace as path:line:text; optional `path`, `glob` (`*.rs` by file name; `crates/**/*.rs` by path), `ignore_case`. Honors .gitignore and skips ignored directories.",
                 json!({"type":"object","properties":{"text":{"type":"string"},"path":{"type":"string"},"glob":{"type":"string"},"ignore_case":{"type":"boolean"}},"required":["text"]}),
             ),
         ];

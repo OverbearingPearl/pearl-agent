@@ -67,6 +67,7 @@ pub fn status(
     root: Option<&std::path::Path>,
     anchor: Option<&str>,
     asking_price: bool,
+    folded: bool,
 ) -> String {
     let mut line = format!(
         "[harness] turn {round}/{hard} | context {} / {} fold | spent {} up ({}% cached) {} down, {:.1}s",
@@ -98,6 +99,9 @@ pub fn status(
         );
     } else if carried >= point {
         line.push_str(" | context is nearly full: write a ```carry page with what matters and what is left, then continue");
+    }
+    if folded {
+        line.push_str(" | folded results keep [seq N]: call read {\"seq\": N} to get one back");
     }
     line
 }
@@ -224,5 +228,47 @@ fn one_line(said: &str) -> String {
     match line.char_indices().nth(160) {
         Some((at, _)) => format!("{}…", line[..at].trim_end()),
         None => line.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn given_a_folded_history_the_status_names_the_seq_door() {
+        let line = status(
+            3,
+            8,
+            16,
+            12_000,
+            48_000,
+            pearl_cost::Cost::default(),
+            None,
+            None,
+            false,
+            true,
+        );
+        assert!(
+            line.contains("read {\"seq\": N}"),
+            "the status did not say how a folded result comes back: {line}"
+        );
+    }
+
+    #[test]
+    fn given_no_fold_the_status_does_not_mention_seq() {
+        let line = status(
+            2,
+            8,
+            16,
+            500,
+            48_000,
+            pearl_cost::Cost::default(),
+            None,
+            None,
+            false,
+            false,
+        );
+        assert!(!line.contains("[seq N]"), "status: {line}");
     }
 }

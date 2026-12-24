@@ -138,3 +138,117 @@ async fn a_search_many_matches_answers_under_the_wire_bound_and_names_the_rest()
         out.content
     );
 }
+
+#[test]
+fn a_path_glob_matches_the_relative_path_with_double_star() {
+    let work = tempfile::tempdir().unwrap();
+    write(
+        &work.path().join("crates/pearl-ui/src/app/mod.rs"),
+        "needle\n",
+    );
+    write(
+        &work.path().join("crates/pearl-core/src/lib.rs"),
+        "needle\n",
+    );
+    write(
+        &work.path().join("crates/pearl-core/src/dialect_en.rs"),
+        "needle\n",
+    );
+    write(&work.path().join("crates/pearl-ui/README.md"), "needle\n");
+    write(&work.path().join("top.rs"), "needle\n");
+    let scope = Scope::new(work.path());
+
+    let nested = lines_with_scope(
+        work.path(),
+        None,
+        "needle",
+        false,
+        Some("crates/**/*.rs"),
+        &scope,
+    )
+    .unwrap();
+    assert_eq!(nested.total, 3, "crates/**/*.rs did not reach nested files");
+
+    let all_rs =
+        lines_with_scope(work.path(), None, "needle", false, Some("**/*.rs"), &scope).unwrap();
+    assert_eq!(all_rs.total, 4, "**/*.rs did not reach every .rs file");
+
+    let by_name =
+        lines_with_scope(work.path(), None, "needle", false, Some("*.rs"), &scope).unwrap();
+    assert_eq!(by_name.total, 4, "*.rs stopped matching by file name");
+
+    let under = lines_with_scope(
+        work.path(),
+        None,
+        "needle",
+        false,
+        Some("crates/pearl-ui/**"),
+        &scope,
+    )
+    .unwrap();
+    assert_eq!(
+        under.total, 2,
+        "a trailing ** did not match the whole subtree"
+    );
+
+    let dialect = lines_with_scope(
+        work.path(),
+        None,
+        "needle",
+        false,
+        Some("**/dialect*.rs"),
+        &scope,
+    )
+    .unwrap();
+    assert_eq!(dialect.total, 1, "**/dialect*.rs missed the file");
+}
+
+#[tokio::test]
+async fn the_pattern_alias_asks_the_same_question_as_text() {
+    let work = tempfile::tempdir().unwrap();
+    write(&work.path().join("a.txt"), "needle\n");
+    let scope = Scope::new(work.path());
+    let workspace = Workspace::new(work.path());
+    let mut tool = SearchTool {
+        workspace: &workspace,
+        scope,
+    };
+
+    let out = tool.call(json!({"pattern": "needle"})).await.unwrap();
+
+    assert!(!out.is_error, "{}", out.content);
+    assert!(
+        out.content.contains("a.txt:1:needle"),
+        "the pattern alias did not find the line: {}",
+        out.content
+    );
+}
+
+#[tokio::test]
+async fn a_glob_that_matches_no_file_says_so() {
+    let work = tempfile::tempdir().unwrap();
+    write(&work.path().join("src/main.rs"), "nothing here\n");
+    let scope = Scope::new(work.path());
+    let workspace = Workspace::new(work.path());
+    let mut tool = SearchTool {
+        workspace: &workspace,
+        scope,
+    };
+
+    let out = tool
+        .call(json!({"text": "needle", "glob": "crates/**/*.rs"}))
+        .await
+        .unwrap();
+
+    assert!(!out.is_error);
+    assert!(
+        out.content.contains("in files matching \"crates/**/*.rs\""),
+        "the answer did not name the glob as a path pattern: {}",
+        out.content
+    );
+    assert!(
+        out.content.contains("the glob matched no files"),
+        "the answer did not say the glob filtered everything: {}",
+        out.content
+    );
+}

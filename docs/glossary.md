@@ -425,9 +425,11 @@ read (`read src/x.rs:1200-1399`).
 One line `search` found, written `path:line:text`. The text is text: a leading
 `^` means the line starts with it at column zero, a dot is a dot, and a pattern
 only a regex engine reads is refused with the shell door that does it (ADR 34).
-A search shows at most 200 hits and 32 KiB and counts the rest; no hits at all
-says how many files were searched, so an empty answer cannot be mistaken for a
-tool that did not work.
+A search shows at most 100 hits and 6 KiB and counts the rest; no hits at all
+says how many files were searched (or that an optional glob matched no files), so
+an empty answer cannot be mistaken for a tool that did not work. A glob without
+`/` matches a file name anywhere, while one with `/` matches the
+workspace-relative path with `**` spanning directories (ADR 162).
 
 ### Mark
 
