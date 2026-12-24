@@ -1,8 +1,10 @@
 //! Stories for the tools' registry across work lines.
 
+use pearl_log::{Role, Store};
 use pearl_runner::{Policy, ToolRegistry};
 use pearl_tools::Scope;
 use rstest::rstest;
+use serde_json::json;
 
 #[rstest]
 fn given_a_worktree_when_the_registry_returns_home_then_the_launch_scope_survives() {
@@ -173,5 +175,109 @@ fn given_a_repository_commit_prompt_when_specs_are_built_then_the_prompt_body_st
         commit.description.contains("ci/commit-message-prompt.md"),
         "the schema does not name where the style lives: {}",
         commit.description
+    );
+}
+
+#[tokio::test]
+async fn given_a_log_entry_when_read_by_seq_then_the_whole_entry_comes_back() {
+    let work = tempfile::tempdir().unwrap();
+    let mut store = Store::open(work.path().join("pearl-log.jsonl")).unwrap();
+    let body: String = (1..=120)
+        .map(|n| format!("line {n:03} of the original output"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let seq = store.append(Role::Tool, body).unwrap();
+    let mut tools = ToolRegistry::new(work.path(), Policy::ReadOnly).with_store(store);
+
+    let out = tools.call("read", json!({"seq": seq})).await;
+
+    assert!(!out.is_error, "read seq failed: {}", out.content);
+    assert!(out.content.contains("line 001 of the original output"));
+    assert!(out.content.contains("line 120 of the original output"));
+    assert!(!out.content.contains("more lines"));
+}
+
+#[tokio::test]
+async fn given_a_large_log_entry_when_read_by_seq_with_paging_then_the_cut_names_the_next_offset() {
+    let work = tempfile::tempdir().unwrap();
+    let mut store = Store::open(work.path().join("pearl-log.jsonl")).unwrap();
+    let body: String = (1..=400)
+        .map(|n| format!("line {n:03} of the original output"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let seq = store.append(Role::Tool, body).unwrap();
+    let mut tools = ToolRegistry::new(work.path(), Policy::ReadOnly).with_store(store);
+
+    let out = tools
+        .call("read", json!({"seq": seq, "offset": 2, "limit": 2}))
+        .await;
+
+    assert!(!out.is_error, "paged read seq failed: {}", out.content);
+    assert!(out.content.contains("     2\tline 002"));
+    assert!(out.content.contains("     3\tline 003"));
+    assert!(out.content.contains("397 more lines of 400"));
+    assert!(out.content.contains("read again with offset 4"));
+}
+
+#[tokio::test]
+async fn given_a_missing_entry_number_when_read_then_it_is_answered_as_not_found() {
+    let work = tempfile::tempdir().unwrap();
+    let store = Store::open(work.path().join("pearl-log.jsonl")).unwrap();
+    let mut tools = ToolRegistry::new(work.path(), Policy::ReadOnly).with_store(store);
+
+    let out = tools.call("read", json!({"seq": 9999})).await;
+
+    assert!(out.is_error);
+    assert_eq!(
+        out.content,
+        "not-found: no entry 9999 in this directory's log"
+    );
+}
+
+#[tokio::test]
+async fn given_seq_and_path_together_when_read_then_it_asks_for_one_or_the_other() {
+    let work = tempfile::tempdir().unwrap();
+    let mut store = Store::open(work.path().join("pearl-log.jsonl")).unwrap();
+    let seq = store.append(Role::Tool, "some output".repeat(40)).unwrap();
+    let mut tools = ToolRegistry::new(work.path(), Policy::ReadOnly).with_store(store);
+
+    let out = tools
+        .call("read", json!({"seq": seq, "path": "x.txt"}))
+        .await;
+
+    assert!(out.is_error);
+    assert!(
+        out.content.contains("say one or the other"),
+        "{}",
+        out.content
+    );
+}
+
+#[tokio::test]
+async fn given_many_large_files_when_read_together_then_the_answer_stays_under_the_wire_bound() {
+    let work = tempfile::tempdir().unwrap();
+    let mut paths = Vec::new();
+    for n in 0..5 {
+        let name = format!("big-{n}.txt");
+        let body: String = (0..300)
+            .map(|line| format!("file {n} line {line:03} {}", "x".repeat(60)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(work.path().join(&name), body).unwrap();
+        paths.push(name);
+    }
+    let mut tools = ToolRegistry::new(work.path(), Policy::ReadOnly);
+
+    let out = tools.call("read", json!({"paths": paths})).await;
+
+    assert!(!out.is_error, "multi-file read failed: {}", out.content);
+    assert!(
+        out.content.chars().count() < 8_000,
+        "multi-file read escaped the wire bound: {} chars",
+        out.content.chars().count()
+    );
+    assert!(
+        out.content.contains("more file(s) did not fit"),
+        "the files that did not fit were not named"
     );
 }

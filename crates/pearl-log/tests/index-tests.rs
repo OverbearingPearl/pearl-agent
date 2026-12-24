@@ -50,6 +50,17 @@ fn reading_a_large_log_leaves_an_index_that_names_every_record() {
 }
 
 #[test]
+fn reading_one_entry_by_number_from_a_large_log_returns_it() {
+    let dir = TempDir::new().unwrap();
+    let path = big_log(&dir);
+    let store = Store::open(&path).unwrap();
+
+    let entry = store.entry(5).unwrap().expect("record 5 was not indexed");
+    assert!(entry.content.starts_with("record 5 "));
+    assert!(store.entry(99).unwrap().is_none());
+}
+
+#[test]
 fn a_record_appended_after_the_index_was_saved_is_read_without_rebuilding() {
     let dir = TempDir::new().unwrap();
     let path = big_log(&dir);

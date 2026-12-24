@@ -97,7 +97,14 @@ pub fn fold_results<T>(
     }
     let total = found.len();
     let foldable = total.saturating_sub(fold.keep);
-    let take = foldable / fold.step * fold.step;
+    // Below one whole step, the fold point is already over its line: fold
+    // every older output rather than leave the request over budget. Above a
+    // step, keep the seam moving in whole groups so a prefix cache survives.
+    let take = if foldable < fold.step {
+        foldable
+    } else {
+        foldable / fold.step * fold.step
+    };
     let whole = total.saturating_sub(take);
     let carried: u32 = found
         .iter()
@@ -139,5 +146,51 @@ fn stub(content: &str, address: Option<u64>) -> String {
             content.len()
         ),
         None => format!("[folded: {} bytes, {lines} {word}] {head}", content.len()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn given_fewer_than_a_step_older_outputs_when_folded_then_all_of_them_fold() {
+        let mut messages: Vec<String> = (0..6)
+            .map(|n| format!("result {n} {}", "x".repeat(300)))
+            .collect();
+        let fold = Fold::new(4, 8);
+
+        let folded = fold_results(
+            &mut messages,
+            |m: &String| Some((Some(7), m.as_str())),
+            |m: &mut String| m,
+            &fold,
+        );
+
+        assert_eq!(
+            folded.folded, 2,
+            "the two older results fold below one step"
+        );
+        assert_eq!(folded.whole, 4);
+        assert!(messages[0].contains("[seq 7]"));
+        assert!(messages[1].contains("[seq 7]"));
+        assert!(!messages[2].contains("[folded:"));
+    }
+
+    #[test]
+    fn given_a_retrieved_output_when_it_folds_again_then_its_seq_survives() {
+        let mut messages = vec![format!("retrieved {}", "y".repeat(400))];
+        let fold = Fold::new(0, 8);
+
+        let folded = fold_results(
+            &mut messages,
+            |m: &String| Some((Some(42), m.as_str())),
+            |m: &mut String| m,
+            &fold,
+        );
+
+        assert_eq!(folded.folded, 1);
+        assert!(messages[0].starts_with("[folded:"));
+        assert!(messages[0].contains("[seq 42]"));
     }
 }

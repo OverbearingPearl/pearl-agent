@@ -214,6 +214,10 @@ pub struct ToolRegistry {
     /// another repository.
     gitlinks_cache: Arc<Mutex<HashMap<PathBuf, Arc<Vec<String>>>>>,
     gitlinks: Arc<Vec<String>>,
+    /// The conversation log, so `read {"seq": N}` can resolve a folded
+    /// output's entry number (ADR 79). It is the same log for every line in
+    /// this conversation and never follows a worktree root.
+    store: Option<pearl_log::Store>,
 }
 
 impl ToolRegistry {
@@ -243,6 +247,7 @@ impl ToolRegistry {
             ignored: Vec::new(),
             gitlinks_cache: Arc::new(Mutex::new(HashMap::new())),
             gitlinks: Arc::new(Vec::new()),
+            store: None,
         }
     }
 
@@ -339,6 +344,7 @@ impl ToolRegistry {
             ignored: self.ignored.clone(),
             gitlinks_cache: Arc::clone(&self.gitlinks_cache),
             gitlinks: Arc::clone(&self.gitlinks),
+            store: self.store.clone(),
         }
     }
 
@@ -358,6 +364,13 @@ impl ToolRegistry {
     /// the loopback.
     pub fn with_net(mut self, net: Network) -> Self {
         self.net = net;
+        self
+    }
+
+    /// Attach the conversation log this launch reads entries from, so a fold
+    /// line's `[seq N]` is a real handle the model can call `read` on.
+    pub fn with_store(mut self, store: pearl_log::Store) -> Self {
+        self.store = Some(store);
         self
     }
 
@@ -674,8 +687,8 @@ impl ToolRegistry {
         let mut specs = vec![
             ToolSpec::new(
                 "read",
-                "Read text files under the workspace root as numbered lines. Pass `paths` to read several in one call.",
-                json!({"type":"object","properties":{"path":{"type":"string"},"paths":{"type":"array","items":{"type":"string"}},"offset":{"type":"integer"},"limit":{"type":"integer"}}}),
+                "Read text files under the workspace root as numbered lines. Pass `paths` to read several in one call. Pass `seq` to read one entry from this directory's log by its number instead of a file path.",
+                json!({"type":"object","properties":{"path":{"type":"string"},"paths":{"type":"array","items":{"type":"string"}},"seq":{"type":"integer"},"offset":{"type":"integer"},"limit":{"type":"integer"}}}),
             ),
             ToolSpec::new(
                 "look",
@@ -872,12 +885,51 @@ impl ToolRegistry {
         self.ran_shell
     }
 
+    /// `read {"seq": N}`: one log entry by number, formatted like a file.
+    /// The number is the only handle the model has; there is no path argument
+    /// that reaches the log, and scope is not consulted (ADR 79).
+    fn read_entry(&self, args: &Value) -> ToolOutput {
+        if args.get("path").is_some() || args.get("paths").is_some() {
+            return ToolOutput::err(
+                "`read` takes either `seq` or `path`/`paths`, not both; say one or the other",
+            );
+        }
+        let Some(seq) = args.get("seq").and_then(Value::as_u64) else {
+            return ToolOutput::err("`seq` is an entry number");
+        };
+        let Some(store) = &self.store else {
+            return ToolOutput::err("this launch has no log to read entries from");
+        };
+        let entry = match store.entry(seq) {
+            Ok(Some(entry)) => entry,
+            Ok(None) => {
+                return ToolOutput::err(format!(
+                    "not-found: no entry {seq} in this directory's log"
+                ));
+            }
+            Err(why) => return ToolOutput::err(format!("could not read entry {seq}: {why}")),
+        };
+        let offset = args
+            .get("offset")
+            .and_then(Value::as_u64)
+            .map(|n| n as usize);
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map(|n| n as usize);
+        match pearl_tools::log_entry_lines(seq, &entry.content, offset, limit) {
+            Ok(text) => ToolOutput::ok(text),
+            Err(why) => ToolOutput::err(why.to_string()),
+        }
+    }
+
     /// Call a tool that only reads, taking the registry by shared reference so
     /// a round that asks for several of them can run them at once. `None`
     /// means the name is not one of these: a write, a shell command and a
     /// revert change the workspace, and their order is part of what they mean.
     pub async fn inspect(&self, name: &str, args: Value) -> Option<ToolOutput> {
         match name {
+            "read" if args.get("seq").is_some() => Some(self.read_entry(&args)),
             "read" => Some(
                 ReadTool {
                     workspace: &self.workspace,

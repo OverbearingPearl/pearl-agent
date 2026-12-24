@@ -5,8 +5,10 @@ Date: 2026-12-05
 ## Status
 
 Accepted, amends [36](0036-why-an-older-tool-output-is-a-line-and-not-a-summary.md)
-and [75](0075-why-a-page-leaves-the-last-few-rounds-readable.md). Not yet in the
-code: `stub()` does not carry a number, and `read` has no `seq` argument.
+and [75](0075-why-a-page-leaves-the-last-few-rounds-readable.md). Implemented:
+`stub()` carries `[seq n]`, `fold_results` takes the entry-number closure,
+`Store::entry` resolves a number without consulting scope, and `read` accepts
+`{"seq": n}`.
 
 ## Context
 

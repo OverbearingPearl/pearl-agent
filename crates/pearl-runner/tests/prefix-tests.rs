@@ -90,12 +90,16 @@ async fn given_repeated_large_reads_when_the_requests_are_compared_then_every_pr
         std::mem::take(&mut *runner.provider().asked.lock().unwrap())
     };
     assert!(asked.len() >= 4);
-    let truncated = asked[1]
+    let bounded = asked[1]
         .messages
         .iter()
-        .find(|m| m.content.contains("chars truncated"))
-        .expect("the large tool result was not bounded");
-    assert!(truncated.content.chars().count() < OUTPUT_LIMIT + 100);
+        .find(|m| m.content.starts_with("     1\t"))
+        .expect("the read result was not on the wire");
+    assert!(
+        bounded.content.contains("more lines"),
+        "the read did not page itself before the wire bound"
+    );
+    assert!(bounded.content.chars().count() < OUTPUT_LIMIT + 100);
     for (round, pair) in asked.windows(2).enumerate() {
         let before: Vec<_> = pair[0].messages.iter().map(|m| format!("{m:?}")).collect();
         let after: Vec<_> = pair[1].messages.iter().map(|m| format!("{m:?}")).collect();

@@ -26,6 +26,7 @@ use pearl_sandbox::{Network, Policy};
 use pearl_settings::Settings;
 use pearl_tools::Scope;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::watch;
@@ -483,6 +484,7 @@ impl<P: Provider + Sync> Runner<P> {
         let tools = ToolRegistry::new(&root, policy)
             .with_net(self.net)
             .with_scope(scope)
+            .with_store(self.store.clone())
             .with_ignored(
                 self.store
                     .runtime_paths()
@@ -1933,7 +1935,12 @@ impl<P: Provider + Sync> Runner<P> {
             self.store.append(EntryRole::User, finding)?;
         }
 
-        let mut messages = self.messages()?;
+        let view = self.view_for_request()?;
+        let mut seqs: HashMap<String, u64> = view
+            .iter()
+            .filter_map(|entry| entry.call.as_ref().map(|call| (call.clone(), entry.seq)))
+            .collect();
+        let mut messages = replay_owned(view);
         let specs = self.all_specs();
         let base_rounds = self
             .queue
@@ -1977,7 +1984,7 @@ impl<P: Provider + Sync> Runner<P> {
             let closing = total_rounds >= round_hard;
             let point = self.fold_at();
             let (mut request_messages, folded) =
-                fold_request(&messages, point, self.settings.ttl(), &self.meter);
+                fold_request(&messages, point, self.settings.ttl(), &seqs, &self.meter);
             let folded_count = folded.folded;
             let fold_before = self.last_fold;
             if folded_count > fold_before {
@@ -2182,7 +2189,8 @@ impl<P: Provider + Sync> Runner<P> {
                         .unwrap_or("")
                         .to_string();
                     let said = self.wait_for_human(id, &question, "waiting for you").await;
-                    self.store.append_answered(call.id.clone(), said.clone())?;
+                    let seq = self.store.append_answered(call.id.clone(), said.clone())?;
+                    seqs.insert(call.id.clone(), seq);
                     tool_results[at] = Some(ChatMessage::tool_result(call.id.clone(), said));
                 }
                 for (at, call) in completion
@@ -2205,7 +2213,8 @@ impl<P: Provider + Sync> Runner<P> {
                     let said = self
                         .wait_for_human(id, &question, "waiting for a picture")
                         .await;
-                    self.store.append_answered(call.id.clone(), said.clone())?;
+                    let seq = self.store.append_answered(call.id.clone(), said.clone())?;
+                    seqs.insert(call.id.clone(), seq);
                     tool_results[at] = Some(ChatMessage::tool_result(call.id.clone(), said));
                 }
                 for (at, call) in completion
@@ -2221,7 +2230,8 @@ impl<P: Provider + Sync> Runner<P> {
                         Some(read) => read(part).unwrap_or_else(|why| format!("surface: {why}")),
                         None => String::from("surface: no live surface is attached to this launch"),
                     };
-                    self.store.append_answered(call.id.clone(), said.clone())?;
+                    let seq = self.store.append_answered(call.id.clone(), said.clone())?;
+                    seqs.insert(call.id.clone(), seq);
                     tool_results[at] = Some(ChatMessage::tool_result(
                         call.id.clone(),
                         truncate_output(&said),
@@ -2251,7 +2261,8 @@ impl<P: Provider + Sync> Runner<P> {
                             .unwrap_or("")
                             .to_string();
                         let said = pearl_skills::answer(&root, &name);
-                        self.store.append_answered(call.id.clone(), said.clone())?;
+                        let seq = self.store.append_answered(call.id.clone(), said.clone())?;
+                        seqs.insert(call.id.clone(), seq);
                         tool_results[at] = Some(ChatMessage::tool_result(
                             call.id.clone(),
                             truncate_output(&said),
@@ -2353,11 +2364,12 @@ impl<P: Provider + Sync> Runner<P> {
                                     seen.insert((image.label.clone(), image.fingerprint));
                                 }
                             }
-                            self.store.append_answered_with_images(
+                            let seq = self.store.append_answered_with_images(
                                 call.id.clone(),
                                 said.clone(),
                                 refs,
                             )?;
+                            seqs.insert(call.id.clone(), seq);
                             tool_results[at] = Some(
                                 ChatMessage::tool_result(call.id.clone(), said).with_images(parts),
                             );
@@ -2442,8 +2454,10 @@ impl<P: Provider + Sync> Runner<P> {
                             {
                                 notes.push(reminder.clone());
                             }
-                            self.store
+                            let seq = self
+                                .store
                                 .append_answered(call.id.clone(), output.content.clone())?;
+                            seqs.insert(call.id.clone(), seq);
                             let mut said = truncate_output(&output.content);
                             for note in notes {
                                 said.push_str(&format!("\n[the loop: {note}]"));
@@ -2467,7 +2481,8 @@ impl<P: Provider + Sync> Runner<P> {
                             "tool `{}` was not run: no tool is available for it in this round",
                             call.function.name
                         );
-                        self.store.append_answered(call.id.clone(), said.clone())?;
+                        let seq = self.store.append_answered(call.id.clone(), said.clone())?;
+                        seqs.insert(call.id.clone(), seq);
                         *result = Some(ChatMessage::tool_result(call.id.clone(), said));
                     }
                 }
@@ -2869,6 +2884,7 @@ fn fold_request(
     messages: &[ChatMessage],
     point: u32,
     keep: usize,
+    seqs: &HashMap<String, u64>,
     meter: &Meter,
 ) -> (Vec<ChatMessage>, pearl_context::Folded) {
     let mut out = messages.to_vec();
@@ -2878,7 +2894,15 @@ fn fold_request(
     let rule = Fold::new(keep, RESULT_STEP).metered(*meter);
     let folded = fold_results(
         &mut out,
-        |m| (m.role == Role::Tool).then_some((None, m.content.as_str())),
+        |m| {
+            (m.role == Role::Tool).then(|| {
+                let seq = m
+                    .tool_call_id
+                    .as_ref()
+                    .and_then(|call| seqs.get(call).copied());
+                (seq, m.content.as_str())
+            })
+        },
         |m| &mut m.content,
         &rule,
     );
@@ -3768,8 +3792,13 @@ mod wire_weight_tests {
         let point = content_only + 1;
         assert!(wire_total(&messages, &meter) > point);
 
-        let (folded_messages, folded) =
-            fold_request(&messages, point, pearl_context::KEEP_RESULTS, &meter);
+        let (folded_messages, folded) = fold_request(
+            &messages,
+            point,
+            pearl_context::KEEP_RESULTS,
+            &HashMap::new(),
+            &meter,
+        );
 
         assert_eq!(folded.folded, 8);
         assert_eq!(
@@ -3802,7 +3831,13 @@ mod wire_weight_tests {
         let point = content_only + 1;
         assert!(wire_total(&messages, &meter) > point);
 
-        let (out, folded) = fold_request(&messages, point, pearl_context::KEEP_RESULTS, &meter);
+        let (out, folded) = fold_request(
+            &messages,
+            point,
+            pearl_context::KEEP_RESULTS,
+            &HashMap::new(),
+            &meter,
+        );
 
         assert_eq!(folded.folded, 8);
         let calls: Vec<&ToolCall> = out.iter().flat_map(|m| m.tool_calls.iter()).collect();
@@ -3839,8 +3874,8 @@ mod wire_weight_tests {
         }
         let point = wire_total(&messages, &meter) / 4;
 
-        let (_, short) = fold_request(&messages, point, 4, &meter);
-        let (_, long) = fold_request(&messages, point, 16, &meter);
+        let (_, short) = fold_request(&messages, point, 4, &HashMap::new(), &meter);
+        let (_, long) = fold_request(&messages, point, 16, &HashMap::new(), &meter);
 
         assert_eq!(short.whole, 8, "four kept plus the step remainder");
         assert_eq!(long.whole, 16);
@@ -3882,7 +3917,13 @@ mod wire_weight_tests {
             .sum();
         let point = wire_total(&messages, &meter) / 2;
 
-        let (_, folded) = fold_request(&messages, point, pearl_context::KEEP_RESULTS, &meter);
+        let (_, folded) = fold_request(
+            &messages,
+            point,
+            pearl_context::KEEP_RESULTS,
+            &HashMap::new(),
+            &meter,
+        );
 
         assert_eq!(folded.folded, 8);
         assert_eq!(folded.whole, 4);
@@ -3939,5 +3980,72 @@ mod wire_weight_tests {
         let scaled = static_prefix_tokens(&messages, &specs, &meter);
 
         assert_eq!(scaled, raw * 2);
+    }
+
+    #[test]
+    fn given_entry_numbers_when_results_fold_then_each_stub_names_its_seq() {
+        let meter = Meter::new();
+        let mut messages = vec![
+            ChatMessage::new(Role::System, "system"),
+            ChatMessage::new(Role::User, "run the work"),
+        ];
+        for n in 0..12 {
+            messages.push(ChatMessage::tool_result(
+                format!("call-{n}"),
+                format!("result {n}: {}", "y".repeat(1_000)),
+            ));
+        }
+        let seqs: HashMap<String, u64> = (0..12)
+            .map(|n| (format!("call-{n}"), 100 + n as u64))
+            .collect();
+        let point = wire_total(&messages, &meter) / 2;
+
+        let (out, folded) =
+            fold_request(&messages, point, pearl_context::KEEP_RESULTS, &seqs, &meter);
+
+        assert_eq!(folded.folded, 8);
+        for n in 0..8usize {
+            let stub = &out[2 + n].content;
+            assert!(
+                stub.starts_with("[folded:"),
+                "result {n} did not fold: {stub}"
+            );
+            assert!(
+                stub.contains(&format!("[seq {}]", 100 + n)),
+                "result {n} lost its entry number: {stub}"
+            );
+        }
+        assert!(!out[10].content.contains("[seq"));
+    }
+
+    #[test]
+    fn given_a_retrieved_output_when_it_ages_out_again_then_its_stub_keeps_the_number() {
+        let meter = Meter::new();
+        let mut messages = vec![
+            ChatMessage::new(Role::System, "system"),
+            ChatMessage::new(Role::User, "run the work"),
+        ];
+        for n in 0..12 {
+            messages.push(ChatMessage::tool_result(
+                format!("call-{n}"),
+                format!("result {n}: {}", "y".repeat(1_000)),
+            ));
+        }
+        let seqs: HashMap<String, u64> = (0..12)
+            .map(|n| (format!("call-{n}"), 100 + n as u64))
+            .collect();
+        let point = wire_total(&messages, &meter) / 2;
+        messages[2] = ChatMessage::tool_result(
+            "call-0",
+            format!("retrieved whole output: {}", "z".repeat(1_200)),
+        );
+
+        let (out, folded) =
+            fold_request(&messages, point, pearl_context::KEEP_RESULTS, &seqs, &meter);
+
+        assert_eq!(folded.folded, 8);
+        let stub = &out[2].content;
+        assert!(stub.starts_with("[folded:"), "{stub}");
+        assert!(stub.contains("[seq 100]"), "{stub}");
     }
 }

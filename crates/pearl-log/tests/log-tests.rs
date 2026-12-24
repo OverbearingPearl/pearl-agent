@@ -26,6 +26,23 @@ fn given_new_store_when_append_then_read_back_in_order(dir: TempDir) {
 }
 
 #[rstest]
+fn given_an_entry_number_when_read_then_the_whole_entry_comes_back(dir: TempDir) {
+    let path = dir.path().join("log.jsonl");
+    let mut store = Store::open(&path).unwrap();
+    store.append(Role::User, "the question").unwrap();
+    let whole = "the whole output\nsecond line\nthird line";
+    let seq = store.append(Role::Tool, whole).unwrap();
+
+    let found = store.entry(seq).unwrap().expect("the entry was not found");
+    assert_eq!(found.seq, seq);
+    assert_eq!(found.content, whole);
+    assert!(
+        store.entry(seq + 100).unwrap().is_none(),
+        "a guessed number returned an entry"
+    );
+}
+
+#[rstest]
 fn given_closed_store_when_reopened_then_history_resumes(dir: TempDir) {
     let path = dir.path().join("log.jsonl");
     {

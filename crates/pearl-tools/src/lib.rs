@@ -34,11 +34,14 @@ const READ_LINES: usize = 1000;
 /// of a hundred thousand characters, and a window of lines is no budget at all
 /// against it.
 const LINE_CHARS: usize = 2000;
-/// Characters one answer may hold when it reads several files at once. The
-/// window is the reason for a number at all: ten files of a hundred thousand
-/// characters are a conversation that cannot fit, and the cut names the ones
-/// that did not fit so the next round asks for them.
-const READ_CHARS: usize = 12_000;
+/// Characters one answer may hold, whether it reads one file, several files,
+/// or a log entry. Kept below the wire limit in `pearl-context` so the tool's
+/// own paging cut lands before the runner's middle truncation does.
+const READ_CHARS: usize = 7_500;
+
+/// Room kept aside in a multi-file answer for the line that names the files
+/// which did not fit, so the notice itself is not cut by the wire bound.
+const NOTICE_RESERVE: usize = 256;
 
 impl Tool for ReadTool<'_> {
     fn name(&self) -> &str {
@@ -68,15 +71,19 @@ impl Tool for ReadTool<'_> {
         let mut out = String::new();
         let mut left: Vec<&String> = paths.iter().collect();
         for (n, path) in paths.iter().enumerate() {
-            if out.chars().count() >= READ_CHARS {
+            let header = format!("== {path}\n");
+            let used = out.chars().count() + header.chars().count();
+            if used + NOTICE_RESERVE >= READ_CHARS {
                 left = paths[n..].iter().collect();
                 break;
             }
-            let said = match self.show(path, offset, limit) {
+            let budget = READ_CHARS - used - NOTICE_RESERVE;
+            let said = match self.show_within(path, offset, limit, budget) {
                 Ok(said) => said,
                 Err(why) => format!("{why}\n"),
             };
-            out.push_str(&format!("== {path}\n{said}"));
+            out.push_str(&header);
+            out.push_str(&said);
             left = paths[n + 1..].iter().collect();
         }
         if !left.is_empty() {
@@ -94,6 +101,18 @@ impl Tool for ReadTool<'_> {
 impl ReadTool<'_> {
     /// One file's numbered lines, with the cut that says where to go on.
     fn show(&self, path: &str, offset: usize, limit: usize) -> Result<String, ToolError> {
+        self.show_within(path, offset, limit, READ_CHARS)
+    }
+
+    /// The same, using at most `budget` characters, so several files share one
+    /// answer's allowance instead of each taking a full one.
+    fn show_within(
+        &self,
+        path: &str,
+        offset: usize,
+        limit: usize,
+        budget: usize,
+    ) -> Result<String, ToolError> {
         let window = self.workspace.read_window(path, offset, limit)?;
         if window.total == 0 {
             return Ok(format!("{path} is empty\n"));
@@ -105,19 +124,20 @@ impl ReadTool<'_> {
             )));
         }
         let mut out = String::new();
+        let mut shown = 0usize;
+        let mut budget_hit = false;
         for (n, line) in window.lines.iter().enumerate() {
-            let number = window.from + n;
-            let shown: String = if line.chars().count() > LINE_CHARS {
-                let cut: String = line.chars().take(LINE_CHARS).collect();
-                format!("{cut}\u{2026}")
-            } else {
-                line.clone()
-            };
-            out.push_str(&format!("{number:>6}\t{shown}\n"));
+            let rendered = format!("{:>6}\t{}\n", window.from + n, clip_line(line));
+            if shown > 0 && out.chars().count() + rendered.chars().count() > budget {
+                budget_hit = true;
+                break;
+            }
+            out.push_str(&rendered);
+            shown += 1;
         }
-        let next = window.from + window.lines.len();
+        let next = window.from + shown;
         if next <= window.total {
-            let why = if window.bytes {
+            let why = if budget_hit || window.bytes {
                 "byte budget"
             } else {
                 "line limit"
@@ -130,6 +150,65 @@ impl ReadTool<'_> {
         }
         Ok(out)
     }
+}
+
+/// One line clipped to the per-line ceiling, with a mark when it was cut.
+fn clip_line(line: &str) -> String {
+    if line.chars().count() > LINE_CHARS {
+        let cut: String = line.chars().take(LINE_CHARS).collect();
+        format!("{cut}\u{2026}")
+    } else {
+        line.to_string()
+    }
+}
+
+/// Render one log entry as numbered lines, paged by the same offset, limit
+/// and output budget as a file read. A folded result points at its entry with
+/// `[seq N]`; this is the other end of that pointer (ADR 79).
+pub fn log_entry_lines(
+    seq: u64,
+    content: &str,
+    offset: Option<usize>,
+    limit: Option<usize>,
+) -> Result<String, ToolError> {
+    let lines: Vec<&str> = content.lines().collect();
+    let total = lines.len();
+    if total == 0 {
+        return Ok(format!("entry {seq} is empty\n"));
+    }
+    let from = offset.unwrap_or(1).max(1);
+    let limit = limit.unwrap_or(READ_LINES).clamp(1, READ_LINES);
+    if from > total {
+        return Err(ToolError::Rejected(format!(
+            "entry {seq} has {total} lines; offset {from} is past the end"
+        )));
+    }
+    let mut out = String::new();
+    let mut shown = 0usize;
+    let mut budget_hit = false;
+    for (index, line) in lines.iter().enumerate().skip(from - 1).take(limit) {
+        let rendered = format!("{:>6}\t{}\n", index + 1, clip_line(line));
+        if shown > 0 && out.chars().count() + rendered.chars().count() > READ_CHARS {
+            budget_hit = true;
+            break;
+        }
+        out.push_str(&rendered);
+        shown += 1;
+    }
+    let next = from + shown;
+    if next <= total {
+        let why = if budget_hit {
+            "byte budget"
+        } else {
+            "line limit"
+        };
+        out.push_str(&format!(
+            "\u{2026} {} more lines of {} ({why}); read again with offset {next}\n",
+            total - next + 1,
+            total
+        ));
+    }
+    Ok(out)
 }
 
 /// The paths a read was asked for: a list, or the one path of a single read.

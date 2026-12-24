@@ -11,7 +11,12 @@
 /// lines name what ran and its last lines name what failed. The bound is
 /// applied from the first request that includes the result, so no later round
 /// rewrites it.
-pub const OUTPUT_LIMIT: usize = 1_500;
+///
+/// The number is the largest cap that keeps the working tail under the fold
+/// point: four kept results at 8k are 32k against a 48k fold at a 128k window.
+/// A measured night had 99.4% of tool outputs under 8k; at the old 1.5k bound
+/// 28% were cut and the model kept re-reading them.
+pub const OUTPUT_LIMIT: usize = 8_000;
 
 /// Bound one tool result to `OUTPUT_LIMIT` characters, keeping head and tail.
 pub fn truncate_output(content: &str) -> String {

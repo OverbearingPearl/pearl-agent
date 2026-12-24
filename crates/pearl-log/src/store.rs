@@ -944,6 +944,37 @@ impl Store {
         Self::read_some(&self.path, &[])
     }
 
+    /// One record by its sequence number, or `None` when this log has no
+    /// such entry. A fold line carries the number of the output it stands in
+    /// for, and `read {"seq": N}` resolves it here; the lookup does not walk
+    /// the tree and does not consult any scope (ADR 79).
+    pub fn entry(&self, seq: u64) -> Result<Option<Entry>> {
+        if !self.path.exists() {
+            return Ok(None);
+        }
+        if !large_enough_to_index(&self.path)? {
+            let mut lines = Lines::open(&self.path)?;
+            while let Some((n, _, line)) = lines.next()? {
+                let malformed = |e| Lines::malformed(n, e);
+                let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
+                if skimp.seq == seq {
+                    return serde_json::from_slice(line).map(Some).map_err(malformed);
+                }
+            }
+            return Ok(None);
+        }
+        let meta = with_index(&self.path, |index| {
+            Ok(index.lines.iter().find(|meta| meta.seq == seq).cloned())
+        })?;
+        let Some(meta) = meta else {
+            return Ok(None);
+        };
+        if let Some(decoded) = meta.decoded {
+            return Ok(Some((*decoded).clone()));
+        }
+        Ok(read_lines(&self.path, &[meta])?.into_iter().next())
+    }
+
     /// Read a log without opening a window on it: no claim on the directory,
     /// nothing created. A child's work is in its own log, and reading its
     /// report is not a second window on that child's conversation.
