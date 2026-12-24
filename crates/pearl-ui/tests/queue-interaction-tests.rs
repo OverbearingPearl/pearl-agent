@@ -984,7 +984,7 @@ fn a_refused_config_line_keeps_its_words_for_a_retry() {
         "the settings refusal vanished: {notice}"
     );
     assert!(
-        notice.contains("words are kept") && notice.contains("â back"),
+        notice.contains("words are kept") && notice.contains("⏎ back"),
         "the notice did not say how to retry: {notice}"
     );
 
@@ -1017,7 +1017,7 @@ fn a_refused_scope_path_keeps_its_words_for_a_retry() {
         "the scope refusal vanished: {notice}"
     );
     assert!(
-        notice.contains("words are kept") && notice.contains("â back"),
+        notice.contains("words are kept") && notice.contains("⏎ back"),
         "the notice did not say how to retry: {notice}"
     );
 }
@@ -1051,7 +1051,7 @@ fn a_refused_model_id_keeps_its_words_for_a_retry() {
         "the model id refusal vanished: {notice}"
     );
     assert!(
-        notice.contains("words are kept") && notice.contains("â back"),
+        notice.contains("words are kept") && notice.contains("⏎ back"),
         "the notice did not say how to retry: {notice}"
     );
 }
