@@ -56,6 +56,11 @@ const COMMIT_MESSAGE_MARKER: &str = "Write one meaningful git commit message";
 /// How the loop asks its model for a commit message when the commit tool call
 /// did not carry one.
 const COMMIT_MESSAGE_PROMPT: &str = "Write one meaningful git commit message for the changes described by the user. Reply with the commit message only: no code fences, no commentary, no surrounding quotes. The first line is a complete imperative sentence, capitalized, without a conventional prefix such as feat: or fix:, and no longer than 72 characters. When the change needs it, add a blank line and a short body saying what changed and why. If the work brings a branch into the repository, describe what the work does instead of writing only 'Merge branch ...'. Follow the repository's style and recent history when they are given.";
+/// How often a serving launch looks for work lines that were emptied while it
+/// was running. A line can empty without a row settling (the human withdraws
+/// or cancels its last row, or its branch is merged outside the runner), so
+/// the launch looks again instead of waiting for the next start.
+const SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
 fn wants_ask(c: &pearl_provider::Completion) -> bool {
     c.tool_calls.iter().any(|t| {
@@ -366,6 +371,9 @@ pub struct Runner<P: Provider> {
     last_fold: usize,
     /// The prediction for the request in flight, written onto its bill.
     pending_estimate: Option<pearl_cost::Estimate>,
+    /// Serializes worktree releases across the forked runners and the serving
+    /// sweeper, so two hands never ask git to remove the same worktree at once.
+    releases: Arc<std::sync::Mutex<()>>,
 }
 
 /// What one call to `step_task` did.
@@ -404,6 +412,7 @@ impl<P: Provider + Sync> Runner<P> {
             images_logged: std::collections::HashMap::new(),
             last_fold: 0,
             pending_estimate: None,
+            releases: Arc::new(std::sync::Mutex::new(())),
             meter: Meter::new(),
         }
     }
@@ -1038,6 +1047,7 @@ impl<P: Provider + Sync> Runner<P> {
             images_logged: std::collections::HashMap::new(),
             last_fold: 0,
             pending_estimate: None,
+            releases: Arc::clone(&self.releases),
         }
     }
 
@@ -1058,7 +1068,11 @@ impl<P: Provider + Sync> Runner<P> {
         let workers = (0..lanes.max(1))
             .map(|number| self.fork(number).with_claims(claims.clone()))
             .collect();
-        pearl_runtime::run_lanes(workers).await.map_err(line_error)
+        let ran = pearl_runtime::run_lanes(workers)
+            .await
+            .map_err(line_error)?;
+        sweep_serialized(&self.queue, &self.releases);
+        Ok(ran)
     }
 
     /// Serve the queue with several lines, waiting for new work between runs
@@ -1075,9 +1089,12 @@ impl<P: Provider + Sync> Runner<P> {
         let workers = (0..lanes.max(1))
             .map(|number| self.fork(number).with_claims(claims.clone()))
             .collect();
-        pearl_runtime::serve_lanes(workers, stop)
+        let sweeper = self.spawn_line_sweeper(&stop);
+        let result = pearl_runtime::serve_lanes(workers, stop)
             .await
-            .map_err(line_error)
+            .map_err(line_error);
+        sweeper.abort();
+        result
     }
 
     /// Run one task to completion: dispatch, ask the model, execute any tool
@@ -1360,15 +1377,40 @@ impl<P: Provider + Sync> Runner<P> {
     /// is provably in HEAD is finished whether an older snapshot remembered
     /// to call it owned or not.
     fn release_line(&mut self, line: NodeId) {
+        let _guard = self.releases.lock().unwrap_or_else(|e| e.into_inner());
         let Some(empty) = self.queue.empty_line(line) else {
             return;
         };
-        let repo = PathBuf::from(&empty.repo);
-        let path = PathBuf::from(&empty.path);
-        if pearl_git::worktree::release_line_worktree(&repo, &path, &empty.branch).unwrap_or(false)
-        {
-            self.queue.retire_empty_line(line);
-        }
+        let default_repo = self
+            .queue
+            .default_line_if_any()
+            .and_then(|id| self.queue.line(id))
+            .map(|line| line.repo)
+            .unwrap_or_default();
+        release_empty_line(&self.queue, &empty, &default_repo);
+    }
+
+    /// Keep the worktree of an empty merged line from waiting for the next
+    /// launch. The sweep runs on a timer while serving and after a one-shot
+    /// drain, so a line emptied by a cancel or a merge made outside the
+    /// runner is reclaimed as soon as git proves it safe.
+    fn spawn_line_sweeper(&self, stop: &watch::Receiver<bool>) -> tokio::task::JoinHandle<()> {
+        let queue = self.queue.clone();
+        let releases = Arc::clone(&self.releases);
+        let mut stop = stop.clone();
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(SWEEP_EVERY);
+            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                if *stop.borrow() {
+                    break;
+                }
+                tokio::select! {
+                    _ = stop.changed() => break,
+                    _ = every.tick() => sweep_serialized(&queue, &releases),
+                }
+            }
+        })
     }
 
     /// Settle a row in its line's worktree without committing what it wrote.
@@ -2604,8 +2646,65 @@ impl<P: Provider + Sync> Runner<P> {
     where
         P: Send + Sync + 'static,
     {
-        pearl_runtime::serve(self, stop).await
+        let sweeper = self.spawn_line_sweeper(&stop);
+        let result = pearl_runtime::serve(self, stop).await;
+        sweeper.abort();
+        result
     }
+}
+
+/// Retire every non-default work line outside a submodule's main line that
+/// holds no row and whose branch is already integrated into its repository.
+/// Numbered siblings of a submodule line are ordinary work lines and retire;
+/// the submodule's main line itself stays. Git is the judge: a missing branch,
+/// an ancestor branch, and a cherry-picked branch whose patch is already in
+/// HEAD all count as merged; a dirty checkout, an unmerged branch, or a
+/// worktree Pearl cannot prove safe is kept.
+///
+/// A launch runs this once at startup; the serving runner also runs it on a
+/// timer so a line emptied while the launch is running is reclaimed without a
+/// restart. Returns how many lines were retired.
+pub fn sweep_empty_lines(queue: &Queue) -> usize {
+    let default_repo = queue
+        .default_line_if_any()
+        .and_then(|id| queue.line(id))
+        .map(|line| line.repo)
+        .unwrap_or_default();
+    let mut retired = 0;
+    for line in queue.empty_lines() {
+        if release_empty_line(queue, &line, &default_repo) {
+            retired += 1;
+        }
+    }
+    retired
+}
+
+/// One sweep with the fleet's release lock held.
+fn sweep_serialized(queue: &Queue, releases: &std::sync::Mutex<()>) {
+    let _guard = releases.lock().unwrap_or_else(|e| e.into_inner());
+    sweep_empty_lines(queue);
+}
+
+/// Release one empty line's worktree and branch, then forget the line when git
+/// proves that safe. The queue's `empty_lines`/`empty_line` already refuse the
+/// default line, a submodule's main line, a line holding a row, and one with
+/// an unsettled merge; git refuses a dirty or unmerged checkout.
+fn release_empty_line(queue: &Queue, line: &pearl_core::Line, default_repo: &str) -> bool {
+    let repo = if line.repo.is_empty() {
+        default_repo
+    } else {
+        line.repo.as_str()
+    };
+    if repo.is_empty() {
+        return false;
+    }
+    let released = pearl_git::worktree::release_line_worktree(
+        Path::new(repo),
+        Path::new(&line.path),
+        &line.branch,
+    )
+    .unwrap_or(false);
+    released && queue.retire_empty_line(line.id).is_some()
 }
 
 /// Map log entries onto the wire conversation.

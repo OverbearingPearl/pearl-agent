@@ -357,3 +357,170 @@ async fn given_a_manual_line_when_its_work_merges_then_the_worktree_is_kept() {
     let _ = pearl_git::testkit::git_out(dir.path(), &["worktree", "remove", "--force", &path_text]);
     let _ = pearl_git::testkit::git_out(dir.path(), &["branch", "-D", "line-b"]);
 }
+
+#[rstest]
+#[tokio::test]
+async fn given_an_empty_merged_line_when_the_lines_are_served_then_the_line_is_retired() {
+    let dir = repo();
+    let mut runner = runner(&dir, Slow::default());
+    let queue = runner.queue.clone();
+    let path_b = worktree(&dir, "line-b");
+    std::fs::write(path_b.join("b.txt"), "line work").unwrap();
+    pearl_git::testkit::git(&path_b, &["add", "b.txt"]);
+    pearl_git::testkit::git(&path_b, &["commit", "-qm", "line work"]);
+    pearl_git::testkit::git(dir.path(), &["merge", "-q", "--no-edit", "line-b"]);
+    let line_b = queue.add_line(pearl_core::Line::new(
+        "line-b",
+        dir.path().to_string_lossy(),
+        path_b.to_string_lossy(),
+        "line-b",
+        &pearl_git::worktree::head_sha(dir.path()).unwrap_or_default(),
+        true,
+    ));
+
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let serving = tokio::spawn(async move { runner.serve_lanes(rx, 1).await });
+    let retired = tokio::time::timeout(Duration::from_secs(5), async {
+        while queue.has_line(line_b) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    tx.send(true).unwrap();
+    let result = serving.await.unwrap();
+
+    assert!(
+        retired.is_ok(),
+        "an empty line whose work had merged was not retired while serving"
+    );
+    assert!(
+        !path_b.exists(),
+        "the retired line's worktree stayed on disk"
+    );
+    result.unwrap();
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_line_emptied_while_serving_then_a_later_sweep_retires_it() {
+    let dir = repo();
+    let mut runner = runner(&dir, Slow::default());
+    let queue = runner.queue.clone();
+    let path_b = worktree(&dir, "line-b");
+    std::fs::write(path_b.join("b.txt"), "line work").unwrap();
+    pearl_git::testkit::git(&path_b, &["add", "b.txt"]);
+    pearl_git::testkit::git(&path_b, &["commit", "-qm", "line work"]);
+    pearl_git::testkit::git(dir.path(), &["merge", "-q", "--no-edit", "line-b"]);
+
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let serving = tokio::spawn(async move { runner.serve_lanes(rx, 1).await });
+    // Let the sweeper's first, immediate tick pass with nothing to reclaim, so
+    // only a later periodic tick can retire the line added afterwards.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let line_b = queue.add_line(pearl_core::Line::new(
+        "line-b",
+        dir.path().to_string_lossy(),
+        path_b.to_string_lossy(),
+        "line-b",
+        &pearl_git::worktree::head_sha(dir.path()).unwrap_or_default(),
+        true,
+    ));
+    let retired = tokio::time::timeout(Duration::from_secs(5), async {
+        while queue.has_line(line_b) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    tx.send(true).unwrap();
+    let result = serving.await.unwrap();
+
+    assert!(
+        retired.is_ok(),
+        "a line emptied while serving was not retired by the periodic sweep"
+    );
+    assert!(
+        !path_b.exists(),
+        "the retired line's worktree stayed on disk"
+    );
+    result.unwrap();
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_empty_dirty_and_unmerged_lines_when_served_then_only_the_clean_merged_one_retires() {
+    let dir = repo();
+    let mut runner = runner(&dir, Slow::default());
+    let queue = runner.queue.clone();
+    let base = pearl_git::worktree::head_sha(dir.path()).unwrap_or_default();
+
+    let clean_path = worktree(&dir, "line-clean");
+    std::fs::write(clean_path.join("clean.txt"), "clean work").unwrap();
+    pearl_git::testkit::git(&clean_path, &["add", "clean.txt"]);
+    pearl_git::testkit::git(&clean_path, &["commit", "-qm", "clean work"]);
+    pearl_git::testkit::git(dir.path(), &["merge", "-q", "--no-edit", "line-clean"]);
+    let clean = queue.add_line(pearl_core::Line::new(
+        "line-clean",
+        dir.path().to_string_lossy(),
+        clean_path.to_string_lossy(),
+        "line-clean",
+        &base,
+        true,
+    ));
+
+    let dirty_path = worktree(&dir, "line-dirty");
+    std::fs::write(dirty_path.join("dirty.txt"), "dirty work").unwrap();
+    pearl_git::testkit::git(&dirty_path, &["add", "dirty.txt"]);
+    pearl_git::testkit::git(&dirty_path, &["commit", "-qm", "dirty work"]);
+    pearl_git::testkit::git(dir.path(), &["merge", "-q", "--no-edit", "line-dirty"]);
+    std::fs::write(dirty_path.join("wip.txt"), "uncommitted").unwrap();
+    let dirty = queue.add_line(pearl_core::Line::new(
+        "line-dirty",
+        dir.path().to_string_lossy(),
+        dirty_path.to_string_lossy(),
+        "line-dirty",
+        &base,
+        true,
+    ));
+
+    let unmerged_path = worktree(&dir, "line-unmerged");
+    std::fs::write(unmerged_path.join("unmerged.txt"), "unmerged work").unwrap();
+    pearl_git::testkit::git(&unmerged_path, &["add", "unmerged.txt"]);
+    pearl_git::testkit::git(&unmerged_path, &["commit", "-qm", "unmerged work"]);
+    let unmerged = queue.add_line(pearl_core::Line::new(
+        "line-unmerged",
+        dir.path().to_string_lossy(),
+        unmerged_path.to_string_lossy(),
+        "line-unmerged",
+        &base,
+        true,
+    ));
+
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let serving = tokio::spawn(async move { runner.serve_lanes(rx, 1).await });
+    let retired = tokio::time::timeout(Duration::from_secs(5), async {
+        while queue.has_line(clean) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    // Let a second sweep pass before stopping, so the kept lines were really
+    // offered to git and refused rather than never examined.
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    tx.send(true).unwrap();
+    let result = serving.await.unwrap();
+
+    assert!(
+        retired.is_ok(),
+        "the clean empty merged line was not retired while serving"
+    );
+    assert!(!clean_path.exists(), "the retired line's worktree stayed");
+    assert!(
+        queue.has_line(dirty) && dirty_path.exists(),
+        "a dirty merged line was reclaimed while serving"
+    );
+    assert!(
+        queue.has_line(unmerged) && unmerged_path.exists(),
+        "an unmerged line was reclaimed while serving"
+    );
+    result.unwrap();
+}

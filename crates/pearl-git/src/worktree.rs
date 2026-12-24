@@ -865,9 +865,11 @@ pub fn commit_paths_with_links(
     if wanted.is_empty() {
         return Ok(CommitOutcome::Empty);
     }
-    // Ignored paths make `git add` fail, but that is the rare case: try the
-    // batch first and only ask `check-ignore` when git refuses it.
+    // Ignored and vanished paths make `git add` fail, but that is the rare
+    // case: try the batch first and only ask git which names are ignored or
+    // gone when it refuses the whole call.
     let mut ignored: Vec<String> = Vec::new();
+    let mut vanished: Vec<String> = Vec::new();
     loop {
         let mut add = vec!["add", "--"];
         add.extend(wanted.iter().copied());
@@ -875,24 +877,54 @@ pub fn commit_paths_with_links(
         if out.status.success() {
             break;
         }
-        if !ignored.is_empty() {
+        if !ignored.is_empty() || !vanished.is_empty() {
             return Err(failed("cannot stage the row's changes", &out));
         }
         let asked: Vec<String> = wanted.iter().map(|path| path.to_string()).collect();
         ignored = ignored_paths(root, &asked);
-        if ignored.is_empty() {
+        // A row can record a path and then delete it, leaving a name in its
+        // changed paths that is gone from disk. If git does not track that
+        // path, no `git add` can ever stage it and one such stale name would
+        // sink the whole commit. A deleted path git *does* track is a real
+        // deletion, so it stays in the batch and is committed as one.
+        let indexed = indexed_paths(root, &asked);
+        vanished = asked
+            .iter()
+            .filter(|path| {
+                if root.join(path.as_str()).symlink_metadata().is_ok() {
+                    return false;
+                }
+                // `git add -- dir/` stages a deleted tracked directory even
+                // though the directory is gone, so a trailing slash must not
+                // hide its indexed files from this check.
+                let dir = path.trim_end_matches('/');
+                !dir.is_empty()
+                    && !indexed
+                        .iter()
+                        .any(|known| known == dir || known.starts_with(&format!("{dir}/")))
+            })
+            .cloned()
+            .collect();
+        if ignored.is_empty() && vanished.is_empty() {
             return Err(failed("cannot stage the row's changes", &out));
         }
-        wanted.retain(|path| !ignored.iter().any(|i| i == path));
+        wanted.retain(|path| {
+            !ignored.iter().any(|i| i == path) && !vanished.iter().any(|v| v == path)
+        });
         if wanted.is_empty() {
-            // Every path the row named is one git refuses to track: saying the
-            // tree matches HEAD would tell the row its work is saved when
-            // nothing was.
-            return Err(io::Error::other(format!(
-                "nothing to commit: git ignores {} — work inside an ignored path is not \
-                 tracked and will not reach the branch",
-                ignored.join(", ")
-            )));
+            if !ignored.is_empty() {
+                // Every path the row named is one git refuses to track:
+                // saying the tree matches HEAD would tell the row its work is
+                // saved when nothing was.
+                return Err(io::Error::other(format!(
+                    "nothing to commit: git ignores {} — work inside an ignored path is not \
+                     tracked and will not reach the branch",
+                    ignored.join(", ")
+                )));
+            }
+            // Everything the row recorded no longer exists and was not tracked:
+            // there is nothing left for this commit to carry.
+            return Ok(CommitOutcome::Empty);
         }
     }
     let mut diff = vec!["diff", "--cached", "--name-only", "--"];
@@ -1005,6 +1037,28 @@ fn ignored_paths(root: &Path, paths: &[String]) -> Vec<String> {
     // 0 is "some are ignored", 1 is "none are"; anything else is a git that
     // could not answer, and `git add` is then the one that says what is wrong.
     if !matches!(out.status.code(), Some(0) | Some(1)) {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// The paths among `paths` that git already tracks in the index. A path that
+/// is gone from disk but still in the index is a deletion `git add` stages
+/// normally; a path that is gone and untracked is stale bookkeeping.
+fn indexed_paths(root: &Path, paths: &[String]) -> Vec<String> {
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let mut command = vec!["ls-files", "-z", "--"];
+    command.extend(paths.iter().map(String::as_str));
+    let Ok(out) = git(root, &command) else {
+        return Vec::new();
+    };
+    if !out.status.success() {
         return Vec::new();
     }
     String::from_utf8_lossy(&out.stdout)

@@ -277,6 +277,87 @@ fn given_only_an_ignored_path_when_committed_then_the_row_is_told_git_will_not_k
 }
 
 #[rstest]
+fn given_a_recorded_path_that_was_deleted_when_committed_then_the_rest_of_the_row_lands() {
+    let dir = repo();
+    std::fs::write(dir.path().join("a.txt"), "row work").unwrap();
+    // The row wrote a scratch file and removed it before committing, but its
+    // touched-path list still names it. `git add` rejects a pathspec that
+    // matches no file, so that stale name must not sink the commit.
+    let outcome = commit_paths(
+        dir.path(),
+        "main: row work",
+        &[String::from("a.txt"), String::from("gone.txt")],
+    )
+    .expect("a vanished path sank the row's commit");
+    let CommitOutcome::Committed { paths, .. } = outcome else {
+        panic!("expected a commit, got {outcome:?}");
+    };
+    assert_eq!(paths, ["a.txt"]);
+    assert_eq!(commit_count(dir.path()), 2);
+}
+
+#[rstest]
+fn given_only_a_recorded_path_that_was_deleted_when_committed_then_nothing_is_committed() {
+    let dir = repo();
+    let outcome = commit_paths(dir.path(), "main: nothing", &[String::from("gone.txt")])
+        .expect("a vanished path was reported as an error");
+    assert_eq!(outcome, CommitOutcome::Empty);
+    assert_eq!(commit_count(dir.path()), 1);
+}
+
+#[rstest]
+fn given_a_deleted_tracked_path_when_committed_then_the_deletion_lands() {
+    let dir = repo();
+    std::fs::remove_file(dir.path().join("a.txt")).unwrap();
+    let outcome = commit_paths(dir.path(), "main: remove a", &[String::from("a.txt")])
+        .expect("a deleted tracked path was skipped instead of committed");
+    let CommitOutcome::Committed { paths, .. } = outcome else {
+        panic!("expected a commit, got {outcome:?}");
+    };
+    assert_eq!(paths, ["a.txt"]);
+    assert_eq!(commit_count(dir.path()), 2);
+}
+
+#[rstest]
+fn given_a_deleted_tracked_path_beside_a_vanished_one_when_committed_then_the_deletion_lands() {
+    let dir = repo();
+    std::fs::remove_file(dir.path().join("a.txt")).unwrap();
+    let outcome = commit_paths(
+        dir.path(),
+        "main: remove a",
+        &[String::from("a.txt"), String::from("gone.txt")],
+    )
+    .expect("the vanished path sank a real deletion");
+    let CommitOutcome::Committed { paths, .. } = outcome else {
+        panic!("expected a commit, got {outcome:?}");
+    };
+    assert_eq!(paths, ["a.txt"]);
+    assert_eq!(commit_count(dir.path()), 2);
+}
+
+#[rstest]
+fn given_a_deleted_tracked_directory_with_a_trailing_slash_when_committed_then_the_deletions_land()
+{
+    let dir = repo();
+    std::fs::create_dir(dir.path().join("nested")).unwrap();
+    std::fs::write(dir.path().join("nested/b.txt"), "nested work").unwrap();
+    git(dir.path(), &["add", "nested/b.txt"]);
+    git(dir.path(), &["commit", "-qm", "nested work"]);
+    std::fs::remove_dir_all(dir.path().join("nested")).unwrap();
+    let outcome = commit_paths(
+        dir.path(),
+        "main: remove nested",
+        &[String::from("nested/")],
+    )
+    .expect("a deleted tracked directory was dropped instead of committed");
+    let CommitOutcome::Committed { paths, .. } = outcome else {
+        panic!("expected a commit, got {outcome:?}");
+    };
+    assert_eq!(paths, ["nested/b.txt"]);
+    assert_eq!(commit_count(dir.path()), 3);
+}
+
+#[rstest]
 fn given_a_merge_conflict_when_committed_then_the_paths_are_named_and_nothing_lands() {
     let dir = repo();
     git(dir.path(), &["checkout", "-q", "-b", "other"]);
