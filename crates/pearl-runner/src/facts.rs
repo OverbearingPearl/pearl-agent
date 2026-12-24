@@ -64,6 +64,7 @@ pub fn status(
     carried: u32,
     point: u32,
     spent: pearl_cost::Cost,
+    root: Option<&std::path::Path>,
     anchor: Option<&str>,
     asking_price: bool,
 ) -> String {
@@ -76,6 +77,9 @@ pub fn status(
         tokens(spent.down),
         spent.ms as f64 / 1000.0,
     );
+    if let Some(root) = root {
+        line.push_str(&format!(" | cwd {}", root.display()));
+    }
     if round == 1
         && let Some(anchor) = anchor
         && !anchor.is_empty()

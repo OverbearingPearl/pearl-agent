@@ -109,14 +109,14 @@ async fn given_repeated_large_reads_when_the_requests_are_compared_then_every_pr
             stable,
             "round {round} moved the cached prefix"
         );
+        let status = &pair[0].messages.last().unwrap().content;
         assert!(
-            pair[0]
-                .messages
-                .last()
-                .unwrap()
-                .content
-                .starts_with("[harness] turn"),
+            status.starts_with("[harness] turn"),
             "the status line does not sit at the tail"
+        );
+        assert!(
+            status.contains(&format!(" | cwd {}", dir.path().display())),
+            "the status line does not name the worktree: {status}"
         );
     }
 }

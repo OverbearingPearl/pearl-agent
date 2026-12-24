@@ -146,8 +146,9 @@
 | 0147 | [Why the fold point is fixed at three eighths of the window](0147-why-the-fold-point-is-fixed-at-three-eighths-of-the-window.md) | Accepted. Amends [57](0057-why-a-refusal-moves-the-fold-point.md) and [123](0123-why-the-working-budget-safe-folds-and-retries-are-runtime-guarantees.md). |
 | 0148 | [Why the fold point is the only context threshold](0148-why-the-fold-point-is-the-only-context-threshold.md) | Accepted. Extends [147](0147-why-the-fold-point-is-fixed-at-three-eighths-of-the-window.md). |
 | 0149 | [Let the queue cursor rest on line headers](0149-let-the-queue-cursor-rest-on-line-headers.md) | Accepted. Amends [135](0135-why-the-list-window-is-fixed-and-rows-are-cached-one-at-a-time.md) |
-| 0150 | [Read a small log view in one pass](0150-read-a-small-log-view-in-one-pass.md) | Accepted |
-| 0151 | [Trust a row's own commit when settling](0151-trust-a-row-s-own-commit-when-settling.md) | Accepted |
-| 0152 | [Let `a` land on the line the cursor named](0152-let-a-land-on-the-line-the-cursor-named.md) | Accepted. Amends [149](0149-let-the-queue-cursor-rest-on-line-headers.md) on what a key that adds a task may do to the line it names. |
+| 0150 | [Read a small log view in one pass](0150-read-a-small-log-view-in-one-pass.md) | Accepted. Extends [143](0143-why-replay-reads-the-log-in-one-plan.md) from |
+| 0151 | [Trust a row's own commit when settling](0151-trust-a-row-s-own-commit-when-settling.md) | Accepted. |
+| 0152 | [Let `a` land on the line the cursor named](0152-let-a-land-on-the-line-the-cursor-named.md) | Accepted. Amends [149](0149-let-the-queue-cursor-rest-on-line-headers.md) on |
 | 0153 | [Show the latest round's cache share on the status row](0153-show-the-latest-round-s-cache-share-on-the-status-row.md) | Accepted. |
+| 0154 | [Keep the commit prompt and status wording off the wire](0154-keep-the-commit-prompt-and-status-wording-off-the-wire.md) | Accepted. |
 

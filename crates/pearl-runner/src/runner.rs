@@ -523,19 +523,19 @@ impl<P: Provider + Sync> Runner<P> {
         ));
         specs.push(pearl_provider::ToolSpec::new(
             REQUEST_IMAGE,
-            "Ask the human to attach a picture when pixels are needed; the row waits for a picture or words.",
+            "Ask the human to attach a picture when pixels are needed.",
             serde_json::json!({"type":"object","properties":{"reason":{"type":"string"}},"required":["reason"]}),
         ));
         if self.surface.is_some() {
             specs.push(pearl_provider::ToolSpec::new(
                 SURFACE,
-                "Read the live PEARL surface: the frame on screen and the full report beyond the visible page (`part`: all, screen, report, list; default all).",
+                "Read PEARL's surface: frame on screen and full report (`part`: all, screen, report, list; default all).",
                 serde_json::json!({"type":"object","properties":{"part":{"type":"string","enum":["all","screen","report","list"]}}}),
             ));
         }
         specs.push(pearl_provider::ToolSpec::new(
             SKILL,
-            "Read a skill that the ground listed by name. The ground carries only each skill's name and what it does; call this with `name` when the work calls for one and its words come back in the answer.",
+            "Read a skill named in the ground; returns its full words.",
             serde_json::json!({"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}),
         ));
         specs
@@ -977,8 +977,7 @@ impl<P: Provider + Sync> Runner<P> {
             rounds as usize,
             format!(
                 "spend: {rounds} rounds have billed {} up, {} of it new -- the \
-                 rest was this conversation re-sent every round; if the row holds \
-                 more than one acceptance, split it into rows",
+                 rest was this conversation re-sent every round",
                 pearl_cost::tokens(node.cost.up),
                 pearl_cost::tokens(new as u32),
             ),
@@ -2022,6 +2021,7 @@ impl<P: Provider + Sync> Runner<P> {
                     self.read_view,
                     self.fold_at(),
                     self.queue.get(id).map(|n| n.cost).unwrap_or_default(),
+                    self.tools.as_ref().map(|t| t.root()),
                     anchor.as_deref(),
                     total_rounds == 1 && self.queue.plan(id).is_none(),
                 ),

@@ -977,22 +977,21 @@ workspace, which on the same log cost fifty rounds.
 A fold says what the window did to the task; the spend notice says what the task
 did to the window. A row whose rounds have billed a whole window upstream
 without settling carries `spend: 2 rounds have billed 1.2k up, 600 of it new --
-the rest was this conversation re-sent every round; if the row holds more than
-one acceptance, split it into rows` -- once per window crossing, not once
-per round, because a row in its fortieth round does not need the same sentence
-forty times, and never on a stretch's first round, because a row the human
-resumed was born billed and the notice it earned before is still on the row.
-The total is the provider's own count across the row's rounds, and most of it
-is the conversation carried into every request rather than the row's own
+the rest was this conversation re-sent every round` -- once per window crossing,
+not once per round, because a row in its fortieth round does not need the same
+sentence forty times, and never on a stretch's first round, because a row the
+human resumed was born billed and the notice it earned before is still on the
+row. The total is the provider's own count across the row's rounds, and most
+of it is the conversation carried into every request rather than the row's own
 appetite -- the notice names both numbers, because a total that read as the
 row's own spend would read as a lie to anyone who checked, and a total that
 read as work done would read as a result. `600 of it new` is the sum of what
 each round's bill said was not billed before (`Bill::added`), which is the
 only part of the number the row itself spent; on this repository's own log a
 row that stopped at 605.0k had added 33.9k, and the human reading that line
-was the one who worked it out by hand. The remedy named is the split
-itself -- several rows of work standing in one place is what ran past the
-window -- and the key that makes one is the help page's, not the report's.
+was the one who worked it out by hand. The notice reports the two numbers and
+stops there: what to do about a long row is the human's call, and the help
+page carries the keys that make a new line.
 
 One price arrives without the row asking for it. A page written by the row
 moves the head of the conversation, and a cache is a promise about prefixes,
@@ -1059,13 +1058,18 @@ own context. A fold stands in for rounds, never for the system statement: the
 runtime rules stay on the wire.
 
 Each request ends with a single ephemeral status line,
-`[harness] turn 3 | context 8.2k / 128k tokens`, and near the fold point that
-line says a `carry` page may be written. The status line is not stored, so the
-next request shares every stored message before it and pays only for the new
-tail.
+`[harness] turn 3/64 | context 8.2k / 48k fold | spent 12.4k up (94% cached)
+340 down, 8.1s | cwd /path/to/line-worktree`, and near the fold point that line
+says a `carry` page may be written. The `cwd` is the row's own worktree:
+the system statement names the launch root, which is not where a line's
+commands run, and without the path the model spent a round asking `pwd` and
+then prefixed every shell call with a `cd` it had to reconstruct. The status
+line is not stored, so the next request shares every stored message before it
+and pays only for the new tail; the path rides that tail because it must be
+repeated for every round the model has not seen it.
 
 Tool results are bounded once, at the edge of the wire, by
-`pearl_context::truncate_output`: the middle of a result over 12,000 characters
+`pearl_context::truncate_output`: the middle of a result over 1,500 characters
 is removed and the head and tail remain. The same result therefore projects to
 the same bytes on every replay, the log still keeps the whole text, and no
 round rewrites an older output to move a fold line. A request that carries the

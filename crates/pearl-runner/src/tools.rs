@@ -684,7 +684,7 @@ impl ToolRegistry {
             ),
             ToolSpec::new(
                 "search",
-                "Find literal text across the workspace as path:line:text; optional `path` (from the workspace root, or an absolute path inside it), `glob`, `ignore_case`. Discovery honours .gitignore and skips ignored directories; name a file directly to search it.",
+                "Find literal text across the workspace as path:line:text; optional `path`, `glob`, `ignore_case`. Honors .gitignore and skips ignored directories.",
                 json!({"type":"object","properties":{"text":{"type":"string"},"path":{"type":"string"},"glob":{"type":"string"},"ignore_case":{"type":"boolean"}},"required":["text"]}),
             ),
         ];
@@ -1067,17 +1067,17 @@ const BASH_ABOUT: &str = "Run a shell command in the workspace (cmd.exe on Windo
 #[cfg(not(windows))]
 const BASH_ABOUT: &str = "Run a shell command in the workspace (sh on Unix), confined by the sandbox policy. Returns its exit code and output.";
 
-/// What the commit tool tells the model about writing a message: the house
-/// prose prompt when the repository keeps one at `ci/commit-message-prompt.md`,
-/// and the built-in sentence when it does not.
+/// What the commit tool tells the model about writing a message. The full
+/// house prompt stays on disk and is read only when a commit is actually
+/// written, so its bytes are not resent in every request's tool schemas.
 fn commit_about(root: &Path) -> String {
-    let base = String::from(
-        "Commit the paths this row changed in its worktree; unrelated dirty or staged files are left alone. Omit `message` and Pearl writes one from the diff through the model, or pass `message` to override it. The message must match the repository's commit style.",
+    let mut base = String::from(
+        "Commit the paths this row changed in its worktree; unrelated dirty or staged files are left alone. Omit `message` and Pearl writes one from the diff through the model; pass `message` to override it. The message must match the repository's commit style.",
     );
-    match commit_style(root) {
-        Some(prompt) => format!("{base}\n\nWrite the message in this style:\n\n{prompt}"),
-        None => base,
+    if root.join("ci").join("commit-message-prompt.md").is_file() {
+        base.push_str(" The style lives in ci/commit-message-prompt.md.");
     }
+    base
 }
 
 /// The repository's own commit-message prose, when it keeps one.

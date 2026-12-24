@@ -149,3 +149,29 @@ async fn given_a_registered_runtime_file_when_a_file_tool_writes_then_it_is_refu
         "the runtime record changed"
     );
 }
+
+#[rstest]
+fn given_a_repository_commit_prompt_when_specs_are_built_then_the_prompt_body_stays_out_of_the_wire()
+ {
+    let work = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(work.path().join("ci")).unwrap();
+    let body = "THE HOUSE COMMIT PROSE THAT MUST NOT RIDE IN EVERY REQUEST";
+    std::fs::write(work.path().join("ci/commit-message-prompt.md"), body).unwrap();
+    let tools = ToolRegistry::new(work.path(), Policy::WorkspaceWrite);
+
+    let commit = tools
+        .specs()
+        .into_iter()
+        .find(|spec| spec.name == "commit")
+        .expect("the commit tool is offered");
+    assert!(
+        !commit.description.contains(body),
+        "the commit prompt was copied into the tool schema: {}",
+        commit.description
+    );
+    assert!(
+        commit.description.contains("ci/commit-message-prompt.md"),
+        "the schema does not name where the style lives: {}",
+        commit.description
+    );
+}
