@@ -203,9 +203,29 @@ pub fn line_checkout_ready(repo: &Path, path: &Path, branch: &str) -> bool {
     if common_git_dir(path) != Some(repo_common) {
         return false;
     }
-    discover(path)
+    let on_branch = discover(path)
         .and_then(|found| found.current_branch())
-        .is_some_and(|on| on == branch)
+        .is_some_and(|on| on == branch);
+    // A rebase leaves HEAD detached while it replays the branch's commits. The
+    // worktree is still that branch's, and repairing it would try to check the
+    // branch out a second time.
+    on_branch || rebasing_branch(path).is_some_and(|on| on == branch)
+}
+
+/// The branch a rebase in `dir` is replaying, when one is paused mid-way.
+fn rebasing_branch(dir: &Path) -> Option<String> {
+    let gitdir = checkout_git_dir(dir)?;
+    for state in ["rebase-merge", "rebase-apply"] {
+        let Ok(body) = std::fs::read_to_string(gitdir.join(state).join("head-name")) else {
+            continue;
+        };
+        if let Some(name) = body.trim().strip_prefix("refs/heads/") {
+            if !name.is_empty() {
+                return Some(name.to_string());
+            }
+        }
+    }
+    None
 }
 
 impl Repository {

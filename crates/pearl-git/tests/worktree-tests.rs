@@ -6,9 +6,10 @@
 
 use pearl_git::testkit::{commit_count, git, git_out, repo, repo_ignoring, worktree};
 use pearl_git::worktree::{
-    CommitOutcome, MergeOutcome, SyncOutcome, change_summary, commit_paths, commit_worktree,
-    conflict_paths, create_worktree, dirty_paths, discover, head_sha, in_merge, is_checkout,
-    line_checkout_ready, merge_into_main, release_line_worktree, require, sync_from_main,
+    CommitOutcome, MergeOutcome, SyncOutcome, abort_merge, change_summary, commit_paths,
+    commit_worktree, conflict_paths, create_worktree, dirty_paths, discover, head_sha, in_merge,
+    is_checkout, line_checkout_ready, merge_into_main, release_line_worktree, require,
+    sync_from_main,
 };
 use rstest::rstest;
 use std::path::{Path, PathBuf};
@@ -326,6 +327,33 @@ fn given_an_existing_line_checkout_when_a_worktree_is_created_then_it_is_reused(
         .expect("an existing checkout on the expected branch should be reused");
     assert_eq!(again, path);
     remove_worktree_for_test(&dir, &path, "line-same");
+}
+
+#[rstest]
+fn given_a_line_paused_mid_rebase_when_checked_then_it_is_still_ready() {
+    let dir = repo();
+    let path = create_worktree(dir.path(), "rebasing", "line-rebasing", "HEAD").unwrap();
+    std::fs::write(path.join("a.txt"), "line side").unwrap();
+    git(&path, &["commit", "-qam", "line work"]);
+    std::fs::write(dir.path().join("a.txt"), "main side").unwrap();
+    git(dir.path(), &["commit", "-qam", "main work"]);
+
+    let outcome = sync_from_main(&path, dir.path()).unwrap();
+    assert!(
+        matches!(outcome, SyncOutcome::Conflicts(_)),
+        "the fixture did not leave a conflicted rebase: {outcome:?}"
+    );
+    assert!(in_merge(&path), "the rebase left no merge state");
+    assert!(
+        line_checkout_ready(dir.path(), &path, "line-rebasing"),
+        "a line paused in its own rebase was taken for a stale checkout"
+    );
+    let reused = create_worktree(dir.path(), "rebasing", "line-rebasing", "HEAD")
+        .expect("repairing a line mid-rebase tried to check its branch out twice");
+    assert_eq!(reused, path);
+
+    abort_merge(&path).unwrap();
+    remove_worktree_for_test(&dir, &path, "line-rebasing");
 }
 
 #[rstest]
