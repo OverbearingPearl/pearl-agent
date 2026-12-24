@@ -4,7 +4,7 @@
 use crossterm::event::KeyCode;
 use pearl_core::{Line, Position, Queue, Request};
 use pearl_gwt::gwt;
-use pearl_ui::{App, Mode, key, screen};
+use pearl_ui::{App, Input, InputKind, Mode, key, screen};
 
 fn typed(app: &mut App, text: &str) {
     for c in text.chars() {
@@ -482,6 +482,54 @@ gwt! {
         assert!(
             !head.contains("cache 65%"),
             "the status row averaged the launch's rounds instead of naming the last: {head:?}"
+        );
+    }
+}
+
+gwt! {
+    given "a draft that opens with blank lines above its words"
+    when "the user sends it"
+    then "the queued task starts at the first word, not at a blank line" {
+        let mut app = bound_app();
+        app.handle_key(key(KeyCode::Char('a')));
+        app.mode = Mode::Input(Input::new(InputKind::Append, "\n\nhello world"));
+        app.handle_key(key(KeyCode::Enter));
+        let rows = app.queue.view();
+        let row = rows
+            .iter()
+            .find(|n| n.title.contains("hello world"))
+            .unwrap_or_else(|| panic!("the words were not placed: {rows:#?}"));
+        assert_eq!(
+            row.title, "hello world",
+            "the queued task kept the blank lines the draft opened with"
+        );
+        let drawn = screen(&app, 120, 24);
+        assert!(
+            drawn.contains("hello world"),
+            "the row folded to a bare ellipsis instead of its first word:\n{drawn}"
+        );
+        assert!(
+            !drawn.contains("↳ ◉ …") && !drawn.contains("↳ ● …"),
+            "the row folded to a bare ellipsis instead of its words:\n{drawn}"
+        );
+    }
+}
+
+gwt! {
+    given "a task whose stored title opens with a blank line"
+    when "the surface draws its row"
+    then "the folded subject is the first line that holds a word" {
+        let queue = Queue::new();
+        queue.append("\n\nstored title");
+        let app = App::new(queue);
+        let drawn = screen(&app, 120, 24);
+        assert!(
+            drawn.contains("stored title"),
+            "a stored title with a leading blank line folded to an empty subject:\n{drawn}"
+        );
+        assert!(
+            !drawn.contains("↳ …"),
+            "the row still folds to a bare ellipsis:\n{drawn}"
         );
     }
 }

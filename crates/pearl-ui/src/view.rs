@@ -1375,6 +1375,17 @@ pub fn worktree_mark(line: &pearl_core::Line) -> String {
     format!("⑂ line:{name}")
 }
 
+/// The first line that holds a word, not the first line of the string.
+///
+/// A title or a question that opens with a blank line -- stored before the
+/// commit started dropping those, or typed as a paste -- would otherwise fold
+/// to a bare `…` and hide the words it holds one line below.
+fn first_filled_line(text: &str) -> &str {
+    text.lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or_default()
+}
+
 fn row_view(node: &pearl_core::Node, width: usize, focus: Option<pearl_core::NodeId>) -> RowView {
     // The cursor cell is the only mark gutter: there is no `*` column, and
     // the cursor keeps column 0 whether it stands on a line header or on a
@@ -1414,12 +1425,9 @@ fn row_view(node: &pearl_core::Node, width: usize, focus: Option<pearl_core::Nod
     }
     if let (NodeState::AwaitingInput, Some(question)) = (node.state, &node.question) {
         tail.push_str("  ");
-        tail.push_str(&format!(
-            "? {}",
-            question.lines().next().unwrap_or_default()
-        ));
+        tail.push_str(&format!("? {}", first_filled_line(question)));
     }
-    let first = node.title.lines().next().unwrap_or_default().to_string();
+    let first = first_filled_line(&node.title).to_string();
     let shortened = node.title.lines().count() > 1;
     let title = if shortened {
         format!("{first}…")

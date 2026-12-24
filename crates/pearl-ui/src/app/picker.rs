@@ -953,7 +953,7 @@ impl App {
         // Take the staged bytes instead of cloning them: a draft may hold
         // megabytes of pictures and a commit should move them, not copy them.
         let mut pictures = std::mem::take(&mut input.pictures);
-        let mut text = input.draft.into_text();
+        let mut text = drop_leading_blank_lines(input.draft.into_text());
         let mut early: Vec<pearl_image::ImageRef> = Vec::new();
         let mut landed: Option<NodeId> = None;
         match kind {
@@ -1213,6 +1213,25 @@ impl App {
         }
         self.quit = true;
     }
+}
+
+/// Drop the blank lines a draft opens with.
+///
+/// A paste or a stray newline leaves the words a few rows down; the row's
+/// folded subject is read from the first line, and a blank first line folds to
+/// a bare `…`. Leading blanks are never the request, so they go on commit;
+/// the blank lines inside and after the words are the human's own layout and
+/// stay. A draft of nothing but blanks stays nothing, the way the queue reads
+/// it.
+fn drop_leading_blank_lines(text: String) -> String {
+    let mut cut = 0;
+    for line in text.split_inclusive('\n') {
+        if !line.trim().is_empty() {
+            break;
+        }
+        cut += line.len();
+    }
+    text[cut..].to_string()
 }
 
 /// The one-line subject a line row prints: the first line of the first row
