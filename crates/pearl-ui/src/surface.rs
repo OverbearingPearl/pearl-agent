@@ -593,18 +593,18 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
         },
     };
     let hint = match app.pick_kind {
-        Pick::Model => format!("{motion} move  ↵/1-9 pick  a add  e edit  d drop"),
+        Pick::Model => format!("{motion} move  ⏎/1-9 pick  a add  e edit  d drop"),
         Pick::Lines => {
-            format!("{motion} move  ↵/1-9 pick  m move  c copy  L new line")
+            format!("{motion} move  ⏎/1-9 pick  m move  c copy  L new line")
         }
         Pick::Effort => format!(
-            "{motion} move  ↵/1-9 pick  {}",
+            "{motion} move  ⏎/1-9 pick  {}",
             app.settings.dialect().describe()
         ),
-        Pick::Window => format!("{motion} move  ↵/1-9 pick  tokens before a fold"),
+        Pick::Window => format!("{motion} move  ⏎/1-9 pick  tokens before a fold"),
         Pick::Endpoint(row) => match row.and_then(|n| app.settings.candidates().get(n).cloned()) {
-            Some(c) => format!("for {}  {motion} move  ↵/1-9 pick", c.label()),
-            None => format!("for a new row  {motion} move  ↵/1-9 pick"),
+            Some(c) => format!("for {}  {motion} move  ⏎/1-9 pick", c.label()),
+            None => format!("for a new row  {motion} move  ⏎/1-9 pick"),
         },
     };
     let room = content.height.saturating_sub(2) as usize;
@@ -659,7 +659,7 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
     frame.render_widget(Paragraph::new(body), body_area);
 
     let close = format!("{} close", app.close_label());
-    let left = app.notice.as_deref().unwrap_or("1-9 pick  ↵ choose");
+    let left = app.notice.as_deref().unwrap_or("1-9 pick  ⏎ choose");
     frame.render_widget(
         Paragraph::new(card_footer(Some(left), &close, width)),
         foot_area,

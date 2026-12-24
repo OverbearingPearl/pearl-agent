@@ -827,7 +827,7 @@ impl App {
     pub(super) fn draft_refusal(&self) -> Option<&'static str> {
         match &self.mode {
             Mode::Input(input) if input.focused => None,
-            Mode::Input(_) => Some("the draft is put down: Enter back to it"),
+            Mode::Input(_) => Some("the draft is put down: â back to it"),
             Mode::Normal => Some("no draft open: press s on the row first"),
         }
     }
@@ -883,9 +883,9 @@ impl App {
             }
         }
         self.notice = Some(String::from(if words {
-            "the draft is kept: Enter back to it, ␛ drops it"
+            "the draft is kept: â back to it, ␛ drops it"
         } else {
-            "the question waits: Enter back to it, ␛ drops it"
+            "the question waits: â back to it, ␛ drops it"
         }));
     }
 
@@ -1014,7 +1014,7 @@ impl App {
                     true => String::from(
                         "the move is in the line after your words: ⏎ sends it, ␛ drops the line",
                     ),
-                    false => String::from("the move is in the draft: Enter back to it, ␛ drops it"),
+                    false => String::from("the move is in the draft: â back to it, ␛ drops it"),
                 });
             }
             Mode::Input(_) => {
@@ -1083,7 +1083,7 @@ impl App {
             return None;
         };
         if !input.focused {
-            return Some(String::from("Enter to return"));
+            return Some(String::from("â to return"));
         }
         let query = match self.settings.keys() {
             Keys::Plain => self.plain.query(),

@@ -649,7 +649,7 @@ impl App {
     pub(super) fn prompt(&mut self, kind: InputKind) {
         if matches!(self.mode, Mode::Input(_)) {
             self.notice = Some(String::from(
-                "a draft is open: Enter back to it, or ␛ to drop it",
+                "a draft is open: â back to it, or ␛ to drop it",
             ));
             return;
         }
@@ -691,12 +691,10 @@ impl App {
             return;
         }
         let said = match (text.trim().is_empty(), pictures.is_empty()) {
-            (true, false) => "the pictures are kept as a new task: Enter back, ⏎ adds it",
-            (false, true) => "the words are kept as a new task: Enter back, ⏎ adds it",
-            (false, false) => {
-                "the words and pictures are kept as a new task: Enter back, ⏎ adds it"
-            }
-            (true, true) => "the draft is kept as a new task: Enter back, ⏎ adds it",
+            (true, false) => "the pictures are kept as a new task: â back, ⏎ adds it",
+            (false, true) => "the words are kept as a new task: â back, ⏎ adds it",
+            (false, false) => "the words and pictures are kept as a new task: â back, ⏎ adds it",
+            (true, true) => "the draft is kept as a new task: â back, ⏎ adds it",
         };
         self.keep_draft_at(InputKind::Append, line, text, pictures);
         self.note_after(said);
@@ -709,9 +707,9 @@ impl App {
     /// task, and `Esc` still lets them go.
     pub(super) fn keep_draft(&mut self, kind: InputKind, text: String, pictures: Vec<StagedImage>) {
         let said = match (text.trim().is_empty(), pictures.is_empty()) {
-            (true, _) => "the pictures are kept: Enter back to them",
-            (false, true) => "the words are kept: Enter back to them",
-            (false, false) => "the words and pictures are kept: Enter back to them",
+            (true, _) => "the pictures are kept: â back to them",
+            (false, true) => "the words are kept: â back to them",
+            (false, false) => "the words and pictures are kept: â back to them",
         };
         self.keep_draft_saying(kind, None, text, pictures, said);
     }
@@ -726,9 +724,9 @@ impl App {
         pictures: Vec<StagedImage>,
     ) {
         let said = match (text.trim().is_empty(), pictures.is_empty()) {
-            (true, _) => "the pictures are kept: Enter back to them",
-            (false, true) => "the words are kept: Enter back to them",
-            (false, false) => "the words and pictures are kept: Enter back to them",
+            (true, _) => "the pictures are kept: â back to them",
+            (false, true) => "the words are kept: â back to them",
+            (false, false) => "the words and pictures are kept: â back to them",
         };
         self.keep_draft_saying(kind, line, text, pictures, said);
     }
@@ -854,7 +852,7 @@ impl App {
         // already open owns the keys -- the line is still made and said, and
         // the caret stays where the human left it.
         if matches!(self.mode, Mode::Input(_)) {
-            self.note_after("a draft is open: Enter back to it, or ␛ to drop it");
+            self.note_after("a draft is open: â back to it, or ␛ to drop it");
         } else {
             self.prompt(InputKind::Append);
         }
@@ -970,14 +968,14 @@ impl App {
                 if text.trim().is_empty() && !pictures.is_empty() {
                     let verb = if append { "append" } else { "insert" };
                     self.notice = Some(format!(
-                        "{verb}: a new task needs words -- the pictures are kept: Enter back to them"
+                        "{verb}: a new task needs words -- the pictures are kept: â back to them"
                     ));
                     self.keep_draft_saying(
                         kind,
                         opened_on,
                         text,
                         pictures,
-                        "the pictures are kept: Enter back to them",
+                        "the pictures are kept: â back to them",
                     );
                     return;
                 }
@@ -1045,7 +1043,7 @@ impl App {
                         }
                         Err(why) => {
                             let pictures = std::mem::take(&mut pictures);
-                            let said = "the answer is kept: Enter back to it";
+                            let said = "the answer is kept: â back to it";
                             self.notice = Some(format!("{why} -- {said}"));
                             self.keep_draft_saying(
                                 InputKind::Answer(id),
