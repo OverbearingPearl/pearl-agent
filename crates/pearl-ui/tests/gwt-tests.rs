@@ -47,6 +47,27 @@ gwt! {
 }
 
 gwt! {
+    given "only the default line exists and a task sits on it"
+    when "the user looks at the queue"
+    then "the line header and the overview strip are drawn the same as for many lines" {
+        let mut app = bound_app();
+        app.handle_key(key(KeyCode::Char('a')));
+        typed(&mut app, "hello");
+        let drawn = screen(&app, 140, 32);
+        assert_eq!(app.queue.lines().len(), 1, "the story needs a single line");
+        assert!(
+            drawn.contains("▾ ⑂ line:rust"),
+            "no group header for the only line:\n{drawn}"
+        );
+        let overview = drawn
+            .lines()
+            .find(|line| line.contains("lines ") && line.contains("line:") && !line.contains("view:"))
+            .unwrap_or_else(|| panic!("no overview strip for the only line:\n{drawn}"));
+        assert!(overview.contains("line:rust"), "overview lacks the only line: {overview}");
+    }
+}
+
+gwt! {
     given "a task touches a submodule before the user knew it needed its own line"
     when "the user adds it from the superproject line"
     then "the row stays on the line under the cursor and the surface invents no line" {
