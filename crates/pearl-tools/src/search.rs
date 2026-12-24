@@ -36,6 +36,10 @@ pub struct Found {
     pub total: usize,
     /// How many files were read.
     pub files: usize,
+    /// Entries the walk skipped because the scope hides them.
+    pub skipped: usize,
+    /// Whether the explicitly named `path` was itself hidden by the scope.
+    pub within_hidden: bool,
 }
 
 /// Whether a pattern is text this can search, and what it means.
@@ -130,6 +134,17 @@ pub fn lines_with_scope(
         None => root.to_path_buf(),
     };
     let mut found = Found::default();
+    // A named file is still read (the scope governs the walk, not a direct
+    // request), but a named directory is a walk and obeys the scope. Say so
+    // rather than silently reporting zero files searched.
+    if within.is_some() && start.is_dir() {
+        let rel = start.strip_prefix(root).unwrap_or(&start);
+        if scope.hidden(rel) {
+            found.skipped = 1;
+            found.within_hidden = true;
+            return Ok(found);
+        }
+    }
     let mut held = 0usize;
     let mut stack = vec![start];
     while let Some(dir) = stack.pop() {
@@ -155,12 +170,15 @@ pub fn lines_with_scope(
         for path in paths {
             let rel = path.strip_prefix(root).unwrap_or(&path);
             if path.is_dir() {
-                if !scope.hidden(rel) {
+                if scope.hidden(rel) {
+                    found.skipped += 1;
+                } else {
                     stack.push(path);
                 }
                 continue;
             }
             if scope.hidden(rel) {
+                found.skipped += 1;
                 continue;
             }
             if names.is_some_and(|glob| !named(&path, glob)) {

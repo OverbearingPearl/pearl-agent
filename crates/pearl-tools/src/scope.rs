@@ -29,11 +29,31 @@ const SKIP_DIRS: &[&str] = &[
 /// child's copy of a tree, or a directory that is not a checkout at all.
 const OS_STATE: &[&str] = &[".DS_Store", "Thumbs.db", "ehthumbs.db", "desktop.ini"];
 
+/// Whether a name belongs to PEARL's own scratch or runtime state. These
+/// files change while a row runs and are never the row's work, so discovery
+/// hides them even where git's rules do not reach and even when the human
+/// names an exception: `.pearl-*` is scratch, and the `pearl-*` records are
+/// the conversation log, its lock, index, queue journal and failure record.
+pub fn pearl_runtime(name: &str) -> bool {
+    name.starts_with(".pearl-")
+        || matches!(
+            name,
+            "pearl-log.jsonl"
+                | "pearl-log.lock"
+                | "pearl-log.jsonl.idx"
+                | "pearl-state.jsonl"
+                | "pearl-round-failures.jsonl"
+        )
+        || (name.starts_with("pearl-log.before-fresh.") && name.ends_with(".jsonl"))
+        || (name.starts_with("pearl-")
+            && (name.ends_with(".jsonl.idx") || name.ends_with(".jsonl.state")))
+}
+
 /// Whether a name is machinery rather than work. Kept here so discovery,
 /// baselines, copies and landings share one answer instead of each carrying
 /// a copy of the lists.
 pub fn skip_name(name: &str) -> bool {
-    SKIP_DIRS.contains(&name) || OS_STATE.contains(&name)
+    SKIP_DIRS.contains(&name) || OS_STATE.contains(&name) || pearl_runtime(name)
 }
 
 /// Whether a directory is machinery rather than work: a skipped name, or any
@@ -41,6 +61,10 @@ pub fn skip_name(name: &str) -> bool {
 pub fn skip_dir(path: &Path, name: &str) -> bool {
     skip_name(name) || path.join("CACHEDIR.TAG").is_file()
 }
+
+/// A file's size and modification time, enough to tell whether an ignore file
+/// changed since git was last asked.
+type FileStamp = (u64, u128);
 
 #[derive(Debug, Default)]
 struct Inner {
@@ -50,9 +74,15 @@ struct Inner {
     /// worktree can tell whether it needs to refresh without reading or
     /// allocating the exception set.
     generation: u64,
-    /// Ignored paths last read from git, by root. A changed `.gitignore`
-    /// only costs one fresh read at the next discovery.
+    /// Ignored paths last read from git, by root.
     ignored: HashMap<PathBuf, HashSet<PathBuf>>,
+    /// The files whose movement invalidates `ignored`: the workspace root
+    /// (so a newly created file or directory is seen), `.gitignore` and the
+    /// repository's `info/exclude`, with the stamp each had when git ran.
+    watch: HashMap<PathBuf, Vec<(PathBuf, FileStamp)>>,
+    /// Exact files PEARL writes for itself, relative to the root. Kept out of
+    /// discovery regardless of git's rules or a human exception.
+    hidden: HashSet<PathBuf>,
 }
 
 /// A handle, like the queue: the surface names exceptions and the tools read
@@ -113,12 +143,67 @@ impl Scope {
         if rel.starts_with(".git") {
             return Err(String::from(".git is not part of the workspace's work"));
         }
+        if rel
+            .components()
+            .any(|c| c.as_os_str().to_str().is_some_and(pearl_runtime))
+        {
+            return Err(String::from(
+                "Pearl's own scratch and runtime files are not workspace work",
+            ));
+        }
         let mut guard = self.lock();
+        if guard.hidden.iter().any(|h| rel == *h || rel.starts_with(h)) {
+            return Err(String::from(
+                "Pearl's own scratch and runtime files are not workspace work",
+            ));
+        }
         if guard.exceptions.insert(rel.clone()) {
             guard.generation = guard.generation.wrapping_add(1);
         }
         guard.ignored.remove(&self.root);
+        guard.watch.remove(&self.root);
         Ok(format!("{} is in scope now", rel.display()))
+    }
+
+    /// Keep one of PEARL's own runtime files out of discovery, whatever git
+    /// says and whatever exception the human adds. The caller names the file
+    /// the log actually uses, which may not follow the default `pearl-*` name
+    /// when a launch points the store somewhere else. A path outside this
+    /// scope is ignored.
+    pub fn hide(&self, path: impl AsRef<Path>) {
+        let path = path.as_ref();
+        let full = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            self.root.join(path)
+        };
+        let rel = full
+            .strip_prefix(&self.root)
+            .ok()
+            .and_then(Self::relative)
+            .or_else(|| {
+                let parent = full.parent()?;
+                let real = std::fs::canonicalize(parent).ok()?;
+                let rel = real
+                    .join(full.file_name()?)
+                    .strip_prefix(&self.root)
+                    .ok()?
+                    .to_path_buf();
+                Self::relative(&rel)
+            });
+        if let Some(rel) = rel {
+            self.lock().hidden.insert(rel);
+        }
+    }
+
+    /// Drop git's cached answer so the next discovery reads the tree again.
+    /// Called after a tool changes the tree: a new ignored file inside a
+    /// directory moves neither the root nor `.gitignore`'s stamp, so the
+    /// watch alone would not notice it.
+    pub fn invalidate(&self) {
+        let mut guard = self.lock();
+        guard.ignored.remove(&self.root);
+        guard.watch.remove(&self.root);
     }
 
     /// The exceptions as the human reads them, in a stable order.
@@ -156,7 +241,13 @@ impl Scope {
     /// files, `.git/info/exclude` and the global excludes, which a hand
     /// rolled parser would have to grow to know as well.
     fn refresh(&self, guard: &mut Inner) {
-        if guard.ignored.contains_key(&self.root) {
+        let fresh = guard.ignored.contains_key(&self.root)
+            && guard.watch.get(&self.root).is_some_and(|watch| {
+                watch
+                    .iter()
+                    .all(|(path, before)| file_stamp(path) == *before)
+            });
+        if fresh {
             return;
         }
         let mut set = HashSet::new();
@@ -187,6 +278,9 @@ impl Scope {
             }
         }
         guard.ignored.insert(self.root.clone(), set);
+        guard
+            .watch
+            .insert(self.root.clone(), watch_paths(&self.root));
     }
 
     /// Whether a relative path is outside discovery. A relative path is
@@ -195,7 +289,18 @@ impl Scope {
         let Some(rel) = Self::relative(rel) else {
             return true;
         };
+        // PEARL's own files are never work, whatever git says and whatever
+        // exception the human adds; this check runs before exceptions.
+        if rel
+            .components()
+            .any(|c| c.as_os_str().to_str().is_some_and(pearl_runtime))
+        {
+            return true;
+        }
         let mut guard = self.lock();
+        if guard.hidden.iter().any(|h| rel == *h || rel.starts_with(h)) {
+            return true;
+        }
         if guard.exceptions.iter().any(|e| related(e, &rel)) {
             return false;
         }
@@ -220,4 +325,52 @@ impl Scope {
 /// and naming a file must let the walk reach its parent.
 fn related(a: &Path, b: &Path) -> bool {
     a == b || a.starts_with(b) || b.starts_with(a)
+}
+
+fn file_stamp(path: &Path) -> FileStamp {
+    match std::fs::metadata(path) {
+        Ok(meta) => {
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            (meta.len(), mtime)
+        }
+        Err(_) => (0, 0),
+    }
+}
+
+/// The files whose movement makes a cached `git status --ignored` stale: the
+/// root itself (a new ignored file changes its mtime), `.gitignore`, and the
+/// repository's `info/exclude`. Nested `.gitignore` edits are not watched;
+/// they are rare enough that a fresh scope or an exception picks them up.
+fn watch_paths(root: &Path) -> Vec<(PathBuf, FileStamp)> {
+    let mut paths = vec![root.to_path_buf(), root.join(".gitignore")];
+    let mut add_exclude = |dir: &Path| {
+        let exclude = dir.join("info").join("exclude");
+        if exclude.is_file() && !paths.contains(&exclude) {
+            paths.push(exclude);
+        }
+    };
+    add_exclude(&root.join(".git"));
+    if let Ok(said) = std::fs::read_to_string(root.join(".git")) {
+        if let Some(rest) = said.trim().strip_prefix("gitdir:") {
+            let dir = PathBuf::from(rest.trim());
+            let dir = if dir.is_absolute() {
+                dir
+            } else {
+                root.join(dir)
+            };
+            add_exclude(&dir);
+        }
+    }
+    paths
+        .into_iter()
+        .map(|path| {
+            let stamp = file_stamp(&path);
+            (path, stamp)
+        })
+        .collect()
 }

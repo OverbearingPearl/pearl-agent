@@ -242,14 +242,29 @@ impl Tool for SearchTool<'_> {
             &self.scope,
         )?;
         if found.total == 0 {
+            if found.within_hidden {
+                let named = within.as_deref().unwrap_or_default();
+                return Ok(ToolOutput::ok(format!(
+                    "{named:?} is outside discovery: it is git-ignored or operational; \
+                     press X at the surface to include a path, or name a file inside it"
+                )));
+            }
             let among = match &names {
                 Some(glob) => format!(" in files named {glob:?}"),
                 None => String::new(),
             };
-            return Ok(ToolOutput::ok(format!(
+            let mut said = format!(
                 "no lines contain {pattern:?}{among} ({} files searched)",
                 found.files
-            )));
+            );
+            if found.skipped > 0 {
+                said.push_str(&format!(
+                    "; {} hidden path{} skipped by the scope (name a file directly, or press X to include a path)",
+                    found.skipped,
+                    if found.skipped == 1 { "" } else { "s" }
+                ));
+            }
+            return Ok(ToolOutput::ok(said));
         }
         let mut out = found.hits.join("\n");
         out.push('\n');

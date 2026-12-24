@@ -59,7 +59,15 @@ Discovery is one scope shared by the surface and the runner:
 - an explicitly named file can still be read and edited; the scope governs
   what is found, not what a person or the model asked for by name;
 - `.git` cannot be named as an exception: a keyboard key does not open the
-  vault of version control.
+  vault of version control;
+- pearl's own runtime and scratch files (`.pearl-*` and the `pearl-*` records)
+  are hidden whatever git says and whatever exception is named, so a search
+  cannot land in the conversation log or a shell capture;
+- a named directory outside discovery is reported as such rather than looking
+  like an empty search, and a walk that skips hidden paths says how many it
+  skipped;
+- `X` is shown in the bottom legend and in the `?` key screen, not only on its
+  own prompt.
 
 ## Consequences
 
@@ -69,7 +77,8 @@ each exception visible, so a reader can tell what the agent can discover
 without reading the code. A shell command can still walk anything the sandbox
 permits; this decision bounds pearl's tools, not the child process.
 
-Cost: one `git status` per scope refresh, paid once per search or capture and
-cached until an exception changes; and the discovery rule is now state shared
-by two handles, so a future walker that walks the tree without asking the
-scope reopens this decision.
+Cost: one `git status` per scope refresh, cached until `.gitignore`, the root
+or `info/exclude` moves, an exception changes, or a tree-changing tool asks
+for a fresh read; and the discovery rule is now state shared by two handles,
+so a future walker that walks the tree without asking the scope reopens this
+decision.
