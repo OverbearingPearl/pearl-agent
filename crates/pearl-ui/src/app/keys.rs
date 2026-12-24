@@ -476,7 +476,6 @@ impl App {
                 self.flash.flash("model");
             }
             KeyCode::Char('M') => self.open_picker(Pick::Model),
-            KeyCode::Char('E') => self.open_picker(Pick::Effort),
             KeyCode::Char('w') => {
                 self.flash.flash("window");
                 let was = self.settings.window();
@@ -488,7 +487,6 @@ impl App {
                     ));
                 }
             }
-            KeyCode::Char('W') => self.open_picker(Pick::Window),
             KeyCode::Char('t') => {
                 self.flash.flash("ttl");
                 let was = self.settings.ttl();

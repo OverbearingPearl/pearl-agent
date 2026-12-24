@@ -425,16 +425,16 @@ fn styled_header(text: &str, flash: &pearl_tui::Flash, over: bool) -> Line<'stat
             ratatui::style::Style::default()
         };
         let flashing = (item.contains("(m|M)") && flash.is_active("model"))
-            || (item.contains("(e|E)") && flash.is_active("effort"))
+            || (item.contains("(e)") && flash.is_active("effort"))
             || (item.ends_with("(A)") && flash.is_active("flow"))
-            || (item.contains("(w|W)") && flash.is_active("window"))
+            || (item.contains("(w)") && flash.is_active("window"))
             || (item.contains("(t)") && flash.is_active("ttl"))
             || (item.ends_with("(\\)") && flash.is_active("keys"));
         if flashing {
             spans.push(Span::styled(item.to_string(), style::marked()));
         } else if loud {
             push_loud(&mut spans, item);
-        } else if over && item.contains("(w|W)") {
+        } else if over && item.contains("(w)") {
             push_over_window(&mut spans, item, base);
         } else {
             push_hint(&mut spans, item, base);
@@ -443,7 +443,7 @@ fn styled_header(text: &str, flash: &pearl_tui::Flash, over: bool) -> Line<'stat
     Line::from(spans)
 }
 
-/// The key hint at the end of a reading (`(m|M)`, `(w|W)`, `(\)`) is
+/// The key hint at the end of a reading (`(m|M)`, `(w)`, `(\)`) is
 /// furniture: the value is what the eye reads, the parenthesis is what the
 /// hand reaches for.
 /// Whether a `mem` item has left the band, in megabytes: the number the item
@@ -585,8 +585,6 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
     let title = match app.pick_kind {
         Pick::Model => "models",
         Pick::Lines => "lines",
-        Pick::Effort => "effort",
-        Pick::Window => "window",
         Pick::Endpoint(row) => match row {
             Some(_) => "address",
             None => "new address",
@@ -597,11 +595,6 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
         Pick::Lines => {
             format!("{motion} move  ⏎/1-9 pick  m move  c copy  L new line")
         }
-        Pick::Effort => format!(
-            "{motion} move  ⏎/1-9 pick  {}",
-            app.settings.dialect().describe()
-        ),
-        Pick::Window => format!("{motion} move  ⏎/1-9 pick  tokens before a fold"),
         Pick::Endpoint(row) => match row.and_then(|n| app.settings.candidates().get(n).cloned()) {
             Some(c) => format!("for {}  {motion} move  ⏎/1-9 pick", c.label()),
             None => format!("for a new row  {motion} move  ⏎/1-9 pick"),

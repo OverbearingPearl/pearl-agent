@@ -15,25 +15,6 @@ impl App {
     /// two keys disagree about what the setting can be.
     pub fn picker_rows(&self) -> Vec<String> {
         match self.pick_kind {
-            Pick::Effort => {
-                let refused = self.settings.refused();
-                let dialect = self.settings.dialect();
-                let mut rows = vec![String::from("auto")];
-                for rung in Effort::ladder() {
-                    let mut row = rung.as_str().to_string();
-                    if refused.contains(rung) {
-                        row.push_str("   (this endpoint refused it)");
-                    } else if !dialect.says(*rung) {
-                        row.push_str("   (this endpoint has no setting for this strength)");
-                    }
-                    rows.push(row);
-                }
-                rows
-            }
-            Pick::Window => Settings::windows()
-                .iter()
-                .map(|w| format!("{}k", w / 1000))
-                .collect(),
             Pick::Lines => {
                 let lines = self.queue.lines();
                 let launch_root = {
@@ -263,21 +244,6 @@ impl App {
                 .iter()
                 .position(|c| *c == self.settings.chosen())
                 .unwrap_or(0),
-            Pick::Effort => match self.settings.effort() {
-                None => 0,
-                Some(now) => Effort::ladder()
-                    .iter()
-                    .position(|rung| *rung == now)
-                    .map(|at| at + 1)
-                    .unwrap_or(0),
-            },
-            Pick::Window => {
-                let now = self.settings.window();
-                Settings::windows()
-                    .iter()
-                    .position(|w| *w == now)
-                    .unwrap_or(0)
-            }
             // The cursor starts on the line new tasks go to. Asking
             // target_line() here keeps the mark and the cursor agreeing.
             Pick::Lines => {
@@ -327,8 +293,6 @@ impl App {
     fn picker_row_count(&self) -> usize {
         match self.pick_kind {
             Pick::Model => self.settings.candidates().len(),
-            Pick::Effort => 1 + Effort::ladder().len(),
-            Pick::Window => Settings::windows().len(),
             Pick::Lines => self.queue.line_count(),
             Pick::Endpoint(_) => self.endpoint_choices().len() + 1,
         }
@@ -453,8 +417,6 @@ impl App {
             }
             KeyCode::Esc | KeyCode::Char('q') if bare => self.picker = None,
             KeyCode::Char('M') if bare && self.pick_kind == Pick::Model => self.picker = None,
-            KeyCode::Char('E') if bare && self.pick_kind == Pick::Effort => self.picker = None,
-            KeyCode::Char('W') if bare && self.pick_kind == Pick::Window => self.picker = None,
             _ => {}
         }
     }
@@ -497,20 +459,6 @@ impl App {
         self.notice = None;
         let said = match self.pick_kind {
             Pick::Model => self.settings.choose(at + 1).map(|_| String::new()),
-            Pick::Effort => {
-                let word = match at {
-                    0 => "auto",
-                    n => Effort::ladder()
-                        .get(n - 1)
-                        .map(|rung| rung.as_str())
-                        .unwrap_or("auto"),
-                };
-                self.settings.apply(&format!("effort {word}"))
-            }
-            Pick::Window => {
-                let size = Settings::windows().get(at).copied().unwrap_or(0);
-                self.settings.apply(&format!("window {size}"))
-            }
             Pick::Lines => {
                 if let Some(line) = self.queue.lines().into_iter().nth(at) {
                     // The cursor moves to the line's header. From there `a`

@@ -16,7 +16,7 @@ use crate::draft;
 use pearl_core::{NodeId, NodeState, Position, Queue, QueueError, Request, RowsShown};
 use pearl_gauge::Gauge;
 use pearl_price::Card;
-use pearl_settings::{Effort, Keys, Settings};
+use pearl_settings::{Keys, Settings};
 use pearl_terminal::{Encoding as TerminalEncoding, Support, Terminal};
 use pearl_text::{Buffer, Code, Command, Encoding, Key, KeyMap, Outcome, Plain};
 use pearl_tools::Scope;
@@ -602,19 +602,19 @@ const VERBS: &[Verb] = &[
     },
     Verb {
         group: "set",
-        keys: "e|E",
+        keys: "e",
         row: None,
         tail: false,
-        en: "walk how hard the model thinks, or pick a level from the list; auto lets the task decide",
-        zh: "在思考档位之间走，或从清单里挑一个；auto 表示由任务自己决定",
+        en: "walk how hard the model thinks; auto lets the task decide",
+        zh: "在思考档位之间走；auto 表示由任务自己决定",
     },
     Verb {
         group: "set",
-        keys: "w|W",
+        keys: "w",
         row: None,
         tail: false,
-        en: "walk the context window sizes, or pick one from the list; a smaller window folds its history sooner",
-        zh: "在上下文窗口大小之间走，或从清单里挑一个；窗口越小，历史越早被压缩",
+        en: "walk the context window sizes; a smaller window folds its history sooner",
+        zh: "在上下文窗口大小之间走；窗口越小，历史越早被压缩",
     },
     Verb {
         group: "set",
@@ -696,8 +696,6 @@ const ROW_GROUPS: [&str; 6] = ["start", "work", "record", "ask", "set", "look"];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pick {
     Model,
-    Effort,
-    Window,
     /// Work lines to switch to or move the focused row onto.
     Lines,
     /// The addresses a candidate row can point at, for the row at this index

@@ -122,7 +122,7 @@ impl App {
     /// the row is fitted from its end, so the group that rides last is the
     /// group a narrow window yields first.
     ///
-    /// The knobs M, E and W are not here. The header already prints each with
+    /// The knobs M, e and w are not here. The header already prints each with
     /// its key beside the reading it changes, which is a better place to learn
     /// it than a list of letters.
     pub fn key_groups(&self) -> Vec<(&'static str, Vec<String>)> {
@@ -873,8 +873,8 @@ impl App {
         let mut items = vec![
             format!("{model} (m|M)"),
             match self.settings.stated_dialect() {
-                Some(d) => format!("{effort} {} (e|E)", d.as_str()),
-                None => format!("{effort} (e|E)"),
+                Some(d) => format!("{effort} {} (e)", d.as_str()),
+                None => format!("{effort} (e)"),
             },
             format!(
                 "{} (A)",
@@ -884,7 +884,7 @@ impl App {
                 }
             ),
             format!(
-                "{} (w|W)",
+                "{} (w)",
                 self.gauge
                     .fill_and_fold(self.settings.window(), self.settings.fold_at())
             ),
@@ -984,7 +984,7 @@ impl App {
             None => String::new(),
         };
         format!(
-            "{model} (m|M){sep}{effort} (e|E){sep}{} (w|W){sep}ttl {} (t){sep}{}(\\){beside}{cache}{sep}mem {mem}{balance}{total}",
+            "{model} (m|M){sep}{effort} (e){sep}{} (w){sep}ttl {} (t){sep}{}(\\){beside}{cache}{sep}mem {mem}{balance}{total}",
             self.gauge
                 .fill_and_fold(self.settings.window(), self.settings.fold_at()),
             self.settings.ttl(),

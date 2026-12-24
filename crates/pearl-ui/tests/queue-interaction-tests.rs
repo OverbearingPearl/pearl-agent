@@ -3692,8 +3692,6 @@ fn popup_is_open(app: &App) -> bool {
 
 #[rstest]
 #[case('M')]
-#[case('E')]
-#[case('W')]
 #[case('l')]
 #[case('d')]
 #[case('?')]
@@ -3783,38 +3781,6 @@ fn bare_digits_choose_numbered_rows_in_setting_pickers() {
         app.settings.chosen().model,
         "deepseek-reasoner",
         "2 chose the wrong model"
-    );
-
-    // Effort: row 1 is auto, so row 2 is the first rung.
-    let mut app =
-        App::new(Queue::new()).with_settings(pearl_settings::Settings::new("deepseek-chat"));
-    let expected = pearl_settings::Effort::ladder()
-        .first()
-        .map(|rung| rung.as_str());
-    app.handle_key(key(KeyCode::Char('E')));
-    app.handle_key(key(KeyCode::Char('2')));
-    assert!(app.picker.is_none(), "2 did not commit the effort picker");
-    assert_eq!(
-        app.settings.effort().map(|rung| rung.as_str()),
-        expected,
-        "2 chose the wrong effort"
-    );
-
-    // Window: row 2 is 32k, and the fold follows the fixed 3/8 ratio.
-    let mut app =
-        App::new(Queue::new()).with_settings(pearl_settings::Settings::new("deepseek-chat"));
-    app.handle_key(key(KeyCode::Char('W')));
-    app.handle_key(key(KeyCode::Char('2')));
-    assert!(app.picker.is_none(), "2 did not commit the window picker");
-    assert_eq!(
-        app.settings.window(),
-        pearl_settings::Settings::windows()[1],
-        "2 chose the wrong window"
-    );
-    assert_eq!(
-        app.settings.fold_at(),
-        (app.settings.window() * 3) / 8,
-        "the fold point stopped following the window"
     );
 }
 
