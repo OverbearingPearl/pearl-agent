@@ -394,10 +394,13 @@ async fn given_a_commit_without_a_message_when_called_then_the_model_retries_wit
 
 #[rstest]
 #[tokio::test]
-async fn given_a_pending_line_when_its_first_row_runs_then_a_linked_worktree_is_created() {
+async fn given_a_planned_workline_when_its_first_row_runs_then_its_worktree_is_created() {
     let dir = repo();
+    let repo_path = dir.path().to_string_lossy().to_string();
+    let planned = Line::planned_worktree(&repo_path, "auth");
     let queue = Queue::new();
-    let pending = queue.add_line(Line::new("auth", "", "", "pearl/auth", "", false));
+    let pending =
+        queue.add_line(Line::workline("auth", &repo_path, &planned, "pearl/auth", "").owned());
     let mut runner = runner(&queue, dir.path(), Scripted::text());
     let (id, _) = queue
         .place(
@@ -407,19 +410,22 @@ async fn given_a_pending_line_when_its_first_row_runs_then_a_linked_worktree_is_
         .unwrap();
     runner.run().await.unwrap();
     let line = queue.line(pending).unwrap();
-    assert!(!line.path.is_empty(), "pending line was not bound");
+    assert_eq!(
+        line.worktree_path(),
+        Some(planned.as_str()),
+        "the planned workline path was not bound"
+    );
     assert!(
-        Path::new(&line.path).is_dir(),
-        "line worktree missing: {}",
-        line.path
+        Path::new(&planned).is_dir(),
+        "line worktree missing: {planned}"
     );
     assert_eq!(line.branch, "pearl/auth");
     assert_eq!(
-        git(Path::new(&line.path), &["branch", "--show-current"]),
+        git(Path::new(&planned), &["branch", "--show-current"]),
         "pearl/auth"
     );
     assert_eq!(queue.get(id).unwrap().state, pearl_core::NodeState::Done);
-    std::fs::remove_dir_all(&line.path).ok();
+    std::fs::remove_dir_all(&planned).ok();
 }
 
 struct Superproject {
@@ -474,22 +480,18 @@ async fn given_a_task_naming_a_submodule_path_when_it_runs_then_the_row_moves_to
     assert_eq!(row.state, NodeState::Done);
     let line = queue.line(row.line.unwrap()).expect("row has no line");
     assert_eq!(line.name, "tokenizer");
-    assert_eq!(line.branch, "pearl/tokenizer");
+    assert_eq!(
+        line.branch, "main",
+        "the submodule baseline must track the repository's checked-out branch"
+    );
     let expected = std::fs::canonicalize(sup.root.path().join("vendored/tks")).unwrap();
     assert_eq!(line.repo, expected.to_string_lossy());
     assert!(
-        !line.path.is_empty(),
-        "the submodule line did not get a worktree"
+        line.is_baseline(),
+        "the submodule line must be a baseline, not a workline"
     );
-    assert!(
-        Path::new(&line.path).is_dir(),
-        "submodule worktree missing: {}",
-        line.path
-    );
-    assert_eq!(
-        git(Path::new(&line.path), &["branch", "--show-current"]),
-        "pearl/tokenizer"
-    );
+    assert!(line.worktree_path().is_none());
+    assert!(line.submodule);
     assert!(
         row.notices
             .iter()
@@ -497,12 +499,11 @@ async fn given_a_task_naming_a_submodule_path_when_it_runs_then_the_row_moves_to
         "the move was not announced: {:?}",
         row.notices
     );
-    std::fs::remove_dir_all(&line.path).ok();
 }
 
 #[rstest]
 #[tokio::test]
-async fn given_a_task_naming_two_submodules_when_it_runs_then_the_row_fails_and_both_lines_wait_as_pending()
+async fn given_a_task_naming_two_submodules_on_the_default_line_when_it_runs_then_it_splits_onto_both_submodule_baselines()
  {
     let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
     let queue = Queue::new();
@@ -510,29 +511,42 @@ async fn given_a_task_naming_two_submodules_when_it_runs_then_the_row_fails_and_
     let (id, _) = queue.append("sync tokenizer with parser");
     runner.run().await.unwrap();
     let row = queue.get(id).unwrap();
-    assert_eq!(row.state, NodeState::Failed);
-    let error = row.error.clone().unwrap_or_default();
+    assert_eq!(row.state, NodeState::Done);
+    let result = row.result.clone().unwrap_or_default();
     assert!(
-        error.contains("split it into one row per submodule"),
-        "{error}"
+        result.contains("split into 2 submodule lines"),
+        "the split was not reported: {result}"
     );
     assert_eq!(
         queue.line_of(id),
         Some(queue.default_line()),
-        "a two-submodule row stayed on one line"
+        "the parent row left the default line"
     );
-    for (name, branch) in [("tokenizer", "pearl/tokenizer"), ("parser", "pearl/parser")] {
+    let children: Vec<_> = queue
+        .view()
+        .into_iter()
+        .filter(|node| node.split_from == Some(id))
+        .collect();
+    assert_eq!(
+        children.len(),
+        2,
+        "expected one split row per submodule: {children:?}"
+    );
+    let mut names = Vec::new();
+    for child in &children {
+        assert_eq!(child.title, "sync tokenizer with parser");
+        assert_eq!(child.state, NodeState::Done, "{child:?}");
         let line = queue
-            .lines()
-            .into_iter()
-            .find(|l| l.name == name)
-            .unwrap_or_else(|| panic!("missing pending line {name}"));
-        assert_eq!(line.branch, branch);
-        assert!(
-            line.path.is_empty(),
-            "pending line {name} created a worktree before use"
-        );
+            .line(child.line.unwrap())
+            .expect("split row has no line");
+        assert!(line.is_baseline(), "{} must be a baseline", line.name);
+        assert!(line.worktree_path().is_none());
+        assert_eq!(line.branch, "main");
+        assert!(line.submodule);
+        names.push(line.name.clone());
     }
+    names.sort();
+    assert_eq!(names, vec!["parser".to_string(), "tokenizer".to_string()]);
 }
 
 #[rstest]
@@ -698,6 +712,11 @@ async fn given_a_non_fast_forward_line_merge_when_it_drains_then_the_commit_tool
     std::fs::write(dir.path().join("main.txt"), "main").unwrap();
     pearl_git::worktree::commit_paths(dir.path(), "main work", &[String::from("main.txt")])
         .unwrap();
+    // The branch and the baseline have diverged. Removing the worktree before
+    // the merge drains keeps the runner from rebasing the line into a
+    // fast-forward, so the merge must go through a commit row.
+    let wt_text = wt.to_string_lossy().to_string();
+    git(dir.path(), &["worktree", "remove", "--force", &wt_text]);
 
     let hooks = dir.path().join(".git/hooks");
     std::fs::create_dir_all(&hooks).unwrap();
@@ -719,14 +738,16 @@ async fn given_a_non_fast_forward_line_merge_when_it_drains_then_the_commit_tool
             ("", String::new()),
         ]),
     );
-    let line = queue.add_line(Line::new(
-        "line-b",
-        dir.path().to_string_lossy(),
-        "",
-        "line-b",
-        &base,
-        true,
-    ));
+    let line = queue.add_line(
+        Line::workline(
+            "line-b",
+            dir.path().to_string_lossy(),
+            wt.to_string_lossy(),
+            "line-b",
+            &base,
+        )
+        .owned(),
+    );
     assert!(queue.request_merge(line));
 
     let mut steps = 0;
@@ -883,7 +904,7 @@ async fn given_a_submodule_line_merge_conflict_when_it_resolves_then_the_row_wor
 
 #[rstest]
 #[tokio::test]
-async fn given_a_submodule_line_needing_a_merge_commit_when_it_drains_then_the_commit_runs_in_the_submodule_checkout()
+async fn given_a_submodule_workline_needing_a_merge_commit_when_it_drains_then_the_commit_is_hosted_on_the_submodule_baseline()
  {
     let sup = superproject_with(&[("tokenizer", "vendored/tks")]);
     let sub = std::fs::canonicalize(sup.root.path().join("vendored/tks")).unwrap();
@@ -906,6 +927,9 @@ async fn given_a_submodule_line_needing_a_merge_commit_when_it_drains_then_the_c
     std::fs::write(wt.join("side.txt"), "side").unwrap();
     git(&wt, &["add", "side.txt"]);
     git(&wt, &["commit", "-qm", "line side"]);
+    // The workline has diverged from the baseline. Removing its worktree
+    // before the merge drains means the runner cannot rebase it into a
+    // fast-forward, so merging back must produce a merge commit row.
     let wt_text = wt.to_string_lossy().to_string();
     git(&sub, &["worktree", "remove", "--force", &wt_text]);
     std::fs::write(sub.join("main.txt"), "main").unwrap();
@@ -913,12 +937,37 @@ async fn given_a_submodule_line_needing_a_merge_commit_when_it_drains_then_the_c
     git(&sub, &["commit", "-qm", "main side"]);
 
     let queue = Queue::new();
-    let line = queue.add_line(
-        Line::new("tokenizer", &sub_text, "", "pearl/tokenizer", &base, false)
+    queue.set_default_line(
+        &sup.root.path().to_string_lossy(),
+        &sup.root.path().to_string_lossy(),
+        "main",
+        "abc",
+    );
+    let baseline = queue.add_line(
+        Line::baseline("tokenizer", &sub_text, "main")
             .owned()
             .submodule(),
     );
-    assert!(queue.request_merge(line));
+    let line = queue.add_line(
+        Line::workline(
+            "tokenizer-work",
+            &sub_text,
+            wt.to_string_lossy(),
+            "pearl/tokenizer",
+            &base,
+        )
+        .owned()
+        .submodule(),
+    );
+    assert!(
+        queue.request_merge(line),
+        "a workline must be able to request a merge"
+    );
+    assert_eq!(
+        queue.merge_host_line(line),
+        Some(baseline),
+        "the merge must be hosted on the submodule baseline, not the superproject default line"
+    );
 
     let mut runner = runner(
         &queue,
@@ -937,13 +986,17 @@ async fn given_a_submodule_line_needing_a_merge_commit_when_it_drains_then_the_c
         .expect("no merge commit row opened");
     assert_eq!(
         queue.line_of(commit.id),
-        Some(line),
-        "the commit row belongs to the submodule line, not the superproject"
+        Some(baseline),
+        "the commit row must belong to the submodule baseline"
     );
     assert_eq!(commit.state, NodeState::Done, "{commit:?}");
     assert!(
-        queue.line(line).unwrap().path.is_empty(),
-        "the merge commit row cut a worktree for itself"
+        queue.line(baseline).unwrap().is_baseline(),
+        "the baseline must stay worktree-free after hosting the merge"
+    );
+    assert!(
+        queue.line(baseline).unwrap().worktree_path().is_none(),
+        "the merge commit row cut a worktree for the baseline"
     );
     assert!(
         !pearl_git::worktree::in_merge(&sub),
@@ -962,5 +1015,296 @@ async fn given_a_submodule_line_needing_a_merge_commit_when_it_drains_then_the_c
     assert!(
         !sup.root.path().join("main.txt").exists(),
         "the merge commit landed in the superproject checkout"
+    );
+
+    let wt_text = wt.to_string_lossy().to_string();
+    let _ = git_out(&sub, &["worktree", "remove", "--force", &wt_text]);
+    let _ = git_out(&sub, &["branch", "-D", "pearl/tokenizer"]);
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_row_on_a_submodule_baseline_when_it_commits_then_it_commits_in_place_and_never_requests_a_merge()
+ {
+    let sup = superproject_with(&[("tokenizer", "vendored/tks")]);
+    let sub = std::fs::canonicalize(sup.root.path().join("vendored/tks")).unwrap();
+    let sub_text = sub.to_string_lossy().to_string();
+    let queue = Queue::new();
+    let baseline = queue.add_line(
+        Line::baseline("tokenizer", &sub_text, "main")
+            .owned()
+            .submodule(),
+    );
+    let (id, _) = queue
+        .place(
+            Request::task("add baseline.txt").with_line(baseline),
+            Position::Last,
+        )
+        .unwrap();
+    let mut runner = runner(
+        &queue,
+        sup.root.path(),
+        Scripted::doing(vec![
+            ("write", write_args("baseline.txt")),
+            ("commit", commit_args("Baseline work")),
+        ]),
+    );
+    runner.run().await.unwrap();
+
+    let row = queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done, "{row:?}");
+    assert_eq!(queue.line_of(id), Some(baseline));
+    assert_eq!(
+        git(&sub, &["log", "-1", "--format=%s"]),
+        "Baseline work",
+        "the baseline row did not commit to the submodule checkout"
+    );
+    assert_eq!(
+        worktree_status(&sub),
+        "",
+        "the submodule checkout was left dirty after the baseline row"
+    );
+    assert!(
+        queue
+            .view()
+            .iter()
+            .all(|node| node.merge_of != Some(baseline)),
+        "a baseline row must never request a merge"
+    );
+    assert!(
+        queue.line(baseline).unwrap().is_baseline(),
+        "the submodule baseline turned into a workline"
+    );
+    let rows = queue.view();
+    assert_eq!(
+        rows.len(),
+        1,
+        "a completed row was copied to another line: {rows:?}"
+    );
+    assert_eq!(
+        queue.line_of(rows[0].id),
+        Some(baseline),
+        "the row left its own line"
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_multi_submodule_text_pasted_on_a_submodule_line_when_it_runs_then_it_runs_as_written_read()
+ {
+    let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
+    let sub = std::fs::canonicalize(sup.root.path().join("vendored/tks")).unwrap();
+    let sub_text = sub.to_string_lossy().to_string();
+    let queue = Queue::new();
+    let baseline = queue.add_line(
+        Line::baseline("tokenizer", &sub_text, "main")
+            .owned()
+            .submodule(),
+    );
+    let (id, _) = queue
+        .place(
+            Request::task("sync tokenizer with parser").with_line(baseline),
+            Position::Last,
+        )
+        .unwrap();
+    let mut runner = runner(&queue, sup.root.path(), Scripted::text());
+    runner.run().await.unwrap();
+
+    let row = queue.get(id).unwrap();
+    assert_eq!(
+        row.state,
+        NodeState::Done,
+        "the pasted multi-submodule row was refused: {row:?}"
+    );
+    assert_eq!(
+        queue.line_of(id),
+        Some(baseline),
+        "the pasted row was moved off the submodule line"
+    );
+    assert!(
+        row.split_from.is_none(),
+        "a row typed on a submodule line was fanned out again"
+    );
+    let rows = queue.view();
+    assert_eq!(
+        rows.len(),
+        1,
+        "the pasted row opened copies on other lines: {rows:?}"
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_submodule_workline_row_that_commits_when_it_finishes_then_the_merge_is_hosted_on_the_submodule_baseline()
+ {
+    let sup = superproject_with(&[("tokenizer", "vendored/tks")]);
+    let sub = std::fs::canonicalize(sup.root.path().join("vendored/tks")).unwrap();
+    let sub_text = sub.to_string_lossy().to_string();
+    let base = pearl_git::worktree::head_sha(&sub).unwrap();
+    let holder = TempDir::new().unwrap();
+    let wt = holder.path().join("tokenizer-worktree");
+    let wt_text = wt.to_string_lossy().to_string();
+    git(
+        &sub,
+        &["worktree", "add", "-q", "-b", "pearl/tokenizer", &wt_text],
+    );
+
+    let queue = Queue::new();
+    let baseline = queue.add_line(
+        Line::baseline("tokenizer", &sub_text, "main")
+            .owned()
+            .submodule(),
+    );
+    let work = queue.add_line(
+        Line::workline("tokenizer-2", &sub_text, &wt_text, "pearl/tokenizer", &base)
+            .owned()
+            .submodule(),
+    );
+    let (id, _) = queue
+        .place(
+            Request::task("write inner2.txt").with_line(work),
+            Position::Last,
+        )
+        .unwrap();
+    let super_head = git(sup.root.path(), &["rev-parse", "HEAD"]);
+    let mut runner = runner(
+        &queue,
+        sup.root.path(),
+        Scripted::doing(vec![
+            ("write", write_args("inner2.txt")),
+            ("commit", commit_args("Inner work")),
+        ]),
+    );
+    runner.run().await.unwrap();
+
+    assert_eq!(queue.get(id).unwrap().state, NodeState::Done);
+    let merge = queue
+        .view()
+        .into_iter()
+        .find(|node| node.merge_of == Some(work))
+        .expect("the finished submodule workline did not request a merge");
+    assert_eq!(
+        queue.line_of(merge.id),
+        Some(baseline),
+        "the submodule merge row was hosted on the superproject default line instead of the submodule baseline"
+    );
+    assert_eq!(
+        merge.state,
+        NodeState::Done,
+        "the merge row did not finish: {merge:?}"
+    );
+    assert_eq!(
+        git(&sub, &["log", "-1", "--format=%s"]),
+        "Inner work",
+        "the workline commit was not merged into the submodule baseline"
+    );
+    assert_eq!(
+        git(sup.root.path(), &["rev-parse", "HEAD"]),
+        super_head,
+        "the submodule merge changed the superproject checkout"
+    );
+    assert!(
+        queue
+            .view()
+            .iter()
+            .all(|node| node.title == "write inner2.txt"
+                || node.title.starts_with("Merge pearl/tokenizer")),
+        "unexpected rows were copied between lines: {:?}",
+        queue.view()
+    );
+
+    let _ = git_out(&sub, &["worktree", "remove", "--force", &wt_text]);
+    let _ = git_out(&sub, &["branch", "-D", "pearl/tokenizer"]);
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_an_out_of_tree_submodule_baseline_when_a_row_writes_and_commits_then_it_commits_in_its_external_checkout()
+ {
+    let base = TempDir::new().unwrap();
+    let sup = base.path().join("rust");
+    std::fs::create_dir_all(&sup).unwrap();
+    git(&sup, &["init", "-q", "-b", "main"]);
+    std::fs::write(sup.join("base.txt"), "base").unwrap();
+    git(&sup, &["add", "base.txt"]);
+    git(&sup, &["commit", "-qm", "base"]);
+
+    let outside = base.path().join("vendor/tks");
+    std::fs::create_dir_all(&outside).unwrap();
+    git(&outside, &["init", "-q", "-b", "main"]);
+    std::fs::write(outside.join("lib.rs"), "tks").unwrap();
+    git(&outside, &["add", "lib.rs"]);
+    git(&outside, &["commit", "-qm", "tks"]);
+
+    std::fs::write(
+        sup.join(".gitmodules"),
+        "[submodule \"tokenizer\"]\n\tpath = ../vendor/tks\n\turl = ../vendor/tks\n",
+    )
+    .unwrap();
+    git(&sup, &["add", ".gitmodules"]);
+    git(&sup, &["commit", "-qm", "reference outside submodule"]);
+
+    let outside = std::fs::canonicalize(&outside).unwrap();
+    let outside_text = outside.to_string_lossy().to_string();
+    let queue = Queue::new();
+    let baseline = queue.add_line(
+        Line::baseline("tokenizer", &outside_text, "main")
+            .owned()
+            .submodule(),
+    );
+    let (id, _) = queue
+        .place(
+            Request::task("add outside.txt").with_line(baseline),
+            Position::Last,
+        )
+        .unwrap();
+    let mut runner = runner(
+        &queue,
+        &sup,
+        Scripted::doing(vec![
+            ("write", write_args("outside.txt")),
+            ("commit", commit_args("Outside work")),
+        ]),
+    );
+    runner.run().await.unwrap();
+
+    let row = queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done, "{row:?}");
+    assert_eq!(queue.line_of(id), Some(baseline));
+    assert_eq!(
+        git(&outside, &["log", "-1", "--format=%s"]),
+        "Outside work",
+        "the out-of-tree baseline row did not commit in its external checkout"
+    );
+    assert!(
+        outside.join("outside.txt").exists(),
+        "the row did not write into the external checkout"
+    );
+    assert_eq!(
+        worktree_status(&outside),
+        "",
+        "the external checkout was left dirty after the baseline row"
+    );
+    assert!(
+        !sup.join("outside.txt").exists(),
+        "the row wrote into the superproject instead of the external checkout"
+    );
+    assert!(
+        queue
+            .view()
+            .iter()
+            .all(|node| node.merge_of != Some(baseline)),
+        "a baseline row must never request a merge"
+    );
+    let rows = queue.view();
+    assert_eq!(
+        rows.len(),
+        1,
+        "a completed row was copied to another line: {rows:?}"
+    );
+    assert_eq!(
+        queue.line_of(rows[0].id),
+        Some(baseline),
+        "the row left its own line"
     );
 }

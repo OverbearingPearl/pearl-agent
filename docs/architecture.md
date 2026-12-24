@@ -29,7 +29,7 @@ claim nobody has built.
 | `pearl-tools` | adapters | Read, anchored edit, write; the discovery scope, search and confined shell helpers. |
 | `pearl-runner` | product | The loop: dispatch, call, drain steering, persist. |
 | `pearl-host` | product | The embedding face: open a log, ground it, place one keyed task, run it, return a structured outcome. |
-| `pearl-ui` | product | The PEARL product surface: queue list, report, keys, telemetry, snapshots and the live host adapter. A line is a fixed git worktree/branch; rows are flat. |
+| `pearl-ui` | product | The PEARL product surface: queue list, report, keys, telemetry, snapshots and the live host adapter. A line is a repository root, branch and optional linked worktree; rows are flat. |
 | `pearl` | product | The command line: shape a queue, run it, watch it flow. |
 
 The generic terminal UI toolkit lives in the `pearl-tui` repository: `pearl-tui`
@@ -150,25 +150,34 @@ flowchart TD
 
 ## Mechanisms
 
-### Rows are flat, and a fixed line is their git worktree
+### Rows are flat, and a line is a repository, branch and optional worktree
 
 The queue is a flat list of rows. There is no hierarchy and no narrowing: a
-row is either in the list or gone. What a row
-belongs to is a **Line**, a first-class fixed work line that stands on a git
-worktree, a branch and a base commit. Every row has a line (`Line` is the
-unit the runner locks: two rows on one line run one after another, two lines
-run beside each other), and the default line is the launch directory on the
-branch it is already on. A new line is added with its own worktree and branch.
-Before a row runs, the line's worktree is rebased onto the repository's
-current commit. A linked line's committed work is merged back by a merge row
-queued on the default line: the request immediately adds the row there, the
-default line's serial queue holds it behind existing work, and it becomes
-runnable once the source line is idle. Neither step invents a commit message
-in git: a merge commit or a resolved sync is finished through Pearl's commit
-tool, which asks the model to write a meaningful message from the diff and
-recent history when the call omits one, and the repository's commit-msg hook
-judges it. Reclaiming a line's worktree stays conservative (ADRs 138, 139,
-142).
+row is either in the list or gone. What a row belongs to is a **Line**, a
+first-class work line with two required pieces of metadata -- a git repository
+root and a git branch -- and one optional piece: a linked worktree. Every row
+has a line (`Line` is the unit the runner locks: two rows on one line run one
+after another, two lines run beside each other). A baseline has no worktree and
+runs in its repository's own checkout, committing directly to its branch; a
+workline has a worktree, runs there, and merges back into the baseline of the
+same repository. The launch directory's repository is the default line: the
+default baseline, or a forked default workline. Every other line in a
+superproject is a submodule line at any nesting depth, including submodules
+whose directories live outside the superproject. A new line is added with its
+own worktree and branch.
+
+Before a row runs, the runner rebases a workline's worktree onto the
+repository's current commit. A workline's committed work is merged back by a
+merge row queued on the baseline of the same repository: the request
+immediately adds the row there, that baseline's serial queue holds it behind
+existing work, and it becomes runnable once the source line is idle. A baseline
+never requests or accepts a merge, so editing a submodule baseline commits in
+that submodule and never opens a merge row on the superproject's default line.
+Neither step invents a commit message in git: a merge commit or a resolved sync
+is finished through Pearl's commit tool, which asks the model to write a
+meaningful message from the diff and recent history when the call omits one,
+and the repository's commit-msg hook judges it. Reclaiming a workline's
+worktree stays conservative (ADRs 138, 139, 142).
 
 Below the list is the report of the focused row: its answer, failure reason,
 bills, the line it stands on, or — while it runs — the act it is on, or
@@ -720,47 +729,52 @@ lines the surface draws alike, so a block that repeats a kind is no offer and
 its lines stay in the answer as words. The rounds' own hard-limit continuation
 opens a row only from a block that named its gap.
 
-### A row is flat, and a line is a git worktree
+### A row is flat, and a line is a repository, branch and optional worktree
 
 The list is flat: no key steps into or out of anything. Every shown line
-opens with a selectable group header (`❯ ▾ ⑂ line:name` when the cursor rests
-on it, `  ▾ ⑂ line:name` otherwise), including when the queue holds only the
+opens with a selectable group header (`❯ ▾ ⎂ line:name` when the cursor rests
+on it, `  ▾ ⎂ line:name` otherwise), including when the queue holds only the
 default line, and its task rows hang off it with `↳` in the column the
-header's `⑂` holds (`❯   ↳ ● title`, `    ↳ ● title`). The cursor walks
+header's `⎂` holds (`❯   ↳ ● title`, `    ↳ ● title`). The cursor walks
 headers and rows alike, so there is no separate "active line": the line under
 the cursor -- the line of the row it rests on, or the line whose header it
 rests on -- is the line new tasks join, and `l` only jumps the cursor to a
 line's header. A row belongs to a fixed **Line**, and the line is the only
 work boundary: the runner locks a line while one of its rows runs, so two
 rows on one line stay serial while two lines progress together. The report
-names the line a row stands on (`line name · path · branch`); the overview
-strip above the list and every group header carry the `⑂ name` mark, so the
-shape of the list does not change when a second line is forked.
+names the line a row stands on (its repository path, branch, and either its
+worktree or `baseline`); the overview strip above the list and every group
+header carry the `⎂ name` mark, so the shape of the list does not change when
+a second line is forked.
 
-A line is created as a git worktree on its own branch from a base commit (or
-adopted from an existing worktree). Before a row runs, the runner checks that
-the line's worktree still exists as a checkout of that repository on the
-line's own branch: a vanished registration is pruned and the worktree rebuilt
-on its branch, while a path holding anything else is refused without being
-deleted and the row fails with the reason. The runner then rebases the line's
-worktree onto the repository's current commit. Committed work on a
-linked line is merged back by a merge row on the default line, requested as
-soon as the line has work to land: the row waits in that line's serial queue
-behind earlier work and runs when the source line is idle. Neither step
+A line without a worktree is a baseline: the runner points the row's tools at
+the repository checkout and commits directly on the line's branch, and the line
+never requests a merge. A line with a worktree is a workline, created on its
+own branch from a base commit (or adopted from an existing checkout). Before a
+row runs on a workline, the runner checks that the worktree still exists as a
+checkout of that repository on the line's own branch: a vanished registration
+is pruned and the worktree rebuilt on its branch, while a path holding anything
+else is refused without being deleted and the row fails with the reason. The
+runner then rebases the worktree onto the repository's current commit.
+Committed work on a workline is merged back by a merge row on the baseline of
+the same repository, requested as soon as the line has work to land: the row
+waits in that baseline's serial queue behind earlier work and runs when the
+source line is idle. A submodule workline's merge is therefore hosted on the
+submodule baseline, never on the superproject's default line. Neither step
 invents a commit message in git: a non-fast-forward merge is staged with
 `MERGE_HEAD` and a conflicted sync is left mid-rebase, each waiting for a
 commit row that calls Pearl's commit tool. The tool asks the model to write a
 meaningful message from the diff when the call omits one, and the repository's
 commit-msg hook judges it. A row commits through Pearl's commit tool in its own
-line's worktree; it never commits on its own at row end, and a drop only
-takes the row off the list. Cleaning up a line's worktree stays conservative:
-Pearl reclaims an empty non-default line outside a submodule's main line once
-git proves its branch has landed (an ancestor or an equivalent patch already in
-HEAD) and its checkout is clean; the same sweep runs at launch and while the
-runner serves, so lines left empty by an earlier run, a merge outside the
-runner, or a cancelled last row do not wait for the next launch (including
-snapshots from before `owned` existed). A line holding a row, a submodule's main line and the default line stay, while
-numbered submodule siblings retire like any other transient work line
+line's checkout; it never commits on its own at row end, and a drop only takes
+the row off the list. Cleaning up stays conservative: Pearl reclaims an empty
+workline once git proves its branch has landed (an ancestor or an equivalent
+patch already in HEAD) and its checkout is clean; the same sweep runs at launch
+and while the runner serves, so lines left empty by an earlier run, a merge
+outside the runner, or a cancelled last row do not wait for the next launch
+(including snapshots from before `owned` existed). A line holding a row and
+every baseline -- the default baseline and every submodule baseline -- stay,
+even when empty or no longer discovered, while empty worklines retire
 (ADRs 136-139, 142).
 
 ### The screen goes where the attention is
@@ -834,10 +848,10 @@ copy of every written byte on disk was the largest thing the tool owned that
 nobody read.
 
 `c` on a finished row only withdraws it from the list: it deletes no branch
-and removes no worktree. A linked line's committed work is merged back by a
-row queued on the default line, and its worktree and branch are reclaimed only
-after that merge lands, the line holds no row, and git can prove the checkout
-is clean and fully merged. The
+and removes no worktree. A workline's committed work is merged back by a row
+queued on the baseline of the same repository, and its worktree and branch are
+reclaimed only after that merge lands, the line holds no row, and git can prove
+the checkout is clean and fully merged. A baseline is never reclaimed. The
 model has no `revert` tool and Pearl keeps no before-image ledger: `f` answers
 "what did this row touch?" from what the runner read out of git -- the paths
 its writes named, the `git status` of its shell commands and the paths its
@@ -1668,8 +1682,10 @@ holds a copy (ADR 17). A launch forks one runner per work line, and each runner
 claims a row whose line nobody holds, then keeps that line until the row
 settles: two lines progress together while rows on one line stay serial. The
 runners share the queue, log, gauge and an `Arc` of the provider; each has its
-own conversation state and points its tools at its line's worktree. Each line
-writes its own worktree, so lines never wait on a write lock. `serve_lanes`
+own conversation state and points its tools at its line's checkout -- the
+linked worktree for a workline, the repository checkout for a baseline. Rows
+on one line stay serial because they share that checkout; different worklines
+write different trees, so they never wait on a write lock. `serve_lanes`
 starts a fleet up to the lane ceiling and waits on a `watch` channel when no
 line has work; a shared `LineClaims` gate reads the live lane
 setting on every poll, so at most that many lines are in flight and a change
@@ -1732,39 +1748,43 @@ loop.
 ### Work lands as it happens
 
 Every write lands as it happens, so no step waits for a confirmation. The
-framework is git: a line's worktree holds the changes until the model commits
+framework is git: a line's checkout holds the changes until the model commits
 them with Pearl's commit tool, and taking anything back is `git reset`,
 `git revert` or `git restore` on the branch the human is reading. A row's end
 does not commit on its own and does not invent a message: uncommitted changes
-stay in the line's worktree and the row says so. Each linked line's merge is
-requested as a real row on the default line: it is queued immediately so the
-default line's serial queue schedules it, and it becomes runnable once the
-source line is idle. When it runs, it syncs the source worktree, merges its
-branch into the current branch, and may spawn a resolve or commit row ahead of
-itself on the line whose checkout holds the merge -- a submodule line's merge
-is resolved in the submodule's own checkout, not the superproject's -- before
-trying again. Pearl never invents a commit message inside git for either step:
-a non-fast-forward merge is staged with `MERGE_HEAD` and a conflicted sync is
-left mid-rebase, each waiting for a commit row that calls Pearl's commit tool.
-That tool asks the model to write a meaningful message from the diff and recent
-history when the call omits one, and the repository's commit-msg hook then
-checks it. A merge that still fails after its retries is left on the list as a
-failed row rather than dropped. A plain directory outside git still runs rows;
-it simply has no commit to make.
+stay in the line's checkout and the row says so. Each workline's merge is
+requested as a real row on the baseline of the same repository: it is queued
+immediately so that baseline's serial queue schedules it, and it becomes
+runnable once the source line is idle. When it runs, it syncs the source
+worktree, merges its branch into the baseline's branch, and may spawn a resolve
+or commit row ahead of itself on the line whose checkout holds the merge -- a
+submodule workline's merge is resolved in the submodule's own baseline, not the
+superproject's -- before trying again. Baselines never request a merge: a row on
+a baseline commits directly to its branch. Pearl never invents a commit message
+inside git for either step: a non-fast-forward merge is staged with `MERGE_HEAD`
+and a conflicted sync is left mid-rebase, each waiting for a commit row that
+calls Pearl's commit tool. That tool asks the model to write a meaningful
+message from the diff and recent history when the call omits one, and the
+repository's commit-msg hook then checks it. A merge that still fails after its
+retries is left on the list as a failed row rather than dropped. A plain
+directory outside git still runs rows; it simply has no commit to make.
 
-A fixed line's worktree is created outside Pearl by `git worktree add` (or
-adopted from an existing checkout) and recorded as a `Line` with its path,
-branch and base commit. The default line is the launch directory on its current
-branch; a launch does not require git, so scratch directories work for single
-rows while repository top levels can commit through Pearl's commit tool.
+A workline's worktree is created outside Pearl by `git worktree add` (or
+adopted from an existing checkout) and recorded as a `Line` with its
+repository root, branch, optional worktree and base commit. A baseline is a
+`Line` with a repository root and branch but no worktree, and runs in that
+repository's checkout. The default line is the launch directory's repository on
+its current branch; a launch does not require git, so scratch directories work
+for single rows while repository top levels can commit through Pearl's commit
+tool.
 
 ### The sandbox is the OS's own primitive
 
 `Policy` is `ReadOnly`, `ScratchOnly`, `WorkspaceWrite`, or `Full`. Every
-row runs `WorkspaceWrite` in its line's worktree (the default line being the
-launch directory), or in the checkout a merge resolve row names when the merge
-sits in another repository such as a submodule: there is no shared tree for
-two lines to contend over, so
+row runs `WorkspaceWrite` in its line's checkout (the linked worktree for a
+workline, the repository checkout for a baseline), or in the checkout a merge
+resolve row names when the merge sits in another repository such as a submodule:
+worklines have no shared tree to contend over, so
 nothing waits for a write lane and no line is reduced to scratch-only. macOS
 uses Seatbelt
 (`sandbox-exec`); Linux uses Landlock; Windows uses an AppContainer profile inside

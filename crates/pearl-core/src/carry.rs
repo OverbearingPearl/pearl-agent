@@ -50,7 +50,7 @@ pub fn offers(node: &Node, lines: &[Line]) -> Vec<Offer> {
             let Some(matched) = lands(&token, line) else {
                 continue;
             };
-            let strength = matched * line.path.len();
+            let strength = matched * line.worktree_path().map_or(0, str::len);
             if best.is_none_or(|held| strength > held.strength) {
                 best = Some(Hit { line, strength });
             }
@@ -68,8 +68,9 @@ pub fn offers(node: &Node, lines: &[Line]) -> Vec<Offer> {
         .copied()
         .filter(|hit| {
             !hits.iter().any(|other| {
-                other.line.path.len() > hit.line.path.len()
-                    && under(other.line.path.as_str(), hit.line.path.as_str())
+                let other_path = other.line.worktree_path().unwrap_or_default();
+                let hit_path = hit.line.worktree_path().unwrap_or_default();
+                other_path.len() > hit_path.len() && under(other_path, hit_path)
             })
         })
         .collect();
@@ -118,11 +119,12 @@ struct Token<'a> {
     quoted: bool,
 }
 
-/// How many trailing components of `line.path` head the token, if they do: the
-/// whole path, or the shortest suffix of it the token starts with.
+/// How many trailing components of `line`'s worktree head the token, if they
+/// do: the whole path, or the shortest suffix of it the token starts with.
+/// Baselines have no worktree and are never carrier targets.
 fn lands(token: &Token<'_>, line: &Line) -> Option<usize> {
     let path: Vec<&str> = line
-        .path
+        .worktree_path()?
         .split('/')
         .filter(|part| !part.is_empty())
         .collect();

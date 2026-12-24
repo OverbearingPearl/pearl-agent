@@ -98,10 +98,10 @@ pub enum Plan {
 #[command(
     name = "pearl",
     version,
-    about = "A queue-centric coding agent with editable work lines.",
-    long_about = "PEARL runs coding tasks on a flat queue, one row at a time per work line.\nRun `pearl` with no command to open the interactive surface; `pearl run` executes one task and exits.",
+    about = "A queue-centric coding agent with editable lines.",
+    long_about = "PEARL runs coding tasks on a flat queue, one row at a time per line. A line binds a git repository, a branch and an optional worktree; lines without a worktree are baselines, lines with one are worklines, and a workline merges back into its repository's baseline.\nRun `pearl` with no command to open the interactive surface; `pearl run` executes one task and exits.",
     disable_help_subcommand = true,
-    after_help = "SURFACE KEYS\n  a / i       add a task after the focused row / at the front\n  Tab         cycle all lines / non-empty lines / running lines\n  l / L       open the line picker / fork a numbered work line\n  space       pause or run the focused row\n  c           cancel a live row, or drop a settled row\n  s / r       steer or answer / rewrite the focused row\n  d / ?       telemetry / full key help\n\nEXAMPLES\n  pearl\n  pearl run \"summarize this repo\"\n  pearl compact --log pearl-log.jsonl"
+    after_help = "SURFACE KEYS\n  a / i       add a task after the focused row / at the front\n  Tab         cycle all lines / non-empty lines / running lines\n  l / L       open the line picker / fork a numbered workline\n  space       pause or run the focused row\n  c           cancel a live row, or drop a settled row\n  s / r       steer or answer / rewrite the focused row\n  d / ?       telemetry / full key help\n\nEXAMPLES\n  pearl\n  pearl run \"summarize this repo\"\n  pearl compact --log pearl-log.jsonl"
 )]
 struct Cli {
     /// What to do. With no subcommand, `pearl` opens the surface.
@@ -540,47 +540,40 @@ pub fn knobs_at(model: &str, house: &str, path: &std::path::Path) -> pearl_setti
     settings
 }
 
-/// Auto-provision one pending line for every submodule the launch sees, so a
-/// submodule needs no manual `L` and its branch/worktree follow one rule:
-/// name = submodule name, branch = `pearl/<name>`, cut lazily by the runner.
-/// A submodule line is never removed, even when it is empty or its submodule is
-/// no longer discovered: a submodule always branches from its own repository
-/// and its line is the human's way back to that work.
+/// Auto-provision one baseline line for every submodule repository the launch
+/// discovers. A baseline has no linked worktree: it runs in that repository's
+/// own checkout on its actual branch. Nested submodules are discovered
+/// recursively and submodule directories may sit outside the superproject.
+/// A submodule line is never removed, even when it is empty or its submodule
+/// is no longer discovered: it is the human's way back to that repository.
 pub fn auto_lines(queue: &Queue, repos: &[(String, std::path::PathBuf)]) -> usize {
     let mut added = 0;
     for (name, path) in repos.iter().skip(1) {
-        let path = path.to_string_lossy().to_string();
-        if let Some(line) = queue
-            .lines()
-            .into_iter()
-            .find(|line| pearl_core::same_repo(&line.repo, &path))
-        {
-            // A snapshot written before submodule lines were marked still
-            // holds one; mark it now so it is never reclaimed.
+        let repo = path.to_string_lossy().to_string();
+        let branch = pearl_git::worktree::discover(path)
+            .and_then(|found| found.current_branch())
+            .filter(|branch| !branch.is_empty())
+            .unwrap_or_else(|| String::from("main"));
+        if let Some(mut line) = queue.baseline_for_repo(&repo) {
+            // Reconcile metadata that older snapshots got wrong: a submodule
+            // baseline is always a worktree-free line tracking the repository's
+            // actual checked-out branch.
+            let mut changed = false;
             if !line.submodule {
-                queue.add_line(line.submodule());
+                line.submodule = true;
+                changed = true;
+            }
+            if line.branch != branch {
+                line.branch = branch;
+                changed = true;
+            }
+            if changed {
+                queue.add_line(line);
             }
             continue;
         }
-        let slug: String = name
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                    c.to_ascii_lowercase()
-                } else {
-                    '-'
-                }
-            })
-            .collect();
-        let slug = slug.trim_matches('-');
-        let mut branch = format!("pearl/{}", if slug.is_empty() { "line" } else { slug });
-        let mut n = 2;
-        while queue.lines().iter().any(|line| line.branch == branch) {
-            branch = format!("pearl/{}-{n}", if slug.is_empty() { "line" } else { slug });
-            n += 1;
-        }
         queue.add_line(
-            pearl_core::Line::new(name, path, "", &branch, "", false)
+            pearl_core::Line::baseline(name, repo, branch)
                 .owned()
                 .submodule(),
         );
@@ -589,10 +582,10 @@ pub fn auto_lines(queue: &Queue, repos: &[(String, std::path::PathBuf)]) -> usiz
     added
 }
 
-/// Retire every non-default work line outside a submodule's main line that
-/// holds no row and whose branch is already integrated into its repository.
-/// Numbered siblings of a submodule line are ordinary work lines and retire;
-/// the submodule's main line itself stays. Git is the judge:
+/// Retire every owned workline that holds no row and whose branch is already
+/// integrated into its repository. A submodule baseline stays, as does the
+/// default line; a submodule workline is an ordinary workline and retires.
+/// Git is the judge:
 /// a missing branch, an ancestor branch, and a cherry-picked branch whose
 /// patch is already in HEAD all count as merged; a dirty checkout, an
 /// unmerged branch, or a worktree Pearl cannot prove safe is kept. It runs at

@@ -15,5 +15,5 @@ work, and every write something you can take back. PEARL is that small thing.
 
 - Not an editor view: the agent generates the code; you shape the queue.
 - No LSP: the compiler is the feedback channel, not a language server you install.
-- No parallel attention: work lines run in parallel, but you tend one focus.
+- No parallel attention: lines run in parallel, but you tend one focus.
 - Not a container: the boundary is a copy, a confinement you can see and kill.

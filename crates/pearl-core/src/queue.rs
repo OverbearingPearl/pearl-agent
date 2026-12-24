@@ -166,6 +166,11 @@ struct Tree {
     lines: Vec<Line>,
     #[serde(default)]
     default_line: Option<NodeId>,
+    /// Pearl's launch repository root, persisted so default-line
+    /// classification does not depend on which slot is currently recorded as
+    /// default. Empty in old snapshots; `heal` fills it from the default line.
+    #[serde(default)]
+    launch_root: String,
     #[serde(default)]
     serial: u64,
     /// Merge requests from older snapshots, read once and turned into merge
@@ -559,15 +564,12 @@ impl Queue {
         });
         let guarded = found.is_some_and(|(id, _)| tree.guarded(id));
         let line = found
-            .and_then(|(_, node)| node.line)
+            .and_then(|(_, node)| node.line.or(tree.default_line))
             .and_then(|id| tree.lines.iter().find(|line| line.id == id));
-        // `lines()` puts the default line first when it exists, else keeps
-        // the recorded order; the report's merge hint reads the same first.
-        let first = tree
-            .default_line
-            .filter(|default| tree.lines.iter().any(|line| line.id == *default))
-            .or_else(|| tree.lines.first().map(|line| line.id));
-        let line_is_default = line.is_some_and(|line| Some(line.id) == first);
+        // A line is a default line when its repository root is Pearl's
+        // launch root, which includes a default workline forked from the
+        // default baseline.
+        let line_is_default = line.is_some_and(|line| tree.line_is_default(line));
         read(
             found.map(|(id, _)| id),
             found.map(|(_, node)| node),
@@ -641,15 +643,68 @@ impl Queue {
         id
     }
 
-    /// The pending line bound to `repo`, created on first need under `name`
-    /// with the next free `pearl/<slug>` branch. Work that targets a
-    /// submodule repository gets its own line this way; the runner cuts the
-    /// worktree on the line's first row.
+    /// Find or create the one baseline for `repo`. A baseline has no linked
+    /// worktree and runs in the repository's own checkout. If an existing
+    /// baseline names the same repository it is reused. The bool is true when
+    /// a new line was added.
+    pub fn ensure_baseline_line(
+        &self,
+        name: &str,
+        repo: &str,
+        branch: &str,
+        owned: bool,
+    ) -> (NodeId, bool) {
+        let branch = if branch.trim().is_empty() {
+            "main"
+        } else {
+            branch
+        };
+        let mut tree = self.tree();
+        if let Some(line) = tree
+            .lines
+            .iter()
+            .find(|line| line.is_baseline() && same_repo(&line.repo, repo))
+        {
+            return (line.id, false);
+        }
+        let mut line = Line::baseline(name, repo, branch);
+        line.owned = owned;
+        if tree.is_submodule_repo(repo) {
+            line.submodule = true;
+        }
+        let id = line.id;
+        tree.ensure_default_line();
+        tree.lines.push(line);
+        tree.mark_list_changed();
+        (id, true)
+    }
+
+    /// Update the branch a baseline tracks after the repository's actual
+    /// checked-out branch is discovered. Keeps the baseline worktree-free.
+    pub fn reconcile_baseline_branch(&self, id: NodeId, branch: &str) -> bool {
+        if branch.trim().is_empty() {
+            return false;
+        }
+        let mut tree = self.tree();
+        let Some(line) = tree.lines.iter_mut().find(|line| line.id == id) else {
+            return false;
+        };
+        if !line.is_baseline() || line.branch == branch {
+            return false;
+        }
+        line.branch = branch.to_string();
+        tree.mark_list_changed();
+        true
+    }
+
+    /// Compatibility helper: create a baseline for `repo` when none exists,
+    /// naming a fresh `pearl/<slug>` branch. New code should prefer
+    /// `ensure_baseline_line` with the repository's real branch.
     pub fn ensure_pending_line(&self, name: &str, repo: &str) -> (NodeId, String, bool) {
         if let Some(line) = self
             .lines()
             .into_iter()
-            .find(|line| same_repo(&line.repo, repo))
+            .find(|line| line.is_baseline() && same_repo(&line.repo, repo))
         {
             return (line.id, line.branch, false);
         }
@@ -680,10 +735,14 @@ impl Queue {
         (id, branch, true)
     }
 
-    /// Replace the fields of the default line: what the launch root is.
+    /// Replace the fields of the default baseline: what the launch root is.
+    /// A default line is always bound to the launch repository itself and is
+    /// always a baseline (no linked worktree). Forked default worklines are
+    /// ordinary lines in the same repository.
     pub fn set_default_line(&self, repo: &str, path: &str, branch: &str, base: &str) {
+        let launch = if repo.is_empty() { path } else { repo };
         let fallback_name = {
-            let name = repo
+            let name = launch
                 .trim_end_matches(['/', '\\'])
                 .rsplit(['/', '\\'])
                 .next()
@@ -695,23 +754,20 @@ impl Queue {
             }
         };
         let mut tree = self.tree();
-        let existing = {
-            let read: &Tree = &tree;
-            read.default_line
-                .filter(|id| read.lines.iter().any(|line| line.id == *id))
-        };
+        let existing = tree
+            .default_line
+            .filter(|id| tree.lines.iter().any(|line| line.id == *id));
         let id = match existing {
             Some(id) => {
-                let read: &Tree = &tree;
-                let Some(line) = read.lines.iter().find(|line| line.id == id) else {
+                let Some(line) = tree.lines.iter().find(|line| line.id == id) else {
                     return;
                 };
                 let keeps_name = !(line.name.is_empty() || line.name == "main");
                 let same = line.repo.as_str() == repo
-                    && line.path.as_str() == path
+                    && line.worktree_path().is_none()
                     && line.branch.as_str() == branch
                     && line.base.as_str() == base
-                    && !line.linked
+                    && tree.launch_root.as_str() == launch
                     && (keeps_name || line.name == fallback_name);
                 if same {
                     return;
@@ -722,7 +778,7 @@ impl Queue {
         };
         if let Some(line) = tree.lines.iter_mut().find(|line| line.id == id) {
             line.repo = repo.to_string();
-            line.path = path.to_string();
+            line.worktree = None;
             line.branch = branch.to_string();
             line.base = base.to_string();
             line.linked = false;
@@ -730,10 +786,12 @@ impl Queue {
                 line.name = fallback_name;
             }
         }
+        tree.launch_root = launch.to_string();
         tree.mark_list_changed();
     }
 
-    /// Bind a pending line to the worktree the runner created for it.
+    /// Bind a line to the worktree the runner created for it, or to its
+    /// repository checkout when `path` is empty.
     pub fn bind_line(
         &self,
         id: NodeId,
@@ -744,6 +802,7 @@ impl Queue {
         linked: bool,
     ) -> Result<()> {
         let mut tree = self.tree();
+        let worktree = (!path.is_empty()).then(|| path.to_string());
         {
             let read: &Tree = &tree;
             let line = read
@@ -752,7 +811,7 @@ impl Queue {
                 .find(|line| line.id == id)
                 .ok_or(QueueError::Unknown(id))?;
             if line.repo.as_str() == repo
-                && line.path.as_str() == path
+                && line.worktree == worktree
                 && line.branch.as_str() == branch
                 && line.base.as_str() == base
                 && line.linked == linked
@@ -766,12 +825,58 @@ impl Queue {
             .find(|line| line.id == id)
             .ok_or(QueueError::Unknown(id))?;
         line.repo = repo.to_string();
-        line.path = path.to_string();
+        line.worktree = worktree;
         line.branch = branch.to_string();
         line.base = base.to_string();
-        line.linked = linked;
+        line.linked = linked && line.is_workline();
         tree.mark_list_changed();
         Ok(())
+    }
+
+    /// The baseline line for `repo`, if one exists.
+    pub fn baseline_for_repo(&self, repo: &str) -> Option<Line> {
+        let tree = self.tree();
+        if let Some(default) = tree.default_line_in() {
+            if let Some(line) = tree.lines.iter().find(|line| {
+                line.id == default && line.is_baseline() && same_repo(&line.repo, repo)
+            }) {
+                return Some(line.clone());
+            }
+        }
+        tree.lines
+            .iter()
+            .find(|line| line.is_baseline() && same_repo(&line.repo, repo))
+            .cloned()
+    }
+
+    /// The repository root Pearl was launched from. Falls back to the recorded
+    /// default line's repository for old snapshots and direct queue fixtures.
+    pub fn launch_root(&self) -> String {
+        self.tree().launch_repo()
+    }
+
+    /// Whether `line` belongs to Pearl's launch repository (a default
+    /// baseline or a default workline forked from it).
+    pub fn line_is_default(&self, line: &Line) -> bool {
+        self.tree().line_is_default(line)
+    }
+
+    /// The line a merge for `line` must be hosted on: the baseline of the same
+    /// repository. `None` for a baseline (there is nothing to merge) or a line
+    /// whose repository has no baseline at all.
+    pub fn merge_host_line(&self, line: NodeId) -> Option<NodeId> {
+        let tree = self.tree();
+        let source = tree.lines.iter().find(|held| held.id == line)?;
+        tree.merge_host_line_for(source)
+    }
+
+    /// The merge host line object, for the runner to place resolve rows and
+    /// run tools in the right checkout.
+    pub fn merge_host(&self, line: NodeId) -> Option<Line> {
+        let tree = self.tree();
+        let source = tree.lines.iter().find(|held| held.id == line)?;
+        let host = tree.merge_host_line_for(source)?;
+        tree.lines.iter().find(|held| held.id == host).cloned()
     }
 
     /// Put a row on another fixed work line.
@@ -789,6 +894,26 @@ impl Queue {
         }
         tree.node_mut(id)?.line = Some(line);
         Ok(())
+    }
+
+    /// Place a row fanned out from `parent` on another line. The split marker
+    /// makes the fan-out one-shot: a split row is never split again even when
+    /// its text still names several submodules.
+    pub fn place_split(
+        &self,
+        parent: NodeId,
+        line: NodeId,
+        title: impl Into<String>,
+    ) -> Result<(NodeId, Vec<Event>)> {
+        let request = Request::task(title).with_line(line);
+        let (id, events) = self.tree().place(request, Position::Last, Landing::Free)?;
+        let mut tree = self.tree();
+        if let Some(node) = tree.nodes.get_mut(&id) {
+            node.split_from = Some(parent);
+            Tree::mark_node_changed(node);
+            tree.mark_list_changed();
+        }
+        Ok((id, events))
     }
 
     pub fn attach_images(&self, id: NodeId, add: Vec<pearl_image::ImageRef>) -> Result<()> {
@@ -934,7 +1059,7 @@ impl Queue {
     /// line's rows.
     pub fn resolve_on_default_line(&self, title: impl Into<String>) -> Result<NodeId> {
         let mut tree = self.tree();
-        let line = tree.default_line_id();
+        let line = tree.ensure_default_line();
         tree.open_resolve(line, title.into(), None, None)
     }
 
@@ -1014,54 +1139,39 @@ impl Queue {
         Some(found)
     }
 
-    /// Remove a reclaimed line from the queue. Only an owned, unlinked-free
-    /// line that holds no row at all and is not a submodule line can be
-    /// reclaimed; the caller must have already released its worktree and
-    /// branch safely.
+    /// Remove a reclaimed line from the queue. Only an owned workline that
+    /// holds no row at all and has no pending merge can be reclaimed; the
+    /// caller must have already released its worktree and branch safely.
+    /// Baselines and the default line are never reclaimed.
     pub fn reclaim_line(&self, line: NodeId) -> Option<Line> {
         let mut tree = self.tree();
         let removed = tree.reclaimable_line(line)?;
-        let default = tree
-            .default_line
-            .filter(|id| *id != line && tree.lines.iter().any(|held| held.id == *id))
-            .or_else(|| {
-                tree.lines
-                    .iter()
-                    .find(|held| held.id != line)
-                    .map(|held| held.id)
-            })?;
-        if tree.default_line != Some(default) {
-            tree.default_line = Some(default);
-        }
-        for node in tree.nodes.values_mut() {
-            if node.line == Some(line) {
-                node.line = Some(default);
-                Tree::mark_node_changed(node);
-            }
-        }
         tree.lines.retain(|held| held.id != line);
         if tree.focus_line == Some(line) {
-            tree.focus_line = Some(default);
+            tree.focus_line = tree.default_line_in();
         }
         tree.remove_merge_rows_for(line);
         tree.mark_list_changed();
         Some(removed)
     }
 
-    /// Ask for a line's branch to be merged back into the default line. This
-    /// immediately adds a queued row to the default line, so that line's
-    /// serial queue decides when the merge runs. Idempotent while the line
-    /// already has an unsettled merge row.
+    /// Ask for a workline's branch to be merged back into the baseline of
+    /// its own repository. A merge row is immediately queued on that baseline,
+    /// so the baseline's serial order decides when the merge runs. Idempotent
+    /// while the line already has an unsettled merge row. Baselines never need
+    /// a merge request: their rows commit directly to their own branch.
     pub fn request_merge(&self, line: NodeId) -> bool {
         let mut tree = self.tree();
-        if tree.lines.iter().all(|l| l.id != line) {
+        let Some(source) = tree.lines.iter().find(|l| l.id == line) else {
+            return false;
+        };
+        if source.is_baseline() {
             return false;
         }
         if tree.merge_row_for(line).is_some() {
             return true;
         }
-        tree.create_merge_row(line);
-        true
+        tree.create_merge_row(line).is_some()
     }
 
     /// The unsettled merge row waiting to merge `line` into the default line.
@@ -1948,7 +2058,7 @@ impl Tree {
             self.mark_list_changed();
             return id;
         }
-        let line = Line::new("main", "", "", "", "", false);
+        let line = Line::baseline("main", "", "");
         let id = line.id;
         self.lines.push(line);
         self.default_line = Some(id);
@@ -1956,8 +2066,57 @@ impl Tree {
         id
     }
 
+    /// The repository root Pearl was launched from. Old snapshots predate the
+    /// persisted `launch_root`, so fall back to the default line's repo.
+    fn launch_repo(&self) -> String {
+        if !self.launch_root.is_empty() {
+            return self.launch_root.clone();
+        }
+        self.default_line
+            .and_then(|id| self.lines.iter().find(|line| line.id == id))
+            .map(|line| line.repo.clone())
+            .unwrap_or_default()
+    }
+
+    /// Whether `line` is a default line (its repository root is the launch
+    /// root). Works for the default baseline and default worklines alike.
+    fn line_is_default(&self, line: &Line) -> bool {
+        let root = self.launch_repo();
+        if !root.is_empty() {
+            return line.is_default(&root);
+        }
+        self.default_line_in() == Some(line.id)
+    }
+
+    /// Whether `repo` is a repository other than the launch repository, i.e.
+    /// a submodule line's repository in a superproject.
+    fn is_submodule_repo(&self, repo: &str) -> bool {
+        let root = self.launch_repo();
+        !repo.is_empty() && !root.is_empty() && !same_repo(repo, &root)
+    }
+
     fn heal(&mut self) {
-        let default = self.ensure_default_line();
+        // Normalize legacy snapshots: an empty worktree path means no
+        // worktree, and a default line whose old "path" was the repository
+        // itself is a baseline.
+        let default_id = self.ensure_default_line();
+        for line in &mut self.lines {
+            if line.worktree.as_deref().is_some_and(str::is_empty) {
+                line.worktree = None;
+            }
+            if line.id == default_id && line.worktree_path() == Some(line.repo.as_str()) {
+                line.worktree = None;
+            }
+            line.linked = line.is_workline();
+        }
+        if self.launch_root.is_empty() {
+            self.launch_root = self
+                .default_line
+                .and_then(|id| self.lines.iter().find(|line| line.id == id))
+                .map(|line| line.repo.clone())
+                .unwrap_or_default();
+        }
+        let default = default_id;
         let known: std::collections::HashSet<NodeId> =
             self.lines.iter().map(|line| line.id).collect();
         for node in self.nodes.values_mut() {
@@ -2017,21 +2176,21 @@ impl Tree {
         Some(node.line.unwrap_or(self.default_line?))
     }
 
-    /// Strict reclamation check: only a Pearl-owned, non-default, linked line
-    /// that holds no row at all and has no pending merge qualifies. A line
-    /// holding any row is kept even after it settled and merged, because the
-    /// human may continue that line's work from its context; a submodule line
-    /// is never reclaimed, even when empty.
+    /// Strict reclamation check: only a Pearl-owned workline that holds no
+    /// row at all and has no pending merge qualifies. A line holding any row is
+    /// kept even after it settled and merged, because the human may continue
+    /// that line's work from its context. Baselines (including submodule
+    /// baselines) are never reclaimed; they are the human's way back into a
+    /// repository's own checkout.
     fn reclaimable_line(&self, line: NodeId) -> Option<Line> {
         let found = self.lines.iter().find(|held| held.id == line)?.clone();
-        if !found.owned || found.submodule {
+        if !found.owned || !found.is_workline() || !found.has_linked_worktree() {
             return None;
         }
-        let default = self
-            .default_line
-            .filter(|id| self.lines.iter().any(|held| held.id == *id))
-            .or_else(|| self.lines.first().map(|held| held.id));
-        if default == Some(line) {
+        if self.line_is_default(&found) && found.is_baseline() {
+            return None;
+        }
+        if self.default_line_in() == Some(line) {
             return None;
         }
         if self.has_unsettled_merge_for(line) {
@@ -2040,35 +2199,35 @@ impl Tree {
         if self.nodes.values().any(|node| node.line == Some(line)) {
             return None;
         }
-        if !found.linked
-            || found.repo.is_empty()
-            || found.path.is_empty()
-            || found.branch.is_empty()
-        {
+        if found.repo.is_empty() || found.branch.is_empty() {
             return None;
         }
         Some(found)
     }
 
-    /// Remove an unused, unlinked, Pearl-owned pending line. Rows, pending
-    /// merges, manually adopted lines, submodule lines and the default line
-    /// all keep it.
+    /// Remove an unused, Pearl-owned workline whose planned worktree was never
+    /// materialized on disk. Any real worktree, baseline, default line, row or
+    /// pending merge keeps the line. The caller uses this only for metadata
+    /// cleanup; actual worktree removal goes through `reclaim_line` after git
+    /// has proven the branch and directory safe to release.
     fn prune_pending_line(&mut self, line: NodeId) -> Option<Line> {
         let found = self.lines.iter().find(|held| held.id == line)?.clone();
-        if !found.owned || found.submodule || found.linked || !found.path.is_empty() {
+        if !found.owned || !found.is_workline() {
             return None;
         }
-        let default = self
-            .default_line
-            .filter(|id| self.lines.iter().any(|held| held.id == *id))
-            .or_else(|| self.lines.first().map(|held| held.id));
-        if default == Some(line) {
+        if self.default_line_in() == Some(line) {
             return None;
         }
         if self.has_unsettled_merge_for(line) {
             return None;
         }
         if self.nodes.values().any(|node| node.line == Some(line)) {
+            return None;
+        }
+        if found
+            .worktree_path()
+            .is_some_and(|path| std::path::Path::new(path).exists())
+        {
             return None;
         }
         self.lines.retain(|held| held.id != line);
@@ -2079,8 +2238,10 @@ impl Tree {
         Some(found)
     }
 
-    /// Lines that hold nothing at all: not the default, not a submodule's
-    /// main line, no row and no pending merge.
+    /// Worklines that hold nothing at all: no row, no pending merge. Baselines
+    /// never appear here. The caller must prove through git that a workline's
+    /// branch is already integrated (or gone) before retiring it; this list
+    /// does not touch the filesystem and never decides safety on its own.
     fn empty_lines(&self) -> Vec<Line> {
         self.lines
             .iter()
@@ -2091,14 +2252,7 @@ impl Tree {
 
     fn empty_line(&self, line: NodeId) -> Option<Line> {
         let found = self.lines.iter().find(|held| held.id == line)?.clone();
-        if found.submodule && self.is_submodule_main_line(&found) {
-            return None;
-        }
-        let default = self
-            .default_line
-            .filter(|id| self.lines.iter().any(|held| held.id == *id))
-            .or_else(|| self.lines.first().map(|held| held.id));
-        if default == Some(line) {
+        if found.is_baseline() || self.default_line_in() == Some(line) {
             return None;
         }
         if self.has_unsettled_merge_for(line) {
@@ -2108,23 +2262,6 @@ impl Tree {
             return None;
         }
         Some(found)
-    }
-
-    /// Whether `line` is the primary line auto-discovered for a submodule.
-    /// A numbered sibling (`pearl-agent-2`, `pearl-agent-3`) works in the
-    /// same submodule repository but is an ordinary transient work line, so
-    /// it may be reclaimed once empty and merged. The primary line itself
-    /// always stays: it is the human's way back into that submodule.
-    fn is_submodule_main_line(&self, line: &Line) -> bool {
-        let Some((root, tail)) = line.name.rsplit_once('-') else {
-            return true;
-        };
-        let numbered = tail.parse::<u32>().is_ok_and(|n| n >= 2);
-        let has_root = numbered
-            && self.lines.iter().any(|other| {
-                other.id != line.id && other.name == root && same_repo(&other.repo, &line.repo)
-            });
-        !has_root
     }
 
     fn set_state(&mut self, id: NodeId, to: NodeState) -> Result<Event> {
@@ -2210,14 +2347,6 @@ impl Tree {
         self.place(Request::task(title), Position::Last, Landing::Free)
     }
 
-    /// Whether a line has nothing waiting on it: no queued row, no running row.
-    fn default_line_id(&self) -> NodeId {
-        self.default_line
-            .filter(|id| self.lines.iter().any(|l| l.id == *id))
-            .or_else(|| self.lines.first().map(|l| l.id))
-            .unwrap_or_else(NodeId::new)
-    }
-
     fn line_idle(&self, line: NodeId) -> bool {
         !self.nodes.values().any(|node| {
             self.line_of_node(node.id) == Some(line)
@@ -2243,31 +2372,43 @@ impl Tree {
             .map(|node| node.id)
     }
 
-    /// The line a merge row for `source` belongs to: the main line of the
-    /// repository the merge lands in, so a submodule's merge shows under that
-    /// submodule's own line instead of the default line of another repository.
-    /// The default line answers when no such line exists.
-    fn merge_host_line(&self, source: &Line) -> NodeId {
-        if source.submodule {
-            if let Some(held) = self.lines.iter().find(|held| {
-                held.id != source.id
-                    && held.submodule
-                    && same_repo(&held.repo, &source.repo)
-                    && self.is_submodule_main_line(held)
-            }) {
-                return held.id;
+    /// The line a merge row for `source` belongs to: the baseline of the
+    /// source's own repository. A default workline merges into the default
+    /// baseline; a submodule or nested-submodule workline merges into that
+    /// repository's baseline. A baseline has nothing to merge. If no
+    /// baseline exists (legacy fixtures or an ad hoc line), the source workline
+    /// itself hosts the merge row so the runner can still run it in the right
+    /// checkout; another repository's default line is never chosen.
+    fn merge_host_line_for(&self, source: &Line) -> Option<NodeId> {
+        if source.is_baseline() {
+            return None;
+        }
+        if let Some(default) = self.default_line_in() {
+            if let Some(line) = self.lines.iter().find(|held| held.id == default) {
+                if line.id != source.id && line.is_baseline() && same_repo(&line.repo, &source.repo)
+                {
+                    return Some(line.id);
+                }
             }
         }
-        self.default_line_id()
+        if let Some(base) = self.lines.iter().find(|held| {
+            held.id != source.id && held.is_baseline() && same_repo(&held.repo, &source.repo)
+        }) {
+            return Some(base.id);
+        }
+        Some(source.id)
     }
 
     /// Add a queued merge row at the end of the line whose repository the
-    /// merge lands in: the default line, or a submodule's own main line. That
-    /// line's serial order, not a separate request list, decides when it runs.
+    /// merge lands in: the source repository's baseline. That line's serial
+    /// order, not a separate request list, decides when the merge runs.
     fn create_merge_row(&mut self, line: NodeId) -> Option<NodeId> {
         let source = self.lines.iter().find(|held| held.id == line)?.clone();
+        if source.is_baseline() {
+            return None;
+        }
         let branch = source.branch.clone();
-        let host = self.merge_host_line(&source);
+        let host = self.merge_host_line_for(&source)?;
         let into = self
             .lines
             .iter()

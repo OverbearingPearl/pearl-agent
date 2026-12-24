@@ -53,8 +53,11 @@ fn submodules_get_one_pending_auto_line_and_second_launch_adds_none() {
     assert_eq!(pearl_agent::auto_lines(&queue, &repos), 1);
     assert_eq!(pearl_agent::auto_lines(&queue, &repos), 0);
     let line = queue.lines().into_iter().find(|l| l.name == "sub").unwrap();
-    assert_eq!(line.branch, "pearl/sub");
-    assert!(line.path.is_empty());
+    assert_eq!(line.branch, "main");
+    assert!(line.is_baseline());
+    assert!(line.worktree_path().is_none());
+    assert!(line.owned);
+    assert!(line.submodule);
 }
 
 #[rstest]

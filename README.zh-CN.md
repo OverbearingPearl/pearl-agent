@@ -46,17 +46,16 @@ DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
 
 直接输入 `pearl`（不带参数）就会打开操作界面：一列任务，按住键盘就能改。
 
-每一行属于一条固定的**工作线**：一个 git worktree、一个分支和一个基准提交。
-同一工作线上的行按顺序执行，多条工作线并行执行（默认同时两条，用 `N` 或 `: lanes <n>` 调节实时上限）。默认工作线就是启动目录当前
-所在的分支。一行结束时只提交这一行实际改过的路径：不会带走你工作树里原有的
+每一条**线**有 2 个必备元数据——git 仓库根目录和分支——以及 1 个可选的 linked worktree：没有 worktree 的叫 **baseline**，行在该仓库自己的 checkout 中运行并直接提交到它的分支，不会请求合并；有 worktree 的叫 **workline**，行在那个 linked worktree 中运行，提交的工作会合并回同一仓库的 baseline。仓库根目录等于 Pearl 启动目录的线是 **default line**（没有 worktree 时为 default baseline，从它 fork 出的 workline 为 default workline）；superproject 中其他线都是 **submodule line**，无论嵌套多深、目录是否在 superproject 内。同一线上的行按顺序执行，多条线并行执行（默认同时两条，用 `N` 或 `: lanes <n>` 调节实时上限）。
+一行结束时只提交这一行实际改过的路径：不会带走你 checkout 里原有的
 未提交改动，也不会提交 submodule 指针；合并、变基和清理 worktree 交给 git。
-命名严格区分：`line:rust` 是工作线（默认线取启动仓库目录名），`branch:main` 是分支，`wt:/path`（或 `wt:pending`）是 worktree。启动时会为每个 submodule 自动登记一条 pending 线（`branch:pearl/<名字>`）；同时点名两个以上 submodule 的任务会准备好各自的 pending 线并保留草稿，提示拆成每个 submodule 一行；光标可以在工作线行首与任务行之间自由移动，`a` 永远落在光标所在的工作线上——不管这条线是否正在跑；`l` 只是快速把光标跳到某条线的行首。在主界面按 `Tab` 在全部线、非空线和有运行任务的线之间循环，默认线与光标所在线始终常驻。
+命名严格区分：`line:rust` 是线名（默认线取启动仓库目录名），`branch:main` 是分支，`wt:/path` 是 linked worktree。启动时用 git 自己的 `.gitmodules` 递归发现 submodule（含嵌套和目录在 superproject 外的 submodule），并为每个 submodule 登记一条无 worktree 的 baseline，分支取它当前 checkout 的分支；superproject 的 default line 上点名两个以上 submodule 的任务会由 runner 拆成每个 submodule baseline 一行，而在 submodule line 上输入同样文本会原样执行、不会被拒绝；光标可以在线头与任务行之间自由移动，`a` 永远落在光标所在的线上——不管这条线是否正在跑；`l` 只是快速把光标跳到某条线的行首。在主界面按 `Tab` 在全部线、非空线和有运行任务的线之间循环，默认线与光标所在线始终常驻。
 
-按 `l` 打开工作线选择器（显示归属、状态计数、worktree、分支、行数、首个问题与 `git merge` 提示）：
+按 `l` 打开线选择器（显示归属、状态计数、仓库根或 worktree、分支、行数、分类标签、首个问题与 `git merge` 提示）：
 `⏎` 把光标移到该线行首，新任务随之归入该线；`m` 把当前行移动到该线；`c` 复制为待发副本；`L` 从该线 fork 编号
-兄弟线（`rust-2` / `pearl/rust-2` / `wt:pending`），不需要输入任何东西；runner
+兄弟 workline（`rust-2` / `pearl/rust-2`），不需要输入任何东西；runner
 在第一次运行该线时创建独立 worktree 和分支。多线时 queue 顶部显示每条线的
-`●运行 ▶排队 ○等待` 数量与独立颜色，行首 `❯ ▾ ⑂ line:名字` 同色；选择器不再保留 `*` 列。
+`●运行 ▶排队 ○等待` 数量与独立颜色，行首 `❯ ▾ ⎂ line:名字` 同色；选择器不再保留 `*` 列。
 
 - `a`：在光标所在的工作线添加任务（光标停在任务行上时插在该行之后；停在行首时归入该线）；`i` 插到列表最前。
 - `Tab`：在主界面循环切换全部线、非空线和有运行任务的线（默认线与光标所在线常驻）；正在写草稿时按 `Tab` 把草稿放下，按 `Enter` 回到草稿，草稿放下期间 `Tab` 仍可切换队列视图。
@@ -81,8 +80,9 @@ pearl-chat "summarize this repo"
 ## PEARL 保证什么
 
 - 一个看得见的扁平任务队列，能在 runner 干活的同时随时编辑；固定视口只在
-  光标越过边缘时滚动。每行属于一条固定工作线（git worktree、分支、基准提交），
-  同线串行、跨线并行。
+  光标越过边缘时滚动。每行属于一条线：必备的 git 仓库根目录和分支，加上可选的
+  linked worktree。没有 worktree 的 baseline 在仓库自己的 checkout 里运行且从不
+  合并；有 worktree 的 workline 合并回同一仓库的 baseline。同线串行、跨线并行。
 - 编辑、写入、shell 这三类操作，统统被宿主操作系统的沙箱限制在允许的范围内；
   在 macOS、Linux 和 Windows 上，结束的行都会通过 PEARL 内置 commit 工具落成 git commit；
   工具在未提供提交说明时会请模型根据 diff 生成有意义的提交说明，

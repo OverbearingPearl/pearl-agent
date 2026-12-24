@@ -126,29 +126,43 @@ stands where they put it and the runner passes over it -- because composing a
 list is the one moment they are not ready to pay for it. `␠` lets one row go,
 `!` lets every paused row and waiting question go.
 
-### Fixed line
+### Line
 
-`Line` is a first-class work line bound to exactly one git repository: the
-superproject or one of its submodules. It owns a branch, a base commit and a
-worktree path. The launch's default line works in the launch directory on the
-current branch; `L` forks a numbered **pending line** from the active or
-focused line without doing git I/O, and the runner binds it to a linked worktree
-cut from the source line's repository HEAD on its first row. `Tab` cycles the
-queue views (`all lines`, `non-empty lines`, `running lines`); `l` opens the
-line picker to target a line, move the focused row (`m`) or copy it (`c`). Rows
-on one line run serially and
-different lines run in parallel, capped by the live lane setting (two by
-default, one to eight via `: lanes <n>` or `N`; `PEARL_LANES` sets the launch
-value). Pearl's commit tool commits only the row's own changed paths,
-writes the message through the model when the call omits one, and never stages
-submodule gitlinks from a superproject line.
+A first-class work line with two required pieces of metadata -- a git
+repository root (`repo`) and a git branch -- and one optional piece, a git
+worktree path. A line with no worktree is a **baseline**: its rows run in the
+repository's own checkout and commit directly to its branch, and it never
+requests a merge. A line with a worktree is a **workline**: its rows run in that
+linked worktree, and its committed work merges back into the baseline of the
+same repository through a merge row hosted there.
+
+The launch directory's repository is the **default line**: the *default
+baseline* when its line has no worktree, or the *default workline* when it was
+forked from that baseline. Every other line in a superproject is a **submodule
+line** -- at any nesting depth, and whether its checkout lives inside or outside
+the superproject directory. A line belongs to exactly one repository, so its
+merge host is always a baseline of that same repository, never another
+repository's default line.
+
+`L` forks a numbered **planned workline** without doing git I/O; the runner
+creates its linked worktree from the repository baseline on the first row.
+`Tab` cycles the queue views (`all lines`, `non-empty lines`, `running lines`);
+`l` opens the line picker to target a line, move the focused row (`m`) or copy
+it (`c`). Rows on one line run serially and different lines run in parallel,
+capped by the live lane setting (two by default, one to eight via
+`: lanes <n>` or `N`; `PEARL_LANES` sets the launch value). Pearl's commit tool
+commits only the row's own changed paths, writes the message through the model
+when the call omits one, and never stages submodule gitlinks from a
+superproject line.
 
 ### Repository target
 
-The repository a line is bound to, chosen when the line is created:
-`main` (the superproject root) or a submodule declared in `.gitmodules`.
-Selection happens before work starts, so a submodule line always branches from
-the submodule's own HEAD, not the superproject's.
+The repository root a line is bound to. The launch repository is the default
+line; a superproject's submodules -- discovered recursively from git's own
+`.gitmodules`, nested and out-of-tree included -- each get a worktree-free
+baseline line on the branch their checkout currently has checked out. A
+submodule line always works in the submodule's own repository, never the
+superproject's.
 
 ### Flow mode
 
@@ -159,17 +173,19 @@ other knobs.
 
 ### Auto line
 
-A line provisioned by rule instead of by hand: one pending line per discovered
-submodule (`name = submodule`, `branch = pearl/<name>`), readied at launch or
-when a task names two or more submodules, and a numbered sibling
-(`<line>-2`, `pearl/<line>-2`) forked by `L`. A task naming two or more
-submodules readies their pending lines and is refused as one row (kept in the
-draft to split), because one row runs on one line. `L` forks from the line
-under the cursor and opens the add draft on the new line, and inside `l` it
-forks the line under the cursor; `l` itself jumps the cursor to a line's
-header, moves a row (`m`) or copies it as a held carrier (`c`). The line under
-the cursor is the target, running or not: nothing relocates a task the human
-placed.
+A line provisioned by rule instead of by hand: one worktree-free baseline per
+discovered submodule (on the branch its checkout already has checked out), and
+a numbered planned workline (`<line>-2`, branch `pearl/<line>-2`) forked by `L`.
+A task naming one submodule on a default line is moved by the runner to that
+submodule's baseline; a task naming two or more submodules on a default line is
+fanned out into one row on each named submodule's baseline, and the original
+row settles with `split into N submodule lines: ...`. On a submodule line, or on
+a row already fanned out, the text runs as written: naming several submodules
+never refuses sending. `L` forks from the line under the cursor and opens the
+add draft on the new line, and inside `l` it forks the line under the cursor;
+`l` itself jumps the cursor to a line's header, moves a row (`m`) or copies it
+as a held carrier (`c`). The line under the cursor is the target, running or
+not; the surface never relocates a task the human placed.
 
 ### Cursor line
 
@@ -213,25 +229,26 @@ be confused.
 
 `l` opens the list of work lines. Each row shows the owner (`default`, `yours`,
 `pearl`), state counts (running, runnable, held, settled), row count, branch,
-worktree, first question and plain `git merge <branch>` hint; the owner prefix
-is the only marker, with no `*` target column. Bare digits pick a numbered row
-directly; `Enter` puts the cursor on the highlighted line's header, so new
-tasks join that line. `m` moves the focused row to the chosen line; `c` copies
-it as a held carrier. Moving changes
-queue membership only -- commits already made stay on the old branch, and a
-running row is refused until it settles. An empty line is reclaimed with its worktree
-and branch once git proves its work has merged (or its branch is gone) and the
-checkout is clean; a line that still holds a row keeps its worktree. A
-submodule's main line and the default line are never removed, even when empty
-or when a submodule is no longer discovered under the launch root. A numbered
-sibling of a submodule line is ordinary transient work and retires like any
-other empty merged line.
+worktree (or the repository root for a baseline), classification
+(`default baseline`, `default workline`, `submodule baseline`, ...), first
+question and plain `git merge <branch>` hint; the owner prefix is the only
+marker, with no `*` target column. Bare digits pick a numbered row directly;
+`Enter` puts the cursor on the highlighted line's header, so new tasks join that
+line. `m` moves the focused row to the chosen line; `c` copies it as a held
+carrier. Moving changes queue membership only -- commits already made stay on
+the old branch, and a running row is refused until it settles. An empty
+workline is reclaimed with its worktree and branch once git proves its work has
+merged (or its branch is gone) and the checkout is clean; a line that still
+holds a row keeps its worktree. Baselines -- the default baseline and every
+submodule baseline -- are never removed, even when empty or when a submodule is
+no longer discovered under the launch root.
 
 ### Pending line
 
-A line created by the TUI with name, target repository and branch but no
-worktree path yet. It costs no UI-thread git call; the runner creates the
-worktree and binds the line before its first row runs.
+A planned workline created by the TUI with a name, repository root, branch and
+planned worktree path, but whose worktree directory does not exist yet. It costs
+no UI-thread git call; the runner creates the worktree and binds the line before
+its first row runs.
 
 ### Draft
 
@@ -437,28 +454,34 @@ lines rather than a fixed count.
 
 ### Work line
 
-A fixed line (repository, worktree, branch, base commit) the runner hands out
-one row at a time. Rows on one line stay serial because they share one
-worktree; lines run beside each other.
+A first-class line the runner hands out one row at a time: two required pieces
+-- a git repository root and a branch -- and one optional linked worktree. A
+line without a worktree is a baseline; a line with one is a workline. Rows on
+one line stay serial because they share one checkout; lines run beside each
+other.
 
 ### Worktree
 
-The git worktree a fixed line owns: created with `git worktree add` (or adopted
-from an existing checkout), on its own branch from a base commit. Its rows write
-there without a write lock; a row commits there through Pearl's commit tool.
-The runner rebases the worktree onto the current commit before a row and
-queues a merge row on the default line for the line's committed work; the
-default line's serial queue runs it once the source line is idle. A commit
-either step needs is finished through Pearl's commit tool, which writes the
-message through the model when the call omits one, so the repository's
-commit-msg hook judges it. Reclaiming a line's worktree stays conservative.
+The optional linked git worktree a workline owns: created with `git worktree
+add` (or adopted from an existing checkout), on its own branch from the
+repository baseline. Its rows write there without a write lock and commit
+through Pearl's commit tool. When a workline's committed work settles, the
+runner queues a merge row on the baseline of the same repository; the baseline
+line's serial queue runs it once the source line is idle. A baseline has no
+worktree and runs in the repository checkout itself; it never requests a merge.
+A commit either step needs is finished through Pearl's commit tool, which
+writes the message through the model when the call omits one, so the
+repository's commit-msg hook judges it. Reclaiming a worktree stays conservative.
 
 ### Trunk
 
-The launch directory on the branch the human has checked out. The default line
-works there; other lines are independent linked worktrees, and their committed
-work is merged back by rows queued on the default line through Pearl's commit
-tool.
+The launch repository's default baseline: its checkout is the launch directory
+on the branch the human has checked out. A default workline is an independent
+linked worktree forked from that baseline, and its committed work is merged back
+by a row queued on the default baseline through Pearl's commit tool. A
+superproject's submodules are not part of trunk: each has its own baseline and
+worklines, and merging a submodule workline only touches that submodule's
+baseline.
 
 ### Thinking
 

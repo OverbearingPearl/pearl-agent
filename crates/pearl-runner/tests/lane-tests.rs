@@ -182,17 +182,20 @@ async fn given_a_line_whose_worktree_vanished_when_dispatched_then_it_is_rebuilt
     );
     let line = runner.queue.line(line_b).unwrap();
     assert!(
-        pearl_git::worktree::is_checkout(Path::new(&line.path)),
+        pearl_git::worktree::is_checkout(Path::new(line.checkout())),
         "the dispatch ran without a checkout at {}",
-        line.path
+        line.checkout()
     );
     assert!(
-        Path::new(&line.path).join("b.txt").exists(),
+        Path::new(line.checkout()).join("b.txt").exists(),
         "the rebuilt worktree did not receive the row's work"
     );
 
     // The row queued a merge but did not run it, so clean the line up here.
-    let _ = pearl_git::testkit::git_out(dir.path(), &["worktree", "remove", "--force", &line.path]);
+    let _ = pearl_git::testkit::git_out(
+        dir.path(),
+        &["worktree", "remove", "--force", line.checkout()],
+    );
     let _ = pearl_git::testkit::git_out(dir.path(), &["branch", "-D", "line-b"]);
 }
 

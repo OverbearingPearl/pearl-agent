@@ -496,16 +496,16 @@ const VERBS: &[Verb] = &[
         keys: "l",
         row: Some("l lines"),
         tail: false,
-        en: "open the work-line picker: Enter puts the cursor on that line's header so new tasks join it, `m` moves the focused row onto it, `c` copies it as a held carrier; shows owner, state, worktree, branch, row count and merge hint",
-        zh: "打开工作线选择器：回车把光标移到该线行首、新任务随之归入该线，`m` 把当前行移动到该线，`c` 复制为待发副本；显示归属、状态、worktree、分支、行数和合并提示",
+        en: "open the line picker: Enter puts the cursor on that line's header so new tasks join it, `m` moves the focused row onto it, `c` copies it as a held carrier; shows repository, classification, state, worktree, branch, row count and merge hint",
+        zh: "打开线选择器：回车把光标移到该线行首、新任务随之归入该线，`m` 把当前行移动到该线，`c` 复制为待发副本；显示仓库、分类、状态、worktree、分支、行数和合并提示",
     },
     Verb {
         group: "work",
         keys: "L",
         row: Some("L new line"),
         tail: false,
-        en: "fork a numbered sibling work line from the line under the cursor and open the add draft on it; the runner creates its worktree on first use and never on the UI thread",
-        zh: "从光标所在工作线 fork 一条编号兄弟线并直接进入它的添加草稿；runner 在首次运行时创建 worktree，UI 线程不做 git/IO",
+        en: "fork a numbered sibling workline from the line under the cursor and open the add draft on it; the runner creates its worktree on first use and never on the UI thread",
+        zh: "从光标所在线 fork 一条编号兄弟 workline 并直接进入它的添加草稿；runner 在首次运行时创建 worktree，UI 线程不做 git/IO",
     },
     Verb {
         group: "set",
@@ -624,8 +624,8 @@ const VERBS: &[Verb] = &[
         keys: "N",
         row: None,
         tail: false,
-        en: "walk the number of work lines that may be in flight at once; lowering it keeps the shared endpoint\'s prefix cache warm and shortens every answer\'s queue",
-        zh: "切换同时运行的工作线数量；调低可保持共享端点的前缀缓存命中，并缩短每轮回答的排队时间",
+        en: "walk the number of worklines that may be in flight at once; lowering it keeps the shared endpoint\'s prefix cache warm and shortens every answer\'s queue",
+        zh: "切换同时运行的 workline 数量；调低可保持共享端点的前缀缓存命中，并缩短每轮回答的排队时间",
     },
     Verb {
         group: "set",
@@ -1246,6 +1246,43 @@ fn price_usage(cost: &pearl_cost::Cost) -> pearl_price::Usage {
         rounds: cost.rounds,
         actual_usd_nano: cost.actual_usd_nano,
     }
+}
+
+/// Where a line's rows run: its linked worktree when it has one, otherwise the
+/// repository root. An unbound default line has neither yet and says so.
+pub(crate) fn line_place(line: &pearl_core::Line) -> &str {
+    match line.worktree_path() {
+        Some(path) => path,
+        None if line.repo.is_empty() => "launch root",
+        None => &line.repo,
+    }
+}
+
+/// What kind of line this is, in the vocabulary of the queue: a baseline runs
+/// in its repository checkout, a workline in a linked worktree; the launch
+/// repository's lines are the default lines, every other repository's lines
+/// are submodule lines.
+pub(crate) fn line_kind(line: &pearl_core::Line, is_default: bool) -> Option<&'static str> {
+    if line.repo.is_empty() {
+        return None;
+    }
+    Some(match (line.is_workline(), is_default) {
+        (true, true) => "default workline",
+        (true, false) => "submodule workline",
+        (false, true) => "default baseline",
+        (false, false) => "submodule baseline",
+    })
+}
+
+/// Keep the distinguishing tail of a long path, so a worktree under a deep
+/// superproject still names the line and slug that tell it apart.
+pub(crate) fn tail_fit(text: &str, max: usize) -> String {
+    let count = text.chars().count();
+    if count <= max {
+        return text.to_string();
+    }
+    let tail: String = text.chars().skip(count - max).collect();
+    format!("…{tail}")
 }
 
 impl App {
@@ -1912,40 +1949,12 @@ impl App {
     /// how many lines the queue carries.
     pub fn line_banner(&self) -> Option<String> {
         let shown = self.display_line()?;
-        let pending = shown.path.is_empty() && !shown.branch.is_empty();
-        let worktree = if pending {
-            String::from("pending")
-        } else if shown.path.is_empty() {
-            String::from("launch root")
-        } else {
-            let mut tail: String = shown
-                .path
-                .chars()
-                .rev()
-                .take(28)
-                .collect::<String>()
-                .chars()
-                .rev()
-                .collect();
-            if shown.path.chars().count() > 28 {
-                tail = format!("…{tail}");
-            }
-            tail
-        };
         let branch = if shown.branch.is_empty() {
             String::new()
         } else {
             format!(" · ⎇ {}", shown.branch)
         };
-        let place = if shown.path.is_empty() {
-            if shown.branch.is_empty() {
-                "launch root"
-            } else {
-                "pending"
-            }
-        } else {
-            worktree.as_str()
-        };
+        let place = tail_fit(line_place(&shown), 28);
         let total = self.queue.line_count();
         let more = if total > 1 {
             format!(" · {total} lines")

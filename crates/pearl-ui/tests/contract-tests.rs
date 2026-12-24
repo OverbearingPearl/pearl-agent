@@ -77,10 +77,12 @@ fn one_key_line_fork_creates_a_pending_sibling_and_takes_new_rows() {
         .expect("line not created");
     assert_eq!(forked.repo, "/tmp/rust");
     assert_eq!(forked.branch, "pearl/rust-2");
-    assert!(
-        forked.path.is_empty(),
-        "UI thread must not create a worktree"
+    assert_eq!(
+        forked.worktree_path(),
+        Some("/tmp/.pearl-line-rust-rust-2"),
+        "UI thread plans the worktree path but must not create it"
     );
+    assert!(forked.is_workline());
     typed(&mut app, "fix token refresh");
     let row = app.queue.view()[0].id;
     assert_eq!(app.queue.line_of(row), Some(forked.id));
@@ -91,8 +93,8 @@ fn one_key_line_fork_creates_a_pending_sibling_and_takes_new_rows() {
         "line marker missing from queue/report:\n{drawn}"
     );
     assert!(
-        drawn.contains("worktree pending"),
-        "pending worktree not visible:\n{drawn}"
+        drawn.contains(".pearl-line-rust-rust-2"),
+        "planned worktree not visible:\n{drawn}"
     );
     assert!(
         drawn.contains("L new line"),

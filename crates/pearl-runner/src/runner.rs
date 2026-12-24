@@ -1073,6 +1073,23 @@ impl<P: Provider + Sync> Runner<P> {
             )?;
             return Ok(Some(id));
         }
+        if line.is_baseline() {
+            self.fail_merge_row(
+                id,
+                format!(
+                    "git: line {} is a baseline; only a workline branch can be merged",
+                    line.name
+                ),
+            )?;
+            return Ok(Some(id));
+        }
+        let Some(host) = self.queue.merge_host(source) else {
+            self.fail_merge_row(
+                id,
+                format!("git: line {} has no baseline to merge into", line.name),
+            )?;
+            return Ok(Some(id));
+        };
         let main_root = PathBuf::from(&line.repo);
         if !main_root.is_dir() {
             self.fail_merge_row(
@@ -1084,23 +1101,6 @@ impl<P: Provider + Sync> Runner<P> {
             )?;
             return Ok(Some(id));
         }
-        // A resolve row belongs on the default line only when the merge lands
-        // in the checkout default rows run in. A submodule line merges into
-        // the submodule's own repository, so its resolve row belongs to that
-        // line and must work there rather than in the superproject checkout.
-        let default = self.queue.default_line();
-        let default_line = self.queue.line(default);
-        let merge_in_default_checkout = default_line.as_ref().is_some_and(|held| {
-            let checkout = if held.path.is_empty() {
-                self.root
-                    .as_ref()
-                    .map(|root| root.to_string_lossy().to_string())
-                    .unwrap_or_default()
-            } else {
-                held.path.clone()
-            };
-            pearl_core::same_repo(&checkout, &line.repo)
-        });
         let attempts = self
             .queue
             .get(id)
@@ -1113,8 +1113,8 @@ impl<P: Provider + Sync> Runner<P> {
         // actually sits. A resolved sync that still needs a commit is finished
         // through the commit tool on the line first, so the resolution is not
         // thrown away by aborting it.
-        let worktree = PathBuf::from(&line.path);
-        if !line.path.is_empty() && worktree.is_dir() {
+        let sync_worktree = line.worktree_path().map(PathBuf::from);
+        if let Some(worktree) = sync_worktree.as_ref().filter(|path| path.is_dir()) {
             match pearl_git::worktree::sync_from_main(&worktree, &main_root) {
                 Ok(pearl_git::worktree::SyncOutcome::Conflicts(_)) => {
                     let _ = pearl_git::worktree::abort_merge(&worktree);
@@ -1150,10 +1150,7 @@ impl<P: Provider + Sync> Runner<P> {
             .and_then(|repo| repo.current_branch())
             .filter(|branch| !branch.is_empty() && *branch != line.branch)
             .or_else(|| {
-                default_line
-                    .as_ref()
-                    .map(|held| held.branch.clone())
-                    .filter(|branch| !branch.is_empty() && *branch != line.branch)
+                (!host.branch.is_empty() && host.branch != line.branch).then(|| host.branch.clone())
             })
             .unwrap_or_else(|| String::from("main"));
         let outcome = pearl_git::worktree::merge_into_main(&main_root, &line.branch);
@@ -1186,10 +1183,13 @@ impl<P: Provider + Sync> Runner<P> {
                     return Ok(Some(id));
                 }
                 let title = format!("Commit the merge of {}", line.branch);
-                let opened = if merge_in_default_checkout {
-                    self.queue.resolve_on_default_line(title)
+                let host_in_main =
+                    host.is_baseline() && pearl_core::same_repo(host.checkout(), &line.repo);
+                let opened = if host_in_main {
+                    self.queue.resolve_on_line(host.id, title)
                 } else {
-                    self.queue.resolve_on_line_in(source, title, &line.repo)
+                    self.queue
+                        .resolve_on_line_in(host.id, title, line.repo.clone())
                 };
                 match opened {
                     Ok(row) => {
@@ -1220,10 +1220,13 @@ impl<P: Provider + Sync> Runner<P> {
                     return Ok(Some(id));
                 }
                 let title = format!("Resolve merge conflicts: {list}");
-                let opened = if merge_in_default_checkout {
-                    self.queue.resolve_on_default_line(title)
+                let host_in_main =
+                    host.is_baseline() && pearl_core::same_repo(host.checkout(), &line.repo);
+                let opened = if host_in_main {
+                    self.queue.resolve_on_line(host.id, title)
                 } else {
-                    self.queue.resolve_on_line_in(source, title, &line.repo)
+                    self.queue
+                        .resolve_on_line_in(host.id, title, line.repo.clone())
                 };
                 match opened {
                     Ok(row) => {
@@ -1280,13 +1283,7 @@ impl<P: Provider + Sync> Runner<P> {
         let Some(empty) = self.queue.empty_line(line) else {
             return;
         };
-        let default_repo = self
-            .queue
-            .default_line_if_any()
-            .and_then(|id| self.queue.line(id))
-            .map(|line| line.repo)
-            .unwrap_or_default();
-        release_empty_line(&self.queue, &empty, &default_repo);
+        release_empty_line(&self.queue, &empty);
     }
 
     /// Keep the worktree of an empty merged line from waiting for the next
@@ -1326,12 +1323,11 @@ impl<P: Provider + Sync> Runner<P> {
         };
         let root = match workspace.as_deref().filter(|root| !root.is_empty()) {
             Some(workspace) => PathBuf::from(workspace),
-            None => {
-                if line.path.is_empty() {
-                    return Ok(());
-                }
-                PathBuf::from(&line.path)
-            }
+            None if !line.checkout().is_empty() => PathBuf::from(line.checkout()),
+            None => match self.root.as_ref() {
+                Some(root) => root.clone(),
+                None => return Ok(()),
+            },
         };
         if !pearl_git::worktree::is_checkout(&root) {
             // A row's end is not a reason to retire its line: a missing
@@ -1480,7 +1476,7 @@ impl<P: Provider + Sync> Runner<P> {
             return;
         }
         let _ = self.queue.commits_to(id, Some(gained));
-        if line.linked {
+        if line.is_workline() && line.has_linked_worktree() {
             self.queue.request_merge(line.id);
         }
     }
@@ -1495,11 +1491,11 @@ impl<P: Provider + Sync> Runner<P> {
             return;
         };
         let workspace = self.queue.get(id).and_then(|node| node.workspace);
-        let root: &Path = workspace
-            .as_deref()
-            .filter(|root| !root.is_empty())
-            .map(Path::new)
-            .unwrap_or_else(|| Path::new(&line.path));
+        let root: &Path = match workspace.as_deref().filter(|root| !root.is_empty()) {
+            Some(root) => Path::new(root),
+            None if !line.checkout().is_empty() => Path::new(line.checkout()),
+            None => Path::new(&line.repo),
+        };
         if root.as_os_str().is_empty() {
             return;
         }
@@ -1615,8 +1611,8 @@ impl<P: Provider + Sync> Runner<P> {
                 .map(|held| {
                     if !held.repo.is_empty() {
                         PathBuf::from(&held.repo)
-                    } else if !held.path.is_empty() {
-                        PathBuf::from(&held.path)
+                    } else if !held.checkout().is_empty() {
+                        PathBuf::from(held.checkout())
                     } else {
                         self.root.clone().unwrap_or_else(|| PathBuf::from("."))
                     }
@@ -1626,33 +1622,57 @@ impl<P: Provider + Sync> Runner<P> {
         };
         // A merge resolve row runs where the merge is in progress, on the line
         // it belongs to: it must not be rerouted, cut a worktree, or sync the
-        // line's worktree underneath itself.
+        // line's worktree underneath itself. A row on the default line whose
+        // text names several submodules is fanned out once onto each named
+        // submodule's baseline. Anywhere else -- a submodule line, or a row
+        // already fanned out -- the text runs as written.
         if workspace.is_none() {
+            let is_split = self
+                .queue
+                .get(id)
+                .and_then(|node| node.split_from)
+                .is_some();
+            let on_default = line
+                .as_ref()
+                .is_some_and(|held| self.queue.line_is_default(held));
             let repos = pearl_git::worktree::repositories(&base);
             let hits = pearl_git::worktree::named_submodules(&repos, &task_text);
-            if hits.len() >= 2 {
-                let names: Vec<String> = hits.iter().map(|at| repos[*at].0.clone()).collect();
+            if hits.len() >= 2 && on_default && !is_split {
+                let mut names = Vec::with_capacity(hits.len());
                 for at in &hits {
-                    self.queue
-                        .ensure_pending_line(&repos[*at].0, &repos[*at].1.to_string_lossy());
+                    let (name, path) = (repos[*at].0.clone(), repos[*at].1.clone());
+                    let repo = path.to_string_lossy().to_string();
+                    let branch = pearl_git::worktree::discover(&path)
+                        .and_then(|found| found.current_branch())
+                        .filter(|branch| !branch.is_empty())
+                        .unwrap_or_else(|| String::from("main"));
+                    let (line_id, _) = self.queue.ensure_baseline_line(&name, &repo, &branch, true);
+                    let _ = self.queue.place_split(id, line_id, task_text.clone());
+                    names.push(name);
                 }
                 self.queue.start(id)?;
-                let _ = self.queue.fail(
+                let _ = self.queue.complete(
                     id,
-                    format!("task names submodules ({}): one row runs on one line -- split it into one row per submodule", names.join(", ")),
+                    format!(
+                        "split into {} submodule lines: {}",
+                        names.len(),
+                        names.join(", ")
+                    ),
                 );
                 return Ok(RowStep::Ran(id));
             }
-            if hits.len() == 1 {
-                let (name, repo) = (
-                    repos[hits[0]].0.clone(),
-                    repos[hits[0]].1.to_string_lossy().to_string(),
-                );
+            if hits.len() == 1 && !is_split {
+                let (name, path) = (repos[hits[0]].0.clone(), repos[hits[0]].1.clone());
+                let repo = path.to_string_lossy().to_string();
                 let same = line
                     .as_ref()
                     .is_some_and(|held| pearl_core::same_repo(&held.repo, &repo));
                 if !same {
-                    let (line_id, branch, _) = self.queue.ensure_pending_line(&name, &repo);
+                    let branch = pearl_git::worktree::discover(&path)
+                        .and_then(|found| found.current_branch())
+                        .filter(|branch| !branch.is_empty())
+                        .unwrap_or_else(|| String::from("main"));
+                    let (line_id, _) = self.queue.ensure_baseline_line(&name, &repo, &branch, true);
                     let _ = self.queue.assign_line(id, line_id);
                     let _ = self.queue.notice_topic(
                         id,
@@ -1665,26 +1685,23 @@ impl<P: Provider + Sync> Runner<P> {
         }
         if workspace.is_none()
             && let Some(held) = &line
+            && held.has_linked_worktree()
             && !held.branch.is_empty()
-            && Some(held.id) != Some(self.queue.default_line())
         {
             let repo = if held.repo.is_empty() {
                 self.root.clone().unwrap_or_else(|| PathBuf::from("."))
             } else {
                 PathBuf::from(&held.repo)
             };
-            // A line whose worktree vanished, or whose directory is no longer
-            // the checkout on its branch, is repaired before any tool is
-            // pointed at it. `create_worktree` refuses a path it cannot prove
-            // is the expected checkout, so human files are never overwritten.
-            let ready = !held.path.is_empty()
-                && (!held.linked
-                    || held.path == held.repo
-                    || pearl_git::worktree::line_checkout_ready(
-                        &repo,
-                        Path::new(&held.path),
-                        &held.branch,
-                    ));
+            // A workline whose worktree vanished, or whose directory is no
+            // longer the checkout on its branch, is repaired before any tool
+            // is pointed at it. A baseline has no linked worktree: it runs in
+            // the repository checkout itself and is never "repaired" into one.
+            // `create_worktree` refuses a path it cannot prove is the expected
+            // checkout, so human files are never overwritten.
+            let ready = held.worktree_path().map(Path::new).is_some_and(|path| {
+                pearl_git::worktree::line_checkout_ready(&repo, path, &held.branch)
+            });
             if !ready {
                 let slug = line_slug(&held.name);
                 match pearl_git::worktree::create_worktree(&repo, &slug, &held.branch, &held.base) {
@@ -1720,12 +1737,10 @@ impl<P: Provider + Sync> Runner<P> {
         if workspace.is_none()
             && let Some(held) = &line
             && !resolving
-            && held.linked
+            && held.has_linked_worktree()
             && !held.repo.is_empty()
-            && !held.path.is_empty()
-            && held.path != held.repo
         {
-            let worktree = PathBuf::from(&held.path);
+            let worktree = PathBuf::from(held.checkout());
             let main_root = PathBuf::from(&held.repo);
             if worktree.is_dir() && main_root.is_dir() {
                 match pearl_git::worktree::sync_from_main(&worktree, &main_root) {
@@ -1796,7 +1811,7 @@ impl<P: Provider + Sync> Runner<P> {
             .map(PathBuf::from)
             .or_else(|| {
                 line.as_ref()
-                    .map(|l| PathBuf::from(&l.path))
+                    .map(|l| PathBuf::from(l.checkout()))
                     .filter(|p| !p.as_os_str().is_empty())
             })
             .or_else(|| self.root.clone());
@@ -2482,9 +2497,6 @@ impl<P: Provider + Sync> Runner<P> {
                 }
             }
             self.queue.complete(id, said)?;
-            // The answer now names work on other lines: open a held carrier on
-            // each. Nothing is paid -- a carrier waits for `␠` on purpose.
-            let _ = self.queue.carry_offers(id);
             return Ok(RowStep::Ran(id));
         }
     }
@@ -2634,14 +2646,9 @@ impl<P: Provider + Sync> Runner<P> {
 /// timer so a line emptied while the launch is running is reclaimed without a
 /// restart. Returns how many lines were retired.
 pub fn sweep_empty_lines(queue: &Queue) -> usize {
-    let default_repo = queue
-        .default_line_if_any()
-        .and_then(|id| queue.line(id))
-        .map(|line| line.repo)
-        .unwrap_or_default();
     let mut retired = 0;
     for line in queue.empty_lines() {
-        if release_empty_line(queue, &line, &default_repo) {
+        if release_empty_line(queue, &line) {
             retired += 1;
         }
     }
@@ -2658,18 +2665,16 @@ fn sweep_serialized(queue: &Queue, releases: &std::sync::Mutex<()>) {
 /// proves that safe. The queue's `empty_lines`/`empty_line` already refuse the
 /// default line, a submodule's main line, a line holding a row, and one with
 /// an unsettled merge; git refuses a dirty or unmerged checkout.
-fn release_empty_line(queue: &Queue, line: &pearl_core::Line, default_repo: &str) -> bool {
-    let repo = if line.repo.is_empty() {
-        default_repo
-    } else {
-        line.repo.as_str()
+fn release_empty_line(queue: &Queue, line: &pearl_core::Line) -> bool {
+    let Some(worktree) = line.worktree_path() else {
+        return false;
     };
-    if repo.is_empty() {
+    if line.repo.is_empty() || !line.has_linked_worktree() {
         return false;
     }
     let released = pearl_git::worktree::release_line_worktree(
-        Path::new(repo),
-        Path::new(&line.path),
+        Path::new(&line.repo),
+        Path::new(worktree),
         &line.branch,
     )
     .unwrap_or(false);

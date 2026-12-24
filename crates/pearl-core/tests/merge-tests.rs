@@ -298,3 +298,108 @@ fn given_a_merge_in_another_checkout_when_a_resolve_opens_then_the_row_names_tha
         "an ordinary resolve row inherits its line's worktree"
     );
 }
+
+#[test]
+fn given_a_baseline_when_a_merge_is_requested_then_it_is_refused() {
+    let q = Queue::new();
+    q.set_default_line("/repo", "/repo", "main", "abc");
+    let baseline = q.add_line(
+        Line::baseline("tokenizer", "/repo/libs/tokenizer", "main")
+            .owned()
+            .submodule(),
+    );
+    assert!(
+        !q.request_merge(baseline),
+        "a baseline commits directly to its branch and has nothing to merge"
+    );
+    assert_eq!(q.merge_row_for(baseline), None);
+    assert_eq!(q.merge_host_line(baseline), None);
+}
+
+#[test]
+fn given_a_default_workline_when_it_requests_a_merge_then_the_default_baseline_hosts_it() {
+    let q = Queue::new();
+    q.set_default_line("/repo", "/repo", "main", "abc");
+    let work =
+        q.add_line(Line::workline("rust-2", "/repo", "/wt-rust-2", "pearl/rust-2", "abc").owned());
+    assert!(q.request_merge(work));
+    let merge = q.merge_row_for(work).expect("no merge row was queued");
+    assert_eq!(
+        q.line_of(merge),
+        Some(q.default_line()),
+        "a default workline must merge back into the default baseline"
+    );
+    assert_eq!(q.get(merge).unwrap().title, "Merge pearl/rust-2 into main");
+}
+
+#[test]
+fn given_worklines_in_two_repositories_when_merges_are_requested_then_each_is_hosted_in_its_own_repository()
+ {
+    let q = Queue::new();
+    q.set_default_line("/repo", "/repo", "main", "abc");
+    let sub_baseline = q.add_line(
+        Line::baseline("tokenizer", "/repo/libs/tokenizer", "main")
+            .owned()
+            .submodule(),
+    );
+    let default_work =
+        q.add_line(Line::workline("rust-2", "/repo", "/wt-rust-2", "pearl/rust-2", "abc").owned());
+    let sub_work = q.add_line(
+        Line::workline(
+            "tokenizer-2",
+            "/repo/libs/tokenizer",
+            "/wt-tokenizer-2",
+            "pearl/tokenizer-2",
+            "abc",
+        )
+        .owned()
+        .submodule(),
+    );
+
+    assert!(q.request_merge(default_work));
+    assert!(q.request_merge(sub_work));
+    let default_merge = q.merge_row_for(default_work).unwrap();
+    let sub_merge = q.merge_row_for(sub_work).unwrap();
+
+    assert_eq!(q.line_of(default_merge), Some(q.default_line()));
+    assert_eq!(
+        q.line_of(sub_merge),
+        Some(sub_baseline),
+        "the submodule merge must not be queued on the superproject default line"
+    );
+    assert_ne!(q.line_of(sub_merge), Some(q.default_line()));
+    assert_eq!(
+        q.merge_host_line(sub_work),
+        Some(sub_baseline),
+        "the merge host must be the baseline of the source's own repository"
+    );
+}
+
+#[test]
+fn given_multiple_names_for_one_submodule_repository_when_a_baseline_is_ensured_then_one_baseline_is_reused()
+ {
+    let q = Queue::new();
+    q.set_default_line("/repo", "/repo", "main", "abc");
+    let (first, added) = q.ensure_baseline_line("tokenizer", "/repo/libs/tokenizer", "main", true);
+    assert!(added);
+    let (again, added_again) = q.ensure_baseline_line("tks", "/repo/libs/tokenizer/", "dev", true);
+    assert!(
+        !added_again,
+        "a second baseline was created for the same repository"
+    );
+    assert_eq!(first, again);
+
+    let line = q.line(first).unwrap();
+    assert!(line.is_baseline());
+    assert_eq!(
+        line.branch, "main",
+        "reusing a baseline must not rewrite its branch"
+    );
+    assert!(line.submodule);
+    let baselines = q
+        .lines()
+        .into_iter()
+        .filter(|line| line.is_baseline() && line.repo.contains("tokenizer"))
+        .count();
+    assert_eq!(baselines, 1);
+}

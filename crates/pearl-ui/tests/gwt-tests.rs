@@ -326,26 +326,18 @@ gwt! {
 gwt! {
     given "a task names two submodules at once"
     when "the user adds it on the superproject line"
-    then "pending lines are readied, no row is placed, and the draft is kept to split" {
+    then "the row is placed on that line and the runner fans it out to submodule baselines" {
         let mut app = multi_repo_app();
         app.handle_key(key(KeyCode::Char('a')));
         typed(&mut app, "sync tokenizer with parser");
-        assert!(app.queue.view().is_empty(), "a two-submodule task was placed on one line");
-        let lines = app.queue.lines();
-        for (name, branch) in [("tokenizer", "pearl/tokenizer"), ("parser", "pearl/parser")] {
-            let line = lines.iter().find(|l| l.name == name).unwrap_or_else(|| panic!("missing pending line {name}"));
-            assert_eq!(line.branch, branch);
-            assert!(line.path.is_empty(), "pending line {name} already has a worktree");
-        }
-        match &app.mode {
-            Mode::Input(input) => {
-                assert_eq!(input.draft.text(), "sync tokenizer with parser");
-                assert!(input.focused, "the kept draft lost focus");
-            }
-            other => panic!("the draft was not kept: {other:?}"),
-        }
+        let rows = app.queue.view();
+        assert_eq!(rows.len(), 1, "the row was not placed");
+        assert_eq!(rows[0].title, "sync tokenizer with parser");
+        assert_eq!(app.queue.line_of(rows[0].id), Some(app.queue.default_line()));
+        assert_eq!(app.queue.lines().len(), 1, "the UI must not fabricate submodule lines");
+        assert!(matches!(app.mode, Mode::Normal), "the row was not sent: {:?}", app.mode);
         let notice = app.notice.clone().unwrap_or_default();
-        assert!(notice.contains("split") && notice.contains("tokenizer") && notice.contains("parser"), "{notice}");
+        assert!(!notice.contains("split"), "the row was refused: {notice}");
     }
 }
 

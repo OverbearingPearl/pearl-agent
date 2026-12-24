@@ -63,25 +63,30 @@ pearl-chat "summarize this repo"
 
 - A visible flat task queue editable while the runner works, with a fixed
   viewport that scrolls only when the cursor walks past an edge. Every row
-  belongs to a work line: one git repository, one linked worktree, branch and
-  base commit. Rows on one line run serially; lines run in parallel, two at a
-  time by default, with `N` or `: lanes <n>` setting the live cap. The
-  cursor walks line headers and task rows alike, and the line under the cursor
-  is where new tasks land; `l` jumps straight to a line's header. `Tab` cycles
-  the queue through all lines, non-empty lines and lines with a running row,
-  pinning the default line and the cursor's line; a focused draft is parked
-  with `Tab` and brought back with `Enter`, and while parked `Tab` still
-  cycles the view. `l` opens the line picker
-  (`Enter` moves the cursor to a line's header, `m` moves the focused row, `c`
-  copies it as a held carrier, `L` forks a line), while `L` one-key forks a
-  numbered sibling; names are labelled `line:` /
-  `branch:` / `wt:`; submodules are auto-discovered, and a task naming two or
-  more of them readies their pending lines and asks for one row per submodule.
-  `a` always lands on the line under the cursor, running or not. Multiple
-  lines show a coloured overview strip with
+  belongs to a line: two required metadata, a git repository root and a branch,
+  plus one optional linked worktree. A line without a worktree is a baseline
+  and runs in that repository's own checkout; a line with a worktree is a
+  workline and merges back into the baseline of the same repository. The line
+  whose repository root is Pearl's launch directory is the default line; every
+  other line in a superproject is a submodule line, at any nesting depth and
+  whether its directory sits inside or outside the superproject. Rows on one
+  line run serially; lines run in parallel, two at a time by default, with `N`
+  or `: lanes <n>` setting the live cap. The cursor walks line headers and task
+  rows alike, and the line under the cursor is where new tasks land; `l` jumps
+  straight to a line's header. `Tab` cycles the queue through all lines,
+  non-empty lines and lines with a running row, pinning the default line and
+  the cursor's line; a focused draft is parked with `Tab` and brought back with
+  `Enter`, and while parked `Tab` still cycles the view. `l` opens the line
+  picker (`Enter` moves the cursor to a line's header, `m` moves the focused
+  row, `c` copies it as a held carrier, `L` forks a line), while `L` one-key
+  forks a numbered sibling; names are labelled `line:` / `branch:` / `wt:`.
+  Submodules are auto-discovered recursively with one worktree-free baseline
+  each; a task naming two or more submodules on the default line is fanned out
+  by the runner into one row on each named submodule's baseline, while text on
+  a submodule line runs as written. `a` always lands on the line under the
+  cursor, running or not. Multiple lines show a coloured overview strip with
   `●running ▶runnable ○held` counts per line, and the runner creates each
-  line's worktree on first use. Submodule work gets its own line cut from
-  the submodule's repository; a superproject line refuses writes inside a
+  workline's worktree on first use. A superproject line refuses writes inside a
   submodule and commits only its own paths, never unrelated dirty files or
   submodule gitlinks.
 - Every operation class — edit, write, shell — confined by the host OS on

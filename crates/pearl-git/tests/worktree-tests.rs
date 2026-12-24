@@ -1202,3 +1202,98 @@ fn given_pending_work_when_summarized_then_the_commit_brief_carries_style_and_co
         "unstaged diff missing: {summary}"
     );
 }
+
+#[rstest]
+fn given_nested_submodules_when_repositories_are_listed_then_every_level_is_found() {
+    let inner = repo();
+    let outer = repo();
+    let inner_text = inner.path().to_string_lossy().to_string();
+    git(
+        outer.path(),
+        &["submodule", "add", "-q", &inner_text, "components/inner"],
+    );
+    git(outer.path(), &["commit", "-qm", "add inner submodule"]);
+
+    let sup = repo();
+    let outer_text = outer.path().to_string_lossy().to_string();
+    git(
+        sup.path(),
+        &["submodule", "add", "-q", &outer_text, "libs/outer"],
+    );
+    git(sup.path(), &["commit", "-qm", "add outer submodule"]);
+    git(
+        sup.path(),
+        &["submodule", "update", "--init", "--recursive"],
+    );
+
+    let repos = pearl_git::worktree::repositories(sup.path());
+    let names: Vec<&str> = repos.iter().map(|(name, _)| name.as_str()).collect();
+    assert!(names.contains(&"outer"), "outer missing: {names:?}");
+    assert!(names.contains(&"inner"), "nested inner missing: {names:?}");
+    let found = repos
+        .iter()
+        .find(|(name, _)| name == "inner")
+        .expect("nested submodule missing");
+    assert_eq!(
+        found.1,
+        std::fs::canonicalize(sup.path().join("libs/outer/components/inner")).unwrap(),
+        "nested submodule did not point at its own checkout"
+    );
+}
+
+#[rstest]
+fn given_an_out_of_tree_submodule_when_discovered_then_it_is_found_and_named() {
+    let base = TempDir::new().unwrap();
+    let sup = base.path().join("rust");
+    std::fs::create_dir_all(&sup).unwrap();
+    git(&sup, &["init", "-q", "-b", "main"]);
+    std::fs::write(sup.join("base.txt"), "base").unwrap();
+    git(&sup, &["add", "base.txt"]);
+    git(&sup, &["commit", "-qm", "base"]);
+
+    let outside = base.path().join("vendor/tks");
+    std::fs::create_dir_all(&outside).unwrap();
+    git(&outside, &["init", "-q", "-b", "main"]);
+    std::fs::write(outside.join("lib.rs"), "tks").unwrap();
+    git(&outside, &["add", "lib.rs"]);
+    git(&outside, &["commit", "-qm", "tks"]);
+
+    std::fs::write(
+        sup.join(".gitmodules"),
+        "[submodule \"tokenizer\"]\n\tpath = ../vendor/tks\n\turl = ../vendor/tks\n",
+    )
+    .unwrap();
+    git(&sup, &["add", ".gitmodules"]);
+    git(&sup, &["commit", "-qm", "reference outside submodule"]);
+
+    let repos = pearl_git::worktree::repositories(&sup);
+    assert_eq!(
+        repos.len(),
+        2,
+        "the out-of-tree submodule was not discovered: {repos:?}"
+    );
+    let (name, path) = &repos[1];
+    assert_eq!(name, "tokenizer");
+    assert_eq!(path, &std::fs::canonicalize(&outside).unwrap());
+
+    assert_eq!(
+        pearl_git::worktree::named_submodules(&repos, "fix ../vendor/tks/lib.rs"),
+        vec![1],
+        "a relative outside path did not name the submodule"
+    );
+    assert_eq!(
+        pearl_git::worktree::named_submodules(&repos, "touch vendor/tks"),
+        vec![1],
+        "an interior suffix of an outside path did not name the submodule"
+    );
+    let absolute = outside.to_string_lossy();
+    assert_eq!(
+        pearl_git::worktree::named_submodules(&repos, &format!("edit {absolute}/lib.rs")),
+        vec![1],
+        "an absolute outside path did not name the submodule"
+    );
+    assert!(
+        pearl_git::worktree::named_submodules(&repos, "touch vendor/other").is_empty(),
+        "an unrelated path named the submodule"
+    );
+}

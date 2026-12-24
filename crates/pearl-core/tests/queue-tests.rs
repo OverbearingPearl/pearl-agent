@@ -1122,31 +1122,36 @@ fn given_an_owned_line_with_no_row_when_reclaimed_then_history_moves_to_default(
 }
 
 #[rstest]
-fn given_an_empty_submodule_line_when_reclaimed_or_pruned_then_it_stays() {
+fn given_an_empty_submodule_baseline_when_reclaimed_or_pruned_then_it_stays() {
     let q = Queue::new();
     q.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let pending = q.ensure_pending_line("sub", "/work/rust/sub").0;
+    let baseline = q.ensure_pending_line("sub", "/work/rust/sub").0;
     assert!(
-        q.prune_pending_line(pending).is_none(),
-        "an empty pending submodule line was pruned"
+        q.prune_pending_line(baseline).is_none(),
+        "an empty submodule baseline was pruned"
     );
-    let linked = q.add_line(
-        Line::new(
+    assert!(
+        q.reclaimable_line(baseline).is_none(),
+        "a submodule baseline was reclaimable"
+    );
+    // A submodule *workline* is transient: once its rows are gone and no
+    // merge waits, it is reclaimable, and the baseline is what remains.
+    let workline = q.add_line(
+        Line::workline(
             "sub-linked",
             "/work/rust/sub",
-            "/work/rust-sub",
+            "/work/rust-sub-work",
             "pearl/sub-linked",
             "abc",
-            true,
         )
         .owned()
         .submodule(),
     );
     assert!(
-        q.reclaimable_line(linked).is_none(),
-        "an empty submodule work line was reclaimable"
+        q.reclaimable_line(workline).is_some(),
+        "an emptied owned submodule workline should be reclaimable"
     );
-    assert!(q.has_line(pending) && q.has_line(linked));
+    assert!(q.has_line(baseline));
 }
 
 #[rstest]
@@ -1175,9 +1180,11 @@ fn reclamation_refuses_manual_busy_unbound_and_merging_lines() {
         "a manually created line became reclaimable after settling"
     );
 
-    let unlinked = q.add_line(
+    // A worktree path is what makes a line a workline; the legacy `linked`
+    // flag is descriptive and must not veto reclamation.
+    let unlinked_flag = q.add_line(
         Line::new(
-            "unlinked",
+            "unlinked-flag",
             "/work/rust",
             "/work/unlinked",
             "pearl/unlinked",
@@ -1187,15 +1194,15 @@ fn reclamation_refuses_manual_busy_unbound_and_merging_lines() {
         .owned(),
     );
     assert!(
-        q.reclaimable_line(unlinked).is_none(),
-        "an unlinked line was treated as a reclaimable worktree"
+        q.reclaimable_line(unlinked_flag).is_some(),
+        "the legacy linked flag overrode worktree presence"
     );
 
-    let unbound =
-        q.add_line(Line::new("unbound", "/work/rust", "", "pearl/unbound", "abc", true).owned());
+    let baseline =
+        q.add_line(Line::new("baseline", "/work/rust", "", "pearl/baseline", "abc", true).owned());
     assert!(
-        q.reclaimable_line(unbound).is_none(),
-        "a line without a worktree path was reclaimable"
+        q.reclaimable_line(baseline).is_none(),
+        "a worktree-free baseline was treated as a reclaimable worktree"
     );
 
     let branchless = q.add_line(
@@ -1273,8 +1280,18 @@ fn pending_auto_lines_are_pruned_only_when_unused_and_unbound() {
     let q = Queue::new();
     q.set_default_line("/work/rust", "/work/rust", "main", "abc");
 
-    let stale =
-        q.add_line(Line::new("stale", "/work/rust/gone", "", "pearl/stale", "", false).owned());
+    // An owned workline that was planned but never materialized on disk can
+    // be forgotten safely.
+    let stale = q.add_line(
+        Line::workline(
+            "stale",
+            "/work/rust/gone",
+            "/work/rust-gone-stale",
+            "pearl/stale",
+            "",
+        )
+        .owned(),
+    );
     let manual = q.add_line(Line::new(
         "manual",
         "/work/rust/gone",
@@ -1283,40 +1300,58 @@ fn pending_auto_lines_are_pruned_only_when_unused_and_unbound() {
         "",
         false,
     ));
+    let scratch = tempfile::TempDir::new().unwrap();
+    let materialized = scratch.path().join("bound-worktree");
+    std::fs::create_dir_all(&materialized).unwrap();
     let bound = q.add_line(
-        Line::new(
+        Line::workline(
             "bound",
             "/work/rust/gone",
-            "/work/gone",
+            materialized.to_string_lossy(),
             "pearl/bound",
             "abc",
-            true,
         )
         .owned(),
     );
-    let used =
-        q.add_line(Line::new("used", "/work/rust/gone", "", "pearl/used", "", false).owned());
+    let used = q.add_line(
+        Line::workline(
+            "used",
+            "/work/rust/gone",
+            "/work/rust-gone-used",
+            "pearl/used",
+            "",
+        )
+        .owned(),
+    );
     let (row, _) = q
         .place(Request::task("keep me").with_line(used), Position::Last)
         .unwrap();
     q.start(row).unwrap();
     q.complete(row, "done").unwrap();
-    let merging =
-        q.add_line(Line::new("merging", "/work/rust/gone", "", "pearl/merging", "", false).owned());
+    let merging = q.add_line(
+        Line::workline(
+            "merging",
+            "/work/rust/gone",
+            "/work/rust-gone-merging",
+            "pearl/merging",
+            "",
+        )
+        .owned(),
+    );
     assert!(q.request_merge(merging));
 
     assert!(
         q.prune_pending_line(stale).is_some(),
-        "an unused stale pending line was not pruned"
+        "an unused stale pending workline was not pruned"
     );
     assert!(!q.has_line(stale));
     assert!(
         q.prune_pending_line(manual).is_none(),
-        "a manual line was pruned"
+        "a manual baseline was pruned"
     );
     assert!(
         q.prune_pending_line(bound).is_none(),
-        "a linked worktree line was pruned"
+        "a materialized worktree line was pruned"
     );
     assert!(
         q.prune_pending_line(used).is_none(),

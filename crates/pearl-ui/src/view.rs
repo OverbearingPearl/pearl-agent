@@ -683,7 +683,7 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
                 if let Some(line) = focused_line {
                     digest = fold_id(digest, line.id);
                     digest = fold(digest, line.name.as_bytes());
-                    digest = fold(digest, line.path.as_bytes());
+                    digest = fold(digest, line.checkout().as_bytes());
                     digest = fold(digest, line.branch.as_bytes());
                 }
                 digest = fold(digest, &[u8::from(focused_line_is_default)]);
@@ -775,22 +775,16 @@ fn lay_out(
     }
     if let Some(n) = node {
         if let Some(line) = focused_line {
-            let path = if line.path.is_empty() {
-                if line.branch.is_empty() {
-                    "launch root"
-                } else {
-                    "worktree pending (first run)"
-                }
-            } else {
-                line.path.as_str()
-            };
+            let path = crate::app::line_place(line);
+            let kind = crate::app::line_kind(line, focused_line_is_default)
+                .map(|kind| format!(" · {kind}"))
+                .unwrap_or_default();
             let branch = if line.branch.is_empty() {
                 String::new()
             } else {
                 format!(" · branch ⎇ {}", line.branch)
             };
-            let default = focused_line_is_default;
-            let merge = if default || line.branch.is_empty() {
+            let merge = if !line.is_workline() || line.branch.is_empty() {
                 String::new()
             } else {
                 format!(" · merge: git merge {}", line.branch)
@@ -798,7 +792,10 @@ fn lay_out(
             lines.push(Line::from(vec![
                 Span::styled("line", style::key()),
                 Span::styled(
-                    format!("  ⑂ {} · worktree ▣ {}{}{}", line.name, path, branch, merge),
+                    format!(
+                        "  ⑂ {} · worktree ▣ {}{}{}{}",
+                        line.name, path, kind, branch, merge
+                    ),
                     dim,
                 ),
             ]));
@@ -1131,7 +1128,7 @@ fn row_key(
         hash = fold_id(hash, line.id);
         hash = fold(hash, line.name.as_bytes());
         if line.name.is_empty() {
-            hash = fold(hash, line.path.as_bytes());
+            hash = fold(hash, line.worktree.as_deref().unwrap_or("").as_bytes());
             hash = fold(hash, line.repo.as_bytes());
         }
     }
@@ -1372,7 +1369,7 @@ pub fn worktree_mark(line: &pearl_core::Line) -> String {
         return format!("⑂ line:{}", line.name);
     }
     let name = pearl_git::worktree::cached_worktree_label(
-        std::path::Path::new(&line.path),
+        std::path::Path::new(line.checkout()),
         std::path::Path::new(&line.repo),
     );
     format!("⑂ line:{name}")
@@ -1605,7 +1602,12 @@ fn line_overview(
     Line::from(spans)
 }
 
-fn group_header(line: &pearl_core::Line, rows: usize, cursor: bool) -> Line<'static> {
+fn group_header(
+    line: &pearl_core::Line,
+    rows: usize,
+    cursor: bool,
+    launch_root: &str,
+) -> Line<'static> {
     let tail = if rows == 0 {
         String::from(" · empty · a adds a task here")
     } else {
@@ -1616,15 +1618,11 @@ fn group_header(line: &pearl_core::Line, rows: usize, cursor: bool) -> Line<'sta
     } else {
         format!(" · ⎇ {}", line.branch)
     };
-    let place = if line.path.is_empty() {
-        if line.branch.is_empty() {
-            "launch root"
-        } else {
-            "pending"
-        }
-    } else {
-        line.path.as_str()
-    };
+    let place = crate::app::line_place(line);
+    let is_default = !launch_root.is_empty() && line.is_default(launch_root);
+    let kind = crate::app::line_kind(line, is_default)
+        .map(|kind| format!(" · {kind}"))
+        .unwrap_or_default();
     Line::from(vec![
         Span::styled(
             // Every header keeps the cursor gutter the rows use, so a header
@@ -1635,7 +1633,7 @@ fn group_header(line: &pearl_core::Line, rows: usize, cursor: bool) -> Line<'sta
             format!("{}▾ ⑂ line:{}", if cursor { "❯ " } else { "  " }, line.name),
             style::strong(),
         ),
-        Span::styled(format!("{branch} · ▣ {place}{tail}"), style::dim()),
+        Span::styled(format!("{branch}{tail} · ▣ {place}{kind}"), style::dim()),
     ])
 }
 
@@ -1762,6 +1760,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
                         line,
                         rows,
                         laid.focus_line == Some(id),
+                        app.queue.launch_root().as_str(),
                     )));
                 }
             }
@@ -1797,12 +1796,16 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         parts.push(format!("{waiting} waiting"));
     }
     // The overview names the cursor line but not its branch or worktree, so
-    // the banner adds those when there is room. It is never duplicated.
+    // the banner adds those when there is room beside the motion hint, which
+    // is the part the human needs to find the view key.
+    let (motions, _) = app.motion_hints();
+    let hint_room = crate::fit::width_of(&motions) + 8;
+    let room = (area.width as usize).saturating_sub(hint_room);
     if let Some(banner) = app.line_banner() {
         let already = parts.iter().any(|p| p.contains("⑂ line:"));
-        let room = area.width as usize;
-        let used = crate::fit::width_of(&parts.join(" · ")) + crate::fit::width_of(&banner) + 4;
-        if !already && used < room {
+        let base = format!("{RULE_STUB}{} ", parts.join(" · "));
+        let used = crate::fit::width_of(&base) + crate::fit::width_of(&banner) + 3;
+        if !already && used <= room {
             parts.push(banner);
         }
     }

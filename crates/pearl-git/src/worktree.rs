@@ -6,7 +6,7 @@
 //! invents a commit message: every commit it makes carries one the model wrote
 //! through Pearl's commit tool, so the repository's commit-msg hook decides.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -1117,29 +1117,89 @@ pub fn commit_worktree(root: &Path, message: &str) -> io::Result<CommitOutcome> 
 
 /// Which submodule repositories a task text names, as indices into `repos`
 /// (the superproject is index 0 and is never returned). A task names one by
-/// its declared name or by its path under the superproject.
+/// its declared name, by its path under the superproject, or by the path of a
+/// submodule whose working directory sits outside the superproject.
 pub fn named_submodules(repos: &[(String, PathBuf)], text: &str) -> Vec<usize> {
     if repos.len() <= 1 {
         return Vec::new();
     }
     let root = &repos[0].1;
-    let lower = text.to_lowercase();
+    let lower = text.to_lowercase().replace('\\', "/");
     let mut hits = Vec::new();
     for (i, (name, path)) in repos.iter().enumerate().skip(1) {
         let name = name.to_lowercase();
         let by_name = mentions_at_boundary(&lower, &name);
-        let rel = path
-            .strip_prefix(root)
-            .ok()
-            .map(|p| p.to_string_lossy().replace('\\', "/").to_lowercase());
-        let by_path = rel
-            .as_deref()
-            .is_some_and(|r| mentions_at_boundary(&lower, r));
+        let by_path = path_candidates(root, path)
+            .iter()
+            .any(|candidate| mentions_at_boundary(&lower, candidate));
         if by_name || by_path {
             hits.push(i);
         }
     }
     hits
+}
+
+/// The path spellings a task may use to name `path`. Inside the superproject
+/// that is the relative path; outside it we also try the relative `../...`
+/// form and interior suffixes such as `libs/tks` so a task never has to write
+/// the whole absolute path.
+fn path_candidates(root: &Path, path: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(rel) = path.strip_prefix(root) {
+        let rel = rel.to_string_lossy().replace('\\', "/").to_lowercase();
+        if !rel.is_empty() {
+            out.push(rel);
+        }
+        return out;
+    }
+    let full = path.to_string_lossy().replace('\\', "/").to_lowercase();
+    let trimmed = full.trim_start_matches('/').to_string();
+    if !trimmed.is_empty() {
+        out.push(trimmed.clone());
+    }
+    // A `../relative` spelling computed from the two absolute paths.
+    let root_parts: Vec<String> = root
+        .to_string_lossy()
+        .replace('\\', "/")
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect();
+    let path_parts: Vec<String> = path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect();
+    let common = root_parts
+        .iter()
+        .zip(path_parts.iter())
+        .take_while(|(a, b)| a == b)
+        .count();
+    if common < root_parts.len() && common < path_parts.len() {
+        let mut relative = String::new();
+        for _ in common..root_parts.len() {
+            relative.push_str("../");
+        }
+        relative.push_str(&path_parts[common..].join("/"));
+        let relative = relative.to_lowercase();
+        if !relative.is_empty() {
+            out.push(relative.clone());
+            if let Some(stripped) = relative.strip_prefix("../") {
+                out.push(stripped.to_string());
+            }
+        }
+    }
+    // Interior two-component suffixes (or longer) of an absolute outside path.
+    let parts: Vec<&str> = trimmed.split('/').filter(|part| !part.is_empty()).collect();
+    for start in 0..parts.len().saturating_sub(1) {
+        let suffix = parts[start..].join("/");
+        if !suffix.is_empty() && !out.contains(&suffix) {
+            out.push(suffix);
+        }
+    }
+    out
 }
 
 /// Whether `haystack` mentions `needle` without running into a neighbouring
@@ -1162,9 +1222,12 @@ fn is_identifier_char(c: char) -> bool {
 }
 
 /// The repositories a launch can cut a work line from: the superproject's
-/// root, then every submodule declared in `.gitmodules`. Paths are absolute
-/// so a line always cuts from the repository it names, never from whichever
-/// checkout happens to be the launch root.
+/// root, then every submodule declared in `.gitmodules`, recursively through
+/// nested submodules. Paths are absolute so a line always cuts from the
+/// repository it names, never from whichever checkout happens to be the launch
+/// root. A submodule directory may live outside the superproject directory
+/// (a `../libs/tks` path in `.gitmodules`); it is still discovered. Each
+/// repository is visited once, which also breaks any `.gitmodules` cycle.
 pub fn repositories(root: &Path) -> Vec<(String, PathBuf)> {
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let root_name = root
@@ -1172,14 +1235,30 @@ pub fn repositories(root: &Path) -> Vec<(String, PathBuf)> {
         .map(|n| n.to_string_lossy().to_string())
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| String::from("root"));
-    let mut out = vec![(root_name, root.clone())];
-    let modules = root.join(".gitmodules");
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    seen.insert(root.clone());
+    out.push((root_name, root.clone()));
+    discover_submodules(&root, &mut out, &mut seen, 0);
+    out
+}
+
+fn discover_submodules(
+    repo: &Path,
+    out: &mut Vec<(String, PathBuf)>,
+    seen: &mut HashSet<PathBuf>,
+    depth: usize,
+) {
+    if depth > 32 {
+        return;
+    }
+    let modules = repo.join(".gitmodules");
     if !modules.is_file() {
-        return out;
+        return;
     }
     let file = modules.to_string_lossy().to_string();
     let Ok(out_git) = git(
-        &root,
+        repo,
         &[
             "config",
             "-f",
@@ -1188,7 +1267,7 @@ pub fn repositories(root: &Path) -> Vec<(String, PathBuf)> {
             r"^submodule\..*\.path$",
         ],
     ) else {
-        return out;
+        return;
     };
     for line in text(&out_git).lines() {
         let mut parts = line.split_whitespace();
@@ -1199,12 +1278,16 @@ pub fn repositories(root: &Path) -> Vec<(String, PathBuf)> {
             .and_then(|k| k.strip_suffix(".path"))
             .unwrap_or(rel);
         let name = name.rsplit('/').next().unwrap_or(name).to_string();
-        let path = root.join(rel);
-        if path.is_dir() {
-            out.push((name, std::fs::canonicalize(&path).unwrap_or(path)));
+        let path = repo.join(rel);
+        let Ok(canonical) = std::fs::canonicalize(&path) else {
+            continue;
+        };
+        if !canonical.is_dir() || !seen.insert(canonical.clone()) {
+            continue;
         }
+        out.push((name, canonical.clone()));
+        discover_submodules(&canonical, out, seen, depth + 1);
     }
-    out
 }
 
 /// Paths recorded as gitlinks (submodule pointers) in this repository.

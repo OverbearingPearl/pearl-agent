@@ -22,23 +22,41 @@ pub enum Position {
     Now,
 }
 
-/// A fixed work line: one git worktree, branch and base commit that rows
-/// belong to. Lines are first-class and created by the host; a row never
-/// creates, dissolves or merges one.
+/// A fixed work line. Every line has two required pieces of metadata and one
+/// optional piece:
+///
+/// * `repo` --- the top-level directory of the git repository the line belongs
+///   to.
+/// * `branch` --- the git branch the line is bound to.
+/// * `worktree` --- an optional linked worktree directory.
+///
+/// A line without a worktree is a **baseline**: rows run in the repository's
+/// own checkout and commit directly to its branch. A line with a worktree is a
+/// **workline**: rows run in that linked worktree and its branch is merged back
+/// into the baseline of the same repository when the work settles.
+///
+/// A line whose `repo` is Pearl's launch directory is a **default line**
+/// (either the default baseline or, when it has a worktree, the default
+/// workline). Every other line in a superproject project is a **submodule
+/// line**. Nested submodules follow the same rule recursively: the defining
+/// property is the repository root, not where the checkout sits on disk.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Line {
     pub id: NodeId,
     pub name: String,
-    /// The repository top level the worktree was cut from.
+    /// Required: the git repository top-level directory this line belongs to.
     pub repo: String,
-    /// The worktree's directory, its repository top level.
-    pub path: String,
-    /// The branch checked out in the worktree.
+    /// Required: the git branch this line is bound to.
     pub branch: String,
+    /// Optional: a linked worktree directory. `None` (or empty) makes this a
+    /// baseline; `Some(path)` makes it a workline.
+    #[serde(default, alias = "path", skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
     /// The commit the line started from.
     #[serde(default)]
     pub base: String,
-    /// Whether `path` is a linked worktree rather than the main checkout.
+    /// Deprecated compatibility flag. Worktree presence, not this bit,
+    /// determines whether a line is a workline.
     #[serde(default)]
     pub linked: bool,
     /// Whether Pearl created this line for transient work and may reclaim it
@@ -46,15 +64,29 @@ pub struct Line {
     /// stay unowned so Pearl never removes a workspace the human owns.
     #[serde(default)]
     pub owned: bool,
-    /// Whether this line was provisioned for a submodule repository. A
-    /// submodule line is never removed, even when it holds no row: the
-    /// submodule still branches from its own repository and the human may
-    /// return to it.
+    /// Whether this line was auto-provisioned for a repository discovered as a
+    /// submodule. Kept as descriptive metadata; behavior is determined by the
+    /// repository root and worktree, never by this bit.
     #[serde(default)]
     pub submodule: bool,
 }
 
+fn same_path(a: &str, b: &str) -> bool {
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a == b || a.trim_end_matches('/') == b.trim_end_matches('/') {
+        return true;
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => false,
+    }
+}
+
 impl Line {
+    /// Compatibility constructor. `path` is mapped to the optional worktree:
+    /// an empty path creates a baseline, a non-empty path a workline.
     pub fn new(
         name: impl Into<String>,
         repo: impl Into<String>,
@@ -63,14 +95,57 @@ impl Line {
         base: impl Into<String>,
         linked: bool,
     ) -> Self {
+        let path = path.into();
         Self {
             id: NodeId::new(),
             name: name.into(),
             repo: repo.into(),
-            path: path.into(),
             branch: branch.into(),
+            worktree: (!path.is_empty()).then_some(path),
             base: base.into(),
             linked,
+            owned: false,
+            submodule: false,
+        }
+    }
+
+    /// A baseline: rows run in the repository checkout on `branch`.
+    pub fn baseline(
+        name: impl Into<String>,
+        repo: impl Into<String>,
+        branch: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: NodeId::new(),
+            name: name.into(),
+            repo: repo.into(),
+            branch: branch.into(),
+            worktree: None,
+            base: String::new(),
+            linked: false,
+            owned: false,
+            submodule: false,
+        }
+    }
+
+    /// A workline: rows run in the linked worktree on `branch`, forked from
+    /// `base`.
+    pub fn workline(
+        name: impl Into<String>,
+        repo: impl Into<String>,
+        worktree: impl Into<String>,
+        branch: impl Into<String>,
+        base: impl Into<String>,
+    ) -> Self {
+        let worktree = worktree.into();
+        Self {
+            id: NodeId::new(),
+            name: name.into(),
+            repo: repo.into(),
+            branch: branch.into(),
+            worktree: (!worktree.is_empty()).then_some(worktree),
+            base: base.into(),
+            linked: true,
             owned: false,
             submodule: false,
         }
@@ -83,10 +158,88 @@ impl Line {
         self
     }
 
-    /// Mark this line as a submodule line, which is never removed.
+    /// Mark this line as a submodule line. Descriptive metadata only; a
+    /// baseline is never reclaimed regardless of this flag.
     pub fn submodule(mut self) -> Self {
         self.submodule = true;
         self
+    }
+
+    /// The non-empty worktree path, when this line is a workline.
+    pub fn worktree_path(&self) -> Option<&str> {
+        self.worktree.as_deref().filter(|path| !path.is_empty())
+    }
+
+    /// Baselines have no linked worktree and run in their repository checkout.
+    pub fn is_baseline(&self) -> bool {
+        self.worktree_path().is_none()
+    }
+
+    /// Worklines own a linked worktree and merge back into their repo baseline.
+    pub fn is_workline(&self) -> bool {
+        self.worktree_path().is_some()
+    }
+
+    /// The directory rows on this line run in: the worktree when present,
+    /// otherwise the repository root. Note that a planned workline path may
+    /// not exist on disk until the first row runs.
+    pub fn checkout(&self) -> &str {
+        match self.worktree_path() {
+            Some(path) => path,
+            None => &self.repo,
+        }
+    }
+
+    /// Whether this line has a linked worktree distinct from the repository's
+    /// main checkout (as opposed to a legacy line whose worktree path is the
+    /// repository itself).
+    pub fn has_linked_worktree(&self) -> bool {
+        self.worktree_path()
+            .is_some_and(|path| !same_path(path, &self.repo))
+    }
+
+    /// Whether this line belongs to Pearl's launch repository.
+    pub fn is_default(&self, launch_root: &str) -> bool {
+        !launch_root.is_empty() && same_path(&self.repo, launch_root)
+    }
+
+    /// The launch repository's baseline line.
+    pub fn is_default_baseline(&self, launch_root: &str) -> bool {
+        self.is_default(launch_root) && self.is_baseline()
+    }
+
+    /// A workline forked from the launch repository's baseline.
+    pub fn is_default_workline(&self, launch_root: &str) -> bool {
+        self.is_default(launch_root) && self.is_workline()
+    }
+
+    /// A line for any repository other than the launch repository. In a
+    /// superproject this is a submodule line (at any nesting depth).
+    pub fn is_submodule(&self, launch_root: &str) -> bool {
+        !self.repo.is_empty() && !launch_root.is_empty() && !self.is_default(launch_root)
+    }
+
+    /// The deterministic sibling path used for a planned worktree, matching
+    /// `pearl-git`'s `create_worktree`: a hidden sibling of the repository
+    /// directory named `.pearl-line-<repo-name>-<slug>`.
+    pub fn planned_worktree(repo: &str, slug: &str) -> String {
+        if repo.is_empty() {
+            return String::new();
+        }
+        let path = std::path::Path::new(repo);
+        // `create_worktree` canonicalizes the repository before choosing the
+        // sibling directory, so resolve symlinks here too: the planned path
+        // the UI shows must be the path the runner later binds.
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let parent = path.parent().unwrap_or_else(|| std::path::Path::new(""));
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("repo");
+        parent
+            .join(format!(".pearl-line-{name}-{slug}"))
+            .to_string_lossy()
+            .into_owned()
     }
 }
 
@@ -223,6 +376,11 @@ pub struct Node {
     pub handover: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opened_after: Option<NodeId>,
+    /// If this row was fanned out from a superproject row that named several
+    /// submodules at once, that parent row's id. One-shot marker: a split row
+    /// is never split again even if its text still names other submodules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_from: Option<NodeId>,
     /// The row on another line whose answer this row was opened to carry: a
     /// pointer, not a copy. The source row keeps its own line, its answer and
     /// its worktree, and `context_tasks` follows this link so the carrier can
@@ -300,6 +458,7 @@ impl Node {
             commits: None,
             handover: None,
             opened_after: None,
+            split_from: None,
             carried_from: None,
             carried_rev: None,
             resolve: false,

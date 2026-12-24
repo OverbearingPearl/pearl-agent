@@ -16,32 +16,42 @@ DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
 
 ## Naming: line, branch, worktree
 
-These are three different things and the surface labels each one:
+A **line** has two required pieces of metadata -- a git repository root and a
+git branch -- and one optional piece, a git worktree:
 
-- `line:rust` / `⑂ line:rust`: a work line; the default line is named after the
-  launch repository directory.
-- `branch ⎇ main` / `branch:pearl/auth`: the Git branch checked out in it.
-- `wt ▣ /path` / `wt:pending`: its worktree (the launch root for the default
-  line, a linked worktree for other lines, `pending` until first run).
+- `line:rust` / `⎂ line:rust`: the line's name; the default line is named after
+  the launch repository directory.
+- `branch ⎇ main` / `branch:pearl/auth`: the Git branch the line is bound to.
+- `wt ▣ /path`: the linked worktree, when the line owns one.
+
+A line with no worktree is a **baseline**: its rows run in the repository's own
+checkout and commit directly to its branch. A line with a worktree is a
+**workline**: its rows run in that linked worktree, and its committed work
+merges back into the baseline of the same repository. A line whose repository
+root is the launch directory is the **default line** (the default baseline, or
+a forked default workline); every other line in a superproject is a
+**submodule line**, at any nesting depth and whether its checkout sits inside
+or outside the superproject directory.
 
 Automatic rules remove most manual line work:
 
-- Launch discovers one pending line per submodule (`line:<submodule>`,
-  `branch:pearl/<submodule>`); its worktree is cut from that submodule's own
-  repository on first run. A submodule's main line is never removed, even when
-  it is empty: it always branches from the submodule's own repository. A line
-  that holds a row is kept after merge; an empty non-default line outside a
-  submodule's main line -- including numbered submodule siblings such as
-  `agent-2` -- is reclaimed once git proves its branch has landed and its
-  checkout is clean.
+- Launch discovers submodules recursively (nested and out-of-tree included)
+  from git's own `.gitmodules` data. Each discovered submodule gets one
+  worktree-free baseline on the branch its checkout currently has checked out.
+  A baseline is never reclaimed, even when empty or when the submodule is no
+  longer discovered. A workline that holds a row is kept; an empty workline is
+  reclaimed once git proves its branch has landed and its checkout is clean.
 - The surface never retargets a task: `a` puts the row on the line under the
-  cursor and nowhere else. A row that names a submodule while sitting on a
-  superproject line is moved by the runner, which knows the rails and says so
-  on the row; a superproject line still never writes into a submodule
-  repository.
-- A task text naming two or more submodules is kept in the draft: their pending
-  lines are readied and the notice asks for one row per submodule, since one
-  row runs on one line.
+  cursor and nowhere else. The runner, which knows the rails, does two narrow
+  things when a row starts:
+  - On a default line, a task naming one submodule is moved to that
+    submodule's baseline and the row says so.
+  - On a default line, a task naming two or more submodules is fanned out into
+    one row on each named submodule's baseline; the original row settles with
+    `split into N submodule lines: ...`.
+  On a submodule line, or on a row already fanned out, the text runs exactly as
+  written -- naming several submodules never blocks sending. A superproject
+  line still never writes into a submodule repository.
 - A running line does not fork by itself: adding a task to it appends to its
   serial queue, as on any other line. Parallel work is asked for with `L`, or
   with `l` + `L` on the line to fork.
@@ -56,15 +66,16 @@ Automatic rules remove most manual line work:
 ## The surface
 
 `pearl` with no argument opens the surface, because the surface is the program:
-a flat list you edit by keyboard. Every row belongs to a fixed **work line** —
-a git worktree, a branch and a base commit. Rows on one line run one at a time;
-two lines run beside each other. The default line is the launch directory on
-its current branch. A row commits through Pearl's commit tool on its line's
-branch; the runner syncs and merges a line through that same commit tool, so
-the repository's commit-msg hook judges every commit. When a commit call
-omits its message, the tool asks the active model to write one from the diff
-and recent history; an explicit message still overrides it. Worktree removal
-stays conservative.
+a flat list you edit by keyboard. Every row belongs to a fixed **line** — a git
+repository root, a branch and an optional linked worktree. Rows on one line run
+one at a time; two lines run beside each other. A baseline runs in the
+repository's own checkout and commits directly to its branch; a workline runs
+in its linked worktree and merges back into the baseline of its own repository.
+A row commits through Pearl's commit tool on its line's branch; the runner syncs
+and merges a workline through that same commit tool, so the repository's
+commit-msg hook judges every commit. When a commit call omits its message, the
+tool asks the active model to write one from the diff and recent history; an
+explicit message still overrides it. Worktree removal stays conservative.
 
 - `a` adds a task on the line under the cursor -- the header names its line, a
   row names its own -- just after the focused row when the cursor rests on one;
@@ -141,11 +152,12 @@ budgets. Neither mode changes where a task lands: `a` puts the row on the line
 under the cursor either way, and `L` and `l` remain available. The mode is saved with
 `S`. `L` flashes the new `line:<name>` badge inverted in the queue's top-left
 for one second.
-- One line belongs to exactly one git repository. For a superproject with
-  submodules, `main` targets the superproject; each submodule line cuts its
-  worktree from the submodule's own HEAD. A superproject line never stages or
-  commits a submodule gitlink and refuses file-tool writes inside it, so work
-  in the submodule on its own line.
+- One line belongs to exactly one git repository. A baseline line runs in that
+  repository's checkout; a workline cuts its worktree from the same
+  repository's HEAD and merges back into its baseline. A superproject line
+  never stages or commits a submodule gitlink and refuses file-tool writes
+  inside it, so work in a submodule belongs on that submodule's own line
+  (discovered recursively, including nested and out-of-tree submodules).
 - The commit tool commits only the paths the row actually changed. Unrelated
   dirty files in the human's checkout are never swept into a row's commit.
   It writes the commit message through the model when the call does not supply

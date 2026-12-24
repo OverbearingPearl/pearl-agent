@@ -36,6 +36,17 @@ impl App {
                 .collect(),
             Pick::Lines => {
                 let lines = self.queue.lines();
+                let launch_root = {
+                    let recorded = self.queue.launch_root();
+                    if !recorded.is_empty() {
+                        recorded
+                    } else {
+                        self.line_repos
+                            .first()
+                            .map(|(_, path)| path.to_string_lossy().to_string())
+                            .unwrap_or_default()
+                    }
+                };
                 let (stats, default_line) = self.queue.with_view_rows(|view| {
                     let default = view.default_line();
                     // (total, settled, running, runnable, held, first question)
@@ -71,14 +82,22 @@ impl App {
                     .into_iter()
                     .map(|line| {
                         let default = Some(line.id) == default_line;
+                        let is_default = !launch_root.is_empty() && line.is_default(&launch_root);
                         let (rows, settled, running, runnable, held, topic) = stats
                             .get(&line.id)
                             .map(|(rows, settled, running, runnable, held, topic)| {
-                                (*rows, *settled, *running, *runnable, *held, topic.as_deref())
+                                (
+                                    *rows,
+                                    *settled,
+                                    *running,
+                                    *runnable,
+                                    *held,
+                                    topic.as_deref(),
+                                )
                             })
                             .unwrap_or((0, 0, 0, 0, 0, None));
                         let topic = topic.unwrap_or("(no rows yet)");
-                        let merge = !default && !line.branch.is_empty();
+                        let merge = line.is_workline() && !line.branch.is_empty();
                         // Who owns the workspace: `default` for the launch
                         // line, `yours` for a human-made line, `pearl` for one
                         // Pearl cut for transient work (a fork, an auto line).
@@ -112,39 +131,32 @@ impl App {
                             }
                             parts.join(", ")
                         };
+                        // The branch and merge hint come before the long
+                        // worktree path: at narrower widths the path is the
+                        // part that truncates, never the question or the
+                        // branch the line would merge.
                         let branch = if line.branch.is_empty() {
-                            "no branch"
+                            String::new()
+                        } else if merge {
+                            format!("merge: git merge {}", line.branch)
                         } else {
-                            line.branch.as_str()
+                            format!("⎇ {}", line.branch)
                         };
-                        let place = if line.path.is_empty() {
-                            if line.branch.is_empty() {
-                                "launch root"
-                            } else {
-                                "pending"
-                            }
-                        } else {
-                            line.path.as_str()
-                        };
-                        let submodule = if line.submodule {
-                            " · submodule"
-                        } else {
-                            ""
-                        };
-                        format!(
-                            "{} line:{} · {} · {}/{} row(s) · branch {} · ▣{}{} · first question: {}{}{}",
-                            owner,
-                            line.name,
+                        let place = super::line_place(&line);
+                        let kind = super::line_kind(&line, is_default)
+                            .map(|kind| format!(" · {kind}"))
+                            .unwrap_or_default();
+                        let mut fields = vec![
+                            format!("{owner} line:{}", line.name),
                             state,
-                            settled,
-                            rows,
-                            branch,
-                            place,
-                            submodule,
-                            topic,
-                            if merge { " · merge: git merge " } else { "" },
-                            if merge { line.branch.as_str() } else { "" },
-                        )
+                            format!("{settled}/{rows} row(s)"),
+                        ];
+                        if !branch.is_empty() {
+                            fields.push(branch);
+                        }
+                        fields.push(format!("first question: {topic}"));
+                        fields.push(format!("▣ {place}{kind}"));
+                        fields.join(" · ")
                     })
                     .collect()
             }
@@ -879,7 +891,8 @@ impl App {
             n += 1;
             name = format!("{root}-{n}");
         }
-        let branch = self.unique_branch(&format!("pearl/{}", self.auto_slug(&name)), &lines);
+        let slug = self.auto_slug(&name);
+        let branch = self.unique_branch(&format!("pearl/{slug}"), &lines);
         let repo = if target.repo.is_empty() {
             self.line_repos
                 .first()
@@ -888,22 +901,30 @@ impl App {
         } else {
             target.repo.clone()
         };
-        let mut line = pearl_core::Line::new(&name, repo, "", &branch, &target.base, false).owned();
-        // A sibling of a submodule line works in the same submodule repository,
-        // so it is a submodule line too and is never reclaimed.
-        line.submodule = target.submodule;
+        // A workline has both metadata that make it one: the repository root
+        // and a branch, plus the planned worktree path the runner creates on
+        // first use. It forks from the baseline of that repository, not from
+        // another line's mutable worktree.
+        let base = self
+            .queue
+            .baseline_for_repo(&repo)
+            .map(|line| line.branch)
+            .filter(|branch| !branch.is_empty())
+            .unwrap_or_else(|| {
+                if target.is_baseline() {
+                    target.branch.clone()
+                } else {
+                    String::new()
+                }
+            });
+        let worktree = pearl_core::Line::planned_worktree(&repo, &slug);
+        let mut line = pearl_core::Line::workline(&name, repo, worktree, &branch, &base).owned();
+        let launch_root = self.queue.launch_root();
+        if !launch_root.is_empty() && line.is_submodule(&launch_root) {
+            line.submodule = true;
+        }
         let id = self.queue.add_line(line);
         (id, name, branch)
-    }
-
-    /// Submodules the task text names, by declared name or path under the
-    /// superproject. The superproject itself is never returned.
-    fn submodule_hits(&self, text: &str) -> Vec<(String, String)> {
-        pearl_git::worktree::named_submodules(&self.line_repos, text)
-            .into_iter()
-            .filter_map(|at| self.line_repos.get(at))
-            .map(|(name, path)| (name.clone(), path.to_string_lossy().to_string()))
-            .collect()
     }
 
     fn auto_slug(&self, name: &str) -> String {
@@ -977,31 +998,6 @@ impl App {
                         pictures,
                         "the pictures are kept: â back to them",
                     );
-                    return;
-                }
-                let hits = self.submodule_hits(&text);
-                if hits.len() >= 2 {
-                    let names: Vec<String> = hits.iter().map(|(name, _)| name.clone()).collect();
-                    let lines: Vec<String> = hits
-                        .iter()
-                        .map(|(name, repo)| {
-                            let (_, branch, _) = self.queue.ensure_pending_line(name, repo);
-                            format!("line:{name} ⎇ {branch}")
-                        })
-                        .collect();
-                    let kind = if append {
-                        InputKind::Append
-                    } else {
-                        InputKind::InsertNow
-                    };
-                    let mut kept = Input::new(kind, text).on(opened_on);
-                    kept.pictures = pictures;
-                    self.mode = Mode::Input(kept);
-                    self.notice = Some(format!(
-                        "task names submodules {}: one row runs on one line; split it into one row per submodule ({})",
-                        names.join(", "),
-                        lines.join(", ")
-                    ));
                     return;
                 }
                 // The line the draft was opened on is the line the row lands
