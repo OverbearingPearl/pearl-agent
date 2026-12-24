@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 readme = "README.md"
-keywords = ["agent", "instructions", "agents.md"]
+keywords = ["agent", "instructions", "agents-md"]
 categories = ["development-tools"]
 
 [dependencies]
