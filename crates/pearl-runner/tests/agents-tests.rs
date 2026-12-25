@@ -87,6 +87,10 @@ gwt! {
             words.contains("calls no tool"),
             "the language rule replaced the answer ending: {words}"
         );
+        assert!(
+            words.contains("The fence tag, `left:` and the kinds stay as written there"),
+            "the language rule can translate the words a reader matches: {words}"
+        );
     }
 }
 

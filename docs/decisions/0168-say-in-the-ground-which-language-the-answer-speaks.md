@@ -33,6 +33,14 @@ human wrote in, while code, paths and tool arguments stay as they are. The
 clause sits with the other ending rules, so the prefix stays byte-stable and no
 tool description or prompt grows a language switch.
 
+A Chinese task in the log translated more than its prose: the `next` block's
+`left:` line and the move sentences came back in Chinese with the kinds spelled
+`提交:` and `修复:` -- names `next::split` reads against a closed list, so the
+block was prose and offered no key. The same clause now says the fence tag,
+`left:` and the kinds stay as written while the sentences are translated:
+translating the words a reader matches loses the offer, and the four kinds stay
+one closed list rather than a table per language.
+
 ## Consequences
 
 A Chinese, French or mixed task is answered in the language it was asked in,
@@ -43,3 +51,6 @@ budget (`prefix-tests`).
 Cost: a model that reads its own language from the tool results rather than the
 task's words may still drift, since the rule names the language of the human's
 writing and the harness cannot check what language an answer was written in.
+Keeping the kinds untranslated is one more thing the model has to hold apart
+from the prose it is asked to translate; a model that localises the whole block
+still loses the offer, and the block's lines then read as words.

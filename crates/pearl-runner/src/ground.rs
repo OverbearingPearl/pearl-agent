@@ -51,9 +51,11 @@ pub fn words(root: &Path, policy: Policy, network: Network) -> String {
         "what remains, then up to three prioritised moves, each prefixed with one of `fix:`, ",
         "`check:`, `read:` or `commit:` -- one per kind, no kind twice -- phrased as statements, ",
         "never questions. When finished, ",
-        "omit it. End with a reply that calls no tool; that reply is what the human reads, ",
-        "and it speaks the language the human wrote in, while code, paths and tool arguments ",
-        "stay as they are."
+        "omit it. The fence tag, `left:` and the kinds stay as written there, and only the ",
+        "sentences are translated: a kind written in another language is a move no key offers. ",
+        "End with a reply that calls no tool; that reply is what the human reads, and it speaks ",
+        "the language the human wrote in, while code, paths, tool arguments and the words a ",
+        "reader matches stay as they are."
     );
     format!(
         "{}{}{}",
