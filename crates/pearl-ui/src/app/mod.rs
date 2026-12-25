@@ -1618,6 +1618,33 @@ impl App {
             .collect()
     }
 
+    /// One round's price as the report's line says it, or nothing when no card
+    /// can price it. The same reading `priced_charge` gives the status row's
+    /// windows, said the same way: a bare amount for what the vendor invoiced,
+    /// `≈` for what a card estimates. A round without a time has no interval
+    /// to price, so it stays tokens.
+    pub fn round_money(&self, bill: &pearl_cost::Bill) -> Option<String> {
+        let house = self.house_for_selection();
+        let current_model = self.settings.chosen().model;
+        let charge = pearl_gauge::Charge {
+            at: bill.at?,
+            house: bill.house.clone(),
+            model: bill.model.clone(),
+            cost: bill.cost,
+        };
+        let (nano, actual, unit) = self.priced_charge(&charge, &house, &current_model)?;
+        if nano == 0 {
+            return None;
+        }
+        let amount = format!("{}", nano as f64 / 1e9);
+        Some(if actual {
+            pearl_price::money(&amount, "USD")
+        } else {
+            let unit = unit.as_deref().unwrap_or("USD");
+            format!("≈{}", pearl_price::money(&amount, unit))
+        })
+    }
+
     /// Say where the work lands and under which sandbox, so the surface can
     /// name the ground rather than leave the human to guess it.
     pub fn with_place(

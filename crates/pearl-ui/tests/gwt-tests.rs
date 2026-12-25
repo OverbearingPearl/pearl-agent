@@ -598,3 +598,161 @@ gwt! {
         );
     }
 }
+
+fn priced_card(currency: &str) -> pearl_price::Card {
+    pearl_price::Card {
+        house: String::from("deepseek"),
+        key: String::from("deepseek-chat"),
+        currency: currency.into(),
+        rate: pearl_price::Rate {
+            prompt: 150,     // 0.15 USD per 1M tokens, per token
+            completion: 600, // 0.60 USD per 1M tokens
+            cached: 6,
+        },
+        overrides: Vec::new(),
+        source: String::from("test"),
+        checked_at: None,
+        vision: false,
+    }
+}
+
+fn report_rows(app: &App, width: usize) -> Vec<String> {
+    pearl_ui::report_lines(app, width)
+        .iter()
+        .map(|line| {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        })
+        .collect()
+}
+
+/// A run whose one round billed a million prompt tokens at the card's rate.
+fn billed_run(bill: pearl_cost::Bill) -> (Queue, pearl_core::NodeId) {
+    let queue = Queue::new();
+    let (id, _) = queue.append("summarize the project");
+    queue.start(id).unwrap();
+    queue.charge(id, bill);
+    queue.complete(id, "the answer").unwrap();
+    (queue, id)
+}
+
+gwt! {
+    given "a round priced by a rate card for the house and model that billed it"
+    when "the user looks at the round's line in the report"
+    then "the line shows the estimated money beside its tokens, marked with ≈" {
+        let bill = pearl_cost::Bill::reading(
+            pearl_cost::Cost::round(1_000_000, 0, 500),
+            1_000_000,
+            "read the manifest",
+        )
+        .at(1_700_000_000_000)
+        .house("deepseek")
+        .model("deepseek-chat");
+        let (queue, _id) = billed_run(bill);
+        let app = App::new(queue)
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"))
+            .with_cards(vec![priced_card("USD")]);
+        let rows = report_rows(&app, 100);
+        let line = rows
+            .iter()
+            .find(|row| row.starts_with("round 1"))
+            .unwrap_or_else(|| panic!("no round line:\n{rows:#?}"));
+        assert!(
+            line.contains("≈$0.15"),
+            "the priced round did not carry its estimate: {line:?}"
+        );
+        assert!(
+            line.contains("read the manifest"),
+            "the money cut the work's own words: {line:?}"
+        );
+    }
+}
+
+gwt! {
+    given "a round whose vendor reported what it charged"
+    when "the user looks at the round's line in the report"
+    then "the line shows the invoiced amount with no ≈ and no card in the way" {
+        let mut cost = pearl_cost::Cost::round(1_000_000, 0, 500);
+        cost.actual_usd_nano = Some(900_000_000);
+        let bill = pearl_cost::Bill::reading(cost, 1_000_000, "read the manifest")
+            .at(1_700_000_000_000)
+            .house("deepseek")
+            .model("deepseek-chat");
+        let (queue, _id) = billed_run(bill);
+        // No card at all: the reported amount needs none.
+        let app = App::new(queue)
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"));
+        let rows = report_rows(&app, 100);
+        let line = rows
+            .iter()
+            .find(|row| row.starts_with("round 1"))
+            .unwrap_or_else(|| panic!("no round line:\n{rows:#?}"));
+        assert!(
+            line.contains("$0.90") && !line.contains("≈"),
+            "an invoiced round was drawn as an estimate: {line:?}"
+        );
+    }
+}
+
+gwt! {
+    given "a round no rate card can price"
+    when "the user looks at the round's line in the report"
+    then "the line stays tokens and says no amount at all" {
+        let bill = pearl_cost::Bill::reading(
+            pearl_cost::Cost::round(1_000_000, 0, 500),
+            1_000_000,
+            "read the manifest",
+        )
+        .at(1_700_000_000_000)
+        .house("someone-else")
+        .model("other-model");
+        let (queue, _id) = billed_run(bill);
+        let app = App::new(queue)
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"))
+            .with_cards(vec![priced_card("USD")]);
+        let rows = report_rows(&app, 100);
+        let line = rows
+            .iter()
+            .find(|row| row.starts_with("round 1"))
+            .unwrap_or_else(|| panic!("no round line:\n{rows:#?}"));
+        assert!(
+            !line.contains('$') && !line.contains('≈') && !line.contains('¥'),
+            "an unpriced round invented a price: {line:?}"
+        );
+        assert!(line.contains("↑1.0m"), "the line lost its tokens: {line:?}");
+    }
+}
+
+gwt! {
+    given "a priced round and a pane too narrow for the work's words and its money together"
+    when "the user looks at the round's line in the report"
+    then "the note keeps its room and the money is left off rather than cutting it" {
+        let bill = pearl_cost::Bill::reading(
+            pearl_cost::Cost::round(1_000_000, 0, 500),
+            1_000_000,
+            "read the manifest and check every crate's licence",
+        )
+        .at(1_700_000_000_000)
+        .house("deepseek")
+        .model("deepseek-chat");
+        let (queue, _id) = billed_run(bill);
+        let app = App::new(queue)
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"))
+            .with_cards(vec![priced_card("USD")]);
+        let narrow = report_rows(&app, 60);
+        let line = narrow
+            .iter()
+            .find(|row| row.starts_with("round 1"))
+            .unwrap_or_else(|| panic!("no round line:\n{narrow:#?}"));
+        assert!(
+            !line.contains("≈"),
+            "a narrow pane traded the note for money: {line:?}"
+        );
+        assert!(
+            pearl_tui::fit::width_of(line) <= 60,
+            "the round line overflowed its pane: {line:?}"
+        );
+    }
+}

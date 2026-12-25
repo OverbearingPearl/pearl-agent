@@ -299,6 +299,25 @@ pub fn key_name(keys: Keys) -> &'static str {
     }
 }
 
+/// The least daylight between the work and its bill. Part of the chrome,
+/// not of the slack: a note long enough to fill its room used to end
+/// against the arrow, and `;}EOF↑5.0k` reads as one word.
+const ROUND_GAP: usize = 2;
+
+fn round_lead(number: usize) -> String {
+    format!("round {number}  ")
+}
+
+/// The columns a round's note may fill once its head and its bill have taken
+/// theirs. The price a line may carry is read against this: it is added only
+/// when the work's own words still fit, so money never cuts the note that says
+/// what the money bought.
+fn round_room(number: usize, cost: &str, width: usize) -> usize {
+    width.saturating_sub(
+        2 + ROUND_GAP + crate::fit::width_of(&round_lead(number)) + crate::fit::width_of(cost),
+    )
+}
+
 fn round_line(number: usize, note: &str, cost: &str, width: usize) -> String {
     let laid = lay_round(number, note, cost, width);
     format!(
@@ -321,15 +340,10 @@ struct RoundBox {
 }
 
 fn lay_round(number: usize, note: &str, cost: &str, width: usize) -> RoundBox {
-    /// The least daylight between the work and its bill. Part of the chrome,
-    /// not of the slack: a note long enough to fill its room used to end
-    /// against the arrow, and `;}EOF↑5.0k` reads as one word.
-    const GAP: usize = 2;
-    let lead = format!("round {number}  ");
-    let room =
-        width.saturating_sub(2 + GAP + crate::fit::width_of(&lead) + crate::fit::width_of(cost));
+    let lead = round_lead(number);
+    let room = round_room(number, cost, width);
     let note = crate::fit::middle(&pearl_core::one_line(note), room);
-    let gap = GAP + room.saturating_sub(crate::fit::width_of(&note));
+    let gap = ROUND_GAP + room.saturating_sub(crate::fit::width_of(&note));
     RoundBox {
         lead,
         note,
@@ -347,13 +361,21 @@ fn lay_round(number: usize, note: &str, cost: &str, width: usize) -> RoundBox {
 /// background block there is noise (ADR 0024) -- and because a terminal with
 /// no hue left still shows the heavier glyph. A round that worked says
 /// nothing, so the page stays as quiet as it was.
-fn bill_line(number: usize, paid: &Bill, width: usize) -> Line<'static> {
-    let reading = paid.bill();
+fn bill_line(number: usize, paid: &Bill, money: Option<&str>, width: usize) -> Line<'static> {
+    let plain = paid.bill();
     let mark = paid.outcome.as_ref().map(|outcome| outcome.mark());
     let note = match (&mark, paid.note.is_empty()) {
         (Some(mark), false) => format!("{}  {mark}", paid.note),
         (Some(mark), true) => mark.clone(),
         (None, _) => paid.note.clone(),
+    };
+    // The price rides beside the tokens only when the work's own words still
+    // fit whole: a note cut to make room for money would trade what the round
+    // did for what it cost. A round no card can price shows no amount at all.
+    let priced = money.map(|money| format!("{plain} {money}"));
+    let reading = match priced {
+        Some(priced) if round_room(number, &priced, width) >= crate::fit::width_of(&note) => priced,
+        _ => plain,
     };
     let laid = lay_round(number, &note, &reading, width);
     let rest = format!("{}{}{}", laid.note, " ".repeat(laid.gap), laid.cost);
@@ -657,6 +679,12 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
                 digest = fold_u64(digest, n.bills.len() as u64);
                 for bill in &n.bills {
                     digest = fold_cost(digest, &bill.cost);
+                    // The price is read off the rate card, not the bill, so a
+                    // refreshed card has to move the digest or the pane keeps
+                    // saying yesterday's money.
+                    if let Some(money) = app.round_money(bill) {
+                        digest = fold(digest, money.as_bytes());
+                    }
                     if let Some(outcome) = &bill.outcome {
                         digest = fold(digest, outcome.mark().as_bytes());
                     }
@@ -807,7 +835,8 @@ fn lay_out(
             ]));
         }
         for (i, bill) in n.bills.iter().enumerate() {
-            lines.push(bill_line(i + 1, bill, width));
+            let money = app.round_money(bill);
+            lines.push(bill_line(i + 1, bill, money.as_deref(), width));
         }
         if n.state == pearl_core::NodeState::Running
             && let Some(ms) = n.round_ms()
