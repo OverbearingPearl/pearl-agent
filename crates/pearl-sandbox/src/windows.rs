@@ -270,6 +270,13 @@ fn environment_block() -> Vec<u16> {
             )
         })
         .collect();
+    // The mark is a variable like any other, so it has to be sorted with the
+    // rest: Windows documents the whole block as sorted by name ignoring case,
+    // and appending it after the sort breaks that promise.
+    vars.push((
+        crate::CONFINED_ENV.encode_utf16().collect(),
+        "1".encode_utf16().collect(),
+    ));
     let fold = |c: u16| {
         if (u16::from(b'a')..=u16::from(b'z')).contains(&c) {
             c - 32
@@ -289,12 +296,6 @@ fn environment_block() -> Vec<u16> {
         block.extend(value);
         block.push(0);
     }
-    block.extend(
-        crate::CONFINED_ENV
-            .encode_utf16()
-            .chain("=1".encode_utf16())
-            .chain(std::iter::once(0)),
-    );
     block.push(0);
     block
 }
@@ -831,6 +832,39 @@ mod tests {
             profile_name("c:/work/tree")
         );
         assert_ne!(path_key("C:\\Work\\Tree"), path_key("C:\\Work\\Other"));
+    }
+
+    #[test]
+    fn given_a_confined_environment_when_it_is_built_then_the_block_is_sorted() {
+        let block = environment_block();
+        assert!(block.ends_with(&[0u16, 0u16]));
+        let body = &block[..block.len() - 2];
+        let mut names: Vec<Vec<u16>> = Vec::new();
+        let mut mark = 0;
+        for entry in body.split(|&c| c == 0).filter(|e| !e.is_empty()) {
+            let eq = entry.iter().position(|&c| c == u16::from(b'=')).unwrap();
+            let name = &entry[..eq];
+            if String::from_utf16_lossy(name).eq_ignore_ascii_case(crate::CONFINED_ENV) {
+                assert_eq!(String::from_utf16_lossy(&entry[eq + 1..]), "1");
+                mark += 1;
+            }
+            names.push(name.to_vec());
+        }
+        assert_eq!(mark, 1);
+        let fold = |c: u16| {
+            if (u16::from(b'a')..=u16::from(b'z')).contains(&c) {
+                c - 32
+            } else {
+                c
+            }
+        };
+        assert!(names.windows(2).all(|pair| {
+            pair[0]
+                .iter()
+                .map(|&c| fold(c))
+                .cmp(pair[1].iter().map(|&c| fold(c)))
+                != std::cmp::Ordering::Greater
+        }));
     }
 
     #[test]
