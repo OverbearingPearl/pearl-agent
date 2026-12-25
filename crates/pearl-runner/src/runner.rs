@@ -1270,17 +1270,30 @@ impl<P: Provider + Sync> Runner<P> {
         self.store.dir().join("pearl-round-failures.jsonl")
     }
 
-    fn log_round_failure(&self, id: NodeId, round: usize, tool: &str, input: &Value, output: &str) {
+    fn log_round_failure(
+        &self,
+        id: NodeId,
+        round: usize,
+        tool: &str,
+        input: &Value,
+        output: &pearl_tools::ToolOutput,
+    ) {
         let path = self.round_failure_log();
-        let record = serde_json::json!({
+        // `output` is what the model was shown, which the shell may have cut
+        // in the middle already. `raw` is the whole capture, written when
+        // there is one, so the log keeps what the model was not shown.
+        let mut record = serde_json::json!({
             "at": clock(),
             "row": id.to_string(),
             "line": self.topic,
             "round": round,
             "tool": tool,
             "input": input,
-            "output": output,
+            "output": output.content,
         });
+        if let Some(raw) = &output.raw {
+            record["raw"] = serde_json::json!(raw);
+        }
         if let Ok(mut file) = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -2809,7 +2822,7 @@ impl<P: Provider + Sync> Runner<P> {
                                     rounds,
                                     &call.function.name,
                                     args,
-                                    &output.content,
+                                    &output,
                                 );
                             }
                             let mut notes: Vec<String> = Vec::new();

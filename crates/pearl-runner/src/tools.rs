@@ -553,6 +553,7 @@ impl ToolRegistry {
                 content: format!("read-only: this launch does not write files\n{notice}"),
                 is_error: true,
                 notice: Some(notice),
+                raw: None,
             };
         }
         let rel = args
@@ -575,6 +576,7 @@ impl ToolRegistry {
                 content: said.clone(),
                 is_error: true,
                 notice: Some(said),
+                raw: None,
             };
         }
         if let Some(link) = self
@@ -590,6 +592,7 @@ impl ToolRegistry {
                 content: said.clone(),
                 is_error: true,
                 notice: Some(said),
+                raw: None,
             };
         }
         let output = match name {
@@ -778,6 +781,12 @@ impl ToolRegistry {
 
         const LIMIT: usize = 8000;
         const EDGE: usize = 3200;
+        // A failed command keeps its whole capture before the middle is
+        // dropped for the model: the capture file is removed above, so once
+        // the middle is cut no copy of it is left for the failures log. A
+        // command that worked pays nothing for this.
+        let whole = output.is_error.then(|| text.clone());
+        let head = output.content.clone();
         let text = if text.len() > LIMIT {
             let head = floor(&text, EDGE);
             let tail = ceil(&text, text.len() - EDGE);
@@ -791,10 +800,17 @@ impl ToolRegistry {
             text
         };
         output.content = if text.trim().is_empty() {
-            output.content
+            head.clone()
         } else {
-            format!("{}\n{}", output.content, text.trim_end())
+            format!("{head}\n{}", text.trim_end())
         };
+        if let Some(whole) = whole {
+            output.raw = Some(if whole.trim().is_empty() {
+                head
+            } else {
+                format!("{head}\n{}", whole.trim_end())
+            });
+        }
         if output.is_error {
             if let Some(program) = sandbox::denied_program(&output.content) {
                 output.notice = Some(self.startup_notice(&program));
@@ -996,6 +1012,7 @@ impl ToolRegistry {
                     content: words,
                     is_error: code != 0,
                     notice: None,
+                    raw: None,
                 }
             }
             Ok(Ending::OutOfTime { still_running }) => {

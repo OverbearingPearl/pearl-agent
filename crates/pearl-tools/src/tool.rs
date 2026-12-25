@@ -24,6 +24,12 @@ pub struct ToolOutput {
     /// answer lands -- a write the sandbox refused. The model's copy stays in
     /// `content`; this one is for the report.
     pub notice: Option<String>,
+    /// The failure in full, when `content` had to be cut to fit a model's
+    /// context or a shell's own output budget. The model reads `content`;
+    /// whoever reads the round failures log is owed the whole of it, and the
+    /// shell's capture file is gone by the time the log is written. Only
+    /// failures carry it, so a tool call that worked pays nothing for it.
+    pub raw: Option<String>,
 }
 
 impl ToolOutput {
@@ -32,6 +38,7 @@ impl ToolOutput {
             content: content.into(),
             is_error: false,
             notice: None,
+            raw: None,
         }
     }
 
@@ -40,6 +47,7 @@ impl ToolOutput {
             content: content.into(),
             is_error: true,
             notice: None,
+            raw: None,
         }
     }
 }
