@@ -1741,10 +1741,12 @@ rows it would replace is refused; a page that replaces nothing is not taken.
 
 `pearl_context` bounds one tool result when it first enters the view; older
 results are never rewritten afterwards. That is the cache rule: bytes before
-the new tail stay where the provider last saw them. A repeated read or search
-is answered by the seq that first answered it; a write, or a shell command that
-can write, invalidates the entries it can have made stale, while a read-only
-shell keeps them (ADR 162). The log still keeps every original output, and
+the new tail stay where the provider last saw them. A repeated read, search or
+plain shell file range (`sed -n`, `cat`, `head`, `nl`, including
+line-preserving pipes) is answered by the seq that first answered it; a write,
+or a shell command that can write, invalidates the entries it can have made
+stale, while a read-only shell keeps them and records the range it printed
+(ADRs 162, 170). The log still keeps every original output, and
 `read {"seq": N}` recalls it. A window the endpoint
 refuses is retried under the learned ceiling by leaving whole old rounds out of
 the request, one at a time; the log keeps them, and the row is told once how

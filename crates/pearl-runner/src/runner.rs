@@ -103,22 +103,25 @@ const ROUND_HARD: usize = 32;
 /// before Pearl aborts it and leaves the checkout clean for the human.
 const MERGE_ATTEMPTS: u32 = 3;
 
-/// The command with the `cd <path> && ` in front of it taken off. The shell
-/// a row is handed starts at the root of its copy, so a row that names a
-/// path absolutely begins every command with one, and reading that word as
-/// work is how a hundred rounds of looking came to count as none.
-fn without_the_walk_in(command: &str) -> &str {
+/// The leading `cd <one path>` walk-ins of a shell command and what remains.
+/// The shell a row is handed starts at the root of its copy, so a command
+/// written with an absolute `cd` in front still names its file relative to
+/// that root.
+fn split_walk_in(command: &str) -> (Vec<String>, &str) {
     let mut c = command.trim_start();
+    let mut walked = Vec::new();
     loop {
         let Some(rest) = c.strip_prefix("cd ") else {
-            return c;
+            return (walked, c);
         };
         let Some(cut) = rest.find("&&").or_else(|| rest.find(';')) else {
-            return c;
+            return (walked, c);
         };
-        if rest[..cut].split_whitespace().count() != 1 {
-            return c;
+        let dir = rest[..cut].trim();
+        if dir.is_empty() || dir.split_whitespace().count() != 1 {
+            return (walked, c);
         }
+        walked.push(dir.to_string());
         c = rest[cut..]
             .trim_start_matches("&&")
             .trim_start_matches(';')
@@ -126,46 +129,309 @@ fn without_the_walk_in(command: &str) -> &str {
     }
 }
 
+/// A clean lexical path: no `.` or `..` components and no trailing slash.
+/// Used as the shared key for what the `read` tool and a shell read saw.
+fn clean_path(path: &std::path::Path) -> std::path::PathBuf {
+    use std::path::Component;
+    let mut out = std::path::PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                } else if !out.has_root() {
+                    out.push(part.as_os_str());
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// The workspace-relative key a read or shell path names. A shell command may
+/// start with `cd`, and either tool may name a file relatively or absolutely;
+/// all of those spellings meet here so a repeat is recognized whichever way
+/// it was asked.
+fn read_path_key(path: &str, root: Option<&std::path::Path>, walked: &[String]) -> String {
+    let raw = std::path::Path::new(path.trim());
+    let mut base = root.map(clean_path);
+    for dir in walked {
+        let dir = std::path::Path::new(dir);
+        if dir.is_absolute() {
+            base = Some(clean_path(dir));
+        } else if let Some(current) = base.as_ref() {
+            base = Some(clean_path(&current.join(dir)));
+        }
+    }
+    let resolved = if raw.is_absolute() {
+        clean_path(raw)
+    } else if let Some(base) = base.as_ref() {
+        clean_path(&base.join(raw))
+    } else {
+        clean_path(raw)
+    };
+    if let Some(root) = root {
+        let root = clean_path(root);
+        if let Ok(rel) = resolved.strip_prefix(&root) {
+            return rel.to_string_lossy().into_owned();
+        }
+        if let (Ok(root), Ok(path)) = (root.canonicalize(), resolved.canonicalize())
+            && let Ok(rel) = path.strip_prefix(&root)
+        {
+            return rel.to_string_lossy().into_owned();
+        }
+    }
+    resolved.to_string_lossy().into_owned()
+}
+
+/// One file range a shell command plainly prints. `start` is the first file
+/// line in the output; a sed range also names its own end. Pipeline stages
+/// that only number or truncate lines preserve the mapping.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ShellReadSpec {
+    path: String,
+    walked: Vec<String>,
+    start: usize,
+    sed_range: Option<(usize, usize)>,
+}
+
+fn positive_number(text: &str) -> Option<usize> {
+    if text.is_empty() || !text.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+fn sed_range_script(script: &str) -> Option<(usize, usize)> {
+    let expr = script.trim();
+    let range = expr.strip_suffix('p')?.split_once(',')?;
+    let start = positive_number(range.0.trim())?;
+    let end = positive_number(range.1.trim())?;
+    if start == 0 || end < start {
+        return None;
+    }
+    Some((start, end))
+}
+
+fn sed_source_range(words: &[String]) -> Option<(String, usize, usize)> {
+    let args = &words[1..];
+    let mut numbered = false;
+    let mut positionals = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let w = args[i].as_str();
+        if w == "--" {
+            positionals.extend(args[i + 1..].iter().cloned());
+            break;
+        }
+        if w.starts_with('-') && w != "-" {
+            match w {
+                "-n" | "--quiet" | "--silent" => numbered = true,
+                "-E" | "-r" | "-s" | "-u" | "--regexp-extended" | "--separate" | "--unbuffered" => {
+                }
+                _ => return None,
+            }
+            i += 1;
+            continue;
+        }
+        positionals.push(w.to_string());
+        i += 1;
+    }
+    if !numbered || positionals.len() != 2 {
+        return None;
+    }
+    let (start, end) = sed_range_script(&positionals[0])?;
+    if positionals[1].trim().is_empty() {
+        return None;
+    }
+    Some((positionals[1].clone(), start, end))
+}
+
+fn head_args(args: &[String]) -> Option<(Option<usize>, Vec<String>)> {
+    let mut i = 0;
+    let mut limit = None;
+    let mut positionals = Vec::new();
+    while i < args.len() {
+        let w = args[i].as_str();
+        if w == "--" {
+            positionals.extend(args[i + 1..].iter().cloned());
+            break;
+        }
+        if w == "-n" {
+            limit = Some(positive_number(args.get(i + 1)?)?);
+            i += 2;
+        } else if let Some(value) = w.strip_prefix("-n") {
+            limit = Some(positive_number(value)?);
+            i += 1;
+        } else if let Some(value) = w.strip_prefix("--lines=") {
+            limit = Some(positive_number(value)?);
+            i += 1;
+        } else if w.starts_with('-') && w.len() > 1 && w[1..].chars().all(|c| c.is_ascii_digit()) {
+            limit = Some(positive_number(&w[1..])?);
+            i += 1;
+        } else if w.starts_with('-') && w != "-" {
+            return None;
+        } else {
+            positionals.push(w.to_string());
+            i += 1;
+        }
+    }
+    Some((limit, positionals))
+}
+
+fn cat_args(args: &[String]) -> Option<Vec<String>> {
+    let mut i = 0;
+    let mut positionals = Vec::new();
+    while i < args.len() {
+        let w = args[i].as_str();
+        if w == "--" {
+            positionals.extend(args[i + 1..].iter().cloned());
+            break;
+        }
+        if w.starts_with("--") {
+            if matches!(
+                w,
+                "--number"
+                    | "--number-nonblank"
+                    | "--show-all"
+                    | "--show-ends"
+                    | "--show-tabs"
+                    | "--show-nonprinting"
+            ) {
+                i += 1;
+                continue;
+            }
+            return None;
+        }
+        if w.starts_with('-') && w != "-" {
+            if !w[1..]
+                .chars()
+                .all(|c| matches!(c, 'n' | 'b' | 'A' | 'e' | 'E' | 't' | 'T' | 'v' | 'u'))
+            {
+                return None;
+            }
+            i += 1;
+            continue;
+        }
+        positionals.push(w.to_string());
+        i += 1;
+    }
+    Some(positionals)
+}
+
+fn nl_args(args: &[String]) -> Option<Vec<String>> {
+    let mut positionals = Vec::new();
+    for w in args {
+        if w.starts_with('-') && w != "-" {
+            if !matches!(w.as_str(), "-ba" | "-bt" | "-bn") {
+                return None;
+            }
+            continue;
+        }
+        positionals.push(w.clone());
+    }
+    Some(positionals)
+}
+
+fn file_source(words: &[String]) -> Option<(String, usize, Option<(usize, usize)>)> {
+    match words.first().map(String::as_str)? {
+        "sed" => {
+            let (path, start, end) = sed_source_range(words)?;
+            Some((path, start, Some((start, end))))
+        }
+        "head" => {
+            let (_, positionals) = head_args(&words[1..])?;
+            if positionals.len() != 1 {
+                return None;
+            }
+            Some((positionals[0].clone(), 1, None))
+        }
+        "cat" => {
+            let positionals = cat_args(&words[1..])?;
+            if positionals.len() != 1 {
+                return None;
+            }
+            Some((positionals[0].clone(), 1, None))
+        }
+        "nl" => {
+            let positionals = nl_args(&words[1..])?;
+            if positionals.len() != 1 {
+                return None;
+            }
+            Some((positionals[0].clone(), 1, None))
+        }
+        _ => None,
+    }
+}
+
+/// A path token the shell will pass to the reader as one literal file.
+/// Quotes were already stripped by the tokenizer, so a glob, variable, tilde
+/// or comment could expand into a different file (or several); such a token
+/// cannot be keyed against the tool read map.
+fn plain_shell_path(path: &str) -> bool {
+    path != "-"
+        && !path.starts_with('~')
+        && !path
+            .chars()
+            .any(|c| matches!(c, '*' | '?' | '[' | ']' | '{' | '}' | '$' | '`' | '#'))
+}
+
+fn pass_through_stage(words: &[String]) -> bool {
+    match words.first().map(String::as_str) {
+        Some("cat") => cat_args(&words[1..]).is_some_and(|p| p.is_empty()),
+        Some("nl") => nl_args(&words[1..]).is_some_and(|p| p.is_empty()),
+        Some("head") => head_args(&words[1..]).is_some_and(|(_, p)| p.is_empty()),
+        _ => false,
+    }
+}
+
+/// The file range a single read-only shell pipeline prints. Anything that
+/// filters, reorders, runs more than one command, or can write returns none:
+/// no pointer should claim bytes the log does not actually hold.
+fn shell_read_spec(command: &str) -> Option<ShellReadSpec> {
+    let (walked, rest) = split_walk_in(command);
+    let mut pipelines = shell_pipelines(rest)?;
+    if pipelines.len() != 1 {
+        return None;
+    }
+    let stages = pipelines.pop()?;
+    let (first, rest) = stages.split_first()?;
+    let (path, start, sed_range) = file_source(first)?;
+    if !plain_shell_path(&path) || !rest.iter().all(|stage| pass_through_stage(stage)) {
+        return None;
+    }
+    Some(ShellReadSpec {
+        path,
+        walked,
+        start,
+        sed_range,
+    })
+}
+
 /// The one sentence the loop adds when a turn asks for a file range through
 /// `sed -n 'A,Bp'` instead of the read tool. The log keeps the tool answer
 /// alone; the sentence is wire-only and appears at the tail of that answer.
 fn sed_range_nudge(command: &str) -> Option<String> {
-    let command = without_the_walk_in(command);
-    let mut parts = command.trim().splitn(2, char::is_whitespace);
-    if parts.next() != Some("sed") {
-        return None;
-    }
-    let rest = parts.next()?;
-    if !rest.starts_with("-n") {
-        return None;
-    }
-    let after_flag = rest[2..].trim_start();
-    if after_flag.contains('|') {
-        return None;
-    }
-    let (expr, path) = match after_flag.strip_prefix('\'') {
-        Some(quoted) => {
-            let (inside, tail) = quoted.split_once('\'')?;
-            (inside.trim(), tail.trim())
-        }
-        None => {
-            let (inside, tail) = after_flag.split_once(char::is_whitespace)?;
-            (inside.trim(), tail.trim())
-        }
-    };
-    if path.is_empty() || path.starts_with('|') || path.contains('|') {
-        return None;
-    }
-    let range = expr.strip_suffix('p')?.split_once(',')?;
-    let start: usize = range.0.parse().ok()?;
-    let end: usize = range.1.parse().ok()?;
-    if start == 0 || end < start {
-        return None;
-    }
+    let spec = shell_read_spec(command)?;
+    let (start, end) = spec.sed_range?;
     Some(format!(
         "read this with the read tool: offset {start}, limit {} -- it names the file and skips the baseline every shell command pays",
         end - start + 1
     ))
+}
+
+/// The number of output lines a successful shell command printed after the
+/// `exit N` header. A shell answer cut by the tool's byte budget is not a
+/// complete read, so it is not recorded as one.
+fn shell_output_lines(content: &str) -> Option<usize> {
+    if content.contains("bytes omitted") {
+        return None;
+    }
+    let body = content.split_once('\n').map_or("", |(_, body)| body);
+    let lines = body.lines().count();
+    (lines > 0).then_some(lines)
 }
 
 /// Whether a shell command can only look, so the runner may keep the read
@@ -183,19 +449,33 @@ fn shell_reads_only(command: &str) -> bool {
 /// Split one shell command into simple commands. Returns `None` on anything
 /// this does not parse, so the caller treats the command as able to mutate.
 fn shell_segments(command: &str) -> Option<Vec<Vec<String>>> {
+    Some(shell_pipelines(command)?.into_iter().flatten().collect())
+}
+
+/// Split a shell command into pipelines, each pipeline into simple commands,
+/// and each simple command into words. A `|` joins commands in one pipeline;
+/// `&&`, `||`, `;` and a newline start a new one. Returns `None` on anything
+/// this does not parse, so the caller treats the command as able to mutate.
+fn shell_pipelines(command: &str) -> Option<Vec<Vec<Vec<String>>>> {
     fn end_word(words: &mut Vec<String>, word: &mut String, has_word: &mut bool) {
         if *has_word {
             words.push(std::mem::take(word));
             *has_word = false;
         }
     }
-    fn end_segment(segments: &mut Vec<Vec<String>>, words: &mut Vec<String>) {
+    fn end_command(pipeline: &mut Vec<Vec<String>>, words: &mut Vec<String>) {
         if !words.is_empty() {
-            segments.push(std::mem::take(words));
+            pipeline.push(std::mem::take(words));
+        }
+    }
+    fn end_pipeline(pipelines: &mut Vec<Vec<Vec<String>>>, pipeline: &mut Vec<Vec<String>>) {
+        if !pipeline.is_empty() {
+            pipelines.push(std::mem::take(pipeline));
         }
     }
 
-    let mut segments: Vec<Vec<String>> = Vec::new();
+    let mut pipelines: Vec<Vec<Vec<String>>> = Vec::new();
+    let mut pipeline: Vec<Vec<String>> = Vec::new();
     let mut words: Vec<String> = Vec::new();
     let mut word = String::new();
     let mut has_word = false;
@@ -273,7 +553,8 @@ fn shell_segments(command: &str) -> Option<Vec<Vec<String>>> {
             }
             ';' => {
                 end_word(&mut words, &mut word, &mut has_word);
-                end_segment(&mut segments, &mut words);
+                end_command(&mut pipeline, &mut words);
+                end_pipeline(&mut pipelines, &mut pipeline);
             }
             '&' => {
                 if chars.peek() == Some(&'&') {
@@ -282,18 +563,24 @@ fn shell_segments(command: &str) -> Option<Vec<Vec<String>>> {
                     return None; // a background job
                 }
                 end_word(&mut words, &mut word, &mut has_word);
-                end_segment(&mut segments, &mut words);
+                end_command(&mut pipeline, &mut words);
+                end_pipeline(&mut pipelines, &mut pipeline);
             }
             '|' => {
                 if chars.peek() == Some(&'|') {
                     chars.next();
+                    end_word(&mut words, &mut word, &mut has_word);
+                    end_command(&mut pipeline, &mut words);
+                    end_pipeline(&mut pipelines, &mut pipeline);
+                } else {
+                    end_word(&mut words, &mut word, &mut has_word);
+                    end_command(&mut pipeline, &mut words);
                 }
-                end_word(&mut words, &mut word, &mut has_word);
-                end_segment(&mut segments, &mut words);
             }
             '\n' => {
                 end_word(&mut words, &mut word, &mut has_word);
-                end_segment(&mut segments, &mut words);
+                end_command(&mut pipeline, &mut words);
+                end_pipeline(&mut pipelines, &mut pipeline);
             }
             c if c.is_whitespace() => {
                 end_word(&mut words, &mut word, &mut has_word);
@@ -308,8 +595,9 @@ fn shell_segments(command: &str) -> Option<Vec<Vec<String>>> {
         return None;
     }
     end_word(&mut words, &mut word, &mut has_word);
-    end_segment(&mut segments, &mut words);
-    Some(segments)
+    end_command(&mut pipeline, &mut words);
+    end_pipeline(&mut pipelines, &mut pipeline);
+    Some(pipelines)
 }
 
 /// Whether one simple command (with leading wrappers already removed) reads.
@@ -2353,7 +2641,7 @@ impl<P: Provider + Sync> Runner<P> {
         // gains by the row's end is the row's commits, whoever made them.
         self.row_head = row_root.as_deref().and_then(pearl_git::worktree::head_sha);
         if let Some(tools) = self.tools.as_mut() {
-            if let Some(root) = row_root {
+            if let Some(root) = row_root.as_deref() {
                 tools.for_root(root);
             }
             tools.for_task(id.to_string());
@@ -2864,6 +3152,8 @@ impl<P: Provider + Sync> Runner<P> {
                             }
                             let mut notes: Vec<String> = Vec::new();
                             let mut pointer: Option<String> = None;
+                            let mut sed_nudge: Option<String> = None;
+                            let mut shell_read: Option<(String, usize, usize)> = None;
                             let name = call.function.name.as_str();
                             // A write makes every earlier read of that path
                             // and every earlier search stale. A shell command
@@ -2873,26 +3163,48 @@ impl<P: Provider + Sync> Runner<P> {
                                 "edit" | "write" => {
                                     match args.get("path").and_then(Value::as_str) {
                                         Some(path) => {
-                                            seen_reads.remove(path);
+                                            seen_reads.remove(&read_path_key(
+                                                path,
+                                                row_root.as_deref(),
+                                                &[],
+                                            ));
                                         }
                                         None => seen_reads.clear(),
                                     }
                                     seen_searches.clear();
                                 }
                                 "bash" => {
-                                    let looks_only = args
-                                        .get("command")
-                                        .and_then(Value::as_str)
-                                        .is_some_and(shell_reads_only);
+                                    let command = args.get("command").and_then(Value::as_str);
+                                    let looks_only = command.is_some_and(shell_reads_only);
                                     if !looks_only {
                                         seen_reads.clear();
                                         seen_searches.clear();
                                     }
-                                    if let Some(command) =
-                                        args.get("command").and_then(Value::as_str)
-                                        && let Some(nudge) = sed_range_nudge(command)
-                                    {
-                                        notes.push(nudge);
+                                    if looks_only && let Some(command) = command {
+                                        sed_nudge = sed_range_nudge(command);
+                                        if !output.is_error
+                                            && let Some(spec) = shell_read_spec(command)
+                                            && let Some(lines) = shell_output_lines(&output.content)
+                                        {
+                                            let start = spec.start;
+                                            let end = start.saturating_add(lines.saturating_sub(1));
+                                            let key = read_path_key(
+                                                &spec.path,
+                                                row_root.as_deref(),
+                                                &spec.walked,
+                                            );
+                                            if let Some(seq) = seen_reads
+                                                .get(&key)
+                                                .and_then(|spans| seen_covering(spans, start, end))
+                                            {
+                                                pointer = Some(format!(
+                                                    "{} lines {start}-{end} are already in this conversation at seq {seq}; call read {{\"seq\":{seq}}} if you need them again instead of running the same command",
+                                                    spec.path
+                                                ));
+                                            } else {
+                                                shell_read = Some((key, start, end));
+                                            }
+                                        }
                                     }
                                 }
                                 "read" if args.get("seq").is_none() => {
@@ -2903,7 +3215,9 @@ impl<P: Provider + Sync> Runner<P> {
                                         let covered: Vec<Option<u64>> = paths
                                             .iter()
                                             .map(|path| {
-                                                seen_reads.get(path).and_then(|spans| {
+                                                let key =
+                                                    read_path_key(path, row_root.as_deref(), &[]);
+                                                seen_reads.get(&key).and_then(|spans| {
                                                     seen_covering(spans, offset, to)
                                                 })
                                             })
@@ -2933,6 +3247,11 @@ impl<P: Provider + Sync> Runner<P> {
                                 }
                                 _ => {}
                             }
+                            if pointer.is_none()
+                                && let Some(nudge) = sed_nudge
+                            {
+                                notes.push(nudge);
+                            }
                             if index + 1 == total_outputs
                                 && let Some(reminder) = &single_reminder
                             {
@@ -2942,6 +3261,9 @@ impl<P: Provider + Sync> Runner<P> {
                                 .store
                                 .append_answered(call.id.clone(), output.content.clone())?;
                             seqs.insert(call.id.clone(), seq);
+                            if let Some((key, start, end)) = shell_read {
+                                seen_reads.entry(key).or_default().push((start, end, seq));
+                            }
                             let mut said = match pointer {
                                 Some(why) => format!("[the loop: {why}]"),
                                 None => {
@@ -2953,8 +3275,13 @@ impl<P: Provider + Sync> Runner<P> {
                                                 let to =
                                                     offset.saturating_add(limit).saturating_sub(1);
                                                 for path in paths {
+                                                    let key = read_path_key(
+                                                        &path,
+                                                        row_root.as_deref(),
+                                                        &[],
+                                                    );
                                                     seen_reads
-                                                        .entry(path)
+                                                        .entry(key)
                                                         .or_default()
                                                         .push((offset, to, seq));
                                                 }
@@ -4827,5 +5154,76 @@ mod wire_weight_tests {
         let stub = &out[2].content;
         assert!(stub.starts_with("[folded:"), "{stub}");
         assert!(stub.contains("[seq 100]"), "{stub}");
+    }
+}
+
+#[cfg(test)]
+mod shell_read_tests {
+    use super::*;
+
+    #[test]
+    fn given_a_piped_sed_range_when_parsed_then_the_range_and_file_are_known() {
+        let spec = shell_read_spec("cd /tmp/tree && sed -n '10,20p' crates/a.rs | cat -n").unwrap();
+        assert_eq!(spec.path, "crates/a.rs");
+        assert_eq!(spec.start, 10);
+        assert_eq!(spec.sed_range, Some((10, 20)));
+        assert_eq!(spec.walked, vec!["/tmp/tree".to_string()]);
+        let nudge = sed_range_nudge("sed -n '10,20p' crates/a.rs | cat -n").unwrap();
+        assert!(nudge.contains("offset 10, limit 11"), "{nudge}");
+    }
+
+    #[test]
+    fn given_a_reader_with_a_filtering_or_writing_tail_then_it_is_not_recorded_as_a_read() {
+        assert!(shell_read_spec("sed -n '1,20p' a.rs | grep needle").is_none());
+        assert!(shell_read_spec("sed -n '1,20p' a.rs | wc -l").is_none());
+        assert!(shell_read_spec("sed -n '1,20p' a.rs > out.txt").is_none());
+        assert!(shell_read_spec("sed -n '1,20p' a.rs; echo done").is_none());
+        assert!(shell_read_spec("sed -n '1,20p' a.rs | tail -n 5").is_none());
+    }
+
+    #[test]
+    fn given_a_whole_file_reader_then_it_records_from_line_one() {
+        let spec = shell_read_spec("cat -n a.txt | head -n 20").unwrap();
+        assert_eq!(spec.path, "a.txt");
+        assert_eq!(spec.start, 1);
+        assert_eq!(spec.sed_range, None);
+        assert!(shell_read_spec("head -n 20 a.txt").is_some());
+        assert!(shell_read_spec("head -n -5 a.txt").is_none());
+        assert!(shell_read_spec("cat a.txt b.txt").is_none());
+        assert!(shell_read_spec("cat *.rs").is_none());
+        assert!(shell_read_spec("cat $FILE").is_none());
+        assert!(shell_read_spec("cat ~/a.txt").is_none());
+        assert!(shell_read_spec("cat -").is_none());
+    }
+
+    #[test]
+    fn given_path_spellings_when_keyed_then_the_same_workspace_file_shares_a_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let absolute = root.join("a.txt");
+        assert_eq!(read_path_key("a.txt", Some(root), &[]), "a.txt");
+        assert_eq!(read_path_key("./a.txt", Some(root), &[]), "a.txt");
+        assert_eq!(
+            read_path_key(&absolute.to_string_lossy(), Some(root), &[]),
+            "a.txt"
+        );
+        assert_eq!(
+            read_path_key("a.txt", Some(root), &[root.to_string_lossy().into_owned()]),
+            "a.txt"
+        );
+        assert_eq!(
+            read_path_key("a.txt", Some(root), &["crates".to_string()]),
+            "crates/a.txt"
+        );
+    }
+
+    #[test]
+    fn given_a_shell_answer_when_counting_lines_then_the_exit_header_is_not_content() {
+        assert_eq!(shell_output_lines("exit 0\nalpha\nbeta"), Some(2));
+        assert_eq!(shell_output_lines("exit 0"), None);
+        assert_eq!(
+            shell_output_lines("exit 0\n… 10 bytes omitted …\nalpha"),
+            None
+        );
     }
 }
