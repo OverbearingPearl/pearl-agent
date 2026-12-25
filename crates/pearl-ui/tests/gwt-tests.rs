@@ -727,12 +727,13 @@ gwt! {
 
 gwt! {
     given "a priced round and a pane too narrow for the work's words and its money together"
-    when "the user looks at the round's line in the report"
-    then "the note keeps its room and the money is left off rather than cutting it" {
+    when "the user looks at the round's lines in the report"
+    then "the note wraps under itself, the money stays on the last row and nothing is cut" {
+        let said = "read the manifest and check every crate's licence";
         let bill = pearl_cost::Bill::reading(
             pearl_cost::Cost::round(1_000_000, 0, 500),
             1_000_000,
-            "read the manifest and check every crate's licence",
+            said,
         )
         .at(1_700_000_000_000)
         .house("deepseek")
@@ -741,18 +742,110 @@ gwt! {
         let app = App::new(queue)
             .with_settings(pearl_settings::Settings::new("deepseek-chat"))
             .with_cards(vec![priced_card("USD")]);
-        let narrow = report_rows(&app, 60);
-        let line = narrow
+        let narrow = report_rows(&app, 44);
+        let at = narrow
             .iter()
-            .find(|row| row.starts_with("round 1"))
+            .position(|row| row.starts_with("round 1"))
             .unwrap_or_else(|| panic!("no round line:\n{narrow:#?}"));
+        // A round ends where the next blank row puts it: every row of the round
+        // is the round's, and the money is still there at the end of the last.
+        let round: Vec<&String> = narrow[at..]
+            .iter()
+            .take_while(|row| !row.is_empty())
+            .collect();
+        let joined = round
+            .iter()
+            .map(|row| row.trim())
+            .collect::<Vec<_>>()
+            .join(" ");
         assert!(
-            !line.contains("≈"),
-            "a narrow pane traded the note for money: {line:?}"
+            joined.contains(said),
+            "a narrow pane lost part of the note: {round:#?}"
         );
         assert!(
-            pearl_tui::fit::width_of(line) <= 60,
-            "the round line overflowed its pane: {line:?}"
+            round
+                .last()
+                .is_some_and(|row| row.contains("≈$0.15")),
+            "a narrow pane dropped the money: {round:#?}"
+        );
+        for row in &round {
+            assert!(
+                pearl_tui::fit::width_of(row) <= 44,
+                "a round row overflowed its pane: {row:?}"
+            );
+        }
+    }
+}
+
+gwt! {
+    given "a priced round whose tool failed"
+    when "the user looks at the round's lines in the report"
+    then "the failure mark leads the note and the estimate is still shown" {
+        let mut bill = pearl_cost::Bill::reading(
+            pearl_cost::Cost::round(1_000_000, 0, 500),
+            1_000_000,
+            "bash cargo test --all-targets",
+        )
+        .at(1_700_000_000_000)
+        .house("deepseek")
+        .model("deepseek-chat");
+        bill.outcome = Some(pearl_cost::RoundOutcome::Exit(101));
+        let (queue, _id) = billed_run(bill);
+        let app = App::new(queue)
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"))
+            .with_cards(vec![priced_card("USD")]);
+        let rows = report_rows(&app, 100);
+        let line = rows
+            .iter()
+            .find(|row| row.starts_with("round 1"))
+            .unwrap_or_else(|| panic!("no round line:\n{rows:#?}"));
+        let mark = line.find("✗ 101");
+        let work = line.find("bash cargo test");
+        assert!(
+            mark.is_some() && work.is_some() && mark < work,
+            "the failure mark did not lead the round's work: {line:?}"
+        );
+        assert!(
+            line.contains("≈$0.15"),
+            "a failed round dropped the estimate that says what it cost: {line:?}"
+        );
+    }
+}
+
+gwt! {
+    given "a round whose note is a long command"
+    when "the user looks at the round's lines in the report"
+    then "the whole command is drawn across the rows it takes, not slit in the middle" {
+        let said = "bash cargo test --all-targets -- --nocapture | tee /tmp/log";
+        let bill = pearl_cost::Bill::reading(
+            pearl_cost::Cost::round(1_000_000, 0, 500),
+            1_000_000,
+            said,
+        )
+        .at(1_700_000_000_000)
+        .house("deepseek")
+        .model("deepseek-chat");
+        let (queue, _id) = billed_run(bill);
+        let app = App::new(queue)
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"))
+            .with_cards(vec![priced_card("USD")]);
+        let rows = report_rows(&app, 40);
+        let at = rows
+            .iter()
+            .position(|row| row.starts_with("round 1"))
+            .unwrap_or_else(|| panic!("no round line:\n{rows:#?}"));
+        let round: Vec<&String> = rows[at..]
+            .iter()
+            .take_while(|row| !row.is_empty())
+            .collect();
+        let joined = round
+            .iter()
+            .map(|row| row.trim())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            joined.contains(said),
+            "the middle of a long command was lost: {round:#?}"
         );
     }
 }
