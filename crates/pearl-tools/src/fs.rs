@@ -171,14 +171,7 @@ impl Workspace {
     pub fn edit(&mut self, rel: &str, anchor: &str, replacement: &str) -> Result<(), ToolError> {
         let path = self.resolve(rel)?;
         let content = std::fs::read_to_string(&path)?;
-        let count = content.matches(anchor).count();
-        if count == 0 {
-            return Err(ToolError::AnchorNotFound);
-        }
-        if count > 1 {
-            return Err(ToolError::AnchorAmbiguous);
-        }
-        let updated = content.replacen(anchor, replacement, 1);
+        let updated = replace_once(&content, anchor, replacement)?;
         std::fs::write(&path, updated)?;
         Ok(())
     }
@@ -191,19 +184,8 @@ impl Workspace {
     pub fn edit_many(&mut self, rel: &str, edits: &[(String, String)]) -> Result<(), ToolError> {
         let path = self.resolve(rel)?;
         let mut content = std::fs::read_to_string(&path)?;
-        let mut probe = content.clone();
         for (anchor, replacement) in edits {
-            let count = probe.matches(anchor.as_str()).count();
-            if count == 0 {
-                return Err(ToolError::AnchorNotFound);
-            }
-            if count > 1 {
-                return Err(ToolError::AnchorAmbiguous);
-            }
-            probe = probe.replacen(anchor.as_str(), replacement, 1);
-        }
-        for (anchor, replacement) in edits {
-            content = content.replacen(anchor.as_str(), replacement, 1);
+            content = replace_once(&content, anchor, replacement)?;
         }
         std::fs::write(&path, content)?;
         Ok(())
@@ -217,5 +199,112 @@ impl Workspace {
         }
         std::fs::write(&path, content)?;
         Ok(())
+    }
+}
+
+/// Replace one unique anchor, tolerating the line endings a Windows editor
+/// wrote. An exact match wins, so files and anchors that already agree are
+/// byte-for-byte unchanged. When the file uses CRLF and the anchor was written
+/// with LF, the match runs on a normalized copy and the replacement is spliced
+/// back with the file's own CRLF endings.
+fn replace_once(content: &str, anchor: &str, replacement: &str) -> Result<String, ToolError> {
+    let count = content.matches(anchor).count();
+    if count == 1 {
+        return Ok(content.replacen(anchor, replacement, 1));
+    }
+    if count > 1 {
+        return Err(ToolError::AnchorAmbiguous);
+    }
+    if !content.contains("\r\n") {
+        return Err(ToolError::AnchorNotFound);
+    }
+    let normalized = content.replace("\r\n", "\n");
+    let wanted = anchor.replace("\r\n", "\n");
+    let count = normalized.matches(&wanted).count();
+    if count == 0 {
+        return Err(ToolError::AnchorNotFound);
+    }
+    if count > 1 {
+        return Err(ToolError::AnchorAmbiguous);
+    }
+    let at = normalized
+        .find(&wanted)
+        .expect("a count of one has one position");
+    let (start, end) = original_range(content, at, at + wanted.len());
+    let replacement = replacement.replace("\r\n", "\n").replace('\n', "\r\n");
+    let mut updated = String::with_capacity(content.len() - (end - start) + replacement.len());
+    updated.push_str(&content[..start]);
+    updated.push_str(&replacement);
+    updated.push_str(&content[end..]);
+    Ok(updated)
+}
+
+/// Translate a byte range in CRLF-normalized text back to the original text.
+fn original_range(content: &str, start: usize, end: usize) -> (usize, usize) {
+    let bytes = content.as_bytes();
+    let mut original = 0usize;
+    let mut normalized = 0usize;
+    let mut from = None;
+    let mut to = None;
+    loop {
+        if normalized == start && from.is_none() {
+            from = Some(original);
+        }
+        if normalized == end {
+            to = Some(original);
+            break;
+        }
+        if original >= bytes.len() {
+            break;
+        }
+        if bytes[original] == b'\r' && bytes.get(original + 1) == Some(&b'\n') {
+            original += 2;
+        } else {
+            original += 1;
+        }
+        normalized += 1;
+    }
+    (from.unwrap_or(start), to.unwrap_or(end))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ToolError, replace_once};
+
+    #[test]
+    fn lf_files_keep_exact_replacement_semantics() {
+        let content = "one\ntwo\nthree\n";
+        let updated = replace_once(content, "two", "TWO").expect("anchor found");
+        assert_eq!(updated, "one\nTWO\nthree\n");
+        assert!(matches!(
+            replace_once(content, "missing", "x"),
+            Err(ToolError::AnchorNotFound)
+        ));
+        assert!(matches!(
+            replace_once("a\na\n", "a", "b"),
+            Err(ToolError::AnchorAmbiguous)
+        ));
+    }
+
+    #[test]
+    fn an_lf_anchor_finds_a_crlf_file_and_keeps_crlf() {
+        let content = "fn main() {\r\n    old();\r\n}\r\n";
+        let updated =
+            replace_once(content, "    old();\n}", "    new();\n}").expect("anchor found");
+        assert_eq!(updated, "fn main() {\r\n    new();\r\n}\r\n");
+    }
+
+    #[test]
+    fn a_crlf_anchor_also_matches_a_crlf_file() {
+        let content = "fn main() {\r\n    old();\r\n}\r\n";
+        let updated = replace_once(content, "old();\r\n}", "new();\r\n}").expect("anchor found");
+        assert_eq!(updated, "fn main() {\r\n    new();\r\n}\r\n");
+    }
+
+    #[test]
+    fn mixed_endings_only_touch_the_anchor_range() {
+        let content = "a\r\nb\r\nc\n";
+        let updated = replace_once(content, "b\nc", "B\nC").expect("anchor found");
+        assert_eq!(updated, "a\r\nB\r\nC\n");
     }
 }
