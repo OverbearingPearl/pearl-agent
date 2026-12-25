@@ -1621,18 +1621,37 @@ impl<P: Provider + Sync> Runner<P> {
         // failure below: a merge that stopped has to say which commit it
         // stopped on.
         let landing = pearl_git::worktree::branch_head_sha(&main_root, &line.branch)
-            .map(|sha| sha.chars().take(7).collect::<String>())
             .filter(|sha| !sha.is_empty());
-        let at = landing.map(|sha| format!(" at {sha}")).unwrap_or_default();
+        let short: String = landing
+            .as_deref()
+            .map(|sha| sha.chars().take(7).collect())
+            .unwrap_or_default();
+        let at = if short.is_empty() {
+            String::new()
+        } else {
+            format!(" at {short}")
+        };
+        // The commit-msg subject of the commit that lands is written one line
+        // under the result, in the report's body: the queue's list row reads
+        // only the first line of a result, so the subject never crowds the
+        // branch name out of the narrow list.
+        let subject = landing
+            .as_deref()
+            .and_then(|sha| pearl_git::worktree::commit_subject(&main_root, sha))
+            .map(|subject| pearl_core::one_line(&subject))
+            .filter(|subject| !subject.is_empty());
         let outcome = pearl_git::worktree::merge_into_main(&main_root, &line.branch);
         match outcome {
             Ok(pearl_git::worktree::MergeOutcome::Merged)
             | Ok(pearl_git::worktree::MergeOutcome::UpToDate) => {
-                let settled = if matches!(outcome, Ok(pearl_git::worktree::MergeOutcome::UpToDate))
-                {
+                let said = if matches!(outcome, Ok(pearl_git::worktree::MergeOutcome::UpToDate)) {
                     format!("{} was already in {}{}", line.branch, into, at)
                 } else {
                     format!("merged {} into {}{}", line.branch, into, at)
+                };
+                let settled = match &subject {
+                    Some(subject) => format!("{said}\nsubject: {subject}"),
+                    None => said,
                 };
                 self.complete_merge_row(id, settled)?;
                 self.release_line(source);

@@ -7,9 +7,9 @@
 use pearl_git::testkit::{commit_count, git, git_out, repo, repo_ignoring, worktree};
 use pearl_git::worktree::{
     CommitOutcome, MergeOutcome, SyncOutcome, abort_merge, branch_head_sha, change_summary,
-    commit_paths, commit_worktree, conflict_paths, create_worktree, dirty_paths, discover,
-    head_sha, in_merge, is_checkout, line_checkout_ready, merge_into_main, release_line_worktree,
-    require, sync_from_main,
+    commit_paths, commit_subject, commit_worktree, conflict_paths, create_worktree, dirty_paths,
+    discover, head_sha, in_merge, is_checkout, line_checkout_ready, merge_into_main,
+    release_line_worktree, require, sync_from_main,
 };
 use rstest::rstest;
 use std::path::{Path, PathBuf};
@@ -125,6 +125,34 @@ fn given_a_line_branch_ahead_of_main_when_its_commit_is_read_then_the_branch_com
         "a branch that does not exist yet named a commit"
     );
     assert_eq!(branch_head_sha(dir.path(), ""), None);
+}
+
+#[rstest]
+fn given_a_line_branch_when_its_subject_is_read_then_the_first_line_of_its_message_is_said() {
+    let dir = repo();
+    git(dir.path(), &["checkout", "-q", "-b", "pearl/rust-2"]);
+    std::fs::write(dir.path().join("a.txt"), "line work").unwrap();
+    git(
+        dir.path(),
+        &[
+            "commit",
+            "-qam",
+            "Name the landing commit on merge rows\n\nwhy it matters",
+        ],
+    );
+    let line = head_sha(dir.path()).unwrap();
+    git(dir.path(), &["checkout", "-q", "main"]);
+    assert_eq!(
+        commit_subject(dir.path(), &line).as_deref(),
+        Some("Name the landing commit on merge rows"),
+        "the commit's own first line is what a merge row says landed"
+    );
+    assert_eq!(commit_subject(dir.path(), ""), None);
+    assert_eq!(
+        commit_subject(dir.path(), "0000000000000000000000000000000000000000"),
+        None,
+        "a commit that does not exist named a subject"
+    );
 }
 
 #[rstest]

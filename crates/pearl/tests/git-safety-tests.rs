@@ -1682,6 +1682,15 @@ async fn given_a_merged_line_when_the_merge_row_settles_then_it_names_the_commit
         result.contains(&format!("at {short}")),
         "the settled merge did not name the commit that landed: {result}"
     );
+    assert!(
+        result.contains("subject: line work"),
+        "the settled merge did not say what the landed commit says: {result}"
+    );
+    assert_eq!(
+        result.lines().next(),
+        Some(format!("merged line-b into main at {short}").as_str()),
+        "the subject leaked into the first line the list row reads: {result}"
+    );
     assert_eq!(
         merge.title, "Merge line-b into main",
         "the merge row's title changed shape"

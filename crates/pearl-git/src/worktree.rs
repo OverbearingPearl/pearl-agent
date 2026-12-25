@@ -436,6 +436,22 @@ pub fn branch_head_sha(repo: &Path, branch: &str) -> Option<String> {
     (!sha.is_empty()).then_some(sha)
 }
 
+/// The first line of the commit message of the commit `sha` names in `repo`,
+/// or `None` when it cannot be read. It is the commit-msg subject as git
+/// itself reads it, so a merge row can say what landed and not only which
+/// commit did.
+pub fn commit_subject(repo: &Path, sha: &str) -> Option<String> {
+    if sha.trim().is_empty() || !repo.is_dir() {
+        return None;
+    }
+    let out = git(repo, &["log", "-1", "--pretty=format:%s", sha, "--"]).ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let subject = text(&out);
+    (!subject.is_empty()).then_some(subject)
+}
+
 /// Whether a local branch exists, or `None` when the layout is unusual enough
 /// to ask git.
 fn branch_ref_present(dir: &Path, branch: &str) -> Option<bool> {
