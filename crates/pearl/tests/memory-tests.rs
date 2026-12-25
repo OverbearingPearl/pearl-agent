@@ -548,8 +548,16 @@ async fn given_a_list_of_work_when_it_all_runs_then_the_window_grows_with_the_ro
     let ran = runner.run().await.unwrap();
     assert_eq!(ran, 40, "the second forty rows did not all run");
     let after = grew(before);
+    // The Windows heap rounds each of the many small row allocations up more
+    // generously than the Unix allocators do; the promise is still that forty
+    // rows cost kilobytes, not the whole transcript.
+    let ceiling = if cfg!(windows) {
+        520 * 1024
+    } else {
+        400 * 1024
+    };
     assert!(
-        after < 400 * 1024,
+        after < ceiling,
         "forty more rows cost {after} bytes, which is the steps and not the rows"
     );
 }

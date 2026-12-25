@@ -77,9 +77,13 @@ fn one_key_line_fork_creates_a_pending_sibling_and_takes_new_rows() {
         .expect("line not created");
     assert_eq!(forked.repo, "/tmp/rust");
     assert_eq!(forked.branch, "pearl/rust-2");
+    let planned = std::path::Path::new("/tmp")
+        .join(".pearl-line-rust-rust-2")
+        .to_string_lossy()
+        .into_owned();
     assert_eq!(
-        forked.worktree_path(),
-        Some("/tmp/.pearl-line-rust-rust-2"),
+        forked.worktree_path().as_deref(),
+        Some(planned.as_str()),
         "UI thread plans the worktree path but must not create it"
     );
     assert!(forked.is_workline());
