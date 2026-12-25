@@ -159,6 +159,10 @@ impl Capture {
         // `cmd` reads a batch file in the active code page while the command
         // arrives as UTF-8. Switch the interpreter to UTF-8 before the command
         // line, or a Chinese Windows reads every non-ASCII byte as CP936.
+        // A model writes the command with the newlines it saw in its own
+        // context. `cmd` reads a batch file line by line and expects CRLF, so
+        // every embedded newline is folded to the batch file's own ending.
+        let command = command.replace("\r\n", "\n").replace('\n', "\r\n");
         file.write_all(format!("@echo off\r\nchcp 65001 >NUL 2>NUL\r\n{command}\r\n").as_bytes())?;
         self.script = Some(script.clone());
         Ok(script)
@@ -512,7 +516,11 @@ impl ToolRegistry {
 
     /// Name a path this row touched once.
     fn touch(&mut self, path: String) {
-        if !path.is_empty() && !self.touched.contains(&path) {
+        if path.is_empty() {
+            return;
+        }
+        let key = relative_key(&path);
+        if !self.touched.iter().any(|seen| relative_key(seen) == key) {
             self.touched.push(path);
         }
     }
@@ -595,11 +603,7 @@ impl ToolRegistry {
                 raw: None,
             };
         }
-        if let Some(link) = self
-            .gitlinks
-            .iter()
-            .find(|link| label == **link || label.starts_with(&format!("{link}/")))
-        {
+        if let Some(link) = self.gitlinks.iter().find(|link| is_or_under(&label, link)) {
             let said = format!(
                 "{link} is a submodule; a superproject line cannot write into it -- use a line targeting it (L, then `name @ {name}`)",
                 name = link.rsplit('/').next().unwrap_or(link)
@@ -1139,22 +1143,35 @@ fn commit_about(root: &Path) -> String {
     base
 }
 
+/// The spelling two workspace-relative names share: forward slashes, and on
+/// Windows the case the filesystem folds.
+fn relative_key(value: &str) -> String {
+    let value = value.trim_start_matches("./");
+    #[cfg(windows)]
+    {
+        value.replace('\\', "/").to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        value.to_string()
+    }
+}
+
+/// Whether `path` names `base` or lies below it, on the platform's spelling.
+fn is_or_under(path: &str, base: &str) -> bool {
+    let path = relative_key(path);
+    let base = relative_key(base);
+    path == base
+        || path
+            .strip_prefix(&base)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
 /// Whether a path a row naming (relative, or absolute under a root) is the
 /// repository-relative path git reported: equal, or a trailing path segment.
 pub(crate) fn path_matches(own: &str, path: &str) -> bool {
-    let key = |value: &str| {
-        let value = value.trim_start_matches("./");
-        #[cfg(windows)]
-        {
-            value.replace('\\', "/").to_lowercase()
-        }
-        #[cfg(not(windows))]
-        {
-            value.to_string()
-        }
-    };
-    let own = key(own);
-    let path = key(path);
+    let own = relative_key(own);
+    let path = relative_key(path);
     own == path
         || own
             .strip_suffix(&path)
@@ -1266,6 +1283,39 @@ mod tests {
         assert!(path_matches("src\\main.rs", "src/main.rs"));
         assert!(path_matches("C:\\work\\src\\main.rs", "src/main.rs"));
         assert!(!path_matches("src/other.rs", "src/main.rs"));
+    }
+
+    #[test]
+    fn a_submodule_path_check_respects_directory_boundaries() {
+        assert!(is_or_under("vendor/sub", "vendor/sub"));
+        assert!(is_or_under("vendor/sub/src/lib.rs", "vendor/sub"));
+        assert!(!is_or_under("vendor/submarine/x.rs", "vendor/sub"));
+        assert!(!is_or_under("vendor", "vendor/sub"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_submodule_and_touch_keys_fold_case_and_slashes() {
+        assert!(is_or_under("Vendor\\Sub\\src\\lib.rs", "vendor/sub"));
+        assert_eq!(relative_key("Vendor\\Sub\\x.rs"), "vendor/sub/x.rs");
+        assert_eq!(relative_key("./a/b"), "a/b");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn embedded_newlines_in_a_windows_script_become_crlf() {
+        let root = tempfile::tempdir().unwrap();
+        let mut capture = Capture::new(root.path()).unwrap();
+        let script = capture.write_script("echo one\necho two").unwrap();
+        let written = std::fs::read_to_string(script).unwrap();
+        assert!(written.contains("echo one\r\necho two\r\n"), "{written:?}");
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn unix_keys_keep_case_and_backslashes_distinct() {
+        assert_ne!(relative_key("Crates/A"), relative_key("crates/a"));
+        assert_ne!(relative_key("a\\b"), relative_key("a/b"));
     }
 
     #[cfg(not(target_os = "windows"))]
