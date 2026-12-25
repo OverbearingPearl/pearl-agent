@@ -79,7 +79,7 @@ pub fn status(
         spent.ms as f64 / 1000.0,
     );
     if let Some(root) = root {
-        line.push_str(&format!(" | cwd {}", root.display()));
+        line.push_str(&format!(" | cwd {}", crate::paths::display(root)));
     }
     if round == 1
         && let Some(anchor) = anchor

@@ -853,7 +853,7 @@ impl ToolRegistry {
             Policy::ScratchOnly => String::from("the policy is scratch-only"),
             _ => format!(
                 "writes land under {} and the scratch roots",
-                self.workspace.root().display()
+                crate::paths::display(self.workspace.root())
             ),
         };
         if allows == said {
