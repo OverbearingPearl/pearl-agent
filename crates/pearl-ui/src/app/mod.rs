@@ -1508,7 +1508,7 @@ impl App {
     /// The house the selected row bills. An empty-endpoint row speaks to the
     /// launch base, so the house comes from the effective address -- the same
     /// derivation the balance fetcher uses.
-    fn house_for_selection(&self) -> String {
+    pub(crate) fn house_for_selection(&self) -> String {
         let endpoint = self.settings.endpoint();
         let endpoint = if endpoint.trim().is_empty() {
             pearl_settings::catalog::normalize_endpoint(&self.launch)
@@ -1682,6 +1682,45 @@ impl App {
             let unit = unit.as_deref().unwrap_or("USD");
             format!("≈{}", pearl_price::money(&amount, unit))
         })
+    }
+
+    /// One task's price: the sum of what its rounds cost, said the way a
+    /// round's own line says it. Only shown when every billed round can be
+    /// priced -- a partial sum would read as the task's whole cost while
+    /// quietly missing the round no card could price. A task that has not
+    /// billed a round yet has no money to show.
+    pub fn node_money(&self, node: &pearl_core::Node) -> Option<String> {
+        let house = self.house_for_selection();
+        let current_model = self.settings.chosen().model;
+        let mut nano = 0u64;
+        let mut all_actual = true;
+        let mut unit: Option<String> = None;
+        let mut any = false;
+        for bill in &node.bills {
+            if bill.cost.rounds == 0 {
+                continue;
+            }
+            let charge = pearl_gauge::Charge {
+                at: bill.at?,
+                house: bill.house.clone(),
+                model: bill.model.clone(),
+                cost: bill.cost,
+            };
+            let (part, actual, billed_unit) =
+                self.priced_charge(&charge, &house, &current_model)?;
+            any = true;
+            nano = nano.saturating_add(part);
+            if !actual {
+                all_actual = false;
+                if unit.is_none() {
+                    unit = billed_unit;
+                }
+            }
+        }
+        if !any || nano == 0 {
+            return None;
+        }
+        Some(telemetry::money(nano, all_actual, unit.as_deref()))
     }
 
     /// Say where the work lands and under which sandbox, so the surface can
