@@ -70,7 +70,35 @@ pub fn view_in_owned_scoped(
         })
         .cloned()
         .collect();
-    view_of(&entries)
+    if allowed.is_some() {
+        view_with(&entries, |entry| {
+            cross_line(entry.task.as_deref(), entry.topic.as_deref(), topic, owners)
+        })
+    } else {
+        view_of(&entries)
+    }
+}
+
+/// Whether a kept record belongs to a different line's conversation than
+/// `asked`. An explicit allowed set admits such rows on purpose -- a carrier
+/// reads its source, a dispatch continuation reads the submodule rows it
+/// dispatches -- but a fold summary only stands in for the conversation it was
+/// written for. Coverage ranges run over global sequence numbers, so letting
+/// this line's fold swallow a cross-line record would drop exactly the answer
+/// the allowed set was meant to carry.
+pub(crate) fn cross_line(
+    task: Option<&str>,
+    topic: Option<&str>,
+    asked: Option<&str>,
+    owners: &std::collections::HashMap<String, String>,
+) -> bool {
+    let own = task
+        .and_then(|task| owners.get(task).map(String::as_str))
+        .or(topic);
+    match own {
+        Some(own) => asked != Some(own),
+        None => false,
+    }
 }
 
 /// The topic a record is spoken for as the view reads it now: the topic its
@@ -104,13 +132,16 @@ pub fn keeps(
     if NOT_MESSAGES.contains(&role) {
         return false;
     }
-    let row = if role == Role::Fold {
-        None
-    } else {
-        task.zip(allowed)
-    };
-    if row.is_some_and(|(task, allowed)| !allowed.contains(task)) {
-        return false;
+    // An explicit allowed set is the request's whole context. It may name rows
+    // on another line -- a carrier's source, or a continuation reading the
+    // submodule rows it dispatched -- whose entries carry that line's topic, so
+    // membership decides before topic isolation runs. Fold summaries stay
+    // topic-isolated below: their coverage ranges run over global sequence
+    // numbers and must not swallow another line's interleaved records.
+    if role != Role::Fold
+        && let Some((task, allowed)) = task.zip(allowed)
+    {
+        return allowed.contains(task);
     }
     // `here` owns its answer for callers that need a String; a view filters
     // every line and needs only the comparison, so it borrows the owner here
@@ -195,6 +226,13 @@ impl Covered {
 pub const NOT_MESSAGES: &[Role] = &[Role::Queue, Role::Bill, Role::Usage];
 
 fn view_of(entries: &[Entry]) -> Vec<Entry> {
+    view_with(entries, |_| false)
+}
+
+/// The same projection, with the caller telling which entries came from
+/// another line through an explicit allowed set. Those entries are kept whole:
+/// a fold on this line cannot stand in for talk it did not summarize.
+fn view_with(entries: &[Entry], cross_line: impl Fn(&Entry) -> bool) -> Vec<Entry> {
     let entries = conversation(entries);
     let kept: Vec<&Entry> = entries
         .iter()
@@ -204,7 +242,7 @@ fn view_of(entries: &[Entry]) -> Vec<Entry> {
     let gone = Covered::of(&folds);
     let mut shown: Vec<Entry> = kept
         .iter()
-        .filter(|e| !gone.holds(e.seq))
+        .filter(|e| cross_line(e) || !gone.holds(e.seq))
         .map(|e| (*e).clone())
         .collect();
     shown.sort_by_key(Entry::accounts_from);

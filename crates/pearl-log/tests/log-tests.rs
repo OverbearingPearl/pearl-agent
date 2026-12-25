@@ -626,3 +626,139 @@ fn given_legacy_snapshots_when_compacted_then_they_are_dropped_and_later_appends
     drop(store);
     assert_eq!(Store::open(&path).unwrap().read().unwrap().len(), 2);
 }
+
+/// A log with two lines interleaved on one file: the default line has folded
+/// its older rounds, a submodule row ran between them, and a continuation on
+/// the default line is now asking for the submodule rows.
+fn cross_line_store(dir: &TempDir, indexed: bool) -> Store {
+    let path = dir.path().join("log.jsonl");
+    let mut store = Store::open(&path).unwrap();
+    store.in_topic(Some("default".into()));
+    store.in_task(Some("d1".into()));
+    store.append(Role::User, "default task d1").unwrap();
+    store.append(Role::Assistant, "default answer d1").unwrap();
+    store.in_topic(Some("sub".into()));
+    store.in_task(Some("s1".into()));
+    store.append(Role::User, "sub task s1").unwrap();
+    store.append(Role::Assistant, "sub answer s1").unwrap();
+    store.in_task(Some("s2".into()));
+    store.append(Role::User, "uninvited sub task s2").unwrap();
+    store
+        .append(Role::Assistant, "uninvited sub answer s2")
+        .unwrap();
+    store.in_topic(Some("default".into()));
+    store.in_task(Some("d2".into()));
+    store
+        .append_fold("folded: default rounds", Coverage { first: 0, last: 5 })
+        .unwrap();
+    store
+        .append(Role::User, "continue after submodules")
+        .unwrap();
+    store.append(Role::Assistant, "continued answer").unwrap();
+    if indexed {
+        store.in_topic(Some("other".into()));
+        store.in_task(Some("other".into()));
+        store
+            .append(Role::Note, "x".repeat(9 * 1024 * 1024))
+            .unwrap();
+    }
+    store
+}
+
+fn cross_line_owners() -> std::collections::HashMap<String, String> {
+    [
+        ("d1", "default"),
+        ("d2", "default"),
+        ("s1", "sub"),
+        ("s2", "sub"),
+        ("other", "other"),
+    ]
+    .into_iter()
+    .map(|(task, topic)| (task.to_string(), topic.to_string()))
+    .collect()
+}
+
+#[rstest]
+#[case(false)]
+#[case(true)]
+fn given_a_cross_line_task_in_the_allowed_set_when_a_fold_covers_it_then_it_comes_back_whole(
+    #[case] indexed: bool,
+    dir: TempDir,
+) {
+    let store = cross_line_store(&dir, indexed);
+    let owners = cross_line_owners();
+    let allowed: std::collections::HashSet<String> =
+        ["d1", "d2", "s1"].into_iter().map(str::to_string).collect();
+    let (view, said) = store
+        .read_view_scoped_spared(Some("default"), &owners, Some(&allowed))
+        .unwrap();
+    let shown: Vec<&str> = view.iter().map(|e| e.content.as_str()).collect();
+    assert!(
+        shown.contains(&"sub task s1"),
+        "the allowed submodule row was dropped: {shown:?}"
+    );
+    assert!(
+        shown.contains(&"sub answer s1"),
+        "a fold on the default line swallowed the submodule answer: {shown:?}"
+    );
+    assert!(
+        shown.contains(&"folded: default rounds"),
+        "the default line's own fold went missing: {shown:?}"
+    );
+    assert!(
+        shown.contains(&"continue after submodules"),
+        "the continuation's own words went missing: {shown:?}"
+    );
+    assert!(
+        !shown.iter().any(|s| s.contains("uninvited")),
+        "a task outside the allowed set reached the view: {shown:?}"
+    );
+    assert!(
+        !shown.iter().any(|s| s.contains("default answer d1")),
+        "the default line's covered answer was not folded: {shown:?}"
+    );
+    assert!(
+        said.iter().any(|e| e.content == "default task d1"),
+        "the folded human turn was not spared: {said:?}"
+    );
+}
+
+#[rstest]
+fn given_an_allowed_set_without_a_cross_line_task_when_the_view_is_read_then_it_is_dropped(
+    dir: TempDir,
+) {
+    let store = cross_line_store(&dir, false);
+    let owners = cross_line_owners();
+    let allowed: std::collections::HashSet<String> =
+        ["d1", "d2"].into_iter().map(str::to_string).collect();
+    let (view, _) = store
+        .read_view_scoped_spared(Some("default"), &owners, Some(&allowed))
+        .unwrap();
+    let shown: Vec<&str> = view.iter().map(|e| e.content.as_str()).collect();
+    assert!(
+        !shown.iter().any(|s| s.contains("sub ")),
+        "a task outside the allowed set reached the view: {shown:?}"
+    );
+}
+
+#[rstest]
+fn given_no_allowed_set_when_a_cross_line_task_exists_then_topic_isolation_still_drops_it(
+    dir: TempDir,
+) {
+    let store = cross_line_store(&dir, false);
+    let owners = cross_line_owners();
+    let (view, _) = store
+        .read_view_scoped_spared(Some("default"), &owners, None)
+        .unwrap();
+    let shown: Vec<&str> = view.iter().map(|e| e.content.as_str()).collect();
+    assert!(
+        !shown.iter().any(|s| s.contains("sub answer s1")),
+        "an unscoped read carried another line's conversation: {shown:?}"
+    );
+    assert!(
+        shown
+            .iter()
+            .any(|s| s.contains("continue after submodules")),
+        "the default line's own words were dropped: {shown:?}"
+    );
+}

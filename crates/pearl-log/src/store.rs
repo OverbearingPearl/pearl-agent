@@ -280,6 +280,9 @@ struct ReadSite {
     offset: u64,
     end: u64,
     decoded: Option<Arc<Entry>>,
+    /// Kept only through an explicit allowed set, from another line's talk.
+    /// This line's fold coverage must not stand in for it.
+    cross_line: bool,
 }
 
 /// What one pass over a log leaves behind: every record's place and who spoke
@@ -1156,6 +1159,12 @@ impl Store {
                         offset: meta.offset,
                         end: meta.end,
                         decoded: meta.decoded.clone(),
+                        cross_line: crate::fold::cross_line(
+                            meta.task.as_deref(),
+                            meta.topic.as_deref(),
+                            topic,
+                            owners,
+                        ),
                     });
                 }
             }
@@ -1163,7 +1172,9 @@ impl Store {
             let picked: Vec<ReadSite> = kept
                 .into_iter()
                 .filter(|site| {
-                    !gone.holds(site.seq) || matches!(site.role, Role::User | Role::System)
+                    site.cross_line
+                        || !gone.holds(site.seq)
+                        || matches!(site.role, Role::User | Role::System)
                 })
                 .collect();
             (picked, gone)
@@ -1203,7 +1214,8 @@ impl Store {
             if meta.role == Role::User && is_harness_elsewhere(&entry.content) {
                 continue;
             }
-            if gone.holds(entry.seq) && meta.role == Role::User {
+            let covered = !meta.cross_line && gone.holds(entry.seq);
+            if covered && meta.role == Role::User {
                 said.push(entry);
             } else {
                 out.push(entry);
@@ -1263,7 +1275,13 @@ impl Store {
             if entry.role == Role::User && is_harness_elsewhere(&entry.content) {
                 continue;
             }
-            let covered = gone.holds(entry.seq);
+            let cross_line = crate::fold::cross_line(
+                entry.task.as_deref(),
+                entry.topic.as_deref(),
+                topic,
+                owners,
+            );
+            let covered = !cross_line && gone.holds(entry.seq);
             if covered && !matches!(entry.role, Role::User | Role::System) {
                 continue;
             }
