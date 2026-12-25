@@ -437,3 +437,152 @@ async fn given_a_mutating_shell_between_two_reads_the_second_read_is_not_dedupli
         "the read after the shell write did not show the new file: {tool_results:?}"
     );
 }
+
+/// A provider that follows a fixed list of tool calls, one per round, then
+/// answers. It lets a story observe exactly what the runner put on the wire.
+struct ToolScript {
+    asked: Mutex<Vec<CompletionRequest>>,
+    calls: Mutex<usize>,
+    steps: &'static [(&'static str, &'static str)],
+}
+
+impl Provider for ToolScript {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        self.asked.lock().unwrap().push(request);
+        let mut calls = self.calls.lock().unwrap();
+        let round = *calls;
+        *calls += 1;
+        let Some((name, arguments)) = self.steps.get(round) else {
+            return Ok(Completion::text("done", "mock"));
+        };
+        Ok(Completion {
+            content: String::new(),
+            reasoning: None,
+            model: "mock".into(),
+            tool_calls: vec![ToolCall {
+                id: format!("call_{round}"),
+                kind: "function".into(),
+                function: pearl_provider::Function {
+                    name: (*name).into(),
+                    arguments: (*arguments).into(),
+                },
+            }],
+            usage: Default::default(),
+        })
+    }
+}
+
+fn script_runner(
+    dir: &TempDir,
+    steps: &'static [(&'static str, &'static str)],
+) -> Runner<ToolScript> {
+    let store = Store::open(dir.path().join("log.jsonl")).unwrap();
+    Runner::new(
+        Queue::new(),
+        ToolScript {
+            asked: Mutex::new(Vec::new()),
+            calls: Mutex::new(0),
+            steps,
+        },
+        store,
+        "mock",
+    )
+    .with_settings(Settings::new("mock"))
+    .with_tools(dir.path(), Policy::WorkspaceWrite)
+}
+
+fn tool_said(runner: &Runner<ToolScript>) -> Vec<String> {
+    let asked = runner.provider().asked.lock().unwrap();
+    let last = asked.last().expect("a final request was sent");
+    last.messages
+        .iter()
+        .filter(|m| m.role == pearl_provider::Role::Tool)
+        .map(|m| m.content.clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn given_a_read_then_a_covered_piped_sed_the_sed_answer_points_at_the_read_seq() {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "alpha\nbeta\ngamma\n").unwrap();
+    let mut runner = script_runner(
+        &dir,
+        &[
+            ("read", r#"{"path":"a.txt"}"#),
+            ("bash", r#"{"command":"sed -n '1,2p' a.txt | cat -n"}"#),
+        ],
+    );
+    let (id, _) = runner.queue.append("read then look through sed");
+    runner.run().await.unwrap();
+
+    assert_eq!(runner.queue.get(id).unwrap().state, NodeState::Done);
+    let said = tool_said(&runner);
+    assert!(
+        said[1].contains("already in this conversation at seq"),
+        "a covered piped sed sent the file bytes again: {said:?}"
+    );
+    assert!(
+        !said[1].contains("read this with the read tool"),
+        "a pointer and a sed nudge should not both ride on one answer: {said:?}"
+    );
+}
+
+#[tokio::test]
+async fn given_a_piped_sed_read_then_a_full_read_the_read_points_at_the_sed_seq() {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "alpha\nbeta\ngamma\n").unwrap();
+    let mut runner = script_runner(
+        &dir,
+        &[
+            ("bash", r#"{"command":"sed -n '1,2p' a.txt | cat -n"}"#),
+            ("read", r#"{"path":"a.txt","offset":1,"limit":2}"#),
+        ],
+    );
+    let (id, _) = runner.queue.append("look through sed then read");
+    runner.run().await.unwrap();
+
+    assert_eq!(runner.queue.get(id).unwrap().state, NodeState::Done);
+    let said = tool_said(&runner);
+    assert!(
+        said[0].contains("read this with the read tool: offset 1, limit 2"),
+        "a piped sed read did not get the read-tool nudge: {said:?}"
+    );
+    assert!(
+        said[1].contains("already in this conversation at seq"),
+        "the read after a covered sed read sent the same lines again: {said:?}"
+    );
+}
+
+#[tokio::test]
+async fn given_a_piped_sed_read_then_a_write_then_the_same_sed_is_not_deduplicated() {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "alpha\nbeta\ngamma\n").unwrap();
+    let mut runner = script_runner(
+        &dir,
+        &[
+            ("bash", r#"{"command":"sed -n '1,2p' a.txt | cat -n"}"#),
+            (
+                "write",
+                r#"{"path":"a.txt","content":"gamma\ndelta\nepsilon\n"}"#,
+            ),
+            ("bash", r#"{"command":"sed -n '1,2p' a.txt | cat -n"}"#),
+        ],
+    );
+    let (id, _) = runner.queue.append("sed, write, sed");
+    runner.run().await.unwrap();
+
+    assert_eq!(runner.queue.get(id).unwrap().state, NodeState::Done);
+    let said = tool_said(&runner);
+    assert!(
+        !said[2].contains("already in this conversation at seq"),
+        "a write left the old shell read current: {said:?}"
+    );
+    assert!(
+        said[2].contains("gamma") && said[2].contains("delta"),
+        "the sed after the write did not show the new file: {said:?}"
+    );
+}

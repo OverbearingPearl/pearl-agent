@@ -166,5 +166,6 @@
 | 0167 | [Ping-pong between the default baseline and submodule baselines](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md) | Accepted |
 | 0168 | [Say in the ground which language the answer speaks](0168-say-in-the-ground-which-language-the-answer-speaks.md) | Accepted |
 | 0169 | [Bound a row at 32 rounds and continue only at the hard limit or dispatch](0169-bound-a-row-at-32-rounds-and-continue-only-at-the-hard-limit-or-dispatch.md) | Accepted. Amends [129](0129-why-the-round-limit-opens-the-row-the-answer-named-and-why-pearl-s-own-rows-are-drawn-dim.md) |
-| 0170 | [Keep the answer to a few sentences](0170-keep-the-answer-to-a-few-sentences.md) | Accepted |
+| 0170 | [Point a repeated shell read at the entry that already answered it](0170-point-a-repeated-shell-read-at-the-entry-that-already-answered-it.md) | Accepted. Amends [159](0159-point-a-repeated-read-at-the-entry-that-already-answered-it.md) |
+| 0171 | [Keep the answer to a few sentences](0171-keep-the-answer-to-a-few-sentences.md) | Accepted |
 

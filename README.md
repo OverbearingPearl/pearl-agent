@@ -129,13 +129,14 @@ model-written compressor:
   stubs, and the new head is paid once. A stub keeps its `[seq N]`, so
   `read {"seq": N}` restores the original output. There is no second model call,
   and no compressor that would add fresh bytes and break the cache.
-- **A repeated read or search points at its first answer.** The runner
-  remembers which log entry answered each file range and search pattern. A
-  complete repeat becomes `[the loop: ... already in this conversation at
-  seq N ...]`, and `read {"seq": N}` recalls the original bytes. `edit`,
-  `write` and a shell command that may write invalidate the affected entries;
-  a shell command that only looks keeps them, and the log still keeps every
-  original result.
+- **A repeated read, shell range or search points at its first answer.** The
+  runner remembers which log entry answered each file range and search
+  pattern, including ranges printed by read-only shell readers such as
+  `sed -n` (piped or not), `cat`, `head` and `nl`. A complete repeat becomes
+  `[the loop: ... already in this conversation at seq N ...]`, and
+  `read {"seq": N}` recalls the original bytes. `edit`, `write` and a shell
+  command that may write invalidate the affected entries; a shell command
+  that only looks keeps them, and the log still keeps every original result.
 - **Tool results are bounded when they enter the view.** One result is capped
   at 8,000 characters, search returns at most 100 matches and about 6 KiB of
   lines, and the tail keeps the original log entry addressable by `seq`. Old

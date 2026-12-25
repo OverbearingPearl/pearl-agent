@@ -1,4 +1,4 @@
-# 170. Keep the answer to a few sentences
+# 171. Keep the answer to a few sentences
 
 Date: 2026-12-25
 
