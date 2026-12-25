@@ -286,3 +286,18 @@ pins idle parking and the balance listen window; the stories in
 `crates/pearl/tests/memory-tests.rs` pin that a repeated report, a large-ledger
 status line and ten idle feed publishes neither clone nor reprice the work
 behind the screen.
+
+### Test time
+
+    time make test
+
+macOS arm64 (Apple M4 10-core, 16 GB), warm build, nextest, medians of three
+runs. Baseline at the start of the pass (833 stories, `test-threads = 2` on
+every platform): 59.461 s real. After (879 stories, 46 added by the earlier
+commits of this pass): 14.912 s nextest summary and 15.37 s real, 879 passed,
+0 skipped -- 3.9x faster. The two-worker cap existed for a Windows child-start
+failure (`STATUS_DLL_INIT_FAILED`), so it now lives in a Windows-only test
+group; the sandbox stories are serialized by their real binary name instead
+of a stale filter that matched nothing (ADR 177). Windows keeps the same
+two-worker ceiling and no story was dropped, skipped or hidden behind a
+platform gate.

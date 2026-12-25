@@ -1,19 +1,9 @@
-# The Windows suites run under nextest (the test action installs it there),
-# and two of its defaults are wrong for stories that start processes.
-#
-# A story that never returns used to hold the job until GitHub killed it at
-# thirty minutes, and the log never said which story it was. One minute is
-# the mark of a story worth a look; ten is where it is a defect to be named
-# rather than a job to wait on.
-#
-# Four at a time is what the runner can start and no more: on the first run
-# with nextest, two stories died with STATUS_DLL_INIT_FAILED (0xc0000142) --
-# a child that Windows refused to start, not a child that answered wrong.
-# Two at a time costs a few seconds on a developer's machine and keeps the
-# machine from being the thing under test.
+# The suites run under nextest. A story that never returns used to hold the
+# job until GitHub killed it at thirty minutes, and the log never said which
+# story it was. One minute is the mark of a story worth a look; ten is where
+# it is a defect to be named rather than a job to wait on.
 [profile.default]
 fail-fast = false
-test-threads = 2
 slow-timeout = { period = "60s", terminate-after = 10 }
 
 # The sandbox stories each grant write to the machine's shared temp directory
@@ -22,5 +12,19 @@ slow-timeout = { period = "60s", terminate-after = 10 }
 # lose the access another story gave away. They ran one at a time before
 # nextest existed; giving each the whole machine keeps that order.
 [[profile.default.overrides]]
-filter = "test(pearl-tools::sandbox-tests)"
+filter = "binary(sandbox-tests)"
 threads-required = "num-cpus"
+
+# On Windows a runner that starts too many child processes at once sees
+# STATUS_DLL_INIT_FAILED (0xc0000142) -- a child the OS refused to start, not
+# a child that answered wrong. A test group caps the other tests at two at a
+# time; it is scoped to Windows, so a developer's machine elsewhere keeps its
+# own parallelism. The sandbox binary is excluded because its stories already
+# claim the whole machine one at a time.
+[test-groups.windows-threads]
+max-threads = 2
+
+[[profile.default.overrides]]
+filter = "not(binary(sandbox-tests))"
+platform = 'cfg(windows)'
+test-group = "windows-threads"
