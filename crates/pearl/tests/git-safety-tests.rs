@@ -1644,3 +1644,103 @@ async fn given_a_forked_submodule_baseline_when_its_row_commits_then_it_merges_b
     );
     std::fs::remove_dir_all(&planned).ok();
 }
+
+#[rstest]
+#[tokio::test]
+async fn given_a_merged_line_when_the_merge_row_settles_then_it_names_the_commit_that_landed() {
+    let dir = repo();
+    let wt = worktree(&dir, "line-b");
+    std::fs::write(wt.join("side.txt"), "side").unwrap();
+    pearl_git::worktree::commit_paths(&wt, "line work", &[String::from("side.txt")]).unwrap();
+    let landing = git(&wt, &["rev-parse", "HEAD"]);
+    let short: String = landing.chars().take(7).collect();
+    let base = git(dir.path(), &["rev-parse", "main"]);
+
+    let queue = Queue::new();
+    let line = queue.add_line(
+        Line::workline(
+            "line-b",
+            dir.path().to_string_lossy(),
+            wt.to_string_lossy(),
+            "line-b",
+            &base,
+        )
+        .owned(),
+    );
+    assert!(queue.request_merge(line));
+    let mut runner = runner(&queue, dir.path(), Scripted::text());
+    runner.run().await.unwrap();
+
+    let rows = queue.view();
+    let merge = rows
+        .iter()
+        .find(|node| node.merge_of == Some(line))
+        .expect("no merge row was queued for the line");
+    assert_eq!(merge.state, NodeState::Done, "{merge:?}");
+    let result = merge.result.clone().unwrap_or_default();
+    assert!(
+        result.contains(&format!("at {short}")),
+        "the settled merge did not name the commit that landed: {result}"
+    );
+    assert_eq!(
+        merge.title, "Merge line-b into main",
+        "the merge row's title changed shape"
+    );
+    std::fs::remove_dir_all(&wt).ok();
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_merge_that_cannot_begin_when_it_fails_then_the_row_names_the_commit_that_did_not_land()
+ {
+    let dir = repo();
+    let wt = worktree(&dir, "line-b");
+    std::fs::write(wt.join("side.txt"), "side").unwrap();
+    pearl_git::worktree::commit_paths(&wt, "line work", &[String::from("side.txt")]).unwrap();
+    let landing = git(&wt, &["rev-parse", "HEAD"]);
+    let short: String = landing.chars().take(7).collect();
+    let base = git(dir.path(), &["rev-parse", "main"]);
+    // Another merge is already in progress in the checkout, so Pearl's merge
+    // cannot start and leaves it to the human. The row has to say which
+    // commit of the line was the one that did not land.
+    git(dir.path(), &["checkout", "-q", "-b", "other"]);
+    std::fs::write(dir.path().join("other.txt"), "other").unwrap();
+    git(dir.path(), &["add", "other.txt"]);
+    git(dir.path(), &["commit", "-qm", "other work"]);
+    git(dir.path(), &["checkout", "-q", "main"]);
+    let staged = git_out(dir.path(), &["merge", "--no-commit", "--no-ff", "other"]);
+    assert!(staged.status.success(), "the foreign merge did not start");
+
+    let queue = Queue::new();
+    let line = queue.add_line(
+        Line::workline(
+            "line-b",
+            dir.path().to_string_lossy(),
+            wt.to_string_lossy(),
+            "line-b",
+            &base,
+        )
+        .owned(),
+    );
+    assert!(queue.request_merge(line));
+    let mut runner = runner(&queue, dir.path(), Scripted::text());
+    runner.run().await.unwrap();
+
+    let rows = queue.view();
+    let merge = rows
+        .iter()
+        .find(|node| node.merge_of == Some(line))
+        .expect("no merge row was queued for the line");
+    assert_eq!(merge.state, NodeState::Failed, "{merge:?}");
+    let error = merge.error.clone().unwrap_or_default();
+    assert!(
+        error.contains(&format!("line-b at {short}")),
+        "the failed merge did not name the commit that did not land: {error}"
+    );
+    assert!(
+        pearl_git::worktree::in_merge(dir.path()),
+        "Pearl aborted a merge it did not start"
+    );
+    git(dir.path(), &["merge", "--abort"]);
+    std::fs::remove_dir_all(&wt).ok();
+}

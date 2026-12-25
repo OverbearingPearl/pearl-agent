@@ -1601,15 +1601,25 @@ impl<P: Provider + Sync> Runner<P> {
                 (!host.branch.is_empty() && host.branch != line.branch).then(|| host.branch.clone())
             })
             .unwrap_or_else(|| String::from("main"));
+        // The branch tip is the commit that lands, whether the merge
+        // fast-forwards, writes a merge commit, or finds it already in. It is
+        // read before the merge so it still names the branch's own commit
+        // afterwards, and it is appended to the settled text and to every
+        // failure below: a merge that stopped has to say which commit it
+        // stopped on.
+        let landing = pearl_git::worktree::branch_head_sha(&main_root, &line.branch)
+            .map(|sha| sha.chars().take(7).collect::<String>())
+            .filter(|sha| !sha.is_empty());
+        let at = landing.map(|sha| format!(" at {sha}")).unwrap_or_default();
         let outcome = pearl_git::worktree::merge_into_main(&main_root, &line.branch);
         match outcome {
             Ok(pearl_git::worktree::MergeOutcome::Merged)
             | Ok(pearl_git::worktree::MergeOutcome::UpToDate) => {
                 let settled = if matches!(outcome, Ok(pearl_git::worktree::MergeOutcome::UpToDate))
                 {
-                    format!("{} was already in {}", line.branch, into)
+                    format!("{} was already in {}{}", line.branch, into, at)
                 } else {
-                    format!("merged {} into {}", line.branch, into)
+                    format!("merged {} into {}{}", line.branch, into, at)
                 };
                 self.complete_merge_row(id, settled)?;
                 self.release_line(source);
@@ -1624,8 +1634,8 @@ impl<P: Provider + Sync> Runner<P> {
                     self.fail_merge_row(
                         id,
                         format!(
-                            "git: could not merge {} after {} tries; no commit message landed",
-                            line.branch, MERGE_ATTEMPTS
+                            "git: could not merge {}{} after {} tries; no commit message landed",
+                            line.branch, at, MERGE_ATTEMPTS
                         ),
                     )?;
                     return Ok(Some(id));
@@ -1648,7 +1658,10 @@ impl<P: Provider + Sync> Runner<P> {
                         let _ = pearl_git::worktree::abort_merge(&main_root);
                         self.fail_merge_row(
                             id,
-                            format!("git: could not queue the commit for {}: {e}", line.branch),
+                            format!(
+                                "git: could not queue the commit for {}{}: {e}",
+                                line.branch, at
+                            ),
                         )?;
                         Ok(Some(id))
                     }
@@ -1661,8 +1674,8 @@ impl<P: Provider + Sync> Runner<P> {
                     self.fail_merge_row(
                         id,
                         format!(
-                            "git: could not merge {} after {} tries; conflicts in {list}",
-                            line.branch, MERGE_ATTEMPTS
+                            "git: could not merge {}{} after {} tries; conflicts in {list}",
+                            line.branch, at, MERGE_ATTEMPTS
                         ),
                     )?;
                     return Ok(Some(id));
@@ -1686,8 +1699,8 @@ impl<P: Provider + Sync> Runner<P> {
                         self.fail_merge_row(
                             id,
                             format!(
-                                "git: could not queue a resolve row for {}: {e}",
-                                line.branch
+                                "git: could not queue a resolve row for {}{}: {e}",
+                                line.branch, at
                             ),
                         )?;
                         Ok(Some(id))
@@ -1698,7 +1711,10 @@ impl<P: Provider + Sync> Runner<P> {
                 // Nothing pearl started is in progress here: either the merge
                 // could not begin, or a different merge or rebase was already
                 // in the checkout and must be left to the human.
-                self.fail_merge_row(id, format!("git: could not merge {}: {e}", line.branch))?;
+                self.fail_merge_row(
+                    id,
+                    format!("git: could not merge {}{}: {e}", line.branch, at),
+                )?;
                 Ok(Some(id))
             }
         }
