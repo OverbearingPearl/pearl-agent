@@ -297,6 +297,7 @@ async fn given_two_rows_on_one_line_when_the_lines_are_driven_then_they_run_one_
 async fn given_a_line_waiting_to_merge_when_the_lines_are_served_then_the_merge_drains() {
     let dir = repo();
     let mut runner = runner(&dir, Slow::default());
+    let queue = runner.queue.clone();
     let path_b = worktree(&dir, "line-b");
     let line_b = queue.add_line(pearl_core::Line::new(
         "line-b",
@@ -698,7 +699,6 @@ async fn given_three_lines_when_the_live_limit_rises_to_three_then_the_third_row
         .unwrap();
 
     settings.set_lanes(2);
-    let queue = runner.queue.clone();
     let (tx, rx) = tokio::sync::watch::channel(false);
     let serving =
         tokio::spawn(async move { runner.serve_lanes(rx, pearl_settings::MAX_LANES).await });
