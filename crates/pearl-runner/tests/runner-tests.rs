@@ -645,10 +645,13 @@ async fn given_a_row_that_read_a_long_file_when_the_next_row_asks_then_its_round
         seen.iter().any(|m| m == "the file is long"),
         "the answer of the row before was dropped, not counted: {seen:?}"
     );
+    let handover = seen
+        .iter()
+        .find(|m| m.starts_with("handed on: read the file"))
+        .unwrap_or_else(|| panic!("the first row's working is still on the wire: {seen:?}"));
     assert!(
-        seen.iter()
-            .any(|m| m.starts_with("handed on: read the file")),
-        "the first row's working is still on the wire: {seen:?}"
+        handover.contains("established: the file is long"),
+        "the next row cannot read what the first row established: {handover}"
     );
     assert!(
         !seen.iter().any(|m| m.contains("WORKINGWORKING")),

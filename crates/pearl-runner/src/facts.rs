@@ -199,15 +199,26 @@ fn median_u32(mut values: Vec<u32>) -> u32 {
     values[values.len() / 2]
 }
 
+/// How many changed paths a handover names. The report names five; the
+/// handover is one wire line, so it keeps the first three and counts the rest.
+const HANDOVER_PATHS: usize = 3;
+
+/// The longest a clipped part of a handover may be.
+const HANDOVER_WORD: usize = 160;
+
 /// What a settled row leaves for the row after it.
+///
+/// The line is rebuilt from the node alone: the count and names of the paths
+/// it wrote, the commits it landed, the price it promised, the rounds and
+/// tokens it spent, and -- for a row that answered -- the last line it
+/// established plus the gap and first move it offered in its `next` block.
+/// Nothing is written by a second model call and nothing is random; an older
+/// node without paths or a result simply carries less.
 pub fn handover(node: &Node, stopped: Option<&str>) -> String {
-    let moved = match node.changed {
-        Some(0) => String::from("nothing in the tree changed"),
-        Some(1) => String::from("one path changed"),
-        Some(paths) => format!("{paths} paths changed"),
-        None => String::from("the tree was not measured"),
-    };
-    let where_it_stopped = match stopped.map(one_line) {
+    let title = clip_one_line(&node.title, HANDOVER_WORD);
+    let moved = changed(node);
+    let commits = commits(node.commits);
+    let where_it_stopped = match stopped.map(|said| clip_one_line(said, HANDOVER_WORD)) {
         Some(said) if !said.is_empty() => format!(", stopped: {said}"),
         _ => String::new(),
     };
@@ -215,17 +226,96 @@ pub fn handover(node: &Node, stopped: Option<&str>) -> String {
         Some(plan) => format!(", promised {plan}"),
         None => String::from(", promised nothing"),
     };
+    let established = established(node);
     format!(
-        "handed on: {} -- {moved}{promised}, spent {}r/{} up{where_it_stopped}",
-        node.title,
+        "handed on: {title} -- {moved}{commits}{promised}, spent {}r/{} up{established}{where_it_stopped}",
         node.cost.rounds,
         tokens(node.cost.up),
     )
 }
 
-fn one_line(said: &str) -> String {
+fn changed(node: &Node) -> String {
+    match node.changed {
+        Some(0) => String::from("nothing in the tree changed"),
+        Some(1) => match node.changed_paths.first() {
+            Some(path) => format!("one path changed: {}", clip_one_line(path, 80)),
+            None => String::from("one path changed"),
+        },
+        Some(paths) => {
+            let mut said = format!("{paths} paths changed");
+            if node.changed_paths.is_empty() {
+                return said;
+            }
+            let listed = node.changed_paths.len().min(HANDOVER_PATHS);
+            let names: Vec<String> = node.changed_paths[..listed]
+                .iter()
+                .map(|path| clip_one_line(path, 80))
+                .collect();
+            let rest = (paths as usize).saturating_sub(listed);
+            said.push_str(": ");
+            said.push_str(&names.join(", "));
+            if rest > 0 {
+                said.push_str(&format!(", and {rest} more"));
+            }
+            said
+        }
+        None => String::from("the tree was not measured"),
+    }
+}
+
+fn commits(commits: Option<u32>) -> String {
+    match commits {
+        Some(0) => String::from(", no commits"),
+        Some(1) => String::from(", 1 commit"),
+        Some(n) => format!(", {n} commits"),
+        None => String::new(),
+    }
+}
+
+fn established(node: &Node) -> String {
+    if node.state != pearl_core::NodeState::Done {
+        return String::new();
+    }
+    let Some(result) = node.result.as_deref() else {
+        return String::new();
+    };
+    let (words, offer) = pearl_core::next::split(result);
+    let mut parts = Vec::new();
+    let tail = last_line(words);
+    if !tail.is_empty() {
+        parts.push(format!("established: {}", clip_one_line(&tail, 140)));
+    }
+    let left = offer.left.trim();
+    if !left.is_empty() {
+        parts.push(format!("left: {}", clip_one_line(left, 100)));
+    }
+    if let Some(next) = offer
+        .moves
+        .first()
+        .map(|mv| mv.said.trim())
+        .filter(|said| !said.is_empty())
+    {
+        parts.push(format!("next: {}", clip_one_line(next, 100)));
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(", {}", parts.join("; "))
+    }
+}
+
+fn last_line(said: &str) -> String {
+    said.lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("```"))
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn clip_one_line(said: &str, limit: usize) -> String {
     let line = said.lines().next().unwrap_or_default().trim();
-    match line.char_indices().nth(160) {
+    match line.char_indices().nth(limit) {
         Some((at, _)) => format!("{}…", line[..at].trim_end()),
         None => line.to_string(),
     }
@@ -270,5 +360,114 @@ mod tests {
             false,
         );
         assert!(!line.contains("[seq N]"), "status: {line}");
+    }
+
+    fn finished(title: &str, result: Option<&str>) -> Node {
+        let mut node = Node::new(pearl_core::NodeId::new(), None, title);
+        node.state = pearl_core::NodeState::Done;
+        node.result = result.map(str::to_string);
+        node.changed = Some(4);
+        node.changed_paths = vec![
+            String::from("a.rs"),
+            String::from("b.rs"),
+            String::from("c.rs"),
+        ];
+        node.commits = Some(2);
+        node.cost = pearl_cost::Cost {
+            rounds: 6,
+            up: 1_234,
+            down: 90,
+            ..Default::default()
+        };
+        node.plan = Some(pearl_core::Plan {
+            rounds: 8,
+            tokens: 2_400,
+            minutes: 2,
+            estimated: false,
+        });
+        node
+    }
+
+    #[test]
+    fn given_a_finished_row_then_the_handover_names_what_it_changed_and_established() {
+        let node = finished(
+            "fix the parser",
+            Some(
+                "I traced the read path.\nConclusion: the piped sed range was missed.\n\n```next\nleft: the parser still drops a piped range\nfix: parse the whole pipeline\ncheck: run make test\n```",
+            ),
+        );
+        let line = handover(&node, None);
+        assert!(
+            line.starts_with(
+                "handed on: fix the parser -- 4 paths changed: a.rs, b.rs, c.rs, and 1 more"
+            ),
+            "the handover did not name the changed paths: {line}"
+        );
+        assert!(line.contains(", 2 commits"), "{line}");
+        assert!(line.contains(", promised ~8 rounds"), "{line}");
+        assert!(line.contains(", spent 6r/1.2k up"), "{line}");
+        assert!(
+            line.contains("established: Conclusion: the piped sed range was missed."),
+            "the handover did not carry what the row established: {line}"
+        );
+        assert!(
+            line.contains("left: the parser still drops a piped range"),
+            "the handover did not carry the gap the next row must not redo: {line}"
+        );
+        assert!(
+            line.contains("next: parse the whole pipeline"),
+            "the handover did not carry the first move: {line}"
+        );
+        assert!(!line.contains('\n'), "a handover is one line: {line}");
+        assert_eq!(
+            line,
+            handover(&node, None),
+            "the same node must hand on the same line"
+        );
+    }
+
+    #[test]
+    fn given_a_done_row_without_a_result_then_the_handover_still_states_the_known_facts() {
+        let node = finished("an older row", None);
+        let line = handover(&node, None);
+        assert!(
+            line.starts_with("handed on: an older row -- 4 paths changed"),
+            "{line}"
+        );
+        assert!(line.contains(", 2 commits"), "{line}");
+        assert!(!line.contains("established:"), "{line}");
+        assert!(!line.contains("left:"), "{line}");
+    }
+
+    #[test]
+    fn given_a_stopped_row_then_the_handover_names_why_and_does_not_claim_a_result() {
+        let mut node = finished("a failed row", Some("a stale result"));
+        node.state = pearl_core::NodeState::Failed;
+        let line = handover(&node, Some("the endpoint refused the request"));
+        assert!(
+            line.contains("stopped: the endpoint refused the request"),
+            "the reason it stopped was lost: {line}"
+        );
+        assert!(
+            !line.contains("established:"),
+            "a failed row must not pass on a result as established: {line}"
+        );
+    }
+
+    #[test]
+    fn given_a_long_multiline_title_and_result_then_the_handover_stays_one_clipped_line() {
+        let mut node = finished(
+            "first line\nsecond line",
+            Some(&format!("{}\n{}", "x".repeat(200), "tail".repeat(100))),
+        );
+        node.title = format!("{}\nsecond line", "title".repeat(40));
+        let line = handover(&node, None);
+        assert!(!line.contains('\n'), "the handover kept a newline: {line}");
+        assert!(line.contains('…'), "a long part was not clipped: {line}");
+        assert!(
+            line.len() < 900,
+            "the handover was not bounded: {} bytes",
+            line.len()
+        );
     }
 }

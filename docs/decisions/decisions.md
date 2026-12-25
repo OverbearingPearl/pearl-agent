@@ -168,4 +168,5 @@
 | 0169 | [Bound a row at 32 rounds and continue only at the hard limit or dispatch](0169-bound-a-row-at-32-rounds-and-continue-only-at-the-hard-limit-or-dispatch.md) | Accepted. Amends [129](0129-why-the-round-limit-opens-the-row-the-answer-named-and-why-pearl-s-own-rows-are-drawn-dim.md) |
 | 0170 | [Point a repeated shell read at the entry that already answered it](0170-point-a-repeated-shell-read-at-the-entry-that-already-answered-it.md) | Accepted. Amends [159](0159-point-a-repeated-read-at-the-entry-that-already-answered-it.md) |
 | 0171 | [Keep the answer to a few sentences](0171-keep-the-answer-to-a-few-sentences.md) | Accepted |
+| 0172 | [Hand a finished row its names and what it established](0172-hand-a-finished-row-its-names-and-what-it-established.md) | Accepted |
 

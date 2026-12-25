@@ -137,6 +137,11 @@ model-written compressor:
   `read {"seq": N}` recalls the original bytes. `edit`, `write` and a shell
   command that may write invalidate the affected entries; a shell command
   that only looks keeps them, and the log still keeps every original result.
+- **A finished row hands on what it established.** Its one-line handover names
+  the paths it changed (the first three, with the rest counted), the commits it
+  landed, promised versus spent, and the last line it established with any
+  `next` gap and first move. The next row sees that line where the rounds were
+  folded, so a short follow-up does not re-investigate the same tree.
 - **Tool results are bounded when they enter the view.** One result is capped
   at 8,000 characters, search returns at most 100 matches and about 6 KiB of
   lines, and the tail keeps the original log entry addressable by `seq`. Old

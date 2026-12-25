@@ -96,7 +96,10 @@ ratatui's `Span::render`; overlays keep `Paragraph` (ADR 146).
 ### Handover
 
 The one line a node carries for whoever takes the row after it: what it
-established, and what the next row must not do over again. Written by a row
+changed (up to three path names, the rest counted), what it committed, what it
+promised and spent, and for a `Done` row the last line it established plus the
+`left:` gap and first move from its `next` block. Rebuilt deterministically
+from the settled node, clipped, and never a second model call. Written by a row
 that settles and read before a queued row is priced (`leave(id, handover)`,
 `handover_of`, `handovers`); it lives on the node rather than in an entry, so
 what a row hands on is one line and not a second conversation.

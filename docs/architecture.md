@@ -1146,6 +1146,15 @@ there. The last word is the answer for a row that answered, and the note saying
 it was stopped for a row that was not, so a stopped row does not keep the rounds
 it happened to be in.
 
+The fold line is also the node's handover, rebuilt deterministically when the
+row settles: the changed paths (three named, the rest counted), the commits it
+landed, promised versus spent, and -- for an answer -- the last line it
+established plus the `left:` gap and first move from its `next` block (ADR 172).
+The parts are clipped on character boundaries and stay on one line, so the next
+row sees the conclusion and the open move without re-reading the rounds. A node
+from an older log without paths or a result carries fewer fields and still
+reads; a failed or cancelled row carries its stop reason and no claimed result.
+
 The floor is the window fold's own: below it the row is cheaper to carry than to
 count. A row still in hand is left whole, since its rounds are what it is about
 to answer from, and a row the human holds or that ran out of rounds is waiting
