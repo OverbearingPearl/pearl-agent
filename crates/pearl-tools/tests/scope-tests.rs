@@ -159,3 +159,58 @@ fn a_gitignored_directory_can_be_put_back_into_discovery() {
         "the human's exception did not reach the git-ignored file"
     );
 }
+
+#[test]
+fn a_scope_exception_can_be_taken_back_out() {
+    let work = tempfile::tempdir().unwrap();
+    git(work.path(), &["init", "-q", "-b", "main"]);
+    std::fs::write(work.path().join(".gitignore"), "ignored/\n").unwrap();
+    std::fs::create_dir_all(work.path().join("ignored")).unwrap();
+    std::fs::write(work.path().join("ignored/file.txt"), "kept").unwrap();
+    let scope = Scope::new(work.path());
+
+    scope.include("ignored").unwrap();
+    assert!(!scope.hidden(Path::new("ignored/file.txt")));
+    assert_eq!(scope.label(), "scope:gitignore+1");
+
+    let said = scope.exclude("ignored").unwrap();
+    assert!(said.contains("out of scope"), "unexpected notice: {said}");
+    assert!(
+        scope.hidden(Path::new("ignored/file.txt")),
+        "taking an exception back did not restore git's ignore rule"
+    );
+    assert_eq!(scope.label(), "scope:gitignore");
+}
+
+#[test]
+fn taking_back_a_parent_removes_every_exception_below_it() {
+    let work = tempfile::tempdir().unwrap();
+    let scope = Scope::new(work.path());
+    scope.include("ignored/a.txt").unwrap();
+    scope.include("ignored/b.txt").unwrap();
+    scope.include("notes.txt").unwrap();
+
+    scope.exclude("ignored").unwrap();
+    assert_eq!(scope.exceptions(), vec!["notes.txt".to_string()]);
+}
+
+#[test]
+fn a_refused_scope_exclusion_names_the_standing_exception() {
+    let work = tempfile::tempdir().unwrap();
+    let scope = Scope::new(work.path());
+    scope.include("ignored").unwrap();
+
+    let why = scope.exclude("ignored/file.txt").unwrap_err();
+    assert!(
+        why.contains("ignored") && why.contains("name that path"),
+        "the refusal did not point at the standing exception: {why}"
+    );
+    assert!(
+        scope.exclude("../outside").is_err(),
+        "an exclusion outside the workspace was accepted"
+    );
+    assert!(
+        scope.exclude("never-named").is_err(),
+        "excluding a path that was never in scope was accepted"
+    );
+}

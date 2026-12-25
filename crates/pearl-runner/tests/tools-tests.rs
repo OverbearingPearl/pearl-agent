@@ -36,6 +36,22 @@ fn given_a_worktree_when_the_registry_returns_home_then_the_launch_scope_survive
             .contains(&String::from("later.txt"))
     );
 
+    launch.exclude("later.txt").unwrap();
+    tools.for_root(work.path());
+    assert!(
+        !tools
+            .scope()
+            .exceptions()
+            .contains(&String::from("later.txt")),
+        "a worktree kept an exception the launch scope had taken back"
+    );
+    assert!(
+        tools
+            .scope()
+            .exceptions()
+            .contains(&String::from("notes.txt"))
+    );
+
     tools.for_root(home.path());
     assert_eq!(
         tools.scope().root(),

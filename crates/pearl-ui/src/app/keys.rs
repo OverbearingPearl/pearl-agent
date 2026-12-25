@@ -451,7 +451,7 @@ impl App {
             }
             KeyCode::Char('X') => {
                 self.notice = Some(String::from(
-                    "scope: name a path to take back from git's ignore rules",
+                    "scope: name a path to put into discovery, or -path to take it back",
                 ));
                 self.prompt(InputKind::Scope);
             }

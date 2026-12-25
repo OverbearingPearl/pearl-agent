@@ -134,11 +134,10 @@ impl Scope {
         (!out.as_os_str().is_empty()).then_some(out)
     }
 
-    /// Put one path back into discovery. The human's word wins over git's,
-    /// but never over the vault of version control itself: `.git` is not a
-    /// place a search can be pointed at from the keyboard.
-    pub fn include(&self, path: impl AsRef<Path>) -> Result<String, String> {
-        let rel = Self::relative(path.as_ref())
+    /// A path the human may name as a scope exception: inside the workspace,
+    /// not version control and not PEARL's own runtime state.
+    fn named(path: &Path) -> Result<PathBuf, String> {
+        let rel = Self::relative(path)
             .ok_or_else(|| String::from("a scope exception must be a path inside the workspace"))?;
         if rel.starts_with(".git") {
             return Err(String::from(".git is not part of the workspace's work"));
@@ -151,6 +150,14 @@ impl Scope {
                 "Pearl's own scratch and runtime files are not workspace work",
             ));
         }
+        Ok(rel)
+    }
+
+    /// Put one path back into discovery. The human's word wins over git's,
+    /// but never over the vault of version control itself: `.git` is not a
+    /// place a search can be pointed at from the keyboard.
+    pub fn include(&self, path: impl AsRef<Path>) -> Result<String, String> {
+        let rel = Self::named(path.as_ref())?;
         let mut guard = self.lock();
         if guard.hidden.iter().any(|h| rel == *h || rel.starts_with(h)) {
             return Err(String::from(
@@ -163,6 +170,44 @@ impl Scope {
         guard.ignored.remove(&self.root);
         guard.watch.remove(&self.root);
         Ok(format!("{} is in scope now", rel.display()))
+    }
+
+    /// Take one path back out of discovery, the reverse of [`include`].
+    /// Naming a directory removes every exception under it; naming a child of
+    /// a standing exception points at the parent instead of guessing how much
+    /// of the wider exception the human meant to withdraw.
+    ///
+    /// [`include`]: Self::include
+    pub fn exclude(&self, path: impl AsRef<Path>) -> Result<String, String> {
+        let rel = Self::named(path.as_ref())?;
+        let mut guard = self.lock();
+        if guard.exceptions.remove(&rel) {
+            guard.generation = guard.generation.wrapping_add(1);
+        } else {
+            let under: Vec<PathBuf> = guard
+                .exceptions
+                .iter()
+                .filter(|e| e.starts_with(&rel))
+                .cloned()
+                .collect();
+            if under.is_empty() {
+                if let Some(parent) = guard.exceptions.iter().find(|e| rel.starts_with(e)) {
+                    return Err(format!(
+                        "{} is covered by the exception {}; name that path to take it back",
+                        rel.display(),
+                        parent.display()
+                    ));
+                }
+                return Err(format!("{} is not in scope", rel.display()));
+            }
+            for e in under {
+                guard.exceptions.remove(&e);
+            }
+            guard.generation = guard.generation.wrapping_add(1);
+        }
+        guard.ignored.remove(&self.root);
+        guard.watch.remove(&self.root);
+        Ok(format!("{} is out of scope now", rel.display()))
     }
 
     /// Keep one of PEARL's own runtime files out of discovery, whatever git
@@ -224,6 +269,27 @@ impl Scope {
     /// row it starts.
     pub fn exceptions_generation(&self) -> u64 {
         self.lock().generation
+    }
+
+    /// Carry the same exceptions as another scope, as a worktree follows the
+    /// launch scope. The copy is replaced rather than added to, so a path
+    /// taken back out of discovery does not stay widened in a worktree.
+    pub fn mirror_exceptions(&self, other: &Scope) {
+        let wanted = other.lock().exceptions.clone();
+        let mut guard = self.lock();
+        if guard.exceptions == wanted {
+            return;
+        }
+        // A worktree's own hidden paths still win: no copied exception may
+        // put PEARL's scratch back into discovery.
+        let hidden = guard.hidden.clone();
+        guard.exceptions = wanted;
+        guard
+            .exceptions
+            .retain(|rel| !hidden.iter().any(|h| rel == h || rel.starts_with(h)));
+        guard.generation = guard.generation.wrapping_add(1);
+        guard.ignored.remove(&self.root);
+        guard.watch.remove(&self.root);
     }
 
     /// The header's short reading of the scope: the default rule and how many

@@ -4,7 +4,9 @@ Date: 2026-11-30
 
 ## Status
 
-Accepted
+Accepted. Amended 2026-12-25: `X` takes a path back out when it is prefixed
+with `-`, and a worktree scope mirrors the launch scope's exceptions both ways
+so a withdrawn exception does not stay widened per line.
 
 ## Context
 
@@ -54,8 +56,9 @@ Discovery is one scope shared by the surface and the runner:
 - `search`, baselines and workspace copies read the scope rather than
   carrying their own lists;
 - `X` at the surface opens a prompt that names a path to put back into
-  discovery, and the first line shows `scope+N` while that many exceptions
-  stand (the default needs no furniture);
+  discovery, or takes one back out when the path is prefixed with `-`, and the
+  first line shows `scope+N` while that many exceptions stand (the default
+  needs no furniture);
 - an explicitly named file can still be read and edited; the scope governs
   what is found, not what a person or the model asked for by name;
 - `.git` cannot be named as an exception: a keyboard key does not open the

@@ -4,6 +4,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use pearl_core::Queue;
 use pearl_settings::Keys;
+use pearl_tools::Scope;
 use pearl_ui::{App, ClipboardPicture, Input, InputKind, Mode, Panes, key, screen};
 use rstest::rstest;
 
@@ -4348,6 +4349,29 @@ fn the_legend_offers_r_on_a_cancelled_row() {
     assert!(
         legends.iter().any(|item| item.contains("retry")),
         "a cancelled row hid the R retry key: {legends:?}"
+    );
+}
+
+#[rstest]
+fn x_takes_a_path_back_out_with_a_leading_minus() {
+    let work = tempfile::tempdir().unwrap();
+    let scope = Scope::new(work.path());
+    scope.include("ignored").unwrap();
+    let mut app = App::new(Queue::new()).with_scope(scope);
+
+    assert_eq!(app.scope_items(), vec![String::from("scope+1")]);
+    app.handle_key(key(KeyCode::Char('X')));
+    type_text(&mut app, "-ignored");
+    app.handle_key(key(KeyCode::Enter));
+
+    assert!(
+        app.scope_items().is_empty(),
+        "the header still showed a scope exception after it was taken back"
+    );
+    let notice = app.notice.as_deref().unwrap_or_default();
+    assert!(
+        notice.contains("out of scope"),
+        "the notice did not confirm the exclusion: {notice}"
     );
 }
 

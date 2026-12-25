@@ -672,7 +672,7 @@ it.
 What discovery may find in the workspace: git's ignored paths and the build
 directories are out by default, and the first line of the screen says
 `scope+N` once a path has been put back. `X` opens a prompt that puts one path
-back; the same
+back, or takes it back out again when the path is prefixed with `-`; the same
 handle is read by `search`, by a baseline and by the copy given to a child, so
 what is out of reach is also not captured or copied (ADR 59). A path named
 explicitly can still be read or edited -- the scope governs finding, not what

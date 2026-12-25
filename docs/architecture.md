@@ -1186,8 +1186,9 @@ because a subprocess per frame is a cost rather than a reading; the dirty count
 asks `git status --porcelain` at most every two seconds and counts untracked
 files, since a file the agent created is a change to the tree. An unasked count
 shows `*?`, never a clean tree. The first line also carries `scope+N` when a
-person has widened discovery with `X`: the count is the one they changed, so a
-key that lets the agent find more is visible to anyone reading the screen.
+person has widened discovery with `X`, and falls back to zero when a leading
+`-` takes the path back out: the count is the one they changed, so a key that
+lets the agent find more is visible to anyone reading the screen.
 `RUNNER_POLICY` is declared once in the binary
 crate and used by both the runner and the surface, so the row names the
 confinement actually in force rather than a second opinion about it.
@@ -1950,8 +1951,9 @@ matches the workspace-relative path, where `**` spans any number of directories
 reporting a clean workspace. The
 same scope is read by a baseline and by the copy a child gets, so what cannot
 be found is also not captured or copied. A person can put one ignored path back
-with `X` and a typed path; the first line carries `scope+N` while that many
-exceptions stand (the default needs no furniture) (ADR 59). It matches text,
+with `X` and a typed path, or take it back out with a leading `-`; the first
+line carries `scope+N` while that many exceptions stand (the default needs no
+furniture) (ADR 59). It matches text,
 not a pattern -- a leading `^`
 anchors at column zero, a dot is a dot, and anything else a regex engine owns is
 refused with the door that does it (ADR 34). Finding and reading are offered to

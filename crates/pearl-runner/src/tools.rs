@@ -295,9 +295,7 @@ impl ToolRegistry {
                 (scope, u64::MAX)
             });
             if entry.1 != generation {
-                for exception in self.home_scope.exceptions() {
-                    let _ = entry.0.include(exception);
-                }
+                entry.0.mirror_exceptions(&self.home_scope);
                 entry.1 = generation;
             }
             entry.0.clone()

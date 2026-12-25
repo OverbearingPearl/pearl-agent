@@ -1076,10 +1076,21 @@ impl App {
                 }
             },
             InputKind::Scope => {
-                if text.trim().is_empty() {
+                let word = text.trim();
+                if word.is_empty() {
                     self.notice = Some(String::from("scope needs a path"));
                 } else {
-                    match self.scope.include(text.trim()) {
+                    // A path puts it back into discovery; a leading `-` takes
+                    // it back out, so the widening has a reverse at the same
+                    // keyboard.
+                    let outcome = match word.strip_prefix('-') {
+                        Some(rest) if rest.trim().is_empty() => {
+                            Err(String::from("scope needs a path after -"))
+                        }
+                        Some(rest) => self.scope.exclude(rest.trim()),
+                        None => self.scope.include(word),
+                    };
+                    match outcome {
                         Ok(said) => self.notice = Some(said),
                         Err(why) => {
                             self.notice = Some(why);
