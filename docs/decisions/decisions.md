@@ -57,7 +57,7 @@
 | 0057 | [Why a refusal moves the fold point](0057-why-a-refusal-moves-the-fold-point.md) | Accepted. Amended by [147](0147-why-the-fold-point-is-fixed-at-three-eighths-of-the-window.md). |
 | 0058 | [Why the loop may add a round mark to a tool answer](0058-why-the-loop-may-add-a-round-mark-to-a-tool-answer.md) | Accepted |
 | 0059 | [Default scope honors gitignore](0059-default-scope-honors-gitignore.md) | Accepted |
-| 0060 | [Why a request stops at the row in hand](0060-why-a-request-stops-at-the-row-in-hand.md) | Accepted |
+| 0060 | [Why a request stops at the row in hand](0060-why-a-request-stops-at-the-row-in-hand.md) | Accepted. Amended by [165](0165-why-a-forked-line-carries-the-history-it-was-forked-from.md) |
 | 0061 | [Why a paused child keeps its copy and its before-image](0061-why-a-paused-child-keeps-its-copy-and-its-before-image.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0062 | [Why the answer ends by naming three moves, and why taking one is not sending it](0062-why-a-move-is-offered-and-not-sent.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0063 | [Why the cursor holds column 0 and a topic wears a cross](0063-why-the-cursor-holds-column-0-and-a-topic-wears-a-cross.md) | Accepted |
@@ -161,4 +161,5 @@
 | 0162 | [Keep the repeat memory across read-only shells and match search globs by path](0162-keep-the-repeat-memory-across-read-only-shells-and-match-search-globs-by-path.md) | Accepted. Amends [159](0159-point-a-repeated-read-at-the-entry-that-already-answered-it.md) |
 | 0163 | [Drop the upper-case effort and window pickers](0163-drop-the-upper-case-effort-and-window-pickers.md) | Accepted |
 | 0164 | [Keep the first move of a repeated kind instead of refusing the whole block](0164-keep-the-first-move-of-a-repeated-kind-instead-of-refusing-the-whole-block.md) | Accepted. Amends |
+| 0165 | [Why a forked line carries the history it was forked from](0165-why-a-forked-line-carries-the-history-it-was-forked-from.md) | Accepted. Amends |
 

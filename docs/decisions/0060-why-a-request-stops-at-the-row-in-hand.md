@@ -4,7 +4,8 @@ Date: 2026-11-30
 
 ## Status
 
-Accepted
+Accepted. Amended by [165](0165-why-a-forked-line-carries-the-history-it-was-forked-from.md)
+on a line forked from another line.
 
 ## Context
 

@@ -76,6 +76,12 @@ pub struct Line {
     /// repository root and worktree, never by this bit.
     #[serde(default)]
     pub submodule: bool,
+    /// The row whose slice this line was forked from: a pointer, not a copy.
+    /// The source row keeps its line, its worktree and its answer, and
+    /// `context_tasks` follows this link so the fork reads the history up to
+    /// the fork point before its own rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<NodeId>,
 }
 
 fn same_path(a: &str, b: &str) -> bool {
@@ -114,6 +120,7 @@ impl Line {
             linked,
             owned: false,
             submodule: false,
+            forked_from: None,
         }
     }
 
@@ -134,6 +141,7 @@ impl Line {
             linked: false,
             owned: false,
             submodule: false,
+            forked_from: None,
         }
     }
 
@@ -158,6 +166,7 @@ impl Line {
             linked: true,
             owned: false,
             submodule: false,
+            forked_from: None,
         }
     }
 
@@ -181,6 +190,14 @@ impl Line {
     /// baseline is never reclaimed regardless of this flag.
     pub fn submodule(mut self) -> Self {
         self.submodule = true;
+        self
+    }
+
+    /// Mark this line as forked from `row`: its rows read the source line up to
+    /// that row before their own. A pointer, not a copy -- the source keeps its
+    /// rows, its worktree and its answer.
+    pub fn forked_from(mut self, row: NodeId) -> Self {
+        self.forked_from = Some(row);
         self
     }
 

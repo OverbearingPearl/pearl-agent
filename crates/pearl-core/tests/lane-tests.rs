@@ -208,6 +208,34 @@ gwt! {
 }
 
 gwt! {
+    given "a line forked from the last row of another line"
+    when "a row on the new line asks for its context"
+    then "it reads the source line up to the fork point and not past it" {
+        let q = Queue::new();
+        let (early, _) = q.place(Request::task("early"), Position::Last).unwrap();
+        let (fork_at, _) = q.place(Request::task("the fork point"), Position::Last).unwrap();
+        let beta = q.add_line(
+            Line::new("beta", "/r", "/r-beta", "beta", "", true)
+                .forked_from(fork_at),
+        );
+        let (first, _) = q
+            .place(Request::task("first on fork").with_line(beta), Position::Last)
+            .unwrap();
+        let (later, _) = q.place(Request::task("after the fork"), Position::Last).unwrap();
+        let seen = q.context_tasks(first);
+        for id in [early, fork_at, first] {
+            assert!(seen.contains(&id.to_string()), "{id} should be read");
+        }
+        assert!(
+            !seen.contains(&later.to_string()),
+            "a row written after the fork is not the fork's history"
+        );
+        let plain = q.context_tasks(later);
+        assert!(!plain.contains(&first.to_string()), "the source never sees the fork");
+    }
+}
+
+gwt! {
     given "a line that already holds another source's carrier"
     when "a second source names that line"
     then "no second carrier piles onto the line" {

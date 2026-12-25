@@ -1769,6 +1769,17 @@ impl Queue {
         self.tree().shown_lines_in(scope)
     }
 
+    /// The last row on `line` in placement order, when the line has any: the
+    /// point a new line forked from it reads up to.
+    pub fn last_row_of_line(&self, line: NodeId) -> Option<NodeId> {
+        let tree = self.tree();
+        tree.order
+            .iter()
+            .rev()
+            .copied()
+            .find(|id| tree.line_of_node(*id) == Some(line))
+    }
+
     /// The first row on `line`, whether or not the current view shows it.
     pub fn first_row_of_line(&self, line: NodeId) -> Option<NodeId> {
         let tree = self.tree();
@@ -3190,14 +3201,16 @@ impl Tree {
 
     /// The rows whose words may go into a request for `id`: its own line up to
     /// and including it, plus — for a row that carries another line's answer —
-    /// the same slice on the source row's line, followed at most `CARRY_HOPS`
-    /// times. The carrier reads the source; the source never sees the carrier.
+    /// the same slice on the source row's line, plus — for a row on a line
+    /// forked from a row — the same slice on the line it forked from, each
+    /// followed at most `CARRY_HOPS` times. The later line reads the earlier
+    /// one; the earlier line never sees what was forked from it.
     fn context_tasks(&self, id: NodeId) -> std::collections::HashSet<String> {
         const CARRY_HOPS: usize = 2;
         let mut out = std::collections::HashSet::new();
         let mut seen: std::collections::HashSet<NodeId> = std::collections::HashSet::new();
-        let mut next = Some((id, CARRY_HOPS));
-        while let Some((row, hops)) = next.take() {
+        let mut next = vec![(id, CARRY_HOPS)];
+        while let Some((row, hops)) = next.pop() {
             if !seen.insert(row) {
                 continue;
             }
@@ -3217,10 +3230,23 @@ impl Tree {
                     }
                 }
             }
-            if hops > 0
-                && let Some(source) = self.nodes.get(&row).and_then(|n| n.carried_from)
+            if hops == 0 {
+                continue;
+            }
+            // A carrier row reads the row it carries; a row on a forked line
+            // reads the row the line was forked from. Both are pointers, so a
+            // row on the newer line can arrive at an older line's history
+            // without any row being written twice.
+            if let Some(source) = self.nodes.get(&row).and_then(|n| n.carried_from) {
+                next.push((source, hops - 1));
+            }
+            if let Some(fork) = self
+                .lines
+                .iter()
+                .find(|held| held.id == line)
+                .and_then(|held| held.forked_from)
             {
-                next = Some((source, hops - 1));
+                next.push((fork, hops - 1));
             }
         }
         out

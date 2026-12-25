@@ -892,6 +892,12 @@ impl App {
         let mut line = pearl_core::Line::workline(&name, repo, worktree, &branch, &base)
             .owned()
             .planned();
+        // A fork carries the history it was forked from: the row the line
+        // stopped at is a pointer, not a copy, so the new line's first row
+        // reads the source line up to that row before its own.
+        if let Some(at) = self.queue.last_row_of_line(target.id) {
+            line = line.forked_from(at);
+        }
         let launch_root = self.queue.launch_root();
         if !launch_root.is_empty() && line.is_submodule(&launch_root) {
             line.submodule = true;

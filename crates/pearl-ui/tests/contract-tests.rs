@@ -83,6 +83,10 @@ fn one_key_line_fork_creates_a_pending_sibling_and_takes_new_rows() {
         "UI thread plans the worktree path but must not create it"
     );
     assert!(forked.is_workline());
+    assert_eq!(
+        forked.forked_from, None,
+        "a fork of a line with no rows carries no history"
+    );
     typed(&mut app, "fix token refresh");
     let row = app.queue.view()[0].id;
     assert_eq!(app.queue.line_of(row), Some(forked.id));
@@ -100,6 +104,21 @@ fn one_key_line_fork_creates_a_pending_sibling_and_takes_new_rows() {
         drawn.contains("L new line"),
         "line key hints missing:\n{drawn}"
     );
+    // A second fork forks the line that now has rows and points at its last.
+    app.handle_key(key(KeyCode::Char('L')));
+    let again = app
+        .queue
+        .lines()
+        .into_iter()
+        .find(|l| l.name == "rust-3")
+        .expect("second line not created");
+    assert_eq!(
+        again.forked_from,
+        Some(row),
+        "a fork of a line with rows carries its history"
+    );
+    app.handle_key(key(KeyCode::Esc));
+    app.handle_key(key(KeyCode::Esc));
     app.handle_key(key(KeyCode::Char('l')));
     assert!(app.picker.is_some());
 }
