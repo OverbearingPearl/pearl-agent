@@ -1565,7 +1565,7 @@ pub fn create_worktree(repo: &Path, slug: &str, branch: &str, base: &str) -> io:
         };
         return Err(io::Error::other(format!(
             "cannot reuse the line worktree at {}: {why}",
-            path.display()
+            crate::paths::display(&path.to_string_lossy())
         )));
     }
     // A directory that vanished leaves its worktree registration behind, and

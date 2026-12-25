@@ -1263,13 +1263,15 @@ fn price_usage(cost: &pearl_cost::Cost) -> pearl_price::Usage {
 }
 
 /// Where a line's rows run: its linked worktree when it has one, otherwise the
-/// repository root. An unbound default line has neither yet and says so.
-pub(crate) fn line_place(line: &pearl_core::Line) -> &str {
-    match line.worktree_path() {
+/// repository root. An unbound default line has neither yet and says so. A
+/// Windows canonical path loses its `\\?\` marker on the way to the glass.
+pub(crate) fn line_place(line: &pearl_core::Line) -> std::borrow::Cow<'_, str> {
+    let place = match line.worktree_path() {
         Some(path) => path,
-        None if line.repo.is_empty() => "launch root",
+        None if line.repo.is_empty() => return std::borrow::Cow::Borrowed("launch root"),
         None => &line.repo,
-    }
+    };
+    crate::paths::display(place)
 }
 
 /// What kind of line this is, in the vocabulary of the queue: a baseline runs
@@ -2062,7 +2064,7 @@ impl App {
         } else {
             format!(" · ⎇ {}", shown.branch)
         };
-        let place = tail_fit(line_place(&shown), 28);
+        let place = tail_fit(&line_place(&shown), 28);
         let total = self.queue.line_count();
         let more = if total > 1 {
             format!(" · {total} lines")

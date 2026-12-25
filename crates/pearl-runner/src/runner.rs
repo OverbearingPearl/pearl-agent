@@ -1561,7 +1561,8 @@ impl<P: Provider + Sync> Runner<P> {
                 id,
                 format!(
                     "git: cannot merge {}: repository {} is missing",
-                    line.branch, line.repo
+                    line.branch,
+                    crate::paths::display(Path::new(&line.repo))
                 ),
             )?;
             return Ok(Some(id));

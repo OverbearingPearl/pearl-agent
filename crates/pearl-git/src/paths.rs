@@ -5,7 +5,29 @@
 //! and a model may write either. The filesystem treats them as one place;
 //! string equality does not.
 
+use std::borrow::Cow;
 use std::path::Path;
+
+/// Strip the verbatim prefix Windows adds when a path is canonicalized, for
+/// text a person reads. Backslashes and case stay; every other platform comes
+/// back borrowed and untouched.
+pub(crate) fn display(text: &str) -> Cow<'_, str> {
+    if cfg!(windows) {
+        plain(text)
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+fn plain(text: &str) -> Cow<'_, str> {
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        Cow::Owned(format!(r"\\{rest}"))
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        Cow::Borrowed(rest)
+    } else {
+        Cow::Borrowed(text)
+    }
+}
 
 /// The key two spellings of one Windows path share: separators unified, the
 /// `\\?\` extended prefix dropped, and the name case-folded. On Unix this
@@ -111,7 +133,19 @@ pub(crate) fn is_under(path: &str, prefix: &str) -> bool {
 mod tests {
     #[cfg(windows)]
     use super::trimmed;
-    use super::{is_under, same_rel, trim_separators};
+    use super::{display, is_under, plain, same_rel, trim_separators};
+
+    #[test]
+    fn verbatim_prefixes_are_spelled_for_reading() {
+        assert_eq!(
+            plain(r"\\?\C:\Users\Ada\projects"),
+            r"C:\Users\Ada\projects"
+        );
+        assert_eq!(plain(r"\\?\UNC\server\share\work"), r"\\server\share\work");
+        assert_eq!(plain(r"C:\Users\Ada"), r"C:\Users\Ada");
+        assert_eq!(plain("/tmp/work"), "/tmp/work");
+        assert_eq!(display("/tmp/work"), "/tmp/work");
+    }
 
     #[test]
     fn a_path_is_under_its_directory_but_not_its_sibling() {
