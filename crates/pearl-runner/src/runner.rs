@@ -2371,7 +2371,7 @@ impl<P: Provider + Sync> Runner<P> {
         self.store.in_topic(self.topic.clone());
         self.store.in_task(Some(id.to_string()));
         let (round_soft, round_hard) = match self.settings.flow() {
-            pearl_settings::Flow::Aggressive => (ROUND_HARD, ROUND_HARD * 2),
+            pearl_settings::Flow::Aggressive => (ROUND_SOFT, ROUND_HARD),
             pearl_settings::Flow::Cautious => (ROUND_SOFT / 2, ROUND_HARD / 2),
         };
         let (title, steering): (String, Vec<String>) = self
@@ -3030,8 +3030,13 @@ impl<P: Provider + Sync> Runner<P> {
                 messages = self.messages()?;
                 continue;
             }
-            let ours = self.queue.get(id).is_some_and(|n| n.opened_after.is_some());
-            if base_rounds.saturating_add(rounds) >= round_hard || ours {
+            // ADR 129: only the row that hit the hard limit turns its first
+            // move into another row, so a normal answer from a row PEARL
+            // opened still offers its moves and waits for the human. ADR 167
+            // keeps the one-shot dispatch continuation: its answer names the
+            // submodule round it wants, and that move opens one ordinary row.
+            let dispatch_continuation = self.queue.get(id).is_some_and(|n| n.dispatch_continuation);
+            if base_rounds.saturating_add(rounds) >= round_hard || dispatch_continuation {
                 let (words, offer) = pearl_core::next::split(&said);
                 if let Some(the_move) = offer.moves.first().map(|mv| mv.said.clone()) {
                     let words = words.to_string();

@@ -744,7 +744,9 @@ block wear the same kind: two `fix:` offers ask the human to choose between two
 lines the surface draws alike, and the reading keeps the first move of each kind
 and drops the repeats, so the block still offers its other keys (ADR 164). The
 rounds' own hard-limit continuation
-opens a row only from a block that named its gap.
+opens a row only from a block that named its gap; a normal answer from a row
+PEARL opened keeps its block as an offer, except for the one-shot dispatch
+continuation (ADR 167).
 
 ### A row is flat, and a line is a repository, branch and optional worktree
 
@@ -1107,7 +1109,7 @@ own context. A fold stands in for rounds, never for the system statement: the
 runtime rules stay on the wire.
 
 Each request ends with a single ephemeral status line,
-`[harness] turn 3/64 | context 8.2k / 48k fold | spent 12.4k up (94% cached)
+`[harness] turn 3/32 | context 8.2k / 48k fold | spent 12.4k up (94% cached)
 340 down, 8.1s | cwd /path/to/line-worktree`, and near the fold point that line
 says a `carry` page may be written. The `cwd` is the row's own worktree:
 the system statement names the launch root, which is not where a line's

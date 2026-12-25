@@ -166,8 +166,8 @@ superproject's.
 
 ### Flow mode
 
-`aggressive` (default) runs up to 256 rounds per row. `cautious` halves the
-round budgets. Neither changes where a task lands: the line under the cursor is
+`aggressive` (default) allows up to 32 rounds per row. `cautious` halves the
+round budgets to 16. Neither changes where a task lands: the line under the cursor is
 the line that takes it. Set with `:mode aggressive|cautious`, saved with the
 other knobs.
 
@@ -532,10 +532,11 @@ changed-file count, and the sandbox policy in force. Shown on its own row.
 
 ### Round
 
-One model call and the tools it asked for. A row may spend 64 of them without an
-answer in `cautious` flow, and 256 in `aggressive`; then it stops where it
-stands, says how many it spent and that `␣` gives it another 256. The count is the loop's bound on a model that keeps asking, and
-it is the human's to pass rather than a wall.
+One model call and the tools it asked for. A row may spend 16 of them without an
+answer in `cautious` flow and 32 in `aggressive`; the status starts asking for a
+conclusion at half that. At the hard limit the first `next` move opens the row
+after it and comes out of the answer (ADR 129). The count is the loop's bound on
+a model that keeps asking, and it is the human's to pass rather than a wall.
 
 ### Plan
 
