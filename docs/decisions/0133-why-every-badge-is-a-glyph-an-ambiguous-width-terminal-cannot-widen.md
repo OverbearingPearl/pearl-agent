@@ -6,7 +6,9 @@ Date: 2026-12-21
 
 Accepted. Amends [24](0024-why-the-surface-owns-weight-not-colours.md), which
 named the badge set, and extends [102](0102-why-both-status-rows-share-one-punctuation.md)'s
-rule to the badge column.
+rule to the badge column. Amended 2026-12-25: the paused badge is `⏸` U+23F8,
+a pause mark rather than the broken stem `¦` that read as a smudge between
+words.
 
 ## Context
 
@@ -44,11 +46,11 @@ a fallback glyph is not guaranteed to stay one cell wide.
 Every badge, the held row's mark and the live mark in the header are East
 Asian Neutral or Narrow:
 
-`◌` queued, `◉` running, `?` awaiting input, `¦` paused, `✓` done, `✗` failed,
+`◌` queued, `◉` running, `?` awaiting input, `⏸` paused, `✓` done, `✗` failed,
 `⊘` cancelled, `⋄` held, `✎` changed, `⏏` committed.
 
 Each one keeps the meaning ADR 24 gave the set: hollow for a row that asks
-nothing, solid for one in hand, a broken stem for a pause, a diamond that is
+nothing, solid for one in hand, two uprights for a pause, a diamond that is
 angular where the queued row is round. A story that reads a glyph reads the
 constant, not a literal; `queue.rs`'s text summary draws `⊘` for a cancelled
 row so the mark does not say two things in two places.

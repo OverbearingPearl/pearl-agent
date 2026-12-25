@@ -28,14 +28,14 @@ use unicode_width::UnicodeWidthChar;
 ///
 /// The meaning each one carries, in the order the eye reads a row:
 /// `◌` a row not yet begun (hollow, so it asks for nothing), `◉` one in hand,
-/// `?` one asking the human a question, `¦` a row stopped mid-way (a stem with
-/// a break in it), `✓` settled, `✗` settled badly, `⊘` withdrawn.
+/// `?` one asking the human a question, `⏸` a row stopped mid-way (the two
+/// uprights of a pause), `✓` settled, `✗` settled badly, `⊘` withdrawn.
 pub fn badge(state: NodeState) -> &'static str {
     match state {
         NodeState::Queued => "◌",
         NodeState::Running => "◉",
         NodeState::AwaitingInput => "?",
-        NodeState::Paused => "¦",
+        NodeState::Paused => "⏸",
         NodeState::Done => "✓",
         NodeState::Failed => "✗",
         NodeState::Cancelled => "⊘",
@@ -52,7 +52,7 @@ pub fn badge(state: NodeState) -> &'static str {
 /// human presses again, believing nothing was taken, or walks away believing a
 /// row is stopped while the runner is already lifting it. `⋄` is hollow where
 /// the queued row's `◌` is round, so the two are told apart in a monochrome
-/// terminal, and it is no state's own badge: `¦` is a paused row, one that had
+/// terminal, and it is no state's own badge: `⏸` is a paused row, one that had
 /// already begun. `⋄` U+22C4 is East Asian Neutral like every badge, which
 /// `◇` U+25C7 was not -- a Chinese terminal may draw that one two cells wide
 /// and the row would overflow by its own badge.
@@ -2011,4 +2011,46 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         }),
         content,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_badge_is_one_narrow_cell() {
+        for state in [
+            NodeState::Queued,
+            NodeState::Running,
+            NodeState::AwaitingInput,
+            NodeState::Paused,
+            NodeState::Done,
+            NodeState::Failed,
+            NodeState::Cancelled,
+        ] {
+            let glyph = badge(state);
+            assert_eq!(
+                glyph.chars().count(),
+                1,
+                "badge for {state:?} is not one character: {glyph:?}"
+            );
+            assert_eq!(
+                crate::fit::width_of(glyph),
+                1,
+                "badge for {state:?} is not one cell: {glyph:?}"
+            );
+        }
+        for glyph in [HELD, CHANGED, COMMITTED] {
+            assert_eq!(
+                glyph.chars().count(),
+                1,
+                "mark is not one character: {glyph:?}"
+            );
+            assert_eq!(
+                crate::fit::width_of(glyph),
+                1,
+                "mark is not one cell: {glyph:?}"
+            );
+        }
+    }
 }
