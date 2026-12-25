@@ -190,6 +190,11 @@ fn a_fork_starts_where_the_line_under_the_cursor_stands() {
         forked.base, line_sha,
         "a fork starts at the commit the source line's branch names, not the baseline's"
     );
+    let said = app.notice.clone().unwrap_or_default();
+    assert!(
+        said.contains(&format!("from {}", &line_sha[..7])),
+        "the notice must say which commit the fork stands on: {said}"
+    );
 }
 
 #[rstest]

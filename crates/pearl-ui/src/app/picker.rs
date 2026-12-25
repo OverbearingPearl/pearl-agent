@@ -434,7 +434,8 @@ impl App {
             ));
             return;
         };
-        let (id, name, branch) = self.fork_line(&target);
+        let (id, name, branch, base) = self.fork_line(&target);
+        let from = fork_base_note(&base);
         self.line_view = LineView::All;
         self.flash.flash(format!("line:{id}"));
         let new_at = self
@@ -445,7 +446,7 @@ impl App {
             .unwrap_or(0);
         self.picker = Some(new_at);
         self.notice = Some(format!(
-            "created line:{name} · branch ⑂ {branch} · wt pending (first run) · m moves the focused row here · c copies it here · ⏎ focuses it"
+            "created line:{name} · branch ⑂ {branch}{from} · wt pending (first run) · m moves the focused row here · c copies it here · ⏎ focuses it"
         ));
     }
 
@@ -818,7 +819,8 @@ impl App {
             self.notice = Some(String::from("line: nothing to fork yet"));
             return;
         };
-        let (id, name, branch) = self.fork_line(&target);
+        let (id, name, branch, base) = self.fork_line(&target);
+        let from = fork_base_note(&base);
         // Put the cursor on the new line's header: the next `a` belongs to the
         // line the human just asked for.
         let _ = self.queue.focus_line_on(id);
@@ -828,7 +830,7 @@ impl App {
         self.line_view = LineView::All;
         self.flash.flash(format!("line:{id}"));
         self.notice = Some(format!(
-            "created line:{name} · branch ⎇ {branch} · wt pending (first run) · write the task, ⏎ adds it"
+            "created line:{name} · branch ⎇ {branch}{from} · wt pending (first run) · write the task, ⏎ adds it"
         ));
         // A line with no rows is a line nothing can be done with yet, so the
         // caret goes where the task is written: `L`, the words, `⏎`. A draft
@@ -841,7 +843,10 @@ impl App {
         }
     }
 
-    fn fork_line(&mut self, target: &pearl_core::Line) -> (NodeId, String, String) {
+    /// The base is returned with the line so the notice can say which commit
+    /// the fork stands on: a human pressing `L` wants to know where the new
+    /// tree starts.
+    fn fork_line(&mut self, target: &pearl_core::Line) -> (NodeId, String, String, String) {
         let lines = self.queue.lines();
         // Forking a numbered sibling keeps the family together: `rust-2`
         // forks `rust-3`, never the nested `rust-2-2`. Only a real numbered
@@ -912,7 +917,7 @@ impl App {
             line.submodule = true;
         }
         let id = self.queue.add_line(line);
-        (id, name, branch)
+        (id, name, branch, base)
     }
 
     fn auto_slug(&self, name: &str) -> String {
@@ -1336,5 +1341,19 @@ fn carried_title(app: &App, id: NodeId) -> String {
         String::from("carried by hand")
     } else {
         short
+    }
+}
+
+/// The fork's starting point as the notice says it: a full commit id becomes
+/// its short form after `from`, so pressing `L` answers "where does the new
+/// tree start" without opening a log. A base that is a branch name (the
+/// baseline fallback) is left as the branch line already said.
+fn fork_base_note(base: &str) -> String {
+    let is_sha =
+        (base.len() == 40 || base.len() == 64) && base.bytes().all(|b| b.is_ascii_hexdigit());
+    if is_sha {
+        format!(" · from {}", &base[..7])
+    } else {
+        String::new()
     }
 }
