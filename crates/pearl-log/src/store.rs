@@ -115,6 +115,46 @@ impl Lease {
         if pid.is_empty() || !pid.bytes().all(|byte| byte.is_ascii_digit()) {
             return Holder::Unknown;
         }
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::Foundation::{
+                CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, GetLastError,
+            };
+            use windows_sys::Win32::System::Threading::{
+                GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+            };
+
+            // `STILL_ACTIVE` is a macro in the Windows headers, not an export
+            // `windows-sys` carries.
+            const STILL_ACTIVE: u32 = 259;
+
+            let Ok(pid) = pid.parse::<u32>() else {
+                return Holder::Unknown;
+            };
+            // SAFETY: OpenProcess returns null or a handle this scope owns.
+            let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+            if handle.is_null() {
+                // SAFETY: reads the error OpenProcess just set on this thread.
+                return match unsafe { GetLastError() } {
+                    ERROR_INVALID_PARAMETER => Holder::Gone,
+                    ERROR_ACCESS_DENIED => Holder::Runs,
+                    _ => Holder::Unknown,
+                };
+            }
+            let mut code = 0u32;
+            // SAFETY: the handle is valid and `code` is a live local.
+            let read = unsafe { GetExitCodeProcess(handle, &mut code) };
+            // SAFETY: we own the handle and use it no further.
+            unsafe { CloseHandle(handle) };
+            if read == 0 {
+                return Holder::Unknown;
+            }
+            if code == STILL_ACTIVE {
+                Holder::Runs
+            } else {
+                Holder::Gone
+            }
+        }
         #[cfg(not(windows))]
         {
             let alive = libc_kill(pid.parse::<i32>().unwrap_or(-1), 0) == 0;
@@ -126,44 +166,28 @@ impl Lease {
                     Holder::Unknown
                 };
             }
-        }
-        #[cfg(windows)]
-        let seen = std::process::Command::new("tasklist")
-            .args(["/NH", "/FI", &format!("PID eq {pid}")])
-            .output();
-        #[cfg(not(windows))]
-        let seen = std::process::Command::new("ps")
-            .args(["-o", "stat=", "-p", pid])
-            .stderr(std::process::Stdio::null())
-            .output();
-        let out = match seen {
-            Ok(out) => out,
-            Err(_) => return Holder::Unknown,
-        };
-        let stat = String::from_utf8_lossy(&out.stdout);
-        let stat = stat.trim();
-        #[cfg(windows)]
-        {
-            return if stat.contains(pid) {
+            let seen = std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", pid])
+                .stderr(std::process::Stdio::null())
+                .output();
+            let out = match seen {
+                Ok(out) => out,
+                Err(_) => return Holder::Unknown,
+            };
+            let stat = String::from_utf8_lossy(&out.stdout);
+            let stat = stat.trim();
+            if stat.is_empty() {
+                return if out.status.code() == Some(1) {
+                    Holder::Gone
+                } else {
+                    Holder::Unknown
+                };
+            }
+            if stat.starts_with('Z') {
+                Holder::Gone
+            } else {
                 Holder::Runs
-            } else if stat.is_empty() || stat.contains("No tasks") {
-                Holder::Gone
-            } else {
-                Holder::Unknown
-            };
-        }
-        #[allow(unreachable_code)]
-        if stat.is_empty() {
-            return if out.status.code() == Some(1) {
-                Holder::Gone
-            } else {
-                Holder::Unknown
-            };
-        }
-        if stat.starts_with('Z') {
-            Holder::Gone
-        } else {
-            Holder::Runs
+            }
         }
     }
 

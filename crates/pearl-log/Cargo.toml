@@ -20,6 +20,12 @@ base64 = "0.22"
 flate2 = "1.1"
 thiserror.workspace = true
 
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
 pearl-gwt.workspace = true
 rstest.workspace = true
