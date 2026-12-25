@@ -33,8 +33,8 @@ use windows_sys::Win32::System::JobObjects::{
     SetInformationJobObject, TerminateJobObject,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
-    GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
+    CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
+    EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
     PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, STARTF_USESTDHANDLES,
     STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
 };
@@ -164,7 +164,13 @@ fn last_error() -> io::Error {
 /// trailing separators dropped, so two spellings of one directory share one
 /// AppContainer profile and one ACL entry.
 fn path_key(path: &str) -> String {
-    let mut key = path.replace('/', "\\").to_lowercase();
+    let mut stripped = path.trim_start_matches("./").to_string();
+    if let Some(rest) = stripped.strip_prefix(r"\\?\UNC\") {
+        stripped = format!(r"\\{rest}");
+    } else if let Some(rest) = stripped.strip_prefix(r"\\?\") {
+        stripped = rest.to_string();
+    }
+    let mut key = stripped.replace('/', "\\").to_lowercase();
     while key.len() > 3 && key.ends_with('\\') {
         key.pop();
     }
@@ -242,6 +248,55 @@ fn dir_children(dir: &str) -> Vec<String> {
     }
     cache.lock().unwrap().insert(key, out.clone());
     out
+}
+
+/// The environment a confined child inherits, carrying the mark that it is
+/// already inside a boundary (ADR 128). Windows wants the block sorted by name
+/// ignoring case and terminated by an extra NUL, and UTF-16 needs the
+/// `CREATE_UNICODE_ENVIRONMENT` flag on the spawn.
+fn environment_block() -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+
+    let mut vars: Vec<(Vec<u16>, Vec<u16>)> = std::env::vars_os()
+        .filter(|(name, _)| {
+            !name
+                .to_string_lossy()
+                .eq_ignore_ascii_case(crate::CONFINED_ENV)
+        })
+        .map(|(name, value)| {
+            (
+                name.encode_wide().collect::<Vec<u16>>(),
+                value.encode_wide().collect::<Vec<u16>>(),
+            )
+        })
+        .collect();
+    let fold = |c: u16| {
+        if (u16::from(b'a')..=u16::from(b'z')).contains(&c) {
+            c - 32
+        } else {
+            c
+        }
+    };
+    vars.sort_by(|a, b| {
+        a.0.iter()
+            .map(|&c| fold(c))
+            .cmp(b.0.iter().map(|&c| fold(c)))
+    });
+    let mut block = Vec::new();
+    for (name, value) in vars {
+        block.extend(name);
+        block.push(u16::from(b'='));
+        block.extend(value);
+        block.push(0);
+    }
+    block.extend(
+        crate::CONFINED_ENV
+            .encode_utf16()
+            .chain("=1".encode_utf16())
+            .chain(std::iter::once(0)),
+    );
+    block.push(0);
+    block
 }
 
 /// Spawn `program` confined to an AppContainer profile and a Job Object.
@@ -389,6 +444,7 @@ pub fn spawn_confined(
 
         let mut command_line = wide(&build_command_line(program, args));
         let cwd = wide(root);
+        let environment = environment_block();
         let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
         let ok = CreateProcessW(
             std::ptr::null(),
@@ -396,8 +452,8 @@ pub fn spawn_confined(
             std::ptr::null(),
             std::ptr::null(),
             inherit,
-            EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
-            std::ptr::null(),
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+            environment.as_ptr() as *const core::ffi::c_void,
             cwd.as_ptr(),
             &si.StartupInfo,
             &mut pi,
@@ -735,6 +791,7 @@ fn program_dir_uncached(program: &str) -> Vec<String> {
     let extensions = ["exe", "cmd", "bat", ""];
     if let Ok(path) = std::env::var("PATH") {
         for dir in path.split(';') {
+            let dir = dir.trim().trim_matches('"');
             for extension in extensions {
                 let candidate = if extension.is_empty() {
                     std::path::Path::new(dir).join(program)
@@ -764,6 +821,11 @@ mod tests {
     #[test]
     fn given_two_spellings_of_one_root_when_they_are_keyed_then_they_are_one_profile() {
         assert_eq!(path_key("C:\\Work\\Tree\\"), path_key("c:/work/tree"));
+        assert_eq!(path_key(r"\\?\C:\Work\Tree\"), path_key("c:/work/tree"));
+        assert_eq!(
+            path_key(r"\\?\UNC\server\share\tree\"),
+            path_key(r"\\SERVER\Share\tree")
+        );
         assert_eq!(
             profile_name("C:\\Work\\Tree\\"),
             profile_name("c:/work/tree")
