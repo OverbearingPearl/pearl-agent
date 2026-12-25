@@ -59,11 +59,15 @@ async fn given_a_pearl_out_directory_when_bash_runs_then_the_shell_still_starts(
     std::fs::write(obstacle.join("model-file"), "not a capture").unwrap();
     let mut tools = ToolRegistry::new(work.path(), Policy::WorkspaceWrite);
 
+    // cmd has no `printf`, and an MSYS printf cannot start inside the
+    // AppContainer; the shell's own `echo` works on both platforms.
+    let command = if cfg!(windows) {
+        "echo hello-from-shell"
+    } else {
+        "printf 'hello-from-shell\\n'"
+    };
     let output = tools
-        .call(
-            "bash",
-            serde_json::json!({"command": "printf 'hello-from-shell\\n'"}),
-        )
+        .call("bash", serde_json::json!({"command": command}))
         .await;
 
     assert!(!output.is_error, "bash failed: {}", output.content);
@@ -148,7 +152,7 @@ async fn given_an_unparseable_command_when_bash_runs_then_the_shell_complaint_is
         output.content
     );
     assert!(
-        output.content.contains("syntax error"),
+        output.content.to_lowercase().contains("syntax error"),
         "the shell complaint did not reach the capture: {}",
         output.content
     );

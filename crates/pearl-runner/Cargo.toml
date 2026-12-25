@@ -32,6 +32,9 @@ futures.workspace = true
 tokio.workspace = true
 jiff.workspace = true
 
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.101", features = ["Win32_Globalization"] }
+
 [dev-dependencies]
 pearl-gwt.workspace = true
 rstest.workspace = true

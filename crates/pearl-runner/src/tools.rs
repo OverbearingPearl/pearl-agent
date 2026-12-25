@@ -41,7 +41,22 @@ type Stamp = (u64, u128);
 fn same_path(a: &Path, b: &Path) -> bool {
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
+        _ => {
+            #[cfg(windows)]
+            {
+                let key = |p: &Path| {
+                    p.to_string_lossy()
+                        .replace('/', "\\")
+                        .trim_end_matches('\\')
+                        .to_lowercase()
+                };
+                key(a) == key(b)
+            }
+            #[cfg(not(windows))]
+            {
+                a == b
+            }
+        }
     }
 }
 
@@ -141,7 +156,10 @@ impl Capture {
             .write(true)
             .create_new(true)
             .open(&script)?;
-        file.write_all(format!("@echo off\r\n{command}\r\n").as_bytes())?;
+        // `cmd` reads a batch file in the active code page while the command
+        // arrives as UTF-8. Switch the interpreter to UTF-8 before the command
+        // line, or a Chinese Windows reads every non-ASCII byte as CP936.
+        file.write_all(format!("@echo off\r\nchcp 65001 >NUL 2>NUL\r\n{command}\r\n").as_bytes())?;
         self.script = Some(script.clone());
         Ok(script)
     }
@@ -460,7 +478,7 @@ impl ToolRegistry {
                 // rather than left to believe it was saved.
                 let skipped: Vec<&String> = asked
                     .iter()
-                    .filter(|path| !paths.iter().any(|landed| landed == *path))
+                    .filter(|path| !paths.iter().any(|landed| path_matches(path, landed)))
                     .collect();
                 let left = if skipped.is_empty() {
                     String::new()
@@ -774,7 +792,8 @@ impl ToolRegistry {
         let mut output = self
             .run_capturing(command, &mut capture, policy, limit)
             .await;
-        let text = std::fs::read_to_string(capture.path()).unwrap_or_default();
+        let bytes = std::fs::read(capture.path()).unwrap_or_default();
+        let text = decode_output(&bytes);
         drop(capture);
         self.scope.invalidate();
         self.touch_dirty();
@@ -960,7 +979,9 @@ impl ToolRegistry {
                 );
             }
             let named = |p: &std::path::Path| {
-                if p.parent() == Some(self.workspace.root()) {
+                if p.parent()
+                    .is_some_and(|parent| same_path(parent, self.workspace.root()))
+                {
                     p.file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_else(|| p.to_string_lossy().into_owned())
@@ -1123,11 +1144,65 @@ fn commit_about(root: &Path) -> String {
 /// Whether a path a row naming (relative, or absolute under a root) is the
 /// repository-relative path git reported: equal, or a trailing path segment.
 pub(crate) fn path_matches(own: &str, path: &str) -> bool {
-    let own = own.trim_start_matches("./");
+    let key = |value: &str| {
+        let value = value.trim_start_matches("./");
+        #[cfg(windows)]
+        {
+            value.replace('\\', "/").to_lowercase()
+        }
+        #[cfg(not(windows))]
+        {
+            value.to_string()
+        }
+    };
+    let own = key(own);
+    let path = key(path);
     own == path
         || own
-            .strip_suffix(path)
+            .strip_suffix(&path)
             .is_some_and(|prefix| prefix.ends_with('/'))
+}
+
+/// Decode a shell capture as text.
+///
+/// The bytes are usually UTF-8. Windows `cmd` writes its own messages and
+/// builtin output in the OEM code page, so a Chinese Windows produces GBK
+/// bytes that `read_to_string` rejects; trying UTF-8 first and then the OEM
+/// code page keeps the words instead of returning an empty capture.
+fn decode_output(bytes: &[u8]) -> String {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return normalize_capture(text);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Globalization::{CP_OEMCP, MultiByteToWideChar};
+        let len = bytes.len().min(i32::MAX as usize) as i32;
+        let needed = unsafe {
+            MultiByteToWideChar(CP_OEMCP, 0, bytes.as_ptr(), len, std::ptr::null_mut(), 0)
+        };
+        if needed > 0 {
+            let mut wide = vec![0u16; needed as usize];
+            let wrote = unsafe {
+                MultiByteToWideChar(CP_OEMCP, 0, bytes.as_ptr(), len, wide.as_mut_ptr(), needed)
+            };
+            if wrote > 0 {
+                return normalize_capture(&String::from_utf16_lossy(&wide[..wrote as usize]));
+            }
+        }
+    }
+    normalize_capture(&String::from_utf8_lossy(bytes))
+}
+
+/// Shells on Windows end their lines with CRLF; the model reads LF.
+fn normalize_capture(text: &str) -> String {
+    #[cfg(target_os = "windows")]
+    {
+        text.replace("\r\n", "\n")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        text.to_string()
+    }
 }
 
 fn err(e: pearl_tools::ToolError) -> ToolOutput {
@@ -1178,6 +1253,21 @@ mod tests {
             "the guard left its capture behind: {}",
             second_path.display()
         );
+    }
+
+    #[test]
+    fn given_invalid_utf8_when_a_capture_is_decoded_then_the_words_are_kept() {
+        let text = decode_output(b"hello \xff world\n");
+        assert!(text.contains("hello"), "{text:?}");
+        assert!(text.contains("world"), "{text:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn given_a_windows_path_when_it_matches_then_separators_and_case_do_not_matter() {
+        assert!(path_matches("src\\main.rs", "src/main.rs"));
+        assert!(path_matches("C:\\work\\src\\main.rs", "src/main.rs"));
+        assert!(!path_matches("src/other.rs", "src/main.rs"));
     }
 
     #[cfg(not(target_os = "windows"))]
