@@ -756,3 +756,74 @@ gwt! {
         );
     }
 }
+
+gwt! {
+    given "a launch whose balance reading is minutes away from its next refresh and whose rounds are still landing"
+    when "a round is billed"
+    then "the surface asks the house for a fresh balance half a second after the burst of rounds goes quiet"
+    {
+        let gauge = pearl_gauge::Gauge::new();
+        let signal = pearl_balance::Signal::default();
+        let app = App::new(Queue::new())
+            .with_gauge(gauge.clone())
+            .with_balance_signal(signal.clone());
+        app.balance_on_spend(1_000);
+        assert!(
+            !signal.take(),
+            "a launch that has spent nothing here asked the house anyway"
+        );
+        gauge.charge_at(
+            pearl_cost::Cost {
+                up: 10_000,
+                down: 1_000,
+                rounds: 1,
+                ms: 100,
+                ..Default::default()
+            },
+            1_100,
+        );
+        app.balance_on_spend(1_200);
+        assert!(
+            !signal.take(),
+            "one round asked mid-burst where the rounds of one task should share one question"
+        );
+        app.balance_on_spend(1_800);
+        assert!(
+            signal.take(),
+            "the spend did not ask for a fresh balance, so the number still waits out the five-minute refresh"
+        );
+    }
+}
+
+gwt! {
+    given "a launch that read yesterday's bills back from the log and has spent nothing since"
+    when "the surface ticks a full refresh interval without a new round"
+    then "no balance is asked for early, so an idle window sends nothing"
+    {
+        let gauge = pearl_gauge::Gauge::new();
+        let signal = pearl_balance::Signal::default();
+        let app = App::new(Queue::new())
+            .with_gauge(gauge.clone())
+            .with_balance_signal(signal.clone());
+        gauge.seed_bills(
+            &[pearl_cost::Bill {
+                cost: pearl_cost::Cost {
+                    up: 10_000,
+                    down: 1_000,
+                    rounds: 1,
+                    ms: 100,
+                    ..Default::default()
+                },
+                at: Some(1_000),
+                ..Default::default()
+            }],
+            1_000,
+        );
+        app.balance_on_spend(2_000);
+        app.balance_on_spend(302_000);
+        assert!(
+            !signal.take(),
+            "the bills read back from the log were mistaken for a spend this launch made"
+        );
+    }
+}

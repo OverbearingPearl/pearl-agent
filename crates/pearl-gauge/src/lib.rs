@@ -224,6 +224,14 @@ impl Gauge {
         self.reading().bills.clone()
     }
 
+    /// How many bills the meter is holding, seeded ones included. A balance
+    /// moves when a key spends, so a count that grew since the last look is
+    /// the one honest reason to ask a house before its refresh interval ran
+    /// out.
+    pub fn bill_count(&self) -> usize {
+        self.reading().bills.len()
+    }
+
     /// Prompt tokens billed since launch, children included.
     pub fn prompt_total(&self) -> u64 {
         self.reading().prompt_total

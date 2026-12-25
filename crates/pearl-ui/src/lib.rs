@@ -465,6 +465,7 @@ where
         }
         self.app.follow();
         self.app.offer_question();
+        self.app.balance_on_spend(app::now_millis());
         if self.app.busy() {
             self.app.pulse.set(self.app.pulse.get().wrapping_add(1));
         }

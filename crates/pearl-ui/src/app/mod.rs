@@ -21,6 +21,10 @@ use pearl_terminal::{Encoding as TerminalEncoding, Support, Terminal};
 use pearl_text::{Buffer, Code, Command, Encoding, Key, KeyMap, Outcome, Plain};
 use pearl_tools::Scope;
 
+/// How long after the last bill a balance ask waits, so the rounds of one
+/// task become one question instead of one question per round.
+const SPEND_SETTLE_MS: i64 = 500;
+
 /// One key, one row, one sentence. The bottom row and the key screen are two
 /// views of this table, so a key named in one is named in the other and a key
 /// whose job changes changes it in both. `row` is `None` when a contextual
@@ -1173,6 +1177,13 @@ pub struct App {
     pub balance: Option<BalanceState>,
     /// When that answer arrived, in milliseconds since the Unix epoch.
     pub balance_at: Option<i64>,
+    /// How many bills the surface last looked at. `None` until it has looked
+    /// once, so the bills a launch reads back from the log are not mistaken
+    /// for a spend this launch just made.
+    bills_seen: std::cell::Cell<Option<usize>>,
+    /// When the newest bill landed, while its burst of rounds is still
+    /// settling. Half a second of quiet is what turns a spend into a question.
+    bill_at: std::cell::Cell<Option<i64>>,
     /// A rate card pinned by the caller, used as-is. A test pins one; the
     /// product does not -- it loads the whole snapshot with `with_cards` and
     /// lets the selected row pick the card at draw time.
@@ -1362,6 +1373,8 @@ impl App {
             balance_house: None,
             balance: None,
             balance_at: None,
+            bills_seen: std::cell::Cell::new(None),
+            bill_at: std::cell::Cell::new(None),
             rate: None,
             cards: Vec::new(),
             keys_capable: true,
@@ -1448,6 +1461,32 @@ impl App {
     pub fn with_balance_signal(mut self, signal: pearl_balance::Signal) -> Self {
         self.balance_signal = Some(signal);
         self
+    }
+
+    /// Ask for a fresh balance because this launch spent. A balance moves when
+    /// a key is charged, not when the clock passes, so the moment a bill lands
+    /// is the moment the number can have changed. The ask waits for the burst
+    /// of rounds a task sends to go quiet first, so one task costs one question
+    /// rather than one per round, and an idle surface asks nothing at all --
+    /// the refresh interval still owns the slow reading.
+    pub fn balance_on_spend(&self, now: i64) {
+        let count = self.gauge.bill_count();
+        match self.bills_seen.get() {
+            None => self.bills_seen.set(Some(count)),
+            Some(seen) if count > seen => {
+                self.bills_seen.set(Some(count));
+                self.bill_at.set(Some(now));
+            }
+            _ => {}
+        }
+        if let Some(at) = self.bill_at.get() {
+            if now.saturating_sub(at) >= SPEND_SETTLE_MS {
+                self.bill_at.set(None);
+                if let Some(signal) = &self.balance_signal {
+                    signal.request();
+                }
+            }
+        }
     }
 
     /// Pin one rate card, used as-is regardless of the selected row. The
