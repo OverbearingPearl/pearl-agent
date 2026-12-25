@@ -101,8 +101,10 @@ pearl-chat "summarize this repo"
   commit; undoing work is git's own (`reset`, `revert`, `restore`), and
   worktree cleanup stays conservative.
 - Git-native runtime hygiene: on launch PEARL checks the current repository and
-  every submodule with git's own ignore rules, offers to add any missing lines
-  to `.gitignore`, and then asks whether to commit that change on its own.
+  every submodule against git's own ignore rules with one batched
+  `git check-ignore` per repository, reads each submodule's branch from its
+  `HEAD`, offers to add any missing lines to `.gitignore`, and then asks whether
+  to commit that change on its own.
   Disposable scratch stays hidden under `.pearl-*`; logs and state that grow
   with use stay visible as `pearl-*`; configuration is
   not swept into `.gitignore` for you.

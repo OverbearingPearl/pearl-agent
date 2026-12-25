@@ -11,11 +11,10 @@
 //! `~/.pearl/config` (or the file `PEARL_CONFIG` names) are the human's to
 //! keep or commit, not Pearl's to ignore.
 
-use std::collections::HashSet;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
-use crate::worktree::{CommitOutcome, commit_paths, discover};
+use crate::worktree::{CommitOutcome, commit_paths, discover, is_checkout, repositories};
 
 /// The comment Pearl puts above lines it adds to a `.gitignore`.
 const MARKER: &str = "# Pearl runtime state and scratch output";
@@ -122,25 +121,59 @@ pub fn ignored(repo_root: &Path, probe: &str) -> bool {
     matches!(out, Ok(out) if out.status.success())
 }
 
+/// Which of Pearl's ignore lines git does not cover under `repo_root`.
+///
+/// One `check-ignore` call with every probe names all the paths it matched in
+/// one process. Asking each probe separately costs eight git starts per
+/// repository, and a launch with a dozen submodules feels every one of them
+/// before the first frame.
+fn uncovered(repo_root: &Path) -> Vec<&'static str> {
+    let mut out = crate::command();
+    out.arg("-C")
+        .arg(repo_root)
+        .args(["check-ignore", "--no-index", "--"]);
+    for rule in RULES {
+        out.arg(rule.probe);
+    }
+    let Ok(out) = out.output() else {
+        return RULES.iter().map(|rule| rule.line).collect();
+    };
+    // Exit status 0 means at least one probe is ignored, 1 means none. The
+    // stdout lines name exactly the probes that are ignored; an error leaves
+    // stdout empty and reports every line missing, as `ignored` did before.
+    let said = String::from_utf8_lossy(&out.stdout);
+    RULES
+        .iter()
+        .filter(|rule| !said.lines().any(|line| line.trim() == rule.probe))
+        .map(|rule| rule.line)
+        .collect()
+}
+
 /// The repository at `root` and every submodule below it whose ignore rules
 /// leave any of Pearl's runtime files visible to git.
 pub fn missing(root: &Path) -> Vec<Missing> {
-    let mut repos = Vec::new();
-    let mut seen = HashSet::new();
     let name = root
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| String::from("root"));
-    collect(&name, root, &mut seen, &mut repos);
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    if !is_checkout(&root) && discover(&root).is_none() {
+        return Vec::new();
+    }
+    // `repositories` already walks nested `.gitmodules` depth-first and keeps
+    // each canonical directory once. Filtering to real checkouts here replaces
+    // both the second walk and one git discovery process per repository.
+    let mut repos = repositories(&root);
+    if let Some(first) = repos.first_mut() {
+        first.0 = name;
+    }
     repos
         .into_iter()
-        .filter_map(|(name, path)| {
-            let lines: Vec<&'static str> = RULES
-                .iter()
-                .filter(|rule| !ignored(&path, rule.probe))
-                .map(|rule| rule.line)
-                .collect();
+        .enumerate()
+        .filter(|(index, (_, path))| *index == 0 || is_checkout(path) || discover(path).is_some())
+        .filter_map(|(_, (name, path))| {
+            let lines = uncovered(&path);
             (!lines.is_empty()).then(|| Missing {
                 name,
                 gitignore: path.join(".gitignore"),
@@ -149,19 +182,6 @@ pub fn missing(root: &Path) -> Vec<Missing> {
             })
         })
         .collect()
-}
-
-/// Walk one repository and its declared submodules, keeping each directory
-/// once so a cycle in `.gitmodules` cannot loop.
-fn collect(name: &str, path: &Path, seen: &mut HashSet<PathBuf>, out: &mut Vec<(String, PathBuf)>) {
-    let root = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    if !seen.insert(root.clone()) || discover(&root).is_none() {
-        return;
-    }
-    out.push((name.to_string(), root.clone()));
-    for (sub_name, sub_path) in crate::worktree::repositories(&root).into_iter().skip(1) {
-        collect(&sub_name, &sub_path, seen, out);
-    }
 }
 
 /// Append `lines` to `repo_root/.gitignore`, keeping every existing line.

@@ -167,6 +167,14 @@ baseline line on the branch their checkout currently has checked out. A
 submodule line always works in the submodule's own repository, never the
 superproject's.
 
+### Launch scan
+
+The work a launch does before its first frame: resolve the launch root, ask git
+once per repository which of Pearl's ignore lines are missing, walk
+`.gitmodules` once for every nested submodule, and read each checkout's branch
+from its `HEAD`. One ignore call and one walk per launch; the scan is finished
+before the list paints (ADR 174).
+
 ### Flow mode
 
 `aggressive` (default) allows up to 32 rounds per row. `cautious` halves the

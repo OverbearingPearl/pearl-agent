@@ -827,6 +827,23 @@ front of the cursor, and the title's dim shimmer is not where a key is learned.
 picker to move the cursor to a line's header, move (`m`) or copy (`c`) the
 focused row.
 
+### A launch reads the tree once
+
+The first frame is the list the human can act on, so everything the list
+depends on is resolved before it paints: the launch root, the ignore rules, the
+submodule lines and their branches. Those reads used to repeat. The ignore check
+started one `git check-ignore` per rule per repository, walked the submodule
+tree a second time, and called `discover` for each directory; the line chooser
+then asked `worktree::repositories` again, and auto-line provisioning read every
+submodule branch through git. A fifteen-submodule superproject spent nearly a
+second there before anyone could type.
+
+Now one batched `git check-ignore` per repository answers all Pearl probes at
+once, one `worktree::repositories` walk names the root and each nested
+submodule, and `worktree::branch_at` reads a checkout's branch from its `HEAD`
+before asking git (ADR 174). The ignore rules and checkout validity are still
+git's answers; only the number of processes and walks changed.
+
 ### The hot path paints cells, not widget trees
 
 A key press redraws the screen, and the draw path used to pass every frame

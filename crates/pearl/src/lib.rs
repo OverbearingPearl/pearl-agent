@@ -551,8 +551,7 @@ pub fn auto_lines(queue: &Queue, repos: &[(String, std::path::PathBuf)]) -> usiz
     let mut added = 0;
     for (name, path) in repos.iter().skip(1) {
         let repo = path.to_string_lossy().to_string();
-        let branch = pearl_git::worktree::discover(path)
-            .and_then(|found| found.current_branch())
+        let branch = pearl_git::worktree::branch_at(path)
             .filter(|branch| !branch.is_empty())
             .unwrap_or_else(|| String::from("main"));
         if let Some(mut line) = queue.baseline_for_repo(&repo) {

@@ -397,6 +397,19 @@ fn read_branch(dir: &Path) -> Option<String> {
     is_commit_id(body).then(|| body[..7].to_string())
 }
 
+/// The branch a checkout at `dir` stands on, read from its `HEAD` without
+/// starting git. A layout the files cannot answer falls back to `discover`.
+///
+/// Launch calls this for every submodule it auto-provisions a line for; a git
+/// process each turned a dozen submodules into a visible pause before the
+/// first frame.
+pub fn branch_at(dir: &Path) -> Option<String> {
+    if let Some(name) = read_branch(dir) {
+        return Some(name);
+    }
+    discover(dir).and_then(|found| found.current_branch())
+}
+
 /// A local branch commit read from the ref files, or `None` when the layout is
 /// unusual enough to ask git.
 fn branch_commit(dir: &Path, branch: &str) -> Option<String> {

@@ -6,9 +6,9 @@
 
 use pearl_git::testkit::{commit_count, git, git_out, repo, repo_ignoring, worktree};
 use pearl_git::worktree::{
-    CommitOutcome, MergeOutcome, SyncOutcome, abort_merge, branch_head_sha, change_summary,
-    commit_paths, commit_subject, commit_worktree, conflict_paths, create_worktree, dirty_paths,
-    discover, head_sha, in_merge, is_checkout, line_checkout_ready, merge_into_main,
+    CommitOutcome, MergeOutcome, SyncOutcome, abort_merge, branch_at, branch_head_sha,
+    change_summary, commit_paths, commit_subject, commit_worktree, conflict_paths, create_worktree,
+    dirty_paths, discover, head_sha, in_merge, is_checkout, line_checkout_ready, merge_into_main,
     release_line_worktree, require, sync_from_main,
 };
 use rstest::rstest;
@@ -97,6 +97,19 @@ fn given_a_linked_worktree_when_its_head_is_read_then_it_matches_git() {
         discover(&wt).unwrap().current_branch().as_deref(),
         Some(&expect[..7])
     );
+    std::fs::remove_dir_all(&wt).ok();
+}
+
+#[rstest]
+fn given_a_branch_and_a_detached_head_when_branch_at_reads_the_checkout_then_it_names_what_git_names()
+ {
+    let dir = repo();
+    assert_eq!(branch_at(dir.path()).as_deref(), Some("main"));
+    let wt = worktree(&dir, "line");
+    assert_eq!(branch_at(&wt).as_deref(), Some("line"));
+    let sha = head_sha(&wt).unwrap();
+    git(&wt, &["checkout", "-q", "--detach"]);
+    assert_eq!(branch_at(&wt).as_deref(), Some(&sha[..7]));
     std::fs::remove_dir_all(&wt).ok();
 }
 

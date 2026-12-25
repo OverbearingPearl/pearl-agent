@@ -282,8 +282,11 @@ fn surface(
         let feed = feed.clone();
         std::sync::Arc::new(move |part: &str| feed.read(part))
     };
+    // Repository discovery reads `.gitmodules`; keep one list for both the
+    // line chooser and the submodule auto-provisioning below.
+    let line_repos = pearl_git::worktree::repositories(&root);
     let mut app = App::new(queue.clone())
-        .with_line_repos(pearl_git::worktree::repositories(&root))
+        .with_line_repos(line_repos.clone())
         .with_scope(scope.clone())
         .with_settings(settings.clone())
         .with_launch(base_url())
@@ -360,7 +363,7 @@ fn surface(
             Err(e) => app.notice = Some(format!("the last queue could not be read: {e}")),
         }
     }
-    let added_lines = pearl_agent::auto_lines(&queue, &pearl_git::worktree::repositories(&root));
+    let added_lines = pearl_agent::auto_lines(&queue, &line_repos);
     if added_lines > 0 {
         app.notice = Some(match app.notice.take() {
             Some(prev) => format!("{prev}; auto-discovered {added_lines} submodule line(s)"),

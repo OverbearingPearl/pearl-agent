@@ -109,3 +109,22 @@ fn submodule_lines_stay_when_the_submodule_disappears_even_when_empty() {
     assert!(queue.has_line(linked), "a linked worktree line was pruned");
     assert!(queue.has_line(manual), "a manually adopted line was pruned");
 }
+
+#[cfg(not(windows))]
+#[rstest]
+fn submodule_auto_line_tracks_the_checkouts_actual_branch() {
+    let dir = pearl_git::testkit::repo();
+    pearl_git::testkit::git(dir.path(), &["checkout", "-q", "-b", "feature"]);
+    let queue = pearl_core::Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let repos = vec![
+        ("rust".to_string(), std::path::PathBuf::from("/work/rust")),
+        ("sub".to_string(), dir.path().to_path_buf()),
+    ];
+    assert_eq!(pearl_agent::auto_lines(&queue, &repos), 1);
+    let line = queue.lines().into_iter().find(|l| l.name == "sub").unwrap();
+    assert_eq!(
+        line.branch, "feature",
+        "a submodule line used a guessed branch instead of the checkout's HEAD"
+    );
+}
