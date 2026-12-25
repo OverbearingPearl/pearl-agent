@@ -56,7 +56,7 @@
 | 0056 | [Why a settled row leaves a line, not its rounds](0056-why-a-settled-row-leaves-a-line.md) | Accepted |
 | 0057 | [Why a refusal moves the fold point](0057-why-a-refusal-moves-the-fold-point.md) | Accepted. Amended by [147](0147-why-the-fold-point-is-fixed-at-three-eighths-of-the-window.md). |
 | 0058 | [Why the loop may add a round mark to a tool answer](0058-why-the-loop-may-add-a-round-mark-to-a-tool-answer.md) | Accepted |
-| 0059 | [Default scope honors gitignore](0059-default-scope-honors-gitignore.md) | Accepted |
+| 0059 | [Default scope honors gitignore](0059-default-scope-honors-gitignore.md) | Accepted. Amended 2026-12-25: `X` takes a path back out when it is prefixed |
 | 0060 | [Why a request stops at the row in hand](0060-why-a-request-stops-at-the-row-in-hand.md) | Accepted. Amended by [165](0165-why-a-forked-line-carries-the-history-it-was-forked-from.md) |
 | 0061 | [Why a paused child keeps its copy and its before-image](0061-why-a-paused-child-keeps-its-copy-and-its-before-image.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0062 | [Why the answer ends by naming three moves, and why taking one is not sending it](0062-why-a-move-is-offered-and-not-sent.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
@@ -164,4 +164,5 @@
 | 0165 | [Why a forked line carries the history it was forked from](0165-why-a-forked-line-carries-the-history-it-was-forked-from.md) | Accepted. Amends |
 | 0166 | [Why search stays text and ripgrep stays in the shell](0166-why-search-stays-text-and-ripgrep-stays-in-the-shell.md) | Accepted |
 | 0167 | [Ping-pong between the default baseline and submodule baselines](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md) | Accepted |
+| 0168 | [Say in the ground which language the answer speaks](0168-say-in-the-ground-which-language-the-answer-speaks.md) | Accepted |
 

@@ -72,6 +72,25 @@ gwt! {
 }
 
 gwt! {
+    given "a task whose human wrote in another language"
+    when "the runtime statement is written"
+    then "the answer is told to speak the language the human wrote in" {
+        let dir = TempDir::new().unwrap();
+
+        let words = ground::words(dir.path(), Policy::WorkspaceWrite, Network::Loopback);
+
+        assert!(
+            words.contains("language the human wrote in"),
+            "the model is not told which language to answer in: {words}"
+        );
+        assert!(
+            words.contains("calls no tool"),
+            "the language rule replaced the answer ending: {words}"
+        );
+    }
+}
+
+gwt! {
     given "a root whose .pearl/skills carries a skill"
     when "the runtime statement is written"
     then "the skill is named by description while its body stays out of the system prompt" {

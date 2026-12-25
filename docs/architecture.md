@@ -1098,7 +1098,9 @@ work stands, what the policy allows, the project's own conventions
 (the `AGENTS.md` words under the root and pearl's user-level file), the
 reusable task procedures on offer (`.pearl/skills/*/SKILL.md` and pearl's
 home, named by description while their bodies wait for the `skill` tool),
-and how an answer ends. It does not prescribe a
+and how an answer ends: a reply that calls no tool, written in the language
+the human wrote in, with code, paths and tool arguments left as they are.
+It does not prescribe a
 plan, a set of moves, a reading strategy or a workflow. The model manages its
 own context. A fold stands in for rounds, never for the system statement: the
 runtime rules stay on the wire.
