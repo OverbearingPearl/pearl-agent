@@ -1699,6 +1699,7 @@ dependencies = [
  "pearl-git",
  "pearl-gwt",
  "pearl-host",
+ "pearl-instructions",
  "pearl-log",
  "pearl-price",
  "pearl-protocols",

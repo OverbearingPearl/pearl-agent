@@ -43,16 +43,97 @@ pub struct Found {
     pub words: String,
 }
 
+/// The user's home directory as the platform spells it.
+///
+/// On Unix that is `HOME`. On Windows `USERPROFILE` (or `HOMEDRIVE` +
+/// `HOMEPATH`) is the native spelling; Git Bash and MSYS set `HOME` to a
+/// POSIX path such as `/c/Users/Ada`, which a native Windows program cannot
+/// open. Such a path is translated when it is the only answer.
+pub fn user_home() -> Option<PathBuf> {
+    user_home_from(&|name| std::env::var_os(name))
+}
+
 /// Where pearl keeps its own files: `PEARL_HOME` when it is set, and
-/// `$HOME/.pearl` otherwise -- the directory `pearl` keeps its config in.
+/// `<home>/.pearl` otherwise -- the directory `pearl` keeps its config in.
 pub fn home() -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("PEARL_HOME") {
-        if !p.is_empty() {
-            return Some(PathBuf::from(p));
+    home_from(&|name| std::env::var_os(name))
+}
+
+fn home_from(get: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    if let Some(p) = get("PEARL_HOME").filter(|p| !p.is_empty()) {
+        return Some(to_path(p));
+    }
+    Some(user_home_from(get)?.join(".pearl"))
+}
+
+fn user_home_from(get: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        if let Some(home) = get("USERPROFILE").and_then(native_home) {
+            return Some(home);
+        }
+        if let (Some(drive), Some(path)) = (get("HOMEDRIVE"), get("HOMEPATH")) {
+            let mut combined = drive;
+            combined.push(path);
+            if let Some(home) = native_home(combined) {
+                return Some(home);
+            }
+        }
+        get("HOME").and_then(native_home)
+    }
+    #[cfg(not(windows))]
+    {
+        get("HOME").filter(|h| !h.is_empty()).map(PathBuf::from)
+    }
+}
+
+/// Translate an environment value into a path this platform can open.
+fn to_path(value: std::ffi::OsString) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let text = value.to_string_lossy();
+        if let Some(translated) = msys_to_windows(&text) {
+            return PathBuf::from(translated);
         }
     }
-    let home = std::env::var("HOME").ok().filter(|h| !h.is_empty())?;
-    Some(PathBuf::from(home).join(".pearl"))
+    PathBuf::from(value)
+}
+
+/// A home must be an absolute native path: a POSIX `/c/Users/...` is
+/// translated first, and anything still lacking a drive or UNC prefix is not
+/// a Windows home at all.
+#[cfg(windows)]
+fn native_home(value: std::ffi::OsString) -> Option<PathBuf> {
+    if value.is_empty() {
+        return None;
+    }
+    let path = to_path(value);
+    matches!(
+        path.components().next(),
+        Some(std::path::Component::Prefix(_))
+    )
+    .then_some(path)
+}
+
+/// Turn the POSIX spelling Git Bash and MSYS give a drive path into the
+/// native one. Only `/<drive>/...` and `/cygdrive/<drive>/...` are translated;
+/// a path that names no single drive is left for the OS to judge.
+#[cfg(windows)]
+fn msys_to_windows(text: &str) -> Option<String> {
+    let rest = text
+        .trim()
+        .strip_prefix("/cygdrive/")
+        .or_else(|| text.trim().strip_prefix('/'))?;
+    let (drive, tail) = rest.split_once('/').unwrap_or((rest, ""));
+    if drive.len() != 1 || !drive.as_bytes()[0].is_ascii_alphabetic() {
+        return None;
+    }
+    let drive = drive.to_ascii_uppercase();
+    if tail.is_empty() {
+        Some(format!("{drive}:\\"))
+    } else {
+        Some(format!("{drive}:\\{}", tail.replace('/', "\\")))
+    }
 }
 
 /// The user-level file: `<home>/AGENTS.md`, read the same way a tree's files
@@ -200,6 +281,41 @@ mod tests {
     use super::*;
     use rstest::rstest;
     use tempfile::TempDir;
+
+    fn env_of(
+        pairs: &'static [(&'static str, &'static str)],
+    ) -> impl Fn(&str) -> Option<std::ffi::OsString> {
+        move |name| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| std::ffi::OsString::from(*value))
+        }
+    }
+
+    #[cfg(windows)]
+    #[rstest]
+    fn given_an_msys_home_and_a_userprofile_when_the_home_is_resolved_then_userprofile_wins() {
+        let get = env_of(&[("USERPROFILE", r"C:\Users\Ada"), ("HOME", "/c/Users/Ada")]);
+        assert_eq!(
+            home_from(&get),
+            Some(PathBuf::from(r"C:\Users\Ada").join(".pearl"))
+        );
+    }
+
+    #[cfg(windows)]
+    #[rstest]
+    fn given_only_an_msys_home_when_the_home_is_resolved_then_the_drive_is_translated() {
+        let get = env_of(&[("HOME", "/c/Users/Ada")]);
+        assert_eq!(user_home_from(&get), Some(PathBuf::from(r"C:\Users\Ada")));
+    }
+
+    #[cfg(not(windows))]
+    #[rstest]
+    fn given_a_unix_home_when_it_is_resolved_then_home_is_used_and_userprofile_is_not() {
+        let get = env_of(&[("HOME", "/home/ada"), ("USERPROFILE", r"C:\Users\Ada")]);
+        assert_eq!(user_home_from(&get), Some(PathBuf::from("/home/ada")));
+    }
 
     #[rstest]
     fn given_a_tree_with_no_instructions_when_it_is_read_then_the_ground_says_nothing() {

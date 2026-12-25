@@ -512,8 +512,9 @@ pub fn config_path() -> PathBuf {
     if let Ok(p) = std::env::var("PEARL_CONFIG") {
         return PathBuf::from(p);
     }
-    let home = std::env::var("HOME").unwrap_or_else(|_| String::from("."));
-    PathBuf::from(home).join(".pearl").join("config")
+    pearl_instructions::home()
+        .unwrap_or_else(|| PathBuf::from(".").join(".pearl"))
+        .join("config")
 }
 
 /// The knobs a process starts with: the house's own models seeded, then the
