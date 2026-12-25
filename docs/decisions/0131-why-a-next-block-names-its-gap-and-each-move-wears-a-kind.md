@@ -6,6 +6,8 @@ Date: 2026-12-21
 
 Accepted. Amends
 [129](0129-why-the-round-limit-opens-the-row-the-answer-named-and-why-pearl-s-own-rows-are-drawn-dim.md).
+Amended by [164](0164-keep-the-first-move-of-a-repeated-kind-instead-of-refusing-the-whole-block.md)
+on what a repeated kind costs.
 Reads on from [62](0062-why-a-move-is-offered-and-not-sent.md), whose hold that a
 move is offered and not sent this decision keeps.
 

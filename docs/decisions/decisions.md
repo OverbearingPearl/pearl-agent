@@ -160,4 +160,5 @@
 | 0161 | [Draw the line header and overview for a single line too](0161-draw-the-line-header-and-overview-for-a-single-line-too.md) | Accepted. Amends [138](0138-why-rows-are-flat-and-a-line-is-a-fixed-worktree.md) |
 | 0162 | [Keep the repeat memory across read-only shells and match search globs by path](0162-keep-the-repeat-memory-across-read-only-shells-and-match-search-globs-by-path.md) | Accepted. Amends [159](0159-point-a-repeated-read-at-the-entry-that-already-answered-it.md) |
 | 0163 | [Drop the upper-case effort and window pickers](0163-drop-the-upper-case-effort-and-window-pickers.md) | Accepted |
+| 0164 | [Keep the first move of a repeated kind instead of refusing the whole block](0164-keep-the-first-move-of-a-repeated-kind-instead-of-refusing-the-whole-block.md) | Accepted. Amends |
 

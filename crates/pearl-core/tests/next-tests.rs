@@ -5,16 +5,28 @@ use pearl_core::next::split;
 use pearl_gwt::gwt;
 use rstest::rstest;
 
-#[rstest]
-fn given_a_block_with_two_moves_of_one_kind_when_it_is_read_then_no_key_takes_them() {
-    let answer =
-        "done\n\n```next\nleft: the retry loop\nfix: tighten the loop\nfix: drop the loop\n```";
-    let (said, offer) = split(answer);
-    assert!(offer.is_empty(), "a repeated kind was offered: {offer:?}");
-    assert!(
-        said.contains("fix: tighten the loop"),
-        "the block's words were dropped:\n{said}"
-    );
+gwt! {
+    given "a model writes a block that wears one kind twice"
+    when "the answer is read for the moves it offers"
+    then "the first move of that kind keeps its key and the repeat is dropped" {
+        let answer = "done\n\n```next\nleft: the retry loop\nfix: tighten the loop\nfix: drop the loop\ncommit: land the loop\n```";
+        let (said, offer) = split(answer);
+        assert_eq!(said, "done");
+        let kinds: Vec<Option<&str>> = offer.moves.iter().map(|mv| mv.kind).collect();
+        assert_eq!(kinds, vec![Some("fix"), Some("commit")]);
+        assert_eq!(offer.moves[0].said, "tighten the loop");
+    }
+}
+
+gwt! {
+    given "a model writes a block whose repeat is followed by two moves of other kinds"
+    when "the answer is read for the moves it offers"
+    then "three keys are offered and the repeat does not use one of them up" {
+        let answer = "done\n\n```next\nleft: the retry loop\ncheck: write the story\ncheck: run the lanes\ncommit: land the loop\nread: look at the log\n```";
+        let (_, offer) = split(answer);
+        let kinds: Vec<Option<&str>> = offer.moves.iter().map(|mv| mv.kind).collect();
+        assert_eq!(kinds, vec![Some("check"), Some("commit"), Some("read")]);
+    }
 }
 
 #[rstest]

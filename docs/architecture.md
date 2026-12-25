@@ -730,8 +730,9 @@ taking one costs say that cost where the human compares them. A move written
 without a kind leaves the column blank rather than guessing one; a word before a
 colon that is not one of the four is part of the sentence. No two moves in a
 block wear the same kind: two `fix:` offers ask the human to choose between two
-lines the surface draws alike, so a block that repeats a kind is no offer and
-its lines stay in the answer as words. The rounds' own hard-limit continuation
+lines the surface draws alike, and the reading keeps the first move of each kind
+and drops the repeats, so the block still offers its other keys (ADR 164). The
+rounds' own hard-limit continuation
 opens a row only from a block that named its gap.
 
 ### A row is flat, and a line is a repository, branch and optional worktree

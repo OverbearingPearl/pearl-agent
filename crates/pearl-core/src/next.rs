@@ -16,7 +16,9 @@
 //! a row that has nothing left to name has no block to write, so a model that
 //! would pad the block has to name a gap it cannot name. And every move carries
 //! one of four kinds, so three offers are told apart by what taking one costs
-//! rather than by their order.
+//! rather than by their order. A kind the block repeats is read once, on the
+//! first move that wears it: the repeat is dropped, and the block still offers
+//! the keys it got right.
 
 /// The most moves a block may name: the surface has three keys, and a fourth
 /// line in the block is a move with nothing to press.
@@ -129,20 +131,29 @@ fn block(answer: &str) -> Option<(usize, usize, Offer)> {
     let told = lines_of(&answer[body.min(end)..body_end.min(end)]);
     let mut it = told.into_iter();
     let left = left_of(&it.next()?)?;
-    let moves: Vec<Move> = it.map(|line| move_of(&line)).take(MOST).collect();
-    if repeats(&moves) {
-        return None;
-    }
+    let moves: Vec<Move> = apart(it.map(|line| move_of(&line)))
+        .into_iter()
+        .take(MOST)
+        .collect();
     Some((start, end, Offer { left, moves }))
 }
 
-/// Whether two moves wear the same kind: two `fix:` lines ask the human to pick
-/// between offers the surface draws alike, so a block that repeats one is no
-/// offer at all and its lines stay in the answer as words.
-fn repeats(moves: &[Move]) -> bool {
-    KINDS
-        .iter()
-        .any(|kind| moves.iter().filter(|mv| mv.kind == Some(kind)).count() > 1)
+/// One move per kind, in the order the model put them: two offers of one kind
+/// are two lines the surface draws alike, and the human cannot tell which key
+/// costs what. The first line wearing a kind keeps it and the repeats are
+/// dropped -- the block still offers its keys, where refusing it would lose
+/// the moves the model got right to punish the one it wrote twice.
+fn apart(moves: impl Iterator<Item = Move>) -> Vec<Move> {
+    let mut kept: Vec<Move> = Vec::new();
+    for mv in moves {
+        if let Some(kind) = mv.kind
+            && kept.iter().any(|kept| kept.kind == Some(kind))
+        {
+            continue;
+        }
+        kept.push(mv);
+    }
+    kept
 }
 
 /// The gap a block's first line names, if it names one: the text after

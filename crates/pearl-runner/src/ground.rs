@@ -48,8 +48,9 @@ pub fn words(root: &Path, policy: Policy, network: Network) -> String {
         "PEARL's own frame.\n\n",
         "Early on, include one ```plan block: rounds: N, tokens: N, minutes: N.\n\n",
         "When unfinished, end with a ```next block: first line `left:` plus one sentence on ",
-        "what remains, then up to three prioritised moves prefixed `fix:`, `check:`, `read:` or ",
-        "`commit:` (no two of one kind), phrased as statements, never questions. When finished, ",
+        "what remains, then up to three prioritised moves, each prefixed with one of `fix:`, ",
+        "`check:`, `read:` or `commit:` -- one per kind, no kind twice -- phrased as statements, ",
+        "never questions. When finished, ",
         "omit it. End with a reply that calls no tool; that reply is what the human reads."
     );
     format!(
