@@ -548,13 +548,16 @@ async fn given_a_list_of_work_when_it_all_runs_then_the_window_grows_with_the_ro
     let ran = runner.run().await.unwrap();
     assert_eq!(ran, 40, "the second forty rows did not all run");
     let after = grew(before);
-    // The Windows heap rounds each of the many small row allocations up more
+    // A settled row keeps its bounded handover line (ADR 172): about 0.4 KiB
+    // on Unix, and the ceiling allows 1 KiB per row for it on any heap. The
+    // Windows heap rounds each of the many small row allocations up more
     // generously than the Unix allocators do; the promise is still that forty
     // rows cost kilobytes, not the whole transcript.
+    let handovers = 40 * 1024;
     let ceiling = if cfg!(windows) {
-        520 * 1024
+        520 * 1024 + handovers
     } else {
-        400 * 1024
+        400 * 1024 + handovers
     };
     assert!(
         after < ceiling,
