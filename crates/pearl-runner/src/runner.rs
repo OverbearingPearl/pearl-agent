@@ -1487,6 +1487,10 @@ impl<P: Provider + Sync> Runner<P> {
         if let Some(last) = self.request.as_ref().map(|(id, _, _)| *id) {
             self.close_the_row(last)?;
         }
+        // A dispatch batch that settled since the last step owes the default
+        // baseline one continuation. It is idempotent, so running it here and
+        // in `Worker::ready` can only open it once.
+        self.queue.coordinate_dispatches();
         let id = match chosen.or_else(|| self.queue.next_queued()) {
             Some(id) => id,
             None => return Ok(None),
@@ -2124,19 +2128,23 @@ impl<P: Provider + Sync> Runner<P> {
         // Anywhere else -- a default workline forked with `L`, a submodule
         // line, or a row already fanned out -- the text runs as written.
         if workspace.is_none() {
-            let is_split = self
+            let (is_split, is_continuation) = self
                 .queue
                 .get(id)
-                .and_then(|node| node.split_from)
-                .is_some();
+                .map(|node| (node.split_from.is_some(), node.dispatch_continuation))
+                .unwrap_or((false, false));
             let on_default = line
                 .as_ref()
                 .is_some_and(|held| self.queue.line_is_default(held));
             let on_default_baseline =
                 on_default && line.as_ref().is_some_and(|held| held.is_baseline());
+            // A continuation is one-shot: its title repeats the task it
+            // continues, so routing it by name would fan out again instead of
+            // letting its answer choose the next round.
             let repos = pearl_git::worktree::repositories(&base);
             let hits = pearl_git::worktree::named_submodules(&repos, &task_text);
-            if hits.len() >= 2 && on_default_baseline && !is_split {
+            if hits.len() >= 2 && on_default_baseline && !is_split && !is_continuation {
+                let group = NodeId::new();
                 let mut names = Vec::with_capacity(hits.len());
                 for at in &hits {
                     let (name, path) = (repos[*at].0.clone(), repos[*at].1.clone());
@@ -2146,7 +2154,9 @@ impl<P: Provider + Sync> Runner<P> {
                         .filter(|branch| !branch.is_empty())
                         .unwrap_or_else(|| String::from("main"));
                     let (line_id, _) = self.queue.ensure_baseline_line(&name, &repo, &branch, true);
-                    let _ = self.queue.place_split(id, line_id, task_text.clone());
+                    let _ = self
+                        .queue
+                        .place_split(group, id, line_id, task_text.clone());
                     names.push(name);
                 }
                 self.queue.start(id)?;
@@ -2160,7 +2170,8 @@ impl<P: Provider + Sync> Runner<P> {
                 );
                 return Ok(RowStep::Ran(id));
             }
-            if hits.len() == 1 && !is_split && on_default_baseline {
+            if hits.len() == 1 && !is_split && !is_continuation && on_default_baseline {
+                let origin = line.as_ref().map(|held| held.id);
                 let (name, path) = (repos[hits[0]].0.clone(), repos[hits[0]].1.clone());
                 let repo = path.to_string_lossy().to_string();
                 let same = line
@@ -2172,7 +2183,13 @@ impl<P: Provider + Sync> Runner<P> {
                         .filter(|branch| !branch.is_empty())
                         .unwrap_or_else(|| String::from("main"));
                     let (line_id, _) = self.queue.ensure_baseline_line(&name, &repo, &branch, true);
-                    let _ = self.queue.assign_line(id, line_id);
+                    let moved = match origin {
+                        Some(origin) => {
+                            self.queue.dispatch_to_line(id, line_id, origin).map(|_| ())
+                        }
+                        None => self.queue.assign_line(id, line_id),
+                    };
+                    let _ = moved;
                     let _ = self.queue.notice_topic(
                         id,
                         0,
@@ -4320,6 +4337,9 @@ impl<P: Provider + Send + Sync + 'static> Worker for Runner<P> {
     type Error = RunnerError;
 
     fn ready(&self) -> bool {
+        // The dispatcher runs from the idle gate as well as from `step_from`,
+        // so a serving fleet wakes as soon as the last submodule row settles.
+        self.queue.coordinate_dispatches();
         match &self.claims {
             Some(claims) => {
                 // The human can lower or raise the lane count while the
