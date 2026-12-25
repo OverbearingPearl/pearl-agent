@@ -45,7 +45,7 @@ fn same_path(a: &Path, b: &Path) -> bool {
             #[cfg(windows)]
             {
                 let key = |p: &Path| {
-                    p.to_string_lossy()
+                    crate::paths::plain(&p.to_string_lossy())
                         .replace('/', "\\")
                         .trim_end_matches('\\')
                         .to_lowercase()
@@ -1149,7 +1149,7 @@ fn relative_key(value: &str) -> String {
     let value = value.trim_start_matches("./");
     #[cfg(windows)]
     {
-        value.replace('\\', "/").to_lowercase()
+        crate::paths::plain(value).replace('\\', "/").to_lowercase()
     }
     #[cfg(not(windows))]
     {
@@ -1299,6 +1299,14 @@ mod tests {
         assert!(is_or_under("Vendor\\Sub\\src\\lib.rs", "vendor/sub"));
         assert_eq!(relative_key("Vendor\\Sub\\x.rs"), "vendor/sub/x.rs");
         assert_eq!(relative_key("./a/b"), "a/b");
+        assert_eq!(
+            relative_key(r"\\?\C:\Work\Src\Main.rs"),
+            "c:/work/src/main.rs"
+        );
+        assert!(same_path(
+            Path::new(r"\\?\C:\Work\Repo"),
+            Path::new(r"c:/work/repo/")
+        ));
     }
 
     #[cfg(windows)]

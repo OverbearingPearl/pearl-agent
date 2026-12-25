@@ -434,6 +434,16 @@ fn given_a_localized_windows_refusal_when_it_is_read_then_it_is_named() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn given_a_windows_backslash_path_before_a_refusal_when_it_is_read_then_it_is_named() {
+    let said = sandbox::refusal(
+        Policy::WorkspaceWrite,
+        "cmd: C:\\work\\out: Access is denied\n",
+    );
+    assert_eq!(said, Some("Access is denied"));
+}
+
 #[test]
 fn given_a_line_in_the_shells_shape_when_it_is_read_then_the_refusal_is_named() {
     let said = sandbox::refusal(

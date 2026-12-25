@@ -416,7 +416,7 @@ fn diagnostic(line: &str) -> Option<&'static str> {
         .trim_end()
         .strip_suffix(':')?;
     let path = head.split_whitespace().next_back()?;
-    if !(path.contains('.') || path.contains('/')) {
+    if !(path.contains('.') || path.contains('/') || (cfg!(windows) && path.contains('\\'))) {
         return None;
     }
     Some(said)

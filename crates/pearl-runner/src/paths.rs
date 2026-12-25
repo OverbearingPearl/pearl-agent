@@ -19,7 +19,7 @@ pub(crate) fn display(path: &Path) -> String {
 
 /// The same spelling decision as `display`, on text, so the rule can be tested
 /// on every platform that runs the suite.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{rest}")
     } else if let Some(rest) = text.strip_prefix(r"\\?\") {
