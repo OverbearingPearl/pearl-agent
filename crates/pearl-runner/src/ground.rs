@@ -55,7 +55,8 @@ pub fn words(root: &Path, policy: Policy, network: Network) -> String {
         "sentences are translated: a kind written in another language is a move no key offers. ",
         "End with a reply that calls no tool; that reply is what the human reads, and it speaks ",
         "the language the human wrote in, while code, paths, tool arguments and the words a ",
-        "reader matches stay as they are."
+        "reader matches stay as they are. Keep that reply to a few sentences: say what is now ",
+        "true and what the human does next. The rounds are on the surface; do not retell them."
     );
     format!(
         "{}{}{}",

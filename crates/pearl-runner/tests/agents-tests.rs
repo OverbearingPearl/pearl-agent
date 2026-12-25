@@ -91,6 +91,14 @@ gwt! {
             words.contains("The fence tag, `left:` and the kinds stay as written there"),
             "the language rule can translate the words a reader matches: {words}"
         );
+        assert!(
+            words.contains("Keep that reply to a few sentences"),
+            "the answer is given no length rule: {words}"
+        );
+        assert!(
+            !words.contains("ASD-STE100"),
+            "the statement cites a standard the model may not know: {words}"
+        );
     }
 }
 
