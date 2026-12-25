@@ -134,14 +134,17 @@ fn windows_home() -> Option<String> {
 /// Replace a leading home directory with `~`. Matching is case-insensitive
 /// and only fires on a directory boundary, so `C:\Users\Ada2` is not
 /// shortened under `C:\Users\Ada`.
-#[cfg(windows)]
+#[cfg_attr(not(windows), allow(dead_code))]
 fn shorten_with_home(text: &str, home: &str) -> Option<String> {
     let home = home.trim_end_matches(['\\', '/']);
     if home.is_empty() || text.len() < home.len() || !text.is_char_boundary(home.len()) {
         return None;
     }
     let (head, tail) = text.split_at(home.len());
-    if head.to_lowercase() != home.to_lowercase() {
+    // Git Bash and compiler output write `C:/Users/Ada`, while `USERPROFILE`
+    // and `canonicalize` write `C:\Users\Ada`; one path is one path.
+    let folded = |part: &str| part.replace('/', "\\").to_lowercase();
+    if folded(head) != folded(home) {
         return None;
     }
     if tail.is_empty() {
@@ -207,7 +210,7 @@ fn dirty_count(root: &Path) -> Option<usize> {
     )
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::shorten_with_home;
 
