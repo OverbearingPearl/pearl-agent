@@ -47,6 +47,38 @@ pub fn same_repo(a: &str, b: &str) -> bool {
     }
 }
 
+/// The external key that makes one dispatch batch's continuation idempotent.
+fn dispatch_continuation_key(group: NodeId) -> String {
+    format!("dispatch:{group}")
+}
+
+/// The user-facing title of an automatic continuation. Its job is to tell the
+/// model what just finished, which submodule lines ran, and how a further
+/// round is asked for, without changing the static ground prefix every request
+/// shares. Naming the lines matters: the continuation is the only place the
+/// model learns which submodules took part, and a `next` move only fans out
+/// again when it names them.
+fn continuation_title(base: &str, lines: &[String]) -> String {
+    const ROOM: usize = 90;
+    let base = crate::one_line(base);
+    let head: String = base.chars().take(ROOM).collect();
+    let head = head.trim();
+    let ran = if lines.is_empty() {
+        String::from("the submodule rows")
+    } else {
+        format!("the {} submodule rows", lines.join(", "))
+    };
+    if head.is_empty() {
+        format!(
+            "Continue after {ran} settled. Review their results and carry the task forward; end with a next block naming any submodule needed for another round."
+        )
+    } else {
+        format!(
+            "Continue after {ran} settled: {head}. Review their results and carry the task forward; end with a next block naming any submodule needed for another round."
+        )
+    }
+}
+
 /// How many changed paths a row keeps for its report.
 const KEPT_CHANGED_PATHS: usize = 8;
 
@@ -915,20 +947,53 @@ impl Queue {
         Ok(())
     }
 
-    /// Place a row fanned out from `parent` on another line. The split marker
-    /// makes the fan-out one-shot: a split row is never split again even when
-    /// its text still names several submodules.
+    /// Move one default-baseline row onto a submodule baseline and remember
+    /// that the move was dispatched from `origin` (the default baseline line).
+    /// The row is its own dispatch batch, so once it settles the default line
+    /// can open one continuation after it. A fresh batch token is minted each
+    /// time: a retried route never joins the previous batch.
+    pub fn dispatch_to_line(&self, id: NodeId, line: NodeId, origin: NodeId) -> Result<NodeId> {
+        let group = NodeId::new();
+        let mut tree = self.tree();
+        {
+            let read: &Tree = &tree;
+            if !read.lines.iter().any(|held| held.id == line) {
+                return Err(QueueError::Unknown(line));
+            }
+            if !read.lines.iter().any(|held| held.id == origin) {
+                return Err(QueueError::Unknown(origin));
+            }
+            read.node(id)?;
+        }
+        let node = tree.node_mut(id)?;
+        node.line = Some(line);
+        node.dispatch_group = Some(group);
+        node.dispatch_origin = Some(origin);
+        node.dispatch_continuation = false;
+        node.dispatch_continued = false;
+        Ok(group)
+    }
+
+    /// Place a row fanned out from `parent` on another line, as one member of
+    /// `group`. The split marker makes the fan-out one-shot: a split row is
+    /// never split again even when its text still names several submodules.
     pub fn place_split(
         &self,
+        group: NodeId,
         parent: NodeId,
         line: NodeId,
         title: impl Into<String>,
     ) -> Result<(NodeId, Vec<Event>)> {
-        let request = Request::task(title).with_line(line);
-        let (id, events) = self.tree().place(request, Position::Last, Landing::Free)?;
         let mut tree = self.tree();
+        let origin = tree.line_of_node(parent);
+        let request = Request::task(title).with_line(line);
+        // Place and tag under one lock: another lane must never observe the
+        // child queued before it carries its dispatch batch.
+        let (id, events) = tree.place(request, Position::Last, Landing::Free)?;
         if let Some(node) = tree.nodes.get_mut(&id) {
             node.split_from = Some(parent);
+            node.dispatch_group = Some(group);
+            node.dispatch_origin = origin;
             Tree::mark_node_changed(node);
             tree.mark_list_changed();
         }
@@ -1045,6 +1110,18 @@ impl Queue {
         }
         let (id, events) = tree.place(request, position, Landing::Free)?;
         Ok((id, true, events))
+    }
+
+    /// Open the one continuation the default baseline owes after a dispatch
+    /// batch settled. A batch is ready only when every member is settled, its
+    /// line is idle, and every member names the default baseline as its
+    /// origin. The continuation is keyed by the batch token, so calling this
+    /// again (or racing two workers) opens it once; each member carries a
+    /// tombstone so deleting the continuation does not reopen it. A batch
+    /// originating on a submodule line is never continued: only the default
+    /// baseline may start a round.
+    pub fn coordinate_dispatches(&self) -> Vec<NodeId> {
+        self.tree().coordinate_dispatches()
     }
 
     /// Rename a node.
@@ -2346,10 +2423,20 @@ impl Tree {
         let title = request.title;
         let mut node = Node::new(id, Some(line), title.clone());
         node.key = request.key.clone();
-        node.serial = self.stamped();
         if landing == Landing::Held {
             node.held = true;
         }
+        self.insert_built(node, position);
+        Ok((id, vec![Event::Appended { id, title }]))
+    }
+
+    /// Put an already-built row into the tree and the display order. Every
+    /// kind of row -- human, split child, merge row, dispatch continuation --
+    /// is placed here, so serial stamping, focus and invalidation stay in one
+    /// place.
+    fn insert_built(&mut self, mut node: Node, position: Position) -> NodeId {
+        let id = node.id;
+        node.serial = self.stamped();
         self.nodes.insert(id, node);
         match position {
             Position::Now => self.order.insert(0, id),
@@ -2370,7 +2457,134 @@ impl Tree {
             self.focus = Some(id);
         }
         self.mark_list_changed();
-        Ok((id, vec![Event::Appended { id, title }]))
+        id
+    }
+
+    /// Open the one continuation the default baseline owes after a dispatch
+    /// batch settled. Only the launch repository's default baseline may start
+    /// a round: a batch whose origin is a submodule line is ignored, so a
+    /// submodule can never make the first move. The continuation key is the
+    /// idempotence guard; `dispatch_continued` is the tombstone that keeps a
+    /// deleted continuation from being reopened.
+    fn coordinate_dispatches(&mut self) -> Vec<NodeId> {
+        let Some(default) = self.default_line_in() else {
+            return Vec::new();
+        };
+        let Some(default_line) = self.lines.iter().find(|line| line.id == default) else {
+            return Vec::new();
+        };
+        if !default_line.is_baseline() || !self.line_is_default(default_line) {
+            return Vec::new();
+        }
+
+        let mut groups: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+        for id in &self.order {
+            let Some(node) = self.nodes.get(id) else {
+                continue;
+            };
+            if node.dispatch_continuation || node.dispatch_continued {
+                continue;
+            }
+            let Some(group) = node.dispatch_group else {
+                continue;
+            };
+            groups.entry(group).or_default().push(*id);
+        }
+
+        let mut ready: Vec<(u64, NodeId)> = groups
+            .iter()
+            .filter_map(|(group, members)| {
+                for id in members {
+                    let node = self.nodes.get(id)?;
+                    if node.dispatch_origin != Some(default) || !node.is_settled() {
+                        return None;
+                    }
+                    let line = self.line_of_node(*id)?;
+                    if !self.line_idle(line) {
+                        return None;
+                    }
+                }
+                let serial = members
+                    .iter()
+                    .filter_map(|id| self.nodes.get(id).map(|node| node.serial))
+                    .min()
+                    .unwrap_or(0);
+                Some((serial, *group))
+            })
+            .collect();
+        ready.sort_unstable_by_key(|(serial, _)| *serial);
+
+        let mut opened = Vec::new();
+        for (_, group) in ready {
+            let members: Vec<NodeId> = self
+                .order
+                .iter()
+                .copied()
+                .filter(|id| {
+                    self.nodes.get(id).is_some_and(|node| {
+                        !node.dispatch_continuation
+                            && !node.dispatch_continued
+                            && node.dispatch_group == Some(group)
+                    })
+                })
+                .collect();
+            if members.is_empty() {
+                continue;
+            }
+
+            let key = dispatch_continuation_key(group);
+            if self
+                .nodes
+                .values()
+                .any(|node| node.key.as_deref() == Some(key.as_str()))
+            {
+                for id in members {
+                    if let Some(node) = self.nodes.get_mut(&id) {
+                        node.dispatch_continued = true;
+                        Tree::mark_node_changed(node);
+                    }
+                }
+                self.mark_list_changed();
+                continue;
+            }
+
+            let parent = members
+                .iter()
+                .filter_map(|id| self.nodes.get(id).and_then(|node| node.split_from))
+                .find(|parent| self.nodes.contains_key(parent));
+            let anchor = parent.or_else(|| members.first().copied());
+            let base = anchor
+                .and_then(|id| self.nodes.get(&id).map(|node| node.title.clone()))
+                .unwrap_or_default();
+            let mut lines: Vec<String> = members
+                .iter()
+                .filter_map(|id| self.line_of_node(*id))
+                .filter_map(|line| self.lines.iter().find(|held| held.id == line))
+                .map(|line| line.name.clone())
+                .collect();
+            lines.sort();
+            lines.dedup();
+            let id = NodeId::new();
+            let mut node = Node::new(id, Some(default), continuation_title(&base, &lines));
+            node.key = Some(key);
+            node.opened_after = anchor;
+            node.dispatch_group = Some(group);
+            node.dispatch_origin = Some(default);
+            node.dispatch_continuation = true;
+            self.insert_built(
+                node,
+                anchor.map(Position::AfterRow).unwrap_or(Position::Last),
+            );
+            for member in members {
+                if let Some(node) = self.nodes.get_mut(&member) {
+                    node.dispatch_continued = true;
+                    Tree::mark_node_changed(node);
+                }
+            }
+            self.mark_list_changed();
+            opened.push(id);
+        }
+        opened
     }
 
     fn append(&mut self, title: String) -> Result<(NodeId, Vec<Event>)> {
@@ -2450,13 +2664,7 @@ impl Tree {
         let id = NodeId::new();
         let mut node = Node::new(id, Some(host), title);
         node.merge_of = Some(line);
-        node.serial = self.stamped();
-        self.nodes.insert(id, node);
-        self.order.push(id);
-        if self.focus.is_none() && self.focus_line.is_none() {
-            self.focus = Some(id);
-        }
-        self.mark_list_changed();
+        self.insert_built(node, Position::Last);
         Some(id)
     }
 
@@ -3210,6 +3418,24 @@ impl Tree {
         let mut out = std::collections::HashSet::new();
         let mut seen: std::collections::HashSet<NodeId> = std::collections::HashSet::new();
         let mut next = vec![(id, CARRY_HOPS)];
+        // A dispatch continuation reads the submodule rows whose completion
+        // opened it as well as its own default-line history. The group token
+        // names exactly those rows; ordinary rows never take this path.
+        if let Some(group) = self
+            .nodes
+            .get(&id)
+            .filter(|node| node.dispatch_continuation)
+            .and_then(|node| node.dispatch_group)
+        {
+            for held in &self.order {
+                if let Some(node) = self.nodes.get(held)
+                    && node.dispatch_group == Some(group)
+                    && !node.dispatch_continuation
+                {
+                    next.push((*held, CARRY_HOPS));
+                }
+            }
+        }
         while let Some((row, hops)) = next.pop() {
             if !seen.insert(row) {
                 continue;

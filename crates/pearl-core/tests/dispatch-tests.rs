@@ -1,0 +1,263 @@
+//! Stories for line-to-line dispatch and the default baseline's automatic
+//! continuation (ping-pong). A fan-out or a one-submodule move records the
+//! dispatch batch it belongs to; when every member of a default-originated
+//! batch has settled and its line is idle, the default baseline opens exactly
+//! one continuation. A submodule-originated batch never starts a round.
+
+use pearl_core::{NodeId, NodeState, Queue};
+
+fn superproject() -> (Queue, NodeId, NodeId, NodeId) {
+    let q = Queue::new();
+    q.set_default_line("/repo", "/repo", "main", "abc");
+    let (tokenizer, _) = q.ensure_baseline_line("tokenizer", "/repo/vendored/tks", "main", true);
+    let (parser, _) = q.ensure_baseline_line("parser", "/repo/deps/parser", "main", true);
+    let default = q.default_line();
+    (q, default, tokenizer, parser)
+}
+
+fn settle(q: &Queue, id: NodeId) {
+    q.start(id).unwrap();
+    q.complete(id, "settled").unwrap();
+}
+
+/// A default-baseline row that fanned out onto both submodule baselines.
+fn fanned_out() -> (Queue, NodeId, NodeId, NodeId, NodeId, NodeId, NodeId) {
+    let (q, default, tokenizer, parser) = superproject();
+    let (parent, _) = q.append("sync tokenizer with parser");
+    q.start(parent).unwrap();
+    q.complete(parent, "split into 2 submodule lines").unwrap();
+    let group = NodeId::new();
+    let (a, _) = q
+        .place_split(group, parent, tokenizer, "sync tokenizer with parser")
+        .unwrap();
+    let (b, _) = q
+        .place_split(group, parent, parser, "sync tokenizer with parser")
+        .unwrap();
+    (q, default, tokenizer, parser, parent, a, b)
+}
+
+#[test]
+fn given_a_fan_out_when_one_member_is_still_queued_then_the_default_baseline_waits() {
+    let (q, _default, _tokenizer, _parser, _parent, a, b) = fanned_out();
+    assert!(
+        q.coordinate_dispatches().is_empty(),
+        "a continuation opened before the fan-out members ran"
+    );
+
+    settle(&q, a);
+    assert!(
+        q.coordinate_dispatches().is_empty(),
+        "a continuation opened while another member was still queued"
+    );
+
+    settle(&q, b);
+    let opened = q.coordinate_dispatches();
+    assert_eq!(opened.len(), 1, "the settled batch owed one continuation");
+}
+
+#[test]
+fn given_a_settled_fan_out_when_coordinated_then_one_continuation_lands_on_the_default_baseline() {
+    let (q, default, _tokenizer, _parser, parent, a, b) = fanned_out();
+    settle(&q, a);
+    settle(&q, b);
+
+    let opened = q.coordinate_dispatches();
+    assert_eq!(opened.len(), 1);
+    let id = opened[0];
+    let row = q.get(id).unwrap();
+    assert_eq!(
+        row.line,
+        Some(default),
+        "the continuation left the default line"
+    );
+    assert!(row.dispatch_continuation);
+    assert_eq!(row.dispatch_group, q.get(a).unwrap().dispatch_group);
+    assert_eq!(row.dispatch_origin, Some(default));
+    assert_eq!(row.opened_after, Some(parent));
+    let key = format!("dispatch:{}", row.dispatch_group.unwrap());
+    assert_eq!(row.key.as_deref(), Some(key.as_str()));
+    assert!(
+        row.title.contains("tokenizer") && row.title.contains("parser"),
+        "the continuation did not say which submodule lines ran: {}",
+        row.title
+    );
+    assert!(
+        row.title.contains("next block"),
+        "the continuation did not tell the model how another round is asked for: {}",
+        row.title
+    );
+    assert!(q.get(a).unwrap().dispatch_continued);
+    assert!(q.get(b).unwrap().dispatch_continued);
+}
+
+#[test]
+fn given_a_continuation_already_open_when_coordinated_again_then_it_is_not_duplicated() {
+    let (q, _default, _tokenizer, _parser, _parent, a, b) = fanned_out();
+    settle(&q, a);
+    settle(&q, b);
+    assert_eq!(q.coordinate_dispatches().len(), 1);
+    let before = q.len();
+    assert!(
+        q.coordinate_dispatches().is_empty(),
+        "a second pass opened a duplicate continuation"
+    );
+    assert_eq!(q.len(), before, "the queue grew on an idempotent pass");
+}
+
+#[test]
+fn given_a_deleted_continuation_when_coordinated_again_then_the_tombstone_keeps_it_closed() {
+    let (q, _default, _tokenizer, _parser, _parent, a, b) = fanned_out();
+    settle(&q, a);
+    settle(&q, b);
+    let continuation = q.coordinate_dispatches()[0];
+    q.cancel(continuation).unwrap();
+    q.withdraw(continuation).unwrap();
+
+    assert!(
+        q.coordinate_dispatches().is_empty(),
+        "deleting the continuation made the default baseline open it again"
+    );
+    assert!(q.get(a).unwrap().dispatch_continued);
+    assert!(q.get(b).unwrap().dispatch_continued);
+}
+
+#[test]
+fn given_a_submodule_origin_batch_when_settled_then_the_default_baseline_does_not_continue() {
+    let (q, _default, tokenizer, parser) = superproject();
+    let (parent, _) = q.append("submodule-side fan-out");
+    q.assign_line(parent, tokenizer).unwrap();
+    q.start(parent).unwrap();
+    q.complete(parent, "split from a submodule").unwrap();
+    let group = NodeId::new();
+    let (child, _) = q
+        .place_split(group, parent, parser, "submodule-side fan-out")
+        .unwrap();
+    settle(&q, child);
+
+    assert!(
+        q.coordinate_dispatches().is_empty(),
+        "a submodule-originated batch made the default baseline move"
+    );
+}
+
+#[test]
+fn given_a_mixed_origin_batch_when_settled_then_the_default_baseline_does_not_continue() {
+    let (q, default, tokenizer, parser) = superproject();
+    let (parent, _) = q.append("mixed batch");
+    q.start(parent).unwrap();
+    q.complete(parent, "split").unwrap();
+    let group = NodeId::new();
+    let (a, _) = q
+        .place_split(group, parent, tokenizer, "mixed batch")
+        .unwrap();
+    let (b, _) = q.place_split(group, parent, parser, "mixed batch").unwrap();
+    // Forge one member as if a submodule had originated it.
+    // (Queue exposes no such path; the coordinator must still refuse it.)
+    let mut snap: serde_json::Value = serde_json::from_str(&q.snapshot()).unwrap();
+    let b_text = b.to_string();
+    for node in snap["nodes"].as_object_mut().unwrap().values_mut() {
+        if node["id"].as_str() == Some(b_text.as_str()) {
+            node["dispatch_origin"] = serde_json::Value::String(tokenizer.to_string());
+        }
+    }
+    q.restore(&snap.to_string()).unwrap();
+    settle(&q, a);
+    settle(&q, b);
+
+    assert!(
+        q.coordinate_dispatches().is_empty(),
+        "a batch with a submodule origin continued anyway"
+    );
+    assert_eq!(q.default_line(), default);
+}
+
+#[test]
+fn given_a_single_submodule_move_when_it_settles_then_the_default_baseline_continues() {
+    let (q, default, tokenizer, _parser) = superproject();
+    let (id, _) = q.append("fix vendored/tks/src/lib.rs");
+    let group = q.dispatch_to_line(id, tokenizer, default).unwrap();
+    assert_eq!(q.line_of(id), Some(tokenizer));
+    assert_eq!(q.get(id).unwrap().dispatch_group, Some(group));
+    assert_eq!(q.get(id).unwrap().dispatch_origin, Some(default));
+
+    settle(&q, id);
+    let opened = q.coordinate_dispatches();
+    assert_eq!(opened.len(), 1, "the single move owed one continuation");
+    let row = q.get(opened[0]).unwrap();
+    assert_eq!(row.line, Some(default));
+    assert_eq!(row.opened_after, Some(id));
+    assert!(row.title.contains("tokenizer"), "{}", row.title);
+}
+
+#[test]
+fn given_a_failed_member_when_the_batch_is_settled_then_the_default_baseline_still_reviews_it() {
+    let (q, _default, _tokenizer, _parser, _parent, a, b) = fanned_out();
+    settle(&q, a);
+    q.start(b).unwrap();
+    q.fail(b, "boom").unwrap();
+    assert_eq!(q.get(b).unwrap().state, NodeState::Failed);
+
+    let opened = q.coordinate_dispatches();
+    assert_eq!(
+        opened.len(),
+        1,
+        "a failed submodule row stranded the default line"
+    );
+}
+
+#[test]
+fn given_a_continuation_when_its_context_is_read_then_it_includes_the_submodule_rows() {
+    let (q, _default, _tokenizer, _parser, parent, a, b) = fanned_out();
+    settle(&q, a);
+    settle(&q, b);
+    let continuation = q.coordinate_dispatches()[0];
+
+    let allowed = q.context_tasks(continuation);
+    assert!(
+        allowed.contains(&a.to_string()),
+        "the first member was not carried"
+    );
+    assert!(
+        allowed.contains(&b.to_string()),
+        "the second member was not carried"
+    );
+    assert!(
+        allowed.contains(&parent.to_string()),
+        "the parent was not carried"
+    );
+    assert!(allowed.contains(&continuation.to_string()));
+
+    let ordinary = q.context_tasks(parent);
+    assert!(
+        !ordinary.contains(&a.to_string()) && !ordinary.contains(&b.to_string()),
+        "an ordinary default-line row read the submodule lines"
+    );
+}
+
+#[test]
+fn given_a_snapshot_before_continuation_when_restored_then_the_round_opens_exactly_once() {
+    let (q, _default, _tokenizer, _parser, _parent, a, b) = fanned_out();
+    settle(&q, a);
+    settle(&q, b);
+    let snap = q.snapshot();
+
+    let restored = Queue::new();
+    restored.restore(&snap).unwrap();
+    assert_eq!(restored.coordinate_dispatches().len(), 1);
+    assert!(restored.coordinate_dispatches().is_empty());
+}
+
+#[test]
+fn given_a_snapshot_after_continuation_when_restored_then_it_is_not_reopened() {
+    let (q, _default, _tokenizer, _parser, _parent, a, b) = fanned_out();
+    settle(&q, a);
+    settle(&q, b);
+    assert_eq!(q.coordinate_dispatches().len(), 1);
+    let snap = q.snapshot();
+
+    let restored = Queue::new();
+    restored.restore(&snap).unwrap();
+    let before = restored.len();
+    assert!(restored.coordinate_dispatches().is_empty());
+    assert_eq!(restored.len(), before);
+}

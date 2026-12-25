@@ -417,6 +417,25 @@ pub struct Node {
     /// is never split again even if its text still names other submodules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split_from: Option<NodeId>,
+    /// One dispatch batch: every row placed on a submodule baseline by one
+    /// default-baseline task carries the same token. It is not a row id: a
+    /// retried task starts a fresh batch rather than joining the old one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispatch_group: Option<NodeId>,
+    /// The default baseline line that dispatched this row. Persisted separately
+    /// from `line` because a one-submodule move carries the row off the default
+    /// baseline while its continuation still belongs there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispatch_origin: Option<NodeId>,
+    /// A row PEARL opened on the default baseline after a dispatch batch
+    /// settled. One-shot: its own title never auto-routes, so the next round
+    /// starts only from the `next` move its answer names.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub dispatch_continuation: bool,
+    /// Set on every member of a dispatch batch once its continuation has been
+    /// opened, so a human deleting that row cannot make PEARL open it again.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub dispatch_continued: bool,
     /// The row on another line whose answer this row was opened to carry: a
     /// pointer, not a copy. The source row keeps its own line, its answer and
     /// its worktree, and `context_tasks` follows this link so the carrier can
@@ -495,6 +514,10 @@ impl Node {
             handover: None,
             opened_after: None,
             split_from: None,
+            dispatch_group: None,
+            dispatch_origin: None,
+            dispatch_continuation: false,
+            dispatch_continued: false,
             carried_from: None,
             carried_rev: None,
             resolve: false,
