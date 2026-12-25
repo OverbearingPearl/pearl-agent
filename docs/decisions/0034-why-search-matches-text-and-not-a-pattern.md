@@ -4,7 +4,7 @@ Date: 2026-11-27
 
 ## Status
 
-Accepted
+Accepted, amended by [166](0166-why-search-stays-text-and-ripgrep-stays-in-the-shell.md)
 
 ## Context
 
@@ -69,7 +69,9 @@ command. The row names the act — `search ^fn`, `read src/x.rs:1200-1399`
 The 65 expressions in that log do not all fit. `^\s*//` and `25\.` still
 go through the shell, and pay for it. A regex engine would close that
 gap and is the obvious next step; it is a dependency, so it is a question
-for the human rather than a change a run makes on its own.
+for the human rather than a change a run makes on its own. The human was
+asked, and [166](0166-why-search-stays-text-and-ripgrep-stays-in-the-shell.md)
+answers no: the gap stays, and so does the refusal.
 
 Cost: a second matching semantics in the product — text here, regex in
 the shell — and a refusal the model has to read and act on. Two tools to

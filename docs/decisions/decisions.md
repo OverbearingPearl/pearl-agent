@@ -33,7 +33,7 @@
 | 0031 | [Why pearl's own state is not part of a baseline](0031-why-pearl-s-own-state-is-not-part-of-a-baseline.md) | Amended by ADR 46 |
 | 0032 | [Why a before-image waits on disk](0032-why-a-before-image-waits-on-disk.md) | Accepted. Amended by [66](0066-why-the-row-is-the-unit-of-undo.md): |
 | 0033 | [Why a snapshot carries the list and not the work](0033-why-a-snapshot-carries-the-list-and-not-the-work.md) | Accepted |
-| 0034 | [Why search matches text and not a pattern](0034-why-search-matches-text-and-not-a-pattern.md) | Accepted |
+| 0034 | [Why search matches text and not a pattern](0034-why-search-matches-text-and-not-a-pattern.md) | Accepted, amended by [166](0166-why-search-stays-text-and-ripgrep-stays-in-the-shell.md) |
 | 0035 | [Why an unchanged file is recognised by its timestamp](0035-why-an-unchanged-file-is-recognised-by-its-timestamp.md) | Accepted |
 | 0036 | [Why an older tool output is a line and not a summary](0036-why-an-older-tool-output-is-a-line-and-not-a-summary.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
 | 0037 | [Why the fold point is three eighths of the window](0037-why-the-fold-point-is-three-eighths-of-the-window.md) | Superseded by [121](0121-why-the-prompt-is-short-and-the-workspace-single.md). |
@@ -162,4 +162,5 @@
 | 0163 | [Drop the upper-case effort and window pickers](0163-drop-the-upper-case-effort-and-window-pickers.md) | Accepted |
 | 0164 | [Keep the first move of a repeated kind instead of refusing the whole block](0164-keep-the-first-move-of-a-repeated-kind-instead-of-refusing-the-whole-block.md) | Accepted. Amends |
 | 0165 | [Why a forked line carries the history it was forked from](0165-why-a-forked-line-carries-the-history-it-was-forked-from.md) | Accepted. Amends |
+| 0166 | [Why search stays text and ripgrep stays in the shell](0166-why-search-stays-text-and-ripgrep-stays-in-the-shell.md) | Accepted |
 
