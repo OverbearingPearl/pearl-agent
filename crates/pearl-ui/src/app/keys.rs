@@ -463,8 +463,8 @@ impl App {
                     .unwrap_or_else(|| self.settings.endpoint());
                 let house = pearl_settings::catalog::house_of(&house).unwrap_or(house);
                 if pearl_balance::supports(&house) {
-                    if let Some(signal) = &self.balance_signal {
-                        signal.request();
+                    if self.balance_signal.is_some() {
+                        self.request_balance(now_millis());
                         self.notice = Some(String::from("balance: asking again"));
                     }
                 } else {

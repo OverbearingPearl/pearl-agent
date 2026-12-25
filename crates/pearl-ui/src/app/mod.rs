@@ -25,6 +25,11 @@ use pearl_tools::Scope;
 /// task become one question instead of one question per round.
 const SPEND_SETTLE_MS: i64 = 500;
 
+/// How long a balance ask keeps one slow wake alive while the fetcher works
+/// in another task. Long enough for a round trip, short enough that a stalled
+/// ask parks the surface instead of ticking forever.
+const BALANCE_ASK_WINDOW_MS: i64 = 3_000;
+
 /// One key, one row, one sentence. The bottom row and the key screen are two
 /// views of this table, so a key named in one is named in the other and a key
 /// whose job changes changes it in both. `row` is `None` when a contextual
@@ -1301,6 +1306,13 @@ pub struct App {
     /// When the newest bill landed, while its burst of rounds is still
     /// settling. Half a second of quiet is what turns a spend into a question.
     bill_at: std::cell::Cell<Option<i64>>,
+    /// When a balance ask's wait ends; zero when none is outstanding. A
+    /// fetch runs in another task, so the loop keeps one slow wake alive to
+    /// paint the answer without waiting for the next key.
+    balance_ask_until: std::cell::Cell<i64>,
+    /// The slot contents when that ask went out, so a landed answer ends the
+    /// wait at once instead of ticking to the deadline.
+    balance_ask_seen: std::cell::RefCell<Option<(String, BalanceState, i64)>>,
     /// A rate card pinned by the caller, used as-is. A test pins one; the
     /// product does not -- it loads the whole snapshot with `with_cards` and
     /// lets the selected row pick the card at draw time.
@@ -1500,6 +1512,8 @@ impl App {
             balance_at: None,
             bills_seen: std::cell::Cell::new(None),
             bill_at: std::cell::Cell::new(None),
+            balance_ask_until: std::cell::Cell::new(0),
+            balance_ask_seen: std::cell::RefCell::new(None),
             rate: None,
             cards: Vec::new(),
             card_index: std::cell::RefCell::new(None),
@@ -1551,6 +1565,12 @@ impl App {
     /// the event loop's tick.
     pub fn busy(&self) -> bool {
         self.queue.moving()
+    }
+
+    /// Whether a bill landed inside its settle window and the balance ask is
+    /// still owed. The loop keeps one delayed tick alive until it is paid.
+    pub fn balance_waiting(&self) -> bool {
+        self.bill_at.get().is_some()
     }
 
     /// Share the runner's reading of the window.
@@ -1611,11 +1631,50 @@ impl App {
         if let Some(at) = self.bill_at.get() {
             if now.saturating_sub(at) >= SPEND_SETTLE_MS {
                 self.bill_at.set(None);
-                if let Some(signal) = &self.balance_signal {
-                    signal.request();
-                }
+                self.request_balance(now);
             }
         }
+    }
+
+    /// Ask the driver for a fresh balance. The ask itself lives in a shared
+    /// signal; when a slot exists for the answer, remember what it held so the
+    /// loop can keep one slow wake alive until a new reading lands.
+    pub fn request_balance(&self, now: i64) {
+        let Some(signal) = &self.balance_signal else {
+            return;
+        };
+        signal.request();
+        let Some(slot) = &self.balance_slot else {
+            return;
+        };
+        *self.balance_ask_seen.borrow_mut() =
+            slot.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        self.balance_ask_until
+            .set(now.saturating_add(BALANCE_ASK_WINDOW_MS));
+    }
+
+    /// Whether an unanswered balance ask is still worth a wake. A changed
+    /// slot ends the wait early; an answer that never comes gives up at the
+    /// deadline, after which an idle screen parks again.
+    pub fn balance_listening(&self, now: i64) -> bool {
+        let until = self.balance_ask_until.get();
+        if until == 0 {
+            return false;
+        }
+        if now >= until {
+            self.balance_ask_until.set(0);
+            return false;
+        }
+        let Some(slot) = &self.balance_slot else {
+            self.balance_ask_until.set(0);
+            return false;
+        };
+        let landed = slot.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if landed != *self.balance_ask_seen.borrow() {
+            self.balance_ask_until.set(0);
+            return false;
+        }
+        true
     }
 
     /// Pin one rate card, used as-is regardless of the selected row. The

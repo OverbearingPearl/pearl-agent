@@ -877,6 +877,26 @@ prices nothing (ADR 175). The status line holds its exact spend text for the
 current whole second; the next second, a new bill or a card refresh recomputes
 it.
 
+### The snapshot reuses its documents and an idle screen parks
+
+The live feed the runner's `surface` tool reads used to copy the whole report
+and list on every drawn frame, and `HostAdapter::moving` returned `true`, so
+an idle screen woke every 33 ms to redraw an unchanged page and republish the
+same 40 KB answer. The feed now holds the frame, report and list as `Arc`
+strings: a frame that changed nothing shares the report and list behind it,
+and text is materialized only when a task reads a part. Flattening the report
+is keyed on the laid-out row `Arc` and the width, and one formatter serves
+both `snapshot_text` and the feed (ADR 176).
+
+The loop parks in the terminal reader whenever nothing can change without a
+key: `HostAdapter::moving` is a stop, a moving queue, a live flash, an
+unsettled bill or an unanswered balance ask. A running row keeps the 33 ms
+busy tick, while a flash or a balance answer keeps a single one-second wake.
+A balance ask records the slot contents and a three-second deadline, so an
+answer that lands while idle is painted without a key and a stalled fetch
+parks again. The place read still runs off the loop; its result is taken on
+the next frame rather than through a throwaway runtime's waker.
+
 ### Selection is the terminal's
 
 Pearl takes the mouse only for the wheel. Mouse capture is enabled so a roll

@@ -851,3 +851,39 @@ fn given_a_long_ledger_with_many_cards_when_the_status_row_is_redrawn_then_the_b
         "ten explicit window readings cloned or priced the ledger again: {spent} allocations"
     );
 }
+
+#[rstest]
+fn given_a_long_answer_on_the_glass_when_the_same_frame_is_published_again_then_the_feed_does_not_copy_it()
+ {
+    let _log = alone();
+    let queue = pearl_core::Queue::new();
+    let (id, _) = queue.append("summarize the project");
+    queue.start(id).unwrap();
+    let answer = "a paragraph of the answer, long enough to wrap more than once. ".repeat(500);
+    queue.complete(id, &answer).unwrap();
+    let app = pearl_ui::App::new(queue);
+
+    let mut terminal = pearl_ui::test_terminal(140, 32);
+    terminal
+        .draw(|frame| pearl_ui::draw_for_test(&app, frame))
+        .expect("draw");
+    let buffer = terminal.backend().buffer();
+    let feed = pearl_ui::SurfaceFeed::new();
+    feed.publish(&app, buffer);
+    let report = feed.read("report").unwrap();
+    assert!(
+        report.len() > 30_000,
+        "the long answer did not reach the feed's report: {} bytes",
+        report.len()
+    );
+
+    let before = asked();
+    for _ in 0..10 {
+        feed.publish(&app, buffer);
+    }
+    let spent = asked() - before;
+    assert!(
+        spent < 60,
+        "ten idle publishes copied the report or list again: {spent} allocations"
+    );
+}

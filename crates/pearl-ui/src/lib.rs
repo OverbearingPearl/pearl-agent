@@ -351,7 +351,14 @@ pub fn run_with_stop(
     let place_thread = {
         let slot = slot.clone();
         let stop = stop.clone();
-        let waker = pearl_terminal::Runtime::new().waker();
+        // `pearl-tui` owns the loop's own `Runtime` and does not hand its waker
+        // out, so a fresh `Runtime::new().waker()` here would send to a channel
+        // that was dropped with the temporary and wake nobody. The place read
+        // stays off the loop's thread; its answer lands in the slot and is
+        // taken on the next frame (a key, a tick while work moves, or the one
+        // tick that clears a flash). An idle surface parks and reads the place
+        // when the person next presses a key, which is the first moment it can
+        // be acted on.
         let workspace = app.workspace.clone();
         let policy = app.policy;
         let net = app.net;
@@ -375,7 +382,6 @@ pub fn run_with_stop(
                     if described != last {
                         last = described.clone();
                         *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(described);
-                        waker.wake();
                     }
                     tick = tick.wrapping_add(1);
                     for _ in 0..40 {
@@ -408,6 +414,28 @@ pub fn run_with_stop(
     }
     done(app);
     result
+}
+
+/// Whether the loop must keep waking on its own: a row is moving, the surface
+/// is stopping, a change flash still has to be erased after its second, or a
+/// spend has not yet settled into a balance ask. An idle screen asks for no
+/// tick at all and parks in the terminal's reader.
+fn surface_moving(app: &App) -> bool {
+    app.stopping
+        || app.queue.moving()
+        || app.flash.active().is_some()
+        || app.balance_waiting()
+        || app.balance_listening(app::now_millis())
+}
+
+/// How far apart the self-driven wakes are. Moving work wants the busy rate;
+/// a lone flash or an unsettled spend needs only one wake after its window.
+fn surface_tick(app: &App) -> Duration {
+    if app.stopping || app.queue.moving() {
+        pearl_tui::BUSY_TICK
+    } else {
+        Duration::from_secs(1)
+    }
 }
 
 /// The product side of the generic host loop: draws the PEARL surface, takes
@@ -485,15 +513,11 @@ where
     }
 
     fn moving(&self) -> bool {
-        true
+        surface_moving(self.app)
     }
 
     fn tick(&self) -> Duration {
-        if self.app.stopping || self.app.queue.moving() {
-            pearl_tui::BUSY_TICK
-        } else {
-            Duration::from_secs(1)
-        }
+        surface_tick(self.app)
     }
 
     fn caret(&self) -> Option<SetCursorStyle> {
@@ -545,4 +569,94 @@ where
 /// Draw one frame, for the stories that need a real frame rather than text.
 pub fn draw_for_test(app: &App, frame: &mut ratatui::Frame) {
     draw(app, frame);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pearl_core::Queue;
+
+    #[test]
+    fn given_an_idle_screen_when_the_loop_asks_whether_to_tick_then_it_parks() {
+        let mut app = App::new(Queue::new());
+        assert!(!surface_moving(&app), "an idle screen must park");
+
+        app.flash.flash("model");
+        assert!(surface_moving(&app), "a flash must get its clearing tick");
+        assert_eq!(surface_tick(&app), Duration::from_secs(1));
+    }
+
+    #[test]
+    fn given_a_running_row_or_a_stop_when_the_loop_asks_whether_to_tick_then_it_draws_at_the_busy_rate()
+     {
+        let queue = Queue::new();
+        let (id, _) = queue.append("work");
+        queue.start(id).unwrap();
+        let app = App::new(queue);
+        assert!(surface_moving(&app), "a running row must tick");
+        assert_eq!(surface_tick(&app), pearl_tui::BUSY_TICK);
+
+        let mut stopping = App::new(Queue::new());
+        stopping.stopping = true;
+        assert!(surface_moving(&stopping), "a stopping surface must tick");
+        assert_eq!(surface_tick(&stopping), pearl_tui::BUSY_TICK);
+    }
+
+    #[test]
+    fn given_a_bill_inside_its_settle_window_when_the_loop_asks_then_one_delayed_tick_stays_alive()
+    {
+        let app = App::new(Queue::new());
+        let now = 1_000_000;
+        app.balance_on_spend(now);
+        app.gauge.charge_for_model(
+            pearl_cost::Cost::round(1_000_000, 0, 0),
+            now,
+            "deepseek",
+            "deepseek-chat",
+        );
+        app.balance_on_spend(now + 1);
+        assert!(app.balance_waiting());
+        assert!(surface_moving(&app));
+        assert_eq!(surface_tick(&app), Duration::from_secs(1));
+
+        app.balance_on_spend(now + 501);
+        assert!(!app.balance_waiting());
+        assert!(!surface_moving(&app));
+    }
+
+    #[test]
+    fn given_an_unanswered_balance_ask_when_the_loop_asks_then_it_stays_awake_until_the_slot_moves()
+    {
+        let slot: BalanceSlot = Arc::new(Mutex::new(None));
+        let app = App::new(Queue::new())
+            .with_balance_slot(slot.clone())
+            .with_balance_signal(pearl_balance::Signal::default());
+        let now = app::now_millis();
+        app.request_balance(now);
+        assert!(app.balance_listening(now), "the ask must keep a wake alive");
+        assert!(surface_moving(&app));
+        assert_eq!(surface_tick(&app), Duration::from_secs(1));
+
+        *slot.lock().unwrap() = Some((
+            String::from("deepseek"),
+            BalanceState::Ready(pearl_balance::Balance::new("deepseek", "10.00", "CNY")),
+            now + 1,
+        ));
+        assert!(
+            !surface_moving(&app),
+            "a landed reading must end the wait without another key"
+        );
+    }
+
+    #[test]
+    fn given_an_ask_that_never_lands_when_the_deadline_passes_then_the_surface_parks() {
+        let slot: BalanceSlot = Arc::new(Mutex::new(None));
+        let app = App::new(Queue::new())
+            .with_balance_slot(slot)
+            .with_balance_signal(pearl_balance::Signal::default());
+        app.request_balance(1_000);
+        assert!(app.balance_listening(1_500));
+        assert!(!app.balance_listening(4_001));
+        assert!(!app.balance_listening(4_002));
+    }
 }

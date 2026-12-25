@@ -26,6 +26,19 @@ fn main() {
     report("surface_spend_exact", ROUNDS, || {
         let _ = app.spend_items_at(now_ms());
     });
+    // The frame the loop draws once per tick is published to the feed for the
+    // runner's `surface` tool. On a screen where nothing moved, the frame is
+    // rebuilt but the report and list behind it are the same documents.
+    let mut terminal = pearl_ui::test_terminal(140, 32);
+    terminal
+        .draw(|frame| pearl_ui::draw_for_test(&app, frame))
+        .expect("draw");
+    let buffer = terminal.backend().buffer();
+    let feed = pearl_ui::SurfaceFeed::new();
+    feed.publish(&app, buffer);
+    report("surface_feed_publish", ROUNDS, || {
+        feed.publish(&app, buffer);
+    });
 }
 
 /// A working list with sixty bills on the live row, a forty-kilobyte report,
@@ -54,9 +67,7 @@ fn ledger_app() -> App {
         } else {
             String::from("done")
         };
-        if n + 1 < 40 {
-            queue.complete(id, text).unwrap();
-        }
+        queue.complete(id, text).unwrap();
         newest = Some(id);
     }
     let app = App::new(queue)

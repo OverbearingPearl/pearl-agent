@@ -695,6 +695,14 @@ the queue for the focused task, tail-first, so the human reads the work while
 shaping the next task. A badge says a task settled; the report says what came of
 it.
 
+### Surface feed
+
+The last frame the loop drew, with the whole report and list behind it, for
+the runner's `surface` tool and the replay stories. A frame that changed
+nothing shares the report and list by handle, so publishing it copies only
+the frame; an idle screen draws no frames at all until a key or a pending
+wake.
+
 ### Scope
 
 What discovery may find in the workspace: git's ignored paths and the build

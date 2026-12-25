@@ -171,5 +171,6 @@
 | 0172 | [Hand a finished row its names and what it established](0172-hand-a-finished-row-its-names-and-what-it-established.md) | Accepted. Amends [124](0124-why-a-row-states-a-price-without-a-gate.md) and |
 | 0173 | [Give a row its own tree's instructions and keep nested checkouts out of the launch ground](0173-give-a-row-its-own-tree-s-instructions-and-keep-nested-checkouts-out-of-the-launch-ground.md) | Accepted. Amends [157](0157-keep-commit-messages-and-instructions-off-hidden-model-calls-and-off-the-repeated-prompt.md) |
 | 0174 | [Read the launch tree once before the first frame](0174-read-the-launch-tree-once-before-the-first-frame.md) | Accepted. Extends [167](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md) |
-| 0175 | [Price each bill once and hold the spend line for a second](0175-price-each-bill-once-and-hold-the-spend-line-for-a-second.md) | Accepted |
+| 0175 | [Price each bill once and hold the spend line for a second](0175-price-each-bill-once-and-hold-the-spend-line-for-a-second.md) | Accepted. Extends [98](0098-why-money-on-the-status-line-names-an-interval.md) and |
+| 0176 | [Share the snapshot's documents and let an idle screen park](0176-share-the-snapshot-s-documents-and-let-an-idle-screen-park.md) | Accepted. |
 

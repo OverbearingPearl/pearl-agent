@@ -247,27 +247,42 @@ host and optimized build as the rest of this page. The live log is the
 append-only `pearl-log.jsonl` after the release, not the smaller copy the
 earlier sections used; its byte count is stated with every startup reading.
 
-### Surface pricing and the spend meter
+### Surface pricing, the spend meter and the feed
 
     cargo bench -p pearl-ui --bench surface-pricing
 
 | Reading | `v0.16.0` | After | Change |
 |---|---|---|---|
-| `surface_ledger_screen` | 1,584,975 ns | 62,363 ns | -96.1% (25.4x faster) |
-| `surface_report_lines` | 25,576 ns | 5,815 ns | -77.3% (4.4x faster) |
-| `surface_spend_exact` | 1,462,340 ns | 202,022 ns | -86.2% (7.2x faster) |
+| `surface_ledger_screen` | 1,545,840 ns | 52,013 ns | -96.6% (29.7x faster) |
+| `surface_report_lines` | 25,500 ns | 5,928 ns | -76.8% (4.3x faster) |
+| `surface_spend_exact` | 1,479,043 ns | 199,072 ns | -86.5% (7.4x faster) |
+| `surface_feed_publish` | 27,835 ns | 11,650 ns | -58.1% (2.4x faster) |
 
-Workload: 140x32, 40 rows with 60 bills each, a 40 KB report on the live row,
-459 rate cards and 8,869 gauge bills; medians of three runs on macOS arm64
-(Apple M4 10-core, 16 GB), `cargo bench` optimized profile.
-`surface_spend_exact` calls the uncached `spend_items_at`; the draw path uses
-the per-second cached meter and is included in the screen row. Before this
-pass the screen was dominated by the status line repricing all 8,869 bills on
-every frame; after it the screen sits near the cost of drawing the 40 KB report
-itself.
+Workload: 140x32, 40 rows with 60 bills each, a 40 KB report on the focused
+row, 459 rate cards and 8,869 gauge bills; medians of three runs on macOS
+arm64 (Apple M4 10-core, 16 GB), `cargo bench` optimized profile, 2026-12-25.
+The bench's focused row was still running without its answer when the first
+`v0.16.0` comparison was taken, so the 40 KB report never reached the feed;
+that workload bug is fixed here and both columns were re-measured with the
+corrected bench. `surface_spend_exact` calls the uncached `spend_items_at`;
+the draw path uses the per-second cached meter and is included in the screen
+row. `surface_feed_publish` draws once at 140x32 and publishes the same
+buffer to a `SurfaceFeed`; before the snapshot-sharing commit the same
+workload cost 29,597 ns (60.6% slower than the 11,650 ns above).
+
+Before this pass the screen was dominated by the status line repricing all
+8,869 bills on every frame and by the feed copying the report and list; after
+it the screen sits near the cost of drawing the 40 KB report itself. The loop
+also used to wake every 33 ms with nothing running; an idle surface now asks
+for no tick at all, and a busy one keeps the 33 ms cadence. A flash or an
+unanswered balance ask gets one 1 s wake, capped at three seconds for a fetch
+that never lands.
 
 The stories in `crates/pearl-ui/tests/gwt-tests.rs` pin card refresh,
 first-match card order, a pinned rate, window boundaries, a partial window and
-cache invalidation; the stories in `crates/pearl/tests/memory-tests.rs` pin
-that a repeated report and a large-ledger status line neither clone nor
-reprice every bill.
+cache invalidation; `crates/pearl-ui/tests/snapshot-tests.rs` pins the feed's
+frame/report split, the part errors and wide-glyph rows; `pearl-ui/src/lib.rs`
+pins idle parking and the balance listen window; the stories in
+`crates/pearl/tests/memory-tests.rs` pin that a repeated report, a large-ledger
+status line and ten idle feed publishes neither clone nor reprice the work
+behind the screen.
