@@ -64,6 +64,7 @@ pub(crate) fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     let scope = app.scope_items();
     let mut header = vec![wordmark().to_string()];
     header.extend(s.iter().take(4).cloned());
+    header.extend(app.place_items());
     header.extend(scope);
     header.extend(s.iter().skip(4).cloned());
     header.extend(meter_items);

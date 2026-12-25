@@ -9,22 +9,6 @@ use super::*;
 const LOW_CACHE_SHARE: u32 = 90;
 
 impl App {
-    /// What is in force, in one line. A knob nobody can read is a knob nobody
-    /// trusts: the human has to see the model and the window they are on.
-    /// The status row as whole items, most important first, so a narrow
-    /// window drops readings rather than cutting them in half.
-    /// The one header line: the name, what it is talking to, where it stands,
-    /// and what it has cost. Most important first, so a narrow window drops
-    /// readings rather than cutting them.
-    pub fn header_items(&self) -> Vec<String> {
-        let mut items = vec![wordmark().to_string()];
-        let s = self.settings_items();
-        items.extend(s.iter().take(4).cloned());
-        items.extend(self.place_items());
-        items.extend(s.iter().skip(4).cloned());
-        items
-    }
-
     /// What `c` does to the row at hand, chosen by the queue's own table.
     ///
     /// One key, two readings, and the row names the one this row takes: a
@@ -927,25 +911,11 @@ impl App {
         self.spend_items_at(now_millis())
     }
 
-    pub fn meter_line(&self) -> Option<String> {
-        let items = self.meter_items();
-        (!items.is_empty()).then(|| items.join(pearl_core::FIELD_SEP))
-    }
-
     /// What this launch has cost so far, in the same spelling a task's row
     /// uses. `None` until something has been billed.
     pub fn money(&self) -> Option<String> {
         let total = self.gauge.cost();
         (!total.is_empty()).then(|| total.describe())
-    }
-
-    /// The action legend without the motions: what the hands do to the work.
-    pub fn action_items(&self) -> Vec<String> {
-        self.key_groups()
-            .into_iter()
-            .filter(|(name, _)| *name != "look")
-            .flat_map(|(_, items)| items)
-            .collect()
     }
 
     /// The ground row as whole items: where, under what, on which branch.
