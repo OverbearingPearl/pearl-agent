@@ -6,10 +6,10 @@
 
 use pearl_git::testkit::{commit_count, git, git_out, repo, repo_ignoring, worktree};
 use pearl_git::worktree::{
-    CommitOutcome, MergeOutcome, SyncOutcome, abort_merge, change_summary, commit_paths,
-    commit_worktree, conflict_paths, create_worktree, dirty_paths, discover, head_sha, in_merge,
-    is_checkout, line_checkout_ready, merge_into_main, release_line_worktree, require,
-    sync_from_main,
+    CommitOutcome, MergeOutcome, SyncOutcome, abort_merge, branch_head_sha, change_summary,
+    commit_paths, commit_worktree, conflict_paths, create_worktree, dirty_paths, discover,
+    head_sha, in_merge, is_checkout, line_checkout_ready, merge_into_main, release_line_worktree,
+    require, sync_from_main,
 };
 use rstest::rstest;
 use std::path::{Path, PathBuf};
@@ -98,6 +98,33 @@ fn given_a_linked_worktree_when_its_head_is_read_then_it_matches_git() {
         Some(&expect[..7])
     );
     std::fs::remove_dir_all(&wt).ok();
+}
+
+#[rstest]
+fn given_a_line_branch_ahead_of_main_when_its_commit_is_read_then_the_branch_commit_is_named() {
+    let dir = repo();
+    let main = head_sha(dir.path()).unwrap();
+    git(dir.path(), &["checkout", "-q", "-b", "pearl/rust-2"]);
+    std::fs::write(dir.path().join("a.txt"), "line work").unwrap();
+    git(dir.path(), &["commit", "-qam", "line work"]);
+    let line = head_sha(dir.path()).unwrap();
+    git(dir.path(), &["checkout", "-q", "main"]);
+    assert_ne!(line, main, "the line branch never moved off main");
+    assert_eq!(
+        branch_head_sha(dir.path(), "pearl/rust-2").as_deref(),
+        Some(line.as_str()),
+        "the line's branch commit is what the branch names, not main's"
+    );
+    assert_eq!(
+        branch_head_sha(dir.path(), "main").as_deref(),
+        Some(main.as_str())
+    );
+    assert_eq!(
+        branch_head_sha(dir.path(), "pearl/never-run"),
+        None,
+        "a branch that does not exist yet named a commit"
+    );
+    assert_eq!(branch_head_sha(dir.path(), ""), None);
 }
 
 #[rstest]

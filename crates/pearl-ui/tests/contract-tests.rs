@@ -87,6 +87,10 @@ fn one_key_line_fork_creates_a_pending_sibling_and_takes_new_rows() {
         forked.forked_from, None,
         "a fork of a line with no rows carries no history"
     );
+    assert_eq!(
+        forked.base, "main",
+        "a repository that cannot name its commits falls back to the baseline branch"
+    );
     typed(&mut app, "fix token refresh");
     let row = app.queue.view()[0].id;
     assert_eq!(app.queue.line_of(row), Some(forked.id));
@@ -122,6 +126,72 @@ fn one_key_line_fork_creates_a_pending_sibling_and_takes_new_rows() {
     app.handle_key(key(KeyCode::Char('l')));
     assert!(app.picker.is_some());
 }
+#[rstest]
+fn a_fork_starts_where_the_line_under_the_cursor_stands() {
+    let dir = tempfile::tempdir().unwrap();
+    // The checkout is named `rust` because the baseline line takes the
+    // repository's own directory name, and the numbered siblings hang
+    // off that name.
+    let root = dir.path().join("rust");
+    std::fs::create_dir(&root).unwrap();
+    let repo = root.to_string_lossy().to_string();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&root)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::write(root.join("a.txt"), "one").unwrap();
+    git(&["add", "a.txt"]);
+    git(&["commit", "-qm", "one"]);
+    let main_sha = git(&["rev-parse", "HEAD"]);
+    // The line the human stands on has its own commit, ahead of baseline.
+    git(&["checkout", "-qb", "pearl/rust-2"]);
+    std::fs::write(root.join("a.txt"), "two").unwrap();
+    git(&["commit", "-qam", "two"]);
+    let line_sha = git(&["rev-parse", "HEAD"]);
+    assert_ne!(line_sha, main_sha);
+    git(&["checkout", "-q", "main"]);
+
+    let queue = Queue::new();
+    queue.set_default_line(&repo, &repo, "main", &main_sha);
+    let second = queue.add_line(pearl_core::Line::workline(
+        "rust-2",
+        &repo,
+        pearl_core::Line::planned_worktree(&repo, "rust-2"),
+        "pearl/rust-2",
+        &main_sha,
+    ));
+    let mut app = App::new(queue).with_line_repos(vec![("rust".into(), repo.clone().into())]);
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Down));
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(app.queue.focus_line(), Some(second));
+    app.handle_key(key(KeyCode::Char('L')));
+    let forked = app
+        .queue
+        .lines()
+        .into_iter()
+        .find(|l| l.name == "rust-3")
+        .expect("line not created");
+    assert_eq!(
+        forked.base, line_sha,
+        "a fork starts at the commit the source line's branch names, not the baseline's"
+    );
+}
+
 #[rstest]
 fn full_width_command_punctuation_and_settings_work() {
     let settings = pearl_settings::Settings::new("deepseek-chat");
