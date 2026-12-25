@@ -83,7 +83,11 @@ pearl-chat "summarize this repo"
   Submodules are auto-discovered recursively with one worktree-free baseline
   each; a task naming two or more submodules on the default line is fanned out
   by the runner into one row on each named submodule's baseline, while text on
-  a submodule line runs as written. `a` always lands on the line under the
+  a submodule line runs as written. When those rows settle the default baseline
+  opens a continuation that reviews their answers; if it ends with a `next`
+  move naming submodules, the default baseline dispatches another round, so a
+  task can ping-pong over several rounds. Only the default baseline can start a
+  round. `a` always lands on the line under the
   cursor, running or not. Multiple lines show a coloured overview strip with
   `●running ▶runnable ○held` counts per line, and the runner creates each
   workline's worktree on first use. A superproject line refuses writes inside a

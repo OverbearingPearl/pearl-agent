@@ -184,6 +184,17 @@ meaningful message from the diff and recent history when the call omits one,
 and the repository's commit-msg hook judges it. Reclaiming a workline's
 worktree stays conservative (ADRs 138, 139, 142).
 
+A row dispatched from the default baseline to one or more submodule baselines
+records a dispatch batch (`dispatch_group`, `dispatch_origin`). When every
+member has settled and its line is idle, the default baseline opens one
+continuation row that reviews their answers. The continuation is one-shot:
+if its answer ends with a `next` move naming submodules, that move opens an
+ordinary default-line row which fans out again. Rounds can therefore
+ping-pong while the model keeps offering a next move, but only the default
+baseline starts a round; submodule-originated batches are ignored. Merge
+rows stay outside this mechanism: a merge is a git operation hosted on the
+target baseline, not a model continuation (ADR 167).
+
 Below the list is the report of the focused row: its answer, failure reason,
 bills, the line it stands on, or — while it runs — the act it is on, or
 `no report yet` if it has not started. The loop calls `queue.note(id, act)`
@@ -1694,7 +1705,9 @@ holds a copy (ADR 17). A launch forks one runner per work line, and each runner
 claims a row whose line nobody holds, then follows that row's line until the
 row settles: if a run auto-routes a row to a submodule line, its claim leaves
 the old line at once and protects the new one (or defers the row when another
-worker already holds it). Two lines progress together while rows on one line
+worker already holds it). A settled dispatch batch is coordinated from the same idle
+gate, so a serving fleet opens the default line's continuation without
+waiting for a human to wake it. Two lines progress together while rows on one line
 stay serial. The
 runners share the queue, log, gauge and an `Arc` of the provider; each has its
 own conversation state and points its tools at its line's checkout -- the
@@ -1782,7 +1795,9 @@ and a conflicted sync is left mid-rebase, each waiting for a commit row that
 calls Pearl's commit tool. That tool asks the model to write a meaningful
 message from the diff and recent history when the call omits one, and the
 repository's commit-msg hook then checks it. A merge that still fails after its
-retries is left on the list as a failed row rather than dropped. A plain
+retries is left on the list as a failed row rather than dropped. Merge rows are not dispatch continuations: they
+run git merge logic on the target baseline and never start or join a
+ping-pong round. A plain
 directory outside git still runs rows; it simply has no commit to make.
 
 A workline's worktree is created outside Pearl by `git worktree add` (or

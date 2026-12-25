@@ -163,4 +163,5 @@
 | 0164 | [Keep the first move of a repeated kind instead of refusing the whole block](0164-keep-the-first-move-of-a-repeated-kind-instead-of-refusing-the-whole-block.md) | Accepted. Amends |
 | 0165 | [Why a forked line carries the history it was forked from](0165-why-a-forked-line-carries-the-history-it-was-forked-from.md) | Accepted. Amends |
 | 0166 | [Why search stays text and ripgrep stays in the shell](0166-why-search-stays-text-and-ripgrep-stays-in-the-shell.md) | Accepted |
+| 0167 | [Ping-pong between the default baseline and submodule baselines](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md) | Accepted |
 

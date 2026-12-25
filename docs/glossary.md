@@ -190,6 +190,21 @@ cursor to a line's header, moves a row (`m`) or copies it as a held carrier
 (`c`). The line under the cursor is the target, running or not; the surface
 never relocates a task the human placed.
 
+### Dispatch batch and ping-pong
+
+A default-baseline task that names submodules dispatches rows onto those
+submodule baselines: two or more named submodules fan out one child per
+baseline, and one named submodule moves the row. Every dispatched row carries
+a `dispatch_group` token and the `dispatch_origin` default baseline line.
+When every member of a default-originated batch has settled and its line is
+idle, the default baseline opens one **continuation** row that reads the
+submodule answers. The continuation is keyed by the batch and never
+auto-routes by title; if its answer ends with a `next` move naming
+submodules, that move opens an ordinary default-line row and the cycle
+repeats -- a **ping-pong**. Only the default baseline can start a round; a
+batch whose origin is a submodule line is ignored. A merge row is a git merge
+hosted on the target baseline, not a dispatch continuation.
+
 ### Cursor line
 
 The line under the cursor: the line whose header holds the cursor, or the line

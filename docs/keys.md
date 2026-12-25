@@ -49,9 +49,16 @@ Automatic rules remove most manual line work:
   - On a default line, a task naming two or more submodules is fanned out into
     one row on each named submodule's baseline; the original row settles with
     `split into N submodule lines: ...`.
+  - When every row dispatched by a default-baseline task has settled and its
+    line is idle, the default baseline opens one continuation row that reviews
+    their answers. If the continuation's answer ends with a `next` move naming
+    submodules, the default baseline dispatches another round; only the default
+    baseline can start a round and a submodule line never does.
   On a submodule line, or on a row already fanned out, the text runs exactly as
   written -- naming several submodules never blocks sending. A superproject
   line still never writes into a submodule repository.
+- A merge row is a git merge hosted on the target baseline; it is never a
+  dispatch continuation and does not start a ping-pong.
 - A running line does not fork by itself: adding a task to it appends to its
   serial queue, as on any other line. Parallel work is asked for with `L`, or
   with `l` + `L` on the line to fork.
