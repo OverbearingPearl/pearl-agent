@@ -874,20 +874,29 @@ impl App {
         };
         // A workline has both metadata that make it one: the repository root
         // and a branch, plus the planned worktree path the runner creates on
-        // first use. It forks from the baseline of that repository, not from
-        // another line's mutable worktree.
-        let base = self
-            .queue
-            .baseline_for_repo(&repo)
-            .map(|line| line.branch)
-            .filter(|branch| !branch.is_empty())
-            .unwrap_or_else(|| {
-                if target.is_baseline() {
-                    target.branch.clone()
-                } else {
-                    String::new()
-                }
-            });
+        // first use. It starts where the source line stands: the commit its
+        // branch names right now, so the rows the fork reads and the tree its
+        // rows run in describe the same work. A source line whose branch does
+        // not exist yet (it has never run) falls back to the baseline branch,
+        // which is the one commit the repository is known to have.
+        let source_head = if target.branch.is_empty() {
+            None
+        } else {
+            pearl_git::worktree::branch_head_sha(std::path::Path::new(&repo), &target.branch)
+        };
+        let base = source_head.unwrap_or_else(|| {
+            self.queue
+                .baseline_for_repo(&repo)
+                .map(|line| line.branch)
+                .filter(|branch| !branch.is_empty())
+                .unwrap_or_else(|| {
+                    if target.is_baseline() {
+                        target.branch.clone()
+                    } else {
+                        String::new()
+                    }
+                })
+        });
         let worktree = pearl_core::Line::planned_worktree(&repo, &slug);
         let mut line = pearl_core::Line::workline(&name, repo, worktree, &branch, &base)
             .owned()

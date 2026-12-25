@@ -48,10 +48,21 @@ fork is not named; the source line never sees the fork's rows.
 
 ## Consequences
 
+The tree follows the same point. A fork's `base` is the commit the source
+line's branch names at the moment the key is pressed (`branch_head_sha`), not
+the baseline branch it used to name: the rows a fork reads describe the commits
+its own worktree stands on, instead of describing work it cannot see. A source
+line whose branch does not exist yet -- one that has never run -- falls back to
+the baseline branch, the one commit the repository is known to have. The sha is
+stored, not the branch name, so the fork stays where it was made however far the
+source line moves afterwards.
+
 A fork's first row carries the history it was forked from without a word of
 restatement, and the source line pays nothing for it. The pointer is one id in
 the snapshot, so it survives a restart like every other row field.
 
 Cost: a fork made before the source line settled reads the source's rows as
 they stood at that moment, and a row later added above the fork point is read
-too -- the slice is by placement, not by time.
+too -- the slice is by placement, not by time. Uncommitted edits in the source
+worktree are not carried: the last commit is the honest edge of what was forked,
+and the two lines' commits diverge from there.

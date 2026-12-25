@@ -408,6 +408,34 @@ fn branch_commit(dir: &Path, branch: &str) -> Option<String> {
     }
 }
 
+/// The commit a local branch names in `repo`, or `None` when the branch does
+/// not exist there. A fork's base is frozen at the commit, not the branch
+/// name: the branch moves on with every row, and what was forked was the
+/// commit standing there when the key was pressed.
+pub fn branch_head_sha(repo: &Path, branch: &str) -> Option<String> {
+    if branch.trim().is_empty() || !repo.is_dir() {
+        return None;
+    }
+    if let Some(sha) = branch_commit(repo, branch) {
+        return Some(sha);
+    }
+    let out = git(
+        repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{branch}^{{commit}}"),
+        ],
+    )
+    .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let sha = text(&out);
+    (!sha.is_empty()).then_some(sha)
+}
+
 /// Whether a local branch exists, or `None` when the layout is unusual enough
 /// to ask git.
 fn branch_ref_present(dir: &Path, branch: &str) -> Option<bool> {
