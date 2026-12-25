@@ -1089,6 +1089,10 @@ pub struct Runner<P: Provider> {
     last_fold: usize,
     /// The prediction for the request in flight, written onto its bill.
     pending_estimate: Option<pearl_cost::Estimate>,
+    /// What the launch root says in the System ground, read once, so a row in
+    /// another tree only adds what that tree says beyond it.
+    launch_tree: Option<String>,
+    launch_skills: Option<String>,
     /// Serializes worktree releases across the forked runners and the serving
     /// sweeper, so two hands never ask git to remove the same worktree at once.
     releases: Arc<std::sync::Mutex<()>>,
@@ -1129,6 +1133,8 @@ impl<P: Provider + Sync> Runner<P> {
             images_logged: std::collections::HashMap::new(),
             last_fold: 0,
             pending_estimate: None,
+            launch_tree: None,
+            launch_skills: None,
             releases: Arc::new(std::sync::Mutex::new(())),
             meter: Meter::new(),
         }
@@ -1770,6 +1776,8 @@ impl<P: Provider + Sync> Runner<P> {
             images_logged: std::collections::HashMap::new(),
             last_fold: 0,
             pending_estimate: None,
+            launch_tree: self.launch_tree.clone(),
+            launch_skills: self.launch_skills.clone(),
             releases: Arc::clone(&self.releases),
         }
     }
@@ -2449,6 +2457,41 @@ impl<P: Provider + Sync> Runner<P> {
         Ok(())
     }
 
+    /// The contract a row gets when it works in a different tree from the one
+    /// the launch ground described. The launch walk stops at a nested checkout,
+    /// so a submodule row's AGENTS.md is not in System; a worktree row's words
+    /// are the same as the launch tree's and must not be paid for twice.
+    fn row_contract(&mut self, row_root: &Path) -> String {
+        let Some(launch) = self.root.clone() else {
+            return String::new();
+        };
+        if row_root == launch {
+            return String::new();
+        }
+        if self.launch_tree.is_none() {
+            self.launch_tree = Some(pearl_instructions::block_for(None, &launch));
+            self.launch_skills = Some(pearl_skills::names_block_for(None, &launch));
+        }
+        let launch_tree = self.launch_tree.as_deref().unwrap_or("");
+        let launch_skills = self.launch_skills.as_deref().unwrap_or("");
+        let tree = pearl_instructions::block_for(None, row_root);
+        let skills = pearl_skills::names_block_for(None, row_root);
+        if tree == launch_tree && skills == launch_skills {
+            return String::new();
+        }
+        let mut note = format!(
+            "This row works in {}, a different tree from the launch root. The words below are this tree's own and are part of the task.",
+            crate::paths::display(row_root)
+        );
+        if tree != launch_tree {
+            note.push_str(&tree);
+        }
+        if skills != launch_skills {
+            note.push_str(&skills);
+        }
+        note
+    }
+
     async fn step_task(&mut self, id: NodeId) -> Result<RowStep, RunnerError> {
         let mut line = self.queue.line_of(id).and_then(|lid| self.queue.line(lid));
         let workspace = self.queue.get(id).and_then(|node| node.workspace);
@@ -2756,6 +2799,12 @@ impl<P: Provider + Sync> Runner<P> {
         self.request = Some((id, said, title));
         for finding in self.findings(id) {
             self.store.append(EntryRole::User, finding)?;
+        }
+        if let Some(root) = row_root.as_deref() {
+            let contract = self.row_contract(root);
+            if !contract.is_empty() {
+                self.store.append(EntryRole::Note, contract)?;
+            }
         }
 
         let view = self.view_for_request()?;
@@ -4738,6 +4787,57 @@ mod row_state_tests {
         assert!(runner.cache.is_empty());
         assert!(runner.images_logged.is_empty());
         assert!(queue.handover_of(id).is_some());
+    }
+
+    #[test]
+    fn given_a_worktree_of_the_same_tree_when_a_row_asks_for_its_contract_then_the_words_are_not_said_twice()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let launch = dir.path().join("repo");
+        let worktree = launch.join(".pearl-line-1");
+        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::write(launch.join("AGENTS.md"), "same words").unwrap();
+        std::fs::write(worktree.join("AGENTS.md"), "same words").unwrap();
+        let store = Store::open(dir.path().join("log.jsonl")).unwrap();
+        let mut runner = Runner::new(Queue::new(), Quiet, store, "mock")
+            .with_tools(&launch, Policy::WorkspaceWrite);
+
+        let note = runner.row_contract(&worktree);
+
+        assert!(
+            note.is_empty(),
+            "a worktree of the launch tree paid for the same words twice: {note}"
+        );
+    }
+
+    #[test]
+    fn given_a_nested_checkout_with_its_own_words_when_a_row_asks_for_its_contract_then_only_its_words_are_said()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let launch = dir.path().join("super");
+        let sub = launch.join("pkg");
+        std::fs::create_dir_all(sub.join(".git")).unwrap();
+        std::fs::write(launch.join("AGENTS.md"), "super words").unwrap();
+        std::fs::write(sub.join("AGENTS.md"), "sub words").unwrap();
+        let store = Store::open(dir.path().join("log.jsonl")).unwrap();
+        let mut runner = Runner::new(Queue::new(), Quiet, store, "mock")
+            .with_tools(&launch, Policy::WorkspaceWrite);
+
+        let note = runner.row_contract(&sub);
+
+        assert!(
+            note.contains("sub words"),
+            "the nested checkout's own words never reached the row: {note}"
+        );
+        assert!(
+            !note.contains("super words"),
+            "the row carried a tree it does not work in: {note}"
+        );
+        assert_eq!(
+            note.matches("sub words").count(),
+            1,
+            "the nested checkout's words were said more than once: {note}"
+        );
     }
 
     #[test]

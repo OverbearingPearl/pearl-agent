@@ -4,7 +4,8 @@
 //! root speaks for the whole tree; one in a subdirectory speaks for the work
 //! under it, and wins where the two disagree. Only files under the root the
 //! work stands in are read: a worktree does not inherit the words of the check-
-//! out above it, because those words describe a tree this launch was not given.
+//! out above it, and the walk stops at a nested git checkout, because those
+//! words describe a repo this launch was not given.
 //!
 //! Pearl keeps its own user-level file in its home (`PEARL_HOME`, or
 //! `$HOME/.pearl`): words that hold for every project, said before the tree's
@@ -242,7 +243,15 @@ fn walk(root: &Path, rel: &Path, found: &mut Vec<Found>) {
         .collect();
     dirs.sort();
     for name in dirs {
-        walk(root, &rel.join(name), found);
+        let child = rel.join(name);
+        // A nested checkout -- submodule, worktree or separate repository -- is
+        // a tree of its own. Its AGENTS.md speaks for that tree, not for the
+        // launch root, and a superproject row that reads sibling repos' words
+        // pays for them on every request and answers the wrong contract.
+        if root.join(&child).join(".git").exists() {
+            continue;
+        }
+        walk(root, &child, found);
     }
 }
 
@@ -346,6 +355,46 @@ mod tests {
         assert!(
             root_at < near_at,
             "the nearer file is not after the root one: {said}"
+        );
+    }
+
+    #[rstest]
+    fn given_nested_repositories_when_the_tree_is_read_then_only_this_tree_speaks() {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(dir.path().join(NAME), "root words").unwrap();
+        std::fs::create_dir_all(dir.path().join("crates/x")).unwrap();
+        std::fs::write(dir.path().join("crates/x").join(NAME), "same tree words").unwrap();
+
+        // A sibling repository and a linked worktree are separate trees: their
+        // `.git` is a directory and a file respectively.
+        std::fs::create_dir_all(dir.path().join("sibling/.git")).unwrap();
+        std::fs::write(dir.path().join("sibling").join(NAME), "sibling repo words").unwrap();
+        std::fs::create_dir_all(dir.path().join("worktree")).unwrap();
+        std::fs::write(dir.path().join("worktree/.git"), "gitdir: elsewhere\n").unwrap();
+        std::fs::write(dir.path().join("worktree").join(NAME), "linked repo words").unwrap();
+
+        let paths: Vec<String> = discover(dir.path())
+            .iter()
+            .map(|f| f.path.display().to_string())
+            .collect();
+        assert_eq!(paths, ["AGENTS.md", "crates/x/AGENTS.md"]);
+
+        let said = block(dir.path());
+        assert!(
+            said.contains("root words"),
+            "the root words are missing: {said}"
+        );
+        assert!(
+            said.contains("same tree words"),
+            "a nested directory in the same tree is missing: {said}"
+        );
+        assert!(
+            !said.contains("sibling repo words"),
+            "a sibling repo spoke: {said}"
+        );
+        assert!(
+            !said.contains("linked repo words"),
+            "a linked worktree spoke: {said}"
         );
     }
 

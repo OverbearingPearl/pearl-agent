@@ -2,7 +2,7 @@
 //! runtime statement, while a skill is only named until the `skill` tool is
 //! asked for its body.
 
-use pearl_core::{NodeState, Queue};
+use pearl_core::{Line, NodeState, Position, Queue, Request};
 use pearl_gwt::gwt;
 use pearl_log::{Role as EntryRole, Store};
 use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError, ToolCall};
@@ -607,5 +607,112 @@ async fn given_a_sed_range_counted_by_wc_when_the_shell_answers_then_it_points_a
     assert!(
         !said[0].contains("already in this conversation at seq"),
         "a count holds no lines yet it was keyed as a read: {said:?}"
+    );
+}
+
+gwt! {
+    given "a superproject whose submodule carries its own AGENTS.md"
+    when "the runtime statement is written"
+    then "the submodule's words stay out of the superproject's statement" {
+        let dir = TempDir::new().unwrap();
+        let superproject = dir.path().join("super");
+        let submodule = superproject.join("pkg");
+        std::fs::create_dir_all(submodule.join(".git")).unwrap();
+        std::fs::write(superproject.join("AGENTS.md"), "superproject words").unwrap();
+        std::fs::write(submodule.join("AGENTS.md"), "submodule words").unwrap();
+
+        let words = ground::words(&superproject, Policy::WorkspaceWrite, Network::Loopback);
+
+        assert!(
+            words.contains("superproject words"),
+            "the superproject lost its own instructions: {words}"
+        );
+        assert!(
+            !words.contains("submodule words"),
+            "a nested checkout's instructions rode in the superproject's statement: {words}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn given_a_row_on_a_submodule_line_when_it_asks_the_model_then_its_own_instructions_ride_in_a_note()
+ {
+    let dir = TempDir::new().unwrap();
+    let superproject = dir.path().join("super");
+    let submodule = superproject.join("pkg");
+    std::fs::create_dir_all(submodule.join(".git")).unwrap();
+    std::fs::write(superproject.join("AGENTS.md"), "superproject words").unwrap();
+    std::fs::write(submodule.join("AGENTS.md"), "submodule words").unwrap();
+
+    let mut store = Store::open(dir.path().join("log.jsonl")).unwrap();
+    store.append_launch("").unwrap();
+    store
+        .append(
+            EntryRole::System,
+            ground::words(&superproject, Policy::WorkspaceWrite, Network::Loopback),
+        )
+        .unwrap();
+    let mut runner = Runner::new(
+        Queue::new(),
+        ToolScript {
+            asked: Mutex::new(Vec::new()),
+            calls: Mutex::new(0),
+            steps: &[],
+        },
+        store,
+        "mock",
+    )
+    .with_settings(Settings::new("mock"))
+    .with_tools(&superproject, Policy::WorkspaceWrite);
+    let line = runner
+        .queue
+        .add_line(Line::baseline("pkg", submodule.to_string_lossy(), "main"));
+    runner
+        .queue
+        .place(
+            Request::task("work in the submodule").with_line(line),
+            Position::Last,
+        )
+        .unwrap();
+
+    runner.run().await.unwrap();
+
+    let asked = runner.provider().asked.lock().unwrap();
+    let first = asked.first().expect("a request was sent");
+    let system = first
+        .messages
+        .iter()
+        .find(|m| m.role == pearl_provider::Role::System)
+        .expect("the ground is on the wire");
+    assert!(
+        !system.content.contains("submodule words"),
+        "the launch ground carried the submodule's words: {}",
+        system.content
+    );
+    let users: Vec<&str> = first
+        .messages
+        .iter()
+        .filter(|m| m.role == pearl_provider::Role::User)
+        .map(|m| m.content.as_str())
+        .collect();
+    let request_at = users
+        .iter()
+        .position(|m| *m == "work in the submodule")
+        .expect("the request is on the wire");
+    let note_at = users
+        .iter()
+        .position(|m| m.contains("submodule words"))
+        .expect("the submodule's own contract is on the wire");
+    assert!(
+        note_at > request_at,
+        "the submodule's contract came before the request: {users:?}"
+    );
+    assert_eq!(
+        users
+            .iter()
+            .filter(|m| m.contains("submodule words"))
+            .count(),
+        1,
+        "the submodule's contract was said more than once: {users:?}"
     );
 }

@@ -1107,10 +1107,15 @@ to a few sentences -- what is now true and what the human does next, since
 the rounds are already on the surface. The rule is written as a rule and not
 as a citation: a tree wanting a standard's full vocabulary
 (ASD-STE100 and the like) carries it in its own `AGENTS.md`.
-It does not prescribe a
-plan, a set of moves, a reading strategy or a workflow. The model manages its
-own context. A fold stands in for rounds, never for the system statement: the
-runtime rules stay on the wire.
+It asks for the `plan` and `next` blocks as report shapes,
+not as a reading strategy or a workflow; the model decides how to read and
+reason. The statement carries only the launch tree's instructions: the walk
+stops at a nested git checkout, so sibling repositories' `AGENTS.md` files stay
+out of the prefix every superproject row pays. A row that works in a different
+tree receives that tree's own instructions and skill names once as a `Note`
+after its request; the note replays as a user turn, folds away with the row's
+interior, and never rewrites the shared System prefix. A fold stands in for
+rounds, never for the system statement: the runtime rules stay on the wire.
 
 Each request ends with a single ephemeral status line,
 `[harness] turn 3/32 | context 8.2k / 48k fold | spent 12.4k up (94% cached)
@@ -1934,17 +1939,20 @@ launch, so a log carries one copy of the ground in force -- not the copy it was
 born with, which a fix to the sentence would never reach -- and a launch that
 finds the current sentence in force adds nothing.
 
-The ground also says which tool each kind of work belongs to: commands already
-run in the root, so a `cd` prefix is never needed; reading a file and finding
-text belong to `read` and `search`, which skip the workspace baseline every
-shell command pays, and a read of an unchanged file answers in one line the
-second time; writing belongs to `write`, not a shell redirect. The tool
+**The prompt states contracts, not a reading strategy.** At one point the
+ground also said which tool each kind of work belongs to: commands already run
+in the root, so a `cd` prefix is never needed; reading a file and finding text
+belong to `read` and `search`, which skip the workspace baseline every shell
+command pays; writing belongs to `write`, not a shell redirect. The tool
 descriptions said why and the log showed the model reaching for the shell
 anyway -- 430 of 1190 commands on this repository's own log were a `grep` or a
 `sed` the tools answer cheaper, and nearly every command opened with a `cd` the
-working directory had already made true -- so the rule moved into the words the
-task is born with, where pi puts its own: `Use read to examine files instead of
-cat or sed`.
+working directory had already made true. Moving those sentences into the ground
+did not change the measured habit: after v0.16.0 the log still held 110 `sed -n`
+reads and 57 repeated reads, while the words were re-sent on every round. ADR
+173 removed the prescriptive sentences; the tool descriptions keep the choice,
+and runtime memory (ADR 170) points a repeated read at the log entry that
+already answered it.
 
 **Looking is a tool, not a shell command.** `read` takes `paths` and answers
 each file under its own `== name` heading, so the ten files a change touches are

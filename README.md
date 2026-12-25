@@ -142,6 +142,12 @@ model-written compressor:
   landed, promised versus spent, and the last line it established with any
   `next` gap and first move. The next row sees that line where the rounds were
   folded, so a short follow-up does not re-investigate the same tree.
+- **Each row pays only for its own tree's contract.** The launch statement
+  carries the launch tree's `AGENTS.md` files and stops at a nested git
+  checkout, so a superproject row does not re-send a sibling repository's
+  instructions on every round. A row working in another tree (a submodule
+  line) receives that tree's own instructions and skill names once, in a note
+  after its request that folds away with the row.
 - **Tool results are bounded when they enter the view.** One result is capped
   at 8,000 characters, search returns at most 100 matches and about 6 KiB of
   lines, and the tail keeps the original log entry addressable by `seq`. Old
@@ -150,9 +156,8 @@ model-written compressor:
 - **The wire carries mappings, not raw history metadata.** Long provider call
   ids are shortened deterministically (`c1`, `c2`, ...) for the request while
   the log keeps the original ids. Repeated instructions and redundant round
-  facts are not re-injected. The runtime statement asks for brief reasoning and
-  no restatement of code already held, while effort stays the human's setting;
-  stored chain of thought is not replayed upstream.
+  facts are not re-injected, and stored chain of thought is not replayed
+  upstream.
 - **Concurrency is a live knob, not a machine guess.** Two work lines run by
   default and up to eight can be allowed with `N` or `: lanes <n>`, while the
   launch keeps a capped worker fleet ready. Lines share the endpoint's prefix

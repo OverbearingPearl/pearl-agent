@@ -673,3 +673,39 @@ fn given_a_launch_nobody_opened_when_the_log_is_read_then_its_mark_says_nothing(
         "a launch nobody opened says it may reach the network"
     );
 }
+
+#[rstest]
+fn given_a_superproject_when_the_launch_ground_is_written_then_a_submodule_contract_waits_for_its_own_row(
+    dir: TempDir,
+) {
+    let superproject = dir.path().join("super");
+    let submodule = superproject.join("pkg");
+    std::fs::create_dir_all(submodule.join(".git")).unwrap();
+    std::fs::write(superproject.join("AGENTS.md"), "superproject words").unwrap();
+    std::fs::write(submodule.join("AGENTS.md"), "submodule words").unwrap();
+
+    let store = pearl_log::Store::open(dir.path().join("ground.jsonl")).unwrap();
+    pearl_agent::ground(
+        &store,
+        &superproject,
+        pearl_agent::RUNNER_POLICY,
+        Network::Loopback,
+    )
+    .unwrap();
+
+    let told = store
+        .read()
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.role == pearl_log::Role::System)
+        .expect("the ground was not written")
+        .content;
+    assert!(
+        told.contains("superproject words"),
+        "the superproject lost its own contract: {told}"
+    );
+    assert!(
+        !told.contains("submodule words"),
+        "the launch ground charged every row for a submodule's contract: {told}"
+    );
+}

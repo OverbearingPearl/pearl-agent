@@ -533,6 +533,15 @@ The directories a confined child may write besides the workspace: `$TMPDIR` and
 The ground the work stands on: the workspace directory, the branch and its
 changed-file count, and the sandbox policy in force. Shown on its own row.
 
+### Tree instructions
+
+The `AGENTS.md` files a tree carries, read from the tree's root down, with a
+file nearer the work winning where two disagree. The walk stops at a nested git
+checkout: a submodule or linked worktree is a tree of its own. The launch ground
+carries only the launch tree's files; a row whose root differs receives its own
+tree's instructions and skill names once as a `Note` after its request, and
+that note folds away with the row.
+
 ### Round
 
 One model call and the tools it asked for. A row may spend 16 of them without an
