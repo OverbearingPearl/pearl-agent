@@ -417,6 +417,23 @@ fn given_a_reading_of_the_words_when_no_path_precedes_them_then_no_refusal_is_na
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn given_a_localized_windows_refusal_when_it_is_read_then_it_is_named() {
+    assert_eq!(
+        sandbox::refusal(Policy::ReadOnly, "拒绝访问。\n"),
+        Some("拒绝访问")
+    );
+    assert_eq!(
+        sandbox::refused(Policy::ReadOnly, "io: 拒绝访问。 (os error 5)"),
+        Some("拒绝访问")
+    );
+    assert_eq!(
+        sandbox::refusal(Policy::ReadOnly, "アクセスが拒否されました。\n"),
+        Some("アクセスが拒否されました")
+    );
+}
+
 #[test]
 fn given_a_line_in_the_shells_shape_when_it_is_read_then_the_refusal_is_named() {
     let said = sandbox::refusal(

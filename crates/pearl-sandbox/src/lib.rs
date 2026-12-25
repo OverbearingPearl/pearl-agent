@@ -326,6 +326,25 @@ const REFUSALS: &[&str] = &[
     "Access is denied",
 ];
 
+/// Windows localizes its system error text. `cmd` and `std::io::Error` print
+/// these words in the machine's UI language, so an English-only matcher leaves
+/// a Chinese or Japanese Windows user with a bare exit code and no notice.
+#[cfg(windows)]
+const WINDOWS_REFUSALS: &[&str] = &[
+    "拒绝访问",                 // Chinese (Simplified)
+    "存取被拒",                 // Chinese (Traditional)
+    "アクセスが拒否されました", // Japanese
+];
+
+/// Every refusal phrase this platform prints.
+fn refusals() -> impl Iterator<Item = &'static str> {
+    #[cfg(windows)]
+    let extra = WINDOWS_REFUSALS.iter().copied();
+    #[cfg(not(windows))]
+    let extra = std::iter::empty::<&'static str>();
+    REFUSALS.iter().copied().chain(extra)
+}
+
 /// The phrase that shows the OS refused a write, when `policy` could have
 /// refused one. `Full` confines nothing, so a refusal there came from the
 /// filesystem and is the command's own business.
@@ -379,25 +398,20 @@ pub fn refused(policy: Policy, words: &str) -> Option<&'static str> {
     if policy == Policy::Full {
         return None;
     }
-    REFUSALS.iter().copied().find(|said| words.contains(said))
+    refusals().find(|said| words.contains(said))
 }
 
 /// The shell's report of one denial: a program's name, the path it was told
 /// to write, and the OS's phrase at the end. `None` for any other line.
 fn diagnostic(line: &str) -> Option<&'static str> {
     #[cfg(windows)]
-    if let Some(said) = REFUSALS
-        .iter()
-        .copied()
-        .find(|said| line.trim().trim_end_matches('.') == said.trim_end_matches('.'))
-    {
+    if let Some(said) = refusals().find(|said| {
+        line.trim().trim_end_matches(['.', '。']) == said.trim_end_matches(['.', '。'])
+    }) {
         return Some(said);
     }
-    let line = line.trim_end().trim_end_matches(['.', '\'', '"']);
-    let said = REFUSALS
-        .iter()
-        .copied()
-        .find(|said| line.ends_with(&format!(": {said}")))?;
+    let line = line.trim_end().trim_end_matches(['.', '\'', '"', '。']);
+    let said = refusals().find(|said| line.ends_with(&format!(": {said}")))?;
     let head = line[..line.len() - said.len()]
         .trim_end()
         .strip_suffix(':')?;
@@ -422,10 +436,7 @@ fn diagnostic(line: &str) -> Option<&'static str> {
 pub fn denied_program(output: &str) -> Option<String> {
     output.lines().find_map(|line| {
         let line = line.trim_end().trim_end_matches(['.', '\'', '"']);
-        let said = REFUSALS
-            .iter()
-            .copied()
-            .find(|said| line.ends_with(&format!(": {said}")))?;
+        let said = refusals().find(|said| line.ends_with(&format!(": {said}")))?;
         let head = line[..line.len() - said.len()]
             .trim_end()
             .strip_suffix(':')?;
