@@ -659,6 +659,12 @@ fn fold_cost(hash: u64, cost: &pearl_cost::Cost) -> u64 {
 /// laid out once and handed back until something they were made of moves.
 pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>>> {
     let queue = &app.queue;
+    // The house and model fall back for bills that named neither, and the
+    // rate snapshot, are read once. Folding them into the digest lets a
+    // refreshed card move the pane without pricing every round on every frame
+    // just to discover the pane did not move.
+    let ctx = app.price_context();
+    let cards_epoch = app.cards_epoch();
     queue.with_focused_task_guarded_in(
         app.focus_scope(),
         |focus_id, node, guarded, focused_line, focused_line_is_default| {
@@ -669,6 +675,9 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
                 digest,
                 crate::view::key_name(app.settings.keys()).as_bytes(),
             );
+            digest = fold_u64(digest, cards_epoch);
+            digest = fold(digest, ctx.house.as_bytes());
+            digest = fold(digest, ctx.model.as_bytes());
             // Two rows can read alike; the report belongs to the row under
             // the cursor, and a hidden cursor has no report at all.
             digest = fold(digest, &[u8::from(focus_id.is_some())]);
@@ -702,11 +711,14 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
                 digest = fold_u64(digest, n.bills.len() as u64);
                 for bill in &n.bills {
                     digest = fold_cost(digest, &bill.cost);
-                    // The price is read off the rate card, not the bill, so a
-                    // refreshed card has to move the digest or the pane keeps
-                    // saying yesterday's money.
-                    if let Some(money) = app.round_money(bill) {
-                        digest = fold(digest, money.as_bytes());
+                    // A card's price depends on the hour the bill landed,
+                    // the house that billed it and the model asked for, so
+                    // those move the digest too; the card snapshot itself is
+                    // folded once above.
+                    digest = fold_u64(digest, bill.at.unwrap_or(0) as u64);
+                    for text in [bill.house.as_deref(), bill.model.as_deref()] {
+                        digest = fold_u64(digest, text.map_or(0, str::len) as u64);
+                        digest = fold(digest, text.unwrap_or("").as_bytes());
                     }
                     if let Some(outcome) = &bill.outcome {
                         digest = fold(digest, outcome.mark().as_bytes());
@@ -745,8 +757,14 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
             {
                 return std::sync::Arc::clone(&laid.lines);
             }
-            let (lines, answer, thought_lines) =
-                lay_out(app, node, focused_line, focused_line_is_default, width);
+            let (lines, answer, thought_lines) = lay_out(
+                app,
+                node,
+                focused_line,
+                focused_line_is_default,
+                width,
+                &ctx,
+            );
             let lines = std::sync::Arc::new(lines);
             drop(laid);
             *app.report.borrow_mut() = Some(Laid {
@@ -777,6 +795,7 @@ fn lay_out(
     focused_line: Option<&pearl_core::Line>,
     focused_line_is_default: bool,
     width: usize,
+    ctx: &crate::app::PriceContext,
 ) -> (Vec<Line<'static>>, Option<usize>, Option<usize>) {
     let thought_lines = node
         .and_then(|n| n.reasoning.as_deref())
@@ -858,7 +877,7 @@ fn lay_out(
             ]));
         }
         for (i, bill) in n.bills.iter().enumerate() {
-            let money = app.round_money(bill);
+            let money = app.round_money_with(bill, ctx);
             lines.extend(bill_line(i + 1, bill, money.as_deref(), width));
         }
         if n.state == pearl_core::NodeState::Running
@@ -1133,6 +1152,12 @@ pub struct Listed {
     clocks: Vec<u64>,
     rows: std::sync::Arc<Vec<std::sync::Arc<DrawnRow>>>,
     text: std::cell::RefCell<Option<std::sync::Arc<String>>>,
+    /// The rate snapshot and the selected house/model fallback the rows were
+    /// priced against. A row key folds these, and the fast path checks them,
+    /// so a refreshed card or a model switch moves the money on the rows.
+    cards_epoch: u64,
+    house: String,
+    model: String,
     focus_row: Option<usize>,
     /// The line whose header holds the cursor, when the cursor is not on a row.
     focus_line: Option<pearl_core::NodeId>,
@@ -1166,7 +1191,7 @@ fn row_key(
     node: &pearl_core::Node,
     width: usize,
     focus: Option<pearl_core::NodeId>,
-    money: Option<&str>,
+    price_key: (u64, &str, &str),
 ) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     hash = fold_u64(hash, width as u64);
@@ -1208,11 +1233,20 @@ fn row_key(
     for bill in &node.bills {
         hash = fold_cost(hash, &bill.cost);
         hash = fold(hash, bill.note.as_bytes());
+        hash = fold_u64(hash, bill.at.unwrap_or(0) as u64);
+        for text in [bill.house.as_deref(), bill.model.as_deref()] {
+            hash = fold_u64(hash, text.map_or(0, str::len) as u64);
+            hash = fold(hash, text.unwrap_or("").as_bytes());
+        }
     }
-    // The price is read off the rate card, not the bill, so the reading has to
-    // be in the key: a card refreshed while a task sat still otherwise leaves
-    // the drawn row saying the money it said yesterday.
-    hash = fold(hash, money.unwrap_or("").as_bytes());
+    // A row's price is read off the rate card and the selected house/model
+    // fallback, not the bill alone, so those readings are in the key without
+    // pricing every row: a card refreshed while a task sat still would
+    // otherwise leave the drawn row saying the money it said yesterday.
+    let (cards_epoch, house, model) = price_key;
+    hash = fold_u64(hash, cards_epoch);
+    hash = fold(hash, house.as_bytes());
+    hash = fold(hash, model.as_bytes());
     hash
 }
 
@@ -1225,11 +1259,16 @@ fn shown(app: &App, width: usize) -> Shown {
     // the list a rebuild every tick.
     let (list_revision, clock) = queue.list_state();
     let scope = app.focus_scope();
+    let ctx = app.price_context();
+    let cards_epoch = app.cards_epoch();
     if let Some(listed) = app.list.borrow().as_ref()
         && listed.list_revision == list_revision
         && listed.clock == clock
         && listed.width == width
         && listed.scope == scope
+        && listed.cards_epoch == cards_epoch
+        && listed.house == ctx.house
+        && listed.model == ctx.model
     {
         return Shown {
             rows: std::sync::Arc::clone(&listed.rows),
@@ -1241,15 +1280,19 @@ fn shown(app: &App, width: usize) -> Shown {
         };
     }
     let previous = app.list.borrow().clone();
-    // A view switch keeps the laid-out rows; only the cursor differs.
-    let reusable = previous.as_ref().filter(|listed| listed.width == width);
+    // A view switch keeps the laid-out rows; only the cursor differs. A card
+    // refresh or a model switch cannot reuse a row priced under the old
+    // reading, so those rows are built again.
+    let reusable = previous.as_ref().filter(|listed| {
+        listed.width == width
+            && listed.cards_epoch == cards_epoch
+            && listed.house == ctx.house
+            && listed.model == ctx.model
+    });
     let (running_count, waiting_count) = queue.queue_counts();
     let (ids, keys, versions, clocks, rows, focus_row, focus_line, line_stats) = queue
         .with_view_rows(|view| {
             let focus = view.focus_in(scope);
-            // The rate card lives on the `App`, not in the view; the reading
-            // is taken here, once per rebuilt row, and never on the fast path.
-            let price = |node: &pearl_core::Node| app.node_money(node);
             let focus_line = view.focus_line_in(scope);
             let nodes_len = view.len();
             let mut ids = Vec::with_capacity(nodes_len);
@@ -1285,11 +1328,17 @@ fn shown(app: &App, width: usize) -> Shown {
                 let (key, drawn) = match cached {
                     Some((key, drawn)) => (key, drawn),
                     None => {
-                        // One reading feeds both the cells and the key that
-                        // fixes them, so a row cannot be keyed by one price
-                        // and drawn with another.
-                        let money = price(node);
-                        let key = row_key(&view, node, width, focus, money.as_deref());
+                        // The key folds the pricing inputs without pricing the
+                        // row, so a row whose cells would come out identical is
+                        // handed back without reading a single card. Only a
+                        // row that is actually built pays for its money.
+                        let key = row_key(
+                            &view,
+                            node,
+                            width,
+                            focus,
+                            (cards_epoch, &ctx.house, &ctx.model),
+                        );
                         let kept = reusable.and_then(|listed| {
                             (listed.keys.get(at) == Some(&key)
                                 && listed.ids.get(at) == Some(&node.id)
@@ -1302,6 +1351,7 @@ fn shown(app: &App, width: usize) -> Shown {
                         (
                             key,
                             kept.unwrap_or_else(|| {
+                                let money = app.node_money_with(node, &ctx);
                                 std::sync::Arc::new(drawn_row(
                                     &view,
                                     node,
@@ -1351,6 +1401,9 @@ fn shown(app: &App, width: usize) -> Shown {
         clocks,
         rows: std::sync::Arc::clone(&rows),
         text: std::cell::RefCell::new(None),
+        cards_epoch,
+        house: ctx.house,
+        model: ctx.model,
         focus_row,
         focus_line,
         line_stats: std::sync::Arc::clone(&line_stats),
@@ -1376,14 +1429,14 @@ pub(crate) fn cached_list_text(app: &App, width: usize) -> std::sync::Arc<String
     {
         return std::sync::Arc::clone(text);
     }
-    let text = std::sync::Arc::new(
-        shown
-            .rows
-            .iter()
-            .map(|drawn| drawn.row.text.as_str())
-            .collect::<Vec<_>>()
-            .join("\n"),
-    );
+    let mut flat = String::new();
+    for (at, drawn) in shown.rows.iter().enumerate() {
+        if at > 0 {
+            flat.push('\n');
+        }
+        flat.push_str(&drawn.row.text);
+    }
+    let text = std::sync::Arc::new(flat);
     if let Some(listed) = app.list.borrow().as_ref() {
         *listed.text.borrow_mut() = Some(std::sync::Arc::clone(&text));
     }

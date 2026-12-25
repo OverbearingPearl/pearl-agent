@@ -98,6 +98,60 @@ fn given_a_bill_older_than_a_day_when_the_ledger_is_read_then_the_session_keeps_
     );
 }
 
+/// The status row reads all three windows in one pass instead of cloning
+/// three copies of the ledger. The one pass and the three cloned windows have
+/// to name the same bills for the same spans, or a cheaper reading would be a
+/// different reading.
+#[rstest]
+fn given_bills_at_every_span_boundary_when_windowed_once_then_the_mask_matches_the_three_windows() {
+    let gauge = Gauge::new();
+    let now = 2_000_000_000_000i64;
+    let ages = [
+        1_000i64, 299_999, 300_000, 3_599_999, 3_600_000, 86_399_999, 86_400_000,
+    ];
+    for (at, age) in ages.into_iter().enumerate() {
+        gauge.charge_at(
+            pearl_cost::Cost {
+                up: 1_000 + at as u32,
+                down: 10,
+                rounds: 1,
+                ms: 100,
+                ..pearl_cost::Cost::default()
+            },
+            now - age,
+        );
+    }
+    // A future bill is not spent yet and lands in no window.
+    gauge.charge_at(pearl_cost::Cost::round(100, 10, 100), now + 1);
+    let windows = gauge.window_charges(now);
+    // Collect each bill's mask by matching its unique prompt count.
+    let mut masks = std::collections::HashMap::new();
+    gauge.for_each_windowed(now, |charge, mask| {
+        masks.insert(charge.cost.up, mask);
+    });
+    for (window, charges) in windows.iter().enumerate() {
+        for charge in charges {
+            let mask = masks.get(&charge.cost.up).copied().unwrap_or(0);
+            assert_ne!(
+                mask & (1 << window),
+                0,
+                "window {window} held a bill the one pass did not put there"
+            );
+        }
+    }
+    for (up, mask) in &masks {
+        for window in 0..3 {
+            let present = windows[window].iter().any(|charge| charge.cost.up == *up);
+            assert_eq!(
+                mask & (1 << window) != 0,
+                present,
+                "bill {up} disagreed on window {window}"
+            );
+        }
+    }
+    assert!(!masks.contains_key(&100), "a future bill entered a window");
+}
+
 #[rstest]
 fn given_a_directory_of_two_tasks_when_the_gauge_is_read_then_it_holds_both() {
     let g = Gauge::new();

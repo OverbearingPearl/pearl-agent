@@ -370,66 +370,21 @@ impl App {
         true
     }
 
-    /// One bill priced at the hour it landed, the house that billed it and the
-    /// model that was asked for. `None` when no card can price it. Shared with
-    /// the status row's windows so the two readings cannot disagree.
-    pub(super) fn priced_charge(
-        &self,
-        charge: &Charge,
-        house: &str,
-        current_model: &str,
-    ) -> Option<(u64, bool, Option<String>)> {
-        if charge.cost.rounds == 0 {
-            return None;
-        }
-        if let Some(actual) = charge.cost.actual_usd_nano {
-            return Some((actual, true, None));
-        }
-        let billed_house = charge.house.as_deref().unwrap_or(house);
-        let asked_model = charge.model.as_deref().unwrap_or(current_model);
-        let card = self.card_for(billed_house, asked_model)?;
-        let nano =
-            pearl_price::estimate_nano(card, &price_usage(&charge.cost), charge.at).unwrap_or(0);
-        Some((nano, false, Some(card.currency.clone())))
-    }
-
     /// The three spend windows as their own readings, not folded together:
     /// the dashboard has the room for three rows and a reader wants to see
-    /// each span's number where it stands.
+    /// each span's number where it stands. The ledger is walked once, the same
+    /// way the status row reads it, so a dashboard redraw does not clone three
+    /// windows of every bill in the log.
     pub fn window_totals_at(&self, now: i64) -> [(&'static str, String); 3] {
-        let house = self.house_for_selection();
-        let current_model = self.settings.chosen().model;
-        let windows = self.gauge.window_charges(now);
+        let ctx = self.price_context();
+        let windows = self.spend_windows(now, &ctx);
         let labels = ["5m", "1h", "24h"];
         std::array::from_fn(|i| {
-            let mut nano = 0u64;
-            let mut all_actual = true;
-            let mut priced = true;
-            let mut unit: Option<String> = None;
-            let mut any = false;
-            for charge in windows[i]
-                .iter()
-                .filter(|c| c.house.as_deref().is_none_or(|h| h == house))
-                .filter(|c| c.cost.rounds > 0)
-            {
-                any = true;
-                match self.priced_charge(charge, &house, &current_model) {
-                    Some((part, actual, billed_unit)) => {
-                        nano = nano.saturating_add(part);
-                        if !actual {
-                            all_actual = false;
-                            if unit.is_none() {
-                                unit = billed_unit;
-                            }
-                        }
-                    }
-                    None => priced = false,
-                }
-            }
-            let text = if !any || !priced || nano == 0 {
+            let window = &windows[i];
+            let text = if !window.any || !window.priced || window.nano == 0 {
                 String::from("—")
             } else {
-                money(nano, all_actual, unit.as_deref())
+                money(window.nano, window.all_actual, window.unit.as_deref())
             };
             (labels[i], text)
         })
@@ -438,6 +393,10 @@ impl App {
     fn board(&self, now: i64) -> Board {
         let house = self.house_for_selection();
         let model = self.settings.chosen().model;
+        let ctx = PriceContext {
+            house: house.clone(),
+            model: model.clone(),
+        };
         let charges = self.gauge.charges();
         let nodes = self.queue.all_nodes();
         let currency = self
@@ -454,11 +413,11 @@ impl App {
             );
             let group = groups.entry(key).or_default();
             group.cost.add(charge.cost);
-            if let Some((nano, actual, unit)) = self.priced_charge(charge, &house, &model) {
-                group.nano = group.nano.saturating_add(nano);
-                group.all_actual &= actual;
-                if let Some(unit) = unit {
-                    group.unit = Some(unit);
+            if let Some(price) = self.price_charge(charge, &ctx) {
+                group.nano = group.nano.saturating_add(price.nano);
+                group.all_actual &= price.actual;
+                if let Some(unit) = price.unit {
+                    group.unit = Some(unit.to_string());
                 }
             }
         }
@@ -536,13 +495,16 @@ impl App {
         let mut all_actual = true;
         let mut any = false;
         let mut units: BTreeSet<String> = BTreeSet::new();
+        let ctx = PriceContext {
+            house: data.house.clone(),
+            model: data.model.clone(),
+        };
         for charge in &data.charges {
-            if let Some((part, actual, unit)) = self.priced_charge(charge, &data.house, &data.model)
-            {
+            if let Some(price) = self.price_charge(charge, &ctx) {
                 any = true;
-                nano = nano.saturating_add(part);
-                all_actual &= actual;
-                units.insert(unit.unwrap_or_else(|| String::from("USD")));
+                nano = nano.saturating_add(price.nano);
+                all_actual &= price.actual;
+                units.insert(price.unit.unwrap_or("USD").to_string());
             }
         }
         if !any || nano == 0 {
@@ -616,15 +578,16 @@ impl App {
         }
         let span_label = data.span.label();
         let cols = inner.max(1);
+        let ctx = PriceContext {
+            house: data.house.clone(),
+            model: data.model.clone(),
+        };
         let series = buckets(
             &data.charges,
             data.now,
             data.span.span_ms(),
             cols,
-            |charge| {
-                self.priced_charge(charge, &data.house, &data.model)
-                    .map(|(nano, _, _)| nano)
-            },
+            |charge| self.price_charge(charge, &ctx).map(|price| price.nano),
         );
         let peak = series.iter().copied().max().unwrap_or(0);
         card.push(Line::from(vec![
@@ -1096,11 +1059,15 @@ impl App {
             return card;
         }
         let rows: Vec<&Charge> = data.recent.iter().take(6).collect();
+        let ctx = PriceContext {
+            house: data.house.clone(),
+            model: data.model.clone(),
+        };
         let priced: Vec<String> = rows
             .iter()
             .map(|charge| {
-                self.priced_charge(charge, &data.house, &data.model)
-                    .map(|(nano, actual, unit)| money(nano, actual, unit.as_deref()))
+                self.price_charge(charge, &ctx)
+                    .map(|price| price.say())
                     .unwrap_or_else(|| String::from("—"))
             })
             .collect();

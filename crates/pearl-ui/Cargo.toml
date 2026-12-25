@@ -44,3 +44,7 @@ tempfile.workspace = true
 [[bench]]
 name = "key-to-screen"
 harness = false
+
+[[bench]]
+name = "surface-pricing"
+harness = false

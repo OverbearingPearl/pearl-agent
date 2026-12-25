@@ -599,6 +599,38 @@ gwt! {
     }
 }
 
+/// A card with a chosen house, key, currency and prompt rate, so a story can
+/// tell two snapshots apart without guessing what the formatter prints.
+fn card_for(house: &str, key: &str, currency: &str, prompt: u64) -> pearl_price::Card {
+    pearl_price::Card {
+        house: house.into(),
+        key: key.into(),
+        currency: currency.into(),
+        rate: pearl_price::Rate {
+            prompt,
+            completion: 600,
+            cached: 6,
+        },
+        overrides: Vec::new(),
+        source: String::from("test"),
+        checked_at: None,
+        vision: false,
+    }
+}
+
+/// One billed round with a stable timestamp, at the card rates the stories
+/// below compare against.
+fn priced_bill(house: &str, model: &str) -> pearl_cost::Bill {
+    pearl_cost::Bill::reading(
+        pearl_cost::Cost::round(1_000_000, 0, 500),
+        1_000_000,
+        "read the manifest",
+    )
+    .at(1_700_000_000_000)
+    .house(house)
+    .model(model)
+}
+
 fn priced_card(currency: &str) -> pearl_price::Card {
     pearl_price::Card {
         house: String::from("deepseek"),
@@ -978,6 +1010,212 @@ gwt! {
         assert!(
             !signal.take(),
             "the bills read back from the log were mistaken for a spend this launch made"
+        );
+    }
+}
+
+gwt! {
+    given "a report already laid out under a rate card"
+    when "the card snapshot is refreshed with a new rate and currency"
+    then "the next report draws the round with the refreshed money" {
+        let (queue, _id) = billed_run(priced_bill("deepseek", "deepseek-chat"));
+        let app = App::new(queue)
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"))
+            .with_cards(vec![priced_card("USD")]);
+        let first = report_rows(&app, 100).join("\n");
+        assert!(first.contains("≈$0.15"), "the first card was not drawn: {first}");
+
+        // The same app carries its laid-out report across the refresh, so the
+        // second drawing only changes if the card generation moved the digest.
+        let app = app.with_cards(vec![card_for(
+            "deepseek",
+            "deepseek-chat",
+            "EUR",
+            300,
+        )]);
+        let second = report_rows(&app, 100).join("\n");
+        assert!(
+            second.contains("≈€0.30"),
+            "the refreshed card did not move the report: {second}"
+        );
+        assert!(
+            !second.contains("≈$0.15"),
+            "the report kept the old card's money: {second}"
+        );
+    }
+}
+
+gwt! {
+    given "a task row already drawn under a rate card"
+    when "the card snapshot is refreshed with a new rate and currency"
+    then "the next screen draws the row with the refreshed money" {
+        let (queue, _id) = billed_run(priced_bill("deepseek", "deepseek-chat"));
+        let app = App::new(queue)
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"))
+            .with_cards(vec![priced_card("USD")]);
+        let first = screen(&app, 140, 32);
+        assert!(first.contains("≈$0.15"), "the first row had no money:\n{first}");
+
+        let app = app.with_cards(vec![card_for(
+            "deepseek",
+            "deepseek-chat",
+            "EUR",
+            300,
+        )]);
+        let second = screen(&app, 140, 32);
+        assert!(
+            second.contains("≈€0.30"),
+            "a cached row kept the old card's money:\n{second}"
+        );
+        assert!(
+            !second.contains("≈$0.15"),
+            "the old money stayed on the row:\n{second}"
+        );
+    }
+}
+
+gwt! {
+    given "two cards can price the same model, a suffix match first and an exact match second"
+    when "the user looks at the round's line"
+    then "the first card in snapshot order prices it, as the ordered scan always did" {
+        let first = card_for("deepseek", "deepseek/deepseek-chat", "EUR", 150);
+        let second = card_for("deepseek", "deepseek-chat", "USD", 150);
+        let (queue, _id) = billed_run(priced_bill("deepseek", "deepseek-chat"));
+        let app = App::new(queue)
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"))
+            .with_cards(vec![first, second]);
+        assert_eq!(
+            app.round_money(&priced_bill("deepseek", "deepseek-chat")),
+            Some(String::from("≈€0.15")),
+            "the index did not preserve the snapshot's first-match order"
+        );
+
+        let reversed_first = card_for("deepseek", "deepseek-chat", "USD", 150);
+        let reversed_second = card_for("deepseek", "deepseek/deepseek-chat", "EUR", 150);
+        let (queue, _id) = billed_run(priced_bill("deepseek", "deepseek-chat"));
+        let app = App::new(queue)
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"))
+            .with_cards(vec![reversed_first, reversed_second]);
+        assert_eq!(
+            app.round_money(&priced_bill("deepseek", "deepseek-chat")),
+            Some(String::from("≈$0.15")),
+            "reversing the snapshot did not reverse which card wins"
+        );
+    }
+}
+
+gwt! {
+    given "a pinned rate card and a snapshot holding another card"
+    when "the user looks at a round billed by an unrelated house"
+    then "the pinned card prices it, as a caller that already knows its rate expects" {
+        let pinned = card_for("someone-else", "other-model", "GBP", 100);
+        let (queue, _id) = billed_run(priced_bill("deepseek", "deepseek-chat"));
+        let app = App::new(queue)
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"))
+            .with_cards(vec![priced_card("USD")])
+            .with_rate(pinned);
+        assert_eq!(
+            app.round_money(&priced_bill("deepseek", "deepseek-chat")),
+            Some(String::from("≈£0.10")),
+            "the pinned card was bypassed by the snapshot"
+        );
+    }
+}
+
+gwt! {
+    given "a ledger with bills at the window boundaries and one from a future clock"
+    when "the status row reads the three spend windows at one instant"
+    then "each bill counts in exactly the half-open windows that hold it" {
+        let gauge = pearl_gauge::Gauge::new();
+        let now = 1_700_000_000_000i64;
+        let cost = pearl_cost::Cost::round(1_000_000, 0, 0);
+
+        // In all three windows.
+        gauge.charge_for_model(cost, now - 120_000, "deepseek", "deepseek-chat");
+        // Exactly on the five-minute edge: outside 5m, inside 1h and 1d.
+        gauge.charge_for_model(cost, now - 300_000, "deepseek", "deepseek-chat");
+        // Exactly on the day edge: outside every window.
+        gauge.charge_for_model(cost, now - 86_400_000, "deepseek", "deepseek-chat");
+        // From the future: not spent yet.
+        gauge.charge_for_model(cost, now + 1, "deepseek", "deepseek-chat");
+        // Another house: not this row's spend.
+        gauge.charge_for_model(cost, now - 60_000, "someone-else", "deepseek-chat");
+
+        let app = App::new(Queue::new())
+            .with_launch("https://api.deepseek.com")
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"))
+            .with_gauge(gauge)
+            .with_cards(vec![priced_card("USD")]);
+        assert_eq!(
+            app.spend_items_at(now),
+            vec![
+                String::from("5m≈$0.15"),
+                String::from("1h/1d≈$0.30"),
+            ],
+            "a bill landed in the wrong window or was counted twice"
+        );
+    }
+}
+
+gwt! {
+    given "a window holding a bill no card can price and another bill that can"
+    when "the status row reads its spend"
+    then "the partial window is left off instead of reading as the whole cost" {
+        let gauge = pearl_gauge::Gauge::new();
+        let now = 1_700_000_000_000i64;
+        let cost = pearl_cost::Cost::round(1_000_000, 0, 0);
+        gauge.charge_for_model(cost, now - 1_000, "deepseek", "deepseek-chat");
+        gauge.charge_for_model(cost, now - 2_000, "deepseek", "unpriced-model");
+        let app = App::new(Queue::new())
+            .with_launch("https://api.deepseek.com")
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"))
+            .with_gauge(gauge)
+            .with_cards(vec![priced_card("USD")]);
+        assert!(
+            app.spend_items_at(now).is_empty(),
+            "a partial spend window was drawn as if it were the whole cost"
+        );
+    }
+}
+
+gwt! {
+    given "a launch whose status row already read its spend under one card"
+    when "the card snapshot or the ledger is replaced"
+    then "the next reading reprices instead of reusing the stale line" {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        let gauge = pearl_gauge::Gauge::new();
+        gauge.charge_for_model(
+            pearl_cost::Cost::round(1_000_000, 0, 0),
+            now - 60_000,
+            "deepseek",
+            "deepseek-chat",
+        );
+        let app = App::new(Queue::new())
+            .with_launch("https://api.deepseek.com")
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"))
+            .with_gauge(gauge.clone())
+            .with_cards(vec![priced_card("USD")]);
+        assert_eq!(app.meter_items(), vec![String::from("5m/1h/1d≈$0.15")]);
+
+        let app = app.with_cards(vec![card_for(
+            "deepseek",
+            "deepseek-chat",
+            "EUR",
+            300,
+        )]);
+        assert_eq!(
+            app.meter_items(),
+            vec![String::from("5m/1h/1d≈€0.30")],
+            "a refreshed card did not move the cached status line"
+        );
+
+        let app = app.with_gauge(pearl_gauge::Gauge::new());
+        assert!(
+            app.meter_items().is_empty(),
+            "a replacement ledger kept the previous ledger's spend line"
         );
     }
 }

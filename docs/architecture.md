@@ -860,6 +860,23 @@ style is not filled, because the buffer is already reset. Overlays keep
 `Terminal<TestBackend>` per size and resets its buffer before each paint, so the
 cells read by a story are the cells a fresh terminal would hold.
 
+### A bill is priced once per frame
+
+The spend meter and the money on each row read the same bills, and every draw
+used to price them again: the status line cloned the whole gauge ledger, scanned
+all 459 cards linearly for each bill, and the report and row caches formatted
+money before they could tell the screen had not changed. The surface now walks
+the ledger once (`Gauge::for_each_windowed`), prices each selected bill once
+under the frame's resolved house and model, and adds it to every window the
+bill lands in. A lazy card index maps house and model to the first matching
+card and is rebuilt only when the card set changes. The report digest and the
+row key fold the card epoch, the resolved house and model, and each bill's own
+instant, house and model, so a card refresh, a model switch or a bill whose
+price depends on its hour still rebuilds the row, while an unchanged screen
+prices nothing (ADR 175). The status line holds its exact spend text for the
+current whole second; the next second, a new bill or a card refresh recomputes
+it.
+
 ### Selection is the terminal's
 
 Pearl takes the mouse only for the wheel. Mouse capture is enabled so a roll

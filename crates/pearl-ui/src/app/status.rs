@@ -907,8 +907,34 @@ impl App {
     /// row beside the other always-on readings; three windows are a table and
     /// get a row of their own only when at least one can be priced. Tokens
     /// belong to the total on the first row and are not said twice here.
+    ///
+    /// The line is priced at whole-second resolution, so a live frame pays
+    /// for one pass over the ledger per second rather than one per frame. A
+    /// new bill, a rate refresh or a house/model switch invalidates it at once.
     pub fn meter_items(&self) -> Vec<String> {
-        self.spend_items_at(now_millis())
+        let now = now_millis();
+        let second = now.div_euclid(1_000);
+        let ctx = self.price_context();
+        let bills = self.gauge.bill_count();
+        if let Some(cache) = self.spend_cache.borrow().as_ref()
+            && cache.bills == bills
+            && cache.cards_epoch == self.cards_epoch
+            && cache.house == ctx.house
+            && cache.model == ctx.model
+            && cache.second == second
+        {
+            return cache.items.clone();
+        }
+        let items = self.spend_items_for(now, &ctx);
+        *self.spend_cache.borrow_mut() = Some(SpendCache {
+            bills,
+            cards_epoch: self.cards_epoch,
+            house: ctx.house,
+            model: ctx.model,
+            second,
+            items: items.clone(),
+        });
+        items
     }
 
     /// What this launch has cost so far, in the same spelling a task's row

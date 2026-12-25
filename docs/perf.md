@@ -239,3 +239,35 @@ reduction in nextest time with 12 more tests. The new stories are three in
 `pearl-git` (filesystem HEAD reads, packed refs, linked worktrees, identity and
 line branches), one in `pearl-log` (a launch plus a fold read in one pass) and
 one in `pearl` (a late write after a row commits). No test was deleted.
+
+## 8. Post-`v0.16.0` pass
+
+The baseline for this pass is tag `v0.16.0` (`73b5ee21`), measured on the same
+host and optimized build as the rest of this page. The live log is the
+append-only `pearl-log.jsonl` after the release, not the smaller copy the
+earlier sections used; its byte count is stated with every startup reading.
+
+### Surface pricing and the spend meter
+
+    cargo bench -p pearl-ui --bench surface-pricing
+
+| Reading | `v0.16.0` | After | Change |
+|---|---|---|---|
+| `surface_ledger_screen` | 1,584,975 ns | 62,363 ns | -96.1% (25.4x faster) |
+| `surface_report_lines` | 25,576 ns | 5,815 ns | -77.3% (4.4x faster) |
+| `surface_spend_exact` | 1,462,340 ns | 202,022 ns | -86.2% (7.2x faster) |
+
+Workload: 140x32, 40 rows with 60 bills each, a 40 KB report on the live row,
+459 rate cards and 8,869 gauge bills; medians of three runs on macOS arm64
+(Apple M4 10-core, 16 GB), `cargo bench` optimized profile.
+`surface_spend_exact` calls the uncached `spend_items_at`; the draw path uses
+the per-second cached meter and is included in the screen row. Before this
+pass the screen was dominated by the status line repricing all 8,869 bills on
+every frame; after it the screen sits near the cost of drawing the 40 KB report
+itself.
+
+The stories in `crates/pearl-ui/tests/gwt-tests.rs` pin card refresh,
+first-match card order, a pinned rate, window boundaries, a partial window and
+cache invalidation; the stories in `crates/pearl/tests/memory-tests.rs` pin
+that a repeated report and a large-ledger status line neither clone nor
+reprice every bill.

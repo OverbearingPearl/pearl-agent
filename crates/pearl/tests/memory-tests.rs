@@ -729,3 +729,125 @@ fn given_many_work_lines_when_the_line_picker_steps_then_it_does_not_copy_the_li
         "ten line-picker steps rebuilt the visible rows: {spent} allocations"
     );
 }
+
+fn card_for(house: &str, key: &str, currency: &str, prompt: u64) -> pearl_price::Card {
+    pearl_price::Card {
+        house: house.into(),
+        key: key.into(),
+        currency: currency.into(),
+        rate: pearl_price::Rate {
+            prompt,
+            completion: 600,
+            cached: 6,
+        },
+        overrides: Vec::new(),
+        source: String::from("test"),
+        checked_at: None,
+        vision: false,
+    }
+}
+
+#[rstest]
+fn given_a_report_with_sixty_billed_rounds_when_the_same_screen_is_drawn_again_then_the_bills_are_not_priced_again()
+ {
+    let _log = alone();
+    let queue = pearl_core::Queue::new();
+    let (id, _) = queue.append("summarize the project");
+    queue.start(id).unwrap();
+    for round in 0..60 {
+        queue.charge(
+            id,
+            pearl_cost::Bill::reading(
+                pearl_cost::Cost::round(1_000_000, 0, 500),
+                1_000_000,
+                format!("round {round}"),
+            )
+            .at(1_700_000_000_000 + i64::from(round))
+            .house("deepseek")
+            .model("deepseek-chat"),
+        );
+    }
+    queue.complete(id, "the answer").unwrap();
+    let app = pearl_ui::App::new(queue)
+        .with_settings(pearl_settings::Settings::new("deepseek-chat"))
+        .with_cards(vec![card_for("deepseek", "deepseek-chat", "USD", 150)]);
+    // A rate card and a node with bills: the first draw lays the report out
+    // and prices every round once.
+    let laid = rows_text!(pearl_ui::report_lines(&app, 100));
+    assert!(
+        laid.contains("≈$0.15"),
+        "the report was laid out without the bill's money:\n{laid}"
+    );
+
+    let before = asked();
+    for _ in 0..10 {
+        let again = pearl_ui::report_lines(&app, 100);
+        assert_eq!(again.len(), laid.lines().count());
+    }
+    let spent = asked() - before;
+    // Hashing the bill's own fields is allocation-free; pricing each of the
+    // sixty rounds to discover the money did not move used to allocate for
+    // every bill on every frame.
+    assert!(
+        spent < 200,
+        "ten idle report frames priced the bills again: {spent} allocations"
+    );
+}
+
+#[rstest]
+fn given_a_long_ledger_with_many_cards_when_the_status_row_is_redrawn_then_the_bills_are_not_cloned_or_priced_again()
+ {
+    let _log = alone();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let gauge = pearl_gauge::Gauge::new();
+    let cost = pearl_cost::Cost::round(1_000_000, 0, 0);
+    for _ in 0..8_869 {
+        gauge.charge_for_model(cost, now - 1_000, "deepseek", "deepseek-chat");
+    }
+    let mut cards = vec![card_for("deepseek", "deepseek-chat", "USD", 150)];
+    for i in 0..458 {
+        cards.push(card_for(
+            &format!("house{i}"),
+            &format!("model{i}"),
+            "USD",
+            150,
+        ));
+    }
+    let app = pearl_ui::App::new(pearl_core::Queue::new())
+        .with_launch("https://api.deepseek.com")
+        .with_settings(pearl_settings::Settings::new("deepseek-chat"))
+        .with_gauge(gauge)
+        .with_cards(cards);
+    let first = app.meter_items();
+    assert!(
+        !first.is_empty(),
+        "the seeded ledger produced no spend line"
+    );
+
+    // The status row is read on every frame. Within one second the line is
+    // held; even when the second turns, one pass prices each bill without
+    // cloning it into three windows.
+    let before = asked();
+    for _ in 0..10 {
+        assert_eq!(app.meter_items(), first);
+    }
+    let spent = asked() - before;
+    assert!(
+        spent < 200,
+        "ten status frames re-read the ledger: {spent} allocations"
+    );
+
+    let before = asked();
+    for _ in 0..10 {
+        let items = app.spend_items_at(now);
+        assert_eq!(items, first);
+    }
+    let spent = asked() - before;
+    assert!(
+        spent < 800,
+        "ten explicit window readings cloned or priced the ledger again: {spent} allocations"
+    );
+}

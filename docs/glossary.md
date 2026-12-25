@@ -575,6 +575,13 @@ say so on the next answer instead of dissolving into an old average. Nothing is
 printed before a request reports its share, because an unknown rate is not a
 zero rate.
 
+### Rate card
+
+One house's published price for a model: prompt, completion and cached rates,
+possibly with conditions such as an hour or a discount (ADR 99). The surface
+indexes the cards by house and model, rebuilt when a new card set arrives, and
+uses the first match so the old linear lookup order is kept.
+
 ### Cost
 
 Tokens up, tokens down, elapsed time and a round count for one request, summed

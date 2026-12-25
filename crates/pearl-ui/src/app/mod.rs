@@ -14,7 +14,7 @@ use ratatui::layout::Rect;
 
 use crate::draft;
 use pearl_core::{NodeId, NodeState, Position, Queue, QueueError, Request, RowsShown};
-use pearl_gauge::Gauge;
+use pearl_gauge::{Charge, Gauge};
 use pearl_price::Card;
 use pearl_settings::{Keys, Settings};
 use pearl_terminal::{Encoding as TerminalEncoding, Support, Terminal};
@@ -974,6 +974,123 @@ fn named(key: KeyEvent) -> String {
     name
 }
 
+/// The first card for each `(house, model)` in a snapshot. A card for
+/// `deepseek/deepseek-chat` answers both its full key and the model suffix
+/// `deepseek-chat`, and the first card in file order wins, exactly as the
+/// ordered scan did. Built once when the snapshot changes instead of scanning
+/// every card for every bill on every frame.
+#[derive(Debug, Clone, Default)]
+struct CardIndex {
+    len: usize,
+    by_house: std::collections::HashMap<String, std::collections::HashMap<String, usize>>,
+}
+
+impl CardIndex {
+    fn build(cards: &[Card]) -> Self {
+        let mut by_house: std::collections::HashMap<
+            String,
+            std::collections::HashMap<String, usize>,
+        > = std::collections::HashMap::new();
+        for (index, card) in cards.iter().enumerate() {
+            let models = by_house.entry(card.house.clone()).or_default();
+            models.entry(card.key.clone()).or_insert(index);
+            if let Some(suffix) = card.key.rsplit('/').next() {
+                models.entry(suffix.to_string()).or_insert(index);
+            }
+        }
+        Self {
+            len: cards.len(),
+            by_house,
+        }
+    }
+
+    fn lookup(&self, house: &str, model: &str) -> Option<usize> {
+        self.by_house.get(house)?.get(model).copied()
+    }
+}
+
+/// One bill's price before it is spelled. The currency borrows from the card
+/// that priced it, so walking a ledger allocates nothing to read a number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Price<'a> {
+    pub(crate) nano: u64,
+    pub(crate) actual: bool,
+    pub(crate) unit: Option<&'a str>,
+}
+
+impl Price<'_> {
+    /// The price as the surface spells it: a bare amount for what the vendor
+    /// invoiced, `≈` for an estimate.
+    pub(crate) fn say(&self) -> String {
+        telemetry::money(self.nano, self.actual, self.unit)
+    }
+}
+
+/// The house and model a frame prices against. Resolved once per frame rather
+/// than once per bill, so a ledger with sixty rounds reads the settings twice
+/// instead of a hundred and twenty times.
+#[derive(Debug, Clone)]
+pub(crate) struct PriceContext {
+    pub(crate) house: String,
+    pub(crate) model: String,
+}
+
+/// The status row's spend line, and the readings it was computed from. A live
+/// frame draws it thirty times a second; pricing every bill in the log for a
+/// line that cannot have moved is a tax paid while typing. The clock is read
+/// at whole seconds, the same granularity the window line speaks in.
+#[derive(Debug, Clone)]
+struct SpendCache {
+    bills: usize,
+    cards_epoch: u64,
+    house: String,
+    model: String,
+    second: i64,
+    items: Vec<String>,
+}
+
+/// One spend window's running price while the ledger is walked once. `priced`
+/// is false when any selected bill could not be priced; a partial window is
+/// left off the screen rather than read as the whole cost.
+#[derive(Debug)]
+pub(crate) struct WindowSpend {
+    pub(crate) any: bool,
+    pub(crate) priced: bool,
+    pub(crate) nano: u64,
+    pub(crate) all_actual: bool,
+    pub(crate) unit: Option<String>,
+}
+
+impl Default for WindowSpend {
+    fn default() -> Self {
+        Self {
+            any: false,
+            priced: true,
+            nano: 0,
+            all_actual: true,
+            unit: None,
+        }
+    }
+}
+
+impl WindowSpend {
+    fn add(&mut self, price: Option<Price<'_>>) {
+        self.any = true;
+        match price {
+            Some(price) => {
+                self.nano = self.nano.saturating_add(price.nano);
+                if !price.actual {
+                    self.all_actual = false;
+                    if self.unit.is_none() {
+                        self.unit = price.unit.map(str::to_owned);
+                    }
+                }
+            }
+            None => self.priced = false,
+        }
+    }
+}
+
 /// The interactive surface state.
 #[derive(Debug, Clone)]
 pub struct App {
@@ -1187,11 +1304,17 @@ pub struct App {
     /// A rate card pinned by the caller, used as-is. A test pins one; the
     /// product does not -- it loads the whole snapshot with `with_cards` and
     /// lets the selected row pick the card at draw time.
-    pub rate: Option<Card>,
+    rate: Option<Card>,
     /// Every card in the price snapshot, each tagged with the house it
     /// prices. The selected row's house and model choose one at draw time, so
     /// pressing `m` cannot leave a price from the previous model on the line.
-    pub cards: Vec<Card>,
+    cards: Vec<Card>,
+    /// The card lookup built from `cards`, and a generation that moves when
+    /// the snapshot does so no cached frame keeps yesterday's money.
+    card_index: std::cell::RefCell<Option<CardIndex>>,
+    cards_epoch: u64,
+    /// The status row's last spend line and the readings it came from.
+    spend_cache: std::cell::RefCell<Option<SpendCache>>,
     /// Whether this terminal speaks the enhanced keyboard encoding. Decided
     /// once, when the surface asks the terminal, and then read by the legend:
     /// a key the terminal cannot send is a key the legend must not name.
@@ -1379,6 +1502,9 @@ impl App {
             bill_at: std::cell::Cell::new(None),
             rate: None,
             cards: Vec::new(),
+            card_index: std::cell::RefCell::new(None),
+            cards_epoch: 0,
+            spend_cache: std::cell::RefCell::new(None),
             keys_capable: true,
             support: Support::Full,
             terminal_name: String::from("unknown terminal"),
@@ -1430,6 +1556,7 @@ impl App {
     /// Share the runner's reading of the window.
     pub fn with_gauge(mut self, gauge: Gauge) -> Self {
         self.gauge = gauge;
+        *self.spend_cache.get_mut() = None;
         self
     }
 
@@ -1496,6 +1623,9 @@ impl App {
     /// for a caller that already knows which card it wants.
     pub fn with_rate(mut self, card: Card) -> Self {
         self.rate = Some(card);
+        self.cards_epoch = self.cards_epoch.wrapping_add(1);
+        *self.card_index.get_mut() = None;
+        *self.spend_cache.get_mut() = None;
         self
     }
 
@@ -1504,7 +1634,27 @@ impl App {
     /// from another house or model on the status line.
     pub fn with_cards(mut self, cards: Vec<Card>) -> Self {
         self.cards = cards;
+        self.cards_epoch = self.cards_epoch.wrapping_add(1);
+        *self.card_index.get_mut() = None;
+        *self.spend_cache.get_mut() = None;
         self
+    }
+
+    /// The generation of the rate snapshot. A cached report, row or spend
+    /// line folds this, so a refreshed card moves what is drawn without
+    /// pricing every bill on every frame to discover it.
+    pub(crate) fn cards_epoch(&self) -> u64 {
+        self.cards_epoch
+    }
+
+    /// The house and model a frame prices against, read once. Every bill in
+    /// the frame then prices against the same snapshot, so two lines on one
+    /// screen cannot disagree about which rate is in force.
+    pub(crate) fn price_context(&self) -> PriceContext {
+        PriceContext {
+            house: self.house_for_selection(),
+            model: self.settings.chosen().model,
+        }
     }
 
     /// The house the selected row bills. An empty-endpoint row speaks to the
@@ -1528,9 +1678,140 @@ impl App {
         if let Some(pinned) = &self.rate {
             return Some(pinned);
         }
-        self.cards.iter().find(|card| {
-            card.house == house && (card.key == model || card.key.rsplit('/').next() == Some(model))
+        let index = {
+            let mut slot = self.card_index.borrow_mut();
+            if slot
+                .as_ref()
+                .is_none_or(|index| index.len != self.cards.len())
+            {
+                *slot = Some(CardIndex::build(&self.cards));
+            }
+            slot.as_ref().and_then(|index| index.lookup(house, model))
+        };
+        index.map(|index| &self.cards[index])
+    }
+
+    /// The price of one charge with the card chosen at the hour it landed,
+    /// the house that billed it and the model actually asked for. Borrows its
+    /// currency from the card, so pricing a row allocates nothing. Shared with
+    /// the status line's windows so the two readings cannot disagree.
+    pub(crate) fn price_charge<'a>(
+        &'a self,
+        charge: &Charge,
+        ctx: &PriceContext,
+    ) -> Option<Price<'a>> {
+        self.price_at(
+            charge.at,
+            charge.house.as_deref(),
+            charge.model.as_deref(),
+            &charge.cost,
+            ctx,
+        )
+    }
+
+    /// The same reading for a bill's fields, without building a `Charge` or
+    /// cloning its house and model strings on the way.
+    pub(crate) fn price_at<'a>(
+        &'a self,
+        at: i64,
+        house: Option<&str>,
+        model: Option<&str>,
+        cost: &pearl_cost::Cost,
+        ctx: &PriceContext,
+    ) -> Option<Price<'a>> {
+        if cost.rounds == 0 {
+            return None;
+        }
+        if let Some(actual) = cost.actual_usd_nano {
+            return Some(Price {
+                nano: actual,
+                actual: true,
+                unit: None,
+            });
+        }
+        let billed_house = house.unwrap_or(&ctx.house);
+        let asked_model = model.unwrap_or(&ctx.model);
+        let card = self.card_for(billed_house, asked_model)?;
+        let nano = pearl_price::estimate_nano(card, &price_usage(cost), at).unwrap_or(0);
+        Some(Price {
+            nano,
+            actual: false,
+            unit: Some(card.currency.as_str()),
         })
+    }
+
+    /// One bill's price, with no price when the bill has no time or no card
+    /// can price it.
+    pub(crate) fn price_bill<'a>(
+        &'a self,
+        bill: &pearl_cost::Bill,
+        ctx: &PriceContext,
+    ) -> Option<Price<'a>> {
+        self.price_at(
+            bill.at?,
+            bill.house.as_deref(),
+            bill.model.as_deref(),
+            &bill.cost,
+            ctx,
+        )
+    }
+
+    /// One round's price as the report's line says it, or nothing when no
+    /// card can price it. The same reading the status row's windows use, said
+    /// the same way: a bare amount for what the vendor invoiced, `≈` for what
+    /// a card estimates. A round without a time has no interval to price, so
+    /// it stays tokens.
+    pub(crate) fn round_money_with(
+        &self,
+        bill: &pearl_cost::Bill,
+        ctx: &PriceContext,
+    ) -> Option<String> {
+        let price = self.price_bill(bill, ctx)?;
+        (price.nano > 0).then(|| price.say())
+    }
+
+    /// One task's price: the sum of what its rounds cost, or nothing when one
+    /// of its billed rounds cannot be priced. The price is summed before it is
+    /// spelled, so the row reads one number rather than adding up strings.
+    pub(crate) fn price_node<'a>(
+        &'a self,
+        node: &pearl_core::Node,
+        ctx: &PriceContext,
+    ) -> Option<Price<'a>> {
+        let mut nano = 0u64;
+        let mut all_actual = true;
+        let mut unit: Option<&str> = None;
+        let mut any = false;
+        for bill in &node.bills {
+            if bill.cost.rounds == 0 {
+                continue;
+            }
+            let price = self.price_bill(bill, ctx)?;
+            any = true;
+            nano = nano.saturating_add(price.nano);
+            if !price.actual {
+                all_actual = false;
+                if unit.is_none() {
+                    unit = price.unit;
+                }
+            }
+        }
+        if !any || nano == 0 {
+            return None;
+        }
+        Some(Price {
+            nano,
+            actual: all_actual,
+            unit,
+        })
+    }
+
+    pub(crate) fn node_money_with(
+        &self,
+        node: &pearl_core::Node,
+        ctx: &PriceContext,
+    ) -> Option<String> {
+        self.price_node(node, ctx).map(|price| price.say())
     }
 
     /// The balance as one status item, or nothing for a house that has no
@@ -1599,91 +1880,75 @@ impl App {
     /// instead of repeating one number three times. A short session does not
     /// spread three copies of its only bill across the row; the names split
     /// apart the moment an older bill leaves one window outside another.
+    ///
+    /// The ledger is walked once: each selected bill is priced once and
+    /// added to every window that holds it, rather than walking and cloning
+    /// three windows of the whole log on every frame.
     pub fn spend_items_at(&self, now: i64) -> Vec<String> {
-        let house = self.house_for_selection();
-        let current_model = self.settings.chosen().model;
+        let ctx = self.price_context();
+        self.spend_items_for(now, &ctx)
+    }
+
+    pub(crate) fn spend_items_for(&self, now: i64, ctx: &PriceContext) -> Vec<String> {
         let names = ["5m", "1h", "1d"];
+        let windows = self.spend_windows(now, ctx);
         let mut groups: Vec<(String, u64, bool, Option<String>)> = Vec::new();
-        for (name, charges) in names.into_iter().zip(self.gauge.window_charges(now)) {
-            let selected: Vec<_> = charges
-                .iter()
-                .filter(|c| c.house.as_deref().is_none_or(|h| h == house))
-                .filter(|c| c.cost.rounds > 0)
-                .collect();
-            if selected.is_empty() {
-                continue;
-            }
-            let mut nano = 0u64;
-            let mut all_actual = true;
-            let mut priced = true;
-            let mut unit: Option<String> = None;
-            for c in &selected {
-                match self.priced_charge(c, &house, &current_model) {
-                    Some((part, actual, billed_unit)) => {
-                        nano = nano.saturating_add(part);
-                        if !actual {
-                            all_actual = false;
-                            if unit.is_none() {
-                                unit = billed_unit;
-                            }
-                        }
-                    }
-                    None => priced = false,
-                }
-            }
-            if !priced || nano == 0 {
+        for (name, window) in names.into_iter().zip(windows) {
+            if !window.any || !window.priced || window.nano == 0 {
                 continue;
             }
             if let Some((label, _, _, _)) = groups
                 .iter_mut()
-                .find(|(_, held, actual, _)| *held == nano && *actual == all_actual)
+                .find(|(_, held, actual, _)| *held == window.nano && *actual == window.all_actual)
             {
                 label.push('/');
                 label.push_str(name);
             } else {
-                groups.push((name.to_string(), nano, all_actual, unit));
+                groups.push((
+                    name.to_string(),
+                    window.nano,
+                    window.all_actual,
+                    window.unit,
+                ));
             }
         }
         groups
             .into_iter()
             .map(|(label, nano, all_actual, unit)| {
-                let amount = format!("{}", nano as f64 / 1e9);
-                let said = if all_actual {
-                    pearl_price::money(&amount, "USD")
-                } else {
-                    let unit = unit.as_deref().unwrap_or("USD");
-                    format!("≈{}", pearl_price::money(&amount, unit))
-                };
-                format!("{label}{said}")
+                format!(
+                    "{label}{}",
+                    telemetry::money(nano, all_actual, unit.as_deref())
+                )
             })
             .collect()
     }
 
+    /// The three spend windows read in one pass over the ledger. Each selected
+    /// bill is priced once and added to every window whose span holds it.
+    pub(crate) fn spend_windows(&self, now: i64, ctx: &PriceContext) -> [WindowSpend; 3] {
+        let mut windows: [WindowSpend; 3] = std::array::from_fn(|_| WindowSpend::default());
+        self.gauge.for_each_windowed(now, |charge, mask| {
+            if !charge.house.as_deref().is_none_or(|h| h == ctx.house) || charge.cost.rounds == 0 {
+                return;
+            }
+            let price = self.price_charge(charge, ctx);
+            for (index, window) in windows.iter_mut().enumerate() {
+                if mask & (1 << index) != 0 {
+                    window.add(price);
+                }
+            }
+        });
+        windows
+    }
+
     /// One round's price as the report's line says it, or nothing when no card
-    /// can price it. The same reading `priced_charge` gives the status row's
+    /// can price it. The same reading `price_charge` gives the status row's
     /// windows, said the same way: a bare amount for what the vendor invoiced,
     /// `≈` for what a card estimates. A round without a time has no interval
     /// to price, so it stays tokens.
     pub fn round_money(&self, bill: &pearl_cost::Bill) -> Option<String> {
-        let house = self.house_for_selection();
-        let current_model = self.settings.chosen().model;
-        let charge = pearl_gauge::Charge {
-            at: bill.at?,
-            house: bill.house.clone(),
-            model: bill.model.clone(),
-            cost: bill.cost,
-        };
-        let (nano, actual, unit) = self.priced_charge(&charge, &house, &current_model)?;
-        if nano == 0 {
-            return None;
-        }
-        let amount = format!("{}", nano as f64 / 1e9);
-        Some(if actual {
-            pearl_price::money(&amount, "USD")
-        } else {
-            let unit = unit.as_deref().unwrap_or("USD");
-            format!("≈{}", pearl_price::money(&amount, unit))
-        })
+        let ctx = self.price_context();
+        self.round_money_with(bill, &ctx)
     }
 
     /// One task's price: the sum of what its rounds cost, said the way a
@@ -1692,37 +1957,8 @@ impl App {
     /// quietly missing the round no card could price. A task that has not
     /// billed a round yet has no money to show.
     pub fn node_money(&self, node: &pearl_core::Node) -> Option<String> {
-        let house = self.house_for_selection();
-        let current_model = self.settings.chosen().model;
-        let mut nano = 0u64;
-        let mut all_actual = true;
-        let mut unit: Option<String> = None;
-        let mut any = false;
-        for bill in &node.bills {
-            if bill.cost.rounds == 0 {
-                continue;
-            }
-            let charge = pearl_gauge::Charge {
-                at: bill.at?,
-                house: bill.house.clone(),
-                model: bill.model.clone(),
-                cost: bill.cost,
-            };
-            let (part, actual, billed_unit) =
-                self.priced_charge(&charge, &house, &current_model)?;
-            any = true;
-            nano = nano.saturating_add(part);
-            if !actual {
-                all_actual = false;
-                if unit.is_none() {
-                    unit = billed_unit;
-                }
-            }
-        }
-        if !any || nano == 0 {
-            return None;
-        }
-        Some(telemetry::money(nano, all_actual, unit.as_deref()))
+        let ctx = self.price_context();
+        self.node_money_with(node, &ctx)
     }
 
     /// Say where the work lands and under which sandbox, so the surface can

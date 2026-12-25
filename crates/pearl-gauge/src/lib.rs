@@ -212,6 +212,32 @@ impl Gauge {
         out
     }
 
+    /// Walk every bill that falls inside at least one spend window once, with a
+    /// bitmask of the windows it belongs to (`1 << index` in `WINDOWS` order).
+    /// A surface prices each bill once and adds it to every window in the
+    /// mask, so reading all three windows costs one pass and no clones.
+    ///
+    /// A bill from the future is not spent yet and is skipped, the same
+    /// half-open rule `window_charges` uses.
+    pub fn for_each_windowed(&self, now: i64, mut visit: impl FnMut(&Charge, u8)) {
+        let r = self.reading();
+        for charge in &r.bills {
+            if charge.at > now {
+                continue;
+            }
+            let age = now - charge.at;
+            let mut mask = 0u8;
+            for (window, span) in WINDOWS.into_iter().enumerate() {
+                if age < span {
+                    mask |= 1 << window;
+                }
+            }
+            if mask != 0 {
+                visit(charge, mask);
+            }
+        }
+    }
+
     /// What the whole directory has cost so far.
     pub fn cost(&self) -> Cost {
         self.reading().cost
