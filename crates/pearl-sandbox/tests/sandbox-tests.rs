@@ -14,6 +14,25 @@ use pearl_sandbox::{self as sandbox, Network, Policy, Sink, spawn};
 use rstest::rstest;
 use tempfile::TempDir;
 
+/// Whether a denial seen from here would be this crate's boundary at all.
+///
+/// ADR 128: a spawn that finds `PEARL_CONFINED` applies no second boundary and
+/// runs the program unconfined, because the outer boundary already covers it.
+/// `make test` run inside a row's own sandbox is such a process, and there a
+/// read-only write lands -- not because the profile allows it, but because
+/// nothing confined it. A story that asserts a denial says so and skips; the
+/// unconfined runner is where confinement is proved.
+fn proving_confinement() -> bool {
+    if sandbox::already_confined() {
+        eprintln!(
+            "skipped: this test process is already confined (PEARL_CONFINED), \
+             so a spawn here applies no second boundary (ADR 128)"
+        );
+        return false;
+    }
+    true
+}
+
 /// A shell command that writes `text` into `target`, as (program, args) per OS.
 fn write_cmd(target: &str, text: &str) -> (String, Vec<String>) {
     if cfg!(windows) {
@@ -124,6 +143,9 @@ fn given_workspace_write_when_writing_inside_root_then_the_file_lands() {
 
 #[test]
 fn given_workspace_write_when_writing_outside_root_then_the_write_is_denied() {
+    if !proving_confinement() {
+        return;
+    }
     let root = TempDir::new().unwrap();
     let root_str = root.path().to_str().unwrap();
     let home = std::env::var("HOME")
@@ -145,6 +167,9 @@ fn given_workspace_write_when_writing_outside_root_then_the_write_is_denied() {
 
 #[test]
 fn given_read_only_when_writing_inside_root_then_the_write_is_denied() {
+    if !proving_confinement() {
+        return;
+    }
     let root = TempDir::new().unwrap();
     let root_str = root.path().to_str().unwrap();
     run("readonly.txt", "nope", Policy::ReadOnly, root_str);
@@ -244,6 +269,9 @@ fn given_a_temp_log_when_the_agent_appends_to_it_then_it_is_written() {
 
 #[rstest]
 fn given_a_read_only_policy_when_a_temp_write_is_tried_then_it_is_still_refused() {
+    if !proving_confinement() {
+        return;
+    }
     let dir = TempDir::new().unwrap();
     let root = dir.path().to_str().unwrap();
     let target = std::env::temp_dir().join("pearl-scratch-readonly.txt");
@@ -347,6 +375,9 @@ fn given_a_command_that_says_something_when_it_runs_then_the_capture_holds_it() 
 
 #[test]
 fn given_read_only_when_a_write_is_refused_then_the_words_are_read_as_the_sandbox() {
+    if !proving_confinement() {
+        return;
+    }
     let root = TempDir::new().unwrap();
     let capture = root.path().join("said.txt");
     let (program, args) = write_cmd("inside.txt", "x");
@@ -1089,6 +1120,9 @@ fn given_the_network_is_open_when_the_ruleset_is_built_then_it_does_not_handle_t
 #[cfg(target_os = "linux")]
 #[rstest]
 fn given_the_network_is_shut_when_a_confined_command_binds_a_loopback_port_then_it_is_refused() {
+    if !proving_confinement() {
+        return;
+    }
     let dir = TempDir::new().unwrap();
     let root = dir.path().to_str().unwrap();
 
@@ -1174,6 +1208,9 @@ fn given_the_network_is_open_when_a_confined_command_reaches_past_this_machine_t
 #[rstest]
 fn given_the_network_is_shut_when_a_confined_command_reaches_past_this_machine_then_it_is_refused()
 {
+    if !proving_confinement() {
+        return;
+    }
     let dir = TempDir::new().unwrap();
     let root = dir.path().to_str().unwrap();
     let said = dir.path().join("reach-report.txt");
