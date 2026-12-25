@@ -287,6 +287,63 @@ pins idle parking and the balance listen window; the stories in
 status line and ten idle feed publishes neither clone nor reprice the work
 behind the screen.
 
+### Startup and resources
+
+    scripts/startup-bench.py target/release/pearl ../pearl-log.jsonl ../pearl-state.jsonl
+
+| Launch | `first_ms` | `frame_ms` | RSS |
+|---|---|---|---|
+| cold | 108.9 -> 26.8 ms (-75.4%) | 213.1 -> 127.1 ms | 10,960 -> 10,720 KB |
+| warm | 117.9 -> 59.0 ms (-50.0%) | 208.3 -> 159.5 ms | 10,928 -> 10,784 KB |
+| reopen | 108.9 -> 48.6 ms (-55.4%) | 332.9 -> 283.0 ms | 56,640 -> 56,240 KB |
+
+macOS arm64 (Apple M4 10-core, 16 GB), `cargo build --release -p pearl-agent`,
+median of three 140x32 PTY launches per mode. Open handles stayed at 17. The
+reopen sample copies the live log; it grew from about 421 MB at the baseline
+to 441,908,998 bytes (46,168 lines), with a 123,901-byte state journal after,
+so the RSS drop holds while the log grew. The launch tree is read once: on a
+synthetic 15-submodule tree `check_ignored` fell from 969 ms to 115 ms and
+`auto_lines` from 108 ms to 1.5 ms (ADR 174).
+
+### Token cost and rounds
+
+The sample is the 14 rows the live log recorded after `v0.16.0` (first user
+entry seq 44077 through 45575, read before the log grew with later rows). A
+meter over those rows, using the same `z1:` unpacker as
+`scripts/token-cost.py`, read:
+
+| Reading | Post-`v0.16.0` sample |
+|---|---|
+| Rows / rounds | 14 / 376 |
+| Tool calls | 584 (474 bash, 85 read, 12 edit, 9 search, 3 commit, 1 write) |
+| Prompt tokens up | 8,355,134 |
+| Cached / cache share | 7,709,952 / 92.3% |
+| Fresh prompt tokens | 645,182 |
+| Completion tokens down | 245,614 (170,873 reasoning, 69.6%) |
+| Billed round time | 3,085,235 ms (~51.4 min) |
+| Mean TTFT / TPOT | 2,462 ms / 3.87 ms per token |
+
+Five rows carried most of the spend: `ea9890d9` (63 rounds, 1,554,859 up,
+93.0% cached, 755,761 ms), `f5e3db9b` (44 rounds, 1,275,074 up), `62309b85`
+(45 rounds, 1,200,147 up), `10879120` (46 rounds, 1,129,355 up) and
+`82b92de6` (64 rounds, 1,088,219 up, 80.1% cached). The same rounds kept
+re-reading the same files: bash commands in `ea9890d9` named `runner.rs` 49
+times, and in `82b92de6` named `README.md` 22 times. Shell failures were the
+bulk of the failures log: 306 of 456 entries overall, 74 of the 86 entries at
+or after 16:11, and 18 of the 20 entries belonging to the sample rows.
+
+What changed: a row stops at 32 rounds, continuing only at the hard limit or a
+dispatch (`2a94d741`, ADR 169); a repeated shell range is answered by a
+pointer to the seq that already holds it (`cf90c1e7`, ADR 170); the answer is
+asked to stop after a few sentences (`15fdd7bf`, ADR 171); a settled row hands
+its names and conclusion to the next (`a1967af6`, ADR 172); a row gets its
+own tree's instructions and the shared prefix stops carrying nested checkouts
+(`6f96b922`, ADR 173); the ground names the human's language (`e86aab52`,
+ADR 168). The after token count is unmeasured (`None`, not zero): the log is
+append-only and no new model task ran on this tree. The ceiling fell from the
+observed 64 rounds to 32, and repeated shell output becomes a wire-only
+pointer; both show only in the next log.
+
 ### Test time
 
     time make test
@@ -301,3 +358,22 @@ group; the sandbox stories are serialized by their real binary name instead
 of a stale filter that matched nothing (ADR 177). Windows keeps the same
 two-worker ceiling and no story was dropped, skipped or hidden behind a
 platform gate.
+
+### Code volume and checks
+
+    make size
+    make lint
+    make perf-check
+
+`make size` went from 125 files / 50,795 significant lines at `v0.16.0` to 128
+files / 53,026 after (+4.4%), so the halve target was missed: the pass added
+46 stories and the mechanisms behind the fixes above. `make lint` reports
+`OK: 0 warning(s)`. `make perf-check` passes every configured budget on a warm
+run: `queue_place_request` 275.2 ns (max 580.8), `runner_replay_history`
+16,689.6 ns (max 56,093.7) and `surface_key_to_screen` 36,688.2 ns (max
+175,541.7). A fresh build reads about twice as high until caches and clocks
+settle; the baseline file at the start of the pass was such a cold read
+(875.2 / 82,168.3 / 142,341.7 ns), so the warm gate is the comparable reading.
+The JSONL format did not change in this pass: the live log stayed append-only
+at 441,908,998 bytes (46,168 lines), with an 8,037,421-byte index and a
+123,901-byte state journal (94 lines).
