@@ -9,6 +9,8 @@
 use std::io;
 use std::path::Path;
 
+mod paths;
+
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]
 mod linux;
@@ -456,11 +458,11 @@ pub fn scratch_dirs() -> Vec<std::path::PathBuf> {
     let mut out: Vec<std::path::PathBuf> = Vec::new();
     let mut push = |p: std::path::PathBuf| {
         if let Ok(real) = std::fs::canonicalize(&p) {
-            if !out.contains(&real) {
+            if !out.iter().any(|known| paths::same(known, &real)) {
                 out.push(real);
             }
         }
-        if p.is_dir() && !out.contains(&p) {
+        if p.is_dir() && !out.iter().any(|known| paths::same(known, &p)) {
             out.push(p);
         }
     };
@@ -486,17 +488,25 @@ pub fn scratch_dirs() -> Vec<std::path::PathBuf> {
 /// These directories are named rather than the home being granted (ADR 128):
 /// the two tool caches, resolved, and nothing else.
 pub fn cache_dirs() -> Vec<std::path::PathBuf> {
+    // On Windows `HOME` is often a Git Bash spelling such as `/c/Users/Ada`;
+    // `USERPROFILE` is the native path the filesystem and the ACL calls use.
+    #[cfg(windows)]
+    let home = std::env::var_os("USERPROFILE")
+        .filter(|value| !value.is_empty())
+        .or_else(|| std::env::var_os("HOME"))
+        .map(std::path::PathBuf::from);
+    #[cfg(not(windows))]
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(std::path::PathBuf::from);
     let mut out: Vec<std::path::PathBuf> = Vec::new();
     fn add(out: &mut Vec<std::path::PathBuf>, p: std::path::PathBuf, keep_missing: bool) {
         if let Ok(real) = std::fs::canonicalize(&p)
-            && !out.contains(&real)
+            && !out.iter().any(|known| paths::same(known, &real))
         {
             out.push(real);
         }
-        if (keep_missing || p.exists()) && !out.contains(&p) {
+        if (keep_missing || p.exists()) && !out.iter().any(|known| paths::same(known, &p)) {
             out.push(p);
         }
     }
@@ -542,7 +552,11 @@ pub fn repository_dirs(root: &std::path::Path) -> Vec<std::path::PathBuf> {
     > = std::sync::OnceLock::new();
     let asked = ASKED.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
     let key = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    if let Some(found) = asked.lock().ok().and_then(|seen| seen.get(&key).cloned()) {
+    if let Some(found) = asked.lock().ok().and_then(|seen| {
+        seen.iter()
+            .find(|(known, _)| paths::same(known, &key))
+            .map(|(_, found)| found.clone())
+    }) {
         return found;
     }
     let found = repositories_of(&key);
@@ -565,13 +579,16 @@ fn repositories_of(tree: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut todo = vec![(tree.to_path_buf(), 0usize)];
     while let Some((tree, depth)) = todo.pop() {
         for dir in git_dirs_of(&tree) {
-            if !dir.starts_with(tree.as_path()) && !found.contains(&dir) {
+            if !paths::is_under(&dir, &tree) && !found.iter().any(|known| paths::same(known, &dir))
+            {
                 found.push(dir);
             }
         }
         if depth == 0 {
             if let Some(main) = main_worktree_of(&tree) {
-                if !main.starts_with(tree.as_path()) && !found.contains(&main) {
+                if !paths::is_under(&main, &tree)
+                    && !found.iter().any(|known| paths::same(known, &main))
+                {
                     found.push(main);
                 }
             }
@@ -614,7 +631,7 @@ fn main_worktree_of(tree: &std::path::Path) -> Option<std::path::PathBuf> {
                 .map(|path| path.trim().to_string())
         })?;
     let real = checkout_of(std::path::Path::new(&first))?;
-    (real != tree).then_some(real)
+    (!paths::same(&real, tree)).then_some(real)
 }
 
 /// The directory a worktree entry is checked out in, as `--show-toplevel`
@@ -666,7 +683,7 @@ fn git_dirs_of(tree: &std::path::Path) -> Vec<std::path::PathBuf> {
         let Ok(real) = std::fs::canonicalize(line) else {
             continue;
         };
-        if real.starts_with(tree) || dirs.contains(&real) {
+        if paths::is_under(&real, tree) || dirs.iter().any(|known| paths::same(known, &real)) {
             continue;
         }
         dirs.push(real);
