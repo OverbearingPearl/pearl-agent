@@ -7,6 +7,7 @@
 //! `check-ignore` reject the pathspec magic.
 
 pub mod ignore;
+mod paths;
 pub mod place;
 pub mod testkit;
 pub mod worktree;

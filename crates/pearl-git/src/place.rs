@@ -97,12 +97,60 @@ fn shorten(path: &Path) -> String {
             text = rest.to_string();
         }
     }
-    if let Ok(home) = std::env::var("HOME") {
-        if let Some(rest) = text.strip_prefix(&home) {
-            return format!("~{rest}");
+    #[cfg(windows)]
+    {
+        if let Some(home) = windows_home() {
+            if let Some(short) = shorten_with_home(&text, &home) {
+                return short;
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if let Ok(home) = std::env::var("HOME") {
+            if let Some(rest) = text.strip_prefix(&home) {
+                return format!("~{rest}");
+            }
         }
     }
     text
+}
+
+/// The user's home as a native Windows path. Git Bash and MSYS spell it as
+/// `/c/Users/Ada` in `HOME`; `USERPROFILE` is the spelling this program can
+/// compare with a canonicalized path.
+#[cfg(windows)]
+fn windows_home() -> Option<String> {
+    if let Some(profile) = std::env::var_os("USERPROFILE").filter(|value| !value.is_empty()) {
+        return Some(profile.to_string_lossy().into_owned());
+    }
+    let drive = std::env::var_os("HOMEDRIVE")?;
+    let rest = std::env::var_os("HOMEPATH")?;
+    let mut combined = drive;
+    combined.push(rest);
+    (!combined.is_empty()).then(|| combined.to_string_lossy().into_owned())
+}
+
+/// Replace a leading home directory with `~`. Matching is case-insensitive
+/// and only fires on a directory boundary, so `C:\Users\Ada2` is not
+/// shortened under `C:\Users\Ada`.
+#[cfg(windows)]
+fn shorten_with_home(text: &str, home: &str) -> Option<String> {
+    let home = home.trim_end_matches(['\\', '/']);
+    if home.is_empty() || text.len() < home.len() || !text.is_char_boundary(home.len()) {
+        return None;
+    }
+    let (head, tail) = text.split_at(home.len());
+    if head.to_lowercase() != home.to_lowercase() {
+        return None;
+    }
+    if tail.is_empty() {
+        return Some(String::from("~"));
+    }
+    if tail.starts_with(['\\', '/']) {
+        return Some(format!("~{}", tail.replace('/', "\\")));
+    }
+    None
 }
 
 /// The branch HEAD names, read from the file rather than by asking git: this
@@ -157,4 +205,25 @@ fn dirty_count(root: &Path) -> Option<usize> {
             .filter(|l| !l.trim().is_empty())
             .count(),
     )
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::shorten_with_home;
+
+    #[test]
+    fn a_home_prefix_shows_as_a_tilde_on_a_directory_boundary() {
+        assert_eq!(
+            shorten_with_home(r"C:\Users\Ada\Projects\pearl", r"C:\Users\Ada").as_deref(),
+            Some(r"~\Projects\pearl")
+        );
+        assert_eq!(
+            shorten_with_home(r"c:/users/ada", r"C:\Users\Ada").as_deref(),
+            Some("~")
+        );
+        assert_eq!(
+            shorten_with_home(r"C:\Users\Ada2\Projects", r"C:\Users\Ada"),
+            None
+        );
+    }
 }

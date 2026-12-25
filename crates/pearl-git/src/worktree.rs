@@ -167,7 +167,7 @@ pub fn require(workspace_root: &Path) -> io::Result<Repository> {
     let root = PathBuf::from(lines.next().unwrap_or_default());
     let common_dir = PathBuf::from(lines.next().unwrap_or_default());
     let real_root = std::fs::canonicalize(&root).unwrap_or(root.clone());
-    if real_root != workspace {
+    if !same_path(&real_root, &workspace) {
         return Err(io::Error::other(format!(
             "{} is not a repository root (the repository top is {}); start pearl there",
             workspace.display(),
@@ -200,7 +200,10 @@ pub fn line_checkout_ready(repo: &Path, path: &Path, branch: &str) -> bool {
     let Some(repo_common) = common_git_dir(repo) else {
         return false;
     };
-    if common_git_dir(path) != Some(repo_common) {
+    let Some(path_common) = common_git_dir(path) else {
+        return false;
+    };
+    if !same_path(&path_common, &repo_common) {
         return false;
     }
     let on_branch = discover(path)
@@ -944,10 +947,8 @@ pub fn commit_paths_with_links(
     for path in paths {
         let path = path.as_str();
         if path.is_empty()
-            || links
-                .iter()
-                .any(|l| path == l || path.starts_with(&format!("{l}/")))
-            || wanted.contains(&path)
+            || links.iter().any(|l| crate::paths::is_under(path, l))
+            || wanted.iter().any(|w| crate::paths::same_rel(w, path))
         {
             continue;
         }
@@ -988,11 +989,11 @@ pub fn commit_paths_with_links(
                 // `git add -- dir/` stages a deleted tracked directory even
                 // though the directory is gone, so a trailing slash must not
                 // hide its indexed files from this check.
-                let dir = path.trim_end_matches('/');
+                let dir = path.trim_end_matches(['/', '\\']);
                 !dir.is_empty()
                     && !indexed
                         .iter()
-                        .any(|known| known == dir || known.starts_with(&format!("{dir}/")))
+                        .any(|known| crate::paths::is_under(known, dir))
             })
             .cloned()
             .collect();
@@ -1000,7 +1001,8 @@ pub fn commit_paths_with_links(
             return Err(failed("cannot stage the row's changes", &out));
         }
         wanted.retain(|path| {
-            !ignored.iter().any(|i| i == path) && !vanished.iter().any(|v| v == path)
+            !ignored.iter().any(|i| crate::paths::same_rel(i, path))
+                && !vanished.iter().any(|v| crate::paths::same_rel(v, path))
         });
         if wanted.is_empty() {
             if !ignored.is_empty() {
@@ -1412,8 +1414,7 @@ fn registered_worktrees(repo: &Path) -> Option<Vec<(PathBuf, Option<String>)>> {
 }
 
 fn same_path(a: &Path, b: &Path) -> bool {
-    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    real(a) == real(b)
+    crate::paths::same(a, b)
 }
 
 /// Safely release the linked worktree and branch of a reclaimed work line.
@@ -1438,10 +1439,9 @@ pub fn release_line_worktree(repo: &Path, path: &Path, branch: &str) -> io::Resu
         return Ok(false);
     }
 
-    let repo_common = common_git_dir(&repo);
-    if repo_common.is_none() {
+    let Some(repo_common) = common_git_dir(&repo) else {
         return Ok(false);
-    }
+    };
     let branch_ref = format!("refs/heads/{branch}");
     if !branch_ref_exists(&repo, branch)? {
         if requested_present {
@@ -1502,7 +1502,7 @@ pub fn release_line_worktree(repo: &Path, path: &Path, branch: &str) -> io::Resu
     }
     // A linked worktree shares the repository's git directory; an unrelated
     // repository nested at the same path would not.
-    if common_git_dir(&path) != repo_common {
+    if common_git_dir(&path).is_none_or(|common| !same_path(&common, &repo_common)) {
         return Ok(false);
     }
     if head_sha(&path).is_none() || in_merge(&path) || !dirty_paths(&path).is_empty() {
@@ -1685,7 +1685,7 @@ pub fn remember_worktree_label_from_paths(
     let mut found: Vec<String> = Vec::new();
     for path in paths {
         for sub in &subs {
-            if path == sub || path.starts_with(&format!("{sub}/")) {
+            if crate::paths::is_under(path, sub) {
                 if !found.contains(sub) {
                     found.push(sub.clone());
                 }
