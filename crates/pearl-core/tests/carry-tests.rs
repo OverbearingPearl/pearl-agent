@@ -101,3 +101,40 @@ fn given_a_title_with_no_answer_when_a_carrier_title_is_made_then_it_is_the_one_
     assert_eq!(title(None, "  a   loose\ntitle "), "a loose title");
     assert_eq!(title(Some("done"), ""), "carried by hand");
 }
+
+#[cfg(windows)]
+#[rstest]
+fn given_a_windows_answer_that_names_a_worktree_with_backslashes_when_offered_then_it_lands() {
+    let alpha = line("alpha", r"C:\repo");
+    let tui = line("tui", r"\\?\C:\Repo\crates\pearl-tui");
+    let answer =
+        r"the plan touches `C:\Repo\crates\pearl-tui\src` and C:/repo/crates/pearl-tui, both here.";
+    let found = offers(&row(Some(alpha.id), answer), &[alpha, tui]);
+    let names: Vec<&str> = found.iter().map(|offer| offer.name.as_str()).collect();
+    assert_eq!(names, vec!["tui"]);
+}
+
+#[cfg(windows)]
+#[rstest]
+fn given_two_windows_worktrees_that_nest_when_offered_then_only_the_deeper_one_is_offered() {
+    let alpha = line("alpha", r"C:\repo");
+    let outer = line("crates", r"C:\repo\crates");
+    let inner = line("tui", r"\\?\C:\Repo\crates\pearl-tui");
+    let answer = r"see C:\repo\crates\pearl-tui\src\view.rs";
+    let found = offers(&row(Some(alpha.id), answer), &[alpha, outer, inner]);
+    let names: Vec<&str> = found.iter().map(|offer| offer.name.as_str()).collect();
+    assert_eq!(names, vec!["tui"]);
+}
+
+#[cfg(not(windows))]
+#[rstest]
+fn given_a_unix_worktree_when_a_backslash_spelling_is_named_then_it_does_not_land() {
+    let alpha = line("alpha", "/repo");
+    let tui = line("tui", "/work/pearl-tui");
+    let answer = r"see \work\pearl-tui";
+    let found = offers(&row(Some(alpha.id), answer), &[alpha, tui]);
+    assert!(
+        found.is_empty(),
+        "a Unix backslash is part of a name: {found:?}"
+    );
+}

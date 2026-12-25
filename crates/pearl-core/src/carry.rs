@@ -123,20 +123,11 @@ struct Token<'a> {
 /// do: the whole path, or the shortest suffix of it the token starts with.
 /// Baselines have no worktree and are never carrier targets.
 fn lands(token: &Token<'_>, line: &Line) -> Option<usize> {
-    let path: Vec<&str> = line
-        .worktree_path()?
-        .split('/')
-        .filter(|part| !part.is_empty())
-        .collect();
+    let path = parts(line.worktree_path()?);
     if path.is_empty() {
         return None;
     }
-    let said = token
-        .text
-        .trim_start_matches("./")
-        .trim_start_matches('/')
-        .trim_end_matches('/');
-    let parts: Vec<&str> = said.split('/').filter(|part| !part.is_empty()).collect();
+    let parts = parts(token.text);
     if parts.is_empty() {
         return None;
     }
@@ -147,6 +138,7 @@ fn lands(token: &Token<'_>, line: &Line) -> Option<usize> {
             // model put in backticks is a mention of that place.
             let spelled = token.quoted
                 || token.text.contains('/')
+                || (cfg!(windows) && token.text.contains('\\'))
                 || token.text.contains('-')
                 || token.text.contains('_');
             if take == path.len() || spelled {
@@ -158,11 +150,45 @@ fn lands(token: &Token<'_>, line: &Line) -> Option<usize> {
     None
 }
 
+/// The components of a path a mention may name, with the platform's spelling
+/// rules applied. On Unix `/` is the only separator and case is part of the
+/// name; on Windows both separators count, case folds and `\\?\` is dropped,
+/// because that is how the same place can be written in an answer.
+fn parts(text: &str) -> Vec<String> {
+    #[cfg(windows)]
+    {
+        crate::paths::key(text)
+            .split('\\')
+            .filter(|part| !part.is_empty() && *part != ".")
+            .map(str::to_string)
+            .collect()
+    }
+    #[cfg(not(windows))]
+    {
+        text.trim_start_matches("./")
+            .trim_start_matches('/')
+            .trim_end_matches('/')
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+}
+
 /// Whether `outer` reads as the same path with more of it said.
 fn under(outer: &str, inner: &str) -> bool {
-    outer.len() > inner.len()
-        && outer.ends_with(inner)
-        && outer.as_bytes()[outer.len() - inner.len() - 1] == b'/'
+    #[cfg(windows)]
+    {
+        let outer = parts(outer);
+        let inner = parts(inner);
+        !inner.is_empty() && outer.len() > inner.len() && outer.starts_with(&inner)
+    }
+    #[cfg(not(windows))]
+    {
+        outer.len() > inner.len()
+            && outer.ends_with(inner)
+            && outer.as_bytes()[outer.len() - inner.len() - 1] == b'/'
+    }
 }
 
 /// The words and backticked spans of an answer, in the order they appear.
@@ -194,12 +220,16 @@ fn tokens(answer: &str) -> Vec<Token<'_>> {
                 .chars()
                 .next()
                 .expect("a char at a char boundary");
-            if c.is_whitespace() || is_break(c) {
+            if c.is_whitespace() || (is_break(c) && !drive_colon(answer, at)) {
                 break;
             }
             at += c.len_utf8();
         }
-        let text = answer[start..at].trim_end_matches(['.', '/', '。']);
+        let text = if cfg!(windows) {
+            answer[start..at].trim_end_matches(['.', '/', '\\', '。'])
+        } else {
+            answer[start..at].trim_end_matches(['.', '/', '。'])
+        };
         if !text.is_empty() {
             out.push(Token {
                 text,
@@ -208,6 +238,15 @@ fn tokens(answer: &str) -> Vec<Token<'_>> {
         }
     }
     out
+}
+
+/// Whether the colon at `at` belongs to a Windows drive letter, as in
+/// `C:\work`, rather than ending a clause the way prose uses a colon.
+fn drive_colon(answer: &str, at: usize) -> bool {
+    if !cfg!(windows) || !answer[at..].starts_with(':') {
+        return false;
+    }
+    matches!(answer[at + 1..].chars().next(), Some('/') | Some('\\'))
 }
 
 /// What ends a word without being part of it: the marks prose puts around a
