@@ -23,9 +23,9 @@ use crate::tool::ToolError;
 pub(crate) fn confine(root: &Path, rel: &str) -> Result<PathBuf, ToolError> {
     let name = Path::new(rel);
     let inside = if name.has_root() {
-        match name.strip_prefix(root) {
-            Ok(inside) => inside,
-            Err(_) => {
+        match crate::paths::strip_root(name, root) {
+            Some(inside) => inside,
+            None => {
                 return Err(ToolError::Rejected(format!(
                     "path escapes the root: {rel} (workspace root is {})",
                     root.display()
@@ -33,7 +33,7 @@ pub(crate) fn confine(root: &Path, rel: &str) -> Result<PathBuf, ToolError> {
             }
         }
     } else {
-        name
+        name.to_path_buf()
     };
     let mut depth: i32 = 0;
     for comp in inside.components() {
@@ -51,7 +51,7 @@ pub(crate) fn confine(root: &Path, rel: &str) -> Result<PathBuf, ToolError> {
             _ => {}
         }
     }
-    Ok(root.join(inside))
+    Ok(root.join(&inside))
 }
 
 /// A workspace rooted at a directory.
@@ -108,7 +108,7 @@ impl Workspace {
     pub fn label(&self, rel: &str) -> String {
         let name = Path::new(rel);
         if name.has_root() {
-            if let Ok(inside) = name.strip_prefix(&self.root) {
+            if let Some(inside) = crate::paths::strip_root(name, &self.root) {
                 return inside.display().to_string();
             }
         }

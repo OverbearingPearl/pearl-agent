@@ -93,6 +93,8 @@ fn named(root: &Path, path: &Path, glob: &str) -> bool {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
+    #[cfg(windows)]
+    let glob = &glob.replace('\\', "/");
     let glob = glob
         .trim_start_matches("./")
         .trim_start_matches('/')
@@ -180,8 +182,8 @@ pub fn lines_with_scope(
     // request), but a named directory is a walk and obeys the scope. Say so
     // rather than silently reporting zero files searched.
     if within.is_some() && start.is_dir() {
-        let rel = start.strip_prefix(root).unwrap_or(&start);
-        if scope.hidden(rel) {
+        let rel = crate::paths::strip_root(&start, root).unwrap_or_else(|| start.clone());
+        if scope.hidden(&rel) {
             found.skipped = 1;
             found.within_hidden = true;
             return Ok(found);
@@ -210,16 +212,16 @@ pub fn lines_with_scope(
         let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
         paths.sort();
         for path in paths {
-            let rel = path.strip_prefix(root).unwrap_or(&path);
+            let rel = crate::paths::strip_root(&path, root).unwrap_or_else(|| path.clone());
             if path.is_dir() {
-                if scope.hidden(rel) {
+                if scope.hidden(&rel) {
                     found.skipped += 1;
                 } else {
                     stack.push(path);
                 }
                 continue;
             }
-            if scope.hidden(rel) {
+            if scope.hidden(&rel) {
                 found.skipped += 1;
                 continue;
             }

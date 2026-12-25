@@ -6,6 +6,7 @@
 
 pub mod footprint;
 pub mod fs;
+mod paths;
 pub mod scope;
 pub mod search;
 pub mod tool;

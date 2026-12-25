@@ -139,7 +139,7 @@ impl Scope {
     fn named(path: &Path) -> Result<PathBuf, String> {
         let rel = Self::relative(path)
             .ok_or_else(|| String::from("a scope exception must be a path inside the workspace"))?;
-        if rel.starts_with(".git") {
+        if is_git(&rel) {
             return Err(String::from(".git is not part of the workspace's work"));
         }
         if rel
@@ -159,12 +159,17 @@ impl Scope {
     pub fn include(&self, path: impl AsRef<Path>) -> Result<String, String> {
         let rel = Self::named(path.as_ref())?;
         let mut guard = self.lock();
-        if guard.hidden.iter().any(|h| rel == *h || rel.starts_with(h)) {
+        if guard.hidden.iter().any(|h| crate::paths::under(&rel, h)) {
             return Err(String::from(
                 "Pearl's own scratch and runtime files are not workspace work",
             ));
         }
-        if guard.exceptions.insert(rel.clone()) {
+        if !guard
+            .exceptions
+            .iter()
+            .any(|e| crate::paths::same_rel(e, &rel))
+        {
+            guard.exceptions.insert(rel.clone());
             guard.generation = guard.generation.wrapping_add(1);
         }
         guard.ignored.remove(&self.root);
@@ -181,17 +186,27 @@ impl Scope {
     pub fn exclude(&self, path: impl AsRef<Path>) -> Result<String, String> {
         let rel = Self::named(path.as_ref())?;
         let mut guard = self.lock();
-        if guard.exceptions.remove(&rel) {
+        let exact = guard
+            .exceptions
+            .iter()
+            .find(|existing| crate::paths::same_rel(existing, &rel))
+            .cloned();
+        if let Some(exact) = exact {
+            guard.exceptions.remove(&exact);
             guard.generation = guard.generation.wrapping_add(1);
         } else {
             let under: Vec<PathBuf> = guard
                 .exceptions
                 .iter()
-                .filter(|e| e.starts_with(&rel))
+                .filter(|e| crate::paths::under(e, &rel))
                 .cloned()
                 .collect();
             if under.is_empty() {
-                if let Some(parent) = guard.exceptions.iter().find(|e| rel.starts_with(e)) {
+                if let Some(parent) = guard
+                    .exceptions
+                    .iter()
+                    .find(|e| crate::paths::under(&rel, e))
+                {
                     return Err(format!(
                         "{} is covered by the exception {}; name that path to take it back",
                         rel.display(),
@@ -222,19 +237,14 @@ impl Scope {
         } else {
             self.root.join(path)
         };
-        let rel = full
-            .strip_prefix(&self.root)
-            .ok()
-            .and_then(Self::relative)
+        let rel = crate::paths::strip_root(&full, &self.root)
+            .and_then(|inside| Self::relative(&inside))
             .or_else(|| {
                 let parent = full.parent()?;
                 let real = std::fs::canonicalize(parent).ok()?;
-                let rel = real
-                    .join(full.file_name()?)
-                    .strip_prefix(&self.root)
-                    .ok()?
-                    .to_path_buf();
-                Self::relative(&rel)
+                let full = real.join(full.file_name()?);
+                let inside = crate::paths::strip_root(&full, &self.root)?;
+                Self::relative(&inside)
             });
         if let Some(rel) = rel {
             self.lock().hidden.insert(rel);
@@ -277,16 +287,23 @@ impl Scope {
     pub fn mirror_exceptions(&self, other: &Scope) {
         let wanted = other.lock().exceptions.clone();
         let mut guard = self.lock();
-        if guard.exceptions == wanted {
+        let same = guard.exceptions.len() == wanted.len()
+            && guard
+                .exceptions
+                .iter()
+                .all(|e| wanted.iter().any(|w| crate::paths::same_rel(e, w)));
+        if same {
             return;
         }
         // A worktree's own hidden paths still win: no copied exception may
         // put PEARL's scratch back into discovery.
         let hidden = guard.hidden.clone();
         guard.exceptions = wanted;
-        guard
-            .exceptions
-            .retain(|rel| !hidden.iter().any(|h| rel == h || rel.starts_with(h)));
+        guard.exceptions.retain(|rel| {
+            !hidden
+                .iter()
+                .any(|h| crate::paths::same_rel(rel, h) || crate::paths::under(rel, h))
+        });
         guard.generation = guard.generation.wrapping_add(1);
         guard.ignored.remove(&self.root);
         guard.watch.remove(&self.root);
@@ -364,7 +381,7 @@ impl Scope {
             return true;
         }
         let mut guard = self.lock();
-        if guard.hidden.iter().any(|h| rel == *h || rel.starts_with(h)) {
+        if guard.hidden.iter().any(|h| crate::paths::under(&rel, h)) {
             return true;
         }
         if guard.exceptions.iter().any(|e| related(e, &rel)) {
@@ -379,9 +396,12 @@ impl Scope {
         self.refresh(&mut guard);
         let ignored = guard.ignored.get(&self.root);
         ignored.is_some_and(|set| {
-            set.contains(&rel)
-                || rel.ancestors().skip(1).any(|a| set.contains(a))
-                || set.iter().any(|p| p.starts_with(&rel))
+            set.iter().any(|p| crate::paths::same_rel(p, &rel))
+                || rel
+                    .ancestors()
+                    .skip(1)
+                    .any(|a| set.iter().any(|p| crate::paths::same_rel(p, a)))
+                || set.iter().any(|p| crate::paths::under(p, &rel))
         })
     }
 }
@@ -390,7 +410,22 @@ impl Scope {
 /// the other. Naming a directory must let the walk reach the file inside it,
 /// and naming a file must let the walk reach its parent.
 fn related(a: &Path, b: &Path) -> bool {
-    a == b || a.starts_with(b) || b.starts_with(a)
+    crate::paths::related(a, b)
+}
+
+/// `.git` is never part of the work, however Windows spells its name.
+fn is_git(rel: &Path) -> bool {
+    let Some(first) = rel.components().next().and_then(|c| c.as_os_str().to_str()) else {
+        return false;
+    };
+    #[cfg(windows)]
+    {
+        first.eq_ignore_ascii_case(".git")
+    }
+    #[cfg(not(windows))]
+    {
+        first == ".git"
+    }
 }
 
 fn file_stamp(path: &Path) -> FileStamp {
