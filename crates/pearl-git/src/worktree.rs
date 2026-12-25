@@ -989,7 +989,7 @@ pub fn commit_paths_with_links(
                 // `git add -- dir/` stages a deleted tracked directory even
                 // though the directory is gone, so a trailing slash must not
                 // hide its indexed files from this check.
-                let dir = path.trim_end_matches(['/', '\\']);
+                let dir = crate::paths::trim_separators(path);
                 !dir.is_empty()
                     && !indexed
                         .iter()

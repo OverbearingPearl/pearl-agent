@@ -44,6 +44,19 @@ fn trimmed(mut key: String) -> String {
     key
 }
 
+/// Drop trailing directory separators from a git-reported path. On Unix a
+/// trailing backslash is an ordinary character in a filename and stays.
+pub(crate) fn trim_separators(path: &str) -> &str {
+    #[cfg(windows)]
+    {
+        path.trim_end_matches(['/', '\\'])
+    }
+    #[cfg(not(windows))]
+    {
+        path.trim_end_matches('/')
+    }
+}
+
 /// Whether two paths on disk name the same file.
 pub(crate) fn same(a: &Path, b: &Path) -> bool {
     let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
@@ -98,7 +111,7 @@ pub(crate) fn is_under(path: &str, prefix: &str) -> bool {
 mod tests {
     #[cfg(windows)]
     use super::trimmed;
-    use super::{is_under, same_rel};
+    use super::{is_under, same_rel, trim_separators};
 
     #[test]
     fn a_path_is_under_its_directory_but_not_its_sibling() {
@@ -119,6 +132,8 @@ mod tests {
         ));
         assert!(is_under(r"crates\Pearl-Git\src", "crates/pearl-git/"));
         assert_eq!(trimmed(r"c:\".into()), r"c:\");
+        assert_eq!(trim_separators(r"dir\"), "dir");
+        assert_eq!(trim_separators("dir/"), "dir");
     }
 
     #[cfg(not(windows))]
@@ -126,5 +141,7 @@ mod tests {
     fn unix_keeps_case_and_backslash_significant() {
         assert!(!same_rel("Crates/x", "crates/x"));
         assert!(!is_under("crates\\x", "crates"));
+        assert_eq!(trim_separators("dir/"), "dir");
+        assert_eq!(trim_separators("dir\\"), "dir\\");
     }
 }
