@@ -3779,11 +3779,41 @@ fn from_root(path: &str, root: Option<&Path>) -> String {
 
 /// The last name of a path, for a note that has no room for the whole of it.
 fn last_name(path: &str) -> String {
-    path.trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap_or(path)
-        .to_string()
+    #[cfg(windows)]
+    {
+        path.trim_end_matches(['/', '\\'])
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(path)
+            .to_string()
+    }
+    #[cfg(not(windows))]
+    {
+        path.trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or(path)
+            .to_string()
+    }
+}
+
+#[cfg(test)]
+mod last_name_tests {
+    use super::last_name;
+
+    #[test]
+    fn the_last_name_of_a_path_ignores_trailing_separators() {
+        assert_eq!(last_name("/work/repo/"), "repo");
+        assert_eq!(last_name("/"), "");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_path_ends_at_either_separator() {
+        assert_eq!(last_name(r"C:\work\repo"), "repo");
+        assert_eq!(last_name(r"C:\work\repo\\"), "repo");
+        assert_eq!(last_name("C:/work/repo/"), "repo");
+    }
 }
 
 /// The log as the request it came from. A message that asked for tools comes
