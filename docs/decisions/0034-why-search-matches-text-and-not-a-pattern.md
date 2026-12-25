@@ -54,10 +54,14 @@ pattern", so the model is told which door to walk through rather than
 being handed an empty answer it would read as "the code is not there".
 
 Hits are `path:line:text`, walked in sorted order, skipping `.git` and
-build output as a baseline does, capped at 200 matches and 32 KiB, with
-the remainder counted. No match says how many files were searched,
-because "nothing found" and "the tool did not work" are otherwise the
-same answer.
+build output as a baseline does, capped at 100 matches and 6 KiB, with
+the remainder counted and any line cut at 300 characters. Both caps were
+lowered by
+[159](0159-point-a-repeated-read-at-the-entry-that-already-answered-it.md)
+from 200 matches and 32 KiB, so the answer fits inside the 8 KiB the wire
+keeps of a tool result rather than being cut in the middle. No match says
+how many files were searched, because "nothing found" and "the tool did not
+work" are otherwise the same answer.
 
 ## Consequences
 
