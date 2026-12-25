@@ -387,6 +387,65 @@ fn pass_through_stage(words: &[String]) -> bool {
     }
 }
 
+/// `tail` reading its standard input: `tail -n N`, and not the older `-N`
+/// alone? Both end the stream at its last N lines. `tail -n +N` starts
+/// instead of ending, `tail -f` never settles, and a file operand names its
+/// own source, so each of those returns none.
+fn tail_args(args: &[String]) -> Option<Vec<String>> {
+    let mut i = 0;
+    let mut positionals = Vec::new();
+    while i < args.len() {
+        let w = args[i].as_str();
+        if w == "--" {
+            positionals.extend(args[i + 1..].iter().cloned());
+            break;
+        }
+        if w == "-n" {
+            positive_number(args.get(i + 1)?)?;
+            i += 2;
+        } else if let Some(value) = w.strip_prefix("-n") {
+            positive_number(value)?;
+            i += 1;
+        } else if let Some(value) = w.strip_prefix("--lines=") {
+            positive_number(value)?;
+            i += 1;
+        } else if w.starts_with('-') && w.len() > 1 && w[1..].chars().all(|c| c.is_ascii_digit()) {
+            positive_number(&w[1..])?;
+            i += 1;
+        } else if w.starts_with('-') && w != "-" {
+            return None;
+        } else {
+            positionals.push(w.to_string());
+            i += 1;
+        }
+    }
+    Some(positionals)
+}
+
+/// `wc` counting the stream it was piped: only the count requests, and not a
+/// file operand, which would count that file instead.
+fn wc_stdin_only(args: &[String]) -> bool {
+    args.iter().all(|w| {
+        matches!(
+            w.as_str(),
+            "-l" | "-c" | "-w" | "-m" | "--lines" | "--bytes" | "--words" | "--chars"
+        )
+    })
+}
+
+/// A pipeline stage that shows only a view of what reached it: it numbers or
+/// truncates the lines, or counts them. Such a command is never *recorded* as
+/// a read -- a count holds no lines and a tail holds only the end, so no
+/// pointer may claim the log holds that range -- but the advice to open the
+/// range with the read tool is still about the same file and the same lines.
+fn viewing_stage(words: &[String]) -> bool {
+    match words.first().map(String::as_str) {
+        Some("tail") => tail_args(&words[1..]).is_some_and(|p| p.is_empty()),
+        Some("wc") => wc_stdin_only(&words[1..]),
+        _ => pass_through_stage(words),
+    }
+}
+
 /// The file range a single read-only shell pipeline prints. Anything that
 /// filters, reorders, runs more than one command, or can write returns none:
 /// no pointer should claim bytes the log does not actually hold.
@@ -413,9 +472,24 @@ fn shell_read_spec(command: &str) -> Option<ShellReadSpec> {
 /// The one sentence the loop adds when a turn asks for a file range through
 /// `sed -n 'A,Bp'` instead of the read tool. The log keeps the tool answer
 /// alone; the sentence is wire-only and appears at the tail of that answer.
+///
+/// A pipeline that only numbers, truncates or counts the range still gets the
+/// sentence: the person wanted lines of this file either way, and the shell
+/// command with a `| head` or a `| wc -l` after it is the shape that costs
+/// most -- `shell_read_spec` refuses those -- so the advice cannot be gated
+/// on the same refusal.
 fn sed_range_nudge(command: &str) -> Option<String> {
-    let spec = shell_read_spec(command)?;
-    let (start, end) = spec.sed_range?;
+    let (_, rest) = split_walk_in(command);
+    let mut pipelines = shell_pipelines(rest)?;
+    if pipelines.len() != 1 {
+        return None;
+    }
+    let stages = pipelines.pop()?;
+    let (first, tail) = stages.split_first()?;
+    let (path, start, end) = sed_source_range(first)?;
+    if !plain_shell_path(&path) || !tail.iter().all(|stage| viewing_stage(stage)) {
+        return None;
+    }
     Some(format!(
         "read this with the read tool: offset {start}, limit {} -- it names the file and skips the baseline every shell command pays",
         end - start + 1
@@ -5179,6 +5253,40 @@ mod shell_read_tests {
         assert!(shell_read_spec("sed -n '1,20p' a.rs > out.txt").is_none());
         assert!(shell_read_spec("sed -n '1,20p' a.rs; echo done").is_none());
         assert!(shell_read_spec("sed -n '1,20p' a.rs | tail -n 5").is_none());
+    }
+
+    #[test]
+    fn given_a_sed_range_counted_or_truncated_by_a_pipeline_when_nudged_then_the_read_tool_still_answers_the_range()
+     {
+        for command in [
+            "sed -n '10,20p' crates/a.rs",
+            "sed -n '10,20p' crates/a.rs | cat -n",
+            "sed -n '10,20p' crates/a.rs | nl -ba",
+            "sed -n '10,20p' crates/a.rs | head -n 5",
+            "sed -n '10,20p' crates/a.rs | cat -n | head -n 5",
+            "sed -n '10,20p' crates/a.rs | tail -n 5",
+            "sed -n '10,20p' crates/a.rs | tail -5",
+            "sed -n '10,20p' crates/a.rs | wc -l",
+            "cd /tmp/tree && sed -n '10,20p' crates/a.rs | wc -l",
+        ] {
+            let nudge = sed_range_nudge(command).unwrap_or_else(|| panic!("no nudge: {command}"));
+            assert!(nudge.contains("offset 10, limit 11"), "{command}: {nudge}");
+        }
+        for command in [
+            "sed -n '10,20p' crates/a.rs | grep needle",
+            "sed -n '10,20p' crates/a.rs | wc -l a.rs",
+            "sed -n '10,20p' crates/a.rs | tail -n +5",
+            "sed -n '10,20p' crates/a.rs | tail -f",
+            "sed -n '10,20p' crates/a.rs | tail other.rs",
+            "sed -n '10,20p' crates/a.rs | wc -l; echo done",
+            "sed -n '10,20p' *.rs | wc -l",
+            "grep -n needle crates/a.rs | wc -l",
+        ] {
+            assert!(
+                sed_range_nudge(command).is_none(),
+                "a command that does not print a readable range was nudged: {command}"
+            );
+        }
     }
 
     #[test]

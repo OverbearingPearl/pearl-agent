@@ -586,3 +586,26 @@ async fn given_a_piped_sed_read_then_a_write_then_the_same_sed_is_not_deduplicat
         "the sed after the write did not show the new file: {said:?}"
     );
 }
+
+#[tokio::test]
+async fn given_a_sed_range_counted_by_wc_when_the_shell_answers_then_it_points_at_the_read_tool() {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "alpha\nbeta\ngamma\n").unwrap();
+    let mut runner = script_runner(
+        &dir,
+        &[("bash", r#"{"command":"sed -n '1,2p' a.txt | wc -l"}"#)],
+    );
+    let (id, _) = runner.queue.append("count lines with sed and wc");
+    runner.run().await.unwrap();
+
+    assert_eq!(runner.queue.get(id).unwrap().state, NodeState::Done);
+    let said = tool_said(&runner);
+    assert!(
+        said[0].contains("read this with the read tool: offset 1, limit 2"),
+        "a counted sed range left the shell command looking like the only way to it: {said:?}"
+    );
+    assert!(
+        !said[0].contains("already in this conversation at seq"),
+        "a count holds no lines yet it was keyed as a read: {said:?}"
+    );
+}
