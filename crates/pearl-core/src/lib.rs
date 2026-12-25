@@ -36,6 +36,7 @@ pub mod event;
 pub mod id;
 pub mod next;
 pub mod node;
+mod paths;
 pub mod plan;
 pub mod queue;
 pub mod scheduler;

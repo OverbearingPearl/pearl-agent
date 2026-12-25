@@ -42,8 +42,17 @@ pub fn same_repo(a: &str, b: &str) -> bool {
         return true;
     }
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a.trim_end_matches(['/', '\\']) == b.trim_end_matches(['/', '\\']),
+        (Ok(a), Ok(b)) => crate::paths::same_canonical(&a, &b),
+        _ => {
+            #[cfg(windows)]
+            {
+                crate::paths::key(a) == crate::paths::key(b)
+            }
+            #[cfg(not(windows))]
+            {
+                a.trim_end_matches(['/', '\\']) == b.trim_end_matches(['/', '\\'])
+            }
+        }
     }
 }
 

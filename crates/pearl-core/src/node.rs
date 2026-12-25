@@ -91,8 +91,11 @@ fn same_path(a: &str, b: &str) -> bool {
     if a == b || a.trim_end_matches('/') == b.trim_end_matches('/') {
         return true;
     }
+    if crate::paths::key(a) == crate::paths::key(b) {
+        return true;
+    }
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-        (Ok(x), Ok(y)) => x == y,
+        (Ok(x), Ok(y)) => crate::paths::same_canonical(&x, &y),
         _ => false,
     }
 }
