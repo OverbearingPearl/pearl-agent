@@ -726,6 +726,67 @@ gwt! {
 }
 
 gwt! {
+    given "a task whose rounds were priced by a rate card for the house and model that billed them"
+    when "the user looks at the task's row in the list"
+    then "the row's reading carries the task's estimated money beside its tokens" {
+        let bill = pearl_cost::Bill::reading(
+            pearl_cost::Cost::round(1_000_000, 0, 500),
+            1_000_000,
+            "read the manifest",
+        )
+        .at(1_700_000_000_000)
+        .house("deepseek")
+        .model("deepseek-chat");
+        let (queue, _id) = billed_run(bill);
+        let app = App::new(queue)
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"))
+            .with_cards(vec![priced_card("USD")]);
+        let list = pearl_ui::snapshot(&app, 120, 30).list;
+        let row = list
+            .lines()
+            .find(|row| row.contains("summarize the project"))
+            .unwrap_or_else(|| panic!("no task row:\n{list:#?}"));
+        assert!(
+            row.contains("≈$0.15"),
+            "the priced task did not carry its estimate: {row:?}"
+        );
+        assert!(
+            row.contains("↑1.0m"),
+            "the estimate did not stay in the same reading as the tokens: {row:?}"
+        );
+    }
+}
+
+gwt! {
+    given "a task no rate card can price"
+    when "the user looks at the task's row in the list"
+    then "the row stays tokens and says no amount at all" {
+        let bill = pearl_cost::Bill::reading(
+            pearl_cost::Cost::round(1_000_000, 0, 500),
+            1_000_000,
+            "read the manifest",
+        )
+        .at(1_700_000_000_000)
+        .house("someone-else")
+        .model("other-model");
+        let (queue, _id) = billed_run(bill);
+        let app = App::new(queue)
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"))
+            .with_cards(vec![priced_card("USD")]);
+        let list = pearl_ui::snapshot(&app, 120, 30).list;
+        let row = list
+            .lines()
+            .find(|row| row.contains("summarize the project"))
+            .unwrap_or_else(|| panic!("no task row:\n{list:#?}"));
+        assert!(
+            !row.contains('$') && !row.contains('≈') && !row.contains('¥'),
+            "an unpriced task invented a price: {row:?}"
+        );
+        assert!(row.contains("↑1.0m"), "the row lost its tokens: {row:?}");
+    }
+}
+
+gwt! {
     given "a priced round and a pane too narrow for the work's words and its money together"
     when "the user looks at the round's lines in the report"
     then "the note wraps under itself, the money stays on the last row and nothing is cut" {

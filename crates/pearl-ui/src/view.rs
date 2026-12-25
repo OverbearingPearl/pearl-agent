@@ -1072,7 +1072,10 @@ pub fn list_lines(queue: &Queue, width: usize) -> Vec<String> {
 /// The rows the list draws, in order, one string per task.
 pub fn list_rows(queue: &Queue, width: usize) -> Vec<String> {
     queue.with_view_rows(|view| {
-        list_rows_in(&view, width)
+        // The rows as text, with no rate card in hand: a reading of the queue
+        // alone cannot price a round, so the tail stays the tokens it always
+        // was. The pane goes through `shown`, which has the `App`'s card.
+        list_rows_in(&view, width, &|_| None)
             .into_iter()
             .map(|row| row.text)
             .collect()
@@ -1081,12 +1084,18 @@ pub fn list_rows(queue: &Queue, width: usize) -> Vec<String> {
 
 /// The same rows from the borrowed view, so a frame that draws the list once
 /// clones no node out of the queue.
-fn list_rows_in(view: &ViewRows, width: usize) -> Vec<RowView> {
+fn list_rows_in(view: &ViewRows, width: usize, money: Money<'_>) -> Vec<RowView> {
     let focus = view.focus();
     view.nodes()
-        .map(|node| row_view(node, width, focus))
+        .map(|node| row_view(node, width, focus, money(node).as_deref()))
         .collect()
 }
+
+/// What the list says about one task's money, or nothing when no card can
+/// price every round it billed. The list has no rate card of its own: the
+/// `App` hands the reading in, so the row's key folds the price and a
+/// refreshed card moves the row rather than leaving yesterday's money on it.
+type Money<'a> = &'a dyn Fn(&pearl_core::Node) -> Option<String>;
 
 /// One drawn row, laid out and ready to paint.
 #[derive(Debug, Clone)]
@@ -1157,6 +1166,7 @@ fn row_key(
     node: &pearl_core::Node,
     width: usize,
     focus: Option<pearl_core::NodeId>,
+    money: Option<&str>,
 ) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     hash = fold_u64(hash, width as u64);
@@ -1199,6 +1209,10 @@ fn row_key(
         hash = fold_cost(hash, &bill.cost);
         hash = fold(hash, bill.note.as_bytes());
     }
+    // The price is read off the rate card, not the bill, so the reading has to
+    // be in the key: a card refreshed while a task sat still otherwise leaves
+    // the drawn row saying the money it said yesterday.
+    hash = fold(hash, money.unwrap_or("").as_bytes());
     hash
 }
 
@@ -1233,6 +1247,9 @@ fn shown(app: &App, width: usize) -> Shown {
     let (ids, keys, versions, clocks, rows, focus_row, focus_line, line_stats) = queue
         .with_view_rows(|view| {
             let focus = view.focus_in(scope);
+            // The rate card lives on the `App`, not in the view; the reading
+            // is taken here, once per rebuilt row, and never on the fast path.
+            let price = |node: &pearl_core::Node| app.node_money(node);
             let focus_line = view.focus_line_in(scope);
             let nodes_len = view.len();
             let mut ids = Vec::with_capacity(nodes_len);
@@ -1268,7 +1285,11 @@ fn shown(app: &App, width: usize) -> Shown {
                 let (key, drawn) = match cached {
                     Some((key, drawn)) => (key, drawn),
                     None => {
-                        let key = row_key(&view, node, width, focus);
+                        // One reading feeds both the cells and the key that
+                        // fixes them, so a row cannot be keyed by one price
+                        // and drawn with another.
+                        let money = price(node);
+                        let key = row_key(&view, node, width, focus, money.as_deref());
                         let kept = reusable.and_then(|listed| {
                             (listed.keys.get(at) == Some(&key)
                                 && listed.ids.get(at) == Some(&node.id)
@@ -1281,7 +1302,13 @@ fn shown(app: &App, width: usize) -> Shown {
                         (
                             key,
                             kept.unwrap_or_else(|| {
-                                std::sync::Arc::new(drawn_row(&view, node, width, focus))
+                                std::sync::Arc::new(drawn_row(
+                                    &view,
+                                    node,
+                                    width,
+                                    focus,
+                                    money.as_deref(),
+                                ))
                             }),
                         )
                     }
@@ -1371,8 +1398,9 @@ fn drawn_row(
     node: &pearl_core::Node,
     width: usize,
     focus: Option<pearl_core::NodeId>,
+    money: Option<&str>,
 ) -> DrawnRow {
-    let row = row_view(node, width, focus);
+    let row = row_view(node, width, focus, money);
     let at_focus = Some(node.id) == focus;
     let base = if at_focus {
         crate::style::cursor()
@@ -1435,7 +1463,12 @@ fn first_filled_line(text: &str) -> &str {
         .unwrap_or_default()
 }
 
-fn row_view(node: &pearl_core::Node, width: usize, focus: Option<pearl_core::NodeId>) -> RowView {
+fn row_view(
+    node: &pearl_core::Node,
+    width: usize,
+    focus: Option<pearl_core::NodeId>,
+    money: Option<&str>,
+) -> RowView {
     // The cursor cell is the only mark gutter: there is no `*` column, and
     // the cursor keeps column 0 whether it stands on a line header or on a
     // row. `↳` is what hangs a row off its line, and the line wears `⑂` for
@@ -1471,6 +1504,13 @@ fn row_view(node: &pearl_core::Node, width: usize, focus: Option<pearl_core::Nod
     } else if !node.cost.is_empty() {
         tail.push_str("  ");
         tail.push_str(&node.cost.describe());
+    }
+    // The task's money rides in the same right-hand reading as its tokens, the
+    // way a round's line carries its own: one column of numbers the eye can
+    // run down, not a second column bolted onto the end of the row.
+    if let Some(money) = money {
+        tail.push_str("  ");
+        tail.push_str(money);
     }
     if let (NodeState::AwaitingInput, Some(question)) = (node.state, &node.question) {
         tail.push_str("  ");

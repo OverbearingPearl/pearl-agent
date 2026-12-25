@@ -1195,7 +1195,7 @@ fn state_index(state: NodeState) -> usize {
     }
 }
 
-fn money(nano: u64, actual: bool, unit: Option<&str>) -> String {
+pub(super) fn money(nano: u64, actual: bool, unit: Option<&str>) -> String {
     let amount = format!("{}", nano as f64 / 1e9);
     let unit = unit.unwrap_or("USD");
     let said = pearl_price::money(&amount, unit);
