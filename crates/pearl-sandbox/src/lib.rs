@@ -52,7 +52,25 @@ pub fn git_command() -> std::process::Command {
             command.env_remove(key);
         }
     }
+    quiet(&mut command);
     command
+}
+
+/// Keep a Windows program from opening a console window of its own.
+///
+/// Git and the shell are console programs. When pearl has no console to lend
+/// them -- a GUI launch, a redirected build -- Windows gives each spawn a
+/// window that flashes over the frame and reads as a stall. `CREATE_NO_WINDOW`
+/// tells Windows there is no console to make; the other platforms have no such
+/// flag and leave the command untouched.
+fn quiet(command: &mut std::process::Command) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = command;
 }
 
 /// What a command is allowed to do.
@@ -255,6 +273,7 @@ pub fn spawn_with_scratch(
         cmd.args(args).current_dir(root);
         cmd.env(CONFINED_ENV, "1");
         stdio(&mut cmd, sink)?;
+        quiet(&mut cmd);
         return cmd.spawn().map(ConfinedChild::Std);
     }
     #[cfg(target_os = "macos")]
@@ -337,14 +356,14 @@ pub fn refusal(policy: Policy, output: &str) -> Option<&'static str> {
 pub fn startup_refusal(code: i32) -> Option<&'static str> {
     match code as u32 {
         0xC000_0142 => Some(
-            "the program never started: Windows refused to initialise it              (0xC0000142). Programs built against MSYS -- cat, grep, sed --              cannot start inside the sandbox; use the shell's own commands              (type, findstr, dir) or the read and search tools",
+            "the program never started: Windows refused to initialise it (0xC0000142). Programs built against MSYS -- cat, grep, sed -- cannot start inside the sandbox; use the shell's own commands (type, findstr, dir) or the read and search tools",
         ),
-        0xC000_0135 => Some(
-            "the program never started: a library it needs could not be read              (0xC0000135)",
-        ),
-        0xC000_0022 => Some(
-            "the program never started: the machine refused it access              (0xC0000022)",
-        ),
+        0xC000_0135 => {
+            Some("the program never started: a library it needs could not be read (0xC0000135)")
+        }
+        0xC000_0022 => {
+            Some("the program never started: the machine refused it access (0xC0000022)")
+        }
         _ => None,
     }
 }
