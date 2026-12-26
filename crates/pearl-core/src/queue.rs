@@ -56,6 +56,13 @@ pub fn same_repo(a: &str, b: &str) -> bool {
     }
 }
 
+/// How many continuations one ping-pong chain may open. The loop stops on the
+/// model's own judgement (a continuation with no `next` move) long before this;
+/// the cap is the backstop for a chain that keeps asking for another round, so
+/// an unattended ping-pong cannot spend without end. Reaching it leaves the
+/// members tombstoned and says so on the anchor row.
+pub const DISPATCH_ROUNDS: u32 = 8;
+
 /// The external key that makes one dispatch batch's continuation idempotent.
 fn dispatch_continuation_key(group: NodeId) -> String {
     format!("dispatch:{group}")
@@ -1029,10 +1036,18 @@ impl Queue {
         // Place and tag under one lock: another lane must never observe the
         // child queued before it carries its dispatch batch.
         let (id, events) = tree.place(request, Position::Last, Landing::Free)?;
+        let round = tree
+            .nodes
+            .get(&parent)
+            .map(|node| node.dispatch_round)
+            .unwrap_or(0);
         if let Some(node) = tree.nodes.get_mut(&id) {
             node.split_from = Some(parent);
             node.dispatch_group = Some(group);
             node.dispatch_origin = origin;
+            // A child carries the round it continues, so the batch's
+            // continuation knows how deep the chain already is.
+            node.dispatch_round = round;
             Tree::mark_node_changed(node);
             tree.mark_list_changed();
         }
@@ -1349,8 +1364,18 @@ impl Queue {
         let (id, events) = self
             .tree()
             .place(request, Position::AfterRow(row), Landing::Free)?;
+        let round = self
+            .tree()
+            .nodes
+            .get(&row)
+            .map(|node| node.dispatch_round)
+            .unwrap_or(0);
         if let Some(node) = self.tree().list_mut(id) {
             node.opened_after = Some(row);
+            // The `next` move of a continuation or a hard-limit row stays in
+            // the same ping-pong chain; counting the round here is what lets
+            // the cap see a chain that never stops asking for another round.
+            node.dispatch_round = round;
         }
         Ok((id, events))
     }
@@ -2664,6 +2689,38 @@ impl Tree {
                 continue;
             }
 
+            // One more round than the chain has already run. The loop stops on
+            // the model's own judgement first; the cap is the backstop that
+            // keeps a chain which keeps asking for another round from running
+            // unattended without end.
+            let round = members
+                .iter()
+                .filter_map(|id| self.nodes.get(id).map(|node| node.dispatch_round))
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1);
+            let anchor_id = members
+                .iter()
+                .filter_map(|id| self.nodes.get(id).and_then(|node| node.split_from))
+                .find(|parent| self.nodes.contains_key(parent))
+                .or_else(|| members.first().copied());
+            if round > DISPATCH_ROUNDS {
+                if let Some(at) = anchor_id {
+                    let text = format!(
+                        "ping-pong stopped after {DISPATCH_ROUNDS} rounds; the batch's continuation did not open"
+                    );
+                    let _ = self.notice_at(at, "", 0, text, true);
+                }
+                for id in members {
+                    if let Some(node) = self.nodes.get_mut(&id) {
+                        node.dispatch_continued = true;
+                        Tree::mark_node_changed(node);
+                    }
+                }
+                self.mark_list_changed();
+                continue;
+            }
+
             let parent = members
                 .iter()
                 .filter_map(|id| self.nodes.get(id).and_then(|node| node.split_from))
@@ -2687,6 +2744,7 @@ impl Tree {
             node.dispatch_group = Some(group);
             node.dispatch_origin = Some(default);
             node.dispatch_continuation = true;
+            node.dispatch_round = round;
             self.insert_built(
                 node,
                 anchor.map(Position::AfterRow).unwrap_or(Position::Last),

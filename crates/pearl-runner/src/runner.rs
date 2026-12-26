@@ -2578,6 +2578,7 @@ impl<P: Provider + Sync> Runner<P> {
             if hits.len() >= 2 && on_baseline && !is_split && !is_continuation {
                 let group = NodeId::new();
                 let mut names = Vec::with_capacity(hits.len());
+                let mut missed: Vec<String> = Vec::new();
                 for at in &hits {
                     let (name, path) = (repos[*at].0.clone(), repos[*at].1.clone());
                     let repo = path.to_string_lossy().to_string();
@@ -2586,20 +2587,27 @@ impl<P: Provider + Sync> Runner<P> {
                         .filter(|branch| !branch.is_empty())
                         .unwrap_or_else(|| String::from("main"));
                     let (line_id, _) = self.queue.ensure_baseline_line(&name, &repo, &branch, true);
-                    let _ =
-                        self.queue
-                            .place_split_from(group, id, line_id, task_text.clone(), origin);
-                    names.push(name);
+                    // A child that could not be placed is named below rather
+                    // than counted: the split must never claim a submodule row
+                    // it did not put in the queue.
+                    match self
+                        .queue
+                        .place_split_from(group, id, line_id, task_text.clone(), origin)
+                    {
+                        Ok(_) => names.push(name),
+                        Err(e) => missed.push(format!("{name}: {e}")),
+                    }
                 }
                 self.queue.start(id)?;
-                let _ = self.queue.complete(
-                    id,
-                    format!(
-                        "split into {} submodule lines: {}",
-                        names.len(),
-                        names.join(", ")
-                    ),
+                let mut said = format!(
+                    "split into {} submodule lines: {}",
+                    names.len(),
+                    names.join(", ")
                 );
+                if !missed.is_empty() {
+                    said.push_str(&format!("; could not place {}", missed.join(", ")));
+                }
+                let _ = self.queue.complete(id, said);
                 return Ok(RowStep::Ran(id));
             }
             if hits.len() == 1 && !is_split && !is_continuation && on_baseline {
@@ -2620,12 +2628,17 @@ impl<P: Provider + Sync> Runner<P> {
                         }
                         None => self.queue.assign_line(id, line_id),
                     };
-                    let _ = moved;
-                    let _ = self.queue.notice_topic(
-                        id,
-                        0,
-                        format!("git: task targets submodule {name}; moved row to line:{name} · branch ⎇ {branch}"),
-                    );
+                    // The notice reports what happened: a refused move leaves
+                    // the row on its own baseline, and the row says so.
+                    let notice = match &moved {
+                        Ok(()) => format!(
+                            "git: task targets submodule {name}; moved row to line:{name} · branch ⎇ {branch}"
+                        ),
+                        Err(e) => format!(
+                            "git: task targets submodule {name}; the move to line:{name} was refused ({e}); the task runs on its own line"
+                        ),
+                    };
+                    let _ = self.queue.notice_topic(id, 0, notice);
                     // The claim follows the row to its new line. If another
                     // worker already holds that line, leave the row queued
                     // there and let a later step take it, rather than running
@@ -2637,7 +2650,9 @@ impl<P: Provider + Sync> Runner<P> {
                     {
                         return Ok(RowStep::Deferred(id));
                     }
-                    line = self.queue.line(line_id);
+                    if moved.is_ok() {
+                        line = self.queue.line(line_id);
+                    }
                 }
             }
         }
