@@ -423,6 +423,7 @@ pub fn run_with_stop(
 fn surface_moving(app: &App) -> bool {
     app.stopping
         || app.queue.moving()
+        || app.gauge.seed_pending()
         || app.flash.active().is_some()
         || app.balance_waiting()
         || app.balance_listening(app::now_millis())
@@ -431,7 +432,7 @@ fn surface_moving(app: &App) -> bool {
 /// How far apart the self-driven wakes are. Moving work wants the busy rate;
 /// a lone flash or an unsettled spend needs only one wake after its window.
 fn surface_tick(app: &App) -> Duration {
-    if app.stopping || app.queue.moving() {
+    if app.stopping || app.queue.moving() || app.gauge.seed_pending() {
         pearl_tui::BUSY_TICK
     } else {
         Duration::from_secs(1)
@@ -600,6 +601,23 @@ mod tests {
         stopping.stopping = true;
         assert!(surface_moving(&stopping), "a stopping surface must tick");
         assert_eq!(surface_tick(&stopping), pearl_tui::BUSY_TICK);
+    }
+
+    /// The bills are read back off the log beside the surface. Until they
+    /// land the spend row is not yet the whole ledger, so the loop must not
+    /// park on a frame that says nothing was spent.
+    #[test]
+    fn given_bills_still_being_seeded_when_the_loop_asks_then_it_stays_awake_until_they_land() {
+        let app = App::new(Queue::new());
+        app.gauge.begin_seed();
+        assert!(surface_moving(&app), "a pending seed must tick");
+        assert_eq!(surface_tick(&app), pearl_tui::BUSY_TICK);
+
+        app.gauge.seed_bills(&[], 2_000_000_000_000);
+        assert!(
+            !surface_moving(&app),
+            "a landed seed must let the screen park again"
+        );
     }
 
     #[test]

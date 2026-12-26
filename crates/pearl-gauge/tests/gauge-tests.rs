@@ -221,3 +221,45 @@ fn given_a_cache_count_larger_than_the_prompt_then_the_rate_is_capped() {
     gauge.spent_with_cache(1_000, 1_200);
     assert_eq!(gauge.last_cache_rate(), Some(100));
 }
+
+/// The bills are read off the log beside the surface now, so the meter must
+/// say out loud that the ledger is not yet whole. A first frame that painted
+/// the spend row empty looked like a launch that had spent nothing.
+#[rstest]
+fn given_a_seeding_read_when_it_is_announced_then_the_meter_says_it_is_pending_until_the_bills_land()
+ {
+    let gauge = Gauge::new();
+    let surface = gauge.clone();
+    assert!(!surface.seed_pending(), "a fresh gauge is not waiting");
+    gauge.begin_seed();
+    assert!(
+        surface.seed_pending(),
+        "the surface must see the read the launch started"
+    );
+    gauge.seed_bills(&[], 2_000_000_000_000);
+    assert!(
+        !surface.seed_pending(),
+        "the bills landing must end the wait"
+    );
+}
+
+/// The wait ends only when the bills are in: a read still walking the log
+/// keeps the flag up so the surface cannot park before the spend paints.
+#[rstest]
+fn given_a_seeding_read_when_no_bills_are_written_yet_then_the_wait_stays() {
+    let gauge = Gauge::new();
+    gauge.begin_seed();
+    let now = 2_000_000_000_000i64;
+    assert!(gauge.seed_pending());
+    gauge.seed_bills(
+        &[pearl_cost::Bill {
+            at: Some(now),
+            house: Some(String::from("deepseek")),
+            model: Some(String::from("deepseek-chat")),
+            cost: pearl_cost::Cost::round(1_000, 0, 0),
+            ..pearl_cost::Bill::default()
+        }],
+        now,
+    );
+    assert!(!gauge.seed_pending(), "the landed bill clears the wait");
+}

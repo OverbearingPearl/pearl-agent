@@ -174,5 +174,6 @@
 | 0175 | [Price each bill once and hold the spend line for a second](0175-price-each-bill-once-and-hold-the-spend-line-for-a-second.md) | Accepted. Extends [98](0098-why-money-on-the-status-line-names-an-interval.md) and |
 | 0176 | [Share the snapshot's documents and let an idle screen park](0176-share-the-snapshot-s-documents-and-let-an-idle-screen-park.md) | Accepted. |
 | 0177 | [Cap nextest workers on Windows and serialize the sandbox stories](0177-cap-nextest-workers-on-windows-and-serialize-the-sandbox-stories.md) | Accepted. |
-| 0178 | [Read the ignore file before starting git](0178-read-the-ignore-file-before-starting-git.md) | Accepted |
+| 0178 | [Read the ignore file before starting git](0178-read-the-ignore-file-before-starting-git.md) | Accepted. Amends [174](0174-read-the-launch-tree-once-before-the-first-frame.md): |
+| 0179 | [Read the bills off the log after the first frame](0179-read-the-bills-off-the-log-after-the-first-frame.md) | Accepted. Amends [174](0174-read-the-launch-tree-once-before-the-first-frame.md): |
 
