@@ -44,6 +44,82 @@ pub const MAX_TTL: usize = 64;
 /// header reads as a maximum.
 pub const MAX_WINDOW: u32 = 1_000_000;
 
+/// How a ceiling that is not there is written: the top rung of the round and
+/// spend ladders, and the default on both. A symbol rather than a huge number,
+/// because a number that means "never" is a number someone raises.
+pub const INFINITY: &str = "∞";
+
+/// The most rounds a oneshot may be capped at before the only ceiling left is
+/// `INFINITY` itself. A cap beyond this is not a cap anyone reads as a number.
+pub const MAX_ONESHOT_ROUNDS: usize = 999;
+
+/// A oneshot row's own readings. `None` on the four the status bar also has
+/// means "follow the bar" rather than a second copy that can drift from it;
+/// `None` on `rounds` and `spend` is `INFINITY`: no ceiling, which is what the
+/// row starts with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Oneshot {
+    /// A model id from the candidate list; `None` follows the chosen one.
+    pub model: Option<String>,
+    /// A rung; `None` follows the status bar's effort, auto included.
+    pub effort: Option<Effort>,
+    pub window: Option<u32>,
+    pub ttl: Option<usize>,
+    /// The round ceiling; `None` is `INFINITY`.
+    pub rounds: Option<usize>,
+    /// The spend ceiling in nano-units of whatever currency the surface
+    /// reads; `None` is `INFINITY`.
+    pub spend: Option<u64>,
+}
+
+/// The words that mean "follow the status bar" on a oneshot line.
+fn follows(word: &str) -> bool {
+    matches!(word, "follow" | "auto" | "status" | "-")
+}
+
+/// The words that mean "no ceiling at all".
+fn unlimited(word: &str) -> bool {
+    matches!(word, "∞" | "inf" | "unlimited" | "none" | "-")
+}
+
+/// A typed amount (`5`, `0.25`, `12.5`) in nano-units, the scale a card's
+/// estimate and a vendor's invoice already use.
+fn parse_nano(word: &str) -> Option<u64> {
+    let (whole, frac) = word.split_once('.').unwrap_or((word, ""));
+    if (whole.is_empty() && frac.is_empty())
+        || frac.len() > 9
+        || !whole.chars().all(|c| c.is_ascii_digit())
+        || !frac.chars().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let whole: u64 = if whole.is_empty() {
+        0
+    } else {
+        whole.parse().ok()?
+    };
+    let mut rest = String::from(frac);
+    while rest.len() < 9 {
+        rest.push('0');
+    }
+    let frac: u64 = rest.parse().ok()?;
+    whole.checked_mul(1_000_000_000)?.checked_add(frac)
+}
+
+/// The same amount as a human writes it, trailing zeros trimmed.
+fn format_nano(nano: u64) -> String {
+    let whole = nano / 1_000_000_000;
+    let frac = nano % 1_000_000_000;
+    if frac == 0 {
+        return whole.to_string();
+    }
+    let mut frac = format!("{frac:09}");
+    while frac.ends_with('0') {
+        frac.pop();
+    }
+    format!("{whole}.{frac}")
+}
+
 #[derive(Debug)]
 struct Knobs {
     /// What the human may choose between, and which one is chosen. The list
@@ -75,6 +151,10 @@ struct Knobs {
     /// about one server, and two gateways for one house disagree about which
     /// words they take. The next model may accept the word happily.
     refused: BTreeMap<String, Vec<Effort>>,
+    /// The oneshot page's readings: what a row that must settle inside one row
+    /// is bounded by, kept apart from the knobs the status bar shows so an
+    /// edit there does not silently rewrite a oneshot.
+    oneshot: Oneshot,
 }
 
 /// How much automation and rope the loop gets.
@@ -162,6 +242,7 @@ impl Settings {
                 dialect: None,
                 launch_house: String::from("deepseek"),
                 refused: BTreeMap::new(),
+                oneshot: Oneshot::default(),
             }),
         }
     }
@@ -303,6 +384,10 @@ impl Settings {
                     .join("  "));
             }
             "add" | "edit" | "candidate" => return self.edit_candidate(&words),
+            "oneshot" => match self.apply_oneshot(&words)? {
+                Some(said) => return Ok(said),
+                None => return Ok(self.describe_oneshot()),
+            },
             "refused" => {
                 if words.len() == 2 && words[1] == "clear" {
                     let n = self.forget_refusals();
@@ -745,6 +830,163 @@ impl Settings {
         self.knobs().keys
     }
 
+    /// The oneshot page's readings, as they stand.
+    pub fn oneshot(&self) -> Oneshot {
+        self.knobs().oneshot.clone()
+    }
+
+    /// Replace the whole set: the form is edited as one reading and applied
+    /// once, so a half-filled form never narrows a row already placed.
+    pub fn set_oneshot(&self, oneshot: Oneshot) {
+        self.knobs().oneshot = oneshot;
+    }
+
+    /// The round ceiling in force for a oneshot row, or `None` for `∞`.
+    pub fn oneshot_rounds(&self) -> Option<usize> {
+        self.knobs().oneshot.rounds
+    }
+
+    /// The spend ceiling in nano-units, or `None` for `∞`.
+    pub fn oneshot_spend(&self) -> Option<u64> {
+        self.knobs().oneshot.spend
+    }
+
+    /// A oneshot's readings in one line, with `∞` spelled where a ceiling is
+    /// not there.
+    pub fn describe_oneshot(&self) -> String {
+        let k = self.knobs();
+        let o = &k.oneshot;
+        let model = o
+            .model
+            .clone()
+            .unwrap_or_else(|| k.candidates[k.chosen].model.clone());
+        let effort = o.effort.or(k.effort).map(Effort::as_str).unwrap_or("auto");
+        let window = o.window.unwrap_or(k.window);
+        let ttl = o.ttl.unwrap_or(k.ttl);
+        let rounds = o
+            .rounds
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| String::from(INFINITY));
+        let spend = o
+            .spend
+            .map(format_nano)
+            .unwrap_or_else(|| String::from(INFINITY));
+        format!(
+            "{model} | effort {effort} | aggressive | window {window} | ttl {ttl} | rounds {rounds} | spend {spend}"
+        )
+    }
+
+    /// The oneshot readings a typed line sets, or the reason it refused.
+    /// `None` returns `Ok(None)` for `oneshot` alone, which only asks.
+    fn apply_oneshot(&self, words: &[&str]) -> Result<Option<String>, String> {
+        let field = match words.get(1) {
+            Some(f) => *f,
+            None => return Ok(None),
+        };
+        let value = words
+            .get(2)
+            .copied()
+            .ok_or_else(|| format!("oneshot {field} needs a value"))?;
+        if words.len() > 3 {
+            return Err(format!("oneshot {field} takes one value"));
+        }
+        let mut k = self.knobs();
+        let mut o = k.oneshot.clone();
+        let said = match field {
+            "model" => {
+                let label = if follows(value) {
+                    o.model = None;
+                    k.candidates[k.chosen].label()
+                } else {
+                    o.model = Some(value.to_string());
+                    value.to_string()
+                };
+                format!("oneshot model {label}")
+            }
+            "effort" => {
+                if follows(value) || value == "auto" {
+                    o.effort = None;
+                    String::from("oneshot effort auto")
+                } else {
+                    let rung = Effort::parse(value)
+                        .ok_or("effort is auto, off, minimal, low, medium, high, xhigh or max")?;
+                    if !self.dialect_locked(&k).rungs().contains(&rung) {
+                        return Err(format!(
+                            "ask this endpoint for {value} and it has nothing to hear: {}",
+                            self.dialect_locked(&k).describe()
+                        ));
+                    }
+                    o.effort = Some(rung);
+                    format!("oneshot effort {value}")
+                }
+            }
+            "window" => {
+                if follows(value) {
+                    o.window = None;
+                } else {
+                    let n: u32 = value.parse().map_err(|_| "window is a number of tokens")?;
+                    if n < 1_000 {
+                        return Err(String::from("window is at least 1000 tokens"));
+                    }
+                    o.window = Some(n);
+                }
+                format!("oneshot window {}", o.window.unwrap_or(k.window))
+            }
+            "ttl" => {
+                if follows(value) {
+                    o.ttl = None;
+                } else {
+                    let n: usize = value
+                        .parse()
+                        .map_err(|_| "ttl is a number of tool results kept whole")?;
+                    if !(1..=MAX_TTL).contains(&n) {
+                        return Err(format!("ttl keeps 1 to {MAX_TTL} tool results whole"));
+                    }
+                    o.ttl = Some(n);
+                }
+                format!("oneshot ttl {}", o.ttl.unwrap_or(k.ttl))
+            }
+            "rounds" => {
+                if unlimited(value) {
+                    o.rounds = None;
+                    format!("oneshot rounds {INFINITY}")
+                } else {
+                    let n: usize = value
+                        .parse()
+                        .map_err(|_| format!("rounds is a count or {INFINITY}"))?;
+                    if !(1..=MAX_ONESHOT_ROUNDS).contains(&n) {
+                        return Err(format!(
+                            "oneshot rounds is 1 to {MAX_ONESHOT_ROUNDS}, or {INFINITY}"
+                        ));
+                    }
+                    o.rounds = Some(n);
+                    format!("oneshot rounds {n}")
+                }
+            }
+            "spend" => {
+                if unlimited(value) {
+                    o.spend = None;
+                    format!("oneshot spend {INFINITY}")
+                } else {
+                    let nano = parse_nano(value)
+                        .ok_or_else(|| format!("spend is an amount or {INFINITY}"))?;
+                    if nano == 0 {
+                        return Err(String::from("spend is more than zero"));
+                    }
+                    o.spend = Some(nano);
+                    format!("oneshot spend {value}")
+                }
+            }
+            other => {
+                return Err(format!(
+                    "no oneshot setting called {other}: model, effort, window, ttl, rounds, spend"
+                ));
+            }
+        };
+        k.oneshot = o;
+        Ok(Some(said))
+    }
+
     /// The next navigation style: plain, vim, emacs.
     pub fn cycle_keys(&self) {
         let mut k = self.knobs();
@@ -786,6 +1028,24 @@ impl Settings {
         lines.push(format!("lanes {}", k.lanes));
         lines.push(format!("keys {}", k.keys.as_str()));
         lines.push(format!("mode {}", k.flow.as_str()));
+        if let Some(m) = &k.oneshot.model {
+            lines.push(format!("oneshot model {m}"));
+        }
+        if let Some(e) = k.oneshot.effort {
+            lines.push(format!("oneshot effort {}", e.as_str()));
+        }
+        if let Some(w) = k.oneshot.window {
+            lines.push(format!("oneshot window {w}"));
+        }
+        if let Some(t) = k.oneshot.ttl {
+            lines.push(format!("oneshot ttl {t}"));
+        }
+        if let Some(r) = k.oneshot.rounds {
+            lines.push(format!("oneshot rounds {r}"));
+        }
+        if let Some(s) = k.oneshot.spend {
+            lines.push(format!("oneshot spend {}", format_nano(s)));
+        }
         if let Some(d) = k.dialect {
             lines.insert(0, format!("dialect {}", d.as_str()));
         }

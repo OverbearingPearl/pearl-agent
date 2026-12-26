@@ -458,3 +458,67 @@ fn given_lanes_when_it_is_saved_and_loaded_then_it_comes_back() {
     back.load(&path).unwrap();
     assert_eq!(back.lanes(), 6);
 }
+
+#[rstest]
+fn given_a_fresh_settings_when_oneshot_is_read_then_both_ceilings_are_infinity() {
+    let s = Settings::new("deepseek-chat");
+    assert_eq!(s.oneshot_rounds(), None);
+    assert_eq!(s.oneshot_spend(), None);
+    let said = s.describe_oneshot();
+    assert!(said.contains("rounds ∞"), "{said}");
+    assert!(said.contains("spend ∞"), "{said}");
+    assert!(said.contains("aggressive"), "{said}");
+    assert!(!said.contains("lanes"), "{said}");
+}
+
+#[rstest]
+#[case("oneshot rounds 12", Some(12))]
+#[case("oneshot rounds inf", None)]
+#[case("oneshot rounds ∞", None)]
+fn given_a_round_ceiling_when_it_is_applied_then_it_reads_back(
+    #[case] line: &str,
+    #[case] want: Option<usize>,
+) {
+    let s = Settings::new("deepseek-chat");
+    s.apply("oneshot rounds 7").unwrap();
+    s.apply(line).unwrap();
+    assert_eq!(s.oneshot_rounds(), want);
+}
+
+#[rstest]
+fn given_a_spend_ceiling_when_it_is_applied_then_it_is_in_nano_units() {
+    let s = Settings::new("deepseek-chat");
+    let said = s.apply("oneshot spend 2.5").unwrap();
+    assert!(said.contains("2.5"), "{said}");
+    assert_eq!(s.oneshot_spend(), Some(2_500_000_000));
+    s.apply("oneshot spend ∞").unwrap();
+    assert_eq!(s.oneshot_spend(), None);
+}
+
+#[rstest]
+fn given_an_unusable_oneshot_line_when_it_is_applied_then_it_is_refused() {
+    let s = Settings::new("deepseek-chat");
+    assert!(s.apply("oneshot rounds 0").is_err());
+    assert!(s.apply("oneshot spend 0").is_err());
+    assert!(s.apply("oneshot spend lots").is_err());
+    assert!(s.apply("oneshot ttl 999").is_err());
+    assert!(s.apply("oneshot lanes 2").is_err());
+    assert_eq!(s.oneshot_rounds(), None);
+    assert_eq!(s.oneshot_spend(), None);
+}
+
+#[rstest]
+fn given_a_oneshot_setting_when_it_is_saved_and_loaded_then_it_comes_back() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("config");
+    let s = Settings::new("deepseek-chat");
+    s.apply("oneshot window 64000").unwrap();
+    s.apply("oneshot rounds 9").unwrap();
+    s.apply("oneshot spend 1.25").unwrap();
+    s.save(&path).unwrap();
+    let back = Settings::new("deepseek-chat");
+    back.load(&path).unwrap();
+    assert_eq!(back.oneshot_rounds(), Some(9));
+    assert_eq!(back.oneshot_spend(), Some(1_250_000_000));
+    assert_eq!(back.oneshot().window, Some(64_000));
+}
