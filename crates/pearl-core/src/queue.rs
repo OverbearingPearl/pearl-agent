@@ -1009,8 +1009,22 @@ impl Queue {
         line: NodeId,
         title: impl Into<String>,
     ) -> Result<(NodeId, Vec<Event>)> {
+        let origin = self.tree().line_of_node(parent);
+        self.place_split_from(group, parent, line, title, origin)
+    }
+
+    /// The same placement with the batch's origin named by the caller: a
+    /// submodule baseline that routes work names the default baseline, so the
+    /// continuation lands there and not on the submodule that asked.
+    pub fn place_split_from(
+        &self,
+        group: NodeId,
+        parent: NodeId,
+        line: NodeId,
+        title: impl Into<String>,
+        origin: Option<NodeId>,
+    ) -> Result<(NodeId, Vec<Event>)> {
         let mut tree = self.tree();
-        let origin = tree.line_of_node(parent);
         let request = Request::task(title).with_line(line);
         // Place and tag under one lock: another lane must never observe the
         // child queued before it carries its dispatch batch.
