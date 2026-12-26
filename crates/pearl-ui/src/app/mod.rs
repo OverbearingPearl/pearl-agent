@@ -2791,6 +2791,9 @@ impl App {
                 String::from("a row carries at most ten megabytes of pictures")
             }
             QueueError::SameLine(_) => String::from("that row is already on this line"),
+            QueueError::Oneshot(_) => {
+                String::from("a oneshot row settles inside its own row and dispatches nothing")
+            }
         }
     }
 }

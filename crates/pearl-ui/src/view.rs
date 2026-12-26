@@ -71,15 +71,36 @@ pub const HELD: &str = "⋄";
 pub const CHANGED: &str = "✎";
 pub const COMMITTED: &str = "⏏";
 
-/// The badge for the facts a row states: its state, and whether the human has
-/// held it. A queued row that no one will pick up must not wear the badge of
-/// one that will, so the second fact is read here rather than written on the
-/// row as a trailing remark.
+/// The badge of a row whose commit is in the baseline.
 ///
-pub fn badge_of(node: &pearl_core::Node, guarded: bool) -> &'static str {
+/// `⏏` says a commit exists on a branch; it does not say the branch reached the
+/// baseline, and on the baseline itself the commit is already there -- the
+/// eject promised a second step that never comes. `⤓` is that commit landed on
+/// the bar: a row that committed on a baseline, and a merge row that settled
+/// Done (its result names the commit that landed). A workline's committed row
+/// keeps `⏏`, because that line's work still waits for its merge. U+2913 is
+/// East Asian Neutral like every badge and one cell wide in any terminal.
+pub const LANDED: &str = "⤓";
+
+/// The badge for the facts a row states: its state, whether the human has held
+/// it, and whether the row's line is a baseline. A queued row that no one will
+/// pick up must not wear the badge of one that will, so the second fact is read
+/// here rather than written on the row as a trailing remark. A commit is only
+/// `⏏` on a workline: on a baseline it is `⤓` the moment it exists, and a merge
+/// row that settled Done is `⤓` whatever line hosts it.
+pub fn badge_of(node: &pearl_core::Node, guarded: bool, on_baseline: bool) -> &'static str {
     match (node.state, guarded) {
         (NodeState::Queued, true) => HELD,
-        (NodeState::Done | NodeState::Failed, _) if node.commits.unwrap_or(0) > 0 => COMMITTED,
+        (NodeState::Done, _) if node.merge_of.is_some() => LANDED,
+        (NodeState::Done | NodeState::Failed, _)
+            if node.merge_of.is_none() && node.commits.unwrap_or(0) > 0 =>
+        {
+            if on_baseline {
+                LANDED
+            } else {
+                COMMITTED
+            }
+        }
         (NodeState::Done | NodeState::Failed, _) if node.changed.unwrap_or(0) > 0 => CHANGED,
         _ => badge(node.state),
     }
@@ -1147,7 +1168,10 @@ pub fn list_rows(queue: &Queue, width: usize) -> Vec<String> {
 fn list_rows_in(view: &ViewRows, width: usize, money: Money<'_>) -> Vec<RowView> {
     let focus = view.focus();
     view.nodes()
-        .map(|node| row_view(node, width, focus, money(node).as_deref()))
+        .map(|node| {
+            let on_baseline = view.line_of(node).is_some_and(|line| line.is_baseline());
+            row_view(node, width, focus, money(node).as_deref(), on_baseline)
+        })
         .collect()
 }
 
@@ -1238,7 +1262,8 @@ fn row_key(
     hash = fold_u64(hash, width as u64);
     hash = fold_id(hash, node.id);
     let at_focus = Some(node.id) == focus;
-    hash = fold(hash, badge_of(node, node.held).as_bytes());
+    let on_baseline = view.line_of(node).is_some_and(|line| line.is_baseline());
+    hash = fold(hash, badge_of(node, node.held, on_baseline).as_bytes());
     hash = fold(
         hash,
         &[
@@ -1494,7 +1519,8 @@ fn drawn_row(
     focus: Option<pearl_core::NodeId>,
     money: Option<&str>,
 ) -> DrawnRow {
-    let row = row_view(node, width, focus, money);
+    let on_baseline = view.line_of(node).is_some_and(|line| line.is_baseline());
+    let row = row_view(node, width, focus, money, on_baseline);
     let at_focus = Some(node.id) == focus;
     let base = if at_focus {
         crate::style::cursor()
@@ -1562,6 +1588,7 @@ fn row_view(
     width: usize,
     focus: Option<pearl_core::NodeId>,
     money: Option<&str>,
+    on_baseline: bool,
 ) -> RowView {
     // The cursor cell is the only mark gutter: there is no `*` column, and
     // the cursor keeps column 0 whether it stands on a line header or on a
@@ -1575,7 +1602,7 @@ fn row_view(
         String::from("  ")
     };
     let hang = format!("{cursor}  ↳ ");
-    let badge = badge_of(node, node.held);
+    let badge = badge_of(node, node.held, on_baseline);
     let head_of_row = if badge.is_empty() {
         hang.clone()
     } else {
@@ -2134,7 +2161,7 @@ mod tests {
                 "badge for {state:?} is not one cell: {glyph:?}"
             );
         }
-        for glyph in [HELD, CHANGED, COMMITTED] {
+        for glyph in [HELD, CHANGED, COMMITTED, LANDED] {
             assert_eq!(
                 glyph.chars().count(),
                 1,
@@ -2146,5 +2173,22 @@ mod tests {
                 "mark is not one cell: {glyph:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_commit_is_landed_on_a_baseline_and_committed_on_a_workline() {
+        let mut node = pearl_core::Node::new(pearl_core::NodeId::new(), None, "row");
+        node.state = NodeState::Done;
+        node.commits = Some(1);
+        assert_eq!(badge_of(&node, false, true), LANDED);
+        assert_eq!(badge_of(&node, false, false), COMMITTED);
+        let mut merge = node.clone();
+        merge.merge_of = Some(pearl_core::NodeId::new());
+        assert_eq!(badge_of(&merge, false, true), LANDED);
+        merge.state = NodeState::Failed;
+        assert_eq!(badge_of(&merge, false, true), badge(NodeState::Failed));
+        node.commits = None;
+        node.changed = Some(1);
+        assert_eq!(badge_of(&node, false, true), CHANGED);
     }
 }

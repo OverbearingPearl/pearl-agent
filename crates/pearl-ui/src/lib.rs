@@ -53,7 +53,7 @@ pub use pearl_tui::columns;
 pub use picture::{ClipboardPicture, MAX_CLIPBOARD_BYTES};
 pub use snapshot::{Snapshot, SurfaceFeed, snapshot, snapshot_text};
 pub use view::{
-    CHANGED, COMMITTED, HELD, badge, badge_of, list_lines, pane_rows, render, report_lines,
+    CHANGED, COMMITTED, HELD, LANDED, badge, badge_of, list_lines, pane_rows, render, report_lines,
     report_offset, worktree_mark,
 };
 
