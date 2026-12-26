@@ -1102,6 +1102,10 @@ pub struct Runner<P: Provider> {
     /// Serializes worktree releases across the forked runners and the serving
     /// sweeper, so two hands never ask git to remove the same worktree at once.
     releases: Arc<std::sync::Mutex<()>>,
+    /// The readings of the oneshot row in flight, when the human asked for one.
+    /// While it is set the row's own model, effort, window, ttl and ceilings
+    /// replace the status bar's, and the row opens no lines of its own.
+    row_oneshot: Option<pearl_core::node::Oneshot>,
 }
 
 /// What one call to `step_task` did.
@@ -1142,6 +1146,7 @@ impl<P: Provider + Sync> Runner<P> {
             launch_tree: None,
             launch_skills: None,
             releases: Arc::new(std::sync::Mutex::new(())),
+            row_oneshot: None,
             meter: Meter::new(),
         }
     }
@@ -1463,10 +1468,57 @@ impl<P: Provider + Sync> Runner<P> {
     /// is the smaller of that and half of what was refused. This is a
     /// runtime safety bound, not a second human-facing knob.
     fn fold_at(&self) -> u32 {
-        let set = self.settings.fold_at();
+        let set = Settings::fold_at_window(self.row_window());
         match self.ceiling {
             Some(ceiling) => set.min(ceiling / 2),
             None => set,
+        }
+    }
+
+    /// The model a oneshot row names, else the one the status bar chose.
+    fn row_model(&self) -> String {
+        self.row_oneshot
+            .as_ref()
+            .and_then(|o| o.model.clone())
+            .unwrap_or_else(|| self.settings.model())
+    }
+
+    /// The thinking rung this row sends. A oneshot row's own word, when it
+    /// has one, wins over the status bar; `auto` -- no word on the wire -- is
+    /// spelled as the absence of a rung, so `None` here means auto.
+    fn row_effort(&self) -> Option<pearl_settings::Effort> {
+        match self.row_oneshot.as_ref().and_then(|o| o.effort.as_deref()) {
+            Some(word) => pearl_settings::Effort::parse(word),
+            None => self.settings.effort(),
+        }
+    }
+
+    /// How many newest tool results stay whole for this row.
+    fn row_ttl(&self) -> usize {
+        self.row_oneshot
+            .as_ref()
+            .and_then(|o| o.ttl)
+            .unwrap_or_else(|| self.settings.ttl())
+    }
+
+    /// The context size this row was opened with, which is also where its
+    /// fold point rides.
+    fn row_window(&self) -> u32 {
+        self.row_oneshot
+            .as_ref()
+            .and_then(|o| o.window)
+            .unwrap_or_else(|| self.settings.window())
+    }
+
+    /// After the endpoint refused the thinking word: a plain row leaves the
+    /// status bar on auto for the next request, a oneshot row drops to auto
+    /// for itself alone and leaves the status bar as the human set it.
+    fn row_went_auto(&mut self) {
+        match self.row_oneshot.as_mut() {
+            Some(o) => o.effort = Some(String::from("auto")),
+            None => {
+                let _ = self.settings.apply("effort auto");
+            }
         }
     }
 
@@ -1679,7 +1731,7 @@ impl<P: Provider + Sync> Runner<P> {
     }
 
     fn tell_the_spend(&mut self, id: NodeId, first_round: bool) {
-        let window = u64::from(self.settings.window());
+        let window = u64::from(self.row_window());
         if window == 0 {
             return;
         }
@@ -1785,6 +1837,7 @@ impl<P: Provider + Sync> Runner<P> {
             launch_tree: self.launch_tree.clone(),
             launch_skills: self.launch_skills.clone(),
             releases: Arc::clone(&self.releases),
+            row_oneshot: None,
         }
     }
 
@@ -2452,6 +2505,7 @@ impl<P: Provider + Sync> Runner<P> {
     /// Drop the per-row runner bookkeeping. Called once a row has settled or
     /// vanished, so a long-lived runner does not grow with every row ever run.
     fn forget(&mut self, id: NodeId) {
+        self.row_oneshot = None;
         self.spend_told.remove(&id);
         self.cache.remove(&id);
         self.images_logged.remove(&id);
@@ -2550,7 +2604,7 @@ impl<P: Provider + Sync> Runner<P> {
         // default baseline, which opens the continuation. Anywhere else -- a
         // workline forked with `L`, or a row already fanned out -- the text
         // runs as written.
-        if workspace.is_none() {
+        if workspace.is_none() && self.row_oneshot.is_none() {
             let (is_split, is_continuation) = self
                 .queue
                 .get(id)
@@ -2821,9 +2875,17 @@ impl<P: Provider + Sync> Runner<P> {
         self.topic = topic.map(|h| h.to_string());
         self.store.in_topic(self.topic.clone());
         self.store.in_task(Some(id.to_string()));
-        let (round_soft, round_hard) = match self.settings.flow() {
-            pearl_settings::Flow::Aggressive => (ROUND_SOFT, ROUND_HARD),
-            pearl_settings::Flow::Cautious => (ROUND_SOFT / 2, ROUND_HARD / 2),
+        // A oneshot row settles inside itself at the aggressive pace whatever
+        // the status bar says, and the round ceiling it was opened with is the
+        // hard one; an absent ceiling is no ceiling at all.
+        self.row_oneshot = self.queue.get(id).and_then(|n| n.oneshot.clone());
+        let (round_soft, round_hard) = match self.row_oneshot.as_ref().and_then(|o| o.rounds) {
+            Some(rounds) => (rounds.min(ROUND_SOFT), rounds),
+            None if self.row_oneshot.is_some() => (ROUND_SOFT, usize::MAX),
+            None => match self.settings.flow() {
+                pearl_settings::Flow::Aggressive => (ROUND_SOFT, ROUND_HARD),
+                pearl_settings::Flow::Cautious => (ROUND_SOFT / 2, ROUND_HARD / 2),
+            },
         };
         let (title, steering): (String, Vec<String>) = self
             .queue
@@ -2902,12 +2964,12 @@ impl<P: Provider + Sync> Runner<P> {
             let began = std::time::Instant::now();
             self.queue.round_began(id, began);
             let _ = self.queue.note(id, "asking the model");
-            let asked_model = self.settings.model();
+            let asked_model = self.row_model();
             let total_rounds = base_rounds.saturating_add(rounds);
             let closing = total_rounds >= round_hard;
             let point = self.fold_at();
             let (mut request_messages, folded) =
-                fold_request(&messages, point, self.settings.ttl(), &seqs, &self.meter);
+                fold_request(&messages, point, self.row_ttl(), &seqs, &self.meter);
             let folded_count = folded.folded;
             let fold_before = self.last_fold;
             let prev_view = self.read_view;
@@ -2960,9 +3022,9 @@ impl<P: Provider + Sync> Runner<P> {
             ));
             let request = CompletionRequest {
                 model: asked_model.clone(),
-                effort: self.settings.effort(),
+                effort: self.row_effort(),
                 dialect: self.settings.dialect(),
-                window: self.settings.window(),
+                window: self.row_window(),
                 messages: request_messages,
                 tools: specs.clone(),
             };
@@ -2976,15 +3038,15 @@ impl<P: Provider + Sync> Runner<P> {
                         ) =>
                 {
                     taught = true;
-                    let said = match self.settings.effort() {
+                    let said = match self.row_effort() {
                         Some(rung) if kind == RefusalKind::ThinkingRung => {
                             let said = self.settings.refuse(rung);
-                            let _ = self.settings.apply("effort auto");
+                            self.row_went_auto();
                             said
                         }
                         Some(_) | None => {
                             let said = self.settings.refuse_the_field();
-                            let _ = self.settings.apply("effort auto");
+                            self.row_went_auto();
                             said
                         }
                     };

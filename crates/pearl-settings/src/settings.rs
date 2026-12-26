@@ -361,9 +361,16 @@ impl Settings {
         Self::fold_point_of(&self.knobs())
     }
 
+    /// Where context work folds for a window: three eighths of it. Exposed
+    /// so a row carrying its own window (a oneshot row) folds at the same
+    /// share of it without a second copy of the ratio.
+    pub fn fold_at_window(window: u32) -> u32 {
+        ((u64::from(window) * 3) / 8) as u32
+    }
+
     /// The same, for a caller already holding the knobs.
     fn fold_point_of(k: &Knobs) -> u32 {
-        ((u64::from(k.window) * 3) / 8) as u32
+        Self::fold_at_window(k.window)
     }
 
     /// Apply one line the human typed. Nothing changes unless the whole line

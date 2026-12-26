@@ -136,6 +136,8 @@ pub enum QueueError {
     ImageBytes,
     #[error("row {0} is already on that line")]
     SameLine(NodeId),
+    #[error("oneshot row {0} settles inside its own row and dispatches nothing")]
+    Oneshot(NodeId),
 }
 
 type Result<T> = std::result::Result<T, QueueError>;
@@ -1010,6 +1012,9 @@ impl Queue {
             if read.line_of_node(id) == Some(line) || line == origin {
                 return Err(QueueError::SameLine(id));
             }
+            if read.node(id)?.oneshot.is_some() {
+                return Err(QueueError::Oneshot(id));
+            }
         }
         let node = tree.node_mut(id)?;
         node.line = Some(line);
@@ -1046,6 +1051,14 @@ impl Queue {
         title: impl Into<String>,
         origin: Option<NodeId>,
     ) -> Result<(NodeId, Vec<Event>)> {
+        if let Some(node) = self
+            .tree()
+            .nodes
+            .get(&parent)
+            .filter(|n| n.oneshot.is_some())
+        {
+            return Err(QueueError::Oneshot(node.id));
+        }
         let mut tree = self.tree();
         let request = Request::task(title).with_line(line);
         // A child whose origin is the line it lands on never left that line:
@@ -1398,6 +1411,14 @@ impl Queue {
         row: NodeId,
         title: impl Into<String>,
     ) -> Result<(NodeId, Vec<Event>)> {
+        if self
+            .tree()
+            .nodes
+            .get(&row)
+            .is_some_and(|n| n.oneshot.is_some())
+        {
+            return Err(QueueError::Oneshot(row));
+        }
         let line = self.tree().line_of_node(row);
         let mut request = Request::task(title);
         request.line = line;
