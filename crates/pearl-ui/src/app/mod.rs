@@ -1539,6 +1539,9 @@ impl App {
         self.support = info.support();
         self.keys_capable =
             info.support() == Support::Full && info.encoding() == TerminalEncoding::Enhanced;
+        // The probe measured how wide this terminal draws `╭` before the
+        // screen entered; every `fit` measurement in this process reads it.
+        crate::fit::set_width(info.width());
     }
 
     /// The screen answered whether the enhanced key flags went on. A full
