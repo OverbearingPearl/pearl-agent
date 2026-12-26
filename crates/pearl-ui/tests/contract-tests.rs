@@ -87,8 +87,8 @@ fn one_key_line_fork_creates_a_pending_sibling_and_takes_new_rows() {
         "UI thread plans the worktree path but must not create it"
     );
     assert!(forked.is_workline());
-    assert_eq!(
-        forked.forked_from, None,
+    assert!(
+        forked.forked_rows.is_empty() && forked.forked_from.is_none(),
         "a fork of a line with no rows carries no history"
     );
     assert_eq!(
@@ -112,7 +112,8 @@ fn one_key_line_fork_creates_a_pending_sibling_and_takes_new_rows() {
         drawn.contains("L new line"),
         "line key hints missing:\n{drawn}"
     );
-    // A second fork forks the line that now has rows and points at its last.
+    // A second fork forks the line that now has a row; that row is still
+    // pending, so nothing is carried yet.
     app.handle_key(key(KeyCode::Char('L')));
     let again = app
         .queue
@@ -120,10 +121,9 @@ fn one_key_line_fork_creates_a_pending_sibling_and_takes_new_rows() {
         .into_iter()
         .find(|l| l.name == "rust-3")
         .expect("second line not created");
-    assert_eq!(
-        again.forked_from,
-        Some(row),
-        "a fork of a line with rows carries its history"
+    assert!(
+        again.forked_rows.is_empty(),
+        "a row still pending has not happened yet, so a fork carries none"
     );
     app.handle_key(key(KeyCode::Esc));
     app.handle_key(key(KeyCode::Esc));
@@ -199,6 +199,57 @@ fn a_fork_starts_where_the_line_under_the_cursor_stands() {
         said.contains(&format!("from {}", &line_sha[..7])),
         "the notice must say which commit the fork stands on: {said}"
     );
+}
+
+#[rstest]
+fn a_fork_on_the_middle_row_carries_only_the_rows_above_it() {
+    let queue = Queue::new();
+    let first = done(&queue, "first");
+    let middle = done(&queue, "middle");
+    let last = done(&queue, "last");
+    // The first two rows left a commit each; the last one committed nothing,
+    // so a fork made on `middle` stands on `middle`'s commit and sees neither
+    // `last` nor anything placed after the fork.
+    queue.end_head_to(first, Some("aaaaaaa".into())).unwrap();
+    queue.end_head_to(middle, Some("bbbbbbb".into())).unwrap();
+    queue.focus_on(middle).unwrap();
+    let mut app = App::new(queue).with_line_repos(vec![("rust".into(), "/work/rust".into())]);
+    app.handle_key(key(KeyCode::Char('L')));
+    let forked = app
+        .queue
+        .lines()
+        .into_iter()
+        .find(|l| l.id != app.queue.default_line())
+        .expect("line not created");
+    assert_eq!(
+        forked.forked_rows,
+        vec![first, middle],
+        "the fork carries the finished rows up to the row under the cursor"
+    );
+    assert_eq!(
+        forked.base, "bbbbbbb",
+        "the fork stands on the last commit made at or above the fork point"
+    );
+    let (newer, _) = app.queue.append("after the fork");
+    app.queue.start(newer).unwrap();
+    app.queue.complete(newer, "done").unwrap();
+    let (on_fork, _) = app
+        .queue
+        .place(
+            Request::task("first on fork").with_line(forked.id),
+            Position::Last,
+        )
+        .unwrap();
+    let seen = app.queue.context_tasks(on_fork);
+    for id in [first, middle, on_fork] {
+        assert!(seen.contains(&id.to_string()), "{id} should be read");
+    }
+    for id in [last, newer] {
+        assert!(
+            !seen.contains(&id.to_string()),
+            "{id} was not part of the fork and must not be read"
+        );
+    }
 }
 
 #[rstest]

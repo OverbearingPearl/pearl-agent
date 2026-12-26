@@ -1723,6 +1723,78 @@ impl Queue {
         Ok(())
     }
 
+    /// The commit this row left on its line's branch, or `None` when it
+    /// committed nothing. A fork looks at this to stand where the row stopped.
+    pub fn end_head_of(&self, id: NodeId) -> Option<String> {
+        self.tree()
+            .nodes
+            .get(&id)
+            .and_then(|node| node.end_head.clone())
+    }
+
+    pub fn end_head_to(&self, id: NodeId, head: Option<String>) -> Result<()> {
+        let mut tree = self.tree();
+        {
+            let read: &Tree = &tree;
+            if read.node(id)?.end_head == head {
+                return Ok(());
+            }
+        }
+        tree.node_mut(id)?.end_head = head;
+        Ok(())
+    }
+
+    /// The source rows a fork of `line` carries when the cursor is on `at`:
+    /// every finished row up to and including it, or -- when the cursor is on
+    /// the header, on a row still in flight, or on no row at all -- the last
+    /// finished row of the line. A row that has not finished has not happened
+    /// yet, so it is never carried and neither is anything below it.
+    pub fn fork_rows_of(&self, line: NodeId, at: Option<NodeId>) -> Vec<NodeId> {
+        let tree = self.tree();
+        let in_line: Vec<NodeId> = tree
+            .order
+            .iter()
+            .copied()
+            .filter(|id| tree.line_of_node(*id) == Some(line))
+            .collect();
+        let stop = match at {
+            Some(id)
+                if in_line.contains(&id) && tree.nodes.get(&id).is_some_and(|n| n.is_settled()) =>
+            {
+                Some(id)
+            }
+            _ => in_line
+                .iter()
+                .rev()
+                .copied()
+                .find(|id| tree.nodes.get(id).is_some_and(|n| n.is_settled())),
+        };
+        let Some(stop) = stop else {
+            return Vec::new();
+        };
+        in_line
+            .into_iter()
+            .take_while(|id| *id != stop)
+            .chain(std::iter::once(stop))
+            .filter(|id| tree.nodes.get(id).is_some_and(|n| n.is_settled()))
+            .collect()
+    }
+
+    /// The commit the fork of `line` at `at` should stand on: the last commit
+    /// made at or above the fork point, in placement order. Falls through rows
+    /// that committed nothing (or are still running); `None` when no row up to
+    /// the fork point committed, so the caller falls back to the line's base.
+    pub fn fork_commit_of(&self, line: NodeId, at: Option<NodeId>) -> Option<String> {
+        // `fork_rows_of` takes the tree lock itself, so the lookup must not
+        // hold it first: the lock is not reentrant.
+        let carried = self.fork_rows_of(line, at);
+        let tree = self.tree();
+        carried
+            .into_iter()
+            .rev()
+            .find_map(|id| tree.nodes.get(&id).and_then(|n| n.end_head.clone()))
+    }
+
     pub fn commits_to(&self, id: NodeId, commits: Option<u32>) -> Result<()> {
         let mut tree = self.tree();
         {
@@ -3469,19 +3541,24 @@ impl Tree {
                 continue;
             }
             // A carrier row reads the row it carries; a row on a forked line
-            // reads the row the line was forked from. Both are pointers, so a
-            // row on the newer line can arrive at an older line's history
+            // reads the source rows the fork was made with. Both are pointers,
+            // so a row on the newer line can arrive at an older line's history
             // without any row being written twice.
             if let Some(source) = self.nodes.get(&row).and_then(|n| n.carried_from) {
                 next.push((source, hops - 1));
             }
-            if let Some(fork) = self
-                .lines
-                .iter()
-                .find(|held| held.id == line)
-                .and_then(|held| held.forked_from)
-            {
-                next.push((fork, hops - 1));
+            if let Some(fork) = self.lines.iter().find(|held| held.id == line) {
+                // The snapshot names exactly the rows that had finished when
+                // `L` was pressed: a row added above the fork afterwards is
+                // not something the fork ever read. The first source is the
+                // slice's end; the rest are the rows before it, added whole.
+                let sources = fork.fork_sources();
+                if let Some(last) = sources.last() {
+                    next.push((*last, hops - 1));
+                }
+                for earlier in sources.iter().rev().skip(1) {
+                    out.insert(earlier.to_string());
+                }
             }
         }
         out
