@@ -176,4 +176,5 @@
 | 0177 | [Cap nextest workers on Windows and serialize the sandbox stories](0177-cap-nextest-workers-on-windows-and-serialize-the-sandbox-stories.md) | Accepted. |
 | 0178 | [Read the ignore file before starting git](0178-read-the-ignore-file-before-starting-git.md) | Accepted. Amends [174](0174-read-the-launch-tree-once-before-the-first-frame.md): |
 | 0179 | [Read the bills off the log after the first frame](0179-read-the-bills-off-the-log-after-the-first-frame.md) | Accepted. Amends [174](0174-read-the-launch-tree-once-before-the-first-frame.md): |
+| 0180 | [Why a fork stops at the row under the cursor](0180-why-a-fork-stops-at-the-row-under-the-cursor.md) | Accepted |
 
