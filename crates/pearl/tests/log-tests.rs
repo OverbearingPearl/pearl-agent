@@ -612,9 +612,9 @@ fn given_a_tree_whose_instructions_sit_in_build_output_when_the_ground_is_writte
 fn given_a_tree_with_a_skill_when_the_ground_is_written_then_its_name_is_said_and_not_its_body() {
     let dir = TempDir::new().unwrap();
     let root = dir.path().join("work");
-    std::fs::create_dir_all(root.join(".pearl/skills/commit")).unwrap();
+    std::fs::create_dir_all(root.join(".agents/skills/commit")).unwrap();
     std::fs::write(
-        root.join(".pearl/skills/commit/SKILL.md"),
+        root.join(".agents/skills/commit/SKILL.md"),
         "---\nname: commit\ndescription: commit with named paths\n---\n\
          never use git commit -a\n",
     )

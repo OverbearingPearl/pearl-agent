@@ -117,11 +117,11 @@ gwt! {
 }
 
 gwt! {
-    given "a root whose .pearl/skills carries a skill"
+    given "a root whose .agents/skills carries a skill"
     when "the runtime statement is written"
     then "the skill is named by description while its body stays out of the system prompt" {
         let dir = TempDir::new().unwrap();
-        let skill = dir.path().join(".pearl/skills/release/SKILL.md");
+        let skill = dir.path().join(".agents/skills/release/SKILL.md");
         std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
         let procedure = "Bump the version, tag, and publish.";
         std::fs::write(

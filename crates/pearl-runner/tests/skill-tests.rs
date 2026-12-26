@@ -59,9 +59,9 @@ impl Provider for Reader {
 async fn given_a_task_that_asks_for_a_skill_when_the_round_answers_then_the_body_comes_back() {
     let dir = TempDir::new().unwrap();
     let root = dir.path().join("work");
-    std::fs::create_dir_all(root.join(".pearl/skills/commit")).unwrap();
+    std::fs::create_dir_all(root.join(".agents/skills/commit")).unwrap();
     std::fs::write(
-        root.join(".pearl/skills/commit/SKILL.md"),
+        root.join(".agents/skills/commit/SKILL.md"),
         "---\nname: commit\ndescription: commit with named paths\n---\nnever use git commit -a\n",
     )
     .unwrap();
