@@ -1419,7 +1419,7 @@ async fn given_a_row_on_a_submodule_baseline_when_it_commits_then_it_commits_in_
 
 #[rstest]
 #[tokio::test]
-async fn given_multi_submodule_text_pasted_on_a_submodule_line_when_it_runs_then_it_runs_as_written_read()
+async fn given_multi_submodule_text_pasted_on_a_submodule_line_when_it_runs_then_it_fans_out_onto_both()
  {
     let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
     let sub = std::fs::canonicalize(sup.root.path().join("vendored/tks")).unwrap();
@@ -1440,26 +1440,41 @@ async fn given_multi_submodule_text_pasted_on_a_submodule_line_when_it_runs_then
     runner.run().await.unwrap();
 
     let row = queue.get(id).unwrap();
-    assert_eq!(
-        row.state,
-        NodeState::Done,
-        "the pasted multi-submodule row was refused: {row:?}"
+    assert_eq!(row.state, NodeState::Done, "{row:?}");
+    let result = row.result.clone().unwrap_or_default();
+    assert!(
+        result.contains("split into 2 submodule lines"),
+        "a submodule baseline did not fan out: {result}"
     );
     assert_eq!(
         queue.line_of(id),
         Some(baseline),
-        "the pasted row was moved off the submodule line"
+        "the parent row left the submodule baseline it was typed on"
     );
-    assert!(
-        row.split_from.is_none(),
-        "a row typed on a submodule line was fanned out again"
-    );
-    let rows = queue.view();
+    let children: Vec<_> = queue
+        .view()
+        .into_iter()
+        .filter(|node| node.split_from == Some(id))
+        .collect();
     assert_eq!(
-        rows.len(),
-        1,
-        "the pasted row opened copies on other lines: {rows:?}"
+        children.len(),
+        2,
+        "expected one child per submodule: {children:?}"
     );
+    let default = queue.default_line();
+    for child in &children {
+        let line = queue.line(child.line.unwrap()).expect("child has no line");
+        assert!(
+            line.is_baseline() && line.submodule,
+            "{} is not a submodule baseline",
+            line.name
+        );
+        assert_eq!(
+            child.dispatch_origin,
+            Some(default),
+            "a batch routed from a submodule baseline must name the default baseline as origin"
+        );
+    }
 }
 
 #[rstest]
@@ -1946,4 +1961,63 @@ async fn given_a_merge_that_cannot_begin_when_it_fails_then_the_row_names_the_co
     );
     git(dir.path(), &["merge", "--abort"]);
     std::fs::remove_dir_all(&wt).ok();
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_submodule_baseline_row_naming_a_sibling_when_it_runs_then_the_row_moves_to_that_sibling()
+ {
+    let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
+    let queue = Queue::new();
+    let mut runner = runner(&queue, sup.root.path(), Scripted::text());
+    let (tks, _) = queue.ensure_baseline_line(
+        "tokenizer",
+        &std::fs::canonicalize(sup.root.path().join("vendored/tks"))
+            .unwrap()
+            .to_string_lossy(),
+        "main",
+        true,
+    );
+    let (source, _) = queue.append("fix parser and check the superproject");
+    queue.assign_line(source, tks).unwrap();
+    runner.run().await.unwrap();
+    let row = queue.get(source).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    let line = queue.line(row.line.unwrap()).expect("row has no line");
+    assert_eq!(
+        line.name, "parser",
+        "a submodule row naming a sibling submodule did not route to it"
+    );
+    assert!(line.is_baseline() && line.submodule);
+    assert!(
+        row.notices
+            .iter()
+            .any(|n| n.contains("moved row to line:parser")),
+        "the move was not announced: {:?}",
+        row.notices
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_submodule_baseline_row_naming_only_itself_when_it_runs_then_it_stays_put() {
+    let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
+    let queue = Queue::new();
+    let mut runner = runner(&queue, sup.root.path(), Scripted::text());
+    let tks_path = std::fs::canonicalize(sup.root.path().join("vendored/tks"))
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
+    let (tks, _) = queue.ensure_baseline_line("tokenizer", &tks_path, "main", true);
+    let (source, _) = queue.append("sync tokenizer with itself");
+    queue.assign_line(source, tks).unwrap();
+    runner.run().await.unwrap();
+    let row = queue.get(source).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert_eq!(queue.line_of(source), Some(tks));
+    assert!(
+        row.notices.is_empty(),
+        "a row naming only its own line was rerouted: {:?}",
+        row.notices
+    );
 }

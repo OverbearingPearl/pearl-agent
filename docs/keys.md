@@ -44,19 +44,23 @@ Automatic rules remove most manual line work:
 - The surface never retargets a task: `a` puts the row on the line under the
   cursor and nowhere else. The runner, which knows the rails, does two narrow
   things when a row starts:
-  - On a default line, a task naming one submodule is moved to that
-    submodule's baseline and the row says so.
-  - On a default line, a task naming two or more submodules is fanned out into
-    one row on each named submodule's baseline; the original row settles with
+  - On a baseline -- the default baseline or a submodule baseline alike -- a
+    task naming one submodule is moved to that submodule's baseline and the row
+    says so. A submodule baseline routes against the launch superproject, so it
+    can name a sibling and the row is handed there; naming its own submodule
+    leaves the row where it is.
+  - On a baseline, a task naming two or more submodules is fanned out into one
+    row on each named submodule's baseline; the original row settles with
     `split into N submodule lines: ...`.
-  - When every row dispatched by a default-baseline task has settled and its
-    line is idle, the default baseline opens one continuation row that reviews
-    their answers. If the continuation's answer ends with a `next` move naming
+  - When every row dispatched by a baseline task has settled and its line is
+    idle, the default baseline opens one continuation row that reviews their
+    answers. If the continuation's answer ends with a `next` move naming
     submodules, the default baseline dispatches another round; only the default
-    baseline can start a round and a submodule line never does.
-  On a submodule line, or on a row already fanned out, the text runs exactly as
-  written -- naming several submodules never blocks sending. A superproject
-  line still never writes into a submodule repository.
+    baseline can start a round and a submodule line never does, so a batch
+    started on a submodule baseline belongs to the default baseline.
+  On a workline forked with `L`, or on a row already fanned out, the text runs
+  exactly as written -- naming several submodules never blocks sending. A row
+  still never writes into another repository.
 - A merge row is a git merge hosted on the target baseline; it is never a
   dispatch continuation and does not start a ping-pong.
 - A running line does not fork by itself: adding a task to it appends to its
@@ -164,7 +168,8 @@ for one second.
   repository's HEAD and merges back into its baseline. A superproject line
   never stages or commits a submodule gitlink and refuses file-tool writes
   inside it, so work in a submodule belongs on that submodule's own line
-  (discovered recursively, including nested and out-of-tree submodules).
+  (discovered recursively, including nested and out-of-tree submodules). A
+  baseline row that names one is dispatched there by the runner.
 - The commit tool commits only the paths the row actually changed. Unrelated
   dirty files in the human's checkout are never swept into a row's commit.
   It writes the commit message through the model when the call does not supply
