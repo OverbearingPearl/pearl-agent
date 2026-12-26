@@ -2607,6 +2607,7 @@ impl Tree {
         let title = request.title;
         let mut node = Node::new(id, Some(line), title.clone());
         node.key = request.key.clone();
+        node.oneshot = request.oneshot.clone();
         if landing == Landing::Held {
             node.held = true;
         }

@@ -308,6 +308,26 @@ impl Line {
     }
 }
 
+/// The readings a oneshot row carries: it must settle inside its own row, so
+/// it may not open lines or dispatch the work elsewhere. `None` on the four the
+/// status bar also has follows the bar; `None` on `rounds` and `spend` is a
+/// ceiling that is not there.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Oneshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rounds: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend: Option<u64>,
+}
+
 /// A unit of intent the human places on the queue.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
@@ -320,6 +340,9 @@ pub struct Request {
     /// The line the row belongs to; `None` takes the queue's default line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<NodeId>,
+    /// The readings of a oneshot row, when the human asked for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oneshot: Option<Oneshot>,
 }
 
 impl Request {
@@ -329,7 +352,13 @@ impl Request {
             target: None,
             key: None,
             line: None,
+            oneshot: None,
         }
+    }
+
+    pub fn with_oneshot(mut self, oneshot: Oneshot) -> Self {
+        self.oneshot = Some(oneshot);
+        self
     }
 
     pub fn with_key(mut self, key: impl Into<String>) -> Self {
@@ -348,6 +377,7 @@ impl Request {
             target: Some(target),
             key: None,
             line: None,
+            oneshot: None,
         }
     }
 }
@@ -480,6 +510,11 @@ pub struct Node {
     /// pointer, not a copy. The source row keeps its own line, its answer and
     /// its worktree, and `context_tasks` follows this link so the carrier can
     /// read what it carries.
+    /// The readings of a oneshot row: it settles inside this row and dispatches
+    /// nothing, so it never opens a line, splits onto submodules or continues a
+    /// batch. Only merging back into the baseline settles it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oneshot: Option<Oneshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub carried_from: Option<NodeId>,
     /// Which reading of the source's answer this carrier holds. A carrier is
@@ -565,6 +600,7 @@ impl Node {
             dispatch_continuation: false,
             dispatch_continued: false,
             dispatch_round: 0,
+            oneshot: None,
             carried_from: None,
             carried_rev: None,
             resolve: false,
