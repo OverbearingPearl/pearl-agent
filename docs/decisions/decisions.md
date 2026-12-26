@@ -161,9 +161,9 @@
 | 0162 | [Keep the repeat memory across read-only shells and match search globs by path](0162-keep-the-repeat-memory-across-read-only-shells-and-match-search-globs-by-path.md) | Accepted. Amends [159](0159-point-a-repeated-read-at-the-entry-that-already-answered-it.md) |
 | 0163 | [Drop the upper-case effort and window pickers](0163-drop-the-upper-case-effort-and-window-pickers.md) | Accepted |
 | 0164 | [Keep the first move of a repeated kind instead of refusing the whole block](0164-keep-the-first-move-of-a-repeated-kind-instead-of-refusing-the-whole-block.md) | Accepted. Amends |
-| 0165 | [Why a forked line carries the history it was forked from](0165-why-a-forked-line-carries-the-history-it-was-forked-from.md) | Accepted. Amends |
+| 0165 | [Why a forked line carries the history it was forked from](0165-why-a-forked-line-carries-the-history-it-was-forked-from.md) | Accepted. Amended by |
 | 0166 | [Why search stays text and ripgrep stays in the shell](0166-why-search-stays-text-and-ripgrep-stays-in-the-shell.md) | Accepted |
-| 0167 | [Ping-pong between the default baseline and submodule baselines](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md) | Accepted |
+| 0167 | [Ping-pong between the default baseline and submodule baselines](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md) | Accepted. Amended by [181](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md) |
 | 0168 | [Say in the ground which language the answer speaks](0168-say-in-the-ground-which-language-the-answer-speaks.md) | Accepted |
 | 0169 | [Bound a row at 32 rounds and continue only at the hard limit or dispatch](0169-bound-a-row-at-32-rounds-and-continue-only-at-the-hard-limit-or-dispatch.md) | Accepted. Amends [129](0129-why-the-round-limit-opens-the-row-the-answer-named-and-why-pearl-s-own-rows-are-drawn-dim.md) |
 | 0170 | [Point a repeated shell read at the entry that already answered it](0170-point-a-repeated-shell-read-at-the-entry-that-already-answered-it.md) | Accepted. Amends [159](0159-point-a-repeated-read-at-the-entry-that-already-answered-it.md) |
@@ -176,5 +176,6 @@
 | 0177 | [Cap nextest workers on Windows and serialize the sandbox stories](0177-cap-nextest-workers-on-windows-and-serialize-the-sandbox-stories.md) | Accepted. |
 | 0178 | [Read the ignore file before starting git](0178-read-the-ignore-file-before-starting-git.md) | Accepted. Amends [174](0174-read-the-launch-tree-once-before-the-first-frame.md): |
 | 0179 | [Read the bills off the log after the first frame](0179-read-the-bills-off-the-log-after-the-first-frame.md) | Accepted. Amends [174](0174-read-the-launch-tree-once-before-the-first-frame.md): |
-| 0180 | [Why a fork stops at the row under the cursor](0180-why-a-fork-stops-at-the-row-under-the-cursor.md) | Accepted |
+| 0180 | [Why a fork stops at the row under the cursor](0180-why-a-fork-stops-at-the-row-under-the-cursor.md) | Accepted. Amends |
+| 0181 | [Cap the ping-pong at a fixed number of rounds](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md) | Accepted. Amends [167](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md) |
 
