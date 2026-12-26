@@ -532,3 +532,165 @@ fn the_cache_share_warns_only_below_ninety_percent(
         );
     }
 }
+
+/// Where a reading sits on the drawn header, in columns: the words are wide
+/// glyphs, so a byte index is not a column. `after` is the item the reading
+/// belongs to, so a bare number cannot be mistaken for the same digit some
+/// other reading holds.
+fn columns_of(head: &str, after: &str, needle: &str) -> (u16, u16) {
+    let from = head
+        .find(after)
+        .unwrap_or_else(|| panic!("no {after:?} in {head:?}"));
+    let at = from
+        + head[from..]
+            .find(needle)
+            .unwrap_or_else(|| panic!("no {needle:?} in {after:?} of {head:?}"));
+    let start = unicode_width::UnicodeWidthStr::width(&head[..at]) as u16;
+    let len = unicode_width::UnicodeWidthStr::width(needle) as u16;
+    (start, len)
+}
+
+fn header_of(app: &App) -> String {
+    screen(app, 120, 24)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Whether every cell the span covers carries `alert`.
+fn span_is_loud(app: &App, head: &str, after: &str, needle: &str) -> bool {
+    let alert = pearl_ui::style::alert();
+    let (start, len) = columns_of(head, after, needle);
+    let looks_loud = |cell: (ratatui::style::Color, ratatui::style::Modifier)| {
+        cell.1.contains(ratatui::style::Modifier::BOLD) && alert.fg.is_none_or(|hue| cell.0 == hue)
+    };
+    (start..start + len)
+        .map(|x| pearl_ui::cell_style(app, 120, 24, (x, 0)))
+        .all(looks_loud)
+}
+
+/// Whether every cell the span covers carries the alert hue. A label keeps its
+/// strong weight, so only the colour says whether it took `alert`.
+fn span_is_hued(app: &App, head: &str, after: &str, needle: &str) -> bool {
+    let alert = pearl_ui::style::alert();
+    let (start, len) = columns_of(head, after, needle);
+    (start..start + len)
+        .map(|x| pearl_ui::cell_style(app, 120, 24, (x, 0)))
+        .all(|cell| alert.fg.is_some_and(|hue| cell.0 == hue))
+}
+
+/// A knob set through the settings prompt, the way the human sets it.
+fn set(app: &mut App, line: &str) {
+    app.handle_key(key(KeyCode::Char(':')));
+    typed(app, line);
+}
+
+mod ceiling {
+    use super::*;
+    use pearl_gwt::gwt;
+
+    gwt! {
+        given "a settings surface at the default effort, window, ttl and lanes"
+        when "the user looks at the header"
+        then "every knob reading stays quiet" {
+            let app = App::new(Queue::new());
+            let head = header_of(&app);
+            for needle in ["auto", "128k", "ttl 4", "lanes 2"] {
+                assert!(
+                    !span_is_loud(&app, &head, needle, needle),
+                    "{needle:?} is not at its ceiling and must stay quiet: {head:?}"
+                );
+            }
+        }
+    }
+
+    gwt! {
+        given "a settings surface at the default effort"
+        when "the user sets the reasoning effort to max"
+        then "the effort reading turns to the alert colour and the other knobs stay quiet" {
+            let mut app = App::new(Queue::new());
+            set(&mut app, "effort max");
+            let head = header_of(&app);
+            assert!(
+                span_is_loud(&app, &head, "max", "max"),
+                "effort max is not in alert: {head:?}"
+            );
+            assert!(
+                !span_is_loud(&app, &head, "128k", "128k")
+                    && !span_is_loud(&app, &head, "ttl 4", "ttl 4")
+                    && !span_is_loud(&app, &head, "lanes 2", "lanes 2"),
+                "the other knobs must stay quiet beside a max effort: {head:?}"
+            );
+        }
+    }
+
+    gwt! {
+        given "a settings surface at the default window"
+        when "the user sets the context window to its maximum"
+        then "the window reading turns to the alert colour and the other knobs stay quiet" {
+            let mut app = App::new(Queue::new());
+            set(&mut app, "window 1000000");
+            let head = header_of(&app);
+            assert!(
+                span_is_loud(&app, &head, "0k/1000k", "0k/1000k"),
+                "the largest window is not in alert: {head:?}"
+            );
+            assert!(
+                !span_is_loud(&app, &head, "auto", "auto")
+                    && !span_is_loud(&app, &head, "ttl 4", "ttl 4")
+                    && !span_is_loud(&app, &head, "lanes 2", "lanes 2"),
+                "the other knobs must stay quiet beside the largest window: {head:?}"
+            );
+        }
+    }
+
+    gwt! {
+        given "a settings surface at the default ttl"
+        when "the user sets the ttl to its maximum"
+        then "the ttl value turns to the alert colour, its label and the other knobs stay quiet" {
+            let mut app = App::new(Queue::new());
+            set(&mut app, "ttl 64");
+            let head = header_of(&app);
+            assert!(
+                span_is_loud(&app, &head, "64", "64"),
+                "the largest ttl is not in alert: {head:?}"
+            );
+            assert!(
+                !span_is_hued(&app, &head, "ttl 64", "ttl"),
+                "the ttl label must not take the alert hue: {head:?}"
+            );
+            assert!(
+                !span_is_loud(&app, &head, "auto", "auto")
+                    && !span_is_loud(&app, &head, "128k", "128k")
+                    && !span_is_loud(&app, &head, "lanes 2", "lanes 2"),
+                "the other knobs must stay quiet beside the largest ttl: {head:?}"
+            );
+        }
+    }
+
+    gwt! {
+        given "a settings surface at the default lane count"
+        when "the user sets the lanes to their maximum"
+        then "the lanes value turns to the alert colour, its label and the other knobs stay quiet" {
+            let mut app = App::new(Queue::new());
+            set(&mut app, "lanes 8");
+            let head = header_of(&app);
+            // The label keeps its weight; only the number takes alert.
+            assert!(
+                !span_is_hued(&app, &head, "lanes 8", "lanes"),
+                "the lanes label must not take the alert hue: {head:?}"
+            );
+            assert!(
+                span_is_loud(&app, &head, "lanes 8", "8"),
+                "the lanes value is not in alert: {head:?}"
+            );
+            assert!(
+                !span_is_loud(&app, &head, "auto", "auto")
+                    && !span_is_loud(&app, &head, "128k", "128k")
+                    && !span_is_loud(&app, &head, "ttl 4", "ttl 4"),
+                "the other knobs must stay quiet beside the largest lane count: {head:?}"
+            );
+        }
+    }
+}

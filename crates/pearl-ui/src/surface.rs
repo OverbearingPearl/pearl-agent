@@ -410,7 +410,7 @@ fn styled_header(text: &str, flash: &pearl_tui::Flash, over: bool) -> Line<'stat
         // failures.
         let low =
             item.starts_with("bal !") || item.starts_with("bal ~!") || item.starts_with("cache !");
-        let loud = low || over_mem(item);
+        let loud = low || over_mem(item) || at_ceiling(item);
         let base = if i == 0 {
             style::cursor()
         } else if i == 1
@@ -488,6 +488,30 @@ fn push_over_window(spans: &mut Vec<Span<'static>>, item: &str, base: ratatui::s
     }
 }
 
+/// A knob set to its ceiling: reasoning effort at `max`, the context window at
+/// the ladder's top, or the TTL or lane count at its maximum. The ceiling is
+/// the most costly setting the knob takes, so the reading carries `alert` the
+/// way a balance or cache share past its band does.
+fn at_ceiling(item: &str) -> bool {
+    let (reading, hint) = pearl_tui::style::split_hint(item);
+    if reading == "max" || reading.starts_with("max ") {
+        return true;
+    }
+    if let Some(value) = reading.strip_prefix("ttl ") {
+        return value.trim().parse::<usize>() == Ok(pearl_settings::MAX_TTL);
+    }
+    if let Some(value) = reading.strip_prefix("lanes ") {
+        return value.trim().parse::<usize>() == Ok(pearl_settings::MAX_LANES);
+    }
+    if hint == Some("(w)")
+        && let Some((_, window)) = reading.split_once('/')
+    {
+        let digits: String = window.chars().take_while(|c| c.is_ascii_digit()).collect();
+        return digits.parse::<u32>() == Ok(pearl_settings::MAX_WINDOW / 1000);
+    }
+    false
+}
+
 /// A reading past its band: its label stays quiet, the value carries `alert`,
 /// and any key hint stays the furniture it was.
 ///
@@ -498,7 +522,13 @@ fn push_loud(spans: &mut Vec<Span<'static>>, item: &str) {
     let (reading, hint) = pearl_tui::style::split_hint(item);
     let alert = pearl_tui::style::alert();
     let (label, value) = match reading.split_once(' ') {
-        Some((label, value)) if label == "bal" || label == "mem" || label == "cache" => {
+        Some((label, value))
+            if label == "bal"
+                || label == "mem"
+                || label == "cache"
+                || label == "ttl"
+                || label == "lanes" =>
+        {
             (label, value)
         }
         _ => ("", reading),
