@@ -460,6 +460,22 @@ impl ToolRegistry {
         else {
             return ToolOutput::err("commit needs a message; say what changed");
         };
+        // A commit repeating the subject of the one under it is almost always
+        // one change split across two calls, and two commits reading the same
+        // in the log is a thing no reader can tell apart. The row is told
+        // before it lands; a merge in progress is exempt because its message
+        // is the one the merge itself asks for.
+        if !pearl_git::worktree::in_merge(&root) {
+            let subject = message.lines().next().unwrap_or_default().trim();
+            if let Some(top) = pearl_git::worktree::commit_subject(&root, "HEAD")
+                && top.trim() == subject
+            {
+                return ToolOutput::err(format!(
+                    "the commit on top already says \"{subject}\"; this one needs its own \
+                     message saying what it adds, or the work belongs in one commit"
+                ));
+            }
+        }
         match pearl_git::worktree::commit_paths_with_links(
             &root,
             &message,

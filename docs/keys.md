@@ -175,7 +175,10 @@ for one second.
   dirty files in the human's checkout are never swept into a row's commit.
   It writes the commit message through the model when the call does not supply
   one, so sync, merge and ordinary commits never fall back to a bare
-  `Merge branch ...` subject.
+  `Merge branch ...` subject. A commit whose subject repeats the one on top
+  is refused: the row is told to name what this call adds, or to make the
+  change in one commit. A merge or rebase in progress is exempt, since its
+  message is the one the merge asks for.
 - `␠` pauses or starts a row. A just-written row waits in `⋄` until released.
 - `!` lets every stopped row go on: paused rows and waiting questions resume,
   while `⋄` rows you wrote and never started stay where they are.

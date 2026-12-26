@@ -179,4 +179,5 @@
 | 0180 | [Why a fork stops at the row under the cursor](0180-why-a-fork-stops-at-the-row-under-the-cursor.md) | Accepted. Amends |
 | 0181 | [Cap the ping-pong at a fixed number of rounds](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md) | Accepted. Amends [167](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md) |
 | 0182 | [Put the reply before the next block so prose after it loses no keys](0182-put-the-reply-before-the-next-block-so-prose-after-it-loses-no-keys.md) | Accepted |
+| 0183 | [Refuse a commit that repeats the subject on top](0183-refuse-a-commit-that-repeats-the-subject-on-top.md) | Accepted |
 
