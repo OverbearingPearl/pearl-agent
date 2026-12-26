@@ -415,3 +415,69 @@ fn given_a_target_line_with_queued_work_when_a_split_child_lands_then_it_queues_
         "the split child cut in front of the target line's queued work"
     );
 }
+
+#[test]
+fn given_a_dispatched_row_when_a_dispatch_names_its_own_line_or_the_origin_then_it_is_refused() {
+    let (q, default, tokenizer, _parser) = superproject();
+    let (row, _) = q.append("sync tokenizer");
+    let refused = q.dispatch_to_line(row, tokenizer, default);
+    assert!(refused.is_ok(), "a genuine move was refused");
+    let again = q.dispatch_to_line(row, tokenizer, default);
+    assert!(
+        again.is_err(),
+        "a row dispatched onto the line it already stands on"
+    );
+    let (other, _) = q.append("another row");
+    assert!(
+        q.dispatch_to_line(other, tokenizer, tokenizer).is_err(),
+        "a dispatch named its own target the origin"
+    );
+}
+
+#[test]
+fn given_default_line_queued_work_when_a_single_move_settles_then_the_continuation_queues_behind_it()
+ {
+    let (q, default, tokenizer, _parser) = superproject();
+    let (id, _) = q.append("fix vendored/tks/src/lib.rs");
+    q.dispatch_to_line(id, tokenizer, default).unwrap();
+    let (early, _) = q.append("default work already queued");
+    let (later, _) = q.append("default work after it");
+    settle(&q, id);
+
+    let opened = q.coordinate_dispatches();
+    assert_eq!(opened.len(), 1);
+    let at = |target: NodeId| q.view_ids().iter().position(|i| *i == target).unwrap();
+    assert_eq!(q.line_of(opened[0]), Some(default));
+    assert!(
+        at(early) < at(later) && at(later) < at(opened[0]),
+        "the continuation cut in front of the default line's queued work"
+    );
+}
+
+#[test]
+fn given_a_child_placed_on_the_parents_own_line_when_it_settles_then_it_starts_no_ping_pong() {
+    let (q, default, _tokenizer, parser) = superproject();
+    let (parent, _) = q.append("parser work");
+    q.assign_line(parent, parser).unwrap();
+    let (early, _) = q
+        .place(
+            pearl_core::Request::task("parser work already queued").with_line(parser),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    let group = NodeId::new();
+    let (child, _) = q.place_split(group, parent, parser, "parser work").unwrap();
+    assert_eq!(q.line_of(child), Some(parser));
+    assert_eq!(q.get(child).unwrap().dispatch_group, None);
+    let at = |target: NodeId| q.view_ids().iter().position(|i| *i == target).unwrap();
+    assert!(
+        at(early) < at(child),
+        "the child cut in front of queued work"
+    );
+    settle(&q, child);
+    assert!(
+        q.coordinate_dispatches().is_empty(),
+        "a child on its own line's queue started a ping-pong round"
+    );
+    let _ = default;
+}
