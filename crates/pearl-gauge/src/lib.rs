@@ -36,6 +36,11 @@ struct Reading {
     /// needs the time of the work, not the time someone looked at the screen;
     /// a price needs the house that billed, not the row selected at draw time.
     bills: Vec<Charge>,
+    /// Whether a seeding read is still walking the log beside the surface.
+    /// While true the meter is not yet the whole ledger, so the surface keeps
+    /// one wake alive to paint the bills when they land instead of parking on
+    /// an empty spend row.
+    seed_pending: bool,
 }
 
 /// One bill as the meter sees it: when it landed, who billed it, under which
@@ -166,6 +171,18 @@ impl Gauge {
                 self.push(bill.cost, at, bill.house.clone(), bill.model.clone());
             }
         }
+        self.reading().seed_pending = false;
+    }
+
+    /// A seeding read is about to run beside the surface. The bills it lands
+    /// are painted on the first frame after they arrive.
+    pub fn begin_seed(&self) {
+        self.reading().seed_pending = true;
+    }
+
+    /// Whether the seeding read is still outstanding.
+    pub fn seed_pending(&self) -> bool {
+        self.reading().seed_pending
     }
 
     fn push(&self, cost: Cost, at: i64, house: Option<String>, model: Option<String>) {

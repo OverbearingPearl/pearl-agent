@@ -323,17 +323,31 @@ fn surface(
         Err(e) => return Err(e).context("opening the log"),
     };
     {
+        // Reading the bills back off the log walks every record the last run
+        // wrote, which grows with the log; it runs beside the surface so the
+        // first frame does not wait for it, and the meter fills on the first
+        // frame after the read lands.
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0);
-        let bills: Vec<pearl_cost::Bill> = store
-            .contents_of(pearl_log::Role::Bill)
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|content| serde_json::from_str(&content).ok())
-            .collect();
-        gauge.seed_bills(&bills, now);
+        gauge.begin_seed();
+        let store = store.clone();
+        let writer = gauge.clone();
+        let spawned = std::thread::Builder::new()
+            .name(String::from("pearl-bills"))
+            .spawn(move || {
+                let bills: Vec<pearl_cost::Bill> = store
+                    .contents_of(pearl_log::Role::Bill)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|content| serde_json::from_str(&content).ok())
+                    .collect();
+                writer.seed_bills(&bills, now);
+            });
+        if spawned.is_err() {
+            gauge.seed_bills(&[], now);
+        }
     }
     if let Some(snapshot) = pearl_price::load_snapshot(&pearl_price::snapshot_path()) {
         app = app.with_cards(snapshot.cards);
