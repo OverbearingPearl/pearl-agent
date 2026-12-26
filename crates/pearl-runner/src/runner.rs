@@ -2333,6 +2333,14 @@ impl<P: Provider + Sync> Runner<P> {
             }
         };
         self.count_row_commits(id, &line, gained);
+        // The commit this row left behind is where a fork made at or below it
+        // stands. A row that committed nothing records none, so a fork looks
+        // past it to the last row that did.
+        if gained > 0 {
+            let _ = self
+                .queue
+                .end_head_to(id, pearl_git::worktree::head_sha(&root));
+        }
         Ok(())
     }
 

@@ -434,7 +434,7 @@ impl App {
             ));
             return;
         };
-        let (id, name, branch, base) = self.fork_line(&target);
+        let (id, name, branch, base) = self.fork_line(&target, None);
         let from = fork_base_note(&base);
         self.line_view = LineView::All;
         self.flash.flash(format!("line:{id}"));
@@ -814,12 +814,17 @@ impl App {
     /// The same fork with the line named by the caller, so a line picked in
     /// the list is the one forked. `None` falls back to the queue's target.
     fn create_line_from(&mut self, base: Option<NodeId>) {
+        // A line picked in the list has no row under the cursor: it forks at
+        // the line's last finished row. A line under the queue cursor forks at
+        // the row the cursor rests on.
+        let picked = base.is_some();
+        let at = if picked { None } else { self.focused() };
         let base = base.or_else(|| self.target_line_if_any());
         let Some(target) = base.and_then(|id| self.queue.line(id)) else {
             self.notice = Some(String::from("line: nothing to fork yet"));
             return;
         };
-        let (id, name, branch, base) = self.fork_line(&target);
+        let (id, name, branch, base) = self.fork_line(&target, at);
         let from = fork_base_note(&base);
         // Put the cursor on the new line's header: the next `a` belongs to the
         // line the human just asked for.
@@ -846,7 +851,11 @@ impl App {
     /// The base is returned with the line so the notice can say which commit
     /// the fork stands on: a human pressing `L` wants to know where the new
     /// tree starts.
-    fn fork_line(&mut self, target: &pearl_core::Line) -> (NodeId, String, String, String) {
+    fn fork_line(
+        &mut self,
+        target: &pearl_core::Line,
+        at: Option<NodeId>,
+    ) -> (NodeId, String, String, String) {
         let lines = self.queue.lines();
         // Forking a numbered sibling keeps the family together: `rust-2`
         // forks `rust-3`, never the nested `rust-2-2`. Only a real numbered
@@ -884,11 +893,17 @@ impl App {
         // rows run in describe the same work. A source line whose branch does
         // not exist yet (it has never run) falls back to the baseline branch,
         // which is the one commit the repository is known to have.
-        let source_head = if target.branch.is_empty() {
-            None
-        } else {
-            pearl_git::worktree::branch_head_sha(std::path::Path::new(&repo), &target.branch)
-        };
+        // A fork at a row stands where that row left the branch: the last
+        // commit made at or above the fork point. Only a line with no such
+        // commit (nothing has run, or nothing committed) falls back to the
+        // source branch's head, and then to the baseline branch.
+        let source_head = self.queue.fork_commit_of(target.id, at).or_else(|| {
+            if target.branch.is_empty() {
+                None
+            } else {
+                pearl_git::worktree::branch_head_sha(std::path::Path::new(&repo), &target.branch)
+            }
+        });
         let base = source_head.unwrap_or_else(|| {
             self.queue
                 .baseline_for_repo(&repo)
@@ -906,11 +921,13 @@ impl App {
         let mut line = pearl_core::Line::workline(&name, repo, worktree, &branch, &base)
             .owned()
             .planned();
-        // A fork carries the history it was forked from: the row the line
-        // stopped at is a pointer, not a copy, so the new line's first row
-        // reads the source line up to that row before its own.
-        if let Some(at) = self.queue.last_row_of_line(target.id) {
-            line = line.forked_from(at);
+        // A fork carries the history it was forked from as it stood: the
+        // finished rows up to the fork point are a snapshot of pointers, not a
+        // copy. A row still in flight has not happened yet, so it is not
+        // carried, and nothing below it is read either.
+        let rows = self.queue.fork_rows_of(target.id, at);
+        if !rows.is_empty() {
+            line = line.forked_rows(rows);
         }
         let launch_root = self.queue.launch_root();
         if !launch_root.is_empty() && line.is_submodule(&launch_root) {

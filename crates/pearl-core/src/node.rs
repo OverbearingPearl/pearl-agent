@@ -76,10 +76,16 @@ pub struct Line {
     /// repository root and worktree, never by this bit.
     #[serde(default)]
     pub submodule: bool,
-    /// The row whose slice this line was forked from: a pointer, not a copy.
-    /// The source row keeps its line, its worktree and its answer, and
-    /// `context_tasks` follows this link so the fork reads the history up to
-    /// the fork point before its own rows.
+    /// The rows this line was forked from, in placement order as they stood
+    /// when `L` was pressed: a snapshot of pointers, not a copy. The source
+    /// rows keep their line, their worktree and their answers; `context_tasks`
+    /// reads exactly this list so a row added above the fork afterwards is not
+    /// read by the fork. Empty for a line that was not forked (or one forked
+    /// before this list existed, which falls back to `forked_from`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forked_rows: Vec<NodeId>,
+    /// The single-pointer form of ADR 165, kept so a snapshot written before
+    /// `forked_rows` still names the row its fork stopped at.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forked_from: Option<NodeId>,
 }
@@ -123,6 +129,7 @@ impl Line {
             linked,
             owned: false,
             submodule: false,
+            forked_rows: Vec::new(),
             forked_from: None,
         }
     }
@@ -144,6 +151,7 @@ impl Line {
             linked: false,
             owned: false,
             submodule: false,
+            forked_rows: Vec::new(),
             forked_from: None,
         }
     }
@@ -169,6 +177,7 @@ impl Line {
             linked: true,
             owned: false,
             submodule: false,
+            forked_rows: Vec::new(),
             forked_from: None,
         }
     }
@@ -200,8 +209,25 @@ impl Line {
     /// that row before their own. A pointer, not a copy -- the source keeps its
     /// rows, its worktree and its answer.
     pub fn forked_from(mut self, row: NodeId) -> Self {
-        self.forked_from = Some(row);
+        self.forked_rows = vec![row];
         self
+    }
+
+    /// Carry `rows` -- the source line's finished rows as they stood when the
+    /// fork was made -- before this line's own rows.
+    pub fn forked_rows(mut self, rows: Vec<NodeId>) -> Self {
+        self.forked_rows = rows;
+        self
+    }
+
+    /// Every source row this line reads, whether it was forked with a list or
+    /// with the older single pointer.
+    pub fn fork_sources(&self) -> Vec<NodeId> {
+        if self.forked_rows.is_empty() {
+            self.forked_from.into_iter().collect()
+        } else {
+            self.forked_rows.clone()
+        }
     }
 
     /// The non-empty worktree path, when this line is a workline.
@@ -411,6 +437,11 @@ pub struct Node {
     pub changed_paths: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commits: Option<u32>,
+    /// The commit this row's work stood on when the row ended: the line's
+    /// branch head the row left behind. `None` for a row that committed
+    /// nothing, so a fork looks past it to the last row that did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_head: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handover: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -514,6 +545,7 @@ impl Node {
             changed: None,
             changed_paths: Vec::new(),
             commits: None,
+            end_head: None,
             handover: None,
             opened_after: None,
             split_from: None,
