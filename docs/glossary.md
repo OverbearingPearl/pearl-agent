@@ -216,8 +216,11 @@ submodule answers. The continuation is keyed by the batch and never
 auto-routes by title; if its answer ends with a `next` move naming
 submodules, that move opens an ordinary default-line row and the cycle
 repeats -- a **ping-pong**. Only the default baseline can start a round; a
-batch whose origin is a submodule line is ignored. A merge row is a git merge
-hosted on the target baseline, not a dispatch continuation.
+batch whose origin is a submodule line is ignored. Every row in the chain
+carries a `dispatch_round` depth, and the default baseline stops after
+`DISPATCH_ROUNDS` continuations, saying so on the anchor row instead of
+opening another. A merge row is a git merge hosted on the target baseline,
+not a dispatch continuation.
 
 ### Cursor line
 

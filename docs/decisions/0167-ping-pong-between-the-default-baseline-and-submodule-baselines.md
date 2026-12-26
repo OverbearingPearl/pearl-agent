@@ -4,7 +4,7 @@ Date: 2026-12-25
 
 ## Status
 
-Accepted
+Accepted. Amended by [181](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md)
 
 ## Context
 

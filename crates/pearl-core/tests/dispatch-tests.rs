@@ -261,3 +261,61 @@ fn given_a_snapshot_after_continuation_when_restored_then_it_is_not_reopened() {
     assert!(restored.coordinate_dispatches().is_empty());
     assert_eq!(restored.len(), before);
 }
+
+#[test]
+fn given_a_chain_that_keeps_asking_when_the_cap_is_reached_then_the_default_baseline_stops() {
+    use pearl_core::queue::DISPATCH_ROUNDS;
+    let (q, _default, tokenizer, parser, _parent, a, b) = fanned_out();
+    settle(&q, a);
+    settle(&q, b);
+
+    let mut opened = q.coordinate_dispatches();
+    let mut first = None;
+    for round in 1..=DISPATCH_ROUNDS {
+        assert_eq!(opened.len(), 1, "round {round} owed one continuation");
+        let continuation = opened[0];
+        assert_eq!(
+            q.get(continuation).unwrap().dispatch_round,
+            round,
+            "the continuation is not counted at its depth"
+        );
+        first.get_or_insert(continuation);
+        // The continuation answers with a next move naming both submodules.
+        let (next, _) = q
+            .continue_after(continuation, "sync tokenizer with parser")
+            .unwrap();
+        assert_eq!(
+            q.get(next).unwrap().dispatch_round,
+            round,
+            "the next move left the chain"
+        );
+        q.start(next).unwrap();
+        q.complete(next, "split").unwrap();
+        let group = NodeId::new();
+        let (x, _) = q
+            .place_split(group, next, tokenizer, "sync tokenizer with parser")
+            .unwrap();
+        let (y, _) = q
+            .place_split(group, next, parser, "sync tokenizer with parser")
+            .unwrap();
+        settle(&q, x);
+        settle(&q, y);
+        opened = q.coordinate_dispatches();
+    }
+    assert!(
+        opened.is_empty(),
+        "the chain kept opening continuations past {DISPATCH_ROUNDS} rounds"
+    );
+    assert!(first.is_some(), "no continuation opened");
+    assert!(
+        q.all_nodes().iter().any(|node| node
+            .notices
+            .iter()
+            .any(|said| said.contains("ping-pong stopped"))),
+        "the capped chain never said it stopped"
+    );
+    assert!(
+        q.coordinate_dispatches().is_empty(),
+        "a second pass reopened the capped chain"
+    );
+}

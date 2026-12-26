@@ -57,7 +57,8 @@ Automatic rules remove most manual line work:
     answers. If the continuation's answer ends with a `next` move naming
     submodules, the default baseline dispatches another round; only the default
     baseline can start a round and a submodule line never does, so a batch
-    started on a submodule baseline belongs to the default baseline.
+    started on a submodule baseline belongs to the default baseline. A chain
+    stops after `DISPATCH_ROUNDS` rounds whatever the model asks for.
   On a workline forked with `L`, or on a row already fanned out, the text runs
   exactly as written -- naming several submodules never blocks sending. A row
   still never writes into another repository.

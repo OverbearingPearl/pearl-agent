@@ -470,6 +470,12 @@ pub struct Node {
     /// opened, so a human deleting that row cannot make PEARL open it again.
     #[serde(default, skip_serializing_if = "is_false")]
     pub dispatch_continued: bool,
+    /// How many ping-pong rounds deep this row is: 0 for a row no dispatch
+    /// batch carried, 1 for the first continuation, and one more for each
+    /// round its `next` move led to. A row placed by a row that carries a
+    /// number inherits it, so one chain can be capped.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub dispatch_round: u32,
     /// The row on another line whose answer this row was opened to carry: a
     /// pointer, not a copy. The source row keeps its own line, its answer and
     /// its worktree, and `context_tasks` follows this link so the carrier can
@@ -553,6 +559,7 @@ impl Node {
             dispatch_origin: None,
             dispatch_continuation: false,
             dispatch_continued: false,
+            dispatch_round: 0,
             carried_from: None,
             carried_rev: None,
             resolve: false,
