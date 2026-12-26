@@ -2316,7 +2316,10 @@ impl<P: Provider + Sync> Runner<P> {
             } else {
                 let list = conflicts.join(", ");
                 let resolving = self.queue.get(id).is_some_and(|n| n.resolve);
-                let opened = if resolving {
+                // A oneshot row settles inside itself: a conflict it leaves
+                // behind is said in a notice, not answered by opening a row.
+                let oneshot = self.queue.get(id).is_some_and(|n| n.oneshot.is_some());
+                let opened = if resolving || oneshot {
                     None
                 } else {
                     self.queue
@@ -2340,6 +2343,9 @@ impl<P: Provider + Sync> Runner<P> {
                     match opened {
                         Some(_) => {
                             format!("git: conflicts in {list}; queued row {label} after this one")
+                        }
+                        None if oneshot => {
+                            format!("git: merge conflicts remain in {list}; a oneshot row opens no resolve row")
                         }
                         None => format!("git: merge conflicts remain in {list}"),
                     },
@@ -2785,52 +2791,72 @@ impl<P: Provider + Sync> Runner<P> {
                 match pearl_git::worktree::sync_from_main(&worktree, &main_root) {
                     Ok(pearl_git::worktree::SyncOutcome::Conflicts(paths)) => {
                         let list = paths.join(", ");
-                        match self
-                            .queue
-                            .resolve_before(id, format!("Resolve merge conflicts: {list}"))
-                        {
-                            Ok(row) => {
-                                let _ = self.queue.notice_topic(
-                                    id,
-                                    0,
-                                    format!("git: {list} conflicts with the current commit; a resolve row runs first"),
-                                );
-                                return Ok(RowStep::Deferred(row));
-                            }
-                            Err(_) => {
-                                let _ = pearl_git::worktree::abort_merge(&worktree);
-                                let _ = self.queue.notice_topic(
-                                    id,
-                                    0,
-                                    format!(
-                                        "git: conflicts in {list} could not be queued for a resolve"
-                                    ),
-                                );
+                        if self.row_oneshot.is_some() {
+                            // A oneshot row settles inside itself and opens no
+                            // row ahead of it: undo the sync and say why.
+                            let _ = pearl_git::worktree::abort_merge(&worktree);
+                            let _ = self.queue.notice_topic(
+                                id,
+                                0,
+                                format!("git: {list} conflicts with the current commit; a oneshot row opens no resolve row"),
+                            );
+                        } else {
+                            match self
+                                .queue
+                                .resolve_before(id, format!("Resolve merge conflicts: {list}"))
+                            {
+                                Ok(row) => {
+                                    let _ = self.queue.notice_topic(
+                                        id,
+                                        0,
+                                        format!("git: {list} conflicts with the current commit; a resolve row runs first"),
+                                    );
+                                    return Ok(RowStep::Deferred(row));
+                                }
+                                Err(_) => {
+                                    let _ = pearl_git::worktree::abort_merge(&worktree);
+                                    let _ = self.queue.notice_topic(
+                                        id,
+                                        0,
+                                        format!(
+                                            "git: conflicts in {list} could not be queued for a resolve"
+                                        ),
+                                    );
+                                }
                             }
                         }
                     }
                     Ok(pearl_git::worktree::SyncOutcome::NeedsCommit) => {
                         // A merge left resolved but uncommitted needs the
                         // commit tool before this row can run on top of it.
-                        match self
-                            .queue
-                            .resolve_before(id, "Commit the resolved merge with the commit tool")
-                        {
-                            Ok(row) => {
-                                let _ = self.queue.notice_topic(
-                                    id,
-                                    0,
-                                    "git: the line's merge is resolved but not committed; a commit row runs first",
-                                );
-                                return Ok(RowStep::Deferred(row));
-                            }
-                            Err(_) => {
-                                let _ = pearl_git::worktree::abort_merge(&worktree);
-                                let _ = self.queue.notice_topic(
-                                    id,
-                                    0,
-                                    "git: the resolved merge could not be queued for a commit",
-                                );
+                        if self.row_oneshot.is_some() {
+                            let _ = pearl_git::worktree::abort_merge(&worktree);
+                            let _ = self.queue.notice_topic(
+                                id,
+                                0,
+                                "git: the line's merge is resolved but not committed; a oneshot row opens no commit row",
+                            );
+                        } else {
+                            match self.queue.resolve_before(
+                                id,
+                                "Commit the resolved merge with the commit tool",
+                            ) {
+                                Ok(row) => {
+                                    let _ = self.queue.notice_topic(
+                                        id,
+                                        0,
+                                        "git: the line's merge is resolved but not committed; a commit row runs first",
+                                    );
+                                    return Ok(RowStep::Deferred(row));
+                                }
+                                Err(_) => {
+                                    let _ = pearl_git::worktree::abort_merge(&worktree);
+                                    let _ = self.queue.notice_topic(
+                                        id,
+                                        0,
+                                        "git: the resolved merge could not be queued for a commit",
+                                    );
+                                }
                             }
                         }
                     }

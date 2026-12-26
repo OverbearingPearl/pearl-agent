@@ -304,14 +304,19 @@ impl Group {
     }
 }
 
-/// Fold one price into a per-currency sum.
+/// Fold one price into a per-currency sum. The lookup borrows the unit the
+/// price already carries, so a ledger priced per window does not allocate a
+/// string for every bill; only the first bill of a currency names it.
 pub(super) fn add_to(
     by_unit: &mut std::collections::BTreeMap<String, (u64, bool)>,
     price: crate::app::Price<'_>,
 ) {
-    let entry = by_unit.entry(price.unit.to_string()).or_insert((0, true));
-    entry.0 = entry.0.saturating_add(price.nano);
-    entry.1 &= price.actual;
+    if let Some(entry) = by_unit.get_mut(price.unit) {
+        entry.0 = entry.0.saturating_add(price.nano);
+        entry.1 &= price.actual;
+        return;
+    }
+    by_unit.insert(price.unit.to_string(), (price.nano, price.actual));
 }
 
 /// Say a per-currency sum the one way every surface says it: one currency is
