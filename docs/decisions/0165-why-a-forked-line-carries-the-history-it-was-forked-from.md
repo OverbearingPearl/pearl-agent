@@ -7,7 +7,8 @@ Date: 2026-12-25
 Accepted. Amended by
 [180](0180-why-a-fork-stops-at-the-row-under-the-cursor.md) on the fork point
 (the row under the cursor, as a `forked_rows` snapshot) and the base (the
-`end_head` of the carried slice). Amends
+`end_head` of the carried slice; the line's own base when forked from its
+header, which carries nothing). Amends
 [60](0060-why-a-request-stops-at-the-row-in-hand.md) on what a row may read,
 and [138](0138-why-rows-are-flat-and-a-line-is-a-fixed-worktree.md) on what a
 line is.

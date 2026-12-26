@@ -38,10 +38,15 @@ the new worktree carries the commits of rows 3 and 4.
 `L` in the queue forks at the row under the cursor: `Line::forked_rows` is the
 list of finished rows of the source line up to and including that row, in
 placement order, taken when the key is pressed. A row still in flight has not
-happened yet, so it is not carried and neither is anything below it; with the
-cursor on the line header, on a row in flight or on no row, the fork carries
-the line's last finished row. `L` in the picker, which names a line and not a
-row, keeps that fallback.
+happened yet, so it is not carried and neither is anything below it.
+
+The cursor reads as the place it rests (`ForkAt`): on a row it forks up to that
+row; on the line's header it forks from the line's own start -- the fork
+carries no history, its base is the source line's `base` (falling back to the
+baseline branch), and the source branch's head is never consulted. With the
+cursor on a row still in flight or on no row at all, the fork carries the
+line's last finished row. `L` in the picker, which names a line and not a row,
+keeps that fallback.
 
 `Line::forked_from`, the single pointer of 165, stays as a read fallback for a
 snapshot written before `forked_rows`; a line whose `forked_rows` is empty
@@ -57,14 +62,19 @@ branch, as in 165.
 ## Consequences
 
 A fork made on the second of four rows carries two rows and starts from the
-commit the second row left, not from the branch head. A row added above the
-fork point afterwards is no longer read by it, which 165's `Cost` named; the
-`forked_rows` snapshot is what makes the fork's history fixed at the moment
-`L` was pressed.
+commit the second row left, not from the branch head. A fork made on the
+line's header carries nothing and starts from the line's own base, so moving
+the cursor up shrinks the history carried: header, then rows one by one. A row
+added above the fork point afterwards is no longer read by it, which 165's
+`Cost` named; the `forked_rows` snapshot is what makes the fork's history fixed
+at the moment `L` was pressed.
 
 Cost: the fork point is the last finished row, not the row the cursor rests on
 while it runs -- a human who wants that row in the fork waits for it to settle.
 A row that changed files without committing leaves no `end_head`, so the fork
 stands on the commit above it and does not carry that row's uncommitted tree,
 still the edge 165 named. The picker's `L` still forks at the line's last
-finished row, since a line picked in the list has no row cursor.
+finished row, since a line picked in the list has no row cursor; forking from
+a line's start there means standing on its header in the queue. A header fork
+starts from the line's `base`, so a line whose branch has since received
+commits is forked from where the line began, not from the tree it now holds.
