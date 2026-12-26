@@ -997,6 +997,13 @@ impl Queue {
                 return Err(QueueError::Unknown(origin));
             }
             read.node(id)?;
+            // A row never dispatches to the line it already stands on, nor to
+            // the line that dispatches it: that is not a move but a round the
+            // dispatcher would owe itself, so the move is refused rather than
+            // re-tagging the row and waking a ping-pong that changed nothing.
+            if read.line_of_node(id) == Some(line) || line == origin {
+                return Err(QueueError::SameLine(id));
+            }
         }
         let node = tree.node_mut(id)?;
         node.line = Some(line);
@@ -1035,6 +1042,13 @@ impl Queue {
     ) -> Result<(NodeId, Vec<Event>)> {
         let mut tree = self.tree();
         let request = Request::task(title).with_line(line);
+        // A child whose origin is the line it lands on never left that line:
+        // it carries no dispatch batch and cannot wake a ping-pong round. It
+        // keeps `split_from` so the text still never fans out a second time.
+        // The test is on the origin, not the parent's line: a submodule
+        // baseline fanning out names the default baseline as origin, so its
+        // own copy still belongs to the round that hands work back to default.
+        let same_line = origin == Some(line);
         // Place and tag under one lock: another lane must never observe the
         // child queued before it carries its dispatch batch.
         let (id, events) = tree.place(request, Position::Last, Landing::Free)?;
@@ -1046,8 +1060,10 @@ impl Queue {
             .unwrap_or(0);
         if let Some(node) = tree.nodes.get_mut(&id) {
             node.split_from = Some(parent);
-            node.dispatch_group = Some(group);
-            node.dispatch_origin = origin;
+            if !same_line {
+                node.dispatch_group = Some(group);
+                node.dispatch_origin = origin;
+            }
             // A child carries the round it continues, so the batch's
             // continuation knows how deep the chain already is.
             node.dispatch_round = round;
@@ -2750,6 +2766,14 @@ impl Tree {
                 .filter_map(|id| self.nodes.get(id).and_then(|node| node.split_from))
                 .find(|parent| self.nodes.contains_key(parent));
             let anchor = parent.or_else(|| members.first().copied());
+            // The continuation belongs to the default line, so it is placed on
+            // that line and nowhere else: right after the parent row when the
+            // parent stands on the default line, otherwise at the tail of the
+            // default line's queue. A single moved row has no parent, and the
+            // member it names stands on another line: anchoring after it would
+            // land the continuation wherever that line's row happened to sit
+            // in the shared order, cutting into the default line's own work.
+            let anchor_on_default = parent.filter(|p| self.line_of_node(*p) == Some(default));
             let base = anchor
                 .and_then(|id| self.nodes.get(&id).map(|node| node.title.clone()))
                 .unwrap_or_default();
@@ -2769,10 +2793,13 @@ impl Tree {
             node.dispatch_origin = Some(default);
             node.dispatch_continuation = true;
             node.dispatch_round = round;
-            self.insert_built(
-                node,
-                anchor.map(Position::AfterRow).unwrap_or(Position::Last),
-            );
+            let position = anchor_on_default
+                .map(Position::AfterRow)
+                .unwrap_or(Position::Last);
+            self.insert_built(node, position);
+            if anchor_on_default.is_none() {
+                self.place_on_line_tail(id, default);
+            }
             for member in members {
                 if let Some(node) = self.nodes.get_mut(&member) {
                     node.dispatch_continued = true;
@@ -2863,6 +2890,10 @@ impl Tree {
         let mut node = Node::new(id, Some(host), title);
         node.merge_of = Some(line);
         self.insert_built(node, Position::Last);
+        // The merge row joins the host line at its tail: behind that line's
+        // queued rows and any merge row already waiting there, so the baseline
+        // finishes what it holds before a branch lands on top of it.
+        self.place_on_line_tail(id, host);
         Some(id)
     }
 
