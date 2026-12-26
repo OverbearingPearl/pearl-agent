@@ -92,3 +92,27 @@ gwt! {
         assert_eq!(offer.moves[0].said, "rename the loop_var and rerun");
     }
 }
+
+gwt! {
+    given "a model writes a block and then prose after it"
+    when "the answer is read for the moves it offers"
+    then "the block is prose about moves and no key is offered" {
+        let answer = "done\n\n```next\nleft: the retry loop\nfix: tighten the loop\n```\n\n下一轮我接着收尾。";
+        let (said, offer) = split(answer);
+        assert_eq!(said, answer);
+        assert!(offer.is_empty());
+        assert_eq!(offer.left, "");
+    }
+}
+
+gwt! {
+    given "a model writes a block and only blank lines after it"
+    when "the answer is read for the moves it offers"
+    then "the block is the answer's end and its moves are offered" {
+        let answer = "done\n\n```next\nleft: the retry loop\nfix: tighten the loop\n```\n\n\n";
+        let (said, offer) = split(answer);
+        assert_eq!(said, "done");
+        assert_eq!(offer.moves.len(), 1);
+        assert_eq!(offer.moves[0].kind, Some("fix"));
+    }
+}

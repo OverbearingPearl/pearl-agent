@@ -47,16 +47,18 @@ pub fn words(root: &Path, policy: Policy, network: Network) -> String {
         "`request_image` when none is attached. Never capture the screen; surface reads ",
         "PEARL's own frame.\n\n",
         "Early on, include one ```plan block: rounds: N, tokens: N, minutes: N.\n\n",
-        "When unfinished, end with a ```next block: first line `left:` plus one sentence on ",
-        "what remains, then up to three prioritised moves, each prefixed with one of `fix:`, ",
-        "`check:`, `read:` or `commit:` -- one per kind, no kind twice -- phrased as statements, ",
-        "never questions. When finished, omit it. The fence tag, `left:` and the kinds stay as ",
-        "written there, and only the sentences are translated: a kind written in another ",
-        "language is a move no key offers. End with a reply that calls no tool; that reply is ",
-        "what the human reads, and it speaks the language the human wrote in, while code, ",
-        "paths, tool arguments and the words a reader matches stay as they are. Keep that reply ",
-        "to a few sentences: say what is now true and what the human does next. The rounds are ",
-        "on the surface; do not retell them."
+        "Write a reply that calls no tool; that reply is what the human reads, and it speaks the ",
+        "language the human wrote in, while code, paths, tool arguments and the words a reader ",
+        "matches stay as they are. Keep that reply to a few sentences: say what is now true and ",
+        "what the human does next. When unfinished, the last thing in the answer is a ```next ",
+        "block: first line `left:` plus one sentence on what remains, then up to three ",
+        "prioritised moves, each prefixed with one of `fix:`, `check:`, `read:` or `commit:` -- ",
+        "one per kind, no kind twice -- phrased as statements, never questions. When finished, ",
+        "omit it. The fence tag, `left:` and the kinds stay as written there, and only the ",
+        "sentences are translated: a kind written in another language is a move no key offers. ",
+        "Nothing follows the block but blank lines: prose after it means the answer is talking ",
+        "about moves rather than offering them, and no key is offered. The rounds are on the ",
+        "surface; do not retell them."
     );
     format!(
         "{}{}{}",

@@ -1158,7 +1158,10 @@ and how an answer ends: a reply that calls no tool, written in the language
 the human wrote in, with code, paths, tool arguments and the words a reader
 matches (`left:`, the four kinds, the fence tags) left as they are, and kept
 to a few sentences -- what is now true and what the human does next, since
-the rounds are already on the surface. The rule is written as a rule and not
+the rounds are already on the surface -- and, when the row is unfinished, that
+the last thing in the answer is the `next` block, since prose after it means
+the answer is talking about moves and no key is offered (ADR 182). The rule is
+written as a rule and not
 as a citation: a tree wanting a standard's full vocabulary
 (ASD-STE100 and the like) carries it in its own `AGENTS.md`.
 It asks for the `plan` and `next` blocks as report shapes,
