@@ -7,6 +7,38 @@ use super::*;
 use pearl_core::ForkAt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// A ceiling amount as an exact decimal, trailing zeros trimmed: the human
+/// typed a number and must read that number back, not a two-figure brief.
+fn format_ceiling_nano(nano: u64) -> String {
+    let whole = nano / 1_000_000_000;
+    let frac = nano % 1_000_000_000;
+    if frac == 0 {
+        return whole.to_string();
+    }
+    let digits = format!("{frac:09}");
+    format!("{whole}.{}", digits.trim_end_matches('0'))
+}
+
+/// A ceiling amount with its unit spelled the way the surface spells money,
+/// without rounding it to a status-line brief.
+fn exact_money(value: &str, unit: &str) -> String {
+    match pearl_price::symbol(unit) {
+        Some(sign) => format!("{sign}{value}"),
+        None => {
+            let points = unit.is_empty()
+                || unit.eq_ignore_ascii_case("credit")
+                || unit.eq_ignore_ascii_case("credits")
+                || unit.eq_ignore_ascii_case("point")
+                || unit.eq_ignore_ascii_case("points");
+            if points {
+                value.to_string()
+            } else {
+                format!("{value} {unit}")
+            }
+        }
+    }
+}
+
 impl App {
     /// The rows of the model list, each saying whether a key was found. A row
     /// that cannot be paid for is still choosable -- a local endpoint needs no
@@ -167,7 +199,189 @@ impl App {
                 lines.push(String::from("enter an address of your own"));
                 lines
             }
+            Pick::Oneshot => self.oneshot_rows(),
         }
+    }
+
+    /// The rows of the oneshot page: the readings a oneshot row carries, each
+    /// beside the value it would take, and the action row that writes the
+    /// task. The flow is not a choice here -- a oneshot row must settle inside
+    /// itself, so it runs aggressive and the picker title says so. The spend
+    /// row is shown only when the surface can name its unit: an amount with no
+    /// cost reading would be a number without a meaning.
+    pub(super) fn oneshot_rows(&self) -> Vec<String> {
+        let o = self.settings.oneshot();
+        let model = o
+            .model
+            .clone()
+            .unwrap_or_else(|| self.settings.chosen().model.clone());
+        let effort = o
+            .effort
+            .or(self.settings.effort())
+            .map(|e| e.as_str().to_string())
+            .unwrap_or_else(|| String::from("auto"));
+        let window = o.window.unwrap_or_else(|| self.settings.window());
+        let ttl = o.ttl.unwrap_or_else(|| self.settings.ttl());
+        let rounds = o
+            .rounds
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| String::from(pearl_settings::INFINITY));
+        let tokens = o
+            .tokens
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| String::from(pearl_settings::INFINITY));
+        let mut rows = vec![
+            format!("model    {model}"),
+            format!("effort   {effort}"),
+            format!("window   {window}"),
+            format!("ttl      {ttl}"),
+            format!("rounds   {rounds}"),
+            format!("tokens   {tokens}"),
+        ];
+        if self.oneshot_cost_known() {
+            let spend = match o.spend {
+                Some(nano) => self.oneshot_money(nano),
+                None => String::from(pearl_settings::INFINITY),
+            };
+            rows.push(format!("spend    {spend}"));
+        }
+        rows.push(String::from("write the task"));
+        rows
+    }
+
+    /// Whether the surface can name the unit a oneshot spend ceiling is in.
+    /// Without one, the oneshot page offers rounds and fresh tokens only.
+    pub(crate) fn oneshot_cost_known(&self) -> bool {
+        self.oneshot_unit().is_some()
+    }
+
+    /// The unit a oneshot spend ceiling takes: an explicit setting first, then
+    /// the live balance, then the selected row's rate card. `None` when no
+    /// cost reading exists; no currency is guessed.
+    pub(crate) fn oneshot_unit(&self) -> Option<String> {
+        if let Some(unit) = self.settings.oneshot_spend_unit() {
+            return Some(unit);
+        }
+        if let Some(unit) = self.slot_balance_unit() {
+            return Some(unit);
+        }
+        if let Some(BalanceState::Ready(b) | BalanceState::Stale(b)) = &self.balance {
+            return Some(b.unit.clone());
+        }
+        let ctx = self.price_context();
+        self.card_for(&ctx.house, &ctx.model)
+            .map(|card| card.currency.clone())
+    }
+
+    /// A oneshot ceiling amount in the unit the surface knows. A bare number
+    /// when no unit can be named, never an invented currency.
+    pub(crate) fn oneshot_money(&self, nano: u64) -> String {
+        let value = format_ceiling_nano(nano);
+        match self.oneshot_unit() {
+            Some(unit) => exact_money(&value, &unit),
+            None => value,
+        }
+    }
+
+    /// Step one reading of the oneshot page to the next rung on its ladder.
+    /// Only the four bar-following readings have a ladder; the three ceilings
+    /// are typed as values instead.
+    fn cycle_oneshot_field(&mut self, at: usize, forward: bool) {
+        let o = self.settings.oneshot();
+        let mut next = o.clone();
+        let step = |i: usize, n: usize| {
+            if forward {
+                (i + 1) % n
+            } else {
+                (i + n - 1) % n
+            }
+        };
+        match at {
+            0 => {
+                let c = self.settings.candidates();
+                let now = o
+                    .model
+                    .clone()
+                    .unwrap_or_else(|| self.settings.chosen().model.clone());
+                let i = c.iter().position(|x| x.model == now).unwrap_or(0);
+                let i = step(i, c.len());
+                next.model = Some(c[i].model.clone());
+            }
+            1 => {
+                let mut ladder: Vec<Option<pearl_settings::Effort>> = vec![None];
+                ladder.extend(self.settings.dialect().rungs().iter().copied().map(Some));
+                let now = o.effort.or(self.settings.effort());
+                let i = ladder.iter().position(|e| *e == now).unwrap_or(0);
+                next.effort = ladder[step(i, ladder.len())];
+            }
+            2 => {
+                let ladder = Settings::windows();
+                let now = o.window.unwrap_or_else(|| self.settings.window());
+                let i = ladder.iter().position(|w| *w == now).unwrap_or(0);
+                next.window = Some(ladder[step(i, ladder.len())]);
+            }
+            3 => {
+                let ladder = Settings::ttls();
+                let now = o.ttl.unwrap_or_else(|| self.settings.ttl());
+                let i = ladder.iter().position(|n| *n == now).unwrap_or(0);
+                next.ttl = Some(ladder[step(i, ladder.len())]);
+            }
+            _ => return,
+        }
+        self.settings.set_oneshot(next);
+    }
+
+    /// The readings the oneshot page holds, as the row carries them. A spend
+    /// ceiling is carried only when the page could name its unit; otherwise
+    /// the row runs with rounds and fresh tokens alone.
+    fn oneshot_spec(&self) -> pearl_core::node::Oneshot {
+        let o = self.settings.oneshot();
+        let cost_known = self.oneshot_cost_known();
+        pearl_core::node::Oneshot {
+            model: o.model,
+            effort: o.effort.map(|e| e.as_str().to_string()),
+            window: o.window,
+            ttl: o.ttl,
+            rounds: o.rounds,
+            tokens: o.tokens,
+            spend: if cost_known { o.spend } else { None },
+            spend_unit: if cost_known { o.spend_unit } else { None },
+        }
+    }
+
+    /// A spend ceiling typed into the oneshot page. A positive amount needs a
+    /// unit -- typed here or already known from the balance or a rate card. A
+    /// zero, a negative number or an infinity word means no ceiling and needs
+    /// no unit.
+    fn commit_oneshot_spend(&self, value: &str) -> Result<String, String> {
+        let mut parts = value.split_whitespace();
+        let amount = parts.next().unwrap_or(pearl_settings::INFINITY);
+        let unit = parts.next();
+        if parts.next().is_some() {
+            return Err(String::from(
+                "spend takes an amount and an optional unit, like `5 USD`",
+            ));
+        }
+        if let Some(unit) = unit {
+            return self
+                .settings
+                .apply(&format!("oneshot spend {amount} {unit}"));
+        }
+        let digits = amount.strip_prefix('+').unwrap_or(amount);
+        let positive = !digits.is_empty()
+            && digits.chars().all(|c| c.is_ascii_digit() || c == '.')
+            && digits.parse::<f64>().is_ok_and(|n| n > 0.0);
+        if positive {
+            if let Some(unit) = self.oneshot_unit() {
+                return self
+                    .settings
+                    .apply(&format!("oneshot spend {amount} {unit}"));
+            }
+            return Err(String::from(
+                "spend needs a unit when no cost reading is available: type `5 USD` or `500 credits`",
+            ));
+        }
+        self.settings.apply(&format!("oneshot spend {amount}"))
     }
 
     /// The addresses on offer, in the order they are shown: every address a
@@ -268,6 +482,7 @@ impl App {
                     .position(|e| *e == now)
                     .unwrap_or(0)
             }
+            Pick::Oneshot => 0,
         }
     }
 
@@ -296,6 +511,7 @@ impl App {
             Pick::Model => self.settings.candidates().len(),
             Pick::Lines => self.queue.line_count(),
             Pick::Endpoint(_) => self.endpoint_choices().len() + 1,
+            Pick::Oneshot => 6 + usize::from(self.oneshot_cost_known()) + 1,
         }
     }
 
@@ -416,6 +632,12 @@ impl App {
             KeyCode::Char('L') if bare && self.pick_kind == Pick::Lines => {
                 self.fork_picked_line(at);
             }
+            KeyCode::Left if bare && self.pick_kind == Pick::Oneshot && at < 4 => {
+                self.cycle_oneshot_field(at, false);
+            }
+            KeyCode::Right if bare && self.pick_kind == Pick::Oneshot && at < 4 => {
+                self.cycle_oneshot_field(at, true);
+            }
             KeyCode::Esc | KeyCode::Char('q') if bare => self.picker = None,
             KeyCode::Char('M') if bare && self.pick_kind == Pick::Model => self.picker = None,
             _ => {}
@@ -477,6 +699,25 @@ impl App {
                     Some(endpoint) => self.open_model_stage(row, endpoint.clone()),
                     None => self.open_endpoint_stage(row),
                 };
+            }
+            Pick::Oneshot => {
+                let spend_row = self.oneshot_cost_known().then_some(6);
+                let action_row = 6 + usize::from(spend_row.is_some());
+                if at == action_row {
+                    self.picker = None;
+                    self.prompt(InputKind::Oneshot);
+                } else if at >= 4 {
+                    let field = match at {
+                        4 => OneshotField::Rounds,
+                        5 => OneshotField::Tokens,
+                        _ => OneshotField::Spend,
+                    };
+                    self.picker = None;
+                    self.prompt(InputKind::OneshotValue(field));
+                } else {
+                    self.cycle_oneshot_field(at, true);
+                }
+                return;
             }
         };
         if let Err(why) = said {
@@ -643,6 +884,23 @@ impl App {
             InputKind::Redirect(id) => self.queue.with_task(*id, |node| {
                 node.map(|n| n.title.clone()).unwrap_or_default()
             }),
+            InputKind::OneshotValue(field) => match field {
+                OneshotField::Rounds => self
+                    .settings
+                    .oneshot_rounds()
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| String::from(pearl_settings::INFINITY)),
+                OneshotField::Tokens => self
+                    .settings
+                    .oneshot_tokens()
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| String::from(pearl_settings::INFINITY)),
+                OneshotField::Spend => self
+                    .settings
+                    .oneshot_spend()
+                    .map(format_ceiling_nano)
+                    .unwrap_or_else(|| String::from(pearl_settings::INFINITY)),
+            },
             _ => String::new(),
         };
         // The draft belongs to the line the cursor names as the key is pressed.
@@ -1023,10 +1281,48 @@ impl App {
         let mut early: Vec<pearl_image::ImageRef> = Vec::new();
         let mut landed: Option<NodeId> = None;
         match kind {
-            InputKind::Append | InputKind::InsertNow => {
-                let append = matches!(kind, InputKind::Append);
+            InputKind::OneshotValue(field) => {
+                let typed = text.trim();
+                let value = if typed.is_empty() {
+                    pearl_settings::INFINITY
+                } else {
+                    typed
+                };
+                let outcome = match field {
+                    OneshotField::Rounds => self.settings.apply(&format!("oneshot rounds {value}")),
+                    OneshotField::Tokens => self.settings.apply(&format!("oneshot tokens {value}")),
+                    OneshotField::Spend => self.commit_oneshot_spend(value),
+                };
+                match outcome {
+                    Ok(said) => {
+                        self.notice = Some(said);
+                        let row = match field {
+                            OneshotField::Rounds => 4,
+                            OneshotField::Tokens => 5,
+                            OneshotField::Spend => 6,
+                        };
+                        self.pick_kind = Pick::Oneshot;
+                        self.picker = Some(row.min(self.picker_row_count().saturating_sub(1)));
+                    }
+                    Err(why) => {
+                        self.notice = Some(why);
+                        // Keep a refused ceiling in the prompt so a typo costs
+                        // a correction, not the whole value.
+                        let mut input = Input::new(kind, text).on(opened_on);
+                        input.focused = true;
+                        self.mode = Mode::Input(input);
+                    }
+                }
+                return;
+            }
+            InputKind::Append | InputKind::InsertNow | InputKind::Oneshot => {
+                let append = !matches!(kind, InputKind::InsertNow);
+                let verb = match kind {
+                    InputKind::Append => "append",
+                    InputKind::InsertNow => "insert",
+                    _ => "oneshot",
+                };
                 if text.trim().is_empty() && !pictures.is_empty() {
-                    let verb = if append { "append" } else { "insert" };
                     self.notice = Some(format!(
                         "{verb}: a new task needs words -- the pictures are kept: ⏎ back to them"
                     ));
@@ -1047,8 +1343,11 @@ impl App {
                 // the surface never quietly retargets the words.
                 let mut request = Request::task(text);
                 request.line = opened_on.or_else(|| self.target_line());
+                if matches!(kind, InputKind::Oneshot) {
+                    request.oneshot = Some(self.oneshot_spec());
+                }
                 landed = self.place_in_view(
-                    if append { "append" } else { "insert" },
+                    verb,
                     request,
                     if append {
                         Position::After

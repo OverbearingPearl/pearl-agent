@@ -135,3 +135,56 @@ fn given_a_wide_glyph_on_the_glass_when_the_frame_is_read_back_then_the_placehol
         shot.frame
     );
 }
+
+#[test]
+fn given_a_oneshot_row_when_the_report_is_read_then_it_names_the_row_s_readings_and_what_follows_the_bar()
+ {
+    use pearl_core::node::{Oneshot, Position, Request};
+
+    let queue = Queue::new();
+    let spec = Oneshot {
+        model: Some("gpt-5-codex".into()),
+        effort: None,
+        window: Some(200_000),
+        ttl: None,
+        rounds: Some(12),
+        tokens: None,
+        spend: None,
+        spend_unit: None,
+    };
+    let (id, _) = queue
+        .place(
+            Request::task("settle this in one row").with_oneshot(spec),
+            Position::Last,
+        )
+        .unwrap();
+    queue.start(id).unwrap();
+    queue.complete(id, "done").unwrap();
+    let app = App::new(queue);
+    let report = snapshot_text(&snapshot(&app, 120, 30), "report").unwrap();
+
+    assert!(
+        report.contains("aggressive (fixed)"),
+        "the report does not say the row is a oneshot run:\n{report}"
+    );
+    assert!(
+        report.contains("model   gpt-5-codex · this row"),
+        "the row's own model is not named as its own:\n{report}"
+    );
+    assert!(
+        report.contains("· the status bar"),
+        "the reading that follows the bar is not told apart from the row's own:\n{report}"
+    );
+    assert!(
+        report.contains("rounds  12 · this row"),
+        "the row's round ceiling is missing:\n{report}"
+    );
+    assert!(
+        report.contains("tokens  ∞"),
+        "the absent fresh-token ceiling is not spelled ∞:\n{report}"
+    );
+    assert!(
+        !report.contains("spend"),
+        "a spend ceiling was shown with no cost reading to name its unit:\n{report}"
+    );
+}

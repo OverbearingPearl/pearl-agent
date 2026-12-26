@@ -44,8 +44,8 @@ pub mod draft {
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub use app::{
-    App, BalanceSlot, BalanceState, Binding, HelpRow, Input, InputKind, Lang, Mode, Panes, Pick,
-    bindings, key, needs_encoded_chords, offered_keys, steering, wordmark,
+    App, BalanceSlot, BalanceState, Binding, HelpRow, Input, InputKind, Lang, Mode, OneshotField,
+    Panes, Pick, bindings, key, needs_encoded_chords, offered_keys, steering, wordmark,
 };
 pub use draft::Placed;
 /// How many columns a piece of text takes on the glass.

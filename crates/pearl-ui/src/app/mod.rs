@@ -427,6 +427,14 @@ const VERBS: &[Verb] = &[
     },
     Verb {
         group: "start",
+        keys: "o",
+        row: Some("o oneshot"),
+        tail: false,
+        en: "a task that settles inside its own row: it opens no line and dispatches nothing but its merge back to the baseline; choose the model, effort, window, ttl, round ceiling, fresh-token ceiling and spend ceiling first (all ceilings start at ∞, flow is fixed aggressive), then write the task",
+        zh: "只在这一行里解决的任务：不开新行，除 merge 回 baseline 外不做任何 dispatch；先选模型、推理强度、上下文大小、ttl、round 上限、fresh token 上限与费用上限（默认均为 ∞，flow 固定 aggressive），再写任务",
+    },
+    Verb {
+        group: "start",
         keys: "␛",
         row: Some("␛ put back"),
         tail: false,
@@ -712,6 +720,9 @@ pub enum Pick {
     /// from what is already in use before an id is typed against it -- an
     /// endpoint is the half a human reuses.
     Endpoint(Option<usize>),
+    /// The oneshot page: the readings a oneshot row carries, with the flow it
+    /// is fixed to. Lanes are not a oneshot decision and have no row here.
+    Oneshot,
 }
 
 /// Which lines the queue shows when several lines exist. The default line and
@@ -900,6 +911,19 @@ pub struct StagedImage {
     pub bytes: Vec<u8>,
 }
 
+/// Which oneshot ceiling a numeric prompt edits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OneshotField {
+    /// The round ceiling; a positive whole number, `0` or negative for no
+    /// ceiling.
+    Rounds,
+    /// The uplink fresh-token ceiling (cache reads excluded); a positive whole
+    /// number, `0` or negative for no ceiling.
+    Tokens,
+    /// The spend ceiling; a positive amount, `0` or negative for no ceiling.
+    Spend,
+}
+
 /// What committing the prompt will do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputKind {
@@ -926,6 +950,11 @@ pub enum InputKind {
     },
     /// A path the human wants back in discovery though git ignores it.
     Scope,
+    /// The task text of a oneshot row; its readings are the page's.
+    Oneshot,
+    /// One numeric ceiling on the oneshot page, typed as a value rather than
+    /// picked from a ladder.
+    OneshotValue(OneshotField),
 }
 
 impl InputKind {
@@ -1875,6 +1904,19 @@ impl App {
         }
     }
 
+    /// The unit of a balance reading carried in the shared slot, when one
+    /// landed. This is the live reading; a caller falls back to the static
+    /// balance only when the slot holds nothing readable.
+    pub(crate) fn slot_balance_unit(&self) -> Option<String> {
+        let slot = self.balance_slot.as_ref()?;
+        let guard = slot.lock().ok()?;
+        let (_, state, _) = guard.as_ref()?;
+        match state {
+            BalanceState::Ready(b) | BalanceState::Stale(b) => Some(b.unit.clone()),
+            _ => None,
+        }
+    }
+
     /// The balance as one status item, or nothing for a house that has no
     /// balance to show. The age is the age of the last successful reading:
     /// a failed refresh does not make the money younger.
@@ -2743,6 +2785,7 @@ fn takes_a_move(kind: &InputKind) -> bool {
         kind,
         InputKind::Append
             | InputKind::InsertNow
+            | InputKind::Oneshot
             | InputKind::Steer(_)
             | InputKind::Answer(_)
             | InputKind::Redirect(_)
@@ -2791,6 +2834,7 @@ impl App {
                 String::from("a row carries at most ten megabytes of pictures")
             }
             QueueError::SameLine(_) => String::from("that row is already on this line"),
+            QueueError::Oneshot(_) => String::from("a oneshot row settles inside itself"),
         }
     }
 }

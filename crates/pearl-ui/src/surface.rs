@@ -625,6 +625,7 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
             Some(_) => "address",
             None => "new address",
         },
+        Pick::Oneshot => "oneshot · aggressive (fixed)",
     };
     let hint = match app.pick_kind {
         Pick::Model => format!("{motion} move  ⏎/1-9 pick  a add  e edit  d drop"),
@@ -635,6 +636,7 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
             Some(c) => format!("for {}  {motion} move  ⏎/1-9 pick", c.label()),
             None => format!("for a new row  {motion} move  ⏎/1-9 pick"),
         },
+        Pick::Oneshot => format!("{motion} move  ←→ change  ⏎ edit / write the task"),
     };
     let room = content.height.saturating_sub(2) as usize;
     let (start, end) = pearl_tui::window(total, at, room.max(1));

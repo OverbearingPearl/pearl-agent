@@ -1145,6 +1145,17 @@ impl App {
                 let mut label = match &input.kind {
                     InputKind::Append => String::from("append: "),
                     InputKind::InsertNow => String::from("insert first: "),
+                    InputKind::Oneshot => String::from("oneshot: "),
+                    InputKind::OneshotValue(OneshotField::Rounds) => {
+                        String::from("oneshot rounds: ")
+                    }
+                    InputKind::OneshotValue(OneshotField::Tokens) => {
+                        String::from("oneshot tokens: ")
+                    }
+                    InputKind::OneshotValue(OneshotField::Spend) => match self.oneshot_unit() {
+                        Some(unit) => format!("oneshot spend ({unit}): "),
+                        None => String::from("oneshot spend (amount and unit): "),
+                    },
                     InputKind::Steer(_) => String::from("steer: "),
                     InputKind::Answer(_) => String::from("answer: "),
                     InputKind::Redirect(_) => String::from("rewrite: "),

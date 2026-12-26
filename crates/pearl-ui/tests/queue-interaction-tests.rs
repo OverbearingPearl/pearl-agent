@@ -4619,3 +4619,144 @@ fn pressing_t_walks_the_tool_result_ttl_and_the_header_shows_it() {
         "the header did not follow the ttl: {head:?}"
     );
 }
+
+fn commit_oneshot_value(app: &mut App, field: pearl_ui::OneshotField, text: &str) {
+    app.mode = Mode::Input(Input::new(InputKind::OneshotValue(field), text));
+    app.handle_key(key(KeyCode::Enter));
+}
+
+#[rstest]
+fn oneshot_picker_offers_tokens_and_hides_spend_without_a_cost_reading() {
+    let mut app = App::new(Queue::new());
+    app.handle_key(key(KeyCode::Char('o')));
+    assert!(
+        matches!(app.pick_kind, pearl_ui::Pick::Oneshot),
+        "o did not open the oneshot page"
+    );
+    let rows = app.picker_rows();
+    assert!(
+        rows.iter().any(|row| row.contains("tokens   ∞")),
+        "the fresh-token ceiling is missing from the oneshot page: {rows:?}"
+    );
+    assert!(
+        rows.iter().all(|row| !row.starts_with("spend")),
+        "spend was offered with no cost reading to name its unit: {rows:?}"
+    );
+    assert_eq!(
+        rows.last().map(String::as_str),
+        Some("write the task"),
+        "the oneshot page has no action row: {rows:?}"
+    );
+}
+
+#[rstest]
+fn oneshot_picker_shows_spend_in_the_balance_unit_when_a_cost_reading_exists() {
+    let mut app = App::new(Queue::new()).with_balance(
+        "deepseek",
+        pearl_ui::BalanceState::Ready(pearl_balance::Balance::new("deepseek", "10.00", "CNY")),
+        0,
+    );
+    app.handle_key(key(KeyCode::Char('o')));
+    let rows = app.picker_rows();
+    assert!(
+        rows.iter().any(|row| row.contains("spend    ∞")),
+        "the spend row is missing though the balance named CNY: {rows:?}"
+    );
+    commit_oneshot_value(&mut app, pearl_ui::OneshotField::Spend, "12.5");
+    assert_eq!(app.settings.oneshot_spend(), Some(12_500_000_000));
+    assert_eq!(app.settings.oneshot_spend_unit().as_deref(), Some("CNY"));
+    assert_eq!(app.picker, Some(6), "the picker did not return to spend");
+    let rows = app.picker_rows();
+    assert!(
+        rows.iter().any(|row| row.contains("spend    ¥12.5")),
+        "the spend ceiling was rounded or lost its currency: {rows:?}"
+    );
+}
+
+#[rstest]
+fn oneshot_rounds_and_tokens_take_whole_numbers_and_zero_or_negative_is_infinity() {
+    let mut app = App::new(Queue::new());
+    commit_oneshot_value(&mut app, pearl_ui::OneshotField::Rounds, "12");
+    assert_eq!(app.settings.oneshot_rounds(), Some(12));
+    assert_eq!(app.picker, Some(4), "the picker did not return to rounds");
+
+    commit_oneshot_value(&mut app, pearl_ui::OneshotField::Rounds, "0");
+    assert_eq!(app.settings.oneshot_rounds(), None);
+    commit_oneshot_value(&mut app, pearl_ui::OneshotField::Rounds, "-9");
+    assert_eq!(app.settings.oneshot_rounds(), None);
+
+    commit_oneshot_value(&mut app, pearl_ui::OneshotField::Tokens, "250000");
+    assert_eq!(app.settings.oneshot_tokens(), Some(250_000));
+
+    commit_oneshot_value(&mut app, pearl_ui::OneshotField::Tokens, "3.5");
+    assert_eq!(
+        app.settings.oneshot_tokens(),
+        Some(250_000),
+        "a fractional token ceiling was accepted"
+    );
+    assert!(
+        matches!(
+            &app.mode,
+            Mode::Input(input)
+                if input.kind == InputKind::OneshotValue(pearl_ui::OneshotField::Tokens)
+                    && input.draft.text() == "3.5"
+                    && input.focused
+        ),
+        "a refused token ceiling was not kept in the prompt"
+    );
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("whole number")),
+        "the refusal did not say what a token ceiling is: {:?}",
+        app.notice
+    );
+}
+
+#[rstest]
+fn oneshot_spend_needs_a_unit_when_no_cost_reading_exists_and_accepts_a_typed_one() {
+    let mut app = App::new(Queue::new());
+    commit_oneshot_value(&mut app, pearl_ui::OneshotField::Spend, "5");
+    assert_eq!(app.settings.oneshot_spend(), None);
+    assert!(
+        matches!(
+            &app.mode,
+            Mode::Input(input)
+                if input.kind == InputKind::OneshotValue(pearl_ui::OneshotField::Spend)
+                    && input.draft.text() == "5"
+        ),
+        "the refused spend ceiling was not kept in the prompt"
+    );
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("needs a unit")),
+        "the refusal did not ask for a unit: {:?}",
+        app.notice
+    );
+
+    commit_oneshot_value(&mut app, pearl_ui::OneshotField::Spend, "5 USD");
+    assert_eq!(app.settings.oneshot_spend(), Some(5_000_000_000));
+    assert_eq!(app.settings.oneshot_spend_unit().as_deref(), Some("USD"));
+
+    commit_oneshot_value(&mut app, pearl_ui::OneshotField::Spend, "0");
+    assert_eq!(app.settings.oneshot_spend(), None);
+    assert_eq!(app.settings.oneshot_spend_unit(), None);
+}
+
+#[rstest]
+fn oneshot_picker_action_row_opens_the_oneshot_task_prompt() {
+    let mut app = App::new(Queue::new());
+    app.handle_key(key(KeyCode::Char('o')));
+    // No cost reading: six readings plus the action row, numbered 7.
+    app.handle_key(key(KeyCode::Char('7')));
+    assert!(
+        app.picker.is_none(),
+        "the action row did not close the picker"
+    );
+    assert!(
+        matches!(&app.mode, Mode::Input(input) if input.kind == InputKind::Oneshot),
+        "the action row did not open the oneshot task prompt: {:?}",
+        app.mode
+    );
+}

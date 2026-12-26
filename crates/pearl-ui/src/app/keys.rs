@@ -550,6 +550,7 @@ impl App {
             }
             KeyCode::Char('a') => self.prompt(InputKind::Append),
             KeyCode::Char('i') => self.prompt(InputKind::InsertNow),
+            KeyCode::Char('o') => self.open_picker(Pick::Oneshot),
             KeyCode::Char('L') => self.create_line(),
             KeyCode::Char('A') => {
                 let flow = self.settings.toggle_flow();
@@ -1207,6 +1208,7 @@ impl App {
                 input.kind,
                 InputKind::Append
                     | InputKind::InsertNow
+                    | InputKind::Oneshot
                     | InputKind::Steer(_)
                     | InputKind::Redirect(_)
             )

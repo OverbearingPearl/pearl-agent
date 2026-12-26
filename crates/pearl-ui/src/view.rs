@@ -4,7 +4,7 @@
 //! at the current list. Status is a badge you scan; the cursor is the one spot
 //! your attention rests, and the pane below it is what that task reported.
 
-use crate::app::{App, Panes};
+use crate::app::{App, BalanceState, Panes};
 use crate::frame::{Insets, Region, Surface};
 use crate::paint::{self, Paint};
 use crate::style;
@@ -724,6 +724,36 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
                     }
                     digest = fold_u64(digest, bill.note.len() as u64);
                 }
+                // What the report's oneshot opening is made of: the row's own
+                // readings and the status bar's, since a reading that follows
+                // the bar changes the line without touching the row.
+                if let Some(o) = &n.oneshot {
+                    digest = fold(digest, &[1u8]);
+                    for text in [o.model.as_deref(), o.effort.as_deref()] {
+                        digest = fold_u64(digest, text.map_or(0, str::len) as u64);
+                        digest = fold(digest, text.unwrap_or("").as_bytes());
+                    }
+                    digest = fold_u32(digest, o.window.unwrap_or(0));
+                    digest = fold_u64(digest, o.ttl.unwrap_or(0) as u64);
+                    digest = fold_u64(digest, o.rounds.map_or(u64::MAX, |r| r as u64));
+                    digest = fold_u64(digest, o.tokens.unwrap_or(u64::MAX));
+                    digest = fold_u64(digest, o.spend.unwrap_or(u64::MAX));
+                    if let Some(unit) = &o.spend_unit {
+                        digest = fold_u64(digest, unit.len() as u64);
+                        digest = fold(digest, unit.as_bytes());
+                    }
+                } else {
+                    digest = fold(digest, &[0u8]);
+                }
+                digest = fold(digest, app.settings.model().as_bytes());
+                digest = fold_u32(digest, app.settings.window());
+                digest = fold_u64(digest, app.settings.ttl() as u64);
+                if let Some(BalanceState::Ready(b) | BalanceState::Stale(b)) = &app.balance {
+                    digest = fold(digest, b.unit.as_bytes());
+                }
+                if let Some(unit) = app.slot_balance_unit() {
+                    digest = fold(digest, unit.as_bytes());
+                }
                 digest = fold_u64(digest, n.said.len() as u64);
                 digest = fold_u64(digest, n.notices.len() as u64);
                 digest = fold_u64(digest, n.images.len() as u64);
@@ -822,6 +852,71 @@ fn hold_laid(app: &App, laid: Laid) {
 }
 
 /// The rows themselves, from the node as it stood when they were asked for.
+/// A oneshot row's readings as the report opens: one line a reading, each
+/// saying whether the row's own word or the status bar decides it. A human who
+/// opened the row from the status bar, or pressed `R` on it later, must be able
+/// to see which of the bar's settings this row is not obeying.
+fn oneshot_lines(app: &App, o: &pearl_core::node::Oneshot, width: usize) -> Vec<Line<'static>> {
+    let dim = style::dim();
+    let bar = &app.settings;
+    let own = "this row";
+    let bar_said = "the status bar";
+    let mut rows: Vec<(&str, String, &str)> = Vec::new();
+    match &o.model {
+        Some(m) => rows.push(("model", m.clone(), own)),
+        None => rows.push(("model", bar.model(), bar_said)),
+    }
+    let effort = match &o.effort {
+        Some(word) => (word.clone(), own),
+        None => (
+            bar.effort()
+                .map(|e| e.as_str().to_string())
+                .unwrap_or_else(|| String::from("auto")),
+            bar_said,
+        ),
+    };
+    rows.push(("effort", effort.0, effort.1));
+    match o.window {
+        Some(w) => rows.push(("window", w.to_string(), own)),
+        None => rows.push(("window", bar.window().to_string(), bar_said)),
+    }
+    match o.ttl {
+        Some(t) => rows.push(("ttl", t.to_string(), own)),
+        None => rows.push(("ttl", bar.ttl().to_string(), bar_said)),
+    }
+    let infinity = pearl_settings::INFINITY;
+    match o.rounds {
+        Some(n) => rows.push(("rounds", n.to_string(), own)),
+        None => rows.push(("rounds", String::from(infinity), "no ceiling")),
+    }
+    match o.tokens {
+        Some(n) => rows.push(("tokens", n.to_string(), own)),
+        None => rows.push(("tokens", String::from(infinity), "no ceiling")),
+    }
+    if o.spend.is_some() || app.oneshot_cost_known() {
+        match o.spend {
+            Some(nano) => rows.push(("spend", app.oneshot_money(nano), own)),
+            None => rows.push(("spend", String::from(infinity), "no ceiling")),
+        }
+    }
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let head = String::from(
+        "  aggressive (fixed) · settles in this row · nothing is dispatched but its merge back to the baseline",
+    );
+    lines.push(Line::from(vec![
+        Span::styled("oneshot", style::key()),
+        Span::styled(head, dim),
+    ]));
+    for (name, value, source) in rows {
+        let said = format!("· {name:<7} {value} · {source}");
+        for piece in wrap(&said, width) {
+            lines.push(Line::styled(piece, dim));
+        }
+    }
+    lines.push(Line::default());
+    lines
+}
+
 fn lay_out(
     app: &App,
     node: Option<&pearl_core::Node>,
@@ -896,6 +991,9 @@ fn lay_out(
                 Span::styled("promised", style::key()),
                 Span::styled(format!(" {plan}"), dim),
             ]));
+        }
+        if let Some(o) = &n.oneshot {
+            lines.extend(oneshot_lines(app, o, width));
         }
         for (i, bill) in n.bills.iter().enumerate() {
             let money = app.round_money_with(bill, ctx);
