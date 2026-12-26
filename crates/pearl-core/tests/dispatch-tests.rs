@@ -319,3 +319,99 @@ fn given_a_chain_that_keeps_asking_when_the_cap_is_reached_then_the_default_base
         "a second pass reopened the capped chain"
     );
 }
+
+fn at(q: &Queue, id: NodeId) -> usize {
+    q.view_ids().iter().position(|i| *i == id).unwrap()
+}
+
+#[test]
+fn given_a_target_line_with_queued_work_when_a_row_is_dispatched_then_it_queues_behind_it() {
+    let (q, default, tokenizer, _parser) = superproject();
+    let (early, _) = q
+        .place(
+            pearl_core::Request::task("tokenizer work").with_line(tokenizer),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    let (row, _) = q.append("sync tokenizer");
+    let (later, _) = q.append("default work after it");
+    q.dispatch_to_line(row, tokenizer, default).unwrap();
+    assert_eq!(q.line_of(row), Some(tokenizer));
+    assert!(
+        at(&q, early) < at(&q, row),
+        "the dispatched row cut in front of the target line's queued work"
+    );
+    assert_eq!(
+        q.next_queued(),
+        Some(early),
+        "the target line's earlier row runs first"
+    );
+    assert!(at(&q, row) < at(&q, later) || q.line_of(later) == Some(default));
+}
+
+#[test]
+fn given_a_target_line_waiting_to_merge_when_a_row_is_dispatched_then_it_queues_behind_the_merge_row()
+ {
+    let (q, default, _tokenizer, parser) = superproject();
+    // A workline in the parser repository asks to merge; its merge row sits on
+    // the parser baseline, the line the dispatch targets.
+    let work = q.add_line(
+        pearl_core::Line::new(
+            "parser-2",
+            "/repo/deps/parser",
+            "/repo/.pearl-line-parser-2",
+            "pearl/parser-2",
+            "abc",
+            true,
+        )
+        .owned()
+        .submodule(),
+    );
+    assert!(q.request_merge(work));
+    let merge = q.merge_row_for(work).expect("no merge row was queued");
+    assert_eq!(q.line_of(merge), Some(parser));
+    let (row, _) = q.append("sync parser");
+    q.dispatch_to_line(row, parser, default).unwrap();
+    assert_eq!(q.line_of(row), Some(parser));
+    assert!(
+        at(&q, merge) < at(&q, row),
+        "the dispatched row cut in front of the pending merge row"
+    );
+}
+
+#[test]
+fn given_a_target_line_with_queued_work_when_a_row_is_assigned_then_it_queues_behind_it() {
+    let (q, _default, tokenizer, _parser) = superproject();
+    let (early, _) = q
+        .place(
+            pearl_core::Request::task("tokenizer work").with_line(tokenizer),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    let (row, _) = q.append("moves later");
+    q.assign_line(row, tokenizer).unwrap();
+    assert_eq!(q.line_of(row), Some(tokenizer));
+    assert!(at(&q, early) < at(&q, row));
+    assert_eq!(q.next_queued(), Some(early));
+}
+
+#[test]
+fn given_a_target_line_with_queued_work_when_a_split_child_lands_then_it_queues_behind_it() {
+    let (q, _default, tokenizer, _parser) = superproject();
+    let (parent, _) = q.append("sync tokenizer");
+    let (early, _) = q
+        .place(
+            pearl_core::Request::task("tokenizer work").with_line(tokenizer),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    let group = NodeId::new();
+    let (child, _) = q
+        .place_split(group, parent, tokenizer, "sync tokenizer")
+        .unwrap();
+    assert_eq!(q.line_of(child), Some(tokenizer));
+    assert!(
+        at(&q, early) < at(&q, child),
+        "the split child cut in front of the target line's queued work"
+    );
+}

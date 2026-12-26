@@ -976,6 +976,7 @@ impl Queue {
             }
         }
         tree.node_mut(id)?.line = Some(line);
+        tree.place_on_line_tail(id, line);
         Ok(())
     }
 
@@ -1003,6 +1004,7 @@ impl Queue {
         node.dispatch_origin = Some(origin);
         node.dispatch_continuation = false;
         node.dispatch_continued = false;
+        tree.place_on_line_tail(id, line);
         Ok(group)
     }
 
@@ -1036,6 +1038,7 @@ impl Queue {
         // Place and tag under one lock: another lane must never observe the
         // child queued before it carries its dispatch batch.
         let (id, events) = tree.place(request, Position::Last, Landing::Free)?;
+        tree.place_on_line_tail(id, line);
         let round = tree
             .nodes
             .get(&parent)
@@ -2569,6 +2572,27 @@ impl Tree {
         }
         self.insert_built(node, position);
         Ok((id, vec![Event::Appended { id, title }]))
+    }
+
+    /// Put `id` at the tail of the rows its line holds: right after the last
+    /// row already standing on `line` in the shared display order. A row that
+    /// moved onto a line (a human move, a submodule dispatch or a split child)
+    /// queues behind that line's existing work -- pending rows and waiting
+    /// merge rows alike -- instead of keeping the place it had on the line it
+    /// came from. A line that holds no row yet takes the row last.
+    fn place_on_line_tail(&mut self, id: NodeId, line: NodeId) {
+        if !self.nodes.contains_key(&id) {
+            return;
+        }
+        self.order.retain(|row| *row != id);
+        let at = self
+            .order
+            .iter()
+            .rposition(|row| self.line_of_node(*row) == Some(line))
+            .map(|i| i + 1)
+            .unwrap_or(self.order.len());
+        self.order.insert(at, id);
+        self.mark_list_changed();
     }
 
     /// Put an already-built row into the tree and the display order. Every
