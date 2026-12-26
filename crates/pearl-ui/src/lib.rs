@@ -517,6 +517,12 @@ where
         surface_moving(self.app)
     }
 
+    /// The surface paints every cell it owns on each frame, so no frame asks
+    /// the loop to clear the terminal first.
+    fn redraw(&mut self) -> bool {
+        false
+    }
+
     fn tick(&self) -> Duration {
         surface_tick(self.app)
     }

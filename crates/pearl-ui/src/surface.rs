@@ -709,14 +709,14 @@ fn picker_body_line(
         ratatui::style::Style::default()
     };
     let mut spans = vec![
-        Span::styled("│ ", style::border()),
+        Span::styled("| ", style::border()),
         Span::styled(prefix, marker_style),
         Span::styled(body, body_style),
     ];
     if pad > 0 {
         spans.push(Span::styled(" ".repeat(pad), pad_style));
     }
-    spans.push(Span::styled(" │", style::border()));
+    spans.push(Span::styled(" |", style::border()));
     Line::from(spans)
 }
 
@@ -1044,9 +1044,9 @@ fn card_top(title: &str, width: usize, paint: ratatui::style::Style) -> Line<'st
     let title = fit::head(title, width.saturating_sub(5));
     let fill = width.saturating_sub(5 + fit::width_of(&title));
     Line::from(vec![
-        Span::styled("╭─ ", style::border()),
+        Span::styled("+- ", style::border()),
         Span::styled(title, paint),
-        Span::styled(format!(" {}╮", "─".repeat(fill)), style::border()),
+        Span::styled(format!(" {}+", "-".repeat(fill)), style::border()),
     ])
 }
 
@@ -1064,12 +1064,12 @@ fn card_footer(left: Option<&str>, right: &str, width: usize) -> Line<'static> {
     let left_room = room.saturating_sub(rw + 2);
     let left = fit::head(left.unwrap_or(""), left_room);
     let lw = fit::width_of(&left);
-    let mut spans = vec![Span::styled("╰─ ", style::border())];
+    let mut spans = vec![Span::styled("+- ", style::border())];
     if lw > 0 && rw > 0 {
         spans.push(Span::styled(left, style::notice()));
         spans.push(Span::styled(" ", style::border()));
         spans.push(Span::styled(
-            "─".repeat(room.saturating_sub(lw + rw + 2)),
+            "-".repeat(room.saturating_sub(lw + rw + 2)),
             style::border(),
         ));
         spans.push(Span::styled(" ", style::border()));
@@ -1077,27 +1077,27 @@ fn card_footer(left: Option<&str>, right: &str, width: usize) -> Line<'static> {
     } else if lw > 0 {
         spans.push(Span::styled(left, style::notice()));
         spans.push(Span::styled(
-            "─".repeat(room.saturating_sub(lw)),
+            "-".repeat(room.saturating_sub(lw)),
             style::border(),
         ));
     } else if rw > 0 {
         spans.push(Span::styled(
-            "─".repeat(room.saturating_sub(rw + 1)),
+            "-".repeat(room.saturating_sub(rw + 1)),
             style::border(),
         ));
         spans.push(Span::styled(" ", style::border()));
         spans.push(Span::styled(right, style::dim()));
     } else {
-        spans.push(Span::styled("─".repeat(room), style::border()));
+        spans.push(Span::styled("-".repeat(room), style::border()));
     }
-    spans.push(Span::styled(" ─╯", style::border()));
+    spans.push(Span::styled(" -+", style::border()));
     Line::from(spans)
 }
 
 /// A card's bottom edge, as wide as its top.
 fn card_bottom(width: usize) -> Line<'static> {
     Line::from(Span::styled(
-        format!("╰{}╯", "─".repeat(width.saturating_sub(2))),
+        format!("+{}+", "-".repeat(width.saturating_sub(2))),
         style::border(),
     ))
 }
@@ -1116,14 +1116,14 @@ fn card_row(keys: &str, text: &str, inner: usize) -> Line<'static> {
     let body = fit::head(text, inner.saturating_sub(key_w));
     let used = key_w + fit::width_of(&body);
     let mut spans = vec![
-        Span::styled("│ ", style::border()),
+        Span::styled("| ", style::border()),
         Span::styled(key_cell, style::key()),
         Span::raw(body),
     ];
     if used < inner {
         spans.push(Span::raw(" ".repeat(inner - used)));
     }
-    spans.push(Span::styled(" │", style::border()));
+    spans.push(Span::styled(" |", style::border()));
     Line::from(spans)
 }
 
@@ -1133,13 +1133,13 @@ fn card_plain(text: &str, width: usize, paint: ratatui::style::Style) -> Line<'s
     let body = fit::head(text, inner);
     let used = fit::width_of(&body);
     let mut spans = vec![
-        Span::styled("│ ", style::border()),
+        Span::styled("| ", style::border()),
         Span::styled(body, paint),
     ];
     if used < inner {
         spans.push(Span::raw(" ".repeat(inner - used)));
     }
-    spans.push(Span::styled(" │", style::border()));
+    spans.push(Span::styled(" |", style::border()));
     Line::from(spans)
 }
 
