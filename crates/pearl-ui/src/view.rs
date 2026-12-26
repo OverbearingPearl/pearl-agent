@@ -1001,13 +1001,17 @@ fn lay_out(
 /// sentence.
 fn end_of_report(width: usize) -> Line<'static> {
     const LABEL: &str = " END OF REPORT ";
+    // `━` is East Asian Ambiguous: on a console set to draw it two columns
+    // wide, `repeat(columns)` draws twice the columns. The count is glyphs,
+    // so it is taken from the glyph's own width.
+    let heavy = crate::fit::char_width('━').max(1);
     let label = crate::fit::width_of(LABEL);
     let rule = width.saturating_sub(label);
     let drawn = if rule < 4 {
-        "━".repeat(width)
+        "━".repeat(width / heavy)
     } else {
-        let left = rule / 2;
-        let right = rule - left;
+        let left = (rule / 2) / heavy;
+        let right = (rule - rule / 2) / heavy;
         format!("{}{LABEL}{}", "━".repeat(left), "━".repeat(right))
     };
     Line::styled(drawn, style::typed())

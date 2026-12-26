@@ -1125,6 +1125,12 @@ fn about_card(lang: Lang, width: usize) -> Vec<Line<'static>> {
     ]
 }
 
+/// A rule filling `cells` columns. `─` is East Asian Ambiguous: a console
+/// that draws it two columns wide needs half as many glyphs to fill a row.
+fn rule(cells: usize) -> String {
+    "─".repeat(cells / crate::fit::char_width('─').max(1))
+}
+
 /// A card's top edge: a rounded corner, the name of what the card holds, and
 /// a rule running to the far corner. The name is cut before the edge is, so a
 /// long name never pushes the box past the glass.
@@ -1134,7 +1140,7 @@ fn card_top(title: &str, width: usize, paint: ratatui::style::Style) -> Line<'st
     Line::from(vec![
         Span::styled("╭─ ", style::border()),
         Span::styled(title, paint),
-        Span::styled(format!(" {}╮", "─".repeat(fill)), style::border()),
+        Span::styled(format!(" {}╮", rule(fill)), style::border()),
     ])
 }
 
@@ -1157,26 +1163,23 @@ fn card_footer(left: Option<&str>, right: &str, width: usize) -> Line<'static> {
         spans.push(Span::styled(left, style::notice()));
         spans.push(Span::styled(" ", style::border()));
         spans.push(Span::styled(
-            "─".repeat(room.saturating_sub(lw + rw + 2)),
+            rule(room.saturating_sub(lw + rw + 2)),
             style::border(),
         ));
         spans.push(Span::styled(" ", style::border()));
         spans.push(Span::styled(right, style::dim()));
     } else if lw > 0 {
         spans.push(Span::styled(left, style::notice()));
-        spans.push(Span::styled(
-            "─".repeat(room.saturating_sub(lw)),
-            style::border(),
-        ));
+        spans.push(Span::styled(rule(room.saturating_sub(lw)), style::border()));
     } else if rw > 0 {
         spans.push(Span::styled(
-            "─".repeat(room.saturating_sub(rw + 1)),
+            rule(room.saturating_sub(rw + 1)),
             style::border(),
         ));
         spans.push(Span::styled(" ", style::border()));
         spans.push(Span::styled(right, style::dim()));
     } else {
-        spans.push(Span::styled("─".repeat(room), style::border()));
+        spans.push(Span::styled(rule(room), style::border()));
     }
     spans.push(Span::styled(" ─╯", style::border()));
     Line::from(spans)
@@ -1184,10 +1187,13 @@ fn card_footer(left: Option<&str>, right: &str, width: usize) -> Line<'static> {
 
 /// A card's bottom edge, as wide as its top.
 fn card_bottom(width: usize) -> Line<'static> {
-    Line::from(Span::styled(
-        format!("╰{}╯", "─".repeat(width.saturating_sub(2))),
-        style::border(),
-    ))
+    // `─` is East Asian Ambiguous: a console that draws it two columns wide
+    // needs half as many to fill the same row.
+    Line::from(vec![
+        Span::styled("╰", style::border()),
+        Span::styled(rule(width.saturating_sub(2)), style::border()),
+        Span::styled("╯", style::border()),
+    ])
 }
 
 /// One row inside a card. The key waits in the ten-column gutter so every

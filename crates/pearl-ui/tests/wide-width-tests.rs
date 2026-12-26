@@ -48,3 +48,58 @@ fn given_a_wide_console_when_the_help_card_is_drawn_then_the_rounded_edge_lands_
         shot.frame
     );
 }
+
+#[test]
+fn given_a_wide_console_when_a_report_holds_a_table_then_its_columns_stay_aligned_and_inside_the_window()
+ {
+    unsafe { std::env::set_var("PEARL_AMBIGUOUS_WIDTH", "wide") };
+    let queue = Queue::new();
+    let (id, _) = queue.append("summarise the cost — per line · today");
+    queue.start(id).unwrap();
+    queue
+        .complete(
+            id,
+            "| line — day | spent · now | note |\n|---|---:|---|\n| alpha | 12 | unchanged |\n| beta | 3 | … |",
+        )
+        .unwrap();
+    queue.focus_on(id).unwrap();
+    let app = App::new(queue);
+
+    let shot = snapshot(&app, 100, 24);
+    let rows: Vec<&str> = shot
+        .report
+        .lines()
+        .filter(|line| {
+            line.contains("alpha") || line.contains("beta") || line.contains("line — day")
+        })
+        .collect();
+    assert_eq!(rows.len(), 3, "the table lost a row:\n{}", shot.report);
+    let widths: Vec<usize> = rows.iter().map(|row| fit::width_of(row)).collect();
+    assert!(
+        widths.windows(2).all(|w| w[0] == w[1]),
+        "the rows of the table no longer share a width in wide mode: {widths:?}\n{}",
+        shot.report
+    );
+    let at = |needle: &str| {
+        let row = rows.iter().find(|r| r.contains(needle)).unwrap();
+        fit::width_of(&row[..row.find(needle).unwrap()])
+    };
+    assert_eq!(
+        at("unchanged"),
+        at("…"),
+        "the third column starts at two different columns:\n{}",
+        shot.report
+    );
+    for line in shot.frame.lines() {
+        assert!(
+            fit::width_of(line) <= 100,
+            "a wide-mode line ran past the window: {line:?}"
+        );
+    }
+    for line in shot.report.lines() {
+        assert!(
+            fit::width_of(line) <= 100,
+            "a wide-mode report line ran past the window: {line:?}"
+        );
+    }
+}

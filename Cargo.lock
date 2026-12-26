@@ -1685,7 +1685,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-agent"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -1744,14 +1744,14 @@ source = "git+https://github.com/OverbearingPearl/pearl-clipboard.git?rev=28762a
 
 [[package]]
 name = "pearl-context"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "rstest",
 ]
 
 [[package]]
 name = "pearl-core"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "pearl-cost",
  "pearl-gwt",
@@ -1767,7 +1767,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-cost"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "rstest",
  "serde",
@@ -1785,7 +1785,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-gauge"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "pearl-core",
  "pearl-cost",
@@ -1806,7 +1806,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-git"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "pearl-gwt",
  "pearl-sandbox",
@@ -1833,7 +1833,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-host"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "pearl-core",
  "pearl-cost",
@@ -1850,7 +1850,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-image"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "image",
  "serde",
@@ -1868,7 +1868,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-instructions"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "rstest",
  "tempfile",
@@ -1876,7 +1876,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-log"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -1949,7 +1949,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-runner"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "futures",
  "jiff",
@@ -1978,7 +1978,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-runtime"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "rstest",
  "tokio",
@@ -1986,7 +1986,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-sandbox"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "landlock",
  "rstest",
@@ -1996,7 +1996,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-settings"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "pearl-provider",
  "pearl-runtime",
@@ -2006,7 +2006,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-skills"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "pearl-instructions",
  "rstest",
@@ -2030,7 +2030,7 @@ source = "git+https://github.com/OverbearingPearl/pearl-text.git#54a6a920c4b09f8
 
 [[package]]
 name = "pearl-tools"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "pearl-git",
  "rstest",
@@ -2055,7 +2055,7 @@ dependencies = [
 
 [[package]]
 name = "pearl-ui"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "crossterm",
  "pearl-balance",
