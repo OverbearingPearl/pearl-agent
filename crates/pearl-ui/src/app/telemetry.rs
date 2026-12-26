@@ -840,7 +840,7 @@ impl App {
         card.push(Line::from(vec![
             Span::styled(pad_right("window", 10), style::dim()),
             Span::styled(self.gauge.fill_and_fold(window, fold), style::strong()),
-            Span::styled(format!("  {pct}% full"), style::dim()),
+            Span::styled(format!(" {pct}% full"), style::dim()),
         ]));
         let prompt_total = self.gauge.prompt_total();
         let cache_hit = self.gauge.cache_hit();
@@ -915,8 +915,8 @@ impl App {
             "window",
             format!(
                 "{}  ·  fold {}",
-                self.gauge.fill_and_fold(window, fold),
-                self.gauge.fold_share(window, fold)
+                self.gauge.fill_and_fold(window, fold).trim(),
+                self.gauge.fold_share(window, fold).trim()
             ),
             label_w,
         ));

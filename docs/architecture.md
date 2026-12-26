@@ -400,9 +400,9 @@ end up outside what is on screen.
 ### Two rows of furniture, one at each edge
 
 The first line leads with the name and carries what the log is and where it
-stands: ` 𝗣𝗘𝗔𝗥𝗟⋮ deepseek/deepseek-chat (m|M)⋮ auto (e)⋮
-0k/128k ⅞ (w)⋮ plain(\\)⋮ write:~/proj⋮ ttl 4 (t)⋮
-lanes 2 (N)⋮ mem 14M`. The
+stands: ` 𝗣𝗘𝗔𝗥𝗟⋮ deepseek/deepseek-chat(m|M)⋮ auto(e)⋮
+0k/128k ⅞ (w)⋮ plain(\\)⋮ write:~/proj⋮ ttl 4(t)⋮
+lanes 2(N)⋮ mem 14M`. The
 last line carries the keys, actions before motions. Both rows speak one
 punctuation: `⋮ ` (U+22EE, East Asian Neutral, with a trailing space) stands
 between fields on either row; `|` inside a key hint or a motion names alternate keys, never a
@@ -1485,7 +1485,7 @@ report: motion is asked first, and it is the layer that names its own chords.
 ### The status bar is the control panel
 
 Every reading that has a key names it beside itself:
-`deepseek-reasoner (m|M)⋮ low (e)⋮ 48k/128k ⅜ (w)⋮ folded 1x`, and the
+`deepseek-reasoner(m|M)⋮ low(e)⋮ 48k/128k ⅜ (w)⋮ folded 1x`, and the
 money closes the
 row in `↑601.2k+540.0k ↓17.7k 2m30s`, spelled exactly as a task's row spells
 it: the prompt split into what was new and what the cache handed back, then

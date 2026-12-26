@@ -42,7 +42,7 @@ gwt! {
             "the single default line has no overview strip:\n{drawn}"
         );
         assert!(app.line_banner().unwrap().contains("line:rust"));
-        assert!(drawn.contains("aggr (A)"), "flow mode missing from status bar:\n{drawn}");
+        assert!(drawn.contains("aggr(A)"), "flow mode missing from status bar:\n{drawn}");
         app.handle_key(key(KeyCode::Char('A')));
         assert_eq!(app.settings.flow(), pearl_settings::Flow::Cautious);
         assert!(app.flash.is_active("flow"));

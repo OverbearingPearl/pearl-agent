@@ -301,11 +301,12 @@ impl Gauge {
     /// The share is spelled against the window rather than as a token count so
     /// that the reading names a knob the human can see. A space between the two
     /// figures keeps the share inside one reading; `⋮ ` is reserved for
-    /// another field.
+    /// another field. The share brings its own spaces, so it reads the same
+    /// whether a key hint follows it or not.
     pub fn fill_and_fold(&self, window: u32, fold: u32) -> String {
         let r = self.reading();
         format!(
-            "{}k/{}k {}",
+            "{}k/{}k{}",
             r.prompt_tokens / 1000,
             window / 1000,
             share(fold, window)
@@ -365,6 +366,10 @@ fn now_millis() -> i64 {
 /// a percentage when there is not. A reading that said `38%` would name a
 /// number nobody set, and the fractions a night is run at are short enough
 /// to say whole.
+///
+/// A share wears its own space on either side: pressed against a window or a
+/// key hint, a fraction reads as part of that word, and every surface that
+/// shows a share wants it set off the same way.
 fn share(fold: u32, window: u32) -> String {
     const GLYPHS: [(u32, u32, &str); 16] = [
         (1, 2, "½"),
@@ -387,13 +392,13 @@ fn share(fold: u32, window: u32) -> String {
     let window = window.max(1);
     for (n, d, glyph) in GLYPHS {
         if u64::from(fold) * u64::from(d) == u64::from(window) * u64::from(n) {
-            return glyph.to_string();
+            return format!(" {glyph} ");
         }
     }
     let percent = f64::from(fold) * 100.0 / f64::from(window);
     if (percent - percent.round()).abs() < 0.05 {
-        format!("{}%", percent.round() as u32)
+        format!(" {}% ", percent.round() as u32)
     } else {
-        format!("{percent:.1}%")
+        format!(" {percent:.1}% ")
     }
 }

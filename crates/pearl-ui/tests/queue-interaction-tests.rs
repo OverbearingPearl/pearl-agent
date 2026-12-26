@@ -4606,7 +4606,7 @@ fn pressing_t_walks_the_tool_result_ttl_and_the_header_shows_it() {
     let drawn = screen(&app, 160, 24);
     let head = drawn.lines().next().unwrap_or_default();
     assert!(
-        head.contains("ttl 4 (t)"),
+        head.contains("ttl 4(t)"),
         "the header did not name the tool-result ttl: {head:?}"
     );
     app.handle_key(key(KeyCode::Char('t')));
@@ -4615,7 +4615,7 @@ fn pressing_t_walks_the_tool_result_ttl_and_the_header_shows_it() {
     let drawn = screen(&app, 160, 24);
     let head = drawn.lines().next().unwrap_or_default();
     assert!(
-        head.contains("ttl 8 (t)"),
+        head.contains("ttl 8(t)"),
         "the header did not follow the ttl: {head:?}"
     );
 }

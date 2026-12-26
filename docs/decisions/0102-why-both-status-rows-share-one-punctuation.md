@@ -86,10 +86,11 @@ The header, the meter and the action row use one grammar:
   paying for a space on each side. It lives in `pearl_core::FIELD_SEP` so no
   row can spell it differently.
 - `|` joins alternate keys, in a key hint `(m|M)` or in an action `PgUp|PgDn`.
-  Parentheses still mark a key hint; no field is parenthesised. The paired
-  hints keep a space before the `(`: `deepseek-chat (m|M)`, `low (e|E)`,
-  `0k/128k ⅜ (w|W)`. The single keys hint hugs its value without one: `plain(\)`,
-  `vim(\)`, `emacs(\)` -- there is no pair to set off from the reading.
+  Parentheses still mark a key hint; no field is parenthesised. Every key hint
+  hugs its value without a space before the `(`: `deepseek-chat(m|M)`,
+  `low(e)`, `0k/128k ⅜ (w)`, `plain(\)`, `aggr(A)`, `ttl 4(t)`, `lanes 2(N)`.
+  A fraction reading carries a space on each side of itself (` ⅜ `), so the
+  window keeps its air before the `(w)` without the hint owning that space.
 - A space joins parts of a single reading: `0k/400k ⅜`, `bal ¥4.6 297s`.
   `≈` is part of the amount, not a field: `1h/1d≈¥0.0042`.
 - `/` stays inside names: a path, a `house/model` label, or the equal windows

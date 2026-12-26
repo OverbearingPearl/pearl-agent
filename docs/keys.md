@@ -150,8 +150,8 @@ explicit message still overrides it. Worktree removal stays conservative.
 
 ## Flow modes
 
-The status bar shows the flow mode beside reasoning effort as `aggr (A)` or
-`caut (A)`; `A` toggles it directly. Changing model (`m`), effort (`e`) or flow
+The status bar shows the flow mode beside reasoning effort as `aggr(A)` or
+`caut(A)`; `A` toggles it directly. Changing model (`m`), effort (`e`) or flow
 (`A`) flashes that header item inverted for one second via the shared
 `pearl_tui::Flash` component (the uppercase model picker `M` does not flash). ``:mode aggressive`` (default) gives
 longer autonomous runs (round hard limit 32). `cautious` halves the round

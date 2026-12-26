@@ -855,25 +855,25 @@ impl App {
         let effort = self.settings.effort().map(|e| e.as_str()).unwrap_or("auto");
         let model = self.model_label();
         let mut items = vec![
-            format!("{model} (m|M)"),
+            format!("{model}(m|M)"),
             match self.settings.stated_dialect() {
-                Some(d) => format!("{effort} {} (e)", d.as_str()),
-                None => format!("{effort} (e)"),
+                Some(d) => format!("{effort} {}(e)", d.as_str()),
+                None => format!("{effort}(e)"),
             },
             format!(
-                "{} (A)",
+                "{}(A)",
                 match self.settings.flow() {
                     pearl_settings::Flow::Aggressive => "aggr",
                     pearl_settings::Flow::Cautious => "caut",
                 }
             ),
             format!(
-                "{} (w)",
+                "{}(w)",
                 self.gauge
                     .fill_and_fold(self.settings.window(), self.settings.fold_at())
             ),
-            format!("ttl {} (t)", self.settings.ttl()),
-            format!("lanes {} (N)", self.settings.lanes()),
+            format!("ttl {}(t)", self.settings.ttl()),
+            format!("lanes {}(N)", self.settings.lanes()),
             format!("{}(\\)", self.settings.keys().as_str()),
         ];
         items.extend(self.gauge.beside(self.focused()));
@@ -980,7 +980,7 @@ impl App {
             None => String::new(),
         };
         format!(
-            "{model} (m|M){sep}{effort} (e){sep}{} (w){sep}ttl {} (t){sep}{}(\\){beside}{cache}{sep}mem {mem}{balance}{total}",
+            "{model}(m|M){sep}{effort}(e){sep}{}(w){sep}ttl {}(t){sep}{}(\\){beside}{cache}{sep}mem {mem}{balance}{total}",
             self.gauge
                 .fill_and_fold(self.settings.window(), self.settings.fold_at()),
             self.settings.ttl(),
