@@ -178,11 +178,23 @@ fn a_fork_starts_where_the_line_under_the_cursor_stands() {
         "pearl/rust-2",
         &main_sha,
     ));
+    // The line did that commit in one of its rows: the row is what says where
+    // the branch stood, and the fork made on it stands on that commit.
+    let (row, _) = queue
+        .place(
+            Request::task("did the work").with_line(second),
+            Position::Last,
+        )
+        .unwrap();
+    queue.start(row).unwrap();
+    queue.complete(row, "done").unwrap();
+    queue.end_head_to(row, Some(line_sha.clone())).unwrap();
+    // The cursor rests on the row the line's commit came from: a fork on the
+    // row carries the work it did, while a fork on the header would start
+    // from the line's own base.
+    queue.focus_on(row).unwrap();
     let mut app = App::new(queue).with_line_repos(vec![("rust".into(), repo.clone().into())]);
-    app.handle_key(key(KeyCode::Char('l')));
-    app.handle_key(key(KeyCode::Down));
-    app.handle_key(key(KeyCode::Enter));
-    assert_eq!(app.queue.focus_line(), Some(second));
+    assert_eq!(app.queue.focus(), Some(row));
     app.handle_key(key(KeyCode::Char('L')));
     let forked = app
         .queue
@@ -192,7 +204,7 @@ fn a_fork_starts_where_the_line_under_the_cursor_stands() {
         .expect("line not created");
     assert_eq!(
         forked.base, line_sha,
-        "a fork starts at the commit the source line's branch names, not the baseline's"
+        "a fork starts at the commit the row under the cursor left, not the baseline's"
     );
     let said = app.notice.clone().unwrap_or_default();
     assert!(
@@ -250,6 +262,39 @@ fn a_fork_on_the_middle_row_carries_only_the_rows_above_it() {
             "{id} was not part of the fork and must not be read"
         );
     }
+}
+
+#[rstest]
+fn a_fork_made_on_the_line_header_starts_from_the_lines_own_base() {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let first = done(&queue, "first");
+    let second = done(&queue, "second");
+    // The line's rows have moved the branch on; the header is where the line
+    // itself started, so the fork must not carry them or stand on them.
+    queue.end_head_to(first, Some("aaaaaaa".into())).unwrap();
+    queue.end_head_to(second, Some("bbbbbbb".into())).unwrap();
+    let mut app = App::new(queue).with_line_repos(vec![("rust".into(), "/work/rust".into())]);
+    // `l` then Enter leaves the cursor on the default line's header.
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(app.queue.focus_line(), Some(app.queue.default_line()));
+    assert_eq!(app.queue.focus(), None);
+    app.handle_key(key(KeyCode::Char('L')));
+    let forked = app
+        .queue
+        .lines()
+        .into_iter()
+        .find(|l| l.id != app.queue.default_line())
+        .expect("line not created");
+    assert!(
+        forked.forked_rows.is_empty(),
+        "the header forks from the line's start and carries no rows"
+    );
+    assert_eq!(
+        forked.base, "abc",
+        "the header fork stands on the line's own base, not its branch's head"
+    );
 }
 
 #[rstest]

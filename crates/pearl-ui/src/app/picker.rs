@@ -4,6 +4,7 @@
 //! put back in a new place: the forms that turn a choice into a queue edit.
 
 use super::*;
+use pearl_core::ForkAt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 impl App {
@@ -434,7 +435,7 @@ impl App {
             ));
             return;
         };
-        let (id, name, branch, base) = self.fork_line(&target, None);
+        let (id, name, branch, base) = self.fork_line(&target, ForkAt::Last);
         let from = fork_base_note(&base);
         self.line_view = LineView::All;
         self.flash.flash(format!("line:{id}"));
@@ -815,10 +816,18 @@ impl App {
     /// the list is the one forked. `None` falls back to the queue's target.
     fn create_line_from(&mut self, base: Option<NodeId>) {
         // A line picked in the list has no row under the cursor: it forks at
-        // the line's last finished row. A line under the queue cursor forks at
-        // the row the cursor rests on.
-        let picked = base.is_some();
-        let at = if picked { None } else { self.focused() };
+        // the line's last finished row. In the queue the cursor reads as the
+        // place it rests: a row forks up to that row, the line's header forks
+        // from the line's own start.
+        let at = if base.is_some() {
+            ForkAt::Last
+        } else if let Some(id) = self.focused() {
+            ForkAt::Row(id)
+        } else if self.queue.focus_line().is_some() {
+            ForkAt::Start
+        } else {
+            ForkAt::Last
+        };
         let base = base.or_else(|| self.target_line_if_any());
         let Some(target) = base.and_then(|id| self.queue.line(id)) else {
             self.notice = Some(String::from("line: nothing to fork yet"));
@@ -854,7 +863,7 @@ impl App {
     fn fork_line(
         &mut self,
         target: &pearl_core::Line,
-        at: Option<NodeId>,
+        at: ForkAt,
     ) -> (NodeId, String, String, String) {
         let lines = self.queue.lines();
         // Forking a numbered sibling keeps the family together: `rust-2`
@@ -896,27 +905,46 @@ impl App {
         // A fork at a row stands where that row left the branch: the last
         // commit made at or above the fork point. Only a line with no such
         // commit (nothing has run, or nothing committed) falls back to the
-        // source branch's head, and then to the baseline branch.
-        let source_head = self.queue.fork_commit_of(target.id, at).or_else(|| {
-            if target.branch.is_empty() {
-                None
-            } else {
-                pearl_git::worktree::branch_head_sha(std::path::Path::new(&repo), &target.branch)
-            }
-        });
-        let base = source_head.unwrap_or_else(|| {
-            self.queue
-                .baseline_for_repo(&repo)
-                .map(|line| line.branch)
-                .filter(|branch| !branch.is_empty())
-                .unwrap_or_else(|| {
+        // source branch's head, and then to the baseline branch. A fork made
+        // on the line's header is the line's own start: it carries nothing and
+        // stands on the line's own base, never on the source branch's head.
+        let source_head = if at == ForkAt::Start {
+            None
+        } else {
+            self.queue.fork_commit_of(target.id, at).or_else(|| {
+                if target.branch.is_empty() {
+                    None
+                } else {
+                    pearl_git::worktree::branch_head_sha(
+                        std::path::Path::new(&repo),
+                        &target.branch,
+                    )
+                }
+            })
+        };
+        let baseline_branch = self
+            .queue
+            .baseline_for_repo(&repo)
+            .map(|line| line.branch)
+            .filter(|branch| !branch.is_empty());
+        // The line's header is where the line itself started: the base is the
+        // line's own, never the commit its branch has reached since.
+        let base = if at == ForkAt::Start {
+            Some(target.base.clone())
+                .filter(|base| !base.is_empty())
+                .or(baseline_branch)
+                .unwrap_or_default()
+        } else {
+            source_head.unwrap_or_else(|| {
+                baseline_branch.unwrap_or_else(|| {
                     if target.is_baseline() {
                         target.branch.clone()
                     } else {
                         String::new()
                     }
                 })
-        });
+            })
+        };
         let worktree = pearl_core::Line::planned_worktree(&repo, &slug);
         let mut line = pearl_core::Line::workline(&name, repo, worktree, &branch, &base)
             .owned()
