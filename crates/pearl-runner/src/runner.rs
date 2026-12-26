@@ -172,18 +172,24 @@ fn read_path_key(path: &str, root: Option<&std::path::Path>, walked: &[String]) 
     } else {
         clean_path(raw)
     };
+    // The key is shared with the `read` tool, which spells a path with forward
+    // slashes on every platform; a Windows separator folds to `/` here.
+    let key = |path: &std::path::Path| {
+        path.to_string_lossy()
+            .replace(std::path::MAIN_SEPARATOR, "/")
+    };
     if let Some(root) = root {
         let root = clean_path(root);
         if let Ok(rel) = resolved.strip_prefix(&root) {
-            return rel.to_string_lossy().into_owned();
+            return key(rel);
         }
         if let (Ok(root), Ok(path)) = (root.canonicalize(), resolved.canonicalize())
             && let Ok(rel) = path.strip_prefix(&root)
         {
-            return rel.to_string_lossy().into_owned();
+            return key(rel);
         }
     }
-    resolved.to_string_lossy().into_owned()
+    key(&resolved)
 }
 
 /// One file range a shell command plainly prints. `start` is the first file
@@ -5461,6 +5467,21 @@ mod shell_read_tests {
         );
         assert_eq!(
             read_path_key("a.txt", Some(root), &["crates".to_string()]),
+            "crates/a.txt"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_key_folds_its_separator_to_a_slash() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert_eq!(
+            read_path_key("a.txt", Some(root), &["crates".to_string()]),
+            "crates/a.txt"
+        );
+        assert_eq!(
+            read_path_key(r"crates\a.txt", Some(root), &[]),
             "crates/a.txt"
         );
     }

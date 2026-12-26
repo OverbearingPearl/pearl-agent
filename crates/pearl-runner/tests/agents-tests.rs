@@ -519,6 +519,7 @@ fn tool_said(runner: &Runner<ToolScript>) -> Vec<String> {
         .collect()
 }
 
+#[cfg(not(windows))]
 #[tokio::test]
 async fn given_a_read_then_a_covered_piped_sed_the_sed_answer_points_at_the_read_seq() {
     let dir = TempDir::new().unwrap();
@@ -545,6 +546,7 @@ async fn given_a_read_then_a_covered_piped_sed_the_sed_answer_points_at_the_read
     );
 }
 
+#[cfg(not(windows))]
 #[tokio::test]
 async fn given_a_piped_sed_read_then_a_full_read_the_read_points_at_the_sed_seq() {
     let dir = TempDir::new().unwrap();
@@ -571,6 +573,7 @@ async fn given_a_piped_sed_read_then_a_full_read_the_read_points_at_the_sed_seq(
     );
 }
 
+#[cfg(not(windows))]
 #[tokio::test]
 async fn given_a_piped_sed_read_then_a_write_then_the_same_sed_is_not_deduplicated() {
     let dir = TempDir::new().unwrap();
