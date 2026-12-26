@@ -290,19 +290,8 @@ pub fn run_with_save(
     mut app: App,
     mut save: impl FnMut() -> Result<String, String>,
 ) -> io::Result<()> {
-    let mut files = |_: &[String]| Err(String::from("no ledger attached"));
-    run_with_files(&mut app, &mut save, &mut files)
-}
-
-/// The whole surface, with every bridge it can ask through: a save and the
-/// files a row touched.
-pub fn run_with_files(
-    app: &mut App,
-    mut save: impl FnMut() -> Result<String, String>,
-    mut files: impl FnMut(&[String]) -> Result<String, String>,
-) -> io::Result<()> {
     let nothing = |_: &App| {};
-    run_with_usage(app, &mut save, &mut files, nothing)
+    run_with_usage(&mut app, &mut save, nothing)
 }
 
 /// The same, with one more thing to say when the surface closes: what the
@@ -311,10 +300,9 @@ pub fn run_with_files(
 pub fn run_with_usage(
     app: &mut App,
     save: impl FnMut() -> Result<String, String>,
-    files: impl FnMut(&[String]) -> Result<String, String>,
     done: impl FnMut(&App),
 ) -> io::Result<()> {
-    run_with_feed(app, save, files, done, SurfaceFeed::new())
+    run_with_feed(app, save, done, SurfaceFeed::new())
 }
 
 /// The same, with a feed the caller can read while the surface runs: every
@@ -323,11 +311,10 @@ pub fn run_with_usage(
 pub fn run_with_feed(
     app: &mut App,
     save: impl FnMut() -> Result<String, String>,
-    files: impl FnMut(&[String]) -> Result<String, String>,
     done: impl FnMut(&App),
     feed: SurfaceFeed,
 ) -> io::Result<()> {
-    run_with_stop(app, save, files, done, feed, || {}, || true)
+    run_with_stop(app, save, done, feed, || {}, || true)
 }
 
 /// The same, with the runner's halt door and completion reading: the first
@@ -338,7 +325,6 @@ pub fn run_with_feed(
 pub fn run_with_stop(
     app: &mut App,
     mut save: impl FnMut() -> Result<String, String>,
-    mut files: impl FnMut(&[String]) -> Result<String, String>,
     mut done: impl FnMut(&App),
     feed: SurfaceFeed,
     mut halt: impl FnMut(),
@@ -396,7 +382,6 @@ pub fn run_with_stop(
         let mut host = HostAdapter {
             app,
             save: &mut save,
-            files: &mut files,
             feed: &feed,
             halt: &mut halt,
             runner_done: &mut runner_done,
@@ -440,10 +425,9 @@ fn surface_tick(app: &App) -> Duration {
 /// The product side of the generic host loop: draws the PEARL surface, takes
 /// the runner's halt door and the screen feed, and settles copies, saves and
 /// file reports between frames.
-struct HostAdapter<'a, Save, Files, Halt, RunnerDone> {
+struct HostAdapter<'a, Save, Halt, RunnerDone> {
     app: &'a mut App,
     save: Save,
-    files: Files,
     feed: &'a SurfaceFeed,
     halt: Halt,
     runner_done: RunnerDone,
@@ -452,10 +436,9 @@ struct HostAdapter<'a, Save, Files, Halt, RunnerDone> {
     last_footprint: Instant,
 }
 
-impl<Save, Files, Halt, RunnerDone> Host for HostAdapter<'_, Save, Files, Halt, RunnerDone>
+impl<Save, Halt, RunnerDone> Host for HostAdapter<'_, Save, Halt, RunnerDone>
 where
     Save: FnMut() -> Result<String, String>,
-    Files: FnMut(&[String]) -> Result<String, String>,
     Halt: FnMut(),
     RunnerDone: FnMut() -> bool,
 {
@@ -541,18 +524,6 @@ where
         if self.app.save_requested {
             let outcome = (self.save)();
             self.app.settle_save(outcome);
-            touched = true;
-        }
-        if let Some(id) = self.app.files_requested.take() {
-            let line = vec![id.to_string()];
-            self.app.read_text = Some(match (self.files)(&line) {
-                Ok(text) => text,
-                Err(why) => why,
-            });
-            self.app.read_title = None;
-            self.app.read = true;
-            self.app.read_at = 0;
-            self.app.read_total.set(0);
             touched = true;
         }
         touched

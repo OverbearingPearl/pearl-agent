@@ -8,6 +8,7 @@
 
 use super::*;
 use crate::paint::{self, Paint};
+use pearl_core::NodeState;
 
 /// One frame of the surface: the queue and its report, then a line for each
 /// thing the human is owed -- a side answer, a refused key, and the keys.
@@ -37,6 +38,10 @@ pub(crate) fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     }
     if app.telemetry {
         draw_telemetry(app, frame, area);
+        return;
+    }
+    if app.files_open.is_some() {
+        draw_files(app, frame, area);
         return;
     }
     if app.read {
@@ -740,6 +745,151 @@ fn picker_body_line(
     }
     spans.push(Span::styled(" │", style::border()));
     Line::from(spans)
+}
+
+/// What the row under the cursor touched: a rounded card listing the paths it
+/// changed, read from the queue on every frame so a row still writing files
+/// keeps the list current.
+fn draw_files(app: &App, frame: &mut ratatui::Frame, area: Rect) {
+    let surface = Surface::new(area);
+    let width = surface.width();
+    let content = surface.content();
+    if content.height == 0 || width < 4 {
+        return;
+    }
+    let Some(id) = app.files_open else {
+        return;
+    };
+    let (title, state, paths, changed, commits) = app.queue.with_task(id, |node| match node {
+        Some(n) => (
+            n.title.clone(),
+            n.state,
+            n.changed_paths.clone(),
+            n.changed.unwrap_or(0) as usize,
+            n.commits.unwrap_or(0),
+        ),
+        None => (
+            String::from("that row"),
+            NodeState::Queued,
+            Vec::new(),
+            0,
+            0,
+        ),
+    });
+    let heading = format!(
+        "files  {}  ({} scroll, y copies)",
+        fit::head(&title, width.saturating_sub(48)),
+        app.read_motion()
+    );
+    let top = card_top(&heading, width, style::strong());
+    if content.height == 1 {
+        frame.render_widget(
+            Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+                paint::paragraph_line(buf, area, &top, ratatui::style::Style::default())
+            }),
+            content,
+        );
+        return;
+    }
+    let top_area = Rect {
+        height: 1,
+        ..content
+    };
+    let body_area = Rect {
+        y: content.y + 1,
+        height: content.height.saturating_sub(2),
+        ..content
+    };
+    let foot_area = Rect {
+        y: content.y + content.height - 1,
+        height: 1,
+        ..content
+    };
+    frame.render_widget(
+        Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+            paint::paragraph_line(buf, area, &top, ratatui::style::Style::default())
+        }),
+        top_area,
+    );
+    let mut body: Vec<Line<'static>> = Vec::new();
+    if paths.is_empty() {
+        let empty = match state {
+            NodeState::Queued => "this row has not run yet  --  space runs it",
+            NodeState::Running => "no file written yet",
+            _ => "finished without touching the tree",
+        };
+        if body_area.height >= 3 {
+            body.push(card_plain("", width, ratatui::style::Style::default()));
+        }
+        body.push(card_plain(empty, width, style::dim()));
+    } else {
+        let inner = width.saturating_sub(4);
+        for path in &paths {
+            body.push(card_plain(
+                &fit::tail_path(path, inner),
+                width,
+                ratatui::style::Style::default(),
+            ));
+        }
+        if commits > 0 {
+            body.push(card_plain(
+                &format!("{commits} commit(s)"),
+                width,
+                style::dim(),
+            ));
+        }
+        if changed > paths.len() {
+            body.push(card_plain(
+                &format!(
+                    "showing {} of {}  --  git status in the worktree names the rest",
+                    paths.len(),
+                    changed
+                ),
+                width,
+                style::dim(),
+            ));
+        }
+    }
+    let room = body_area.height as usize;
+    app.files_page.set(room.max(1));
+    app.files_total.set(body.len());
+    let scrolling = body.len() > room && room > 0;
+    let at = if scrolling {
+        app.files_at.min(body.len().saturating_sub(room))
+    } else {
+        0
+    };
+    let shown_end = if scrolling {
+        (at + room).min(body.len())
+    } else {
+        body.len()
+    };
+    if body_area.height > 0 {
+        let lines: Vec<Line<'static>> = body.iter().skip(at).take(room).cloned().collect();
+        frame.render_widget(
+            Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+                paint::paragraph_lines(buf, area, &lines, ratatui::style::Style::default())
+            }),
+            body_area,
+        );
+    }
+    let position = if scrolling {
+        format!("{shown_end} of {} files", body.len())
+    } else {
+        format!("{} files", paths.len())
+    };
+    let close = format!("{} close", app.close_label());
+    frame.render_widget(
+        Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+            paint::paragraph_line(
+                buf,
+                area,
+                &card_footer(Some(&position), &close, width),
+                ratatui::style::Style::default(),
+            )
+        }),
+        foot_area,
+    );
 }
 
 /// The request in front of the cursor, wrapped, on a screen of its own. The

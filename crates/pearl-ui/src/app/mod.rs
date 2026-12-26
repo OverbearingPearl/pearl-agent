@@ -1233,8 +1233,17 @@ pub struct App {
     /// task touched, or a side question and its answer. `None` keeps the
     /// default titles for the request and the files.
     pub read_title: Option<String>,
-    /// The task whose file report was asked for, waiting on the caller.
-    pub files_requested: Option<NodeId>,
+    /// The row whose file list is open, asked for with `f`. The list is read
+    /// straight from the queue on every frame, so a row that is still writing
+    /// files shows them as they land instead of one snapshot taken at the key.
+    pub files_open: Option<NodeId>,
+    /// How far the file list is scrolled, in rows.
+    pub files_at: usize,
+    /// The body rows the file list was last given, so the next scroll can
+    /// clamp against what is actually on the glass.
+    pub files_page: std::cell::Cell<usize>,
+    /// The file list's total row count as last drawn.
+    pub files_total: std::cell::Cell<usize>,
     /// Whether a key can be found for an endpoint. Injected because finding
     /// one is the provider's business, not the surface's.
     key_probe: Option<KeyProbe>,
@@ -1495,7 +1504,10 @@ impl App {
             read_total: std::cell::Cell::new(0),
             read_text: None,
             read_title: None,
-            files_requested: None,
+            files_open: None,
+            files_at: 0,
+            files_page: std::cell::Cell::new(1),
+            files_total: std::cell::Cell::new(0),
             save_requested: false,
             panes: Panes::Split,
             report_back: 0,
@@ -2290,6 +2302,30 @@ impl App {
         });
     }
 
+    /// Show what the row under the cursor touched. One key opens the list and
+    /// the same list closes it: nothing is copied out of the queue at open
+    /// time, so a row still running keeps the list current.
+    pub(crate) fn open_files(&mut self, id: NodeId) {
+        self.files_open = Some(id);
+        self.files_at = 0;
+        self.files_total.set(0);
+    }
+
+    /// Put the file list away and forget how far it was scrolled.
+    pub(crate) fn close_files(&mut self) {
+        self.files_open = None;
+        self.files_at = 0;
+        self.files_total.set(0);
+    }
+
+    /// The list `y` copies off the file screen: the clean paths, one per line,
+    /// so what lands in the clipboard can be pasted into a shell.
+    pub(crate) fn files_copy_text(&self, id: NodeId) -> String {
+        self.queue.with_task(id, |node| {
+            node.map(|n| n.changed_paths.join("\n")).unwrap_or_default()
+        })
+    }
+
     /// The focused id, or a notice saying there is nothing to act on.
     fn target(&mut self, verb: &str) -> Option<NodeId> {
         match self.focused() {
@@ -2602,6 +2638,10 @@ impl App {
             self.read_total.set(0);
             self.read_text = None;
             self.read_title = None;
+            return;
+        }
+        if self.files_open.is_some() {
+            self.close_files();
             return;
         }
         if self.telemetry {

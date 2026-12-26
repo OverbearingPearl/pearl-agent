@@ -180,5 +180,6 @@
 | 0181 | [Cap the ping-pong at a fixed number of rounds](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md) | Accepted. Amends [167](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md) |
 | 0182 | [Put the reply before the next block so prose after it loses no keys](0182-put-the-reply-before-the-next-block-so-prose-after-it-loses-no-keys.md) | Accepted |
 | 0183 | [Refuse a commit that repeats the subject on top](0183-refuse-a-commit-that-repeats-the-subject-on-top.md) | Accepted |
-| 0184 | [Why the surface measures glyphs by the terminal's width mode](0184-why-the-surface-measures-glyphs-by-the-terminal-s-width-mode.md) | Accepted |
+| 0184 | [Why the surface measures glyphs by the terminal's width mode](0184-why-the-surface-measures-glyphs-by-the-terminal-s-width-mode.md) | Accepted. Amends [133](0133-why-every-badge-is-a-glyph-an-ambiguous-width-terminal-cannot-widen.md) |
+| 0185 | [Why the files list is read from the queue on every frame](0185-why-the-files-list-is-read-from-the-queue-on-every-frame.md) | Accepted. Amends [137](0137-why-there-is-no-before-image-ledger-and-no-revert-tool.md). |
 

@@ -449,7 +449,8 @@ how many times you pressed the last one.
 style's motions live on the windows themselves), **work** (r rewrite, s steer,
 ␠ pause, R retry, ! resume, c cancel, and the reading the same key takes on a
 settled row -- `c drop`), **record** (f files,
-y copy), **look** (T reason), **set** (m/M model, e/E effort, w/W
+which opens a card read from the queue on every frame so a running row's
+paths land as they arrive, and `y copy`), **look** (T reason), **set** (m/M model, e/E effort, w/W
 window, `\\` keyboard, S save, `:`, q quit). The table names the plain key;
 `styled_key()` gives vim its own spelling where a bare letter is already a
 motion, so files is `F` there and `f|b` still page. `key_groups()` and

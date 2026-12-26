@@ -410,35 +410,6 @@ fn surface(
             .map(|()| pearl_agent::config_path().display().to_string())
             .map_err(|e| e.to_string())
     };
-    let listed = queue.clone();
-    let files = move |tasks: &[String]| -> Result<String, String> {
-        let mut out = String::new();
-        for task in tasks {
-            let Ok(id) = task.parse::<pearl_core::NodeId>() else {
-                continue;
-            };
-            let Some(node) = listed.get(id) else {
-                continue;
-            };
-            if node.changed_paths.is_empty() && node.commits.unwrap_or(0) == 0 {
-                continue;
-            }
-            if !out.is_empty() {
-                out.push('\n');
-            }
-            out.push_str(&format!("{}: {:?}\n", node.title, node.state));
-            for path in &node.changed_paths {
-                out.push_str(&format!("  {path}\n"));
-            }
-            if let Some(commits) = node.commits.filter(|n| *n > 0) {
-                out.push_str(&format!("  {commits} commit(s)\n"));
-            }
-        }
-        if out.is_empty() {
-            out.push_str("nothing yet: this task has not touched a file");
-        }
-        Ok(out)
-    };
     let mut usage_store = store.clone();
     let saved_queue = queue.clone();
     let done = move |app: &pearl_ui::App| {
@@ -457,7 +428,7 @@ fn surface(
         let handle = runner_handle;
         move || handle.is_finished()
     };
-    let ran = pearl_ui::run_with_stop(&mut app, save, files, done, feed, halt, runner_done)
+    let ran = pearl_ui::run_with_stop(&mut app, save, done, feed, halt, runner_done)
         .context("running the queue surface");
     let _ = halter.send(true);
     ran

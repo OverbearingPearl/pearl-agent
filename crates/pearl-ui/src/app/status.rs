@@ -349,6 +349,48 @@ impl App {
         true
     }
 
+    /// How far the file list may move. The same keys as the read screen, so a
+    /// hand that pages one pages the other.
+    pub fn scroll_files(&mut self, key: KeyEvent) -> bool {
+        let style = self.settings.keys();
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = meta(key.modifiers);
+        let bare = !ctrl && !alt;
+        let ctrl_only = ctrl && !alt;
+        let alt_only = alt && !ctrl;
+        let line = match key.code {
+            KeyCode::Down => 1,
+            KeyCode::Up => -1,
+            KeyCode::PageDown => 10,
+            KeyCode::PageUp => -10,
+            KeyCode::Home => isize::MIN / 2,
+            KeyCode::End => isize::MAX / 2,
+            KeyCode::Char('j') if style == Keys::Vim && bare => 1,
+            KeyCode::Char('k') if style == Keys::Vim && bare => -1,
+            KeyCode::Char('n') if style == Keys::Emacs && ctrl_only => 1,
+            KeyCode::Char('p') if style == Keys::Emacs && ctrl_only => -1,
+            KeyCode::Char('v') if style == Keys::Emacs && ctrl_only => 10,
+            KeyCode::Char('v') if style == Keys::Emacs && alt_only => -10,
+            KeyCode::Char('f') if style == Keys::Vim && bare => 10,
+            KeyCode::Char('b') if style == Keys::Vim && bare => -10,
+            _ => return false,
+        };
+        let total = self.files_total.get();
+        let page = self.files_page.get().max(1);
+        let current = if total > 0 {
+            self.files_at.min(total.saturating_sub(page))
+        } else {
+            self.files_at
+        };
+        let next = (current as isize + line).max(0) as usize;
+        self.files_at = if total > 0 {
+            next.min(total.saturating_sub(page))
+        } else {
+            next
+        };
+        true
+    }
+
     pub(super) fn scroll_help(&mut self, key: KeyEvent) -> bool {
         let style = self.settings.keys();
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);

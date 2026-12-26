@@ -67,6 +67,20 @@ impl App {
             }
             return;
         }
+        if self.files_open.is_some() {
+            self.abandon_chord();
+            if key.code == KeyCode::Char('y') && key.modifiers.is_empty() {
+                if let Some(id) = self.files_open {
+                    let text = self.files_copy_text(id);
+                    self.pending_copy = Some(text);
+                }
+                return;
+            }
+            if !self.scroll_files(key) {
+                self.close_files();
+            }
+            return;
+        }
         if self.read {
             self.abandon_chord();
             if key.code == KeyCode::Char('y') && key.modifiers.is_empty() {
@@ -557,7 +571,7 @@ impl App {
             }
             KeyCode::Char('f') | KeyCode::Char('F') => {
                 if let Some(id) = self.target("files") {
-                    self.files_requested = Some(id);
+                    self.open_files(id);
                 }
             }
             KeyCode::Char('v') => {
