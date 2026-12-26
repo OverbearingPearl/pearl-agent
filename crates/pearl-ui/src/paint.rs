@@ -6,17 +6,33 @@
 //! frame. The surface writes the same cells itself: a base style only where
 //! one exists, and an ASCII fast path for the common row.
 //!
-//! The non-ASCII glyph paths delegate to ratatui's own `Span::render` so
-//! wide-cell clearing and zero-width appends keep the exact cell semantics
-//! of the widgets they replace.
+//! Widths come from `pearl_tui::fit`, never from `unicode-width` directly: a
+//! terminal set to draw East Asian Ambiguous characters two columns wide
+//! draws `╭`, `─`, `│` and `·` wider than the narrow table says, so a row
+//! measured by the narrow count drifts left and leaves the previous frame
+//! showing. The glyph paths clear the trailing cells a wide glyph covers, the
+//! way `Span::render` does, so wide-cell semantics are kept.
 
-use ratatui::buffer::{Buffer, CellWidth};
+use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
+
+use crate::fit;
+
+/// Columns one grapheme takes on the glass, by the width the terminal draws.
+fn grapheme_width(grapheme: &str) -> usize {
+    if grapheme.is_ascii() {
+        match grapheme.as_bytes()[0] {
+            b if b < 0x20 || b == 0x7f => 0,
+            _ => 1,
+        }
+    } else {
+        grapheme.chars().map(fit::char_width).sum()
+    }
+}
 
 /// A widget whose body paints its area directly, so `Frame::render_widget`
 /// stays the one entry point for both the host loop and the snapshot path.
@@ -100,7 +116,7 @@ fn truncate_start(s: &str, max_width: usize) -> (&str, usize) {
     let mut sum = 0usize;
     let mut best = (s.len(), 0usize);
     for (byte_index, grapheme) in s.grapheme_indices(true).rev() {
-        let Some(next) = sum.checked_add(UnicodeWidthStr::width(grapheme)) else {
+        let Some(next) = sum.checked_add(grapheme_width(grapheme)) else {
             break;
         };
         if next > max_width {
@@ -134,8 +150,25 @@ fn write_span(buf: &mut Buffer, area: Rect, content: &str, style: Style) {
         }
         return;
     }
-    let span = Span::styled(content, style);
-    Widget::render(&span, area, buf);
+    let right = area.right();
+    let mut x = area.x;
+    for grapheme in content.graphemes(true) {
+        if grapheme.contains(char::is_control) {
+            continue;
+        }
+        let width = grapheme_width(grapheme);
+        if width > usize::from(area.width) {
+            continue;
+        }
+        let advance = u16::try_from(width).unwrap_or(u16::MAX);
+        if x.saturating_add(advance) > right {
+            break;
+        }
+        if width > 0 {
+            put_grapheme(buf, x, area.y, grapheme, advance, style);
+        }
+        x = x.saturating_add(advance);
+    }
 }
 
 /// Paint spans the way `Line::render` does: each span's Unicode width moves
@@ -145,7 +178,7 @@ fn render_spans(buf: &mut Buffer, area: Rect, spans: &[Span<'_>], skip_width: us
     let mut area = area;
     let mut skip = skip_width;
     for span in spans {
-        let span_width = UnicodeWidthStr::width(span.content.as_ref());
+        let span_width = fit::width_of(span.content.as_ref());
         if skip >= span_width {
             skip -= span_width;
             continue;
@@ -173,6 +206,14 @@ fn render_spans(buf: &mut Buffer, area: Rect, spans: &[Span<'_>], skip_width: us
     }
 }
 
+/// The text of one line, which is what its width is measured from.
+fn line_text(line: &Line<'_>) -> String {
+    line.spans
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect()
+}
+
 /// One `Line` widget: `Line::render` with no parent alignment.
 pub(crate) fn line(buf: &mut Buffer, area: Rect, line: &Line<'_>) {
     let area = area.intersection(buf.area);
@@ -180,7 +221,7 @@ pub(crate) fn line(buf: &mut Buffer, area: Rect, line: &Line<'_>) {
         return;
     }
     let area = Rect { height: 1, ..area };
-    let line_width = UnicodeWidthStr::width(line);
+    let line_width = fit::width_of(&line_text(line));
     if line_width == 0 {
         return;
     }
@@ -214,7 +255,7 @@ pub(crate) fn row(buf: &mut Buffer, area: Rect, base: Style, spans: &[Span<'_>])
     fill(buf, area, base);
     let line_width: usize = spans
         .iter()
-        .map(|span| UnicodeWidthStr::width(span.content.as_ref()))
+        .map(|span| fit::width_of(span.content.as_ref()))
         .sum();
     if line_width == 0 {
         return;
@@ -250,7 +291,7 @@ fn paragraph_line_at(buf: &mut Buffer, area: Rect, y: u16, line: &Line<'_>, alig
                     if grapheme.contains(char::is_control) {
                         continue;
                     }
-                    let width = grapheme.cell_width();
+                    let width = grapheme_width(grapheme) as u16;
                     if width > max_width {
                         continue;
                     }
@@ -289,7 +330,7 @@ fn paragraph_line_at(buf: &mut Buffer, area: Rect, y: u16, line: &Line<'_>, alig
                 if grapheme.contains(char::is_control) {
                     continue;
                 }
-                let width = grapheme.cell_width();
+                let width = grapheme_width(grapheme) as u16;
                 if width > max_width {
                     continue;
                 }
@@ -366,7 +407,7 @@ pub(crate) fn paragraph_text(buf: &mut Buffer, area: Rect, text: &str, para_styl
                 if grapheme.contains(char::is_control) {
                     continue;
                 }
-                let width = grapheme.cell_width();
+                let width = grapheme_width(grapheme) as u16;
                 if width > area.width {
                     continue;
                 }
@@ -395,11 +436,11 @@ fn titles(buf: &mut Buffer, span: Rect, title: &Line<'_>, hint: Option<&Line<'_>
     if span.width == 0 {
         return;
     }
-    let title_width = title.width().min(u16::MAX as usize) as u16;
+    let title_width = fit::width_of(&line_text(title)).min(u16::MAX as usize) as u16;
     let width = title_width.min(span.width);
     line(buf, Rect { width, ..span }, title);
     if let Some(hint) = hint {
-        let hint_width = hint.width().min(u16::MAX as usize) as u16;
+        let hint_width = fit::width_of(&line_text(hint)).min(u16::MAX as usize) as u16;
         let x = span.right().saturating_sub(hint_width).max(span.x);
         let width = hint_width.min(span.width);
         line(buf, Rect { x, width, ..span }, hint);

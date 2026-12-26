@@ -11,7 +11,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use ratatui::buffer::Buffer;
 use ratatui::text::Line;
-use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, Mode};
 
@@ -266,7 +265,7 @@ fn frame_text(buffer: &Buffer) -> String {
             }
             let symbol = cell.symbol();
             if !symbol.is_ascii() {
-                owned = symbol.width().saturating_sub(1);
+                owned = crate::fit::width_of(symbol).saturating_sub(1);
             }
             out.push_str(symbol);
         }

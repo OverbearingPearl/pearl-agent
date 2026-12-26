@@ -19,7 +19,7 @@
 
 use std::borrow::Cow;
 
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use crate::fit;
 
 /// The narrowest a column may be squeezed to, `…` included: below this the
 /// heading stands for nothing.
@@ -119,7 +119,7 @@ fn narrow_table(rows: &[&str], start: usize, width: usize) -> Option<Narrowed> {
     let mut wide = vec![0usize; columns];
     for row in std::iter::once(&names).chain(body.iter()) {
         for (i, cell) in row.iter().enumerate().take(columns) {
-            wide[i] = wide[i].max(UnicodeWidthStr::width(*cell));
+            wide[i] = wide[i].max(fit::width_of(*cell));
         }
     }
     let gaps = 2 * (columns - 1);
@@ -186,14 +186,14 @@ fn dash_line(marks: &[&str], wide: &[usize]) -> String {
 
 /// A cell as `column` cells at most, the cut marked with `…`.
 fn cut(cell: &str, column: usize) -> String {
-    if UnicodeWidthStr::width(cell) <= column {
+    if fit::width_of(cell) <= column {
         return cell.to_string();
     }
     let room = column.saturating_sub(1);
     let mut out = String::new();
     let mut used = 0;
     for c in cell.chars() {
-        let cell_width = UnicodeWidthChar::width(c).unwrap_or(0);
+        let cell_width = fit::char_width(c);
         if used + cell_width > room {
             break;
         }
@@ -222,11 +222,8 @@ mod tests {
         // markdown's, not the glass's: the rows as the marks measures them.
         for line in fitted.lines() {
             let row = cells(line).expect("a table row");
-            let drawn: usize = row
-                .iter()
-                .map(|c| UnicodeWidthStr::width(*c))
-                .sum::<usize>()
-                + 2 * (row.len() - 1);
+            let drawn: usize =
+                row.iter().map(|c| fit::width_of(*c)).sum::<usize>() + 2 * (row.len() - 1);
             assert!(drawn <= 30, "{line:?} draws {drawn} cells");
         }
         assert!(fitted.contains('…'));

@@ -610,7 +610,12 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
     };
     let top = card_top(&heading, width, style::strong());
     if content.height == 1 {
-        frame.render_widget(Paragraph::new(top), content);
+        frame.render_widget(
+            Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+                paint::paragraph_line(buf, area, &top, ratatui::style::Style::default())
+            }),
+            content,
+        );
         return;
     }
     let top_area = Rect {
@@ -627,7 +632,12 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
         height: 1,
         ..content
     };
-    frame.render_widget(Paragraph::new(top), top_area);
+    frame.render_widget(
+        Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+            paint::paragraph_line(buf, area, &top, ratatui::style::Style::default())
+        }),
+        top_area,
+    );
 
     let count_width = total.to_string().len();
     let line_picker = matches!(app.pick_kind, Pick::Lines);
@@ -650,12 +660,24 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
             )
         })
         .collect();
-    frame.render_widget(Paragraph::new(body), body_area);
+    frame.render_widget(
+        Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+            paint::paragraph_lines(buf, area, &body, ratatui::style::Style::default())
+        }),
+        body_area,
+    );
 
     let close = format!("{} close", app.close_label());
     let left = app.notice.as_deref().unwrap_or("1-9 pick  ⏎ choose");
     frame.render_widget(
-        Paragraph::new(card_footer(Some(left), &close, width)),
+        Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+            paint::paragraph_line(
+                buf,
+                area,
+                &card_footer(Some(left), &close, width),
+                ratatui::style::Style::default(),
+            )
+        }),
         foot_area,
     );
 }
@@ -709,14 +731,14 @@ fn picker_body_line(
         ratatui::style::Style::default()
     };
     let mut spans = vec![
-        Span::styled("| ", style::border()),
+        Span::styled("│ ", style::border()),
         Span::styled(prefix, marker_style),
         Span::styled(body, body_style),
     ];
     if pad > 0 {
         spans.push(Span::styled(" ".repeat(pad), pad_style));
     }
-    spans.push(Span::styled(" |", style::border()));
+    spans.push(Span::styled(" │", style::border()));
     Line::from(spans)
 }
 
@@ -739,7 +761,12 @@ fn draw_read(app: &App, frame: &mut ratatui::Frame, area: Rect) {
     let heading = format!("{title}  ({} scroll, y copies)", app.read_motion());
     let top = card_top(&heading, width, style::strong());
     if content.height == 1 {
-        frame.render_widget(Paragraph::new(top), content);
+        frame.render_widget(
+            Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+                paint::paragraph_line(buf, area, &top, ratatui::style::Style::default())
+            }),
+            content,
+        );
         return;
     }
 
@@ -777,7 +804,12 @@ fn draw_read(app: &App, frame: &mut ratatui::Frame, area: Rect) {
         height: 1,
         ..content
     };
-    frame.render_widget(Paragraph::new(top), top_area);
+    frame.render_widget(
+        Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+            paint::paragraph_line(buf, area, &top, ratatui::style::Style::default())
+        }),
+        top_area,
+    );
     if body_area.height > 0 {
         let lines: Vec<Line<'static>> = if scrolling {
             body.iter()
@@ -791,7 +823,12 @@ fn draw_read(app: &App, frame: &mut ratatui::Frame, area: Rect) {
                 .map(|line| card_plain(line, width, ratatui::style::Style::default()))
                 .collect()
         };
-        frame.render_widget(Paragraph::new(lines), body_area);
+        frame.render_widget(
+            Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+                paint::paragraph_lines(buf, area, &lines, ratatui::style::Style::default())
+            }),
+            body_area,
+        );
     }
     let position = if scrolling {
         format!("{shown_end} of {} lines", body.len())
@@ -800,7 +837,14 @@ fn draw_read(app: &App, frame: &mut ratatui::Frame, area: Rect) {
     };
     let close = format!("{} close", app.close_label());
     frame.render_widget(
-        Paragraph::new(card_footer(Some(&position), &close, width)),
+        Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+            paint::paragraph_line(
+                buf,
+                area,
+                &card_footer(Some(&position), &close, width),
+                ratatui::style::Style::default(),
+            )
+        }),
         foot_area,
     );
 }
@@ -824,12 +868,34 @@ fn draw_telemetry(app: &App, frame: &mut ratatui::Frame, area: Rect) {
     app.telemetry_page.set(body_height.max(1));
     let last = lines.len().saturating_sub(body_height);
     let at = app.telemetry_at.min(last);
-    frame.render_widget(Paragraph::new(telemetry_header(app, width)), chunks[0]);
+    frame.render_widget(
+        Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+            paint::paragraph_line(
+                buf,
+                area,
+                &telemetry_header(app, width),
+                ratatui::style::Style::default(),
+            )
+        }),
+        chunks[0],
+    );
     let shown: Vec<Line<'static>> = lines.into_iter().skip(at).take(body_height).collect();
     let visible = shown.len();
-    frame.render_widget(Paragraph::new(shown), chunks[1]);
     frame.render_widget(
-        Paragraph::new(telemetry_footer(app, width, at, visible, body_height)),
+        Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+            paint::paragraph_lines(buf, area, &shown, ratatui::style::Style::default())
+        }),
+        chunks[1],
+    );
+    frame.render_widget(
+        Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+            paint::paragraph_line(
+                buf,
+                area,
+                &telemetry_footer(app, width, at, visible, body_height),
+                ratatui::style::Style::default(),
+            )
+        }),
         chunks[2],
     );
 }
@@ -926,12 +992,34 @@ fn draw_help(app: &App, frame: &mut ratatui::Frame, area: Rect) {
     app.help_total.set(lines.len());
     let last = lines.len().saturating_sub(room);
     let at = app.help_at.min(last);
-    frame.render_widget(Paragraph::new(help_header(app, width)), chunks[0]);
+    frame.render_widget(
+        Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+            paint::paragraph_line(
+                buf,
+                area,
+                &help_header(app, width),
+                ratatui::style::Style::default(),
+            )
+        }),
+        chunks[0],
+    );
     let shown: Vec<Line<'static>> = lines.into_iter().skip(at).take(room).collect();
     let visible = shown.len();
-    frame.render_widget(Paragraph::new(shown), chunks[1]);
     frame.render_widget(
-        Paragraph::new(help_footer(app, width, at, visible, room)),
+        Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+            paint::paragraph_lines(buf, area, &shown, ratatui::style::Style::default())
+        }),
+        chunks[1],
+    );
+    frame.render_widget(
+        Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+            paint::paragraph_line(
+                buf,
+                area,
+                &help_footer(app, width, at, visible, room),
+                ratatui::style::Style::default(),
+            )
+        }),
         chunks[2],
     );
 }
@@ -1044,9 +1132,9 @@ fn card_top(title: &str, width: usize, paint: ratatui::style::Style) -> Line<'st
     let title = fit::head(title, width.saturating_sub(5));
     let fill = width.saturating_sub(5 + fit::width_of(&title));
     Line::from(vec![
-        Span::styled("+- ", style::border()),
+        Span::styled("╭─ ", style::border()),
         Span::styled(title, paint),
-        Span::styled(format!(" {}+", "-".repeat(fill)), style::border()),
+        Span::styled(format!(" {}╮", "─".repeat(fill)), style::border()),
     ])
 }
 
@@ -1064,12 +1152,12 @@ fn card_footer(left: Option<&str>, right: &str, width: usize) -> Line<'static> {
     let left_room = room.saturating_sub(rw + 2);
     let left = fit::head(left.unwrap_or(""), left_room);
     let lw = fit::width_of(&left);
-    let mut spans = vec![Span::styled("+- ", style::border())];
+    let mut spans = vec![Span::styled("╭─ ", style::border())];
     if lw > 0 && rw > 0 {
         spans.push(Span::styled(left, style::notice()));
         spans.push(Span::styled(" ", style::border()));
         spans.push(Span::styled(
-            "-".repeat(room.saturating_sub(lw + rw + 2)),
+            "─".repeat(room.saturating_sub(lw + rw + 2)),
             style::border(),
         ));
         spans.push(Span::styled(" ", style::border()));
@@ -1077,27 +1165,27 @@ fn card_footer(left: Option<&str>, right: &str, width: usize) -> Line<'static> {
     } else if lw > 0 {
         spans.push(Span::styled(left, style::notice()));
         spans.push(Span::styled(
-            "-".repeat(room.saturating_sub(lw)),
+            "─".repeat(room.saturating_sub(lw)),
             style::border(),
         ));
     } else if rw > 0 {
         spans.push(Span::styled(
-            "-".repeat(room.saturating_sub(rw + 1)),
+            "─".repeat(room.saturating_sub(rw + 1)),
             style::border(),
         ));
         spans.push(Span::styled(" ", style::border()));
         spans.push(Span::styled(right, style::dim()));
     } else {
-        spans.push(Span::styled("-".repeat(room), style::border()));
+        spans.push(Span::styled("─".repeat(room), style::border()));
     }
-    spans.push(Span::styled(" -+", style::border()));
+    spans.push(Span::styled(" ─╯", style::border()));
     Line::from(spans)
 }
 
 /// A card's bottom edge, as wide as its top.
 fn card_bottom(width: usize) -> Line<'static> {
     Line::from(Span::styled(
-        format!("+{}+", "-".repeat(width.saturating_sub(2))),
+        format!("╰{}╯", "─".repeat(width.saturating_sub(2))),
         style::border(),
     ))
 }
@@ -1116,14 +1204,14 @@ fn card_row(keys: &str, text: &str, inner: usize) -> Line<'static> {
     let body = fit::head(text, inner.saturating_sub(key_w));
     let used = key_w + fit::width_of(&body);
     let mut spans = vec![
-        Span::styled("| ", style::border()),
+        Span::styled("│ ", style::border()),
         Span::styled(key_cell, style::key()),
         Span::raw(body),
     ];
     if used < inner {
         spans.push(Span::raw(" ".repeat(inner - used)));
     }
-    spans.push(Span::styled(" |", style::border()));
+    spans.push(Span::styled(" │", style::border()));
     Line::from(spans)
 }
 
@@ -1133,13 +1221,13 @@ fn card_plain(text: &str, width: usize, paint: ratatui::style::Style) -> Line<'s
     let body = fit::head(text, inner);
     let used = fit::width_of(&body);
     let mut spans = vec![
-        Span::styled("| ", style::border()),
+        Span::styled("│ ", style::border()),
         Span::styled(body, paint),
     ];
     if used < inner {
         spans.push(Span::raw(" ".repeat(inner - used)));
     }
-    spans.push(Span::styled(" |", style::border()));
+    spans.push(Span::styled(" │", style::border()));
     Line::from(spans)
 }
 

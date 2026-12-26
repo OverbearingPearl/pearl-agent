@@ -70,8 +70,6 @@ use ratatui::Terminal as TuiTerminal;
 use ratatui::backend::TestBackend;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
-use unicode_width::UnicodeWidthStr;
 
 /// The address stage's two examples, whole: a remote house and this machine.
 /// The scheme and the path are drawn as furniture and the base between them
@@ -212,7 +210,7 @@ pub fn italic_words(app: &App, width: u16, height: u16) -> Vec<String> {
     for y in 0..height {
         for x in 0..width {
             let cell = &buffer[(x, y)];
-            let wide = x > 0 && buffer[(x - 1, y)].symbol().width() == 2;
+            let wide = x > 0 && crate::fit::width_of(buffer[(x - 1, y)].symbol()) == 2;
             if wide {
                 continue;
             }

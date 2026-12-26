@@ -15,7 +15,6 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use unicode_width::UnicodeWidthChar;
 
 /// A status badge: awareness at a glance, no attention demanded.
 ///
@@ -127,7 +126,7 @@ pub fn wrap(text: &str, cols: usize) -> Vec<String> {
         let mut current = String::new();
         let mut width = 0;
         for c in line.chars() {
-            let cell = UnicodeWidthChar::width(c).unwrap_or(0);
+            let cell = crate::fit::char_width(c);
             if width + cell > glass && !current.is_empty() {
                 lines.push(std::mem::take(&mut current));
                 width = 0;
