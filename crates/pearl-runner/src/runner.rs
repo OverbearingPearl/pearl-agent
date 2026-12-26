@@ -65,6 +65,13 @@ fn wants_ask(c: &pearl_provider::Completion) -> bool {
     })
 }
 
+/// A bill the endpoint reported, in nano-USD, spelled the way the surface
+/// spells money: `pearl_price::actual` picks the sign and rounds to two
+/// figures, so a notice reads the same as the row's spend.
+fn usd_said(nano: u64) -> String {
+    pearl_price::actual(nano)
+}
+
 /// The clock the report reads by: local time, to the minute. A queue has no
 /// clock, so every notice carries the time it was written at -- read back
 /// after a resume, a list of news is a list of things that happened at
@@ -1520,6 +1527,39 @@ impl<P: Provider + Sync> Runner<P> {
                 let _ = self.settings.apply("effort auto");
             }
         }
+    }
+
+    /// Whether the oneshot row has billed past the ceiling the human set.
+    ///
+    /// Only money the endpoint reported counts: an estimate is not an invoice,
+    /// and a row the vendor never billed a cent for cannot be held to a
+    /// ceiling. `None` is `∞` -- no ceiling at all -- so a plain row never
+    /// reaches here.
+    fn oneshot_spend_reached(&mut self, id: NodeId, rounds: usize) -> bool {
+        let Some(cap) = self.row_oneshot.as_ref().and_then(|o| o.spend) else {
+            return false;
+        };
+        let Some(node) = self.queue.get(id) else {
+            return false;
+        };
+        let spent = node
+            .bills
+            .iter()
+            .filter_map(|b| b.cost.actual_usd_nano)
+            .fold(0u64, u64::saturating_add);
+        if spent < cap {
+            return false;
+        }
+        let _ = self.noticed(
+            id,
+            rounds,
+            format!(
+                "spend: the oneshot ceiling of {} was reached ({} reported by the endpoint); the row stops here",
+                usd_said(cap),
+                usd_said(spent),
+            ),
+        );
+        true
     }
 
     /// Ask the model, waiting out a transient failure or timeout a few times
@@ -3157,6 +3197,17 @@ impl<P: Provider + Sync> Runner<P> {
                     .map(estimate_text)
                     .unwrap_or(0),
             );
+            if self.oneshot_spend_reached(id, base_rounds.saturating_add(rounds)) {
+                let said = if completion.content.trim().is_empty() {
+                    String::from(
+                        "stopped at the oneshot spend ceiling without a written answer; the log keeps the rounds above",
+                    )
+                } else {
+                    completion.content.clone()
+                };
+                self.queue.complete(id, said)?;
+                return Ok(RowStep::Ran(id));
+            }
             if self.halted(id) {
                 self.store.append(
                     EntryRole::User,
@@ -3620,7 +3671,9 @@ impl<P: Provider + Sync> Runner<P> {
             // keeps the one-shot dispatch continuation: its answer names the
             // submodule round it wants, and that move opens one ordinary row.
             let dispatch_continuation = self.queue.get(id).is_some_and(|n| n.dispatch_continuation);
-            if base_rounds.saturating_add(rounds) >= round_hard || dispatch_continuation {
+            let hit_ceiling =
+                base_rounds.saturating_add(rounds) >= round_hard && self.row_oneshot.is_none();
+            if hit_ceiling || dispatch_continuation {
                 let (words, offer) = pearl_core::next::split(&said);
                 if let Some(the_move) = offer.moves.first().map(|mv| mv.said.clone()) {
                     let words = words.to_string();

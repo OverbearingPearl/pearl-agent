@@ -1962,6 +1962,7 @@ dependencies = [
  "pearl-image",
  "pearl-instructions",
  "pearl-log",
+ "pearl-price",
  "pearl-provider",
  "pearl-runtime",
  "pearl-sandbox",
