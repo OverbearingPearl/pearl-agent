@@ -1241,7 +1241,7 @@ fn row_key(
             state_tag(node.state),
             u8::from(at_focus),
             u8::from(node.held),
-            u8::from(node.opened_after.is_some()),
+            u8::from(node.pearl_opened()),
         ],
     );
     hash = fold(hash, node.title.as_bytes());
@@ -1497,7 +1497,7 @@ fn drawn_row(
     } else {
         Style::default()
     };
-    let mine = node.opened_after.is_some()
+    let mine = node.pearl_opened()
         && !matches!(
             node.state,
             NodeState::Running | NodeState::Failed | NodeState::AwaitingInput

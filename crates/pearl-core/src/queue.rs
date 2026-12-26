@@ -975,7 +975,13 @@ impl Queue {
                 return Ok(());
             }
         }
-        tree.node_mut(id)?.line = Some(line);
+        {
+            let node = tree.node_mut(id)?;
+            node.line = Some(line);
+            // A human moved the row: it is theirs now, drawn bright even if
+            // PEARL opened it.
+            node.by_human = true;
+        }
         tree.place_on_line_tail(id, line);
         Ok(())
     }
@@ -1148,12 +1154,27 @@ impl Queue {
     }
 
     pub fn place(&self, request: Request, position: Position) -> Result<(NodeId, Vec<Event>)> {
-        self.tree().place(request, position, Landing::Free)
+        let (id, events) = self.tree().place(request, position, Landing::Free)?;
+        if let Some(node) = self.tree().list_mut(id) {
+            node.by_human = true;
+        }
+        Ok((id, events))
     }
 
     /// Place the words a human typed: the row waits for them to say `␠`.
     pub fn place_held(&self, request: Request, position: Position) -> Result<(NodeId, Vec<Event>)> {
-        self.tree().place(request, position, Landing::Held)
+        let (id, events) = self.tree().place(request, position, Landing::Held)?;
+        if let Some(node) = self.tree().list_mut(id) {
+            node.by_human = true;
+        }
+        Ok((id, events))
+    }
+
+    /// Mark a row as the human's own: a row they made, moved, copied or took
+    /// over by hand is drawn bright even when PEARL opened it.
+    pub fn mark_human(&self, id: NodeId) -> Result<()> {
+        self.tree().node_mut(id)?.by_human = true;
+        Ok(())
     }
 
     pub fn find_by_key(&self, key: &str) -> Option<NodeId> {
@@ -1424,6 +1445,9 @@ impl Queue {
         }
         let request = Request::task(title).with_line(line);
         let (id, events) = self.tree().place(request, Position::Last, Landing::Held)?;
+        // The carrier joins the target line at its tail, like every other row
+        // placed on a line it was not made on.
+        self.tree().place_on_line_tail(id, line);
         if let Some(node) = self.tree().report_mut_state(id) {
             node.carried_from = Some(row);
         }

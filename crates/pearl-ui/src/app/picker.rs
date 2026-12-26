@@ -540,7 +540,8 @@ impl App {
         }
         let title = carried_title(self, id);
         match self.queue.carry_to(id, line.id, title) {
-            Ok(_) => {
+            Ok((carried, _)) => {
+                let _ = self.queue.mark_human(carried);
                 self.notice = Some(format!(
                     "carried onto line {} as a held row: ␠ sends it, c on it drops it",
                     line.name

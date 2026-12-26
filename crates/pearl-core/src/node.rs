@@ -505,6 +505,11 @@ pub struct Node {
     /// A queued task the human has held; the scheduler skips it until resumed.
     #[serde(default)]
     pub held: bool,
+    /// Set when a human made this row themselves or moved, copied or took it
+    /// over by hand. It wins over the markers below: a row PEARL opened is
+    /// drawn dim, one the human owns is drawn bright.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub by_human: bool,
     /// Bumped whenever a field the report's cached layout depends on changes.
     /// Kept out of serialization: it is a cache marker, not task data.
     #[serde(skip)]
@@ -567,6 +572,7 @@ impl Node {
             merge_attempts: 0,
             workspace: None,
             held: false,
+            by_human: false,
             report_version: 0,
             list_version: 0,
         }
@@ -585,6 +591,20 @@ impl Node {
         let started = self.round_started?;
         let first = self.round_first?;
         Some(first.saturating_duration_since(started).as_millis() as u64)
+    }
+
+    /// Whether PEARL opened this row on its own: a continuation after another
+    /// row, a merge row, a conflict resolve row, a split child, a carrier of
+    /// another line's answer, or a dispatch continuation. A row a human made
+    /// or took over carries `by_human` and is not PEARL's.
+    pub fn pearl_opened(&self) -> bool {
+        !self.by_human
+            && (self.opened_after.is_some()
+                || self.merge_of.is_some()
+                || self.resolve
+                || self.split_from.is_some()
+                || self.carried_from.is_some()
+                || self.dispatch_continuation)
     }
 
     pub fn is_settled(&self) -> bool {
