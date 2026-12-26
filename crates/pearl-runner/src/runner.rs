@@ -65,11 +65,25 @@ fn wants_ask(c: &pearl_provider::Completion) -> bool {
     })
 }
 
-/// A bill the endpoint reported, in nano-USD, spelled the way the surface
-/// spells money: `pearl_price::actual` picks the sign and rounds to two
-/// figures, so a notice reads the same as the row's spend.
-fn usd_said(nano: u64) -> String {
-    pearl_price::actual(nano)
+/// An amount in billionths of `unit`, spelled the way the surface spells
+/// money. No currency is converted: the unit is the one the human set the
+/// ceiling in, and the sign is only a shorter spelling of the vendor's word.
+fn spend_said(nano: u64, unit: &str) -> String {
+    let amount = format!("{}", nano as f64 / 1e9);
+    pearl_price::money(&amount, unit)
+}
+
+/// The fresh, cache-excluding part of one round's uplink prompt. A bill keeps
+/// the split the endpoint reported; an old bill without it falls back to its
+/// own charge, never guessing cache that was not there.
+fn fresh_tokens(bill: &pearl_cost::Bill) -> u64 {
+    match bill.added {
+        Some(added) => u64::from(added),
+        None => {
+            let up = u64::from(bill.cost.up);
+            up.saturating_sub(u64::from(bill.cost.cached.min(bill.cost.up)))
+        }
+    }
 }
 
 /// The clock the report reads by: local time, to the minute. A queue has no
@@ -1113,6 +1127,9 @@ pub struct Runner<P: Provider> {
     /// While it is set the row's own model, effort, window, ttl and ceilings
     /// replace the status bar's, and the row opens no lines of its own.
     row_oneshot: Option<pearl_core::node::Oneshot>,
+    /// The price snapshot loaded for a oneshot spend ceiling, read at most once
+    /// per row. `None` means not tried yet; an empty list means no snapshot.
+    price_cards: Option<Vec<pearl_price::Card>>,
 }
 
 /// What one call to `step_task` did.
@@ -1154,6 +1171,7 @@ impl<P: Provider + Sync> Runner<P> {
             launch_skills: None,
             releases: Arc::new(std::sync::Mutex::new(())),
             row_oneshot: None,
+            price_cards: None,
             meter: Meter::new(),
         }
     }
@@ -1529,37 +1547,134 @@ impl<P: Provider + Sync> Runner<P> {
         }
     }
 
-    /// Whether the oneshot row has billed past the ceiling the human set.
+    /// The price cards this row can estimate from, loaded at most once.
     ///
-    /// Only money the endpoint reported counts: an estimate is not an invoice,
-    /// and a row the vendor never billed a cent for cannot be held to a
-    /// ceiling. `None` is `∞` -- no ceiling at all -- so a plain row never
-    /// reaches here.
-    fn oneshot_spend_reached(&mut self, id: NodeId, rounds: usize) -> bool {
-        let Some(cap) = self.row_oneshot.as_ref().and_then(|o| o.spend) else {
-            return false;
+    /// A missing or malformed snapshot is an empty list, not a failure: with
+    /// no card there is no cost information, and a spend ceiling that cannot
+    /// be checked is not a reason to stop a oneshot row.
+    fn price_cards(&mut self) -> &[pearl_price::Card] {
+        if self.price_cards.is_none() {
+            self.price_cards = Some(
+                pearl_price::load_snapshot(&pearl_price::snapshot_path())
+                    .map(|snapshot| snapshot.cards)
+                    .unwrap_or_default(),
+            );
+        }
+        self.price_cards.as_deref().unwrap_or(&[])
+    }
+
+    /// Whether the oneshot row has reached any ceiling the human set.
+    ///
+    /// Rounds and fresh uplink tokens are exact counts. Spend is never
+    /// converted between units: an endpoint invoice is USD, a card estimate is
+    /// in its own currency, and only bills that can be read in the ceiling's
+    /// unit are added. A bill that cannot be priced is not guessed at; if the
+    /// known share already reaches the ceiling the row still stops, since the
+    /// true spend can only be higher. `None` means no ceiling was reached.
+    /// The returned string is the fallback answer when the round itself wrote
+    /// no prose.
+    fn oneshot_ceiling_reached(&mut self, id: NodeId, rounds: usize) -> Option<String> {
+        let oneshot = self.row_oneshot.clone()?;
+        if let Some(cap) = oneshot.rounds
+            && rounds >= cap
+        {
+            let _ = self.noticed(
+                id,
+                rounds,
+                format!("rounds: the oneshot ceiling of {cap} was reached; the row stops here"),
+            );
+            return Some(format!(
+                "stopped at the oneshot round ceiling of {cap} without a written answer; the log keeps the rounds above"
+            ));
+        }
+        let bills = self.queue.get(id)?.bills.clone();
+        if let Some(cap) = oneshot.tokens {
+            let fresh = bills
+                .iter()
+                .filter(|bill| bill.cost.rounds > 0)
+                .fold(0u64, |sum, bill| sum.saturating_add(fresh_tokens(bill)));
+            if fresh >= cap {
+                let _ = self.noticed(
+                    id,
+                    rounds,
+                    format!(
+                        "tokens: the oneshot fresh-token ceiling of {cap} was reached ({fresh} sent without cache); the row stops here"
+                    ),
+                );
+                return Some(format!(
+                    "stopped at the oneshot fresh-token ceiling of {cap} without a written answer; the log keeps the rounds above"
+                ));
+            }
+        }
+        let cap = oneshot.spend?;
+        let explicit_unit = oneshot.spend_unit.clone();
+        let unit = explicit_unit.clone().unwrap_or_else(|| String::from("USD"));
+        let provider_house = self.provider.house();
+        let row_model = self.row_model();
+        let cards = if explicit_unit.is_some() {
+            self.price_cards().to_vec()
+        } else {
+            Vec::new()
         };
-        let Some(node) = self.queue.get(id) else {
-            return false;
-        };
-        let spent = node
-            .bills
-            .iter()
-            .filter_map(|b| b.cost.actual_usd_nano)
-            .fold(0u64, u64::saturating_add);
+        let mut spent = 0u64;
+        for bill in bills.iter().filter(|bill| bill.cost.rounds > 0) {
+            if let Some(actual) = bill.cost.actual_usd_nano
+                && unit.eq_ignore_ascii_case("USD")
+            {
+                spent = spent.saturating_add(actual);
+                continue;
+            }
+            // Without a named unit only the endpoint's own invoice is known,
+            // and that invoice is USD. Guessing a card's currency would turn
+            // a credits ceiling into a different number of credits.
+            if explicit_unit.is_none() {
+                continue;
+            }
+            let house = bill.house.as_deref().unwrap_or(&provider_house);
+            let model = bill.model.as_deref().unwrap_or(&row_model);
+            let Some(at) = bill.at else {
+                continue;
+            };
+            let Some(card) = cards.iter().find(|card| {
+                card.house.eq_ignore_ascii_case(house)
+                    && card.key.eq_ignore_ascii_case(model)
+                    && card.currency.eq_ignore_ascii_case(&unit)
+            }) else {
+                continue;
+            };
+            let usage = pearl_price::Usage {
+                prompt_tokens: bill.cost.up,
+                completion_tokens: bill.cost.down,
+                cached_tokens: bill.cost.cached,
+                image_parts: bill.cost.images,
+                rounds: bill.cost.rounds,
+                // A reported USD invoice cannot be added to another currency;
+                // let the matching card answer in the unit being counted.
+                actual_usd_nano: None,
+            };
+            if let Some(nano) = pearl_price::estimate_nano(card, &usage, at) {
+                spent = spent.saturating_add(nano);
+            }
+        }
         if spent < cap {
-            return false;
+            // Some bills may be unreadable in this unit, but the known share
+            // still sits under the line: the ceiling is not proved reached,
+            // and a oneshot row keeps going unless a limit definitely bites.
+            return None;
         }
         let _ = self.noticed(
             id,
             rounds,
             format!(
-                "spend: the oneshot ceiling of {} was reached ({} reported by the endpoint); the row stops here",
-                usd_said(cap),
-                usd_said(spent),
+                "spend: the oneshot ceiling of {} was reached ({} counted); the row stops here",
+                spend_said(cap, &unit),
+                spend_said(spent, &unit),
             ),
         );
-        true
+        Some(format!(
+            "stopped at the oneshot spend ceiling of {} without a written answer; the log keeps the rounds above",
+            spend_said(cap, &unit)
+        ))
     }
 
     /// Ask the model, waiting out a transient failure or timeout a few times
@@ -1878,6 +1993,7 @@ impl<P: Provider + Sync> Runner<P> {
             launch_skills: self.launch_skills.clone(),
             releases: Arc::clone(&self.releases),
             row_oneshot: None,
+            price_cards: None,
         }
     }
 
@@ -2610,6 +2726,12 @@ impl<P: Provider + Sync> Runner<P> {
         let mut line = self.queue.line_of(id).and_then(|lid| self.queue.line(lid));
         let workspace = self.queue.get(id).and_then(|node| node.workspace);
         let workspace = workspace.as_deref().filter(|root| !root.is_empty());
+        // Read the row's oneshot readings before any guard asks whether it may
+        // open another row. The routing, sync and resolve guards all sit above
+        // the point where the row's own limits are read, and each of them must
+        // see that this row settles inside itself.
+        self.row_oneshot = self.queue.get(id).and_then(|n| n.oneshot.clone());
+        self.price_cards = None;
         if let Some(root) = workspace
             && !Path::new(root).is_dir()
         {
@@ -2941,15 +3063,15 @@ impl<P: Provider + Sync> Runner<P> {
         self.topic = topic.map(|h| h.to_string());
         self.store.in_topic(self.topic.clone());
         self.store.in_task(Some(id.to_string()));
-        // A oneshot row settles inside itself at the aggressive pace whatever
-        // the status bar says, and the round ceiling it was opened with is the
-        // hard one; an absent ceiling is no ceiling at all.
-        self.row_oneshot = self.queue.get(id).and_then(|n| n.oneshot.clone());
-        let (round_soft, round_hard) = match self.row_oneshot.as_ref().and_then(|o| o.rounds) {
-            Some(rounds) => (rounds.min(ROUND_SOFT), rounds),
-            None if self.row_oneshot.is_some() => (ROUND_SOFT, usize::MAX),
+        // A oneshot row settles inside itself at its own pace: no soft nudge
+        // to conclude and no hard limit unless the human set one. An aggressive
+        // row keeps the 32-round handover but drops the soft "start concluding"
+        // nudge, because the loop -- not the human -- turns its next move into
+        // the next row. Cautious keeps the half budgets and the offered move.
+        let (round_soft, round_hard) = match &self.row_oneshot {
+            Some(oneshot) => (usize::MAX, oneshot.rounds.unwrap_or(usize::MAX)),
             None => match self.settings.flow() {
-                pearl_settings::Flow::Aggressive => (ROUND_SOFT, ROUND_HARD),
+                pearl_settings::Flow::Aggressive => (usize::MAX, ROUND_HARD),
                 pearl_settings::Flow::Cautious => (ROUND_SOFT / 2, ROUND_HARD / 2),
             },
         };
@@ -3071,21 +3193,28 @@ impl<P: Provider + Sync> Runner<P> {
                 static_prefix_tokens(&messages, &specs, &self.meter),
             ));
             shorten_call_ids(&mut request_messages);
-            request_messages.push(ChatMessage::new(
-                Role::User,
-                facts::status(
-                    total_rounds,
-                    round_soft,
-                    round_hard,
-                    self.read_view,
-                    self.fold_at(),
-                    self.queue.get(id).map(|n| n.cost).unwrap_or_default(),
-                    self.tools.as_ref().map(|t| t.root()),
-                    anchor.as_deref(),
-                    total_rounds == 1 && self.queue.plan(id).is_none(),
-                    self.last_fold > 0,
-                ),
-            ));
+            let mut status = facts::status(
+                total_rounds,
+                round_soft,
+                round_hard,
+                self.read_view,
+                self.fold_at(),
+                self.queue.get(id).map(|n| n.cost).unwrap_or_default(),
+                self.tools.as_ref().map(|t| t.root()),
+                anchor.as_deref(),
+                total_rounds == 1 && self.queue.plan(id).is_none(),
+                self.last_fold > 0,
+            );
+            if self.row_oneshot.is_some() {
+                status.push_str(
+                    " | oneshot: no human is available and no row may be opened; decide for yourself from what you have and finish the task in this row",
+                );
+            } else if self.settings.flow() == pearl_settings::Flow::Aggressive {
+                status.push_str(
+                    " | aggressive: do not hand the decision back to the human; if the task is unfinished, end with a ```next block naming the first move and the loop opens the next row itself",
+                );
+            }
+            request_messages.push(ChatMessage::new(Role::User, status));
             let request = CompletionRequest {
                 model: asked_model.clone(),
                 effort: self.row_effort(),
@@ -3197,13 +3326,14 @@ impl<P: Provider + Sync> Runner<P> {
                     .map(estimate_text)
                     .unwrap_or(0),
             );
-            if self.oneshot_spend_reached(id, base_rounds.saturating_add(rounds)) {
-                let said = if completion.content.trim().is_empty() {
-                    String::from(
-                        "stopped at the oneshot spend ceiling without a written answer; the log keeps the rounds above",
-                    )
+            if let Some(fallback) =
+                self.oneshot_ceiling_reached(id, base_rounds.saturating_add(rounds))
+            {
+                let (words, _) = pearl_core::next::split(&completion.content);
+                let said = if words.trim().is_empty() {
+                    fallback
                 } else {
-                    completion.content.clone()
+                    words.trim().to_string()
                 };
                 self.queue.complete(id, said)?;
                 return Ok(RowStep::Ran(id));
@@ -3252,7 +3382,19 @@ impl<P: Provider + Sync> Runner<P> {
                         .and_then(|q| q.as_str())
                         .unwrap_or("")
                         .to_string();
-                    let said = self.wait_for_human(id, &question, "waiting for you").await;
+                    let said = if self.runs_without_a_human() {
+                        let _ = &question;
+                        let mode = if self.row_oneshot.is_some() {
+                            "a oneshot"
+                        } else {
+                            "an aggressive"
+                        };
+                        format!(
+                            "ask: this is {mode} row with no human to ask: decide for yourself from what you have and keep going"
+                        )
+                    } else {
+                        self.wait_for_human(id, &question, "waiting for you").await
+                    };
                     let seq = self.store.append_answered(call.id.clone(), said.clone())?;
                     seqs.insert(call.id.clone(), seq);
                     tool_results[at] = Some(ChatMessage::tool_result(call.id.clone(), said));
@@ -3271,12 +3413,23 @@ impl<P: Provider + Sync> Runner<P> {
                         .filter(|s| !s.trim().is_empty())
                         .unwrap_or("the pixels matter to this task")
                         .to_string();
-                    let question = format!(
-                        "This task needs a picture: {reason}\nAttach it on this row with s, paste the picture path into the draft, and press Enter. You can answer with words instead if you have no picture."
-                    );
-                    let said = self
-                        .wait_for_human(id, &question, "waiting for a picture")
-                        .await;
+                    let said = if self.runs_without_a_human() {
+                        let _ = &reason;
+                        let mode = if self.row_oneshot.is_some() {
+                            "a oneshot"
+                        } else {
+                            "an aggressive"
+                        };
+                        format!(
+                            "request_image: no picture can be attached to {mode} row: proceed with what you have and name the missing picture if it matters"
+                        )
+                    } else {
+                        let question = format!(
+                            "This task needs a picture: {reason}\nAttach it on this row with s, paste the picture path into the draft, and press Enter. You can answer with words instead if you have no picture."
+                        );
+                        self.wait_for_human(id, &question, "waiting for a picture")
+                            .await
+                    };
                     let seq = self.store.append_answered(call.id.clone(), said.clone())?;
                     seqs.insert(call.id.clone(), seq);
                     tool_results[at] = Some(ChatMessage::tool_result(call.id.clone(), said));
@@ -3656,7 +3809,14 @@ impl<P: Provider + Sync> Runner<P> {
             } else {
                 completion.content.clone()
             };
-            if said.trim().is_empty() && base_rounds.saturating_add(rounds) >= round_hard {
+            let oneshot = self.row_oneshot.is_some();
+            if said.trim().is_empty() && oneshot {
+                // A oneshot row has no human to hand an empty answer back to.
+                // Complete it with a plain statement so it never stands open.
+                said = String::from(
+                    "finished without a written answer; the log keeps the rounds above",
+                );
+            } else if said.trim().is_empty() && base_rounds.saturating_add(rounds) >= round_hard {
                 said = String::from(
                     "stopped at the hard round limit without a written answer; the log keeps the rounds above",
                 );
@@ -3665,25 +3825,58 @@ impl<P: Provider + Sync> Runner<P> {
                 messages = self.messages()?;
                 continue;
             }
-            // ADR 129: only the row that hit the hard limit turns its first
-            // move into another row, so a normal answer from a row PEARL
-            // opened still offers its moves and waits for the human. ADR 167
+            let (words, offer) = pearl_core::next::split(&said);
+            if oneshot {
+                // A oneshot row has no row it may open and no human to ask,
+                // so it keeps working in this same row: its own next move (or
+                // a named gap) becomes the next turn's instruction. This is
+                // the one place the loop continues without a human, and it
+                // stays bounded only by the ceilings the human set.
+                let unfinished = !offer.left.trim().is_empty() || !offer.moves.is_empty();
+                if unfinished {
+                    let mut note = String::from(
+                        "[harness] keep going: this is a oneshot row with no human to ask; decide for yourself and finish the task.",
+                    );
+                    if !offer.left.trim().is_empty() {
+                        note.push_str(&format!("\nleft: {}", offer.left.trim()));
+                    }
+                    if let Some(first) = offer.moves.first() {
+                        note.push_str(&format!("\nyou named this next move: {}", first.said));
+                    }
+                    self.store.append(EntryRole::User, note)?;
+                    messages = self.messages()?;
+                    continue;
+                }
+                self.queue.complete(id, words.trim().to_string())?;
+                return Ok(RowStep::Ran(id));
+            }
+            // ADR 129/186: aggressive turns any answer's first next move into
+            // the next row on the same line, so the loop -- not the human --
+            // keeps the work moving. Cautious still turns only a hard-limit
+            // move into a row and leaves ordinary moves as offers. ADR 167
             // keeps the one-shot dispatch continuation: its answer names the
             // submodule round it wants, and that move opens one ordinary row.
             let dispatch_continuation = self.queue.get(id).is_some_and(|n| n.dispatch_continuation);
-            let hit_ceiling =
-                base_rounds.saturating_add(rounds) >= round_hard && self.row_oneshot.is_none();
-            if hit_ceiling || dispatch_continuation {
-                let (words, offer) = pearl_core::next::split(&said);
-                if let Some(the_move) = offer.moves.first().map(|mv| mv.said.clone()) {
-                    let words = words.to_string();
-                    self.queue.continue_after(id, the_move)?;
-                    said = words;
-                }
+            let aggressive = self.settings.flow() == pearl_settings::Flow::Aggressive;
+            let hit_ceiling = base_rounds.saturating_add(rounds) >= round_hard;
+            let next_move = (aggressive || hit_ceiling || dispatch_continuation)
+                .then(|| offer.moves.first().map(|mv| mv.said.clone()))
+                .flatten();
+            if let Some(the_move) = next_move {
+                let words = words.to_string();
+                self.queue.continue_after(id, the_move)?;
+                said = words;
             }
             self.queue.complete(id, said)?;
             return Ok(RowStep::Ran(id));
         }
+    }
+
+    /// Whether this row answers its own questions instead of stopping for a
+    /// human. A oneshot row has no human by contract, and aggressive mode is
+    /// meant to run like YOLO: it decides from what it has and keeps going.
+    fn runs_without_a_human(&self) -> bool {
+        self.row_oneshot.is_some() || self.settings.flow() == pearl_settings::Flow::Aggressive
     }
 
     /// Put the task in front of the human and wait for their answer.

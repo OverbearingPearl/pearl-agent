@@ -9,8 +9,18 @@ use pearl_core::{NodeId, NodeState, Queue};
 use pearl_log::{Role, Store};
 use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
 use pearl_runner::Runner;
+use pearl_settings::{Flow, Settings};
 use rstest::rstest;
 use tempfile::TempDir;
+
+/// The human-answer stories cover the cautious flow, where a question really
+/// waits for the human. Aggressive answers its own questions; those stories
+/// live in continue-tests.
+fn cautious() -> Settings {
+    let settings = Settings::new("mock");
+    settings.set_flow(Flow::Cautious);
+    settings
+}
 
 /// A provider that asks one question through the tool, then answers.
 struct Asker {
@@ -67,7 +77,8 @@ async fn given_a_task_that_asks_when_the_human_answers_then_the_runner_carries_o
         },
         store,
         "mock",
-    );
+    )
+    .with_settings(cautious());
     let mut runner = runner;
     let watching = queue.clone();
     let answered = tokio::spawn(async move {
@@ -114,7 +125,8 @@ async fn given_a_human_who_reads_before_answering_when_they_answer_then_the_roun
         },
         store,
         "mock",
-    );
+    )
+    .with_settings(cautious());
     let mut runner = runner;
     let watching = queue.clone();
     let answered = tokio::spawn(async move {
@@ -206,7 +218,8 @@ async fn shaped_while_waiting(
         },
         store,
         "mock",
-    );
+    )
+    .with_settings(cautious());
     let watching = queue.clone();
     let answered = tokio::spawn(async move {
         for _ in 0..200 {
@@ -350,7 +363,7 @@ async fn given_a_row_that_answered_a_question_when_its_history_folds_then_the_re
         "mock",
     )
     .with_settings({
-        let settings = pearl_settings::Settings::new("mock");
+        let settings = cautious();
         settings.apply("window 1000").unwrap();
         settings
     });

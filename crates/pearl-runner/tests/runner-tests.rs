@@ -539,7 +539,12 @@ async fn given_a_question_when_the_human_answers_then_that_answer_is_the_message
         },
         store,
         "mock",
-    );
+    )
+    .with_settings({
+        let settings = pearl_settings::Settings::new("mock");
+        settings.set_flow(pearl_settings::Flow::Cautious);
+        settings
+    });
     let answering = async move {
         loop {
             if theirs.get(id).map(|n| n.state) == Some(NodeState::AwaitingInput) {

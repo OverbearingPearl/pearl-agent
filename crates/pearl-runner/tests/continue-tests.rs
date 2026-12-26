@@ -1,18 +1,25 @@
-//! Stories for round budgets and PEARL-opened rows: a row stops at the flow's
-//! hard limit, and only the hard limit or a one-shot dispatch continuation
-//! turns an answer's next move into another row.
+//! Stories for round budgets, PEARL-opened rows and oneshot rows: aggressive
+//! turns an answer's next move into the next row on its own, cautious still
+//! offers it, and a oneshot row keeps working inside itself until it finishes
+//! or reaches a ceiling the human set.
 
-use pearl_core::{NodeState, Queue};
+use pearl_core::node::Oneshot;
+use pearl_core::{NodeState, Position, Queue, Request};
 use pearl_log::Store;
-use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
+use pearl_provider::{
+    Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall, Usage,
+};
 use pearl_runner::{Policy, Runner};
 use pearl_settings::{Flow, Settings};
 use rstest::rstest;
+use std::collections::VecDeque;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
 
 const WITH_A_MOVE: &str =
     "went as far as I could.\n\n```next\nleft: the rest of the work\nfix: do the thing\n```";
+const FINISHED: &str = "finished the work.";
 
 /// A provider that keeps asking for a read until the runner stops it.
 struct AlwaysReads {
@@ -59,6 +66,52 @@ impl Provider for Moves {
     }
 }
 
+/// A provider that replays a fixed list of answers, repeating the last one
+/// after the list runs out.
+struct Scripted {
+    calls: AtomicUsize,
+    answers: Mutex<VecDeque<Completion>>,
+}
+
+impl Scripted {
+    fn new(answers: Vec<Completion>) -> Self {
+        Self {
+            calls: AtomicUsize::new(0),
+            answers: Mutex::new(answers.into()),
+        }
+    }
+}
+
+impl Provider for Scripted {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let mut answers = self.answers.lock().unwrap();
+        Ok(answers
+            .pop_front()
+            .unwrap_or_else(|| Completion::text(FINISHED, "mock")))
+    }
+}
+
+fn answer_with_usage(
+    content: &str,
+    prompt_tokens: u32,
+    cached_tokens: u32,
+    cost_nano_usd: Option<u64>,
+) -> Completion {
+    let mut completion = Completion::text(content, "mock");
+    completion.usage = Usage {
+        prompt_tokens,
+        completion_tokens: 10,
+        cost_nano_usd,
+        cached_tokens,
+    };
+    completion
+}
+
 fn runner<P: Provider + Send + Sync + 'static>(
     dir: &TempDir,
     provider: P,
@@ -70,6 +123,20 @@ fn runner<P: Provider + Send + Sync + 'static>(
     Runner::new(Queue::new(), provider, store, "mock")
         .with_settings(settings)
         .with_tools(dir.path(), Policy::WorkspaceWrite)
+}
+
+fn place_oneshot<P: Provider + Send + Sync + 'static>(
+    runner: &Runner<P>,
+    oneshot: Oneshot,
+) -> pearl_core::NodeId {
+    runner
+        .queue
+        .place(
+            Request::task("solve it in one row").with_oneshot(oneshot),
+            Position::Last,
+        )
+        .unwrap()
+        .0
 }
 
 #[rstest]
@@ -99,9 +166,40 @@ async fn given_a_row_that_keeps_calling_tools_when_it_runs_then_it_stops_at_the_
     );
 }
 
-#[rstest]
 #[tokio::test]
-async fn given_a_row_pearl_opened_when_its_answer_names_a_move_then_the_move_stays_an_offer() {
+async fn given_a_row_pearl_opened_in_cautious_mode_when_its_answer_names_a_move_then_the_move_stays_an_offer()
+ {
+    let dir = TempDir::new().unwrap();
+    let mut a = runner(
+        &dir,
+        Moves {
+            calls: AtomicUsize::new(0),
+        },
+        Flow::Cautious,
+    );
+    let (mine, _) = a.queue.append("do the work");
+    a.queue.start(mine).unwrap();
+    a.queue.complete(mine, "done").unwrap();
+    let (ours, _) = a.queue.continue_after(mine, "the first move").unwrap();
+
+    a.step().await.unwrap();
+
+    let row = a.queue.get(ours).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert_eq!(
+        a.queue.all_nodes().len(),
+        2,
+        "a cautious row started another row before the hard limit"
+    );
+    assert!(
+        row.result.unwrap_or_default().contains("```next"),
+        "the move was taken out of an answer that still had to offer it"
+    );
+}
+
+#[tokio::test]
+async fn given_a_row_pearl_opened_in_aggressive_mode_when_its_answer_names_a_move_then_the_loop_opens_the_next_row()
+ {
     let dir = TempDir::new().unwrap();
     let mut a = runner(
         &dir,
@@ -119,13 +217,347 @@ async fn given_a_row_pearl_opened_when_its_answer_names_a_move_then_the_move_sta
 
     let row = a.queue.get(ours).unwrap();
     assert_eq!(row.state, NodeState::Done);
+    let nodes = a.queue.all_nodes();
     assert_eq!(
-        a.queue.all_nodes().len(),
-        2,
-        "a row PEARL opened started another row before the hard limit"
+        nodes.len(),
+        3,
+        "aggressive did not turn the answer's next move into the next row"
     );
     assert!(
-        row.result.unwrap_or_default().contains("```next"),
-        "the move was taken out of an answer that still had to offer it"
+        !row.result.unwrap_or_default().contains("```next"),
+        "the move was left in the completed answer"
+    );
+    let next = nodes
+        .iter()
+        .find(|node| node.id != mine && node.id != ours)
+        .expect("the continuation row");
+    assert_eq!(next.state, NodeState::Queued);
+    assert!(
+        next.title.contains("do the thing"),
+        "the continuation title should carry the move, got {:?}",
+        next.title
+    );
+}
+
+/// The human's clue was that thinking effort was raised to max. Effort
+/// changes how long the model thinks, not whether the loop stops: at max it
+/// still turns the answer's next move into the next row with no human.
+#[tokio::test]
+async fn given_an_aggressive_row_at_max_effort_when_its_answer_names_a_move_then_the_loop_still_opens_the_next_row()
+ {
+    let dir = TempDir::new().unwrap();
+    let settings = Settings::new("mock");
+    settings.set_flow(Flow::Aggressive);
+    settings.apply("effort max").unwrap();
+    assert_eq!(settings.effort(), Some(pearl_settings::Effort::Max));
+    let store = Store::open(dir.path().join("log.jsonl")).unwrap();
+    let mut a = Runner::new(
+        Queue::new(),
+        Moves {
+            calls: AtomicUsize::new(0),
+        },
+        store,
+        "mock",
+    )
+    .with_settings(settings)
+    .with_tools(dir.path(), Policy::WorkspaceWrite);
+    let (mine, _) = a.queue.append("do the work");
+    a.queue.start(mine).unwrap();
+    a.queue.complete(mine, "done").unwrap();
+    let (ours, _) = a.queue.continue_after(mine, "the first move").unwrap();
+
+    a.step().await.unwrap();
+
+    let nodes = a.queue.all_nodes();
+    assert_eq!(
+        nodes.len(),
+        3,
+        "max effort stopped aggressive from opening the next row"
+    );
+    let next = nodes
+        .iter()
+        .find(|node| node.id != mine && node.id != ours)
+        .expect("the continuation row");
+    assert_eq!(next.state, NodeState::Queued);
+}
+
+#[tokio::test]
+async fn given_an_unconstrained_oneshot_row_when_it_names_a_next_move_then_it_keeps_working_in_the_same_row()
+ {
+    let dir = TempDir::new().unwrap();
+    let provider = Scripted::new(vec![
+        Completion::text(WITH_A_MOVE, "mock"),
+        Completion::text(FINISHED, "mock"),
+    ]);
+    let mut a = runner(&dir, provider, Flow::Aggressive);
+    let id = place_oneshot(&a, Oneshot::default());
+
+    a.step().await.unwrap();
+
+    let row = a.queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert_eq!(row.result.as_deref(), Some(FINISHED));
+    assert_eq!(
+        a.queue.all_nodes().len(),
+        1,
+        "a oneshot row opened another row instead of finishing inside itself"
+    );
+    // The provider is behind the runner, so the call count is checked through
+    // the bills: one per answer, and the second answer is the final one.
+    assert_eq!(row.bills.len(), 2, "the oneshot row did not loop itself");
+}
+
+#[tokio::test]
+async fn given_a_oneshot_round_ceiling_when_it_is_reached_then_the_row_stops() {
+    let dir = TempDir::new().unwrap();
+    let provider = Scripted::new(vec![Completion::text(WITH_A_MOVE, "mock"); 5]);
+    let mut a = runner(&dir, provider, Flow::Aggressive);
+    let id = place_oneshot(
+        &a,
+        Oneshot {
+            rounds: Some(2),
+            ..Default::default()
+        },
+    );
+
+    a.step().await.unwrap();
+
+    let row = a.queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert_eq!(row.bills.len(), 2, "the round ceiling did not stop the row");
+    assert!(
+        !row.result.unwrap_or_default().contains("```next"),
+        "the completed answer still carried a next block"
+    );
+    assert!(
+        row.notices.iter().any(|n| n.contains("rounds")),
+        "the row did not say why it stopped"
+    );
+}
+
+#[tokio::test]
+async fn given_a_oneshot_fresh_token_ceiling_when_it_is_reached_then_the_row_stops() {
+    let dir = TempDir::new().unwrap();
+    let provider = Scripted::new(vec![
+        // 60 fresh tokens per round, never cached: 100 is crossed in round 2.
+        answer_with_usage(WITH_A_MOVE, 60, 0, None),
+        answer_with_usage(WITH_A_MOVE, 60, 0, None),
+        answer_with_usage(FINISHED, 60, 0, None),
+    ]);
+    let mut a = runner(&dir, provider, Flow::Aggressive);
+    let id = place_oneshot(
+        &a,
+        Oneshot {
+            tokens: Some(100),
+            ..Default::default()
+        },
+    );
+
+    a.step().await.unwrap();
+
+    let row = a.queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert_eq!(
+        row.bills.len(),
+        2,
+        "the fresh-token ceiling did not stop the row"
+    );
+    assert!(
+        row.notices.iter().any(|n| n.contains("fresh-token")),
+        "the row did not say why it stopped"
+    );
+}
+
+#[tokio::test]
+async fn given_a_oneshot_spend_ceiling_in_usd_when_the_invoice_reaches_it_then_the_row_stops() {
+    let dir = TempDir::new().unwrap();
+    // $0.05 per round against a $0.08 ceiling: round 2 crosses it.
+    let provider = Scripted::new(vec![
+        answer_with_usage(WITH_A_MOVE, 10, 0, Some(50_000_000)),
+        answer_with_usage(WITH_A_MOVE, 10, 0, Some(50_000_000)),
+        answer_with_usage(FINISHED, 10, 0, Some(50_000_000)),
+    ]);
+    let mut a = runner(&dir, provider, Flow::Aggressive);
+    let id = place_oneshot(
+        &a,
+        Oneshot {
+            spend: Some(80_000_000),
+            spend_unit: Some(String::from("USD")),
+            ..Default::default()
+        },
+    );
+
+    a.step().await.unwrap();
+
+    let row = a.queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert_eq!(row.bills.len(), 2, "the spend ceiling did not stop the row");
+    assert!(
+        row.notices.iter().any(|n| n.contains("spend")),
+        "the row did not say why it stopped"
+    );
+}
+
+#[tokio::test]
+async fn given_an_unpriceable_oneshot_spend_unit_when_no_card_matches_then_the_row_does_not_false_stop()
+ {
+    let dir = TempDir::new().unwrap();
+    let provider = Scripted::new(vec![Completion::text(WITH_A_MOVE, "mock"); 5]);
+    let mut a = runner(&dir, provider, Flow::Aggressive);
+    let id = place_oneshot(
+        &a,
+        Oneshot {
+            model: Some(String::from("no-card-for-this-model")),
+            spend: Some(1),
+            spend_unit: Some(String::from("credits")),
+            rounds: Some(3),
+            ..Default::default()
+        },
+    );
+
+    a.step().await.unwrap();
+
+    let row = a.queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert_eq!(
+        row.bills.len(),
+        3,
+        "a spend ceiling in an unpriceable unit stopped the row early"
+    );
+    assert!(
+        row.notices.iter().any(|n| n.contains("rounds")),
+        "the row should stop at the round ceiling, not the unpriceable spend ceiling"
+    );
+}
+
+#[tokio::test]
+async fn given_a_oneshot_row_that_asks_a_question_then_it_answers_itself_and_keeps_going() {
+    let dir = TempDir::new().unwrap();
+    let ask = Completion {
+        content: String::new(),
+        reasoning: None,
+        model: "mock".into(),
+        tool_calls: vec![ToolCall {
+            id: "call-ask".into(),
+            kind: "function".into(),
+            function: Function {
+                name: "ask".into(),
+                arguments: r#"{"question":"which file?"}"#.into(),
+            },
+        }],
+        usage: Default::default(),
+    };
+    let provider = Scripted::new(vec![ask, Completion::text(FINISHED, "mock")]);
+    let mut a = runner(&dir, provider, Flow::Aggressive);
+    let id = place_oneshot(&a, Oneshot::default());
+
+    a.step().await.unwrap();
+
+    let row = a.queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert_eq!(row.result.as_deref(), Some(FINISHED));
+    assert_eq!(
+        row.bills.len(),
+        2,
+        "the oneshot row waited for a human instead of answering itself"
+    );
+}
+
+#[tokio::test]
+async fn given_a_oneshot_row_that_asks_for_a_picture_then_it_proceeds_with_what_it_has() {
+    let dir = TempDir::new().unwrap();
+    let image = Completion {
+        content: String::new(),
+        reasoning: None,
+        model: "mock".into(),
+        tool_calls: vec![ToolCall {
+            id: "call-image".into(),
+            kind: "function".into(),
+            function: Function {
+                name: "request_image".into(),
+                arguments: r#"{"reason":"need the screenshot"}"#.into(),
+            },
+        }],
+        usage: Default::default(),
+    };
+    let provider = Scripted::new(vec![image, Completion::text(FINISHED, "mock")]);
+    let mut a = runner(&dir, provider, Flow::Aggressive);
+    let id = place_oneshot(&a, Oneshot::default());
+
+    a.step().await.unwrap();
+
+    let row = a.queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert_eq!(row.result.as_deref(), Some(FINISHED));
+    assert_eq!(
+        row.bills.len(),
+        2,
+        "the oneshot row waited for a picture instead of proceeding"
+    );
+}
+
+#[tokio::test]
+async fn given_an_aggressive_row_that_asks_a_question_then_it_answers_itself_and_keeps_going() {
+    let dir = TempDir::new().unwrap();
+    let ask = Completion {
+        content: String::new(),
+        reasoning: None,
+        model: "mock".into(),
+        tool_calls: vec![ToolCall {
+            id: "call-ask".into(),
+            kind: "function".into(),
+            function: Function {
+                name: "ask".into(),
+                arguments: r#"{"question":"which file?"}"#.into(),
+            },
+        }],
+        usage: Default::default(),
+    };
+    let provider = Scripted::new(vec![ask, Completion::text(FINISHED, "mock")]);
+    let mut a = runner(&dir, provider, Flow::Aggressive);
+    let (id, _) = a.queue.append("solve it without asking");
+
+    a.step().await.unwrap();
+
+    let row = a.queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert_eq!(row.result.as_deref(), Some(FINISHED));
+    assert_eq!(
+        row.bills.len(),
+        2,
+        "an aggressive row waited for a human instead of deciding for itself"
+    );
+}
+
+#[tokio::test]
+async fn given_an_aggressive_row_that_asks_for_a_picture_then_it_proceeds_with_what_it_has() {
+    let dir = TempDir::new().unwrap();
+    let image = Completion {
+        content: String::new(),
+        reasoning: None,
+        model: "mock".into(),
+        tool_calls: vec![ToolCall {
+            id: "call-image".into(),
+            kind: "function".into(),
+            function: Function {
+                name: "request_image".into(),
+                arguments: r#"{"reason":"need the screenshot"}"#.into(),
+            },
+        }],
+        usage: Default::default(),
+    };
+    let provider = Scripted::new(vec![image, Completion::text(FINISHED, "mock")]);
+    let mut a = runner(&dir, provider, Flow::Aggressive);
+    let (id, _) = a.queue.append("solve it without asking for a picture");
+
+    a.step().await.unwrap();
+
+    let row = a.queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert_eq!(row.result.as_deref(), Some(FINISHED));
+    assert_eq!(
+        row.bills.len(),
+        2,
+        "an aggressive row waited for a picture instead of proceeding"
     );
 }

@@ -69,8 +69,13 @@ pub fn status(
     asking_price: bool,
     folded: bool,
 ) -> String {
+    let ceiling = if hard == usize::MAX {
+        String::from("\u{221e}")
+    } else {
+        hard.to_string()
+    };
     let mut line = format!(
-        "[harness] turn {round}/{hard} | context {} / {} fold | spent {} up ({}% cached) {} down, {:.1}s",
+        "[harness] turn {round}/{ceiling} | context {} / {} fold | spent {} up ({}% cached) {} down, {:.1}s",
         tokens(carried),
         tokens(point),
         tokens(spent.up),
@@ -91,9 +96,9 @@ pub fn status(
     if asking_price {
         line.push_str(" | this row has no price yet: include one ```plan block (rounds: N, tokens: N, minutes: N) in this answer");
     }
-    if round >= hard {
+    if hard != usize::MAX && round >= hard {
         line.push_str(" | hard turn limit reached: answer now without tools");
-    } else if round >= soft {
+    } else if soft != usize::MAX && round >= soft {
         line.push_str(
             " | start concluding: verify only what is needed, then answer or name the blocker",
         );
@@ -343,6 +348,25 @@ mod tests {
             line.contains("read {\"seq\": N}"),
             "the status did not say how a folded result comes back: {line}"
         );
+    }
+
+    #[test]
+    fn given_infinite_ceilings_the_status_spells_infinity_and_never_asks_to_conclude() {
+        let line = status(
+            100,
+            usize::MAX,
+            usize::MAX,
+            500,
+            48_000,
+            pearl_cost::Cost::default(),
+            None,
+            None,
+            false,
+            false,
+        );
+        assert!(line.contains("turn 100/\u{221e}"), "status: {line}");
+        assert!(!line.contains("start concluding"), "status: {line}");
+        assert!(!line.contains("hard turn limit"), "status: {line}");
     }
 
     #[test]
