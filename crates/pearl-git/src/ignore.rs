@@ -128,6 +128,9 @@ pub fn ignored(repo_root: &Path, probe: &str) -> bool {
 /// repository, and a launch with a dozen submodules feels every one of them
 /// before the first frame.
 fn uncovered(repo_root: &Path) -> Vec<&'static str> {
+    if covered_by_file(repo_root) {
+        return Vec::new();
+    }
     let mut out = crate::command();
     out.arg("-C")
         .arg(repo_root)
@@ -147,6 +150,33 @@ fn uncovered(repo_root: &Path) -> Vec<&'static str> {
         .filter(|rule| !said.lines().any(|line| line.trim() == rule.probe))
         .map(|rule| rule.line)
         .collect()
+}
+
+/// Whether the repository's own `.gitignore` already names every rule line,
+/// with no negation line that could put one of them back in front of git.
+///
+/// Every probe is a top-level path, so no nested `.gitignore` can reach it,
+/// and `.git/info/exclude` and the global excludes file rank below the
+/// repository's `.gitignore`: with no `!` line in that file, a probe whose
+/// rule line is written there is ignored. The question is answered by reading
+/// one file instead of starting git, which is what a launch pays for a
+/// repository that is simply set up. Anything else -- a missing line, a
+/// negation, an unreadable or absent `.gitignore` -- still asks git.
+fn covered_by_file(repo_root: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(repo_root.join(".gitignore")) else {
+        return false;
+    };
+    let mut seen: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim_end_matches('\r');
+        if line.trim_start().starts_with('!') {
+            return false;
+        }
+        seen.push(line);
+    }
+    RULES
+        .iter()
+        .all(|rule| seen.iter().any(|line| *line == rule.line))
 }
 
 /// The repository at `root` and every submodule below it whose ignore rules
