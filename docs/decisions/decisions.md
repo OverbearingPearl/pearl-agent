@@ -178,4 +178,5 @@
 | 0179 | [Read the bills off the log after the first frame](0179-read-the-bills-off-the-log-after-the-first-frame.md) | Accepted. Amends [174](0174-read-the-launch-tree-once-before-the-first-frame.md): |
 | 0180 | [Why a fork stops at the row under the cursor](0180-why-a-fork-stops-at-the-row-under-the-cursor.md) | Accepted. Amends |
 | 0181 | [Cap the ping-pong at a fixed number of rounds](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md) | Accepted. Amends [167](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md) |
+| 0182 | [Refuse a commit that repeats the subject on top](0182-refuse-a-commit-that-repeats-the-subject-on-top.md) | Accepted |
 

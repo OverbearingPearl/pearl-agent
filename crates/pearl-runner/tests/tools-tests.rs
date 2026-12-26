@@ -367,3 +367,47 @@ async fn given_many_large_files_when_read_together_then_the_answer_stays_under_t
         "the files that did not fit were not named"
     );
 }
+
+#[tokio::test]
+async fn given_a_commit_that_repeats_the_subject_on_top_when_it_is_called_then_it_is_refused() {
+    let work = tempfile::tempdir().unwrap();
+    // The commit tool runs git without the story's environment, so the
+    // identity has to be in the throwaway repository's own config.
+    pearl_git::testkit::git(work.path(), &["init", "-q", "-b", "main"]);
+    pearl_git::testkit::git(work.path(), &["config", "user.name", "tester"]);
+    pearl_git::testkit::git(work.path(), &["config", "user.email", "tester@example.com"]);
+    let mut tools = ToolRegistry::new(work.path(), Policy::WorkspaceWrite);
+    tools.for_task("1");
+    let first = tools
+        .call("write", json!({"path":"one.txt","content":"one"}))
+        .await;
+    assert!(!first.is_error, "{}", first.content);
+    let committed = tools
+        .call("commit", json!({"message":"Add the owned file"}))
+        .await;
+    assert!(!committed.is_error, "{}", committed.content);
+    let second = tools
+        .call("write", json!({"path":"two.txt","content":"two"}))
+        .await;
+    assert!(!second.is_error, "{}", second.content);
+
+    let again = tools
+        .call("commit", json!({"message":"Add the owned file"}))
+        .await;
+
+    assert!(
+        again.is_error,
+        "a repeated subject landed: {}",
+        again.content
+    );
+    assert!(
+        again.content.contains("already says"),
+        "the refusal did not name the repeated subject: {}",
+        again.content
+    );
+    assert_eq!(
+        pearl_git::testkit::commit_count(work.path()),
+        1,
+        "the repeated commit landed anyway"
+    );
+}

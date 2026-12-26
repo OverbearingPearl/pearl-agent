@@ -155,8 +155,9 @@ it (`c`). Rows on one line run serially and different lines run in parallel,
 capped by the live lane setting (two by default, one to eight via
 `: lanes <n>` or `N`; `PEARL_LANES` sets the launch value). Pearl's commit tool
 commits only the row's own changed paths, writes the message through the model
-when the call omits one, and never stages submodule gitlinks from a
-superproject line.
+when the call omits one, refuses a subject that repeats the commit on top
+(unless a merge or rebase is in progress), and never stages submodule
+gitlinks from a superproject line.
 
 ### Repository target
 
