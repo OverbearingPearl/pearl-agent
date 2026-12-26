@@ -36,6 +36,14 @@ pub const DEFAULT_LANES: usize = 2;
 /// or raising the lane count in the status bar takes effect without a restart.
 pub const MAX_LANES: usize = 8;
 
+/// The most tool results kept whole. The clamp and the status reading use the
+/// same ceiling, so a header at its maximum never disagrees with the setter.
+pub const MAX_TTL: usize = 64;
+
+/// The largest context window the window key walks, and the ceiling the
+/// header reads as a maximum.
+pub const MAX_WINDOW: u32 = 1_000_000;
+
 #[derive(Debug)]
 struct Knobs {
     /// What the human may choose between, and which one is chosen. The list
@@ -248,7 +256,7 @@ impl Settings {
     }
 
     pub fn set_ttl(&self, n: usize) {
-        self.knobs().ttl = n.clamp(1, 64);
+        self.knobs().ttl = n.clamp(1, MAX_TTL);
     }
 
     /// How many work lines may run at once. The worker fleet is always
@@ -387,8 +395,8 @@ impl Settings {
                 let n: usize = value
                     .parse()
                     .map_err(|_| "ttl is a number of tool results kept whole")?;
-                if !(1..=64).contains(&n) {
-                    return Err(String::from("ttl keeps 1 to 64 tool results whole"));
+                if !(1..=MAX_TTL).contains(&n) {
+                    return Err(format!("ttl keeps 1 to {MAX_TTL} tool results whole"));
                 }
                 k.ttl = n;
                 Ok(format!("ttl {n}"))
@@ -698,7 +706,7 @@ impl Settings {
     /// The TTL steps the key walks. One list, so the cycle and any picker
     /// cannot disagree about what the setting can be.
     pub fn ttls() -> Vec<usize> {
-        vec![1, 2, 4, 8, 16, 32]
+        vec![1, 2, 4, 8, 16, 32, MAX_TTL]
     }
 
     /// The next live lane limit on the ladder.
@@ -727,7 +735,7 @@ impl Settings {
             200_000,
             256_000,
             400_000,
-            1_000_000,
+            MAX_WINDOW,
         ]
     }
 

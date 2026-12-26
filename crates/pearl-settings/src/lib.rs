@@ -11,5 +11,6 @@ mod settings;
 pub use catalog::Candidate;
 pub use dialect::Dialect;
 pub use settings::{
-    DEFAULT_LANES, DEFAULT_TTL, DEFAULT_WINDOW, Effort, Flow, Keys, MAX_LANES, Settings,
+    DEFAULT_LANES, DEFAULT_TTL, DEFAULT_WINDOW, Effort, Flow, Keys, MAX_LANES, MAX_TTL, MAX_WINDOW,
+    Settings,
 };
