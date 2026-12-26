@@ -460,12 +460,15 @@ fn given_lanes_when_it_is_saved_and_loaded_then_it_comes_back() {
 }
 
 #[rstest]
-fn given_a_fresh_settings_when_oneshot_is_read_then_both_ceilings_are_infinity() {
+fn given_a_fresh_settings_when_oneshot_is_read_then_every_ceiling_is_infinity() {
     let s = Settings::new("deepseek-chat");
     assert_eq!(s.oneshot_rounds(), None);
+    assert_eq!(s.oneshot_tokens(), None);
     assert_eq!(s.oneshot_spend(), None);
+    assert_eq!(s.oneshot_spend_unit(), None);
     let said = s.describe_oneshot();
     assert!(said.contains("rounds ∞"), "{said}");
+    assert!(said.contains("tokens ∞"), "{said}");
     assert!(said.contains("spend ∞"), "{said}");
     assert!(said.contains("aggressive"), "{said}");
     assert!(!said.contains("lanes"), "{said}");
@@ -473,8 +476,12 @@ fn given_a_fresh_settings_when_oneshot_is_read_then_both_ceilings_are_infinity()
 
 #[rstest]
 #[case("oneshot rounds 12", Some(12))]
+#[case("oneshot rounds 0", None)]
+#[case("oneshot rounds -7", None)]
 #[case("oneshot rounds inf", None)]
 #[case("oneshot rounds ∞", None)]
+#[case("oneshot rounds infinity", None)]
+#[case("oneshot rounds INFINITY", None)]
 fn given_a_round_ceiling_when_it_is_applied_then_it_reads_back(
     #[case] line: &str,
     #[case] want: Option<usize>,
@@ -486,24 +493,52 @@ fn given_a_round_ceiling_when_it_is_applied_then_it_reads_back(
 }
 
 #[rstest]
-fn given_a_spend_ceiling_when_it_is_applied_then_it_is_in_nano_units() {
+#[case("oneshot tokens 50000", Some(50_000))]
+#[case("oneshot tokens 0", None)]
+#[case("oneshot tokens -3", None)]
+#[case("oneshot tokens inf", None)]
+#[case("oneshot tokens infinity", None)]
+fn given_a_token_ceiling_when_it_is_applied_then_it_reads_back(
+    #[case] line: &str,
+    #[case] want: Option<u64>,
+) {
     let s = Settings::new("deepseek-chat");
-    let said = s.apply("oneshot spend 2.5").unwrap();
-    assert!(said.contains("2.5"), "{said}");
-    assert_eq!(s.oneshot_spend(), Some(2_500_000_000));
-    s.apply("oneshot spend ∞").unwrap();
-    assert_eq!(s.oneshot_spend(), None);
+    s.apply("oneshot tokens 1000").unwrap();
+    s.apply(line).unwrap();
+    assert_eq!(s.oneshot_tokens(), want);
+}
+
+#[rstest]
+#[case("oneshot spend 2.5", Some(2_500_000_000), None)]
+#[case("oneshot spend 1.25 CNY", Some(1_250_000_000), Some("CNY"))]
+#[case("oneshot spend 0", None, None)]
+#[case("oneshot spend -0.5", None, None)]
+#[case("oneshot spend ∞", None, None)]
+#[case("oneshot spend infinity", None, None)]
+fn given_a_spend_ceiling_when_it_is_applied_then_it_is_in_nano_units(
+    #[case] line: &str,
+    #[case] want: Option<u64>,
+    #[case] unit: Option<&str>,
+) {
+    let s = Settings::new("deepseek-chat");
+    let said = s.apply(line).unwrap();
+    assert!(!said.is_empty(), "{said}");
+    assert_eq!(s.oneshot_spend(), want);
+    assert_eq!(s.oneshot_spend_unit().as_deref(), unit);
 }
 
 #[rstest]
 fn given_an_unusable_oneshot_line_when_it_is_applied_then_it_is_refused() {
     let s = Settings::new("deepseek-chat");
-    assert!(s.apply("oneshot rounds 0").is_err());
-    assert!(s.apply("oneshot spend 0").is_err());
+    assert!(s.apply("oneshot rounds 1.5").is_err());
+    assert!(s.apply("oneshot rounds lots").is_err());
+    assert!(s.apply("oneshot tokens 1.5").is_err());
+    assert!(s.apply("oneshot spend 1.2.3").is_err());
     assert!(s.apply("oneshot spend lots").is_err());
     assert!(s.apply("oneshot ttl 999").is_err());
     assert!(s.apply("oneshot lanes 2").is_err());
     assert_eq!(s.oneshot_rounds(), None);
+    assert_eq!(s.oneshot_tokens(), None);
     assert_eq!(s.oneshot_spend(), None);
 }
 
@@ -514,11 +549,17 @@ fn given_a_oneshot_setting_when_it_is_saved_and_loaded_then_it_comes_back() {
     let s = Settings::new("deepseek-chat");
     s.apply("oneshot window 64000").unwrap();
     s.apply("oneshot rounds 9").unwrap();
-    s.apply("oneshot spend 1.25").unwrap();
+    s.apply("oneshot tokens 123456").unwrap();
+    s.apply("oneshot spend 1.25 USD").unwrap();
     s.save(&path).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("oneshot tokens 123456"), "{text}");
+    assert!(text.contains("oneshot spend 1.25 USD"), "{text}");
     let back = Settings::new("deepseek-chat");
     back.load(&path).unwrap();
     assert_eq!(back.oneshot_rounds(), Some(9));
+    assert_eq!(back.oneshot_tokens(), Some(123_456));
     assert_eq!(back.oneshot_spend(), Some(1_250_000_000));
+    assert_eq!(back.oneshot_spend_unit().as_deref(), Some("USD"));
     assert_eq!(back.oneshot().window, Some(64_000));
 }

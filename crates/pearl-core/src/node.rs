@@ -310,8 +310,8 @@ impl Line {
 
 /// The readings a oneshot row carries: it must settle inside its own row, so
 /// it may not open lines or dispatch the work elsewhere. `None` on the four the
-/// status bar also has follows the bar; `None` on `rounds` and `spend` is a
-/// ceiling that is not there.
+/// status bar also has follows the bar; `None` on `rounds`, `tokens` and
+/// `spend` is a ceiling that is not there.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Oneshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -325,7 +325,11 @@ pub struct Oneshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rounds: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spend: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend_unit: Option<String>,
 }
 
 /// A unit of intent the human places on the queue.

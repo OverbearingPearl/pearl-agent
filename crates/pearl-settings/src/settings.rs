@@ -49,14 +49,10 @@ pub const MAX_WINDOW: u32 = 1_000_000;
 /// because a number that means "never" is a number someone raises.
 pub const INFINITY: &str = "∞";
 
-/// The most rounds a oneshot may be capped at before the only ceiling left is
-/// `INFINITY` itself. A cap beyond this is not a cap anyone reads as a number.
-pub const MAX_ONESHOT_ROUNDS: usize = 999;
-
 /// A oneshot row's own readings. `None` on the four the status bar also has
 /// means "follow the bar" rather than a second copy that can drift from it;
-/// `None` on `rounds` and `spend` is `INFINITY`: no ceiling, which is what the
-/// row starts with.
+/// `None` on `rounds`, `tokens` and `spend` is `INFINITY`: no ceiling, which is
+/// what the row starts with.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Oneshot {
     /// A model id from the candidate list; `None` follows the chosen one.
@@ -67,9 +63,13 @@ pub struct Oneshot {
     pub ttl: Option<usize>,
     /// The round ceiling; `None` is `INFINITY`.
     pub rounds: Option<usize>,
-    /// The spend ceiling in nano-units of whatever currency the surface
-    /// reads; `None` is `INFINITY`.
+    /// The uplink fresh-token ceiling (cache reads excluded); `None` is
+    /// `INFINITY`.
+    pub tokens: Option<u64>,
+    /// The spend ceiling in nano-units of `spend_unit`; `None` is `INFINITY`.
     pub spend: Option<u64>,
+    /// The unit `spend` is denominated in: a currency code or `credits`.
+    pub spend_unit: Option<String>,
 }
 
 /// The words that mean "follow the status bar" on a oneshot line.
@@ -79,31 +79,83 @@ fn follows(word: &str) -> bool {
 
 /// The words that mean "no ceiling at all".
 fn unlimited(word: &str) -> bool {
-    matches!(word, "∞" | "inf" | "unlimited" | "none" | "-")
+    matches!(
+        word.trim().to_ascii_lowercase().as_str(),
+        "∞" | "inf" | "infinity" | "unlimited" | "none" | "-"
+    )
 }
 
-/// A typed amount (`5`, `0.25`, `12.5`) in nano-units, the scale a card's
-/// estimate and a vendor's invoice already use.
-fn parse_nano(word: &str) -> Option<u64> {
-    let (whole, frac) = word.split_once('.').unwrap_or((word, ""));
+/// Split an optional sign from a typed number. `None` when no digits follow.
+fn sign_and_digits(word: &str) -> Option<(bool, &str)> {
+    match word.as_bytes().first() {
+        Some(b'-') => Some((true, &word[1..])),
+        Some(b'+') => Some((false, &word[1..])),
+        _ => Some((false, word)),
+    }
+}
+
+/// A round or token ceiling. A positive whole number is kept; `0`, a negative
+/// number and the infinity words all mean no ceiling. Anything else is an
+/// error rather than a silent infinity.
+fn parse_ceiling_count(word: &str, what: &str) -> Result<Option<u64>, String> {
+    if unlimited(word) {
+        return Ok(None);
+    }
+    let (negative, digits) = sign_and_digits(word)
+        .ok_or_else(|| format!("{what} is a whole number, 0, or {INFINITY}"))?;
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return Err(format!("{what} is a whole number, 0, or {INFINITY}"));
+    }
+    let n: u64 = digits
+        .parse()
+        .map_err(|_| format!("{what} is too large to count"))?;
+    if negative || n == 0 {
+        Ok(None)
+    } else {
+        Ok(Some(n))
+    }
+}
+
+/// A spend ceiling in nano-units, the scale a card's estimate and a vendor's
+/// invoice already use. Positive decimals up to nine places are kept; `0`, a
+/// negative number and the infinity words mean no ceiling.
+fn parse_ceiling_spend(word: &str) -> Result<Option<u64>, String> {
+    if unlimited(word) {
+        return Ok(None);
+    }
+    let (negative, digits) =
+        sign_and_digits(word).ok_or_else(|| format!("spend is an amount, 0, or {INFINITY}"))?;
+    let (whole, frac) = digits.split_once('.').unwrap_or((digits, ""));
     if (whole.is_empty() && frac.is_empty())
         || frac.len() > 9
         || !whole.chars().all(|c| c.is_ascii_digit())
         || !frac.chars().all(|c| c.is_ascii_digit())
     {
-        return None;
+        return Err(format!("spend is an amount, 0, or {INFINITY}"));
     }
     let whole: u64 = if whole.is_empty() {
         0
     } else {
-        whole.parse().ok()?
+        whole
+            .parse()
+            .map_err(|_| String::from("spend is too large"))?
     };
     let mut rest = String::from(frac);
     while rest.len() < 9 {
         rest.push('0');
     }
-    let frac: u64 = rest.parse().ok()?;
-    whole.checked_mul(1_000_000_000)?.checked_add(frac)
+    let frac: u64 = rest
+        .parse()
+        .map_err(|_| String::from("spend is too large"))?;
+    let nano = whole
+        .checked_mul(1_000_000_000)
+        .and_then(|w| w.checked_add(frac))
+        .ok_or_else(|| String::from("spend is too large"))?;
+    if negative || nano == 0 {
+        Ok(None)
+    } else {
+        Ok(Some(nano))
+    }
 }
 
 /// The same amount as a human writes it, trailing zeros trimmed.
@@ -853,9 +905,19 @@ impl Settings {
         self.knobs().oneshot.rounds
     }
 
+    /// The uplink fresh-token ceiling, or `None` for `∞`.
+    pub fn oneshot_tokens(&self) -> Option<u64> {
+        self.knobs().oneshot.tokens
+    }
+
     /// The spend ceiling in nano-units, or `None` for `∞`.
     pub fn oneshot_spend(&self) -> Option<u64> {
         self.knobs().oneshot.spend
+    }
+
+    /// The unit the spend ceiling is denominated in, when one is known.
+    pub fn oneshot_spend_unit(&self) -> Option<String> {
+        self.knobs().oneshot.spend_unit.clone()
     }
 
     /// A oneshot's readings in one line, with `∞` spelled where a ceiling is
@@ -874,12 +936,19 @@ impl Settings {
             .rounds
             .map(|n| n.to_string())
             .unwrap_or_else(|| String::from(INFINITY));
-        let spend = o
-            .spend
-            .map(format_nano)
+        let tokens = o
+            .tokens
+            .map(|n| n.to_string())
             .unwrap_or_else(|| String::from(INFINITY));
+        let spend = match o.spend {
+            Some(n) => match &o.spend_unit {
+                Some(unit) => format!("{} {unit}", format_nano(n)),
+                None => format_nano(n),
+            },
+            None => String::from(INFINITY),
+        };
         format!(
-            "{model} | effort {effort} | aggressive | window {window} | ttl {ttl} | rounds {rounds} | spend {spend}"
+            "{model} | effort {effort} | aggressive | window {window} | ttl {ttl} | rounds {rounds} | tokens {tokens} | spend {spend}"
         )
     }
 
@@ -894,7 +963,13 @@ impl Settings {
             .get(2)
             .copied()
             .ok_or_else(|| format!("oneshot {field} needs a value"))?;
-        if words.len() > 3 {
+        let unit = if field == "spend" {
+            words.get(3).copied()
+        } else {
+            None
+        };
+        let max_words = if field == "spend" { 4 } else { 3 };
+        if words.len() > max_words {
             return Err(format!("oneshot {field} takes one value"));
         }
         let mut k = self.knobs();
@@ -954,39 +1029,51 @@ impl Settings {
                 format!("oneshot ttl {}", o.ttl.unwrap_or(k.ttl))
             }
             "rounds" => {
-                if unlimited(value) {
-                    o.rounds = None;
-                    format!("oneshot rounds {INFINITY}")
-                } else {
-                    let n: usize = value
-                        .parse()
-                        .map_err(|_| format!("rounds is a count or {INFINITY}"))?;
-                    if !(1..=MAX_ONESHOT_ROUNDS).contains(&n) {
-                        return Err(format!(
-                            "oneshot rounds is 1 to {MAX_ONESHOT_ROUNDS}, or {INFINITY}"
-                        ));
-                    }
-                    o.rounds = Some(n);
-                    format!("oneshot rounds {n}")
-                }
+                let n = parse_ceiling_count(value, "rounds")?
+                    .map(|n| usize::try_from(n).map_err(|_| String::from("rounds is too large")))
+                    .transpose()?;
+                o.rounds = n;
+                format!(
+                    "oneshot rounds {}",
+                    o.rounds
+                        .map(|n| n.to_string())
+                        .unwrap_or_else(|| String::from(INFINITY))
+                )
+            }
+            "tokens" => {
+                o.tokens = parse_ceiling_count(value, "tokens")?;
+                format!(
+                    "oneshot tokens {}",
+                    o.tokens
+                        .map(|n| n.to_string())
+                        .unwrap_or_else(|| String::from(INFINITY))
+                )
             }
             "spend" => {
-                if unlimited(value) {
-                    o.spend = None;
-                    format!("oneshot spend {INFINITY}")
-                } else {
-                    let nano = parse_nano(value)
-                        .ok_or_else(|| format!("spend is an amount or {INFINITY}"))?;
-                    if nano == 0 {
-                        return Err(String::from("spend is more than zero"));
+                let nano = parse_ceiling_spend(value)?;
+                o.spend = nano;
+                if nano.is_some() {
+                    if let Some(unit) = unit {
+                        if unit.is_empty() || unit.len() > 32 {
+                            return Err(String::from(
+                                "spend unit is a short word like USD or credits",
+                            ));
+                        }
+                        o.spend_unit = Some(unit.to_string());
                     }
-                    o.spend = Some(nano);
-                    format!("oneshot spend {value}")
+                } else {
+                    o.spend_unit = None;
                 }
+                let said = match (o.spend, &o.spend_unit) {
+                    (Some(n), Some(unit)) => format!("{} {unit}", format_nano(n)),
+                    (Some(n), None) => format_nano(n),
+                    (None, _) => String::from(INFINITY),
+                };
+                format!("oneshot spend {said}")
             }
             other => {
                 return Err(format!(
-                    "no oneshot setting called {other}: model, effort, window, ttl, rounds, spend"
+                    "no oneshot setting called {other}: model, effort, window, ttl, rounds, tokens, spend"
                 ));
             }
         };
@@ -1050,8 +1137,14 @@ impl Settings {
         if let Some(r) = k.oneshot.rounds {
             lines.push(format!("oneshot rounds {r}"));
         }
+        if let Some(t) = k.oneshot.tokens {
+            lines.push(format!("oneshot tokens {t}"));
+        }
         if let Some(s) = k.oneshot.spend {
-            lines.push(format!("oneshot spend {}", format_nano(s)));
+            match &k.oneshot.spend_unit {
+                Some(unit) => lines.push(format!("oneshot spend {} {unit}", format_nano(s))),
+                None => lines.push(format!("oneshot spend {}", format_nano(s))),
+            }
         }
         if let Some(d) = k.dialect {
             lines.insert(0, format!("dialect {}", d.as_str()));
