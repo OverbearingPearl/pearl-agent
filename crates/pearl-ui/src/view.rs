@@ -864,18 +864,6 @@ fn lay_out(
         }
         lines.push(Line::default());
     }
-    if let Some(n) = node
-        && !n.said.is_empty()
-    {
-        lines.push(Line::styled(String::from("you said"), style::key()));
-        for said in &n.said {
-            let said = format!("· {said}");
-            for piece in wrap(&said, width) {
-                lines.push(Line::styled(piece, dim));
-            }
-        }
-        lines.push(Line::default());
-    }
     if let Some(n) = node {
         if let Some(line) = focused_line {
             let path = crate::app::line_place(line);
@@ -979,6 +967,22 @@ fn lay_out(
     {
         for said in wrap(handover, width) {
             lines.push(Line::styled(said, dim));
+        }
+        lines.push(Line::default());
+    }
+    // The human's own words come last of the notes and right above the answer:
+    // the window rests at the answer, and a steering sentence the row obeyed
+    // belongs beside the words it shaped rather than at the top of a long
+    // page the reader has already scrolled past.
+    if let Some(n) = node
+        && !n.said.is_empty()
+    {
+        lines.push(Line::styled(String::from("you said"), style::key()));
+        for said in &n.said {
+            let said = format!("· {said}");
+            for piece in wrap(&said, width) {
+                lines.push(Line::styled(piece, dim));
+            }
         }
         lines.push(Line::default());
     }
