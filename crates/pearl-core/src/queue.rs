@@ -283,6 +283,22 @@ enum Landing {
     Held,
 }
 
+/// Where a fork is made from, as the human pointed at it. The three readings
+/// are the three places the cursor can rest: on the line's header, which is
+/// where the line itself started; on one of its rows, which is as far as the
+/// fork reads; or on nothing in particular (a line picked in the list), which
+/// falls back to the line's last finished row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForkAt {
+    /// The cursor rests on the line's header: carry no history, stand on the
+    /// line's own base.
+    Start,
+    /// The cursor rests on this row: carry the finished rows up to it.
+    Row(NodeId),
+    /// No row under the cursor: carry the line's last finished row.
+    Last,
+}
+
 /// Which lines a queue view shows. Every filtered view keeps the default line
 /// and the cursor's line visible, so the row under the cursor is never hidden
 /// by switching views. The queue owns the reading so a surface can ask for the
@@ -1744,12 +1760,16 @@ impl Queue {
         Ok(())
     }
 
-    /// The source rows a fork of `line` carries when the cursor is on `at`:
-    /// every finished row up to and including it, or -- when the cursor is on
-    /// the header, on a row still in flight, or on no row at all -- the last
-    /// finished row of the line. A row that has not finished has not happened
-    /// yet, so it is never carried and neither is anything below it.
-    pub fn fork_rows_of(&self, line: NodeId, at: Option<NodeId>) -> Vec<NodeId> {
+    /// The source rows a fork of `line` carries when made at `at`: every
+    /// finished row up to and including a row under the cursor; nothing at all
+    /// for the line's header, which is where the line itself started; and the
+    /// last finished row of the line when no row is under the cursor. A row
+    /// that has not finished has not happened yet, so it is never carried and
+    /// neither is anything below it.
+    pub fn fork_rows_of(&self, line: NodeId, at: ForkAt) -> Vec<NodeId> {
+        if at == ForkAt::Start {
+            return Vec::new();
+        }
         let tree = self.tree();
         let in_line: Vec<NodeId> = tree
             .order
@@ -1758,7 +1778,7 @@ impl Queue {
             .filter(|id| tree.line_of_node(*id) == Some(line))
             .collect();
         let stop = match at {
-            Some(id)
+            ForkAt::Row(id)
                 if in_line.contains(&id) && tree.nodes.get(&id).is_some_and(|n| n.is_settled()) =>
             {
                 Some(id)
@@ -1783,8 +1803,9 @@ impl Queue {
     /// The commit the fork of `line` at `at` should stand on: the last commit
     /// made at or above the fork point, in placement order. Falls through rows
     /// that committed nothing (or are still running); `None` when no row up to
-    /// the fork point committed, so the caller falls back to the line's base.
-    pub fn fork_commit_of(&self, line: NodeId, at: Option<NodeId>) -> Option<String> {
+    /// the fork point committed, or when the fork is at the line's header,
+    /// which stands on the line's own base, so the caller falls back.
+    pub fn fork_commit_of(&self, line: NodeId, at: ForkAt) -> Option<String> {
         // `fork_rows_of` takes the tree lock itself, so the lookup must not
         // hold it first: the lock is not reentrant.
         let carried = self.fork_rows_of(line, at);
