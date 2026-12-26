@@ -750,11 +750,8 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
                 }
                 digest = fold(digest, &[u8::from(focused_line_is_default)]);
             }
-            let laid = app.report.borrow();
-            if let Some(laid) = laid.as_ref()
-                && laid.digest == digest
-            {
-                return std::sync::Arc::clone(&laid.lines);
+            if let Some(kept) = kept_laid(app, digest) {
+                return kept;
             }
             let (lines, answer, thought_lines) = lay_out(
                 app,
@@ -765,13 +762,15 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
                 &ctx,
             );
             let lines = std::sync::Arc::new(lines);
-            drop(laid);
-            *app.report.borrow_mut() = Some(Laid {
-                digest,
-                lines: std::sync::Arc::clone(&lines),
-                answer,
-                thought_lines,
-            });
+            hold_laid(
+                app,
+                Laid {
+                    digest,
+                    lines: std::sync::Arc::clone(&lines),
+                    answer,
+                    thought_lines,
+                },
+            );
             lines
         },
     )
@@ -785,6 +784,41 @@ pub(crate) fn cached_report_lines(app: &App) -> Option<std::sync::Arc<Vec<Line<'
         .borrow()
         .as_ref()
         .map(|laid| std::sync::Arc::clone(&laid.lines))
+}
+
+/// How many laid-out reports are kept between frames. Moving the cursor down
+/// the queue walks back over rows just read, and each one's document is the
+/// same rows it was a moment ago: keeping a few of them means the walk lays
+/// nothing out again. Bounded so a long session of wide answers cannot grow
+/// without end -- the least recent visit is the one dropped.
+const REPORT_SLOTS: usize = 8;
+
+/// A report already laid out from exactly these readings, if one is still
+/// held. The digest folds the focused row, the width and everything the rows
+/// were made of, so a hit is a document that would come out byte for byte the
+/// same; the entry moves to the back, where the next eviction will not take
+/// it while a staler one is still held.
+fn kept_laid(app: &App, digest: u64) -> Option<std::sync::Arc<Vec<Line<'static>>>> {
+    let mut slots = app.report_slots.borrow_mut();
+    let at = slots.iter().position(|laid| laid.digest == digest)?;
+    let hit = slots.remove(at);
+    let lines = std::sync::Arc::clone(&hit.lines);
+    slots.push(hit.clone());
+    drop(slots);
+    *app.report.borrow_mut() = Some(hit);
+    Some(lines)
+}
+
+/// Keep a freshly laid-out report, as the one the report pane reads its
+/// answer row and thinking count from, and as a slot the cursor can come back
+/// to without laying it out again.
+fn hold_laid(app: &App, laid: Laid) {
+    *app.report.borrow_mut() = Some(laid.clone());
+    let mut slots = app.report_slots.borrow_mut();
+    slots.push(laid);
+    if slots.len() > REPORT_SLOTS {
+        slots.remove(0);
+    }
 }
 
 /// The rows themselves, from the node as it stood when they were asked for.

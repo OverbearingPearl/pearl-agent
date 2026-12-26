@@ -1336,6 +1336,11 @@ pub struct App {
     /// ninety-odd rows of code become thousands of small allocations, most of
     /// them thrown away before the next frame.
     pub(crate) report: std::cell::RefCell<Option<crate::view::Laid>>,
+    /// The reports laid out for the rows the cursor stood on recently, least
+    /// recently visited first. Each entry carries the digest it was laid out
+    /// from, so a slot answers only for the readings it was made of; walking
+    /// the queue up and down finds the row it just left still laid out.
+    pub(crate) report_slots: std::cell::RefCell<Vec<crate::view::Laid>>,
     /// The rows the queue pane last drew, and the readings they were laid out
     /// from. A live round redraws the list ten times a second while nothing on
     /// it moved; the same rows are handed back until one of the fields they
@@ -1502,6 +1507,7 @@ impl App {
             report_of,
             show_thinking: false,
             report: std::cell::RefCell::new(None),
+            report_slots: std::cell::RefCell::new(Vec::new()),
             list: std::cell::RefCell::new(None),
             draft_keys: std::cell::RefCell::new(None),
             gauge: Gauge::new(),
