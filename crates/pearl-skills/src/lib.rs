@@ -2,7 +2,7 @@
 //!
 //! A skill is a directory holding a `SKILL.md`: a frontmatter between two `---`
 //! lines naming the skill and saying what it does, and the words that say how
-//! to do it. A tree keeps its skills under `.pearl/skills/<name>/SKILL.md`;
+//! to do it. A tree keeps its skills under `.agents/skills/<name>/SKILL.md`;
 //! pearl's home (`PEARL_HOME`, or `$HOME/.pearl`) keeps the ones that hold for
 //! every project under `<home>/skills/<name>/SKILL.md`. A skill of the tree
 //! wins over one of pearl's home where the two share a name.
@@ -15,8 +15,10 @@ use std::path::{Path, PathBuf};
 /// The file a skill is written in.
 pub const NAME: &str = "SKILL.md";
 
-/// Where a tree keeps its skills, relative to the root the work stands in.
-const TREE_DIR: &str = ".pearl/skills";
+/// Where a tree keeps its skills, relative to the root the work stands in:
+/// the repository's own convention, so a tree's skills sit beside its
+/// `AGENTS.md` instructions.
+const TREE_DIR: &str = ".agents/skills";
 
 /// Where pearl's home keeps the skills for every project.
 const HOME_DIR: &str = "skills";
@@ -35,7 +37,7 @@ pub struct Skill {
     /// The words that say how to do it.
     pub body: String,
     /// Where the file stands: `~/.pearl/skills/<name>/SKILL.md` for a
-    /// user-level skill, or `.pearl/skills/<name>/SKILL.md` for the tree's.
+    /// user-level skill, or `.agents/skills/<name>/SKILL.md` for the tree's.
     pub path: PathBuf,
 }
 
