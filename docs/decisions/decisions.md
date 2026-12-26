@@ -125,7 +125,7 @@
 | 0126 | [Why stream is the provider's one method](0126-why-stream-is-the-provider-s-one-method.md) | Accepted. Amends [125](0125-why-answers-stream-and-the-wait-is-read-as-ttft-and-tpot.md); supersedes [9](0009-why-one-provider-interface.md). |
 | 0127 | [A task reads the live surface and a new build replays it](0127-a-task-reads-the-live-surface-and-a-new-build-replays-it.md) | Accepted |
 | 0128 | [Why a commit hook's own caches are inside the write root and a sandbox is never nested](0128-why-a-commit-hook-s-own-caches-are-inside-the-write-root-and-a-sandbox-is-never-nested.md) | Accepted |
-| 0129 | [Why the round limit opens the row the answer named, and why PEARL's own rows are drawn dim](0129-why-the-round-limit-opens-the-row-the-answer-named-and-why-pearl-s-own-rows-are-drawn-dim.md) | Accepted |
+| 0129 | [Why the round limit opens the row the answer named, and why PEARL's own rows are drawn dim](0129-why-the-round-limit-opens-the-row-the-answer-named-and-why-pearl-s-own-rows-are-drawn-dim.md) | Accepted. Amended by [186](0186-make-aggressive-run-without-a-human-and-let-a-oneshot-row-finish-inside-itself.md). |
 | 0130 | [Why a wait on the write lane is ended by the human and not by a clock](0130-why-a-wait-on-the-write-lane-is-ended-by-the-human-and-not-by-a-clock.md) | Superseded by [132](0132-why-every-topic-owns-a-git-worktree.md). |
 | 0131 | [Why a next block has to name its gap, and why each move wears a kind](0131-why-a-next-block-names-its-gap-and-each-move-wears-a-kind.md) | Accepted. Amends |
 | 0132 | [Why every topic owns a git worktree](0132-why-every-topic-owns-a-git-worktree.md) | Accepted. Supersedes [90](0090-why-a-line-may-write-only-its-own-scratch.md) |
@@ -182,4 +182,5 @@
 | 0183 | [Refuse a commit that repeats the subject on top](0183-refuse-a-commit-that-repeats-the-subject-on-top.md) | Accepted |
 | 0184 | [Why the surface measures glyphs by the terminal's width mode](0184-why-the-surface-measures-glyphs-by-the-terminal-s-width-mode.md) | Accepted. Amends [133](0133-why-every-badge-is-a-glyph-an-ambiguous-width-terminal-cannot-widen.md) |
 | 0185 | [Why the files list is read from the queue on every frame](0185-why-the-files-list-is-read-from-the-queue-on-every-frame.md) | Accepted. Amends [137](0137-why-there-is-no-before-image-ledger-and-no-revert-tool.md). |
+| 0186 | [Make aggressive run without a human and let a oneshot row finish inside itself](0186-make-aggressive-run-without-a-human-and-let-a-oneshot-row-finish-inside-itself.md) | Accepted. Amends [129](0129-why-the-round-limit-opens-the-row-the-answer-named-and-why-pearl-s-own-rows-are-drawn-dim.md) |
 

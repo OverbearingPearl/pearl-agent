@@ -92,7 +92,10 @@ explicit message still overrides it. Worktree removal stays conservative.
 - `a` adds a task on the line under the cursor -- the header names its line, a
   row names its own -- just after the focused row when the cursor rests on one;
   `i` puts one at the front; `r` rewrites a live objective; `s` steers or
-  answers.
+  answers; `o` opens the oneshot picker (model, effort, window, ttl, typed
+  round, fresh-token and spend ceilings -- the spend ceiling only when a cost
+  unit is known -- all ceilings starting at `∞`, the flow fixed aggressive,
+  then the task).
 - `Tab` cycles the queue through `all lines`, `non-empty lines` and `running
   lines`; the queue's rule names the current view (`view:all lines`) and its
   right-hand hint carries `Tab view` beside the keys that move the queue,
@@ -158,12 +161,30 @@ explicit message still overrides it. Worktree removal stays conservative.
 The status bar shows the flow mode beside reasoning effort as `aggr(A)` or
 `caut(A)`; `A` toggles it directly. Changing model (`m`), effort (`e`) or flow
 (`A`) flashes that header item inverted for one second via the shared
-`pearl_tui::Flash` component (the uppercase model picker `M` does not flash). ``:mode aggressive`` (default) gives
-longer autonomous runs (round hard limit 32). `cautious` halves the round
-budgets to 16. Neither mode changes where a task lands: `a` puts the row on the line
-under the cursor either way, and `L` and `l` remain available. The mode is saved with
-`S`. `L` flashes the new `line:<name>` badge inverted in the queue's top-left
-for one second.
+`pearl_tui::Flash` component (the uppercase model picker `M` does not flash).
+`:mode aggressive` (default) runs without a human: it drops the soft
+"start concluding" prompt, takes the first move of every answer's `next` block
+into a continuation row on the same line, and answers its own `ask` and
+`request_image` calls. A row still ends at the 32-round hard limit, and the
+first move it names there opens the next row. `cautious` halves the round
+budgets to 16, leaves every `next` move as an offer, and waits for the human to
+answer questions. Neither mode changes where a task lands: `a` puts the row on
+the line under the cursor either way, and `L` and `l` remain available. The
+mode is saved with `S`. `L` flashes the new `line:<name>` badge inverted in the
+queue's top-left for one second.
+
+`o` opens a oneshot row: fixed to the aggressive pace, but it must settle
+inside its own row, opening no new rows and dispatching nothing except its
+merge back to the baseline. The picker takes model, effort, window, ttl and
+three typed numeric ceilings -- rounds, uplink fresh tokens with cache
+excluded, and spend only when a cost unit is known from settings, the live
+balance or a rate card. Every ceiling starts at `∞`; `0`, a negative number or
+an infinity word (`∞`, `inf`, `infinity`, `unlimited`, `none`, `-`) mean `∞`.
+Rounds and tokens are positive integers, spend is a positive decimal (up to
+nine fractional places) with its unit, and invalid input is refused and stays
+in the prompt. With infinite ceilings the row finishes by itself or fails on a
+provider or network error; no harness limit interrupts it. Spend is compared
+only in its own unit and never converted.
 - One line belongs to exactly one git repository. A baseline line runs in that
   repository's checkout; a workline cuts its worktree from the same
   repository's HEAD and merges back into its baseline. A superproject line

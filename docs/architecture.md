@@ -193,7 +193,9 @@ ordinary default-line row which fans out again. Rounds can therefore
 ping-pong while the model keeps offering a next move, but only the default
 baseline starts a round; submodule-originated batches are ignored. Merge
 rows stay outside this mechanism: a merge is a git operation hosted on the
-target baseline, not a model continuation (ADR 167).
+target baseline, not a model continuation (ADR 167). A oneshot row is a
+different promise: it dispatches nothing and opens no row at all, except the
+merge back to its baseline (ADR 186).
 
 Below the list is the report of the focused row: its answer, failure reason,
 bills, the line it stands on, or — while it runs — the act it is on, or
@@ -745,9 +747,15 @@ block wear the same kind: two `fix:` offers ask the human to choose between two
 lines the surface draws alike, and the reading keeps the first move of each kind
 and drops the repeats, so the block still offers its other keys (ADR 164). The
 rounds' own hard-limit continuation
-opens a row only from a block that named its gap; a normal answer from a row
-PEARL opened keeps its block as an offer, except for the one-shot dispatch
-continuation (ADR 167).
+opens a row only from a block that named its gap. In `aggressive` flow any
+answer whose block names a move takes its first move into a continuation row
+on the same line, so the loop keeps working without the human; `cautious`
+keeps the block as an offer and waits. A oneshot row never opens another row:
+when its answer still leaves a gap or names a move, the harness appends a
+keep-going instruction and asks again inside the same row until the answer has
+neither, its typed ceiling is reached, or a provider error fails it. The
+one-shot dispatch continuation still takes its named move on the default
+baseline (ADR 167).
 
 ### A row is flat, and a line is a repository, branch and optional worktree
 

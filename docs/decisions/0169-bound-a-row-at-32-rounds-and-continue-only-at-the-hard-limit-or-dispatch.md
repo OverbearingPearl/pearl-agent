@@ -6,6 +6,7 @@ Date: 2026-12-25
 
 Accepted. Amends [129](0129-why-the-round-limit-opens-the-row-the-answer-named-and-why-pearl-s-own-rows-are-drawn-dim.md)
 and clarifies [167](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md).
+Amended by [186](0186-make-aggressive-run-without-a-human-and-let-a-oneshot-row-finish-inside-itself.md).
 
 ## Context
 

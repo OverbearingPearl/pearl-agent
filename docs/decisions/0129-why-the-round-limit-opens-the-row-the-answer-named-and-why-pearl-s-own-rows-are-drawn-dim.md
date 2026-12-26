@@ -4,7 +4,7 @@ Date: 2026-12-20
 
 ## Status
 
-Accepted
+Accepted. Amended by [186](0186-make-aggressive-run-without-a-human-and-let-a-oneshot-row-finish-inside-itself.md).
 
 ## Context
 
