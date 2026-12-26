@@ -13,7 +13,6 @@ use pearl_core::{Node, NodeState};
 use pearl_cost::Cost;
 use pearl_gauge::Charge;
 use ratatui::text::{Line, Span};
-use std::collections::BTreeSet;
 
 /// The spans the curves can cover. The same three the status line's windows
 /// name, in the same order: five minutes, an hour, a day.
@@ -289,23 +288,47 @@ fn state_word(state: NodeState) -> &'static str {
     }
 }
 
+/// One model's billed total, summed per currency: `unit` -> (nano, all
+/// actual). Never one number with someone else's sign.
+#[derive(Default)]
 struct Group {
     cost: Cost,
-    nano: u64,
-    all_actual: bool,
-    unit: Option<String>,
+    by_unit: std::collections::BTreeMap<String, (u64, bool)>,
 }
 
-/// A group that has billed nothing yet has told no lies: `all_actual` starts
-/// true so the first estimated bill is the one that turns it off.
-impl Default for Group {
-    fn default() -> Self {
-        Self {
-            cost: Cost::default(),
-            nano: 0,
-            all_actual: true,
-            unit: None,
+impl Group {
+    fn nano(&self) -> u64 {
+        self.by_unit
+            .values()
+            .fold(0u64, |acc, (nano, _)| acc.saturating_add(*nano))
+    }
+}
+
+/// Fold one price into a per-currency sum.
+pub(super) fn add_to(
+    by_unit: &mut std::collections::BTreeMap<String, (u64, bool)>,
+    price: crate::app::Price<'_>,
+) {
+    let entry = by_unit.entry(price.unit.to_string()).or_insert((0, true));
+    entry.0 = entry.0.saturating_add(price.nano);
+    entry.1 &= price.actual;
+}
+
+/// Say a per-currency sum the one way every surface says it: one currency is
+/// its amount, several are `mixed (N currencies)`, none is an em dash.
+pub(super) fn by_unit_said(by_unit: &std::collections::BTreeMap<String, (u64, bool)>) -> String {
+    let live: Vec<(&str, (u64, bool))> = by_unit
+        .iter()
+        .filter(|(_, (nano, _))| *nano > 0)
+        .map(|(unit, held)| (unit.as_str(), *held))
+        .collect();
+    match live.len() {
+        0 => String::from("—"),
+        1 => {
+            let (unit, (nano, actual)) = live[0];
+            money(nano, actual, unit)
         }
+        n => format!("mixed ({n} currencies)"),
     }
 }
 
@@ -381,10 +404,10 @@ impl App {
         let labels = ["5m", "1h", "24h"];
         std::array::from_fn(|i| {
             let window = &windows[i];
-            let text = if !window.any || !window.priced || window.nano == 0 {
+            let text = if !window.any || !window.priced || window.nano() == 0 {
                 String::from("—")
             } else {
-                money(window.nano, window.all_actual, window.unit.as_deref())
+                window.say()
             };
             (labels[i], text)
         })
@@ -414,17 +437,13 @@ impl App {
             let group = groups.entry(key).or_default();
             group.cost.add(charge.cost);
             if let Some(price) = self.price_charge(charge, &ctx) {
-                group.nano = group.nano.saturating_add(price.nano);
-                group.all_actual &= price.actual;
-                if let Some(unit) = price.unit {
-                    group.unit = Some(unit.to_string());
-                }
+                add_to(&mut group.by_unit, price);
             }
         }
         let mut groups: Vec<(String, Group)> = groups.into_iter().collect();
         groups.sort_by(|a, b| {
-            b.1.nano
-                .cmp(&a.1.nano)
+            b.1.nano()
+                .cmp(&a.1.nano())
                 .then_with(|| b.1.cost.rounds.cmp(&a.1.cost.rounds))
         });
         let mut recent: Vec<Charge> = charges.clone();
@@ -491,38 +510,22 @@ impl App {
     }
 
     fn priced_total(&self, data: &Board) -> String {
-        let mut nano = 0u64;
-        let mut all_actual = true;
-        let mut any = false;
-        let mut units: BTreeSet<String> = BTreeSet::new();
+        let mut by_unit: std::collections::BTreeMap<String, (u64, bool)> =
+            std::collections::BTreeMap::new();
         let ctx = PriceContext {
             house: data.house.clone(),
             model: data.model.clone(),
         };
         for charge in &data.charges {
             if let Some(price) = self.price_charge(charge, &ctx) {
-                any = true;
-                nano = nano.saturating_add(price.nano);
-                all_actual &= price.actual;
-                units.insert(price.unit.unwrap_or("USD").to_string());
+                add_to(&mut by_unit, price);
             }
         }
-        if !any || nano == 0 {
-            String::from("—")
-        } else if units.len() == 1 {
-            let unit = units.iter().next().map(String::as_str);
-            money(nano, all_actual, unit)
-        } else {
-            format!("mixed ({} currencies)", units.len())
-        }
+        by_unit_said(&by_unit)
     }
 
     fn group_price(group: &Group) -> String {
-        if group.nano == 0 {
-            String::from("—")
-        } else {
-            money(group.nano, group.all_actual, group.unit.as_deref())
-        }
+        by_unit_said(&group.by_unit)
     }
 
     fn spend_card(&self, data: &Board, inner: usize) -> Card {
@@ -594,7 +597,7 @@ impl App {
             Span::styled(format!("spend · last {span_label}"), style::dim()),
             Span::styled(
                 if peak > 0 {
-                    format!("   peak {}", money(peak, false, Some(&data.currency)))
+                    format!("   peak {}", money(peak, false, &data.currency))
                 } else {
                     String::new()
                 },
@@ -1162,9 +1165,12 @@ fn state_index(state: NodeState) -> usize {
     }
 }
 
-pub(super) fn money(nano: u64, actual: bool, unit: Option<&str>) -> String {
+/// One amount and its unit as the surface spells it: `pearl_price::money`
+/// picks the sign for a currency and writes credits bare. The unit is always
+/// known -- an invoice the vendor reported is USD, an estimate carries its
+/// card's currency -- so nothing here guesses one.
+pub(super) fn money(nano: u64, actual: bool, unit: &str) -> String {
     let amount = format!("{}", nano as f64 / 1e9);
-    let unit = unit.unwrap_or("USD");
     let said = pearl_price::money(&amount, unit);
     if actual { said } else { format!("≈{said}") }
 }

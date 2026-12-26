@@ -1020,7 +1020,7 @@ impl CardIndex {
 pub(crate) struct Price<'a> {
     pub(crate) nano: u64,
     pub(crate) actual: bool,
-    pub(crate) unit: Option<&'a str>,
+    pub(crate) unit: &'a str,
 }
 
 impl Price<'_> {
@@ -1061,9 +1061,7 @@ struct SpendCache {
 pub(crate) struct WindowSpend {
     pub(crate) any: bool,
     pub(crate) priced: bool,
-    pub(crate) nano: u64,
-    pub(crate) all_actual: bool,
-    pub(crate) unit: Option<String>,
+    pub(crate) by_unit: std::collections::BTreeMap<String, (u64, bool)>,
 }
 
 impl Default for WindowSpend {
@@ -1071,9 +1069,7 @@ impl Default for WindowSpend {
         Self {
             any: false,
             priced: true,
-            nano: 0,
-            all_actual: true,
-            unit: None,
+            by_unit: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -1082,17 +1078,19 @@ impl WindowSpend {
     fn add(&mut self, price: Option<Price<'_>>) {
         self.any = true;
         match price {
-            Some(price) => {
-                self.nano = self.nano.saturating_add(price.nano);
-                if !price.actual {
-                    self.all_actual = false;
-                    if self.unit.is_none() {
-                        self.unit = price.unit.map(str::to_owned);
-                    }
-                }
-            }
+            Some(price) => telemetry::add_to(&mut self.by_unit, price),
             None => self.priced = false,
         }
+    }
+
+    pub(crate) fn nano(&self) -> u64 {
+        self.by_unit
+            .values()
+            .fold(0u64, |acc, (nano, _)| acc.saturating_add(*nano))
+    }
+
+    pub(crate) fn say(&self) -> String {
+        telemetry::by_unit_said(&self.by_unit)
     }
 }
 
@@ -1806,7 +1804,7 @@ impl App {
             return Some(Price {
                 nano: actual,
                 actual: true,
-                unit: None,
+                unit: "USD",
             });
         }
         let billed_house = house.unwrap_or(&ctx.house);
@@ -1816,7 +1814,7 @@ impl App {
         Some(Price {
             nano,
             actual: false,
-            unit: Some(card.currency.as_str()),
+            unit: card.currency.as_str(),
         })
     }
 
@@ -1853,45 +1851,28 @@ impl App {
     /// One task's price: the sum of what its rounds cost, or nothing when one
     /// of its billed rounds cannot be priced. The price is summed before it is
     /// spelled, so the row reads one number rather than adding up strings.
-    pub(crate) fn price_node<'a>(
-        &'a self,
-        node: &pearl_core::Node,
-        ctx: &PriceContext,
-    ) -> Option<Price<'a>> {
-        let mut nano = 0u64;
-        let mut all_actual = true;
-        let mut unit: Option<&str> = None;
-        let mut any = false;
-        for bill in &node.bills {
-            if bill.cost.rounds == 0 {
-                continue;
-            }
-            let price = self.price_bill(bill, ctx)?;
-            any = true;
-            nano = nano.saturating_add(price.nano);
-            if !price.actual {
-                all_actual = false;
-                if unit.is_none() {
-                    unit = price.unit;
-                }
-            }
-        }
-        if !any || nano == 0 {
-            return None;
-        }
-        Some(Price {
-            nano,
-            actual: all_actual,
-            unit,
-        })
-    }
-
+    /// A task row's spend, summed per currency: charges in different units
+    /// are never added into one number, they read as `mixed (N currencies)`,
+    /// the same spelling the status line uses.
     pub(crate) fn node_money_with(
         &self,
         node: &pearl_core::Node,
         ctx: &PriceContext,
     ) -> Option<String> {
-        self.price_node(node, ctx).map(|price| price.say())
+        let mut by_unit: std::collections::BTreeMap<String, (u64, bool)> =
+            std::collections::BTreeMap::new();
+        for bill in &node.bills {
+            if bill.cost.rounds == 0 {
+                continue;
+            }
+            let price = self.price_bill(bill, ctx)?;
+            telemetry::add_to(&mut by_unit, price);
+        }
+        if by_unit.values().all(|(nano, _)| *nano == 0) {
+            None
+        } else {
+            Some(telemetry::by_unit_said(&by_unit))
+        }
     }
 
     /// The balance as one status item, or nothing for a house that has no
@@ -1972,34 +1953,22 @@ impl App {
     pub(crate) fn spend_items_for(&self, now: i64, ctx: &PriceContext) -> Vec<String> {
         let names = ["5m", "1h", "1d"];
         let windows = self.spend_windows(now, ctx);
-        let mut groups: Vec<(String, u64, bool, Option<String>)> = Vec::new();
+        let mut groups: Vec<(String, String)> = Vec::new();
         for (name, window) in names.into_iter().zip(windows) {
-            if !window.any || !window.priced || window.nano == 0 {
+            if !window.any || !window.priced || window.nano() == 0 {
                 continue;
             }
-            if let Some((label, _, _, _)) = groups
-                .iter_mut()
-                .find(|(_, held, actual, _)| *held == window.nano && *actual == window.all_actual)
-            {
+            let said = window.say();
+            if let Some((label, _)) = groups.iter_mut().find(|(_, held)| *held == said) {
                 label.push('/');
                 label.push_str(name);
             } else {
-                groups.push((
-                    name.to_string(),
-                    window.nano,
-                    window.all_actual,
-                    window.unit,
-                ));
+                groups.push((name.to_string(), said));
             }
         }
         groups
             .into_iter()
-            .map(|(label, nano, all_actual, unit)| {
-                format!(
-                    "{label}{}",
-                    telemetry::money(nano, all_actual, unit.as_deref())
-                )
-            })
+            .map(|(label, said)| format!("{label}{said}"))
             .collect()
     }
 
