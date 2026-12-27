@@ -414,6 +414,10 @@ fn next_moves_show_at_report_bottom_only_when_the_answer_offered_them() {
         drawn.contains("next") && drawn.contains("tighten it"),
         "moves missing at report bottom:\n{drawn}"
     );
+    assert!(
+        drawn.contains("polish"),
+        "the gap the block named is not drawn:\n{drawn}"
+    );
     let plain = Queue::new();
     let (id, _) = plain.append("task");
     plain.start(id).unwrap();
