@@ -1052,7 +1052,12 @@ impl App {
                 .queue
                 .line(node.id)
                 .is_some_and(|line| line.is_baseline());
-            let badge = crate::view::badge_of(node, self.queue.guarded(node.id), on_baseline);
+            let landed = self
+                .queue
+                .line(node.id)
+                .is_some_and(|line| self.queue.merged_line(line.id));
+            let badge =
+                crate::view::badge_of(node, self.queue.guarded(node.id), on_baseline, landed);
             let title = pearl_core::one_line(&node.title);
             card.push(Line::from(vec![
                 Span::styled(format!("{badge} "), state_style(node.state)),

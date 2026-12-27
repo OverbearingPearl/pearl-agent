@@ -344,6 +344,7 @@ pub struct ViewRows<'a> {
     tree: &'a Tree,
     ids: Vec<NodeId>,
     line_by_id: std::collections::HashMap<NodeId, &'a Line>,
+    merged: std::collections::HashSet<NodeId>,
 }
 
 impl<'a> ViewRows<'a> {
@@ -441,6 +442,12 @@ impl<'a> ViewRows<'a> {
         self.tree.lines.len() > 1
     }
 
+    /// Whether a merge row that settled Done names `line` as its source: that
+    /// line's commit is already in the baseline.
+    pub fn merged_line(&self, line: NodeId) -> bool {
+        self.merged.contains(&line)
+    }
+
     pub fn line(&self, id: NodeId) -> Option<&'a Line> {
         let at = self.tree.nodes.get(&id)?.line.or(self.tree.default_line)?;
         if self.tree.lines.len() <= 1 {
@@ -529,10 +536,12 @@ impl Queue {
         } else {
             tree.lines.iter().map(|line| (line.id, line)).collect()
         };
+        let merged = tree.merged_lines();
         read(ViewRows {
             tree,
             ids,
             line_by_id,
+            merged,
         })
     }
 
@@ -682,6 +691,11 @@ impl Queue {
     /// One line by id.
     pub fn line(&self, id: NodeId) -> Option<Line> {
         self.tree().lines.iter().find(|line| line.id == id).cloned()
+    }
+
+    /// Whether a merge row that settled Done names `line` as its source.
+    pub fn merged_line(&self, line: NodeId) -> bool {
+        self.tree().merged_lines().contains(&line)
     }
 
     /// Whether a fixed work line with this id exists, without copying it.
@@ -2876,6 +2890,17 @@ impl Tree {
     /// Whether a line still has a merge row that has not settled.
     fn has_unsettled_merge_for(&self, line: NodeId) -> bool {
         self.merge_row_for(line).is_some()
+    }
+
+    /// The work lines whose commit already landed in the baseline: a merge row
+    /// naming the line settled Done. A resolve row never counts, and a failed
+    /// or waiting merge leaves the line unmerged.
+    fn merged_lines(&self) -> std::collections::HashSet<NodeId> {
+        self.nodes
+            .values()
+            .filter(|node| node.state == NodeState::Done && !node.resolve)
+            .filter_map(|node| node.merge_of)
+            .collect()
     }
 
     /// The newest unsettled merge row for `line`.
