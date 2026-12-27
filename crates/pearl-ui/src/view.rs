@@ -76,26 +76,34 @@ pub const COMMITTED: &str = "⏏";
 /// `⏏` says a commit exists on a branch; it does not say the branch reached the
 /// baseline, and on the baseline itself the commit is already there -- the
 /// eject promised a second step that never comes. `⤓` is that commit landed on
-/// the bar: a row that committed on a baseline, and a merge row that settled
-/// Done (its result names the commit that landed). A workline's committed row
-/// keeps `⏏`, because that line's work still waits for its merge. U+2913 is
-/// East Asian Neutral like every badge and one cell wide in any terminal.
+/// the bar: a row that committed on a baseline, a workline row whose line's
+/// merge row settled Done (so its commit is in the baseline), and a merge row
+/// that settled Done (its result names the commit that landed). A workline
+/// whose merge is still waiting or failed keeps `⏏`. U+2913 is East Asian
+/// Neutral like every badge and one cell wide in any terminal.
 pub const LANDED: &str = "⤓";
 
 /// The badge for the facts a row states: its state, whether the human has held
-/// it, and whether the row's line is a baseline. A queued row that no one will
-/// pick up must not wear the badge of one that will, so the second fact is read
-/// here rather than written on the row as a trailing remark. A commit is only
-/// `⏏` on a workline: on a baseline it is `⤓` the moment it exists, and a merge
-/// row that settled Done is `⤓` whatever line hosts it.
-pub fn badge_of(node: &pearl_core::Node, guarded: bool, on_baseline: bool) -> &'static str {
+/// it, whether the row's line is a baseline, and whether that line's merge
+/// already landed in the baseline. A queued row that no one will pick up must
+/// not wear the badge of one that will, so the second fact is read here rather
+/// than written on the row as a trailing remark. A commit is `⏏` until it
+/// reaches the baseline: on a baseline it is `⤓` the moment it exists, on a
+/// workline it becomes `⤓` once a merge row naming that line settled Done, and
+/// a merge row that settled Done is `⤓` whatever line hosts it.
+pub fn badge_of(
+    node: &pearl_core::Node,
+    guarded: bool,
+    on_baseline: bool,
+    landed: bool,
+) -> &'static str {
     match (node.state, guarded) {
         (NodeState::Queued, true) => HELD,
         (NodeState::Done, _) if node.merge_of.is_some() => LANDED,
         (NodeState::Done | NodeState::Failed, _)
             if node.merge_of.is_none() && node.commits.unwrap_or(0) > 0 =>
         {
-            if on_baseline {
+            if on_baseline || landed {
                 LANDED
             } else {
                 COMMITTED
@@ -1275,7 +1283,17 @@ fn list_rows_in(view: &ViewRows, width: usize, money: Money<'_>) -> Vec<RowView>
     view.nodes()
         .map(|node| {
             let on_baseline = view.line_of(node).is_some_and(|line| line.is_baseline());
-            row_view(node, width, focus, money(node).as_deref(), on_baseline)
+            let landed = view
+                .line_of(node)
+                .is_some_and(|line| view.merged_line(line.id));
+            row_view(
+                node,
+                width,
+                focus,
+                money(node).as_deref(),
+                on_baseline,
+                landed,
+            )
         })
         .collect()
 }
@@ -1321,6 +1339,10 @@ pub struct Listed {
     versions: Vec<u64>,
     clocks: Vec<u64>,
     rows: std::sync::Arc<Vec<std::sync::Arc<DrawnRow>>>,
+    /// Per-row `landed` reading: whether the row's workline already has a
+    /// Done merge row. A merge landing moves that row and nothing else in the
+    /// tree, so the fast path has to compare this itself.
+    merged: Vec<bool>,
     text: std::cell::RefCell<Option<std::sync::Arc<String>>>,
     /// The rate snapshot and the selected house/model fallback the rows were
     /// priced against. A row key folds these, and the fast path checks them,
@@ -1368,7 +1390,13 @@ fn row_key(
     hash = fold_id(hash, node.id);
     let at_focus = Some(node.id) == focus;
     let on_baseline = view.line_of(node).is_some_and(|line| line.is_baseline());
-    hash = fold(hash, badge_of(node, node.held, on_baseline).as_bytes());
+    let landed = view
+        .line_of(node)
+        .is_some_and(|line| view.merged_line(line.id));
+    hash = fold(
+        hash,
+        badge_of(node, node.held, on_baseline, landed).as_bytes(),
+    );
     hash = fold(
         hash,
         &[
@@ -1461,7 +1489,7 @@ fn shown(app: &App, width: usize) -> Shown {
             && listed.model == ctx.model
     });
     let (running_count, waiting_count) = queue.queue_counts();
-    let (ids, keys, versions, clocks, rows, focus_row, focus_line, line_stats) = queue
+    let (ids, keys, versions, clocks, merged, rows, focus_row, focus_line, line_stats) = queue
         .with_view_rows(|view| {
             let focus = view.focus_in(scope);
             let focus_line = view.focus_line_in(scope);
@@ -1470,6 +1498,7 @@ fn shown(app: &App, width: usize) -> Shown {
             let mut keys = Vec::with_capacity(nodes_len);
             let mut versions = Vec::with_capacity(nodes_len);
             let mut clocks = Vec::with_capacity(nodes_len);
+            let mut merged = Vec::with_capacity(nodes_len);
             let mut rows: Vec<std::sync::Arc<DrawnRow>> = Vec::with_capacity(nodes_len);
             let mut line_stats: std::collections::HashMap<
                 pearl_core::NodeId,
@@ -1481,6 +1510,9 @@ fn shown(app: &App, width: usize) -> Shown {
                 if at_focus {
                     focus_row = Some(at);
                 }
+                let landed = view
+                    .line_of(node)
+                    .is_some_and(|line| view.merged_line(line.id));
                 let worked_secs = if node.state == NodeState::Running {
                     node.worked_ms().div_euclid(1_000)
                 } else {
@@ -1493,6 +1525,7 @@ fn shown(app: &App, width: usize) -> Shown {
                     (listed.ids.get(at) == Some(&node.id)
                         && listed.versions.get(at) == Some(&node.list_version)
                         && listed.clocks.get(at) == Some(&worked_secs)
+                        && listed.merged.get(at) == Some(&landed)
                         && old.focused == at_focus)
                         .then(|| (listed.keys[at], std::sync::Arc::clone(old)))
                 });
@@ -1553,10 +1586,11 @@ fn shown(app: &App, width: usize) -> Shown {
                 keys.push(key);
                 versions.push(node.list_version);
                 clocks.push(worked_secs);
+                merged.push(landed);
                 rows.push(drawn);
             }
             (
-                ids, keys, versions, clocks, rows, focus_row, focus_line, line_stats,
+                ids, keys, versions, clocks, merged, rows, focus_row, focus_line, line_stats,
             )
         });
     let rows = std::sync::Arc::new(rows);
@@ -1570,6 +1604,7 @@ fn shown(app: &App, width: usize) -> Shown {
         keys,
         versions,
         clocks,
+        merged,
         rows: std::sync::Arc::clone(&rows),
         text: std::cell::RefCell::new(None),
         cards_epoch,
@@ -1625,7 +1660,10 @@ fn drawn_row(
     money: Option<&str>,
 ) -> DrawnRow {
     let on_baseline = view.line_of(node).is_some_and(|line| line.is_baseline());
-    let row = row_view(node, width, focus, money, on_baseline);
+    let landed = view
+        .line_of(node)
+        .is_some_and(|line| view.merged_line(line.id));
+    let row = row_view(node, width, focus, money, on_baseline, landed);
     let at_focus = Some(node.id) == focus;
     let base = if at_focus {
         crate::style::cursor()
@@ -1694,6 +1732,7 @@ fn row_view(
     focus: Option<pearl_core::NodeId>,
     money: Option<&str>,
     on_baseline: bool,
+    landed: bool,
 ) -> RowView {
     // The cursor cell is the only mark gutter: there is no `*` column, and
     // the cursor keeps column 0 whether it stands on a line header or on a
@@ -1707,7 +1746,7 @@ fn row_view(
         String::from("  ")
     };
     let hang = format!("{cursor}  ↳ ");
-    let badge = badge_of(node, node.held, on_baseline);
+    let badge = badge_of(node, node.held, on_baseline, landed);
     let head_of_row = if badge.is_empty() {
         hang.clone()
     } else {
@@ -2281,19 +2320,24 @@ mod tests {
     }
 
     #[test]
-    fn a_commit_is_landed_on_a_baseline_and_committed_on_a_workline() {
+    fn a_commit_lands_on_a_baseline_or_a_merged_workline_and_waits_on_a_workline() {
         let mut node = pearl_core::Node::new(pearl_core::NodeId::new(), None, "row");
         node.state = NodeState::Done;
         node.commits = Some(1);
-        assert_eq!(badge_of(&node, false, true), LANDED);
-        assert_eq!(badge_of(&node, false, false), COMMITTED);
+        assert_eq!(badge_of(&node, false, true, false), LANDED);
+        assert_eq!(badge_of(&node, false, false, false), COMMITTED);
+        // A workline whose merge row settled Done shows its commit landed.
+        assert_eq!(badge_of(&node, false, false, true), LANDED);
         let mut merge = node.clone();
         merge.merge_of = Some(pearl_core::NodeId::new());
-        assert_eq!(badge_of(&merge, false, true), LANDED);
+        assert_eq!(badge_of(&merge, false, true, false), LANDED);
         merge.state = NodeState::Failed;
-        assert_eq!(badge_of(&merge, false, true), badge(NodeState::Failed));
+        assert_eq!(
+            badge_of(&merge, false, true, false),
+            badge(NodeState::Failed)
+        );
         node.commits = None;
         node.changed = Some(1);
-        assert_eq!(badge_of(&node, false, true), CHANGED);
+        assert_eq!(badge_of(&node, false, true, false), CHANGED);
     }
 }

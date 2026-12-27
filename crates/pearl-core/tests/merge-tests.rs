@@ -403,3 +403,34 @@ fn given_multiple_names_for_one_submodule_repository_when_a_baseline_is_ensured_
         .count();
     assert_eq!(baselines, 1);
 }
+
+#[test]
+fn given_a_workline_whose_merge_settled_done_when_the_view_reads_it_then_the_line_is_merged() {
+    let (q, line, row) = with_linked_line();
+    q.start(row).unwrap();
+    q.complete(row, "done").unwrap();
+    assert!(
+        !q.merged_line(line),
+        "a workline without a merge row is not in the baseline"
+    );
+    assert!(q.request_merge(line));
+    let merge = q.merge_row_for(line).unwrap();
+    q.with_view_rows(|view| {
+        assert!(
+            !view.merged_line(line),
+            "a waiting merge row has not landed yet"
+        );
+    });
+    q.start(merge).unwrap();
+    q.complete(merge, "merged").unwrap();
+    assert!(
+        q.merged_line(line),
+        "a Done merge row puts the line's commit in the baseline"
+    );
+    q.with_view_rows(|view| {
+        assert!(
+            view.merged_line(line),
+            "the borrowed view reports the same landing"
+        );
+    });
+}
