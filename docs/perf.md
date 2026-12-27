@@ -377,3 +377,98 @@ settle; the baseline file at the start of the pass was such a cold read
 The JSONL format did not change in this pass: the live log stayed append-only
 at 441,908,998 bytes (46,168 lines), with an 8,037,421-byte index and a
 123,901-byte state journal (94 lines).
+
+## 9. Post-`v0.18.0` pass: the aggressive chain and the reopen footprint
+
+### Diagnosis
+
+The report was that solving had slowed down, token spend had grown, RSS had
+grown, and the aggressive flow no longer felt like YOLO. Measurement confirmed
+the regression and located it in the aggressive change, not in `oneshot`:
+
+- A 447 MB frozen copy of the live log held 72,431 records and 14,681 bills
+  across 706 rows. `python3 scripts/token-cost.py` read 369,342,220 tokens
+  (358,216,431 prompt up, 92.7% cached; 11,125,789 answer down), 20.8 rounds
+  per row, mean TTFT 4,523 ms and TPOT 4.94 ms/token. Per-round model latency
+  was not the regression.
+- ADR 187 measured five naturally finished aggressive rows at a median of 23
+  rounds and 624k uplink tokens against 22 rounds and 400k at the baseline;
+  the aggressive change `1d849dcc` moved the median row from 400k to 751k
+  prompt tokens and from 22 to 32 rounds while per-round cost rose about 3%.
+  More rounds and larger contexts, not a slower model, made tasks take longer
+  and cost more.
+- `oneshot` was not the cause. The live snapshot held no oneshot rows, and
+  the feature adds an optional node field and a picker page rather than log
+  or per-round work.
+- The YOLO regression was real too. `7bc019b1` restored the soft nudge and
+  removed aggressive continuation, so every ordinary answer became an offer
+  and waited for a human. ADR 188 (`e6304d2e`, `7f92b6c9`) restored the
+  self-opening chain under a budget of 32 rounds or 400,000 uplink tokens, but
+  the continuation test OR-ed `hit_ceiling` into the condition: an aggressive
+  row at 32/32 could still reopen a row after its chain had spent the budget.
+  This pass makes aggressive continue only while `chain_open`; cautious keeps
+  `hit_ceiling`; dispatch continuations stay unconditional; and the status
+  line names the chain contract instead of telling the model the human starts
+  every move.
+- The RSS growth sat in shared plumbing rather than `oneshot`: every store
+  read cloned the 12.9 MB index and decoded record owners, restore collected
+  the whole run into a `Vec<Entry>` and copied it again into reports, gauge
+  seeding took the lock once per bill and scanned the ledger three times for
+  its windows, the dashboard cloned and sorted the whole charge vector every
+  frame, and the bill seed read all 14,656 bill strings into a `Vec<String>`
+  before parsing them into a second `Vec<Bill>`.
+
+### Changes
+
+| Commit | Change |
+|---|---|
+| `e869c5bd` | Stop the hard ceiling from bypassing the aggressive chain budget; update the aggressive status line |
+| `e12fff4d` | Borrow line metadata instead of cloning the log index; read records by byte place |
+| `a8e8808d` | Stream restore reports directly into the queue instead of copying a run |
+| `c9c17d94` | Seed the gauge under one lock and scan the ledger once; keep the dashboard's recent six indices |
+| `52fc3686` | Count a token estimate once and report which folded results changed |
+| `6086a046` | Weigh a folded request once and skip the post-fold string scan |
+| `1c85dee1` | Keep the test-only fold helper out of release builds |
+| `5cd2cb77` | Stream bill records and seed the gauge in 512-bill chunks, moving house and model strings |
+
+### Measurements
+
+Same-dependency A/B: baseline at `6cd5b1c9` (release build with the same
+`pearl-tui`/`pearl-input` rev) against the final build, both launched through a
+140x32 PTY with the same 447 MB log and 408 KB state journal.
+
+| Metric | Baseline | Final | Change |
+|---|---:|---:|---:|
+| Reopen steady RSS (2.5 s probe) | 69,280 KB | 52,768 KB | **-23.8%** |
+| Reopen peak RSS (2.5 s probe) | 71,840 KB | 52,784 KB | **-26.5%** |
+| Reopen RSS, startup bench (median of 3) | 69,248 KB | 52,304 KB | **-24.5%** |
+| Cold / warm RSS | 9,296 / 9,312 KB | 9,248 / 9,328 KB | unchanged |
+| Reopen first byte | 22.1 ms | 21.7 ms | within noise |
+| Reopen frame | 248.5 ms | 252.5 ms | within noise on shared host |
+| Cold first / frame | 17.5 / 117.9 ms | 17.3 / 117.2 ms | within noise |
+| Open handles | 17 | 17 | unchanged |
+| `make test` | 956 passed | 960 passed, 14.702 s | green |
+| `make lint` | 0 warnings | 0 warnings | green |
+| `make perf-check` | pass | pass | all budgets met |
+| `make size` | 56,825 significant lines | 57,100 significant lines | +275 (tests and chain budget) |
+
+The host was shared (load 5-13) during these runs, so startup timings drifted
+between rounds; the RSS readings were deterministic. Five alternating runs of
+the compiled bench binaries put every hot-path benchmark within noise:
+
+| Bench | Baseline | Final | Change |
+|---|---:|---:|---:|
+| `queue_place_request` | 348.5 ns | 349.0 ns | +0.1% |
+| `runner_replay_history` | 19,488.3 ns | 19,195.2 ns | -1.5% |
+| `surface_feed_publish` | 14,928.5 ns | 15,052.8 ns | +0.8% |
+| `surface_key_to_screen` | 37,573.6 ns | 37,563.9 ns | 0.0% |
+| `surface_ledger_screen` | 54,289.6 ns | 52,966.7 ns | -2.4% |
+| `surface_report_lines` | 6,443.1 ns | 6,428.5 ns | -0.2% |
+| `surface_spend_exact` | 248,332.6 ns | 249,270.8 ns | +0.4% |
+
+The non-functional gain is in the reopen path and the removed copies, and in
+the chain budget that keeps extra rounds from being spent. No new model row
+was run for this pass, so the token reading is the diagnosis above rather
+than a fresh after-number: the chain budget and the hard-ceiling fix bound the
+next aggressive chain to 32 rounds or 400,000 uplink tokens, and the status
+wording no longer contradicts that handover.
