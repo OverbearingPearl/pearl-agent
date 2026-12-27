@@ -3064,14 +3064,15 @@ impl<P: Provider + Sync> Runner<P> {
         self.store.in_topic(self.topic.clone());
         self.store.in_task(Some(id.to_string()));
         // A oneshot row settles inside itself at its own pace: no soft nudge
-        // to conclude and no hard limit unless the human set one. An aggressive
-        // row keeps the 32-round handover but drops the soft "start concluding"
-        // nudge, because the loop -- not the human -- turns its next move into
-        // the next row. Cautious keeps the half budgets and the offered move.
+        // to conclude and no hard limit unless the human set one. An ordinary
+        // aggressive row keeps the soft "start concluding" nudge and the
+        // 32-round handover: without the nudge the row spends its last rounds
+        // unbidden, and the handover is what turns the ceiling's move into the
+        // next row. Cautious keeps the half budgets and the offered move.
         let (round_soft, round_hard) = match &self.row_oneshot {
             Some(oneshot) => (usize::MAX, oneshot.rounds.unwrap_or(usize::MAX)),
             None => match self.settings.flow() {
-                pearl_settings::Flow::Aggressive => (usize::MAX, ROUND_HARD),
+                pearl_settings::Flow::Aggressive => (ROUND_SOFT, ROUND_HARD),
                 pearl_settings::Flow::Cautious => (ROUND_SOFT / 2, ROUND_HARD / 2),
             },
         };
@@ -3211,7 +3212,7 @@ impl<P: Provider + Sync> Runner<P> {
                 );
             } else if self.settings.flow() == pearl_settings::Flow::Aggressive {
                 status.push_str(
-                    " | aggressive: do not hand the decision back to the human; if the task is unfinished, end with a ```next block naming the first move and the loop opens the next row itself",
+                    " | aggressive: do not hand the decision back to the human; decide from what you have and keep going, and end with a ```next block naming the first move so the human can start it",
                 );
             }
             request_messages.push(ChatMessage::new(Role::User, status));
@@ -3850,16 +3851,17 @@ impl<P: Provider + Sync> Runner<P> {
                 self.queue.complete(id, words.trim().to_string())?;
                 return Ok(RowStep::Ran(id));
             }
-            // ADR 129/186: aggressive turns any answer's first next move into
-            // the next row on the same line, so the loop -- not the human --
-            // keeps the work moving. Cautious still turns only a hard-limit
-            // move into a row and leaves ordinary moves as offers. ADR 167
-            // keeps the one-shot dispatch continuation: its answer names the
-            // submodule round it wants, and that move opens one ordinary row.
+            // ADR 129/186: only the row that hit the hard limit turns its
+            // first move into the next row on the same line, so the row stops
+            // at its ceiling and the loop, not the human, still keeps the work
+            // moving. An ordinary answer -- in any flow, aggressive included --
+            // leaves its moves as offers, because a row per ordinary answer is
+            // what spent the rounds and the tokens. ADR 167 keeps the one-shot
+            // dispatch continuation: its answer names the submodule round it
+            // wants, and that move opens one ordinary row.
             let dispatch_continuation = self.queue.get(id).is_some_and(|n| n.dispatch_continuation);
-            let aggressive = self.settings.flow() == pearl_settings::Flow::Aggressive;
             let hit_ceiling = base_rounds.saturating_add(rounds) >= round_hard;
-            let next_move = (aggressive || hit_ceiling || dispatch_continuation)
+            let next_move = (hit_ceiling || dispatch_continuation)
                 .then(|| offer.moves.first().map(|mv| mv.said.clone()))
                 .flatten();
             if let Some(the_move) = next_move {

@@ -1,7 +1,8 @@
-//! Stories for round budgets, PEARL-opened rows and oneshot rows: aggressive
-//! turns an answer's next move into the next row on its own, cautious still
-//! offers it, and a oneshot row keeps working inside itself until it finishes
-//! or reaches a ceiling the human set.
+//! Stories for round budgets, PEARL-opened rows and oneshot rows: an ordinary
+//! answer in either flow leaves its next move as an offer, only the hard limit
+//! or a dispatch continuation turns that move into the next row, and a oneshot
+//! row keeps working inside itself until it finishes or reaches a ceiling the
+//! human set.
 
 use pearl_core::node::Oneshot;
 use pearl_core::{NodeState, Position, Queue, Request};
@@ -198,7 +199,7 @@ async fn given_a_row_pearl_opened_in_cautious_mode_when_its_answer_names_a_move_
 }
 
 #[tokio::test]
-async fn given_a_row_pearl_opened_in_aggressive_mode_when_its_answer_names_a_move_then_the_loop_opens_the_next_row()
+async fn given_a_row_pearl_opened_in_aggressive_mode_when_its_answer_names_a_move_then_the_move_stays_an_offer()
  {
     let dir = TempDir::new().unwrap();
     let mut a = runner(
@@ -217,33 +218,27 @@ async fn given_a_row_pearl_opened_in_aggressive_mode_when_its_answer_names_a_mov
 
     let row = a.queue.get(ours).unwrap();
     assert_eq!(row.state, NodeState::Done);
-    let nodes = a.queue.all_nodes();
     assert_eq!(
-        nodes.len(),
-        3,
-        "aggressive did not turn the answer's next move into the next row"
+        a.queue.all_nodes().len(),
+        2,
+        "an ordinary aggressive answer started another row before the hard limit"
     );
     assert!(
-        !row.result.unwrap_or_default().contains("```next"),
-        "the move was left in the completed answer"
+        row.result.unwrap_or_default().contains("```next"),
+        "the move was taken out of an answer that still had to offer it"
     );
-    let next = nodes
-        .iter()
-        .find(|node| node.id != mine && node.id != ours)
-        .expect("the continuation row");
-    assert_eq!(next.state, NodeState::Queued);
-    assert!(
-        next.title.contains("do the thing"),
-        "the continuation title should carry the move, got {:?}",
-        next.title
+    assert_eq!(
+        row.bills.len(),
+        1,
+        "the row kept working after its answer offered the move"
     );
 }
 
 /// The human's clue was that thinking effort was raised to max. Effort
-/// changes how long the model thinks, not whether the loop stops: at max it
-/// still turns the answer's next move into the next row with no human.
+/// changes how long the model thinks, not when the loop hands the row back:
+/// at max an aggressive answer still offers its next move like any other.
 #[tokio::test]
-async fn given_an_aggressive_row_at_max_effort_when_its_answer_names_a_move_then_the_loop_still_opens_the_next_row()
+async fn given_an_aggressive_row_at_max_effort_when_its_answer_names_a_move_then_the_move_stays_an_offer()
  {
     let dir = TempDir::new().unwrap();
     let settings = Settings::new("mock");
@@ -268,17 +263,16 @@ async fn given_an_aggressive_row_at_max_effort_when_its_answer_names_a_move_then
 
     a.step().await.unwrap();
 
-    let nodes = a.queue.all_nodes();
+    let row = a.queue.get(ours).unwrap();
     assert_eq!(
-        nodes.len(),
-        3,
-        "max effort stopped aggressive from opening the next row"
+        a.queue.all_nodes().len(),
+        2,
+        "max effort made an ordinary aggressive answer open the next row"
     );
-    let next = nodes
-        .iter()
-        .find(|node| node.id != mine && node.id != ours)
-        .expect("the continuation row");
-    assert_eq!(next.state, NodeState::Queued);
+    assert!(
+        row.result.unwrap_or_default().contains("```next"),
+        "the move was taken out of an answer that still had to offer it"
+    );
 }
 
 #[tokio::test]

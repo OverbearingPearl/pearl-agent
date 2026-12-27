@@ -58,7 +58,7 @@ DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
 `●运行 ▶排队 ○等待` 数量与独立颜色，行首 `❯ ▾ ⎂ line:名字` 同色；选择器不再保留 `*` 列。
 
 - `a`：在光标所在的工作线添加任务（光标停在任务行上时插在该行之后；停在行首时归入该线）；`i` 插到列表最前；`o` 打开 oneshot 选择器（模型、推理强度、上下文窗口、ttl，以及按真实数值输入的轮数、上行 fresh token（不含 cache）与费用上限——只有知道费用单位时才显示费用上限；默认均为 `∞`，flow 固定为 aggressive，选完再写任务）。
-- `aggressive`（默认）无需人工：每个回答的 `next` 第一个动作会自动在同一行开 continuation 行，`ask` / `request_image` 也自行决定；oneshot 行则始终在本行内完成、不新开行（回 baseline 的 merge 除外），只受用户输入的轮数、fresh token 与费用上限约束；`cautious` 仍把动作留作提议并等待人工。
+- `aggressive`（默认）无需人工：`ask` / `request_image` 由本行自行决定，第 16 轮起提示模型开始收尾，普通回答里的 `next` 动作仍留作提议，只有到 32 轮硬上限时才由该动作自动在同一行开 continuation 行；oneshot 行则始终在本行内完成、不新开行（回 baseline 的 merge 除外），只受用户输入的轮数、fresh token 与费用上限约束；`cautious` 同样把动作留作提议并等待人工。
 - `Tab`：在主界面循环切换全部线、非空线和有运行任务的线（默认线与光标所在线常驻）；正在写草稿时按 `Tab` 把草稿放下，按 `Enter` 回到草稿，草稿放下期间 `Tab` 仍可切换队列视图。
 - `l`：打开工作线选择器（`Enter` 把光标移到该线行首，`m` 移动当前行，`c` 复制为待发副本，`L` fork 新线）；`L`：一键 fork 编号兄弟线。
 - `␠`（空格）：开始或暂停光标这一条任务。

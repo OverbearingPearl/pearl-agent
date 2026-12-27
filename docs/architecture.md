@@ -747,10 +747,9 @@ block wear the same kind: two `fix:` offers ask the human to choose between two
 lines the surface draws alike, and the reading keeps the first move of each kind
 and drops the repeats, so the block still offers its other keys (ADR 164). The
 rounds' own hard-limit continuation
-opens a row only from a block that named its gap. In `aggressive` flow any
-answer whose block names a move takes its first move into a continuation row
-on the same line, so the loop keeps working without the human; `cautious`
-keeps the block as an offer and waits. A oneshot row never opens another row:
+opens a row only from a block that named its gap. In either flow an ordinary
+answer keeps the block as an offer and waits; aggressive still answers the
+row's own `ask` and `request_image` calls (ADR 186, narrowed by ADR 187). A oneshot row never opens another row:
 when its answer still leaves a gap or names a move, the harness appends a
 keep-going instruction and asks again inside the same row until the answer has
 neither, its typed ceiling is reached, or a provider error fails it. The

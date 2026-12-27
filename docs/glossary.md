@@ -178,10 +178,12 @@ before the list paints (ADR 174).
 
 ### Flow mode
 
-`aggressive` (default) allows up to 32 rounds per row and runs without a human:
-after any answer it takes the first move of the answer's `next` block into a
-continuation row on the same line, answers its own `ask` and `request_image`
-calls, and is never nudged to start concluding. `cautious` halves the round
+`aggressive` (default) allows up to 32 rounds per row, asks the model to
+conclude from round 16, and runs without a human: it answers its own `ask` and
+`request_image` calls, and its status line tells the model not to hand a
+decision back. Every ordinary answer leaves its `next` block as an offer; only
+a row at the hard limit turns its first move into the next row on the same line
+(ADR 187). `cautious` halves the round
 budgets to 16, leaves every move as an offer, and waits for the human. Neither
 changes where a task lands: the line under the cursor is the line that takes
 it. Set with `:mode aggressive|cautious`, saved with the other knobs. A oneshot
@@ -566,10 +568,9 @@ that note folds away with the row.
 
 One model call and the tools it asked for. A row may spend 16 of them without an
 answer in `cautious` flow and 32 in `aggressive`; `cautious` starts asking for a
-conclusion at half that, while `aggressive` never nudges for one. At the hard
-limit the first `next` move opens the row after it and comes out of the answer
-(ADR 129); in `aggressive` flow any named first move opens the next row
-whenever the answer ends, not only at the limit (ADR 186). A oneshot row has no
+conclusion at 8, while `aggressive` does so at 16. At the hard limit the first
+`next` move opens the row after it and comes out of the answer (ADR 129; ADR
+186 took it on every answer, ADR 187 put it back at the hard limit). A oneshot row has no
 round ceiling unless the human typed one and keeps working inside itself until
 it finishes or reaches its typed rounds, fresh tokens or spend ceiling. The
 count is the loop's bound on a model that keeps asking, and it is the human's

@@ -87,9 +87,10 @@ pearl-chat "summarize this repo"
   opens a continuation that reviews their answers; if it ends with a `next`
   move naming submodules, the default baseline dispatches another round, so a
   task can ping-pong over several rounds. Only the default baseline can start a
-  round. Aggressive flow (the default) runs without a human: the first `next`
-  move of every answer opens a continuation row on the same line, and the row
-  answers its own `ask` and `request_image` calls. A oneshot row (`o`) instead
+  round. Aggressive flow (the default) runs without a human: the row answers its own
+  `ask` and `request_image` calls, asks for a conclusion from round 16, and
+  leaves an ordinary answer's `next` move as an offer; only the 32-round hard
+  limit takes its first move into the next row on the same line. A oneshot row (`o`) instead
   settles inside itself, bounded only by its typed round, fresh-token and --
   when a cost unit is known -- spend ceilings, all defaulting to `∞`. `a`
   always lands on the line under the cursor, running or not. Multiple lines

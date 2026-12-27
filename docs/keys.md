@@ -162,11 +162,11 @@ The status bar shows the flow mode beside reasoning effort as `aggr(A)` or
 `caut(A)`; `A` toggles it directly. Changing model (`m`), effort (`e`) or flow
 (`A`) flashes that header item inverted for one second via the shared
 `pearl_tui::Flash` component (the uppercase model picker `M` does not flash).
-`:mode aggressive` (default) runs without a human: it drops the soft
-"start concluding" prompt, takes the first move of every answer's `next` block
-into a continuation row on the same line, and answers its own `ask` and
-`request_image` calls. A row still ends at the 32-round hard limit, and the
-first move it names there opens the next row. `cautious` halves the round
+`:mode aggressive` (default) runs without a human: it asks the model to start
+concluding from round 16, answers the row's own `ask` and `request_image`
+calls, and tells the model not to hand a decision back. An ordinary answer
+still offers its `next` move; a row ends at the 32-round hard limit, and the
+first move it names there opens the next row (ADR 187). `cautious` halves the round
 budgets to 16, leaves every `next` move as an offer, and waits for the human to
 answer questions. Neither mode changes where a task lands: `a` puts the row on
 the line under the cursor either way, and `L` and `l` remain available. The
