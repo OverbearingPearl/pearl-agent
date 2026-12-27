@@ -118,6 +118,14 @@ const RETRY_DELAYS_MS: [u64; 3] = [500, 1_000, 2_000];
 /// hard limit. The bounds are safety nets, not a workflow: a healthy task
 /// should settle well before them.
 const ROUND_SOFT: usize = 16;
+/// How much one aggressive chain -- a row and every row that opened it on
+/// the same line -- may spend before the loop stops opening the next row on
+/// its own. YOLO keeps moving inside this budget; past it the ```next move is
+/// an offer the human starts, so a chain cannot run without bound. The
+/// budget is the sum of the chain's rounds and its uplink tokens, so a line
+/// that folds context pays fewer rounds and one that grows it fewer rows.
+const AGGRESSIVE_CHAIN_ROUNDS: usize = 32;
+const AGGRESSIVE_CHAIN_UP: u64 = 400_000;
 const ROUND_HARD: usize = 32;
 
 /// How many resolve or commit rows a merge back into the current branch gets
@@ -3851,17 +3859,28 @@ impl<P: Provider + Sync> Runner<P> {
                 self.queue.complete(id, words.trim().to_string())?;
                 return Ok(RowStep::Ran(id));
             }
-            // ADR 129/186: only the row that hit the hard limit turns its
-            // first move into the next row on the same line, so the row stops
-            // at its ceiling and the loop, not the human, still keeps the work
-            // moving. An ordinary answer -- in any flow, aggressive included --
-            // leaves its moves as offers, because a row per ordinary answer is
-            // what spent the rounds and the tokens. ADR 167 keeps the one-shot
-            // dispatch continuation: its answer names the submodule round it
-            // wants, and that move opens one ordinary row.
+            // ADR 129/186: a row that hit the hard limit turns its first move
+            // into the next row on the same line. An aggressive row keeps
+            // moving the same way -- it never hands the decision back -- but
+            // only while its chain has budget left: once the rows opened one
+            // after another have spent the rounds or the uplink tokens above,
+            // the move is an offer again and the human starts the next row.
+            // Cautious always offers. ADR 167 keeps the one-shot dispatch
+            // continuation: its answer names the submodule round it wants, and
+            // that move opens one ordinary row.
             let dispatch_continuation = self.queue.get(id).is_some_and(|n| n.dispatch_continuation);
             let hit_ceiling = base_rounds.saturating_add(rounds) >= round_hard;
-            let next_move = (hit_ceiling || dispatch_continuation)
+            let aggressive = self.row_oneshot.is_none()
+                && self.settings.flow() == pearl_settings::Flow::Aggressive;
+            let (chain_rounds, chain_up) = if aggressive {
+                self.chain_spent(id)
+            } else {
+                (0, 0)
+            };
+            let chain_open = aggressive
+                && chain_rounds < AGGRESSIVE_CHAIN_ROUNDS
+                && chain_up < AGGRESSIVE_CHAIN_UP;
+            let next_move = (chain_open || hit_ceiling || dispatch_continuation)
                 .then(|| offer.moves.first().map(|mv| mv.said.clone()))
                 .flatten();
             if let Some(the_move) = next_move {
@@ -3872,6 +3891,30 @@ impl<P: Provider + Sync> Runner<P> {
             self.queue.complete(id, said)?;
             return Ok(RowStep::Ran(id));
         }
+    }
+
+    /// The rounds and uplink tokens a row's whole chain has billed: the row
+    /// itself and every row it was opened after, walking `opened_after` back.
+    fn chain_spent(&self, id: NodeId) -> (usize, u64) {
+        let mut rounds = 0usize;
+        let mut up = 0u64;
+        let mut cursor = Some(id);
+        let mut walked = 0usize;
+        while let Some(row) = cursor {
+            let Some(node) = self.queue.get(row) else {
+                break;
+            };
+            rounds = rounds.saturating_add(node.bills.len());
+            for bill in &node.bills {
+                up = up.saturating_add(u64::from(bill.cost.up));
+            }
+            cursor = node.opened_after;
+            walked += 1;
+            if walked > 512 {
+                break;
+            }
+        }
+        (rounds, up)
     }
 
     /// Whether this row answers its own questions instead of stopping for a
