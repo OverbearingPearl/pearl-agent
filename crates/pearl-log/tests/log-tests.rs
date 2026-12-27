@@ -557,6 +557,15 @@ fn given_a_large_log_when_it_is_restored_or_asked_who_said_then_the_indexed_read
         store.contents_of(Role::Bill).unwrap(),
         vec!["bill-1".to_string()]
     );
+    let mut streamed = Vec::new();
+    store
+        .for_each_content(Role::Bill, &mut |content| streamed.push(content))
+        .unwrap();
+    assert_eq!(
+        streamed,
+        vec!["bill-1".to_string()],
+        "the streaming read did not match the collected one"
+    );
     assert!(
         !store.said(Role::System, "ground before").unwrap(),
         "a system statement before the last launch was counted"

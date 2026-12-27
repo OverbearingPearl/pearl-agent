@@ -981,12 +981,21 @@ impl Store {
     /// and materializes only the matching lines, so a launch that wants the
     /// bills does not turn every tool result and list snapshot into an Entry.
     pub fn contents_of(&self, role: Role) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        self.for_each_content(role, &mut |content| out.push(content))?;
+        Ok(out)
+    }
+
+    /// Hand each record with one role to `f` as it is read, without first
+    /// collecting a vector of every matching line. A long night's bills are
+    /// thousands of strings; the launch can parse and seed them as they pass
+    /// instead of holding the whole ledger twice.
+    pub fn for_each_content(&self, role: Role, f: &mut dyn FnMut(String)) -> Result<()> {
         if !self.path.exists() {
-            return Ok(vec![]);
+            return Ok(());
         }
         if !large_enough_to_index(&self.path)? {
             let mut lines = Lines::open(&self.path)?;
-            let mut out = Vec::new();
             while let Some((n, _, line)) = lines.next()? {
                 let malformed = |e| Lines::malformed(n, e);
                 let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
@@ -994,9 +1003,9 @@ impl Store {
                     continue;
                 }
                 let entry: Entry = serde_json::from_slice(line).map_err(malformed)?;
-                out.push(entry.content);
+                f(entry.content);
             }
-            return Ok(out);
+            return Ok(());
         }
         let places = with_index(&self.path, |index| {
             Ok(index
@@ -1006,7 +1015,15 @@ impl Store {
                 .map(LinePlace::of)
                 .collect::<Vec<_>>())
         })?;
-        read_places(&self.path, &places, |entry| entry.content)
+        if places.is_empty() {
+            return Ok(());
+        }
+        let mut file = File::open(&self.path)?;
+        let mut buf = Vec::new();
+        for place in &places {
+            f(read_place(&mut file, &mut buf, place)?.content);
+        }
+        Ok(())
     }
 
     /// Read every record back in order.

@@ -263,3 +263,38 @@ fn given_a_seeding_read_when_no_bills_are_written_yet_then_the_wait_stays() {
     );
     assert!(!gauge.seed_pending(), "the landed bill clears the wait");
 }
+
+/// A long log is parsed and seeded in bounded chunks so the whole ledger is
+/// never held twice. The wait must last until the last chunk lands, and the
+/// landed ledger must read exactly as the one-shot seed did.
+#[rstest]
+fn given_bills_seeded_in_chunks_when_the_last_chunk_lands_then_the_ledger_matches_a_one_shot_seed()
+{
+    let now = 2_000_000_000_000i64;
+    let bills: Vec<pearl_cost::Bill> = (0..5)
+        .map(|n| pearl_cost::Bill {
+            at: Some(now - n * 1_000),
+            house: Some(String::from("deepseek")),
+            model: Some(String::from("deepseek-chat")),
+            cost: pearl_cost::Cost::round((1_000 + n * 100) as u32, 0, 0),
+            ..pearl_cost::Bill::default()
+        })
+        .collect();
+
+    let one_shot = Gauge::new();
+    one_shot.seed_bills(&bills, now);
+
+    let chunked = Gauge::new();
+    chunked.begin_seed();
+    chunked.seed_bills_chunk(bills.iter().cloned().take(2));
+    assert!(chunked.seed_pending(), "the wait ended before the read did");
+    chunked.seed_bills_chunk(bills.iter().cloned().skip(2));
+    chunked.finish_seed();
+
+    assert!(!chunked.seed_pending(), "the last chunk left the wait up");
+    assert_eq!(chunked.bill_count(), one_shot.bill_count());
+    assert_eq!(chunked.charges().len(), one_shot.charges().len());
+    assert_eq!(chunked.cost().rounds, one_shot.cost().rounds);
+    assert_eq!(chunked.cost().up, one_shot.cost().up);
+    assert_eq!(chunked.cost().down, one_shot.cost().down);
+}

@@ -337,13 +337,22 @@ fn surface(
         let spawned = std::thread::Builder::new()
             .name(String::from("pearl-bills"))
             .spawn(move || {
-                let bills: Vec<pearl_cost::Bill> = store
-                    .contents_of(pearl_log::Role::Bill)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(|content| serde_json::from_str(&content).ok())
-                    .collect();
-                writer.seed_bills(&bills, now);
+                // Parse and seed in bounded chunks: a night's log has thousands
+                // of bills, and collecting every content string and every Bill
+                // before seeding held the ledger twice while the surface read
+                // it. The chunk is drained into the gauge, so its allocation is
+                // reused for the next batch.
+                let mut chunk: Vec<pearl_cost::Bill> = Vec::with_capacity(512);
+                let _ = store.for_each_content(pearl_log::Role::Bill, &mut |content| {
+                    if let Ok(bill) = serde_json::from_str::<pearl_cost::Bill>(&content) {
+                        chunk.push(bill);
+                        if chunk.len() == 512 {
+                            writer.seed_bills_chunk(chunk.drain(..));
+                        }
+                    }
+                });
+                writer.seed_bills_chunk(chunk.drain(..));
+                writer.finish_seed();
             });
         if spawned.is_err() {
             gauge.seed_bills(&[], now);

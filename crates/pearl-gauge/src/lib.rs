@@ -166,23 +166,38 @@ impl Gauge {
     /// they are read, while the session readings (tokens, rounds, means and
     /// the by-model price) describe the whole log rather than the last day.
     pub fn seed_bills(&self, bills: &[Bill], _now: i64) {
+        self.seed_bills_chunk(bills.iter().cloned());
+        self.finish_seed();
+    }
+
+    /// Add a chunk of bills read off the log without holding the whole ledger
+    /// in a vector first. The caller parses a bounded chunk, hands its owned
+    /// bills here (so the house and model strings move instead of being cloned
+    /// into a second copy), and calls `finish_seed` after the last chunk.
+    pub fn seed_bills_chunk(&self, bills: impl IntoIterator<Item = Bill>) {
         // Seed under one lock: a night's log can hold thousands of bills, and
         // taking the lock and growing the ledger once per bill made the
         // seeding thread fight the surface for the same mutex.
+        let bills = bills.into_iter();
+        let (lower, _) = bills.size_hint();
         let mut r = self.reading();
-        r.bills.reserve(bills.len());
+        r.bills.reserve(lower);
         for bill in bills {
             if let Some(at) = bill.at {
                 r.bills.push(Charge {
                     at,
-                    house: bill.house.clone(),
-                    model: bill.model.clone(),
+                    house: bill.house,
+                    model: bill.model,
                     cost: bill.cost,
                 });
                 r.cost.add(bill.cost);
             }
         }
-        r.seed_pending = false;
+    }
+
+    /// End the seeding read: the surface may now paint the spend row.
+    pub fn finish_seed(&self) {
+        self.reading().seed_pending = false;
     }
 
     /// A seeding read is about to run beside the surface. The bills it lands
