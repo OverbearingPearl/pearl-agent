@@ -911,7 +911,7 @@ pub struct StagedImage {
     pub bytes: Vec<u8>,
 }
 
-/// Which oneshot ceiling a numeric prompt edits.
+/// Which oneshot ceiling a numeric row edits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OneshotField {
     /// The round ceiling; a positive whole number, `0` or negative for no
@@ -952,9 +952,21 @@ pub enum InputKind {
     Scope,
     /// The task text of a oneshot row; its readings are the page's.
     Oneshot,
-    /// One numeric ceiling on the oneshot page, typed as a value rather than
-    /// picked from a ladder.
-    OneshotValue(OneshotField),
+}
+
+/// A ceiling on the oneshot page being typed in place, on its own row.
+///
+/// It is not a draft: no `Mode::Input`, no `input.draft`, nothing a plain
+/// sentence or a pasted picture can collide with. The page stays up and the
+/// row under the cursor is the field -- the buffer is the digits alone, the
+/// caret is a character offset into it, and the error is what the last
+/// keystroke made uncommittable, said before Enter is pressed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OneshotEdit {
+    pub field: OneshotField,
+    pub buffer: String,
+    pub caret: usize,
+    pub error: Option<String>,
 }
 
 impl InputKind {
@@ -1226,6 +1238,9 @@ pub struct App {
     /// Which setting the open list is choosing. The rows, the legend and what
     /// Enter does all follow from it; the movement keys do not.
     pub pick_kind: Pick,
+    /// The oneshot ceiling being typed in place on its own row, when one is.
+    /// Independent of the draft: closing the page drops it.
+    pub oneshot_edit: Option<OneshotEdit>,
     /// How far the key screen is scrolled. It is taller than a terminal now
     /// that every key carries its sentence, so it scrolls like the rest.
     pub help_at: usize,
@@ -1491,6 +1506,7 @@ impl App {
             provider: None,
             picker: None,
             pick_kind: Pick::Model,
+            oneshot_edit: None,
             help_at: 0,
             help_page: std::cell::Cell::new(1),
             help_total: std::cell::Cell::new(0),
@@ -2630,6 +2646,7 @@ impl App {
     /// screen over that, and only then the program.
     fn back_out(&mut self) {
         if self.picker.is_some() {
+            self.oneshot_edit = None;
             self.picker = None;
             return;
         }
