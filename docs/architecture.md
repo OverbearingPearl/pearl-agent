@@ -189,7 +189,10 @@ records a dispatch batch (`dispatch_group`, `dispatch_origin`). When every
 member has settled and its line is idle, the default baseline opens one
 continuation row that reviews their answers. The continuation is one-shot:
 if its answer ends with a `next` move naming submodules, that move opens an
-ordinary default-line row which fans out again. Rounds can therefore
+ordinary default-line row which fans out again. A dispatch batch member's
+own `next` move never opens the row: aggressive chains and the hard limit
+leave a member to the coordinator, so the round count advances and the cap
+fires (ADR 189). Rounds can therefore
 ping-pong while the model keeps offering a next move, but only the default
 baseline starts a round; submodule-originated batches are ignored. Merge
 rows stay outside this mechanism: a merge is a git operation hosted on the
@@ -756,7 +759,8 @@ when its answer still leaves a gap or names a move, the harness appends a
 keep-going instruction and asks again inside the same row until the answer has
 neither, its typed ceiling is reached, or a provider error fails it. The
 one-shot dispatch continuation still takes its named move on the default
-baseline (ADR 167).
+baseline (ADR 167), and a dispatch batch member's own move is left to the
+coordinator (ADR 189).
 
 ### A row is flat, and a line is a repository, branch and optional worktree
 

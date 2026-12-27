@@ -225,7 +225,9 @@ idle, the default baseline opens one **continuation** row that reads the
 submodule answers. The continuation is keyed by the batch and never
 auto-routes by title; if its answer ends with a `next` move naming
 submodules, that move opens an ordinary default-line row and the cycle
-repeats -- a **ping-pong**. Only the default baseline can start a round; a
+repeats -- a **ping-pong**. A dispatch batch member never opens a row from
+its own `next` move: the default baseline's continuation owns the next
+round (ADR 189). Only the default baseline can start a round; a
 batch whose origin is a submodule line is ignored. Every row in the chain
 carries a `dispatch_round` depth, and the default baseline stops after
 `DISPATCH_ROUNDS` continuations, saying so on the anchor row instead of

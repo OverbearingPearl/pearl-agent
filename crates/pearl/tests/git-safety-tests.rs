@@ -113,6 +113,26 @@ impl Provider for PingPong {
     }
 }
 
+/// A row stuck on a task it cannot finish: every answer names the same
+/// multi-submodule move again, the shape the ping-pong loop took in the log.
+struct Repeats {
+    calls: AtomicUsize,
+}
+
+impl Provider for Repeats {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(Completion::text(
+            "blocked outside the sandbox\n```next\nleft: the parent repo config\nfix: sync tokenizer with parser\n```",
+            "mock",
+        ))
+    }
+}
+
 fn write_args(path: &str) -> String {
     format!(r#"{{"path":"{path}","content":"row work"}}"#)
 }
@@ -876,6 +896,121 @@ async fn given_a_settled_fan_out_without_a_next_offer_then_the_ping_pong_stops_a
         queue.next_queued().is_none(),
         "the ping-pong left queued work behind"
     );
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_split_child_whose_answer_names_both_submodules_when_it_settles_then_no_row_opens_after_it()
+ {
+    let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
+    let queue = Queue::new();
+    let mut runner = runner(
+        &queue,
+        sup.root.path(),
+        Repeats {
+            calls: AtomicUsize::new(0),
+        },
+    );
+    let (id, _) = queue.append("sync tokenizer with parser");
+    runner.step().await.unwrap();
+    let children: Vec<_> = queue
+        .all_nodes()
+        .into_iter()
+        .filter(|n| n.split_from == Some(id))
+        .collect();
+    assert_eq!(children.len(), 2, "the fan-out did not happen");
+    let child = children[0].id;
+    let before = queue.all_nodes().len();
+
+    let ran = runner.step().await.unwrap();
+    assert_eq!(
+        ran,
+        Some(child),
+        "the step ran a different row than the member"
+    );
+
+    let row = queue.get(child).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert_eq!(
+        queue.all_nodes().len(),
+        before,
+        "a dispatch member's next move opened another row instead of leaving the round to the default baseline"
+    );
+    assert!(
+        queue
+            .all_nodes()
+            .iter()
+            .all(|n| n.opened_after != Some(child)),
+        "a row was opened after a dispatch member"
+    );
+    assert!(
+        row.result.unwrap_or_default().contains("```next"),
+        "the member's move was taken out of an answer the coordinator still has to read"
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_chain_whose_members_keep_naming_both_submodules_when_it_runs_then_the_ping_pong_stops_at_the_round_cap()
+ {
+    use pearl_core::queue::DISPATCH_ROUNDS;
+    let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
+    let queue = Queue::new();
+    let mut runner = runner(
+        &queue,
+        sup.root.path(),
+        Repeats {
+            calls: AtomicUsize::new(0),
+        },
+    );
+    let (_, _) = queue.append("sync tokenizer with parser");
+    let mut steps = 0;
+    while steps < 200 {
+        steps += 1;
+        if runner.step().await.unwrap().is_none() {
+            break;
+        }
+    }
+    let nodes = queue.all_nodes();
+    assert_eq!(
+        queue.next_queued(),
+        None,
+        "the ping-pong did not drain inside {steps} steps: {} rows",
+        nodes.len()
+    );
+    for row in &nodes {
+        assert_eq!(row.state, NodeState::Done, "unsettled row: {row:?}");
+    }
+    let continuations: Vec<_> = nodes.iter().filter(|n| n.dispatch_continuation).collect();
+    assert_eq!(
+        continuations.len(),
+        DISPATCH_ROUNDS as usize,
+        "the chain did not run exactly the capped number of automatic rounds: {} rows",
+        nodes.len()
+    );
+    assert!(
+        nodes.iter().any(|node| node
+            .notices
+            .iter()
+            .any(|said| said.contains("ping-pong stopped"))),
+        "the capped chain never said it stopped"
+    );
+    for row in &nodes {
+        if let Some(parent) = row.opened_after {
+            let parent = queue.get(parent).expect("opened_after names a missing row");
+            assert!(
+                !(parent.dispatch_group.is_some() && !parent.dispatch_continuation),
+                "a dispatch member opened a row after itself: {row:?}"
+            );
+        }
+        if row.dispatch_group.is_some() {
+            assert_eq!(
+                row.dispatch_round <= DISPATCH_ROUNDS,
+                true,
+                "a member outran the round cap: {row:?}"
+            );
+        }
+    }
 }
 
 #[rstest]

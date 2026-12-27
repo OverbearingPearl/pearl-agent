@@ -5,6 +5,7 @@ Date: 2026-12-26
 ## Status
 
 Accepted. Amends [167](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md)
+Amended by [189](0189-let-the-coordinator-own-a-dispatch-member-s-next-move.md).
 with a ceiling on how deep one chain may run.
 
 ## Context

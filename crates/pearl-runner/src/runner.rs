@@ -3869,6 +3869,18 @@ impl<P: Provider + Sync> Runner<P> {
             // continuation: its answer names the submodule round it wants, and
             // that move opens one ordinary row.
             let dispatch_continuation = self.queue.get(id).is_some_and(|n| n.dispatch_continuation);
+            // A dispatch batch member (a split child or a moved row) is
+            // continued by the default baseline's coordinator, which waits for
+            // the whole batch to settle and counts the round (ADR 167/181).
+            // Opening a row from a member's own `next` move skipped both: the
+            // new row carried no one-shot marker, so on a submodule baseline
+            // it fanned out again at the same round, and the chain budget reset
+            // at every split.
+            let batch_member = !dispatch_continuation
+                && self
+                    .queue
+                    .get(id)
+                    .is_some_and(|n| n.dispatch_group.is_some());
             let hit_ceiling = base_rounds.saturating_add(rounds) >= round_hard;
             let aggressive = self.row_oneshot.is_none()
                 && self.settings.flow() == pearl_settings::Flow::Aggressive;
@@ -3880,7 +3892,8 @@ impl<P: Provider + Sync> Runner<P> {
             let chain_open = aggressive
                 && chain_rounds < AGGRESSIVE_CHAIN_ROUNDS
                 && chain_up < AGGRESSIVE_CHAIN_UP;
-            let next_move = (chain_open || hit_ceiling || dispatch_continuation)
+            let next_move = (dispatch_continuation
+                || ((chain_open || hit_ceiling) && !batch_member))
                 .then(|| offer.moves.first().map(|mv| mv.said.clone()))
                 .flatten();
             if let Some(the_move) = next_move {

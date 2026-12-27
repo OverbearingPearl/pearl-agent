@@ -91,7 +91,9 @@ pearl-chat "summarize this repo"
   `ask` and `request_image` calls, asks for a conclusion from round 16, and
   takes the first `next` move of an ordinary answer into the next row on the
   same line for as long as the chain it opens has budget left — 32 rounds or
-  400,000 uplink tokens — past which the move is an offer again (ADR 188). A oneshot row (`o`) instead
+  400,000 uplink tokens — past which the move is an offer again (ADR 188); a
+  dispatch batch member's own move is left to the default baseline's
+  continuation (ADR 189). A oneshot row (`o`) instead
   settles inside itself, bounded only by its typed round, fresh-token and --
   when a cost unit is known -- spend ceilings, all defaulting to `∞`. `a`
   always lands on the line under the cursor, running or not. Multiple lines
