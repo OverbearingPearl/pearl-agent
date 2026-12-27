@@ -39,6 +39,22 @@ fn exact_money(value: &str, unit: &str) -> String {
     }
 }
 
+/// The characters a ceiling typed on its row takes: digits, a sign, a
+/// decimal point, a space between amount and unit, the unit's letters and
+/// the `∞` of an unlimited ceiling.
+fn oneshot_edit_takes(c: char) -> bool {
+    c.is_ascii_digit() || c.is_ascii_alphabetic() || matches!(c, '.' | '-' | '+' | '∞' | ' ')
+}
+
+/// The words the settings file reads as no ceiling at all, so the row does
+/// not call a buffer wrong that Enter would keep.
+fn is_unlimited_word(text: &str) -> bool {
+    matches!(
+        text.trim().to_ascii_lowercase().as_str(),
+        "∞" | "inf" | "infinity" | "unlimited" | "none" | "-"
+    )
+}
+
 impl App {
     /// The rows of the model list, each saying whether a key was found. A row
     /// that cannot be paid for is still choosable -- a local endpoint needs no
@@ -538,6 +554,10 @@ impl App {
     /// numbered row directly; every other movement stays allocation-free on
     /// the hot path, so a held arrow key never formats the list.
     pub(super) fn handle_picker_key(&mut self, key: KeyEvent) {
+        if self.oneshot_edit.is_some() {
+            self.handle_oneshot_edit_key(key);
+            return;
+        }
         let rows = self.picker_row_count();
         let at = self.picker.unwrap_or(0).min(rows.saturating_sub(1));
         self.picker = Some(at);
@@ -712,11 +732,11 @@ impl App {
                         5 => OneshotField::Tokens,
                         _ => OneshotField::Spend,
                     };
-                    // The page stays up while the ceiling is typed: the
-                    // prompt is a row of the page, not a screen of its own,
-                    // so naming `∞` does not throw the reader back to the
-                    // queue and cancel does not lose the six choices above.
-                    self.prompt(InputKind::OneshotValue(field));
+                    // The ceiling is typed on its own row, not in a draft
+                    // and not on the footer: the page stays up under it,
+                    // `∞` on its own line does not throw the reader back to
+                    // the queue, and cancel loses nothing above it.
+                    self.begin_oneshot_edit(field);
                 } else {
                     self.cycle_oneshot_field(at, true);
                 }
@@ -876,6 +896,215 @@ impl App {
         self.recenter = None;
     }
 
+    /// The row on the oneshot page a ceiling is written on.
+    pub(crate) fn oneshot_field_row(field: OneshotField) -> usize {
+        match field {
+            OneshotField::Rounds => 4,
+            OneshotField::Tokens => 5,
+            OneshotField::Spend => 6,
+        }
+    }
+
+    /// The name column a ceiling's row carries, as the row itself spells it.
+    pub(crate) fn oneshot_field_label(field: OneshotField) -> &'static str {
+        match field {
+            OneshotField::Rounds => "rounds   ",
+            OneshotField::Tokens => "tokens   ",
+            OneshotField::Spend => "spend    ",
+        }
+    }
+
+    /// Start typing a ceiling in place on its own row. The page stays open and
+    /// the buffer starts as the value in force, so a correction is a keystroke
+    /// away and Enter with no change is no change.
+    fn begin_oneshot_edit(&mut self, field: OneshotField) {
+        let buffer = match field {
+            OneshotField::Rounds => self
+                .settings
+                .oneshot_rounds()
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| String::from(pearl_settings::INFINITY)),
+            OneshotField::Tokens => self
+                .settings
+                .oneshot_tokens()
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| String::from(pearl_settings::INFINITY)),
+            OneshotField::Spend => self
+                .settings
+                .oneshot_spend()
+                .map(format_ceiling_nano)
+                .unwrap_or_else(|| String::from(pearl_settings::INFINITY)),
+        };
+        let caret = buffer.chars().count();
+        self.oneshot_edit = Some(OneshotEdit {
+            field,
+            buffer,
+            caret,
+            error: None,
+        });
+        self.notice = None;
+    }
+
+    /// One key while a ceiling is typed on its row. Nothing here touches
+    /// `Mode::Input` or `input.draft`: the page stays up, the cursor never
+    /// leaves the card, and a sentence being typed elsewhere is not disturbed.
+    fn handle_oneshot_edit_key(&mut self, key: KeyEvent) {
+        let Some(mut edit) = self.oneshot_edit.take() else {
+            return;
+        };
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = meta(key.modifiers);
+        let bare = !ctrl && !alt;
+        let len = edit.buffer.chars().count();
+        match key.code {
+            KeyCode::Esc if bare => {
+                self.notice = None;
+                return;
+            }
+            KeyCode::Enter if bare => {
+                self.commit_oneshot_edit(edit);
+                return;
+            }
+            KeyCode::Backspace if bare => {
+                if edit.caret > 0 {
+                    let mut chars: Vec<char> = edit.buffer.chars().collect();
+                    chars.remove(edit.caret - 1);
+                    edit.caret -= 1;
+                    edit.buffer = chars.into_iter().collect();
+                }
+            }
+            KeyCode::Delete if bare => {
+                if edit.caret < len {
+                    let mut chars: Vec<char> = edit.buffer.chars().collect();
+                    chars.remove(edit.caret);
+                    edit.buffer = chars.into_iter().collect();
+                }
+            }
+            KeyCode::Left if bare => edit.caret = edit.caret.saturating_sub(1),
+            KeyCode::Right if bare => edit.caret = (edit.caret + 1).min(len),
+            KeyCode::Home if bare => edit.caret = 0,
+            KeyCode::End if bare => edit.caret = len,
+            KeyCode::Char(c) if bare && oneshot_edit_takes(c) => {
+                let mut chars: Vec<char> = edit.buffer.chars().collect();
+                chars.insert(edit.caret.min(chars.len()), c);
+                edit.caret += 1;
+                edit.buffer = chars.into_iter().collect();
+            }
+            _ => {}
+        }
+        edit.error = self.oneshot_edit_error(&edit);
+        self.oneshot_edit = Some(edit);
+    }
+
+    /// What the buffer says is wrong before Enter is pressed, in the words the
+    /// committed line would refuse it with. `None` while the buffer parses.
+    fn oneshot_edit_error(&self, edit: &OneshotEdit) -> Option<String> {
+        let text = edit.buffer.trim();
+        if text.is_empty() {
+            return None;
+        }
+        match edit.field {
+            OneshotField::Rounds | OneshotField::Tokens => {
+                let what = match edit.field {
+                    OneshotField::Rounds => "rounds",
+                    _ => "tokens",
+                };
+                if is_unlimited_word(text) {
+                    return None;
+                }
+                let digits = text
+                    .strip_prefix('-')
+                    .or_else(|| text.strip_prefix('+'))
+                    .unwrap_or(text);
+                if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+                    return Some(format!(
+                        "{what} is a whole number, 0, or {}",
+                        pearl_settings::INFINITY
+                    ));
+                }
+                if digits.parse::<u64>().is_err() {
+                    return Some(String::from("that ceiling is too large to count"));
+                }
+                None
+            }
+            OneshotField::Spend => {
+                let mut parts = text.split_whitespace();
+                let amount = parts.next().unwrap_or("0");
+                let unit = parts.next();
+                if parts.next().is_some() {
+                    return Some(String::from(
+                        "spend takes an amount and an optional unit, like `5 USD`",
+                    ));
+                }
+                if let Some(unit) = unit {
+                    if unit.is_empty() || unit.len() > 32 {
+                        return Some(String::from(
+                            "spend unit is a short word like USD or credits",
+                        ));
+                    }
+                    if is_unlimited_word(amount) {
+                        return None;
+                    }
+                }
+                if is_unlimited_word(amount) {
+                    return None;
+                }
+                let digits = amount
+                    .strip_prefix('-')
+                    .or_else(|| amount.strip_prefix('+'))
+                    .unwrap_or(amount);
+                let (whole, frac) = digits.split_once('.').unwrap_or((digits, ""));
+                if (whole.is_empty() && frac.is_empty())
+                    || frac.len() > 9
+                    || !whole.chars().all(|c| c.is_ascii_digit())
+                    || !frac.chars().all(|c| c.is_ascii_digit())
+                {
+                    return Some(format!(
+                        "spend is an amount, 0, or {}",
+                        pearl_settings::INFINITY
+                    ));
+                }
+                let positive = digits.parse::<f64>().is_ok_and(|n| n > 0.0);
+                if positive && unit.is_none() && self.oneshot_unit().is_none() {
+                    return Some(String::from(
+                        "spend needs a unit when no cost reading is available: type `5 USD` or `500 credits`",
+                    ));
+                }
+                None
+            }
+        }
+    }
+
+    /// Enter on a ceiling typed on its row: the same setting line the
+    /// configuration grammar takes, so the page and the file agree. A refusal
+    /// stays on the row with the buffer intact.
+    fn commit_oneshot_edit(&mut self, mut edit: OneshotEdit) {
+        let typed = edit.buffer.trim();
+        let value = if typed.is_empty() {
+            pearl_settings::INFINITY
+        } else {
+            typed
+        };
+        let outcome = match edit.field {
+            OneshotField::Rounds => self.settings.apply(&format!("oneshot rounds {value}")),
+            OneshotField::Tokens => self.settings.apply(&format!("oneshot tokens {value}")),
+            OneshotField::Spend => self.commit_oneshot_spend(value),
+        };
+        match outcome {
+            Ok(said) => {
+                self.notice = Some(said);
+                self.oneshot_edit = None;
+                self.pick_kind = Pick::Oneshot;
+                let row = Self::oneshot_field_row(edit.field);
+                self.picker = Some(row.min(self.picker_row_count().saturating_sub(1)));
+            }
+            Err(why) => {
+                edit.error = Some(why);
+                self.oneshot_edit = Some(edit);
+            }
+        }
+    }
+
     pub(super) fn prompt(&mut self, kind: InputKind) {
         if matches!(self.mode, Mode::Input(_)) {
             self.notice = Some(String::from(
@@ -887,23 +1116,6 @@ impl App {
             InputKind::Redirect(id) => self.queue.with_task(*id, |node| {
                 node.map(|n| n.title.clone()).unwrap_or_default()
             }),
-            InputKind::OneshotValue(field) => match field {
-                OneshotField::Rounds => self
-                    .settings
-                    .oneshot_rounds()
-                    .map(|n| n.to_string())
-                    .unwrap_or_else(|| String::from(pearl_settings::INFINITY)),
-                OneshotField::Tokens => self
-                    .settings
-                    .oneshot_tokens()
-                    .map(|n| n.to_string())
-                    .unwrap_or_else(|| String::from(pearl_settings::INFINITY)),
-                OneshotField::Spend => self
-                    .settings
-                    .oneshot_spend()
-                    .map(format_ceiling_nano)
-                    .unwrap_or_else(|| String::from(pearl_settings::INFINITY)),
-            },
             _ => String::new(),
         };
         // The draft belongs to the line the cursor names as the key is pressed.
@@ -1284,49 +1496,6 @@ impl App {
         let mut early: Vec<pearl_image::ImageRef> = Vec::new();
         let mut landed: Option<NodeId> = None;
         match kind {
-            InputKind::OneshotValue(field) => {
-                let typed = text.trim();
-                let value = if typed.is_empty() {
-                    pearl_settings::INFINITY
-                } else {
-                    typed
-                };
-                let outcome = match field {
-                    OneshotField::Rounds => self.settings.apply(&format!("oneshot rounds {value}")),
-                    OneshotField::Tokens => self.settings.apply(&format!("oneshot tokens {value}")),
-                    OneshotField::Spend => self.commit_oneshot_spend(value),
-                };
-                match outcome {
-                    Ok(said) => {
-                        self.notice = Some(said);
-                        let row = match field {
-                            OneshotField::Rounds => 4,
-                            OneshotField::Tokens => 5,
-                            OneshotField::Spend => 6,
-                        };
-                        self.pick_kind = Pick::Oneshot;
-                        self.picker = Some(row.min(self.picker_row_count().saturating_sub(1)));
-                    }
-                    Err(why) => {
-                        self.notice = Some(why);
-                        // Keep a refused ceiling in the prompt so a typo costs
-                        // a correction, not the whole value. The oneshot page
-                        // stays open behind it, as it does while the value is
-                        // being typed.
-                        self.pick_kind = Pick::Oneshot;
-                        let row = match field {
-                            OneshotField::Rounds => 4,
-                            OneshotField::Tokens => 5,
-                            OneshotField::Spend => 6,
-                        };
-                        self.picker = Some(row.min(self.picker_row_count().saturating_sub(1)));
-                        let mut input = Input::new(kind, text).on(opened_on);
-                        input.focused = true;
-                        self.mode = Mode::Input(input);
-                    }
-                }
-                return;
-            }
             InputKind::Append | InputKind::InsertNow | InputKind::Oneshot => {
                 let append = !matches!(kind, InputKind::InsertNow);
                 let verb = match kind {

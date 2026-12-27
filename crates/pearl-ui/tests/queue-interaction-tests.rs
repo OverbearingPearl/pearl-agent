@@ -4620,8 +4620,42 @@ fn pressing_t_walks_the_tool_result_ttl_and_the_header_shows_it() {
     );
 }
 
+/// Put the cursor on a ceiling's own row on the oneshot page and press Enter,
+/// opening the in-place edit.
+fn open_oneshot_field(app: &mut App, field: pearl_ui::OneshotField) {
+    if app.oneshot_edit.is_some() {
+        app.handle_key(key(KeyCode::Esc));
+    }
+    if app.picker.is_none() {
+        app.handle_key(key(KeyCode::Char('o')));
+    }
+    let row = match field {
+        pearl_ui::OneshotField::Rounds => 4,
+        pearl_ui::OneshotField::Tokens => 5,
+        pearl_ui::OneshotField::Spend => 6,
+    };
+    // Home lands on the first row without wrapping, so the walk to the
+    // ceiling's row is the same however many rows the page carries.
+    app.handle_key(key(KeyCode::Home));
+    for _ in 0..row {
+        app.handle_key(key(KeyCode::Down));
+    }
+    app.handle_key(key(KeyCode::Enter));
+}
+
+/// Type a whole ceiling into its row, replacing what is there, and press Enter.
 fn commit_oneshot_value(app: &mut App, field: pearl_ui::OneshotField, text: &str) {
-    app.mode = Mode::Input(Input::new(InputKind::OneshotValue(field), text));
+    open_oneshot_field(app, field);
+    assert!(
+        app.oneshot_edit.is_some(),
+        "Enter on the row did not open the in-place edit"
+    );
+    for _ in 0..64 {
+        app.handle_key(key(KeyCode::Backspace));
+    }
+    for c in text.chars() {
+        app.handle_key(key(KeyCode::Char(c)));
+    }
     app.handle_key(key(KeyCode::Enter));
 }
 
@@ -4677,31 +4711,61 @@ fn oneshot_picker_shows_spend_in_the_balance_unit_when_a_cost_reading_exists() {
 fn typing_an_infinity_ceiling_keeps_the_oneshot_page_open_under_the_prompt() {
     let mut app = App::new(Queue::new());
     app.handle_key(key(KeyCode::Char('o')));
-    // Row 5 is rounds: Enter on it opens the prompt rather than a ladder.
+    // Row 5 is rounds: Enter on it opens the edit on its own row, not a draft
+    // and not the footer.
     for _ in 0..4 {
         app.handle_key(key(KeyCode::Down));
     }
     app.handle_key(key(KeyCode::Enter));
+    let edit = app
+        .oneshot_edit
+        .as_ref()
+        .expect("Enter on rounds did not open the in-place edit");
+    assert_eq!(edit.field, pearl_ui::OneshotField::Rounds);
+    assert_eq!(
+        edit.buffer, "∞",
+        "the edit did not start on the value in force"
+    );
     assert!(
-        matches!(
-            &app.mode,
-            Mode::Input(input) if input.kind == InputKind::OneshotValue(pearl_ui::OneshotField::Rounds)
-        ),
-        "Enter on rounds did not open its prompt"
+        matches!(&app.mode, Mode::Normal),
+        "the ceiling opened a draft: {:?}",
+        app.mode
     );
     assert!(
         app.picker.is_some(),
         "typing a ceiling closed the oneshot page"
     );
+    // Clear the buffer and type the ceiling back in on the row itself.
+    for _ in 0..8 {
+        app.handle_key(key(KeyCode::Backspace));
+    }
     app.handle_key(key(KeyCode::Char('∞')));
-    let drawn = screen(&app, 120, 24);
     assert!(
-        drawn.contains("oneshot rounds: ∞"),
-        "the footer lost the typed ceiling: {drawn:?}"
+        matches!(&app.mode, Mode::Normal),
+        "typing a ceiling left Mode::Normal: {:?}",
+        app.mode
     );
+    let drawn = screen(&app, 120, 24);
+    let (y, row) = drawn
+        .lines()
+        .enumerate()
+        .find(|(_, row)| row.contains("rounds"))
+        .unwrap_or_else(|| panic!("the oneshot page vanished while ∞ was being typed: {drawn:?}"));
     assert!(
-        drawn.contains("rounds"),
-        "the oneshot page vanished while ∞ was being typed: {drawn:?}"
+        row.contains("rounds   ∞"),
+        "the row lost the typed ceiling: {row:?}"
+    );
+    let after = row
+        .chars()
+        .collect::<Vec<char>>()
+        .windows("rounds   ∞".chars().count())
+        .position(|w| w.iter().collect::<String>() == "rounds   ∞")
+        .unwrap()
+        + "rounds   ∞".chars().count();
+    let (_, caret_style) = pearl_ui::cell_style(&app, 120, 24, (after as u16, y as u16));
+    assert!(
+        caret_style.contains(ratatui::style::Modifier::BOLD),
+        "the caret is not drawn on the edited row: {caret_style:?}"
     );
     app.handle_key(key(KeyCode::Enter));
     assert_eq!(
@@ -4710,6 +4774,10 @@ fn typing_an_infinity_ceiling_keeps_the_oneshot_page_open_under_the_prompt() {
         "the page did not stay on the rounds row"
     );
     assert_eq!(app.settings.oneshot_rounds(), None);
+    assert!(
+        app.oneshot_edit.is_none(),
+        "the edit did not close once the ceiling was kept"
+    );
 }
 
 #[rstest]
@@ -4733,50 +4801,58 @@ fn oneshot_rounds_and_tokens_take_whole_numbers_and_zero_or_negative_is_infinity
         Some(250_000),
         "a fractional token ceiling was accepted"
     );
+    let edit = app
+        .oneshot_edit
+        .as_ref()
+        .expect("a refused token ceiling was not kept on its row");
+    assert_eq!(edit.field, pearl_ui::OneshotField::Tokens);
+    assert_eq!(edit.buffer, "3.5", "the refused buffer was not kept intact");
     assert!(
-        matches!(
-            &app.mode,
-            Mode::Input(input)
-                if input.kind == InputKind::OneshotValue(pearl_ui::OneshotField::Tokens)
-                    && input.draft.text() == "3.5"
-                    && input.focused
-        ),
-        "a refused token ceiling was not kept in the prompt"
-    );
-    assert!(
-        app.notice
+        edit.error
             .as_deref()
-            .is_some_and(|notice| notice.contains("whole number")),
+            .is_some_and(|why| why.contains("whole number")),
         "the refusal did not say what a token ceiling is: {:?}",
-        app.notice
+        edit.error
     );
+    assert!(
+        matches!(&app.mode, Mode::Normal),
+        "a refused token ceiling opened a draft: {:?}",
+        app.mode
+    );
+    assert_eq!(app.picker, Some(5), "the page left the tokens row");
 }
 
 #[rstest]
-fn oneshot_spend_needs_a_unit_when_no_cost_reading_exists_and_accepts_a_typed_one() {
-    let mut app = App::new(Queue::new());
+fn oneshot_spend_row_takes_the_balance_unit_and_a_typed_one() {
+    // The spend row is offered only when a cost reading names its unit, so it
+    // is the balance's unit that an amount without one lands in.
+    let mut app = App::new(Queue::new()).with_balance(
+        "deepseek",
+        pearl_ui::BalanceState::Ready(pearl_balance::Balance::new("deepseek", "10.00", "CNY")),
+        0,
+    );
     commit_oneshot_value(&mut app, pearl_ui::OneshotField::Spend, "5");
-    assert_eq!(app.settings.oneshot_spend(), None);
-    assert!(
-        matches!(
-            &app.mode,
-            Mode::Input(input)
-                if input.kind == InputKind::OneshotValue(pearl_ui::OneshotField::Spend)
-                    && input.draft.text() == "5"
-        ),
-        "the refused spend ceiling was not kept in the prompt"
-    );
-    assert!(
-        app.notice
-            .as_deref()
-            .is_some_and(|notice| notice.contains("needs a unit")),
-        "the refusal did not ask for a unit: {:?}",
-        app.notice
-    );
+    assert_eq!(app.settings.oneshot_spend(), Some(5_000_000_000));
+    assert_eq!(app.settings.oneshot_spend_unit().as_deref(), Some("CNY"));
 
     commit_oneshot_value(&mut app, pearl_ui::OneshotField::Spend, "5 USD");
     assert_eq!(app.settings.oneshot_spend(), Some(5_000_000_000));
     assert_eq!(app.settings.oneshot_spend_unit().as_deref(), Some("USD"));
+
+    commit_oneshot_value(&mut app, pearl_ui::OneshotField::Spend, "3.5.1");
+    let edit = app
+        .oneshot_edit
+        .as_ref()
+        .expect("an unreadable amount left its row");
+    assert_eq!(edit.buffer, "3.5.1");
+    assert!(
+        edit.error
+            .as_deref()
+            .is_some_and(|why| why.contains("spend is an amount")),
+        "the refusal did not name what spend takes: {:?}",
+        edit.error
+    );
+    assert_eq!(app.settings.oneshot_spend(), Some(5_000_000_000));
 
     commit_oneshot_value(&mut app, pearl_ui::OneshotField::Spend, "0");
     assert_eq!(app.settings.oneshot_spend(), None);

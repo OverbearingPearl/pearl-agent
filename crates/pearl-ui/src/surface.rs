@@ -683,8 +683,31 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
     } else {
         Some(app.picker_start())
     };
+    // A ceiling typed on its row keeps the page up: the row under the cursor
+    // shows the live buffer with the caret in it, and nothing is drawn on the
+    // footer but the refusal, if the last keystroke made one.
+    let editing = match (app.pick_kind, &app.oneshot_edit) {
+        (Pick::Oneshot, Some(edit)) => {
+            let row = App::oneshot_field_row(edit.field);
+            Some((row, edit))
+        }
+        _ => None,
+    };
     let body: Vec<Line<'static>> = (start..end)
         .map(|i| {
+            if let Some((row, edit)) = editing
+                && row == i
+            {
+                return picker_edit_line(
+                    i + 1,
+                    count_width,
+                    checked_at == Some(i),
+                    App::oneshot_field_label(edit.field),
+                    &edit.buffer,
+                    edit.caret,
+                    width,
+                );
+            }
             picker_body_line(
                 i + 1,
                 count_width,
@@ -705,12 +728,11 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
     );
 
     let close = format!("{} close", app.close_label());
-    // A page that takes a value keeps the page open under the prompt: the
-    // footer row is where the ceiling is typed, with the six rows above it
-    // still read off the screen. The caret sits at the end of what is typed.
-    let typing = app.oneshot_typing_line();
-    let left = match &typing {
-        Some(prompt) => prompt.as_str(),
+    let left = match editing {
+        Some((_, edit)) => edit
+            .error
+            .as_deref()
+            .unwrap_or("digits or ∞  ⏎ keep  ␛ cancel"),
         None => app.notice.as_deref().unwrap_or("1-9 pick  ⏎ choose"),
     };
     let footer = card_footer(Some(left), &close, width);
@@ -777,6 +799,55 @@ fn picker_body_line(
     ];
     if pad > 0 {
         spans.push(Span::styled(" ".repeat(pad), pad_style));
+    }
+    spans.push(Span::styled(" │", style::border()));
+    Line::from(spans)
+}
+
+/// One numbered row being typed in place: the ceiling's own row, with its
+/// buffer drawn where its value stands and the caret reversed in the middle
+/// of it. Nothing about the rest of the card changes.
+fn picker_edit_line(
+    number: usize,
+    count_width: usize,
+    checked: bool,
+    label: &str,
+    buffer: &str,
+    caret: usize,
+    width: usize,
+) -> Line<'static> {
+    let inner = width.saturating_sub(4);
+    let prefix = format!(
+        "{} {number:>count_width$}  ",
+        if checked { "*" } else { " " }
+    );
+    let prefix_width = fit::width_of(&prefix);
+    let room = inner.saturating_sub(prefix_width + fit::width_of(label));
+    let mut spans = vec![
+        Span::styled("│ ", style::border()),
+        Span::styled(prefix, style::marked()),
+        Span::styled(label.to_string(), style::marked()),
+    ];
+    let mut used = 0usize;
+    for (i, c) in buffer.chars().enumerate() {
+        if used >= room {
+            break;
+        }
+        let s = c.to_string();
+        if i == caret {
+            spans.push(Span::styled(s, style::cursor()));
+        } else {
+            spans.push(Span::styled(s, style::marked()));
+        }
+        used += 1;
+    }
+    if caret >= buffer.chars().count() && used < room {
+        spans.push(Span::styled(" ".to_string(), style::cursor()));
+        used += 1;
+    }
+    let pad = room.saturating_sub(used);
+    if pad > 0 {
+        spans.push(Span::styled(" ".repeat(pad), style::marked()));
     }
     spans.push(Span::styled(" │", style::border()));
     Line::from(spans)
