@@ -1183,9 +1183,9 @@ pub fn commit_worktree(root: &Path, message: &str) -> io::Result<CommitOutcome> 
 }
 
 /// Which submodule repositories a task text names, as indices into `repos`
-/// (the superproject is index 0 and is never returned). A task names one by
-/// its declared name, by its path under the superproject, or by the path of a
-/// submodule whose working directory sits outside the superproject.
+/// (the repository the scan started from is index 0 and is never returned). A
+/// task names one by its declared name, by its path under that repository, or
+/// by the path of a submodule whose working directory sits outside it.
 pub fn named_submodules(repos: &[(String, PathBuf)], text: &str) -> Vec<usize> {
     if repos.len() <= 1 {
         return Vec::new();

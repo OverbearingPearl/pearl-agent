@@ -4,7 +4,7 @@
 //! batch has settled and its line is idle, the default baseline opens exactly
 //! one continuation. A submodule-originated batch never starts a round.
 
-use pearl_core::{NodeId, NodeState, Queue};
+use pearl_core::{Line, NodeId, NodeState, Queue, QueueError};
 
 fn superproject() -> (Queue, NodeId, NodeId, NodeId) {
     let q = Queue::new();
@@ -480,4 +480,38 @@ fn given_a_child_placed_on_the_parents_own_line_when_it_settles_then_it_starts_n
         "a child on its own line's queue started a ping-pong round"
     );
     let _ = default;
+}
+
+#[test]
+fn given_a_workline_target_when_a_row_is_dispatched_or_fanned_out_then_the_target_is_refused() {
+    let (q, default, tokenizer, _parser) = superproject();
+    let (row, _) = q.append("sync tokenizer with parser");
+    q.start(row).unwrap();
+    q.complete(row, "split into 2 submodule lines").unwrap();
+    let work = q.add_line(
+        Line::workline(
+            "tks-2",
+            "/repo/vendored/tks",
+            "/repo/tks-2",
+            "pearl/tks-2",
+            "main",
+        )
+        .owned(),
+    );
+
+    let moved = q.dispatch_to_line(row, work, default);
+    assert_eq!(moved, Err(QueueError::NotBaseline(work)));
+    assert_eq!(
+        q.get(row).unwrap().line,
+        Some(default),
+        "a refused dispatch moved the row onto a workline"
+    );
+
+    let group = NodeId::new();
+    let split = q.place_split(group, row, work, "sync tokenizer with parser");
+    assert!(
+        matches!(split, Err(QueueError::NotBaseline(target)) if target == work),
+        "a fan-out placed a child on a workline: {split:?}"
+    );
+    let _ = tokenizer;
 }

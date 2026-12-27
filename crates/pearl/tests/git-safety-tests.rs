@@ -1554,7 +1554,7 @@ async fn given_a_row_on_a_submodule_baseline_when_it_commits_then_it_commits_in_
 
 #[rstest]
 #[tokio::test]
-async fn given_multi_submodule_text_pasted_on_a_submodule_line_when_it_runs_then_it_fans_out_onto_both()
+async fn given_multi_submodule_text_pasted_on_a_submodule_line_when_it_runs_then_it_stays_on_that_line()
  {
     let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
     let sub = std::fs::canonicalize(sup.root.path().join("vendored/tks")).unwrap();
@@ -1576,40 +1576,29 @@ async fn given_multi_submodule_text_pasted_on_a_submodule_line_when_it_runs_then
 
     let row = queue.get(id).unwrap();
     assert_eq!(row.state, NodeState::Done, "{row:?}");
-    let result = row.result.clone().unwrap_or_default();
-    assert!(
-        result.contains("split into 2 submodule lines"),
-        "a submodule baseline did not fan out: {result}"
-    );
     assert_eq!(
         queue.line_of(id),
         Some(baseline),
-        "the parent row left the submodule baseline it was typed on"
+        "a submodule baseline dispatched onto a sibling submodule baseline"
     );
-    let children: Vec<_> = queue
-        .view()
-        .into_iter()
-        .filter(|node| node.split_from == Some(id))
-        .collect();
-    assert_eq!(
-        children.len(),
-        2,
-        "expected one child per submodule: {children:?}"
+    assert!(
+        queue.view().iter().all(|node| node.split_from.is_none()),
+        "a submodule baseline fanned out onto sibling submodule lines"
     );
-    let default = queue.default_line();
-    for child in &children {
-        let line = queue.line(child.line.unwrap()).expect("child has no line");
-        assert!(
-            line.is_baseline() && line.submodule,
-            "{} is not a submodule baseline",
-            line.name
-        );
-        assert_eq!(
-            child.dispatch_origin,
-            Some(default),
-            "a batch routed from a submodule baseline must name the default baseline as origin"
-        );
-    }
+    assert!(
+        queue
+            .view()
+            .iter()
+            .all(|node| node.dispatch_group.is_none()),
+        "a submodule baseline started a dispatch batch"
+    );
+    assert!(
+        row.notices
+            .iter()
+            .all(|n| !n.contains("moved row to line:")),
+        "a submodule baseline routed itself onto a sibling: {:?}",
+        row.notices
+    );
 }
 
 #[rstest]
@@ -1790,7 +1779,7 @@ async fn given_an_out_of_tree_submodule_baseline_when_a_row_writes_and_commits_t
 
 #[rstest]
 #[tokio::test]
-async fn given_a_forked_default_workline_when_its_row_names_one_submodule_then_the_row_stays_on_the_fork()
+async fn given_a_forked_default_workline_when_its_row_names_one_submodule_then_the_row_moves_to_that_submodule_baseline()
  {
     let sup = superproject_with(&[("tokenizer", "vendored/tks")]);
     let repo_path = sup.root.path().to_string_lossy().to_string();
@@ -1810,23 +1799,31 @@ async fn given_a_forked_default_workline_when_its_row_names_one_submodule_then_t
     let mut runner = runner(&queue, sup.root.path(), Scripted::text());
     runner.run().await.unwrap();
 
+    let row = queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    let line = queue.line(row.line.unwrap()).expect("row has no line");
     assert_eq!(
-        queue.line_of(id),
-        Some(fork),
-        "the forked default workline lost its row to a submodule baseline"
+        line.name, "tokenizer",
+        "a workline row naming a submodule did not move to its baseline"
     );
-    assert_eq!(queue.get(id).unwrap().state, NodeState::Done);
     assert!(
-        Path::new(&planned).is_dir(),
-        "the fork's worktree was never created: {planned}"
+        line.is_baseline(),
+        "a workline dispatched the row to another workline"
+    );
+    assert!(
+        row.notices
+            .iter()
+            .any(|n| n.contains("moved row to line:tokenizer")),
+        "the move was not announced: {:?}",
+        row.notices
     );
     std::fs::remove_dir_all(&planned).ok();
 }
 
 #[rstest]
 #[tokio::test]
-async fn given_a_forked_default_workline_when_its_row_names_two_submodules_then_the_fork_keeps_it()
-{
+async fn given_a_forked_default_workline_when_its_row_names_two_submodules_then_it_fans_out_onto_both_baselines()
+ {
     let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
     let repo_path = sup.root.path().to_string_lossy().to_string();
     let planned = Line::planned_worktree(&repo_path, "rust-2");
@@ -1845,20 +1842,31 @@ async fn given_a_forked_default_workline_when_its_row_names_two_submodules_then_
     let mut runner = runner(&queue, sup.root.path(), Scripted::text());
     runner.run().await.unwrap();
 
+    let row = queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
     assert_eq!(
         queue.line_of(id),
         Some(fork),
-        "the forked default workline was split onto submodule lines"
+        "the parent row left the workline it was typed on"
     );
-    assert_eq!(queue.get(id).unwrap().state, NodeState::Done);
-    assert!(
-        queue.view().iter().all(|node| node.split_from.is_none()),
-        "a row on a fork was fanned out to submodule lines"
+    let children: Vec<_> = queue
+        .view()
+        .into_iter()
+        .filter(|node| node.split_from == Some(id))
+        .collect();
+    assert_eq!(
+        children.len(),
+        2,
+        "a workline row naming two submodules did not fan out: {children:?}"
     );
-    assert!(
-        Path::new(&planned).is_dir(),
-        "the fork's worktree was never created: {planned}"
-    );
+    for child in &children {
+        let line = queue.line(child.line.unwrap()).expect("child has no line");
+        assert!(
+            line.is_baseline() && line.submodule,
+            "{} is not a submodule baseline",
+            line.name
+        );
+    }
     std::fs::remove_dir_all(&planned).ok();
 }
 
@@ -2100,7 +2108,7 @@ async fn given_a_merge_that_cannot_begin_when_it_fails_then_the_row_names_the_co
 
 #[rstest]
 #[tokio::test]
-async fn given_a_submodule_baseline_row_naming_a_sibling_when_it_runs_then_the_row_moves_to_that_sibling()
+async fn given_a_submodule_baseline_row_naming_a_sibling_when_it_runs_then_it_stays_on_its_own_baseline()
  {
     let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
     let queue = Queue::new();
@@ -2118,19 +2126,61 @@ async fn given_a_submodule_baseline_row_naming_a_sibling_when_it_runs_then_the_r
     runner.run().await.unwrap();
     let row = queue.get(source).unwrap();
     assert_eq!(row.state, NodeState::Done);
-    let line = queue.line(row.line.unwrap()).expect("row has no line");
     assert_eq!(
-        line.name, "parser",
-        "a submodule row naming a sibling submodule did not route to it"
+        queue.line_of(source),
+        Some(tks),
+        "a submodule baseline dispatched onto a sibling submodule baseline"
     );
-    assert!(line.is_baseline() && line.submodule);
     assert!(
         row.notices
             .iter()
-            .any(|n| n.contains("moved row to line:parser")),
-        "the move was not announced: {:?}",
+            .all(|n| !n.contains("moved row to line:")),
+        "a submodule row naming a sibling was routed to it: {:?}",
         row.notices
     );
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_submodule_baseline_row_naming_a_nested_submodule_when_it_runs_then_the_row_moves_to_that_nested_baseline()
+ {
+    let sup = superproject_with(&[("tokenizer", "vendored/tks")]);
+    let inner = TempDir::new().unwrap();
+    git(inner.path(), &["init", "-q", "-b", "main"]);
+    std::fs::write(inner.path().join("inner.txt"), "inner").unwrap();
+    git(inner.path(), &["add", "inner.txt"]);
+    git(inner.path(), &["commit", "-qm", "inner"]);
+    let tokenizer = std::fs::canonicalize(sup.root.path().join("vendored/tks")).unwrap();
+    let inner_path = inner.path().to_string_lossy().to_string();
+    git(
+        &tokenizer,
+        &["submodule", "add", "-q", &inner_path, "libs/inner"],
+    );
+    git(&tokenizer, &["commit", "-qm", "add inner submodule"]);
+    let queue = Queue::new();
+    let tokenizer_text = tokenizer.to_string_lossy().to_string();
+    let baseline = queue.add_line(
+        Line::baseline("tokenizer", &tokenizer_text, "main")
+            .owned()
+            .submodule(),
+    );
+    let (id, _) = queue
+        .place(
+            Request::task("fix libs/inner").with_line(baseline),
+            Position::Last,
+        )
+        .unwrap();
+    let mut runner = runner(&queue, sup.root.path(), Scripted::text());
+    runner.run().await.unwrap();
+
+    let row = queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    let line = queue.line(row.line.unwrap()).expect("row has no line");
+    assert_eq!(
+        line.name, "inner",
+        "a submodule baseline did not dispatch onto its own nested submodule baseline"
+    );
+    assert!(line.is_baseline() && line.submodule);
 }
 
 #[rstest]

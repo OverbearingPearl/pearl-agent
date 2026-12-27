@@ -4,7 +4,7 @@ Date: 2026-12-25
 
 ## Status
 
-Accepted. Amended by [181](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md)
+Accepted. Amended by [181](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md) and by [190](0190-dispatch-along-the-repository-hierarchy.md): a line routes only against its own repository's submodule baselines.
 
 ## Context
 

@@ -2772,32 +2772,27 @@ impl<P: Provider + Sync> Runner<P> {
         };
         // A merge resolve row runs where the merge is in progress, on the line
         // it belongs to: it must not be rerouted, cut a worktree, or sync the
-        // line's worktree underneath itself. A row on a *baseline* whose text
-        // names submodules is auto-routed: several names fan out once onto
-        // each named submodule's baseline, one name moves the row. A submodule
-        // baseline routes against the launch superproject so work can be
-        // handed back to its siblings, and the batch it starts belongs to the
-        // default baseline, which opens the continuation. Anywhere else -- a
-        // workline forked with `L`, or a row already fanned out -- the text
-        // runs as written.
+        // line's worktree underneath itself. A row whose text names submodules
+        // is auto-routed along the repository hierarchy (ADR 190): the row's
+        // line dispatches only to submodule baselines of its *own* repository,
+        // so a superproject baseline or workline reaches its submodule
+        // baselines, a submodule baseline reaches only its own nested
+        // submodules, and sibling submodule baselines never dispatch to each
+        // other. Several names fan out onto each named baseline; one name
+        // moves the row. Targets are baselines, so a baseline never dispatches
+        // to a workline. The default baseline's continuation is one-shot: its
+        // title repeats the task, so it never auto-routes again (ADR 167).
         if workspace.is_none() && self.row_oneshot.is_none() {
-            let (is_split, is_continuation) = self
+            let is_continuation = self
                 .queue
                 .get(id)
-                .map(|node| (node.split_from.is_some(), node.dispatch_continuation))
-                .unwrap_or((false, false));
-            let on_default = line
+                .is_some_and(|node| node.dispatch_continuation);
+            let route_root = line
                 .as_ref()
-                .is_some_and(|held| self.queue.line_is_default(held));
-            let on_baseline = line.as_ref().is_some_and(|held| held.is_baseline());
-            // A submodule baseline keeps the launch superproject as its
-            // routing root: the submodules it may name are that superproject's,
-            // never the checkout it stands on (which declares none of them).
-            let route_root = if on_default {
-                base.clone()
-            } else {
-                self.root.clone().unwrap_or_else(|| base.clone())
-            };
+                .filter(|held| !held.repo.is_empty())
+                .map(|held| PathBuf::from(&held.repo))
+                .or_else(|| self.root.clone())
+                .unwrap_or_else(|| base.clone());
             // Only the default baseline coordinates a round: a batch dispatched
             // from a submodule baseline still names it as origin, and is not
             // recorded at all when there is no default baseline to answer it.
@@ -2806,12 +2801,9 @@ impl<P: Provider + Sync> Runner<P> {
                     .line(*lid)
                     .is_some_and(|held| held.is_baseline() && self.queue.line_is_default(&held))
             });
-            // A continuation is one-shot: its title repeats the task it
-            // continues, so routing it by name would fan out again instead of
-            // letting its answer choose the next round.
             let repos = pearl_git::worktree::repositories(&route_root);
             let hits = pearl_git::worktree::named_submodules(&repos, &task_text);
-            if hits.len() >= 2 && on_baseline && !is_split && !is_continuation {
+            if hits.len() >= 2 && !is_continuation {
                 let group = NodeId::new();
                 let mut names = Vec::with_capacity(hits.len());
                 let mut missed: Vec<String> = Vec::new();
@@ -2846,49 +2838,42 @@ impl<P: Provider + Sync> Runner<P> {
                 let _ = self.queue.complete(id, said);
                 return Ok(RowStep::Ran(id));
             }
-            if hits.len() == 1 && !is_split && !is_continuation && on_baseline {
+            if hits.len() == 1 && !is_continuation {
                 let (name, path) = (repos[hits[0]].0.clone(), repos[hits[0]].1.clone());
                 let repo = path.to_string_lossy().to_string();
-                let same = line
+                let branch = pearl_git::worktree::discover(&path)
+                    .and_then(|found| found.current_branch())
+                    .filter(|branch| !branch.is_empty())
+                    .unwrap_or_else(|| String::from("main"));
+                let (line_id, _) = self.queue.ensure_baseline_line(&name, &repo, &branch, true);
+                let moved = match origin {
+                    Some(origin) => self.queue.dispatch_to_line(id, line_id, origin).map(|_| ()),
+                    None => self.queue.assign_line(id, line_id),
+                };
+                // The notice reports what happened: a refused move leaves the
+                // row on its own line, and the row says so.
+                let notice = match &moved {
+                    Ok(()) => format!(
+                        "git: task targets submodule {name}; moved row to line:{name} · branch ⎇ {branch}"
+                    ),
+                    Err(e) => format!(
+                        "git: task targets submodule {name}; the move to line:{name} was refused ({e}); the task runs on its own line"
+                    ),
+                };
+                let _ = self.queue.notice_topic(id, 0, notice);
+                // The claim follows the row to its new line. If another
+                // worker already holds that line, leave the row queued
+                // there and let a later step take it, rather than running
+                // two rows on one line at once.
+                if self
+                    .claims
                     .as_ref()
-                    .is_some_and(|held| pearl_core::same_repo(&held.repo, &repo));
-                if !same {
-                    let branch = pearl_git::worktree::discover(&path)
-                        .and_then(|found| found.current_branch())
-                        .filter(|branch| !branch.is_empty())
-                        .unwrap_or_else(|| String::from("main"));
-                    let (line_id, _) = self.queue.ensure_baseline_line(&name, &repo, &branch, true);
-                    let moved = match origin {
-                        Some(origin) => {
-                            self.queue.dispatch_to_line(id, line_id, origin).map(|_| ())
-                        }
-                        None => self.queue.assign_line(id, line_id),
-                    };
-                    // The notice reports what happened: a refused move leaves
-                    // the row on its own baseline, and the row says so.
-                    let notice = match &moved {
-                        Ok(()) => format!(
-                            "git: task targets submodule {name}; moved row to line:{name} · branch ⎇ {branch}"
-                        ),
-                        Err(e) => format!(
-                            "git: task targets submodule {name}; the move to line:{name} was refused ({e}); the task runs on its own line"
-                        ),
-                    };
-                    let _ = self.queue.notice_topic(id, 0, notice);
-                    // The claim follows the row to its new line. If another
-                    // worker already holds that line, leave the row queued
-                    // there and let a later step take it, rather than running
-                    // two rows on one line at once.
-                    if self
-                        .claims
-                        .as_ref()
-                        .is_some_and(|claims| claims.line_is_held_by_other(&self.queue, id))
-                    {
-                        return Ok(RowStep::Deferred(id));
-                    }
-                    if moved.is_ok() {
-                        line = self.queue.line(line_id);
-                    }
+                    .is_some_and(|claims| claims.line_is_held_by_other(&self.queue, id))
+                {
+                    return Ok(RowStep::Deferred(id));
+                }
+                if moved.is_ok() {
+                    line = self.queue.line(line_id);
                 }
             }
         }

@@ -2854,6 +2854,7 @@ impl App {
             QueueError::Oneshot(_) => {
                 String::from("a oneshot row settles inside its own row and dispatches nothing")
             }
+            QueueError::NotBaseline(_) => String::from("a dispatch lands only on a baseline"),
         }
     }
 }

@@ -138,6 +138,8 @@ pub enum QueueError {
     SameLine(NodeId),
     #[error("oneshot row {0} settles inside its own row and dispatches nothing")]
     Oneshot(NodeId),
+    #[error("line {0} is a workline; a dispatch lands only on a baseline")]
+    NotBaseline(NodeId),
 }
 
 type Result<T> = std::result::Result<T, QueueError>;
@@ -1002,11 +1004,12 @@ impl Queue {
         Ok(())
     }
 
-    /// Move one default-baseline row onto a submodule baseline and remember
-    /// that the move was dispatched from `origin` (the default baseline line).
-    /// The row is its own dispatch batch, so once it settles the default line
-    /// can open one continuation after it. A fresh batch token is minted each
-    /// time: a retried route never joins the previous batch.
+    /// Move one row onto a submodule baseline and remember that the move was
+    /// dispatched from `origin` (the default baseline line). The target must
+    /// be a baseline: a dispatch never lands on a workline (ADR 190). The row
+    /// is its own dispatch batch, so once it settles the default line can open
+    /// one continuation after it. A fresh batch token is minted each time: a
+    /// retried route never joins the previous batch.
     pub fn dispatch_to_line(&self, id: NodeId, line: NodeId, origin: NodeId) -> Result<NodeId> {
         let group = NodeId::new();
         let mut tree = self.tree();
@@ -1017,6 +1020,14 @@ impl Queue {
             }
             if !read.lines.iter().any(|held| held.id == origin) {
                 return Err(QueueError::Unknown(origin));
+            }
+            let target = read
+                .lines
+                .iter()
+                .find(|held| held.id == line)
+                .ok_or(QueueError::Unknown(line))?;
+            if !target.is_baseline() {
+                return Err(QueueError::NotBaseline(line));
             }
             read.node(id)?;
             // A row never dispatches to the line it already stands on, nor to
@@ -1041,8 +1052,8 @@ impl Queue {
     }
 
     /// Place a row fanned out from `parent` on another line, as one member of
-    /// `group`. The split marker makes the fan-out one-shot: a split row is
-    /// never split again even when its text still names several submodules.
+    /// `group`. The target must be a baseline: a dispatch never lands on a
+    /// workline (ADR 190).
     pub fn place_split(
         &self,
         group: NodeId,
@@ -1055,8 +1066,8 @@ impl Queue {
     }
 
     /// The same placement with the batch's origin named by the caller: a
-    /// submodule baseline that routes work names the default baseline, so the
-    /// continuation lands there and not on the submodule that asked.
+    /// batch routed from a submodule baseline names the default baseline, so
+    /// the continuation lands there and not on the submodule that asked.
     pub fn place_split_from(
         &self,
         group: NodeId,
@@ -1074,6 +1085,16 @@ impl Queue {
             return Err(QueueError::Oneshot(node.id));
         }
         let mut tree = self.tree();
+        {
+            let target = tree
+                .lines
+                .iter()
+                .find(|held| held.id == line)
+                .ok_or(QueueError::Unknown(line))?;
+            if !target.is_baseline() {
+                return Err(QueueError::NotBaseline(line));
+            }
+        }
         let request = Request::task(title).with_line(line);
         // A child whose origin is the line it lands on never left that line:
         // it carries no dispatch batch and cannot wake a ping-pong round. It

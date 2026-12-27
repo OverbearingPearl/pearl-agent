@@ -163,7 +163,7 @@
 | 0164 | [Keep the first move of a repeated kind instead of refusing the whole block](0164-keep-the-first-move-of-a-repeated-kind-instead-of-refusing-the-whole-block.md) | Accepted. Amends |
 | 0165 | [Why a forked line carries the history it was forked from](0165-why-a-forked-line-carries-the-history-it-was-forked-from.md) | Accepted. Amended by |
 | 0166 | [Why search stays text and ripgrep stays in the shell](0166-why-search-stays-text-and-ripgrep-stays-in-the-shell.md) | Accepted |
-| 0167 | [Ping-pong between the default baseline and submodule baselines](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md) | Accepted. Amended by [181](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md) |
+| 0167 | [Ping-pong between the default baseline and submodule baselines](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md) | Accepted. Amended by [181](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md) and by [190](0190-dispatch-along-the-repository-hierarchy.md): a line routes only against its own repository's submodule baselines. |
 | 0168 | [Say in the ground which language the answer speaks](0168-say-in-the-ground-which-language-the-answer-speaks.md) | Accepted |
 | 0169 | [Bound a row at 32 rounds and continue only at the hard limit or dispatch](0169-bound-a-row-at-32-rounds-and-continue-only-at-the-hard-limit-or-dispatch.md) | Accepted. Amends [129](0129-why-the-round-limit-opens-the-row-the-answer-named-and-why-pearl-s-own-rows-are-drawn-dim.md) |
 | 0170 | [Point a repeated shell read at the entry that already answered it](0170-point-a-repeated-shell-read-at-the-entry-that-already-answered-it.md) | Accepted. Amends [159](0159-point-a-repeated-read-at-the-entry-that-already-answered-it.md) |
@@ -186,4 +186,5 @@
 | 0187 | [Keep the soft nudge and hand the row back at the hard limit](0187-keep-the-soft-nudge-and-hand-the-row-back-at-the-hard-limit.md) | Accepted. Amends [186](0186-make-aggressive-run-without-a-human-and-let-a-oneshot-row-finish-inside-itself.md). |
 | 0188 | [Budget an aggressive chain instead of capping each row](0188-budget-an-aggressive-chain-instead-of-capping-each-row.md) | Accepted. Amends [187](0187-keep-the-soft-nudge-and-hand-the-row-back-at-the-hard-limit.md). |
 | 0189 | [Let the coordinator own a dispatch member's next move](0189-let-the-coordinator-own-a-dispatch-member-s-next-move.md) | Accepted. Amends [181](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md) |
+| 0190 | [Dispatch along the repository hierarchy](0190-dispatch-along-the-repository-hierarchy.md) | Accepted. Amends [167](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md). |
 

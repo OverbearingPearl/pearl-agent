@@ -197,14 +197,16 @@ and dispatching nothing except its merge back to the baseline (ADR 186).
 A line provisioned by rule instead of by hand: one worktree-free baseline per
 discovered submodule (on the branch its checkout already has checked out), and
 a numbered planned workline (`<line>-2`, branch `pearl/<line>-2`) forked by `L`.
-A task naming one submodule on a baseline line is moved by the runner to that
-submodule's baseline; a task naming two or more submodules on a baseline line is
-fanned out into one row on each named submodule's baseline, and the original
-row settles with `split into N submodule lines: ...`. A submodule baseline
-routes against the launch superproject, so it can name a sibling; naming its own
-submodule leaves the row where it is. On a workline forked with `L`, or on a row
-already fanned out, the text runs as written: naming several submodules never
-refuses sending. `L` forks from the line under the cursor and opens the
+Routing follows the repository hierarchy (ADR 190): a line dispatches only to
+submodule baselines of its own repository, so the superproject baseline (or a
+workline forked from it) reaches its submodule baselines, a submodule baseline
+reaches only its own nested submodules, and sibling submodule baselines never
+dispatch to each other. A task naming one submodule is moved by the runner to
+that submodule's baseline; a task naming two or more is fanned out into one row
+on each named submodule's baseline, and the original row settles with
+`split into N submodule lines: ...`. Targets are always baselines, so a
+baseline never dispatches to a workline; naming a submodule outside the line's
+own repository leaves the row where it is. `L` forks from the line under the cursor and opens the
 add draft on the new line, and inside `l` it forks the line under the cursor
 and leaves the picker standing on the new empty line with the focused row
 intact, so `m` moves that row onto it or `c` copies it there as a held carrier
@@ -215,10 +217,13 @@ never relocates a task the human placed.
 
 ### Dispatch batch and ping-pong
 
-A baseline task that names submodules dispatches rows onto those submodule
-baselines: two or more named submodules fan out one child per baseline, and one
-named submodule moves the row. A submodule baseline routes against the launch
-superproject, so a sibling can be named from it. Every dispatched row carries
+A task that names submodules dispatches rows onto those submodule baselines:
+two or more named submodules fan out one child per baseline, and one named
+submodule moves the row. A line routes only against its own repository's
+submodule baselines -- a workline or superproject baseline reaches its
+submodule baselines, a submodule baseline only its own nested submodules,
+never a sibling (ADR 190) -- and every target is a baseline. Every dispatched
+row carries
 a `dispatch_group` token and the `dispatch_origin` default baseline line.
 When every member of a default-originated batch has settled and its line is
 idle, the default baseline opens one **continuation** row that reads the

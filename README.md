@@ -81,9 +81,11 @@ pearl-chat "summarize this repo"
   row, `c` copies it as a held carrier, `L` forks a line), while `L` one-key
   forks a numbered sibling; names are labelled `line:` / `branch:` / `wt:`.
   Submodules are auto-discovered recursively with one worktree-free baseline
-  each; a task naming two or more submodules on the default line is fanned out
-  by the runner into one row on each named submodule's baseline, while text on
-  a submodule line runs as written. When those rows settle the default baseline
+  each; dispatch follows the repository hierarchy: a line (baseline or
+  workline) reaches only submodule baselines of its own repository, so a task
+  naming submodules is moved or fanned out by the runner onto those baselines,
+  sibling submodule baselines never dispatch to each other, and every target is
+  a baseline. When those rows settle the default baseline
   opens a continuation that reviews their answers; if it ends with a `next`
   move naming submodules, the default baseline dispatches another round, so a
   task can ping-pong over several rounds. Only the default baseline can start a

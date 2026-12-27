@@ -184,8 +184,13 @@ meaningful message from the diff and recent history when the call omits one,
 and the repository's commit-msg hook judges it. Reclaiming a workline's
 worktree stays conservative (ADRs 138, 139, 142).
 
-A row dispatched from the default baseline to one or more submodule baselines
-records a dispatch batch (`dispatch_group`, `dispatch_origin`). When every
+A row whose text names submodules is auto-dispatched along the repository
+hierarchy (ADR 190): the row's line routes only against its own repository, so
+the default baseline or a default workline fans out onto the superproject's
+submodule baselines, a submodule baseline only onto its nested submodules, and
+sibling submodule baselines never dispatch to each other; every target is a
+baseline. A row dispatched from the default baseline to one or more submodule
+baselines records a dispatch batch (`dispatch_group`, `dispatch_origin`). When every
 member has settled and its line is idle, the default baseline opens one
 continuation row that reviews their answers. The continuation is one-shot:
 if its answer ends with a `next` move naming submodules, that move opens an
@@ -760,7 +765,8 @@ keep-going instruction and asks again inside the same row until the answer has
 neither, its typed ceiling is reached, or a provider error fails it. The
 one-shot dispatch continuation still takes its named move on the default
 baseline (ADR 167), and a dispatch batch member's own move is left to the
-coordinator (ADR 189).
+coordinator (ADR 189). A workline row routes like its repository's baseline
+(ADR 190).
 
 ### A row is flat, and a line is a repository, branch and optional worktree
 

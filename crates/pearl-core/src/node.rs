@@ -480,9 +480,11 @@ pub struct Node {
     pub handover: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opened_after: Option<NodeId>,
-    /// If this row was fanned out from a superproject row that named several
-    /// submodules at once, that parent row's id. One-shot marker: a split row
-    /// is never split again even if its text still names other submodules.
+    /// If this row was fanned out from a row that named several submodules at
+    /// once, that parent row's id. The coordinator anchors the batch's
+    /// continuation after it and the continuation's context reads the batch
+    /// through it; routing no longer needs it as a one-shot marker because a
+    /// submodule baseline only reaches its own nested submodules (ADR 190).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split_from: Option<NodeId>,
     /// One dispatch batch: every row placed on a submodule baseline by one
