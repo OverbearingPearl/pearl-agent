@@ -4674,6 +4674,45 @@ fn oneshot_picker_shows_spend_in_the_balance_unit_when_a_cost_reading_exists() {
 }
 
 #[rstest]
+fn typing_an_infinity_ceiling_keeps_the_oneshot_page_open_under_the_prompt() {
+    let mut app = App::new(Queue::new());
+    app.handle_key(key(KeyCode::Char('o')));
+    // Row 5 is rounds: Enter on it opens the prompt rather than a ladder.
+    for _ in 0..4 {
+        app.handle_key(key(KeyCode::Down));
+    }
+    app.handle_key(key(KeyCode::Enter));
+    assert!(
+        matches!(
+            &app.mode,
+            Mode::Input(input) if input.kind == InputKind::OneshotValue(pearl_ui::OneshotField::Rounds)
+        ),
+        "Enter on rounds did not open its prompt"
+    );
+    assert!(
+        app.picker.is_some(),
+        "typing a ceiling closed the oneshot page"
+    );
+    app.handle_key(key(KeyCode::Char('∞')));
+    let drawn = screen(&app, 120, 24);
+    assert!(
+        drawn.contains("oneshot rounds: ∞"),
+        "the footer lost the typed ceiling: {drawn:?}"
+    );
+    assert!(
+        drawn.contains("rounds"),
+        "the oneshot page vanished while ∞ was being typed: {drawn:?}"
+    );
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(
+        app.picker,
+        Some(4),
+        "the page did not stay on the rounds row"
+    );
+    assert_eq!(app.settings.oneshot_rounds(), None);
+}
+
+#[rstest]
 fn oneshot_rounds_and_tokens_take_whole_numbers_and_zero_or_negative_is_infinity() {
     let mut app = App::new(Queue::new());
     commit_oneshot_value(&mut app, pearl_ui::OneshotField::Rounds, "12");

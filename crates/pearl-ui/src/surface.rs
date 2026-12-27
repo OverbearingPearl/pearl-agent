@@ -705,15 +705,18 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
     );
 
     let close = format!("{} close", app.close_label());
-    let left = app.notice.as_deref().unwrap_or("1-9 pick  ⏎ choose");
+    // A page that takes a value keeps the page open under the prompt: the
+    // footer row is where the ceiling is typed, with the six rows above it
+    // still read off the screen. The caret sits at the end of what is typed.
+    let typing = app.oneshot_typing_line();
+    let left = match &typing {
+        Some(prompt) => prompt.as_str(),
+        None => app.notice.as_deref().unwrap_or("1-9 pick  ⏎ choose"),
+    };
+    let footer = card_footer(Some(left), &close, width);
     frame.render_widget(
         Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
-            paint::paragraph_line(
-                buf,
-                area,
-                &card_footer(Some(left), &close, width),
-                ratatui::style::Style::default(),
-            )
+            paint::paragraph_line(buf, area, &footer, ratatui::style::Style::default())
         }),
         foot_area,
     );

@@ -712,7 +712,10 @@ impl App {
                         5 => OneshotField::Tokens,
                         _ => OneshotField::Spend,
                     };
-                    self.picker = None;
+                    // The page stays up while the ceiling is typed: the
+                    // prompt is a row of the page, not a screen of its own,
+                    // so naming `∞` does not throw the reader back to the
+                    // queue and cancel does not lose the six choices above.
                     self.prompt(InputKind::OneshotValue(field));
                 } else {
                     self.cycle_oneshot_field(at, true);
@@ -1307,7 +1310,16 @@ impl App {
                     Err(why) => {
                         self.notice = Some(why);
                         // Keep a refused ceiling in the prompt so a typo costs
-                        // a correction, not the whole value.
+                        // a correction, not the whole value. The oneshot page
+                        // stays open behind it, as it does while the value is
+                        // being typed.
+                        self.pick_kind = Pick::Oneshot;
+                        let row = match field {
+                            OneshotField::Rounds => 4,
+                            OneshotField::Tokens => 5,
+                            OneshotField::Spend => 6,
+                        };
+                        self.picker = Some(row.min(self.picker_row_count().saturating_sub(1)));
                         let mut input = Input::new(kind, text).on(opened_on);
                         input.focused = true;
                         self.mode = Mode::Input(input);

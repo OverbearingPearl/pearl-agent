@@ -1135,6 +1135,19 @@ impl App {
         format!("{label}{body}")
     }
 
+    /// The footer line while a ceiling on the oneshot page is being typed.
+    /// The page stays open under it, so the footer reads as the one row that
+    /// changed rather than as the prompt of a new act. `None` unless that
+    /// value is what the human is typing.
+    pub fn oneshot_typing_line(&self) -> Option<String> {
+        match &self.mode {
+            Mode::Input(input) if matches!(&input.kind, InputKind::OneshotValue(_)) => {
+                Some(self.prompt_line())
+            }
+            _ => None,
+        }
+    }
+
     /// The prompt split where a narrow window may cut it: the label says which
     /// act is being typed and survives, and the body is what the human is
     /// typing and yields from the front.
