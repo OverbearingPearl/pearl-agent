@@ -4386,6 +4386,7 @@ fn shorten_call_ids(messages: &mut [ChatMessage]) {
     }
 }
 
+#[cfg(test)]
 fn fold_request(
     messages: &[ChatMessage],
     point: u32,
@@ -5569,12 +5570,24 @@ mod wire_weight_tests {
             ));
         }
         let point = wire_total(&messages, &meter) / 2;
-        let (out, folded, weight) =
-            fold_request_weighed(&messages, point, pearl_context::KEEP_RESULTS, &HashMap::new(), &meter);
+        let (out, folded, weight) = fold_request_weighed(
+            &messages,
+            point,
+            pearl_context::KEEP_RESULTS,
+            &HashMap::new(),
+            &meter,
+        );
 
         assert!(folded.folded > 0, "the over-point request did not fold");
-        assert!(weight < wire_total(&messages, &meter), "the folded weight did not shrink");
-        assert_eq!(weight, wire_total(&out, &meter), "the carried weight was not the sent one");
+        assert!(
+            weight < wire_total(&messages, &meter),
+            "the folded weight did not shrink"
+        );
+        assert_eq!(
+            weight,
+            wire_total(&out, &meter),
+            "the carried weight was not the sent one"
+        );
     }
 
     #[test]

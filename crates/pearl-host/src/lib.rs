@@ -237,9 +237,7 @@ fn restore_from(
     feed: impl FnOnce(&mut dyn FnMut(Entry)) -> Result<(), StoreError>,
 ) -> Result<Option<usize>, StoreError> {
     let saved = pearl_log::state::read(&state)?;
-    let held = saved
-        .snapshot
-        .and_then(|snapshot| queue.restore(&snapshot));
+    let held = saved.snapshot.and_then(|snapshot| queue.restore(&snapshot));
     let mut reports = Reports::default();
     feed(&mut |entry| reports.add(entry))?;
     if let Some(held) = held {
