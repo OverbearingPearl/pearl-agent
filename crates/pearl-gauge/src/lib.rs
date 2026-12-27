@@ -166,12 +166,23 @@ impl Gauge {
     /// they are read, while the session readings (tokens, rounds, means and
     /// the by-model price) describe the whole log rather than the last day.
     pub fn seed_bills(&self, bills: &[Bill], _now: i64) {
+        // Seed under one lock: a night's log can hold thousands of bills, and
+        // taking the lock and growing the ledger once per bill made the
+        // seeding thread fight the surface for the same mutex.
+        let mut r = self.reading();
+        r.bills.reserve(bills.len());
         for bill in bills {
             if let Some(at) = bill.at {
-                self.push(bill.cost, at, bill.house.clone(), bill.model.clone());
+                r.bills.push(Charge {
+                    at,
+                    house: bill.house.clone(),
+                    model: bill.model.clone(),
+                    cost: bill.cost,
+                });
+                r.cost.add(bill.cost);
             }
         }
-        self.reading().seed_pending = false;
+        r.seed_pending = false;
     }
 
     /// A seeding read is about to run beside the surface. The bills it lands
@@ -203,9 +214,15 @@ impl Gauge {
     pub fn windows(&self, now: i64) -> [Cost; 3] {
         let r = self.reading();
         let mut out = [Cost::default(); 3];
-        for (window, span) in [WINDOWS[0], WINDOWS[1], WINDOWS[2]].into_iter().enumerate() {
-            for charge in &r.bills {
-                if charge.at <= now && now - charge.at < span {
+        // One pass over the ledger fills all three windows: scanning it once
+        // per window tripled the work on every status-line redraw.
+        for charge in &r.bills {
+            if charge.at > now {
+                continue;
+            }
+            let age = now - charge.at;
+            for (window, span) in WINDOWS.into_iter().enumerate() {
+                if age < span {
                     out[window].add(charge.cost);
                 }
             }
@@ -219,9 +236,13 @@ impl Gauge {
     pub fn window_charges(&self, now: i64) -> [Vec<Charge>; 3] {
         let r = self.reading();
         let mut out: [Vec<Charge>; 3] = Default::default();
-        for (window, span) in [WINDOWS[0], WINDOWS[1], WINDOWS[2]].into_iter().enumerate() {
-            for charge in &r.bills {
-                if charge.at <= now && now - charge.at < span {
+        for charge in &r.bills {
+            if charge.at > now {
+                continue;
+            }
+            let age = now - charge.at;
+            for (window, span) in WINDOWS.into_iter().enumerate() {
+                if age < span {
                     out[window].push(charge.clone());
                 }
             }

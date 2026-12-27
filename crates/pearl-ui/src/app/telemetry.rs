@@ -431,11 +431,13 @@ impl App {
             .card_for(&house, &model)
             .map(|card| card.currency.clone())
             .unwrap_or_else(|| String::from("USD"));
-        let mut groups: std::collections::BTreeMap<String, Group> =
+        // Group by borrowing the house and model names the charges already
+        // hold: building a fresh "house/model" string per bill allocated once
+        // per round on every dashboard frame.
+        let mut groups: std::collections::BTreeMap<(&str, &str), Group> =
             std::collections::BTreeMap::new();
         for charge in &charges {
-            let key = format!(
-                "{}/{}",
+            let key = (
                 charge.house.as_deref().unwrap_or(&house),
                 charge.model.as_deref().unwrap_or(&model),
             );
@@ -445,14 +447,32 @@ impl App {
                 add_to(&mut group.by_unit, price);
             }
         }
-        let mut groups: Vec<(String, Group)> = groups.into_iter().collect();
+        let mut groups: Vec<(String, Group)> = groups
+            .into_iter()
+            .map(|((house, model), group)| (format!("{house}/{model}"), group))
+            .collect();
         groups.sort_by(|a, b| {
             b.1.nano()
                 .cmp(&a.1.nano())
                 .then_with(|| b.1.cost.rounds.cmp(&a.1.cost.rounds))
         });
-        let mut recent: Vec<Charge> = charges.clone();
-        recent.sort_by_key(|charge| std::cmp::Reverse(charge.at));
+        // Only the newest six bills are ever drawn. Sort their indices instead
+        // of cloning the whole ledger to sort a copy of it; equal timestamps
+        // keep their ledger order, as a stable sort of the full list did.
+        let mut recent_at: Vec<usize> = Vec::with_capacity(6);
+        for (at, charge) in charges.iter().enumerate() {
+            let pos = recent_at.partition_point(|&i| charges[i].at >= charge.at);
+            if pos < 6 {
+                recent_at.insert(pos, at);
+                if recent_at.len() > 6 {
+                    recent_at.pop();
+                }
+            }
+        }
+        let recent: Vec<Charge> = recent_at
+            .into_iter()
+            .map(|at| charges[at].clone())
+            .collect();
         Board {
             now,
             house,
