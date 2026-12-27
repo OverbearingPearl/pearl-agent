@@ -422,14 +422,15 @@ the regression and located it in the aggressive change, not in `oneshot`:
 
 | Commit | Change |
 |---|---|
-| `e869c5bd` | Stop the hard ceiling from bypassing the aggressive chain budget; update the aggressive status line |
-| `e12fff4d` | Borrow line metadata instead of cloning the log index; read records by byte place |
-| `a8e8808d` | Stream restore reports directly into the queue instead of copying a run |
-| `c9c17d94` | Seed the gauge under one lock and scan the ledger once; keep the dashboard's recent six indices |
-| `52fc3686` | Count a token estimate once and report which folded results changed |
-| `6086a046` | Weigh a folded request once and skip the post-fold string scan |
-| `1c85dee1` | Keep the test-only fold helper out of release builds |
-| `5cd2cb77` | Stream bill records and seed the gauge in 512-bill chunks, moving house and model strings |
+| `f33afef1` | Stop the hard ceiling from bypassing the aggressive chain budget; update the aggressive status line |
+| `ee47ff84` | Borrow line metadata instead of cloning the log index; read records by byte place |
+| `feb4d3e4` | Stream restore reports directly into the queue instead of copying a run |
+| `1fc30da6` | Seed the gauge under one lock and scan the ledger once; keep the dashboard's recent six indices |
+| `d3e7a625` | Count a token estimate once and report which folded results changed |
+| `23edb811` | Weigh a folded request once and skip the post-fold string scan |
+| `eb1cb9f9` | Keep the test-only fold helper out of release builds |
+| `8d1b4ecf` | Stream bill records and seed the gauge in 512-bill chunks, moving house and model strings |
+| `7f41d5e6` | Move the workspace to 0.18.1 and publish the release to crates.io |
 
 ### Measurements
 
