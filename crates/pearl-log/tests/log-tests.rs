@@ -523,7 +523,7 @@ fn given_a_large_log_when_it_grows_then_the_indexed_view_sees_the_new_records_an
 }
 
 #[rstest]
-fn given_a_large_log_when_it_is_restored_or_asked_who_said_then_the_indexed_reads_answer(
+fn given_a_log_with_a_launch_when_it_is_restored_or_asked_who_said_then_only_the_new_run_answers(
     dir: TempDir,
 ) {
     let path = dir.path().join("log.jsonl");
@@ -571,6 +571,26 @@ fn given_a_large_log_when_it_is_restored_or_asked_who_said_then_the_indexed_read
         "a system statement before the last launch was counted"
     );
     assert!(store.said(Role::System, "ground after").unwrap());
+}
+
+#[rstest]
+fn given_records_written_in_another_field_order_when_bills_are_read_then_roles_still_match(
+    dir: TempDir,
+) {
+    let path = dir.path().join("log.jsonl");
+    let lines = [
+        r#"{"seq":0,"role":"launch","content":"net:on"}"#,
+        r#"{"seq":1,"content":"first","role":"bill"}"#,
+        r#"{"content":"second","seq":2,"role":"bill"}"#,
+        r#"{"seq":3,"content":"a {\"role\":\"bill\"} inside text","role":"user"}"#,
+    ];
+    std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+    let store = Store::open(&path).unwrap();
+    let mut bills = Vec::new();
+    store
+        .for_each_content(Role::Bill, &mut |content| bills.push(content))
+        .unwrap();
+    assert_eq!(bills, vec!["first", "second"]);
 }
 
 #[rstest]

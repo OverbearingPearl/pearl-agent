@@ -239,6 +239,19 @@ impl Lines {
         })
     }
 
+    /// Open a reader at a byte offset reached by an earlier read. Line numbers
+    /// count from that offset, which is enough to name a malformed tail line.
+    fn open_at(path: &Path, at: u64) -> Result<Self> {
+        let mut file = File::open(path)?;
+        file.seek(SeekFrom::Start(at))?;
+        Ok(Self {
+            reader: BufReader::new(file),
+            buf: Vec::new(),
+            n: 0,
+            at,
+        })
+    }
+
     /// The next non-blank line, with its 1-based line number.
     fn next(&mut self) -> Result<Option<(usize, u64, &[u8])>> {
         loop {
@@ -262,6 +275,66 @@ impl Lines {
             message: e.to_string(),
         }
     }
+}
+
+/// Walk a log's non-blank lines with their 1-based numbers. Lines that fit in
+/// the read buffer are handed over without a copy; only a line crossing a
+/// chunk edge (a long list snapshot) is carried across.
+fn for_each_line(path: &Path, mut f: impl FnMut(usize, &[u8]) -> Result<()>) -> Result<()> {
+    let mut reader = BufReader::with_capacity(1 << 20, File::open(path)?);
+    let mut carry = Vec::new();
+    let mut n = 0usize;
+    loop {
+        let buf = reader.fill_buf()?;
+        if buf.is_empty() {
+            if !carry.is_empty() {
+                n += 1;
+                if !carry.iter().all(u8::is_ascii_whitespace) {
+                    f(n, &carry)?;
+                }
+            }
+            return Ok(());
+        }
+        let mut start = 0usize;
+        while let Some(i) = memchr::memchr(b'\n', &buf[start..]) {
+            let end = start + i + 1;
+            let line = if carry.is_empty() {
+                &buf[start..end]
+            } else {
+                carry.extend_from_slice(&buf[start..end]);
+                &carry[..]
+            };
+            n += 1;
+            if !line.iter().all(u8::is_ascii_whitespace) {
+                f(n, line)?;
+            }
+            carry.clear();
+            start = end;
+        }
+        if start < buf.len() {
+            carry.extend_from_slice(&buf[start..]);
+        }
+        let used = buf.len();
+        reader.consume(used);
+    }
+}
+
+/// The role in the opening `{"seq":N,"role":"..."` fields, without parsing the
+/// (often huge) content that follows. `None` means the line is not laid out
+/// that way and the caller must parse the whole line.
+fn head_role(line: &[u8], want: &[u8]) -> Option<bool> {
+    let head = &line[..line.len().min(96)];
+    let rest = head.strip_prefix(b"{\"seq\":")?;
+    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+    if digits == 0 {
+        return None;
+    }
+    let rest = rest[digits..].strip_prefix(b",\"role\":\"")?;
+    let end = rest.iter().position(|b| *b == b'"')?;
+    if !matches!(rest.get(end + 1), Some(b',' | b'}')) {
+        return None;
+    }
+    Some(&rest[..end] == want)
 }
 
 /// Logs at least this large are indexed once and advanced incrementally; a
@@ -687,6 +760,93 @@ fn large_enough_to_index(path: &Path) -> Result<bool> {
     Ok(std::fs::metadata(path)?.len() >= INDEX_MIN_BYTES)
 }
 
+/// The bytes a serialized launch record carries. A launch is the only record
+/// whose role sits in this exact place, and the whole line is small.
+const LAUNCH_MARK: &[u8] = b"\"role\":\"launch\"";
+
+/// The byte just past the newest launch record, or `None` when the log has
+/// never been launched.
+///
+/// The run-scoped reads (restore and grounding) only look at the run the last
+/// launch began, so they start here. Finding the mark reads a little of the
+/// tail backwards instead of indexing the whole night and throwing the part
+/// before the launch away.
+fn last_launch_end(path: &Path) -> Result<Option<u64>> {
+    const BLOCK: usize = 64 * 1024;
+    let overlap = LAUNCH_MARK.len() - 1;
+    let mut file = File::open(path)?;
+    let len = file.metadata()?.len();
+    if len == 0 {
+        return Ok(None);
+    }
+    let mut end = len;
+    // The first bytes of the block already read, so a mark split across the
+    // block edge is still seen whole when scanning backwards.
+    let mut following: Vec<u8> = Vec::new();
+    while end > 0 {
+        let start = end.saturating_sub(BLOCK as u64);
+        let mut region = vec![0u8; (end - start) as usize];
+        file.seek(SeekFrom::Start(start))?;
+        file.read_exact(&mut region)?;
+        let fresh = region.len();
+        region.extend_from_slice(&following);
+        // Only marks that begin in the freshly read block are new; marks in
+        // `following` were examined in the previous round.
+        let mut search = (fresh + overlap).min(region.len());
+        while let Some(pos) = region[..search]
+            .windows(LAUNCH_MARK.len())
+            .rposition(|w| w == LAUNCH_MARK)
+        {
+            let at = start + pos as u64;
+            let line_start = line_start_before(&mut file, at)?;
+            let line = read_line_from(&mut file, line_start)?;
+            if let Ok(skimp) = serde_json::from_slice::<Skim>(&line) {
+                if skimp.role == Role::Launch {
+                    return Ok(Some(line_start + line.len() as u64));
+                }
+            }
+            // The mark was inside a record's own text; keep looking earlier.
+            search = pos + overlap;
+        }
+        following = region[..overlap.min(region.len())].to_vec();
+        end = start;
+    }
+    Ok(None)
+}
+
+fn line_start_before(file: &mut File, at: u64) -> Result<u64> {
+    let mut pos = at;
+    let mut buf = [0u8; 4096];
+    while pos > 0 {
+        let n = pos.min(buf.len() as u64) as usize;
+        file.seek(SeekFrom::Start(pos - n as u64))?;
+        file.read_exact(&mut buf[..n])?;
+        if let Some(i) = buf[..n].iter().rposition(|b| *b == b'\n') {
+            return Ok(pos - n as u64 + i as u64 + 1);
+        }
+        pos -= n as u64;
+    }
+    Ok(0)
+}
+
+fn read_line_from(file: &mut File, at: u64) -> Result<Vec<u8>> {
+    file.seek(SeekFrom::Start(at))?;
+    let mut line = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        if let Some(i) = buf[..n].iter().position(|b| *b == b'\n') {
+            line.extend_from_slice(&buf[..=i]);
+            break;
+        }
+        line.extend_from_slice(&buf[..n]);
+    }
+    Ok(line)
+}
+
 type Result<T> = std::result::Result<T, StoreError>;
 
 /// The open writer and the next sequence number, shared by every clone. One
@@ -994,36 +1154,32 @@ impl Store {
         if !self.path.exists() {
             return Ok(());
         }
-        if !large_enough_to_index(&self.path)? {
-            let mut lines = Lines::open(&self.path)?;
-            while let Some((n, _, line)) = lines.next()? {
-                let malformed = |e| Lines::malformed(n, e);
-                let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
-                if skimp.role != role {
-                    continue;
+        // One walk of the file, decoding only the record asked for. Building
+        // the index to skip the other roles reads the night twice and holds
+        // every record's owner in memory, which is more than the walk costs.
+        // The writer puts `seq` and `role` first, so most lines can be ruled
+        // out from their opening bytes without copying or parsing the rest.
+        let quoted = serde_json::to_vec(&role).unwrap_or_default();
+        let want = quoted
+            .strip_prefix(b"\"")
+            .and_then(|q| q.strip_suffix(b"\""))
+            .filter(|q| !q.is_empty());
+        for_each_line(&self.path, |n, line| {
+            let malformed = |e| Lines::malformed(n, e);
+            match want.and_then(|want| head_role(line, want)) {
+                Some(true) => {}
+                Some(false) => return Ok(()),
+                None => {
+                    let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
+                    if skimp.role != role {
+                        return Ok(());
+                    }
                 }
-                let entry: Entry = serde_json::from_slice(line).map_err(malformed)?;
-                f(entry.content);
             }
-            return Ok(());
-        }
-        let places = with_index(&self.path, |index| {
-            Ok(index
-                .lines
-                .iter()
-                .filter(|m| m.role == role)
-                .map(LinePlace::of)
-                .collect::<Vec<_>>())
-        })?;
-        if places.is_empty() {
-            return Ok(());
-        }
-        let mut file = File::open(&self.path)?;
-        let mut buf = Vec::new();
-        for place in &places {
-            f(read_place(&mut file, &mut buf, place)?.content);
-        }
-        Ok(())
+            let entry: Entry = serde_json::from_slice(line).map_err(malformed)?;
+            f(entry.content);
+            Ok(())
+        })
     }
 
     /// Read every record back in order.
@@ -1463,53 +1619,41 @@ impl Store {
         if !path.exists() {
             return Ok(());
         }
-        if !large_enough_to_index(path)? {
-            let mut lines = Lines::open(path)?;
-            let mut kept: Vec<Entry> = Vec::new();
-            let mut list: Option<Entry> = None;
-            while let Some((n, _, line)) = lines.next()? {
-                let malformed = |e| Lines::malformed(n, e);
-                let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
-                if skimp.role == Role::Launch {
-                    // A small log is replayed from the start, so a launch
-                    // still resets everything before it before anything is
-                    // handed out.
-                    kept.clear();
-                    list = None;
-                    continue;
-                }
-                match skimp.role {
-                    Role::Queue => list = Some(serde_json::from_slice(line).map_err(malformed)?),
-                    role if keep(role, skimp.task.as_deref()) => {
-                        kept.push(serde_json::from_slice(line).map_err(malformed)?);
-                    }
-                    _ => {}
-                }
+        // A restore reads only the run the newest launch began. A large log
+        // starts at that mark, so the earlier night is never walked or
+        // indexed; a small log is walked from the start and resets at each
+        // launch as before.
+        let from = if large_enough_to_index(path)? {
+            last_launch_end(path)?.unwrap_or(0)
+        } else {
+            0
+        };
+        let mut lines = Lines::open_at(path, from)?;
+        let mut places: Vec<LinePlace> = Vec::new();
+        let mut latest: Option<LinePlace> = None;
+        while let Some((n, end, line)) = lines.next()? {
+            let malformed = |e| Lines::malformed(n, e);
+            let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
+            if skimp.role == Role::Launch {
+                places.clear();
+                latest = None;
+                continue;
             }
-            for entry in kept {
-                f(entry);
+            let offset = end - line.len() as u64;
+            if skimp.role == Role::Queue {
+                latest = Some(LinePlace {
+                    line: n,
+                    offset,
+                    end,
+                });
+            } else if keep(skimp.role, skimp.task.as_deref()) {
+                places.push(LinePlace {
+                    line: n,
+                    offset,
+                    end,
+                });
             }
-            if let Some(list) = list {
-                f(list);
-            }
-            return Ok(());
         }
-        let (places, latest) = with_index(path, |index| {
-            let start = index.start;
-            let places: Vec<LinePlace> = index
-                .lines
-                .iter()
-                .filter(|m| m.offset >= start && keep(m.role, m.task.as_deref()))
-                .map(LinePlace::of)
-                .collect();
-            let latest = index
-                .lines
-                .iter()
-                .rev()
-                .find(|m| m.offset >= start && m.role == Role::Queue)
-                .map(LinePlace::of);
-            Ok((places, latest))
-        })?;
         let mut file = File::open(path)?;
         let mut buf = Vec::new();
         for place in places.into_iter().chain(latest) {
@@ -1529,40 +1673,37 @@ impl Store {
         if !self.path.exists() {
             return Ok(false);
         }
-        if !large_enough_to_index(&self.path)? {
-            let mut lines = Lines::open(&self.path)?;
-            let mut said = false;
-            while let Some((n, _, line)) = lines.next()? {
-                let malformed = |e| Lines::malformed(n, e);
-                let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
-                if skimp.role == Role::Launch {
-                    said = false;
-                    continue;
-                }
-                if skimp.role != role {
-                    continue;
-                }
-                let entry: Entry = serde_json::from_slice(line).map_err(malformed)?;
-                if entry.content.starts_with(prefix) {
-                    said = true;
-                }
+        let large = large_enough_to_index(&self.path)?;
+        // The ground is asked about the run the newest launch began. A large
+        // log starts there; a small log resets at every launch while walking.
+        let from = if large {
+            last_launch_end(&self.path)?.unwrap_or(0)
+        } else {
+            0
+        };
+        let mut lines = Lines::open_at(&self.path, from)?;
+        let mut said = false;
+        while let Some((n, _, line)) = lines.next()? {
+            let malformed = |e| Lines::malformed(n, e);
+            let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
+            if skimp.role == Role::Launch {
+                said = false;
+                continue;
             }
-            return Ok(said);
-        }
-        let places = with_index(&self.path, |index| {
-            Ok(index
-                .lines
-                .iter()
-                .filter(|m| m.offset >= index.start && m.role == role)
-                .map(LinePlace::of)
-                .collect::<Vec<_>>())
-        })?;
-        for entry in read_lines(&self.path, &places)? {
+            if skimp.role != role {
+                continue;
+            }
+            let entry: Entry = serde_json::from_slice(line).map_err(malformed)?;
             if entry.content.starts_with(prefix) {
-                return Ok(true);
+                if large {
+                    // There is no later launch in a log read from its newest
+                    // one, so the first match is the answer.
+                    return Ok(true);
+                }
+                said = true;
             }
         }
-        Ok(false)
+        Ok(said)
     }
 
     /// The newest record in the log, read from the end.
