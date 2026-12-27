@@ -1071,6 +1071,26 @@ fn given_overlapping_submodule_names_when_a_task_names_one_then_only_that_one_is
     );
 }
 
+#[rstest]
+fn given_a_sentence_with_no_spaces_when_a_submodule_is_named_then_it_is_found() {
+    let root = std::path::PathBuf::from("/work/super");
+    let repos = vec![
+        ("super".to_string(), root.clone()),
+        ("parser".to_string(), root.join("vendored/parser")),
+        ("parser-core".to_string(), root.join("vendored/parser-core")),
+    ];
+    assert_eq!(
+        pearl_git::worktree::named_submodules(&repos, "是不是parser-core/parser的bug"),
+        vec![1, 2],
+        "a submodule named between CJK characters was not found"
+    );
+    assert_eq!(
+        pearl_git::worktree::named_submodules(&repos, "是不是parser-core的bug"),
+        vec![2],
+        "a shorter name must not match inside a longer one without spaces"
+    );
+}
+
 fn branch_exists(dir: &Path, branch: &str) -> bool {
     let out = git_out(dir, &["branch", "--list", branch]);
     out.status.success() && !String::from_utf8_lossy(&out.stdout).trim().is_empty()

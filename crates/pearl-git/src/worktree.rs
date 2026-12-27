@@ -1272,7 +1272,10 @@ fn path_candidates(root: &Path, path: &Path) -> Vec<String> {
 /// Whether `haystack` mentions `needle` without running into a neighbouring
 /// identifier character. This keeps `parser` from matching inside
 /// `parser-core` and `libs/sub` from matching inside `libs/sub2`, while a
-/// trailing `/` still lets a submodule path match a file below it.
+/// trailing `/` still lets a submodule path match a file below it. Only ASCII
+/// counts as an identifier character, so a submodule named inside a sentence
+/// written without spaces around it (`是不是pearl-text/pearl-vim的bug`) is still
+/// named.
 fn mentions_at_boundary(haystack: &str, needle: &str) -> bool {
     if needle.is_empty() {
         return false;
@@ -1285,7 +1288,7 @@ fn mentions_at_boundary(haystack: &str, needle: &str) -> bool {
 }
 
 fn is_identifier_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_' || c == '-'
+    c.is_ascii_alphanumeric() || c == '_' || c == '-'
 }
 
 /// The repositories a launch can cut a work line from: the superproject's
