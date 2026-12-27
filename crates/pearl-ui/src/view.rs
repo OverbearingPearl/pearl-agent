@@ -950,13 +950,12 @@ fn lay_out(
         .and_then(|n| n.reasoning.as_deref())
         .map(|text| text.lines().count());
     let thought = node.and_then(|n| n.reasoning.clone());
-    let (said, moves) = match node.and_then(|n| n.result.as_deref()) {
+    let (said, left, moves) = match node.and_then(|n| n.result.as_deref()) {
         Some(result) => {
             let (said, offer) = pearl_core::next::split(result);
-            let moves = offer.moves;
-            (Some(said.to_string()), moves)
+            (Some(said.to_string()), offer.left, offer.moves)
         }
-        None => (None, Vec::new()),
+        None => (None, String::new(), Vec::new()),
     };
     let answer = said
         .or_else(|| node.and_then(|n| n.error.clone()))
@@ -1133,6 +1132,14 @@ fn lay_out(
     if settled && !moves.is_empty() {
         lines.push(Line::default());
         lines.push(Line::styled(String::from("next"), style::key()));
+        // The gap the block named comes first and dim: it is what the moves are
+        // for, and a block whose `left:` sentence never reached the glass read
+        // as three offers with nothing they were answering.
+        if !left.is_empty() {
+            for piece in wrap(&left, width) {
+                lines.push(Line::styled(piece, dim));
+            }
+        }
         for (i, mv) in moves.iter().enumerate() {
             lines.extend(move_rows(i + 1, mv, width, dim, app.settings.keys()));
         }
