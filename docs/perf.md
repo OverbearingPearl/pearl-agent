@@ -433,38 +433,40 @@ the regression and located it in the aggressive change, not in `oneshot`:
 
 ### Measurements
 
-Same-dependency A/B: baseline at `6cd5b1c9` (release build with the same
-`pearl-tui`/`pearl-input` rev) against the final build, both launched through a
-140x32 PTY with the same 447 MB log and 408 KB state journal.
+Same-dependency A/B: baseline at `35c47d72` (the latest `main` before this
+pass, release build with the same `pearl-tui`/`pearl-input` rev) against the
+final build, both launched through a 140x32 PTY with the same 447 MB log and
+408 KB state journal.
 
 | Metric | Baseline | Final | Change |
 |---|---:|---:|---:|
-| Reopen steady RSS (2.5 s probe) | 69,280 KB | 52,768 KB | **-23.8%** |
-| Reopen peak RSS (2.5 s probe) | 71,840 KB | 52,784 KB | **-26.5%** |
-| Reopen RSS, startup bench (median of 3) | 69,248 KB | 52,304 KB | **-24.5%** |
-| Cold / warm RSS | 9,296 / 9,312 KB | 9,248 / 9,328 KB | unchanged |
-| Reopen first byte | 22.1 ms | 21.7 ms | within noise |
-| Reopen frame | 248.5 ms | 252.5 ms | within noise on shared host |
-| Cold first / frame | 17.5 / 117.9 ms | 17.3 / 117.2 ms | within noise |
+| Reopen steady RSS (2.5 s probe) | 68,912 KB | 53,024 KB | **-23.1%** |
+| Reopen peak RSS (2.5 s probe) | 71,520 KB | 53,024 KB | **-25.9%** |
+| Reopen RSS, startup bench (median of 3) | 68,864 KB | 52,528 KB | **-23.7%** |
+| Cold / warm RSS | 9,344 / 9,408 KB | 9,296 / 9,376 KB | unchanged |
+| Reopen first byte | 27.7 ms | 21.8 ms | within noise |
+| Reopen frame | 254.3 ms | 254.2 ms | unchanged |
+| Cold first / frame | 16.6 / 106.7 ms | 17.1 / 107.5 ms | within noise |
+| Warm first / frame | 34.0 / 123.7 ms | 32.3 / 121.3 ms | within noise |
 | Open handles | 17 | 17 | unchanged |
-| `make test` | 956 passed | 960 passed, 14.702 s | green |
+| `make test` | 956 passed | 962 passed, 14.446 s | green |
 | `make lint` | 0 warnings | 0 warnings | green |
 | `make perf-check` | pass | pass | all budgets met |
-| `make size` | 56,825 significant lines | 57,100 significant lines | +275 (tests and chain budget) |
+| `make size` | 56,971 significant lines | 57,227 significant lines | +256 (tests and chain budget) |
 
 The host was shared (load 5-13) during these runs, so startup timings drifted
-between rounds; the RSS readings were deterministic. Five alternating runs of
+between rounds; the RSS readings were deterministic. Eleven alternating runs of
 the compiled bench binaries put every hot-path benchmark within noise:
 
 | Bench | Baseline | Final | Change |
 |---|---:|---:|---:|
-| `queue_place_request` | 348.5 ns | 349.0 ns | +0.1% |
-| `runner_replay_history` | 19,488.3 ns | 19,195.2 ns | -1.5% |
-| `surface_feed_publish` | 14,928.5 ns | 15,052.8 ns | +0.8% |
-| `surface_key_to_screen` | 37,573.6 ns | 37,563.9 ns | 0.0% |
-| `surface_ledger_screen` | 54,289.6 ns | 52,966.7 ns | -2.4% |
-| `surface_report_lines` | 6,443.1 ns | 6,428.5 ns | -0.2% |
-| `surface_spend_exact` | 248,332.6 ns | 249,270.8 ns | +0.4% |
+| `queue_place_request` | 358.1 ns | 350.6 ns | -2.1% |
+| `runner_replay_history` | 19,595.8 ns | 19,468.5 ns | -0.6% |
+| `surface_feed_publish` | 15,086.8 ns | 14,940.3 ns | -1.0% |
+| `surface_key_to_screen` | 37,136.8 ns | 37,238.9 ns | +0.3% |
+| `surface_ledger_screen` | 53,970.8 ns | 53,354.9 ns | -1.1% |
+| `surface_report_lines` | 6,432.6 ns | 6,419.4 ns | -0.2% |
+| `surface_spend_exact` | 250,454.2 ns | 250,950.0 ns | +0.2% |
 
 The non-functional gain is in the reopen path and the removed copies, and in
 the chain budget that keeps extra rounds from being spent. No new model row
