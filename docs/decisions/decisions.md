@@ -187,4 +187,5 @@
 | 0188 | [Budget an aggressive chain instead of capping each row](0188-budget-an-aggressive-chain-instead-of-capping-each-row.md) | Accepted. Amends [187](0187-keep-the-soft-nudge-and-hand-the-row-back-at-the-hard-limit.md). |
 | 0189 | [Let the coordinator own a dispatch member's next move](0189-let-the-coordinator-own-a-dispatch-member-s-next-move.md) | Accepted. Amends [181](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md) |
 | 0190 | [Dispatch along the repository hierarchy](0190-dispatch-along-the-repository-hierarchy.md) | Accepted. Amends [167](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md). |
+| 0191 | [Stream the reopen reads from the last launch](0191-stream-the-reopen-reads-from-the-last-launch.md) | Accepted. Amends [179](0179-read-the-bills-off-the-log-after-the-first-frame.md): |
 
