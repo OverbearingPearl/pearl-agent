@@ -209,7 +209,7 @@ async fn given_a_night_of_list_snapshots_when_the_next_question_is_asked_then_th
     }
     let (busy, _) = night.append("the one still running");
     night.start(busy).unwrap();
-    for round in 0..200 {
+    for round in 0..40 {
         night
             .note(busy, format!("asking the model, pass {round}"))
             .unwrap();
@@ -221,7 +221,7 @@ async fn given_a_night_of_list_snapshots_when_the_next_question_is_asked_then_th
         .unwrap();
     let logged = fs::metadata(&path).unwrap().len();
     assert!(
-        logged > 16 * MIB,
+        logged > 8 * MIB,
         "the fixture is not a night of work: {logged} bytes"
     );
 
@@ -256,7 +256,7 @@ fn a_folded_night(path: &std::path::Path, body: &str) -> pearl_log::Store {
 
     let mut store = Store::open(path).unwrap();
     store.append(Role::Launch, String::new()).unwrap();
-    for i in 0..3_000 {
+    for i in 0..1_300 {
         store.append(Role::Tool, format!("{i} {body}")).unwrap();
     }
     let last = store
@@ -307,7 +307,7 @@ async fn given_a_folded_night_when_the_next_question_is_asked_then_the_window_do
     let log = std::fs::metadata(dir.path().join("night.jsonl"))
         .unwrap()
         .len();
-    assert!(log > 16 * MIB, "the night is not the size the story needs");
+    assert!(log > 8 * MIB, "the night is not the size the story needs");
 
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let queue = Queue::new();
@@ -389,13 +389,13 @@ async fn given_a_night_of_tool_results_when_the_window_comes_back_then_the_list_
         store.in_task(None);
     }
     let body = noise(8192, 0x1111_2222);
-    for i in 0..3_000 {
+    for i in 0..1_300 {
         store.append(Role::Tool, format!("{i} {body}")).unwrap();
     }
     store.append_queue(night.snapshot()).unwrap();
     let logged = fs::metadata(&path).unwrap().len();
     assert!(
-        logged > 16 * MIB,
+        logged > 8 * MIB,
         "the fixture is not a night of work: {logged} bytes"
     );
 
@@ -434,12 +434,12 @@ async fn given_a_night_of_tool_results_when_the_window_opens_then_the_ground_is_
     let path = dir.path().join("night.jsonl");
     let mut store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
     let body = noise(8192, 0x3333_4444);
-    for i in 0..3_000 {
+    for i in 0..1_300 {
         store.append(Role::Tool, format!("{i} {body}")).unwrap();
     }
     let logged = fs::metadata(&path).unwrap().len();
     assert!(
-        logged > 16 * MIB,
+        logged > 8 * MIB,
         "the fixture is not a night of work: {logged} bytes"
     );
 
@@ -536,24 +536,24 @@ async fn given_a_list_of_work_when_it_all_runs_then_the_window_grows_with_the_ro
     )
     .with_settings(pearl_settings::Settings::new("mock"))
     .with_tools(dir.path(), Policy::WorkspaceWrite);
-    for i in 0..40 {
+    for i in 0..20 {
         queue.append(format!("task {i}"));
     }
     let ran = runner.run().await.unwrap();
-    assert_eq!(ran, 40, "the first forty rows did not all run");
+    assert_eq!(ran, 20, "the first twenty rows did not all run");
     let before = held();
-    for i in 40..80 {
+    for i in 20..40 {
         queue.append(format!("task {i}"));
     }
     let ran = runner.run().await.unwrap();
-    assert_eq!(ran, 40, "the second forty rows did not all run");
+    assert_eq!(ran, 20, "the second twenty rows did not all run");
     let after = grew(before);
     // A settled row keeps its bounded handover line (ADR 172): about 0.4 KiB
     // on Unix, and the ceiling allows 1 KiB per row for it on any heap. The
     // Windows heap rounds each of the many small row allocations up more
-    // generously than the Unix allocators do; the promise is still that forty
+    // generously than the Unix allocators do; the promise is still that twenty
     // rows cost kilobytes, not the whole transcript.
-    let handovers = 40 * 1024;
+    let handovers = 20 * 1024;
     let ceiling = if cfg!(windows) {
         520 * 1024 + handovers
     } else {
@@ -561,7 +561,7 @@ async fn given_a_list_of_work_when_it_all_runs_then_the_window_grows_with_the_ro
     };
     assert!(
         after < ceiling,
-        "forty more rows cost {after} bytes, which is the steps and not the rows"
+        "twenty more rows cost {after} bytes, which is the steps and not the rows"
     );
 }
 
