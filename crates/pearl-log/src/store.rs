@@ -620,6 +620,14 @@ fn ensure_index<'a>(
     Ok(index)
 }
 
+/// Read one record at a known byte range into `buf` and decode it.
+fn read_place(file: &mut File, buf: &mut Vec<u8>, place: &LinePlace) -> Result<Entry> {
+    buf.resize((place.end - place.offset) as usize, 0);
+    file.seek(SeekFrom::Start(place.offset))?;
+    file.read_exact(buf)?;
+    serde_json::from_slice(buf).map_err(|e| Lines::malformed(place.line, e))
+}
+
 /// Materialize the selected records by their byte ranges, in the order given.
 fn read_places<T>(
     path: &Path,
@@ -633,12 +641,7 @@ fn read_places<T>(
     let mut out = Vec::with_capacity(places.len());
     let mut buf = Vec::new();
     for place in places {
-        buf.resize((place.end - place.offset) as usize, 0);
-        file.seek(SeekFrom::Start(place.offset))?;
-        file.read_exact(&mut buf)?;
-        let entry: Entry =
-            serde_json::from_slice(&buf).map_err(|e| Lines::malformed(place.line, e))?;
-        out.push(f(entry));
+        out.push(f(read_place(&mut file, &mut buf, place)?));
     }
     Ok(out)
 }
@@ -1403,37 +1406,76 @@ impl Store {
         })
     }
 
+    /// Stream what restoring the list needs, one record at a time: each row's
+    /// answer, thinking and bills, plus the newest list snapshot at the end.
+    ///
+    /// A restore hands these records straight to the queue instead of first
+    /// building a vector of every answer in the run. On a long night that
+    /// vector was a second copy of all the thinking and answers held at the
+    /// same time as the restored list, which is the difference between a
+    /// reopen that fits in memory and one that does not.
+    pub fn for_each_restore_report(&self, f: &mut dyn FnMut(Entry)) -> Result<()> {
+        Self::for_each_restore_report_at(&self.path, f)
+    }
+
+    /// The same streaming restore, from a log this store does not own.
+    pub fn for_each_restore_report_at(path: &Path, f: &mut dyn FnMut(Entry)) -> Result<()> {
+        Self::for_each_restore_where_at(
+            path,
+            |role, task| {
+                task.is_some() && matches!(role, Role::Assistant | Role::Reasoning | Role::Bill)
+            },
+            f,
+        )
+    }
+
     fn read_restore_where_at(
         path: &Path,
         keep: impl Fn(Role, Option<&str>) -> bool,
     ) -> Result<Vec<Entry>> {
+        let mut out = Vec::new();
+        Self::for_each_restore_where_at(path, keep, &mut |entry| out.push(entry))?;
+        Ok(out)
+    }
+
+    fn for_each_restore_where_at(
+        path: &Path,
+        keep: impl Fn(Role, Option<&str>) -> bool,
+        f: &mut dyn FnMut(Entry),
+    ) -> Result<()> {
         if !path.exists() {
-            return Ok(vec![]);
+            return Ok(());
         }
         if !large_enough_to_index(path)? {
             let mut lines = Lines::open(path)?;
-            let mut out: Vec<Entry> = Vec::new();
+            let mut kept: Vec<Entry> = Vec::new();
             let mut list: Option<Entry> = None;
             while let Some((n, _, line)) = lines.next()? {
                 let malformed = |e| Lines::malformed(n, e);
                 let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
                 if skimp.role == Role::Launch {
-                    out.clear();
+                    // A small log is replayed from the start, so a launch
+                    // still resets everything before it before anything is
+                    // handed out.
+                    kept.clear();
                     list = None;
                     continue;
                 }
                 match skimp.role {
                     Role::Queue => list = Some(serde_json::from_slice(line).map_err(malformed)?),
                     role if keep(role, skimp.task.as_deref()) => {
-                        out.push(serde_json::from_slice(line).map_err(malformed)?);
+                        kept.push(serde_json::from_slice(line).map_err(malformed)?);
                     }
                     _ => {}
                 }
             }
-            if let Some(list) = list {
-                out.push(list);
+            for entry in kept {
+                f(entry);
             }
-            return Ok(out);
+            if let Some(list) = list {
+                f(list);
+            }
+            return Ok(());
         }
         let (places, latest) = with_index(path, |index| {
             let start = index.start;
@@ -1451,11 +1493,12 @@ impl Store {
                 .map(LinePlace::of);
             Ok((places, latest))
         })?;
-        let mut out = read_lines(path, &places)?;
-        if let Some(list) = latest {
-            out.extend(read_lines(path, &[list])?);
+        let mut file = File::open(path)?;
+        let mut buf = Vec::new();
+        for place in places.into_iter().chain(latest) {
+            f(read_place(&mut file, &mut buf, &place)?);
         }
-        Ok(out)
+        Ok(())
     }
 
     /// Whether the run the last launch began already said something that

@@ -212,88 +212,99 @@ pub fn ground_with(
 /// Put the last run's queue back on a fresh handle with everything unfinished
 /// held, rehydrating what each task answered.
 pub fn restore_queue(store: &Store, queue: &Queue) -> Result<Option<usize>, StoreError> {
-    restore_from(store.state_path(), queue, || store.read_restore_reports())
+    restore_from(store.state_path(), queue, |feed| {
+        store.for_each_restore_report(feed)
+    })
 }
 
 /// The same restore from a log path, read without a store and without its
 /// lease: a build under test can see the list a running PEARL is holding
 /// without opening a second writer on the file.
 pub fn restore_queue_at(path: &Path, queue: &Queue) -> Result<Option<usize>, StoreError> {
-    restore_from(pearl_log::state::state_path(path), queue, || {
-        Store::read_restore_reports_at(path)
+    restore_from(pearl_log::state::state_path(path), queue, |feed| {
+        Store::for_each_restore_report_at(path, feed)
     })
 }
 
 /// Put back the saved list: from its own journal when one exists, and from
 /// the conversation log's newest snapshot for a workspace written before the
 /// journal was split out of it. Either way the run's answers, thinking and
-/// bills are read back from the log beside it.
+/// bills are streamed back from the log beside it, so a long night's thinking
+/// is never held twice while the list is restored.
 fn restore_from(
     state: PathBuf,
     queue: &Queue,
-    entries: impl FnOnce() -> Result<Vec<Entry>, StoreError>,
+    feed: impl FnOnce(&mut dyn FnMut(Entry)) -> Result<(), StoreError>,
 ) -> Result<Option<usize>, StoreError> {
     let saved = pearl_log::state::read(&state)?;
-    if let Some(snapshot) = saved.snapshot {
-        if let Some(held) = queue.restore(&snapshot) {
-            rehydrate(&entries()?, queue);
-            return Ok(Some(held));
-        }
+    let held = saved
+        .snapshot
+        .and_then(|snapshot| queue.restore(&snapshot));
+    let mut reports = Reports::default();
+    feed(&mut |entry| reports.add(entry))?;
+    if let Some(held) = held {
+        reports.apply(queue);
+        return Ok(Some(held));
     }
-    restore_entries(&entries()?, queue)
-}
-
-fn rehydrate(entries: &[Entry], queue: &Queue) {
-    for (task, report) in reports_in(entries) {
-        if let Ok(id) = task.parse() {
-            queue.rehydrate(id, report);
-        }
-    }
-}
-
-fn restore_entries(entries: &[Entry], queue: &Queue) -> Result<Option<usize>, StoreError> {
-    let began = entries
-        .iter()
-        .rposition(|entry| entry.role == Role::Launch)
-        .map(|at| at + 1)
-        .unwrap_or(0);
-    let run = &entries[began..];
-    let Some(snapshot) = run.iter().rev().find(|entry| entry.role == Role::Queue) else {
+    let Some(snapshot) = reports.queue_snapshot.take() else {
         return Ok(None);
     };
-    let held = queue.restore(&snapshot.content);
-    rehydrate(run, queue);
+    let held = queue.restore(&snapshot);
+    reports.apply(queue);
     Ok(held)
 }
 
-fn reports_in(entries: &[Entry]) -> std::collections::HashMap<String, pearl_core::Report> {
-    let mut reports: std::collections::HashMap<String, pearl_core::Report> =
-        std::collections::HashMap::new();
-    for entry in entries {
-        let Some(task) = entry.task.as_ref() else {
-            continue;
+/// Everything the queue needs from one run's log, built as the log streams
+/// past: each row's answer, joined thinking and bills, plus the newest list
+/// snapshot for a workspace with no state journal yet.
+#[derive(Default)]
+struct Reports {
+    reports: std::collections::HashMap<String, pearl_core::Report>,
+    queue_snapshot: Option<String>,
+}
+
+impl Reports {
+    fn add(&mut self, entry: Entry) {
+        let Entry {
+            role,
+            content,
+            calls,
+            task,
+            ..
+        } = entry;
+        if role == Role::Queue {
+            self.queue_snapshot = Some(content);
+            return;
+        }
+        let Some(task) = task else {
+            return;
         };
-        let report = reports.entry(task.clone()).or_default();
-        match entry.role {
-            Role::Assistant if entry.calls.is_none() => {
-                report.result = Some(entry.content.clone());
-            }
+        let report = self.reports.entry(task).or_default();
+        match role {
+            Role::Assistant if calls.is_none() => report.result = Some(content),
             Role::Reasoning => match &mut report.reasoning {
                 Some(earlier) if !earlier.is_empty() => {
                     earlier.push_str("\n\n");
-                    earlier.push_str(&entry.content);
+                    earlier.push_str(&content);
                 }
-                _ => report.reasoning = Some(entry.content.clone()),
+                _ => report.reasoning = Some(content),
             },
             Role::Bill => {
-                if let Ok(bill) = serde_json::from_str::<pearl_cost::Bill>(&entry.content) {
+                if let Ok(bill) = serde_json::from_str::<pearl_cost::Bill>(&content) {
                     report.bills.push(bill);
                 }
             }
             _ => {}
         }
     }
-    reports
+
+    fn apply(self, queue: &Queue) {
+        for (task, report) in self.reports {
+            if let Ok(id) = task.parse() {
+                queue.rehydrate(id, report);
+            }
+        }
+    }
 }
 
 /// Write the list down, so a run with no surface still leaves one.
