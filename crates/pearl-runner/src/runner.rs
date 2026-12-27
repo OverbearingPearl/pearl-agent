@@ -11,7 +11,7 @@
 
 use crate::facts;
 use crate::tools::{ToolRegistry, path_matches};
-use pearl_context::fold::{Fold, RESULT_STEP, fold_results};
+use pearl_context::fold::{Fold, RESULT_STEP, fold_results_at};
 use pearl_context::{CacheWatch, Meter, estimate_text, truncate_output};
 use pearl_core::{Event, NodeId, NodeState, Queue, Scheduler};
 use pearl_gauge::Gauge;
@@ -3165,12 +3165,12 @@ impl<P: Provider + Sync> Runner<P> {
             let total_rounds = base_rounds.saturating_add(rounds);
             let closing = total_rounds >= round_hard;
             let point = self.fold_at();
-            let (mut request_messages, folded) =
-                fold_request(&messages, point, self.row_ttl(), &seqs, &self.meter);
+            let (mut request_messages, folded, request_weight) =
+                fold_request_weighed(&messages, point, self.row_ttl(), &seqs, &self.meter);
             let folded_count = folded.folded;
             let fold_before = self.last_fold;
             let prev_view = self.read_view;
-            self.read_view = wire_total(&request_messages, &self.meter);
+            self.read_view = request_weight;
             if folded_count > fold_before {
                 self.last_fold = folded_count;
                 // The stubs moved the middle of the conversation, so this
@@ -4393,12 +4393,28 @@ fn fold_request(
     seqs: &HashMap<String, u64>,
     meter: &Meter,
 ) -> (Vec<ChatMessage>, pearl_context::Folded) {
-    let mut out = messages.to_vec();
-    if wire_total(&out, meter) <= point {
-        return (out, pearl_context::Folded::default());
+    let (out, folded, _) = fold_request_weighed(messages, point, keep, seqs, meter);
+    (out, folded)
+}
+
+/// Fold the wire copy and carry its final weight back, so the caller does not
+/// walk the whole conversation a second time just to learn how big the request
+/// it is about to send became.
+fn fold_request_weighed(
+    messages: &[ChatMessage],
+    point: u32,
+    keep: usize,
+    seqs: &HashMap<String, u64>,
+    meter: &Meter,
+) -> (Vec<ChatMessage>, pearl_context::Folded, u32) {
+    let before = wire_total(messages, meter);
+    if before <= point {
+        return (messages.to_vec(), pearl_context::Folded::default(), before);
     }
+    let mut out = messages.to_vec();
     let rule = Fold::new(keep, RESULT_STEP).metered(*meter);
-    let folded = fold_results(
+    let mut folded_at: Vec<usize> = Vec::new();
+    let folded = fold_results_at(
         &mut out,
         |m| {
             (m.role == Role::Tool).then(|| {
@@ -4411,19 +4427,20 @@ fn fold_request(
         },
         |m| &mut m.content,
         &rule,
+        |at| folded_at.push(at),
     );
-    if folded.folded > 0 {
+    if !folded_at.is_empty() {
         // A folded result's call still rides in the assistant message above
         // it. The id and name keep the pair valid, and the arguments -- often
         // the largest bytes on the wire after a long command -- belong to the
         // output that just became a stub. Blanking them in the same step keeps
-        // the seam stable and leaves no torn call/result pair.
+        // the seam stable and leaves no torn call/result pair. The fold told
+        // us exactly which results it stubbed, so there is no need to compare
+        // every result string against its copy to find them again.
         let mut folded_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
-        for (before, after) in messages.iter().zip(out.iter()) {
-            if after.role == Role::Tool && after.content != before.content {
-                if let Some(id) = &after.tool_call_id {
-                    folded_ids.insert(id.clone());
-                }
+        for at in folded_at {
+            if let Some(id) = &out[at].tool_call_id {
+                folded_ids.insert(id.clone());
             }
         }
         for message in &mut out {
@@ -4434,7 +4451,12 @@ fn fold_request(
             }
         }
     }
-    (out, folded)
+    let weight = if folded.folded > 0 {
+        wire_total(&out, meter)
+    } else {
+        before
+    };
+    (out, folded, weight)
 }
 
 /// Drop the oldest whole exchanges from a refused request until it fits the
@@ -5531,6 +5553,28 @@ mod wire_weight_tests {
                 .count(),
             8
         );
+    }
+
+    #[test]
+    fn given_a_folded_request_when_weighed_then_the_carried_weight_matches_what_is_sent() {
+        let meter = Meter::new();
+        let mut messages = vec![
+            ChatMessage::new(Role::System, "system"),
+            ChatMessage::new(Role::User, "run the work"),
+        ];
+        for n in 0..12 {
+            messages.push(ChatMessage::tool_result(
+                format!("call-{n}"),
+                format!("result {n}: {}", "y".repeat(1_000)),
+            ));
+        }
+        let point = wire_total(&messages, &meter) / 2;
+        let (out, folded, weight) =
+            fold_request_weighed(&messages, point, pearl_context::KEEP_RESULTS, &HashMap::new(), &meter);
+
+        assert!(folded.folded > 0, "the over-point request did not fold");
+        assert!(weight < wire_total(&messages, &meter), "the folded weight did not shrink");
+        assert_eq!(weight, wire_total(&out, &meter), "the carried weight was not the sent one");
     }
 
     #[test]
