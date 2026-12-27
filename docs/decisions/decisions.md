@@ -184,4 +184,5 @@
 | 0185 | [Why the files list is read from the queue on every frame](0185-why-the-files-list-is-read-from-the-queue-on-every-frame.md) | Accepted. Amends [137](0137-why-there-is-no-before-image-ledger-and-no-revert-tool.md). |
 | 0186 | [Make aggressive run without a human and let a oneshot row finish inside itself](0186-make-aggressive-run-without-a-human-and-let-a-oneshot-row-finish-inside-itself.md) | Accepted. Amends [129](0129-why-the-round-limit-opens-the-row-the-answer-named-and-why-pearl-s-own-rows-are-drawn-dim.md) |
 | 0187 | [Keep the soft nudge and hand the row back at the hard limit](0187-keep-the-soft-nudge-and-hand-the-row-back-at-the-hard-limit.md) | Accepted. Amends [186](0186-make-aggressive-run-without-a-human-and-let-a-oneshot-row-finish-inside-itself.md). |
+| 0188 | [Budget an aggressive chain instead of capping each row](0188-budget-an-aggressive-chain-instead-of-capping-each-row.md) | Accepted |
 

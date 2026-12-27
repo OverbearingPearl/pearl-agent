@@ -1,11 +1,12 @@
-//! Stories for round budgets, PEARL-opened rows and oneshot rows: an ordinary
-//! answer in either flow leaves its next move as an offer, only the hard limit
-//! or a dispatch continuation turns that move into the next row, and a oneshot
-//! row keeps working inside itself until it finishes or reaches a ceiling the
-//! human set.
+//! Stories for round budgets, PEARL-opened rows and oneshot rows: a cautious
+//! answer leaves its next move as an offer, only the hard limit, a dispatch
+//! continuation or an aggressive row with chain budget left turns that move
+//! into the next row, and a oneshot row keeps working inside itself until it
+//! finishes or reaches a ceiling the human set.
 
 use pearl_core::node::Oneshot;
 use pearl_core::{NodeState, Position, Queue, Request};
+use pearl_cost::Cost;
 use pearl_gwt::gwt;
 use pearl_log::Store;
 use pearl_provider::{
@@ -277,7 +278,7 @@ async fn given_a_row_pearl_opened_in_cautious_mode_when_its_answer_names_a_move_
 }
 
 #[tokio::test]
-async fn given_a_row_pearl_opened_in_aggressive_mode_when_its_answer_names_a_move_then_the_move_stays_an_offer()
+async fn given_a_row_pearl_opened_in_aggressive_mode_when_its_answer_names_a_move_then_the_chain_opens_the_next_row()
  {
     let dir = TempDir::new().unwrap();
     let mut a = runner(
@@ -298,25 +299,35 @@ async fn given_a_row_pearl_opened_in_aggressive_mode_when_its_answer_names_a_mov
     assert_eq!(row.state, NodeState::Done);
     assert_eq!(
         a.queue.all_nodes().len(),
-        2,
-        "an ordinary aggressive answer started another row before the hard limit"
+        3,
+        "an aggressive answer with chain budget left did not open the next row"
+    );
+    let nodes = a.queue.all_nodes();
+    assert_eq!(
+        nodes[2].title, "do the thing",
+        "the next row was not opened with the move the answer named"
     );
     assert!(
-        row.result.unwrap_or_default().contains("```next"),
-        "the move was taken out of an answer that still had to offer it"
+        !row.result.unwrap_or_default().contains("```next"),
+        "the move was left in an answer that opened the next row"
     );
     assert_eq!(
         row.bills.len(),
         1,
         "the row kept working after its answer offered the move"
     );
+    assert_eq!(
+        a.provider().calls.load(Ordering::SeqCst),
+        1,
+        "the next row was billed before it was ever stepped"
+    );
 }
 
 /// The human's clue was that thinking effort was raised to max. Effort
-/// changes how long the model thinks, not when the loop hands the row back:
-/// at max an aggressive answer still offers its next move like any other.
+/// changes how long the model thinks, not the chain budget: at max an
+/// aggressive answer with chain budget left still opens the next row.
 #[tokio::test]
-async fn given_an_aggressive_row_at_max_effort_when_its_answer_names_a_move_then_the_move_stays_an_offer()
+async fn given_an_aggressive_row_at_max_effort_when_its_answer_names_a_move_then_the_chain_opens_the_next_row()
  {
     let dir = TempDir::new().unwrap();
     let settings = Settings::new("mock");
@@ -342,15 +353,72 @@ async fn given_an_aggressive_row_at_max_effort_when_its_answer_names_a_move_then
     a.step().await.unwrap();
 
     let row = a.queue.get(ours).unwrap();
+    assert_eq!(row.state, NodeState::Done);
     assert_eq!(
         a.queue.all_nodes().len(),
-        2,
-        "max effort made an ordinary aggressive answer open the next row"
+        3,
+        "max effort stopped an aggressive answer from opening the next row inside the chain budget"
+    );
+    let nodes = a.queue.all_nodes();
+    assert_eq!(
+        nodes[2].title, "do the thing",
+        "the next row was not opened with the move the answer named"
     );
     assert!(
-        row.result.unwrap_or_default().contains("```next"),
-        "the move was taken out of an answer that still had to offer it"
+        !row.result.unwrap_or_default().contains("```next"),
+        "the move was left in an answer that opened the next row"
     );
+}
+
+gwt! {
+    #[tokio::test]
+    async
+    given "an aggressive chain whose rows already spent the chain budget"
+    when "the last row's answer names a move"
+    then "the move stays an offer and no row is opened after it" {
+        let dir = TempDir::new().unwrap();
+        let settings = Settings::new("mock");
+        settings.set_flow(Flow::Aggressive);
+        let store = Store::open(dir.path().join("log.jsonl")).unwrap();
+        let mut a = Runner::new(
+            Queue::new(),
+            Moves {
+                calls: AtomicUsize::new(0),
+            },
+            store,
+            "mock",
+        )
+        .with_settings(settings)
+        .with_tools(dir.path(), Policy::WorkspaceWrite);
+        let (mine, _) = a.queue.append("do the work");
+        a.queue.start(mine).unwrap();
+        a.queue.complete(mine, "done").unwrap();
+        let mut behind = mine;
+        for i in 0..21 {
+            a.queue.charge(behind, Cost::round(20_000, 10, 1));
+            let (next, _) = a.queue.continue_after(behind, "the first move").unwrap();
+            if i + 1 < 21 {
+                a.queue.start(next).unwrap();
+                a.queue.complete(next, "done").unwrap();
+            }
+            behind = next;
+        }
+        let before = a.queue.all_nodes().len();
+
+        a.step().await.unwrap();
+
+        let row = a.queue.get(behind).unwrap();
+        assert_eq!(row.state, NodeState::Done);
+        assert_eq!(
+            a.queue.all_nodes().len(),
+            before,
+            "the chain spent its budget and still opened another row"
+        );
+        assert!(
+            row.result.unwrap_or_default().contains("```next"),
+            "the move was taken out of an answer that had to offer it once the budget ran out"
+        );
+    }
 }
 
 #[tokio::test]

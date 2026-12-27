@@ -164,9 +164,10 @@ The status bar shows the flow mode beside reasoning effort as `aggr(A)` or
 `pearl_tui::Flash` component (the uppercase model picker `M` does not flash).
 `:mode aggressive` (default) runs without a human: it asks the model to start
 concluding from round 16, answers the row's own `ask` and `request_image`
-calls, and tells the model not to hand a decision back. An ordinary answer
-still offers its `next` move; a row ends at the 32-round hard limit, and the
-first move it names there opens the next row (ADR 187). `cautious` halves the round
+calls, and tells the model not to hand a decision back. An ordinary answer's
+first `next` move opens the next row on the line while the chain has budget
+left (32 rounds, 400,000 uplink tokens); past that it is an offer the human
+starts (ADR 188). `cautious` halves the round
 budgets to 16, leaves every `next` move as an offer, and waits for the human to
 answer questions. Neither mode changes where a task lands: `a` puts the row on
 the line under the cursor either way, and `L` and `l` remain available. The

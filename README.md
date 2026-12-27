@@ -89,8 +89,9 @@ pearl-chat "summarize this repo"
   task can ping-pong over several rounds. Only the default baseline can start a
   round. Aggressive flow (the default) runs without a human: the row answers its own
   `ask` and `request_image` calls, asks for a conclusion from round 16, and
-  leaves an ordinary answer's `next` move as an offer; only the 32-round hard
-  limit takes its first move into the next row on the same line. A oneshot row (`o`) instead
+  takes the first `next` move of an ordinary answer into the next row on the
+  same line for as long as the chain it opens has budget left — 32 rounds or
+  400,000 uplink tokens — past which the move is an offer again (ADR 188). A oneshot row (`o`) instead
   settles inside itself, bounded only by its typed round, fresh-token and --
   when a cost unit is known -- spend ceilings, all defaulting to `∞`. `a`
   always lands on the line under the cursor, running or not. Multiple lines

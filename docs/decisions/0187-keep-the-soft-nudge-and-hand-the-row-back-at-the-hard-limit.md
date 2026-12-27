@@ -5,6 +5,7 @@ Date: 2026-12-27
 ## Status
 
 Accepted. Amends [186](0186-make-aggressive-run-without-a-human-and-let-a-oneshot-row-finish-inside-itself.md).
+Amended by [188](0188-budget-an-aggressive-chain-instead-of-capping-each-row.md).
 
 ## Context
 

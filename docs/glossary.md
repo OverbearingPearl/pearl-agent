@@ -181,9 +181,11 @@ before the list paints (ADR 174).
 `aggressive` (default) allows up to 32 rounds per row, asks the model to
 conclude from round 16, and runs without a human: it answers its own `ask` and
 `request_image` calls, and its status line tells the model not to hand a
-decision back. Every ordinary answer leaves its `next` block as an offer; only
-a row at the hard limit turns its first move into the next row on the same line
-(ADR 187). `cautious` halves the round
+decision back. An ordinary answer's first `next` move opens the row after it
+on the same line, so the loop keeps moving without a key, but only while the
+row's chain has budget left: once the rows opened one after another on a line
+have spent 32 rounds or 400,000 uplink tokens, the move is an offer the human
+starts (ADR 188). `cautious` halves the round
 budgets to 16, leaves every move as an offer, and waits for the human. Neither
 changes where a task lands: the line under the cursor is the line that takes
 it. Set with `:mode aggressive|cautious`, saved with the other knobs. A oneshot
@@ -570,7 +572,8 @@ One model call and the tools it asked for. A row may spend 16 of them without an
 answer in `cautious` flow and 32 in `aggressive`; `cautious` starts asking for a
 conclusion at 8, while `aggressive` does so at 16. At the hard limit the first
 `next` move opens the row after it and comes out of the answer (ADR 129; ADR
-186 took it on every answer, ADR 187 put it back at the hard limit). A oneshot row has no
+186 took it on every answer, ADR 187 put it back at the hard limit, and ADR 188
+lets an aggressive chain open rows only while its chain budget lasts). A oneshot row has no
 round ceiling unless the human typed one and keeps working inside itself until
 it finishes or reaches its typed rounds, fresh tokens or spend ceiling. The
 count is the loop's bound on a model that keeps asking, and it is the human's
