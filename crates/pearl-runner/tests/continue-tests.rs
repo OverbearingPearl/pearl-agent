@@ -182,7 +182,7 @@ gwt! {
     async
     given "an aggressive row that read a file and is asked again"
     when "the follow-up request is sent"
-    then "its status line names the human as the one who starts the next move and never promises the loop opens it" {
+    then "its status line promises the chain takes the next move while its budget lasts and does not hand every move to the human" {
         let dir = TempDir::new().unwrap();
         std::fs::write(dir.path().join("a.txt"), "hello\n").unwrap();
         let mut a = runner(
@@ -209,12 +209,12 @@ gwt! {
             .map(|m| m.content.clone())
             .expect("the aggressive row was never given an aggressive status line");
         assert!(
-            status.contains("so the human can start it"),
-            "the status line does not name the human as the one who starts the next move: {status}"
+            status.contains("the chain takes that move while its budget lasts"),
+            "the status line does not say the chain takes the next move while its budget lasts: {status}"
         );
         assert!(
-            !status.contains("opens the next row itself"),
-            "the status line still promises the loop opens the next row itself: {status}"
+            !status.contains("so the human can start it"),
+            "the status line hands every next move to the human instead of the chain: {status}"
         );
     }
 }
@@ -699,5 +699,51 @@ async fn given_an_aggressive_row_that_asks_for_a_picture_then_it_proceeds_with_w
         row.bills.len(),
         2,
         "an aggressive row waited for a picture instead of proceeding"
+    );
+}
+
+/// The chain budget is the only thing bounding aggressive continuation. A row
+/// at its own hard ceiling must not reopen the chain after the budget is spent:
+/// the hard limit is a handover point, not a bypass around the budget.
+#[tokio::test]
+async fn given_an_aggressive_row_at_the_hard_limit_after_the_chain_spent_its_budget_when_its_answer_names_a_move_then_the_move_stays_an_offer()
+ {
+    let dir = TempDir::new().unwrap();
+    let settings = Settings::new("mock");
+    settings.set_flow(Flow::Aggressive);
+    let store = Store::open(dir.path().join("log.jsonl")).unwrap();
+    let mut a = Runner::new(
+        Queue::new(),
+        Moves {
+            calls: AtomicUsize::new(0),
+        },
+        store,
+        "mock",
+    )
+    .with_settings(settings)
+    .with_tools(dir.path(), Policy::WorkspaceWrite);
+    let (mine, _) = a.queue.append("do the work");
+    a.queue.start(mine).unwrap();
+    a.queue.complete(mine, "done").unwrap();
+    let (behind, _) = a.queue.continue_after(mine, "the first move").unwrap();
+    // The row already ran 31 rounds, so the next answer is the 32nd and hits
+    // the hard ceiling. It also spent the chain budget (32 rounds, 620k up).
+    for _ in 0..31 {
+        a.queue.charge(behind, Cost::round(20_000, 10, 1));
+    }
+    let before = a.queue.all_nodes().len();
+
+    a.step().await.unwrap();
+
+    let row = a.queue.get(behind).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert_eq!(
+        a.queue.all_nodes().len(),
+        before,
+        "the chain spent its budget and the hard ceiling still opened another row"
+    );
+    assert!(
+        row.result.unwrap_or_default().contains("```next"),
+        "the move was taken out of an answer that had to offer it once the budget ran out"
     );
 }

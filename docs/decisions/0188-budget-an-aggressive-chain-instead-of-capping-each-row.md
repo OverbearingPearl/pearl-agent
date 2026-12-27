@@ -41,8 +41,14 @@ are unchanged. The continuation is bounded by the chain: `chain_spent` walks
 `opened_after` back from the row and sums each node's rounds and uplink tokens,
 and once the chain has spent `AGGRESSIVE_CHAIN_ROUNDS` = 32 rounds or
 `AGGRESSIVE_CHAIN_UP` = 400,000 uplink tokens the move is an offer the human
-starts. The per-row `(ROUND_SOFT, ROUND_HARD)` = `(16, 32)` stays as it was in
-187, and so does the status-line wording that hands an offer to a human.
+starts. The budget is the only gate on aggressive continuation: a row that
+reaches its own 32-round hard ceiling after the chain has spent its budget
+offers its move instead of reopening the chain. The per-row
+`(ROUND_SOFT, ROUND_HARD)` = `(16, 32)` stays as it was in 187. The status line
+tells the model the chain takes the next move while its budget lasts and offers
+it after; it no longer tells an aggressive row that the human starts every
+move (the wording 187 left in place). Dispatch continuations remain
+unconditional under ADR 167/181.
 
 ## Consequences
 
@@ -53,6 +59,7 @@ sooner than it did at a per-row 32-round ceiling, and a long row still stops at
 32 rounds.
 
 Cost: `chain_spent` reads the queue's nodes on every answer, the budget is
-expressed in the sizes the log already records, and the tests pin both the
-auto-opened row and the offer once 400k uplink tokens are spent. The generated
-`decisions.md` index carries the new row next to 187.
+expressed in the sizes the log already records, and the tests pin the
+auto-opened row, the offer once 400k uplink tokens are spent, and the offer
+when the last row reaches its hard ceiling after the budget is gone. The
+generated `decisions.md` index carries the new row next to 187.

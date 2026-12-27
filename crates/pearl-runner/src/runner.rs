@@ -3220,7 +3220,7 @@ impl<P: Provider + Sync> Runner<P> {
                 );
             } else if self.settings.flow() == pearl_settings::Flow::Aggressive {
                 status.push_str(
-                    " | aggressive: do not hand the decision back to the human; decide from what you have and keep going, and end with a ```next block naming the first move so the human can start it",
+                    " | aggressive: do not hand the decision back to the human; decide from what you have and keep going, and end with a ```next block naming the first move; the chain takes that move while its budget lasts and offers it after",
                 );
             }
             request_messages.push(ChatMessage::new(Role::User, status));
@@ -3865,9 +3865,12 @@ impl<P: Provider + Sync> Runner<P> {
             // only while its chain has budget left: once the rows opened one
             // after another have spent the rounds or the uplink tokens above,
             // the move is an offer again and the human starts the next row.
-            // Cautious always offers. ADR 167 keeps the one-shot dispatch
-            // continuation: its answer names the submodule round it wants, and
-            // that move opens one ordinary row.
+            // The hard ceiling is a handover point, not a way around the
+            // budget, so an aggressive chain that has spent its budget does
+            // not reopen at 32/32. Cautious always offers unless it hit its
+            // hard limit. ADR 167/181 keeps the one-shot dispatch
+            // continuation unconditional: its answer names the submodule
+            // round it wants, and that move opens one ordinary row.
             let dispatch_continuation = self.queue.get(id).is_some_and(|n| n.dispatch_continuation);
             // A dispatch batch member (a split child or a moved row) is
             // continued by the default baseline's coordinator, which waits for
@@ -3892,8 +3895,9 @@ impl<P: Provider + Sync> Runner<P> {
             let chain_open = aggressive
                 && chain_rounds < AGGRESSIVE_CHAIN_ROUNDS
                 && chain_up < AGGRESSIVE_CHAIN_UP;
-            let next_move = (dispatch_continuation
-                || ((chain_open || hit_ceiling) && !batch_member))
+            let may_continue = dispatch_continuation
+                || (!batch_member && if aggressive { chain_open } else { hit_ceiling });
+            let next_move = may_continue
                 .then(|| offer.moves.first().map(|mv| mv.said.clone()))
                 .flatten();
             if let Some(the_move) = next_move {
