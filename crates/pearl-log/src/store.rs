@@ -334,9 +334,29 @@ struct LogIndex {
     cached_bytes: usize,
 }
 
+/// Where one selected record sits in the log. Reads that only need bytes keep
+/// this instead of cloning a whole `LineMeta`, whose `topic` and `task` are
+/// owned strings.
+#[derive(Clone, Copy)]
+struct LinePlace {
+    line: usize,
+    offset: u64,
+    end: u64,
+}
+
+impl LinePlace {
+    fn of(meta: &LineMeta) -> Self {
+        Self {
+            line: meta.line,
+            offset: meta.offset,
+            end: meta.end,
+        }
+    }
+}
+
 /// The index a log keeps beside it, so the next process seeks straight to
 /// the records it wants instead of walking the file from the start.
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 struct DiskIndex {
     v: u32,
     dev: u64,
@@ -347,6 +367,20 @@ struct DiskIndex {
     line_no: usize,
     start: u64,
     lines: Vec<LineMeta>,
+}
+
+/// The same index written back without cloning every record's owner strings.
+#[derive(serde::Serialize)]
+struct DiskIndexOut<'a> {
+    v: u32,
+    dev: u64,
+    ino: u64,
+    len: u64,
+    mtime: Option<(u64, u32)>,
+    scanned: u64,
+    line_no: usize,
+    start: u64,
+    lines: &'a [LineMeta],
 }
 
 const DISK_INDEX_VERSION: u32 = 1;
@@ -410,7 +444,7 @@ fn load_index(path: &Path, meta: &std::fs::Metadata) -> Option<LogIndex> {
 fn save_index(path: &Path, index: &LogIndex) -> std::io::Result<()> {
     let idx = index_path(path);
     let mtime = mtime_parts(index.mtime);
-    let disk = DiskIndex {
+    let disk = DiskIndexOut {
         v: DISK_INDEX_VERSION,
         dev: index.id.0,
         ino: index.id.1,
@@ -419,7 +453,7 @@ fn save_index(path: &Path, index: &LogIndex) -> std::io::Result<()> {
         scanned: index.scanned,
         line_no: index.line_no,
         start: index.start,
-        lines: index.lines.clone(),
+        lines: &index.lines,
     };
     let bytes = serde_json::to_vec(&disk).map_err(std::io::Error::other)?;
     let name = idx
@@ -587,21 +621,30 @@ fn ensure_index<'a>(
 }
 
 /// Materialize the selected records by their byte ranges, in the order given.
-fn read_lines(path: &Path, metas: &[LineMeta]) -> Result<Vec<Entry>> {
-    if metas.is_empty() {
+fn read_places<T>(
+    path: &Path,
+    places: &[LinePlace],
+    mut f: impl FnMut(Entry) -> T,
+) -> Result<Vec<T>> {
+    if places.is_empty() {
         return Ok(Vec::new());
     }
     let mut file = File::open(path)?;
-    let mut out = Vec::with_capacity(metas.len());
-    for meta in metas {
-        let mut buf = vec![0u8; (meta.end - meta.offset) as usize];
-        file.seek(SeekFrom::Start(meta.offset))?;
+    let mut out = Vec::with_capacity(places.len());
+    let mut buf = Vec::new();
+    for place in places {
+        buf.resize((place.end - place.offset) as usize, 0);
+        file.seek(SeekFrom::Start(place.offset))?;
         file.read_exact(&mut buf)?;
         let entry: Entry =
-            serde_json::from_slice(&buf).map_err(|e| Lines::malformed(meta.line, e))?;
-        out.push(entry);
+            serde_json::from_slice(&buf).map_err(|e| Lines::malformed(place.line, e))?;
+        out.push(f(entry));
     }
     Ok(out)
+}
+
+fn read_lines(path: &Path, places: &[LinePlace]) -> Result<Vec<Entry>> {
+    read_places(path, places, |entry| entry)
 }
 
 /// Remember records a view just decoded, within the per-log bound. The index
@@ -952,18 +995,15 @@ impl Store {
             }
             return Ok(out);
         }
-        let metas = with_index(&self.path, |index| {
+        let places = with_index(&self.path, |index| {
             Ok(index
                 .lines
                 .iter()
                 .filter(|m| m.role == role)
-                .cloned()
+                .map(LinePlace::of)
                 .collect::<Vec<_>>())
         })?;
-        Ok(read_lines(&self.path, &metas)?
-            .into_iter()
-            .map(|entry| entry.content)
-            .collect())
+        read_places(&self.path, &places, |entry| entry.content)
     }
 
     /// Read every record back in order.
@@ -990,16 +1030,23 @@ impl Store {
             }
             return Ok(None);
         }
-        let meta = with_index(&self.path, |index| {
-            Ok(index.lines.iter().find(|meta| meta.seq == seq).cloned())
+        // Sequence numbers are dense and append-only, so the index is sorted by
+        // them and a read by number can seek through it instead of walking the
+        // whole night.
+        let found = with_index(&self.path, |index| {
+            let Ok(at) = index.lines.binary_search_by_key(&seq, |meta| meta.seq) else {
+                return Ok(None);
+            };
+            let meta = &index.lines[at];
+            Ok(Some((meta.decoded.clone(), LinePlace::of(meta))))
         })?;
-        let Some(meta) = meta else {
+        let Some((decoded, place)) = found else {
             return Ok(None);
         };
-        if let Some(decoded) = meta.decoded {
+        if let Some(decoded) = decoded {
             return Ok(Some((*decoded).clone()));
         }
-        Ok(read_lines(&self.path, &[meta])?.into_iter().next())
+        Ok(read_lines(&self.path, &[place])?.into_iter().next())
     }
 
     /// Read a log without opening a window on it: no claim on the directory,
@@ -1388,23 +1435,23 @@ impl Store {
             }
             return Ok(out);
         }
-        let (metas, latest) = with_index(path, |index| {
+        let (places, latest) = with_index(path, |index| {
             let start = index.start;
-            let metas: Vec<LineMeta> = index
+            let places: Vec<LinePlace> = index
                 .lines
                 .iter()
                 .filter(|m| m.offset >= start && keep(m.role, m.task.as_deref()))
-                .cloned()
+                .map(LinePlace::of)
                 .collect();
             let latest = index
                 .lines
                 .iter()
                 .rev()
                 .find(|m| m.offset >= start && m.role == Role::Queue)
-                .cloned();
-            Ok((metas, latest))
+                .map(LinePlace::of);
+            Ok((places, latest))
         })?;
-        let mut out = read_lines(path, &metas)?;
+        let mut out = read_lines(path, &places)?;
         if let Some(list) = latest {
             out.extend(read_lines(path, &[list])?);
         }
@@ -1442,15 +1489,15 @@ impl Store {
             }
             return Ok(said);
         }
-        let metas = with_index(&self.path, |index| {
+        let places = with_index(&self.path, |index| {
             Ok(index
                 .lines
                 .iter()
                 .filter(|m| m.offset >= index.start && m.role == role)
-                .cloned()
+                .map(LinePlace::of)
                 .collect::<Vec<_>>())
         })?;
-        for entry in read_lines(&self.path, &metas)? {
+        for entry in read_lines(&self.path, &places)? {
             if entry.content.starts_with(prefix) {
                 return Ok(true);
             }
