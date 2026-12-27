@@ -106,6 +106,20 @@ gwt! {
 }
 
 gwt! {
+    given "a model tags its fence with the words next block, as the statement tells it to"
+    when "the answer is read for the moves it offers"
+    then "the block is still an offer and its gap, kinds and sentences are read" {
+        let answer = "done\n\n```next block\nleft: the retry loop\nfix: tighten the loop\ncheck: run the lane stories\n```";
+        let (said, offer) = split(answer);
+        assert_eq!(said, "done");
+        assert_eq!(offer.left, "the retry loop");
+        let kinds: Vec<Option<&str>> = offer.moves.iter().map(|mv| mv.kind).collect();
+        assert_eq!(kinds, vec![Some("fix"), Some("check")]);
+        assert_eq!(offer.moves[0].said, "tighten the loop");
+    }
+}
+
+gwt! {
     given "a model writes a block and only blank lines after it"
     when "the answer is read for the moves it offers"
     then "the block is the answer's end and its moves are offered" {

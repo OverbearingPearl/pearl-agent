@@ -38,7 +38,9 @@ pub const LEFT: &str = "left:";
 /// left.
 pub const KINDS: [&str; 4] = ["fix", "check", "read", "commit"];
 
-/// The tag the fence carries, as the reader compares it.
+/// The tag the fence carries, as the reader compares it: the first word after
+/// the backticks, since a model told to end with a "next block" writes
+/// ` ```next block ` and read whole that is no tag the reader knows.
 const TAG: &str = "next";
 
 /// One move a block names: what taking the key puts in the draft, and which of
@@ -243,9 +245,12 @@ fn undressed(line: &str) -> String {
 
 /// The tag a fence line opens, if it opens one: `None` for the lines inside a
 /// block that are not fences, and `Some("")` for a fence with no tag.
+///
+/// Only the first word counts: the words after it are the model naming what it
+/// wrote, and ` ```next block ` is the block the statement asks for.
 fn opens(said: &str) -> Option<&str> {
-    let opened = said.strip_prefix("```")?;
-    Some(opened.trim())
+    let opened = said.strip_prefix("```")?.trim();
+    Some(opened.split_whitespace().next().unwrap_or(""))
 }
 
 /// The lines a block's body names, with the markers taken off.
