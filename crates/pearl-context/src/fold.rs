@@ -89,6 +89,21 @@ pub fn fold_results<T>(
     text: impl Fn(&mut T) -> &mut String,
     fold: &Fold,
 ) -> Folded {
+    fold_results_at(messages, part, text, fold, |_| {})
+}
+
+/// The same fold, telling the caller which messages it stubbed.
+///
+/// The runner needs those positions to blank the matching tool-call arguments
+/// without walking the whole conversation afterwards and comparing every
+/// result string against its copy.
+pub fn fold_results_at<T>(
+    messages: &mut [T],
+    part: impl Fn(&T) -> Option<(Option<u64>, &str)>,
+    text: impl Fn(&mut T) -> &mut String,
+    fold: &Fold,
+    mut stubbed: impl FnMut(usize),
+) -> Folded {
     let mut found: Vec<(usize, u32, Option<u64>)> = Vec::new();
     for (at, message) in messages.iter().enumerate() {
         if let Some((address, body)) = part(message) {
@@ -119,6 +134,7 @@ pub fn fold_results<T>(
             continue;
         }
         *body = stub(body, *address);
+        stubbed(*at);
         folded += 1;
     }
     Folded {

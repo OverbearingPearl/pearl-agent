@@ -23,9 +23,18 @@ pub fn estimate_text(text: &str) -> u32 {
     if text.is_empty() {
         return 0;
     }
-    let cjk = text.chars().filter(|c| is_cjk(*c)).count();
-    let ascii = text.chars().count() - cjk;
-    ascii.div_ceil(4) as u32 + cjk as u32
+    // One character pass: the previous version counted all characters and
+    // then counted the CJK subset in a second pass over the same bytes.
+    let mut cjk = 0u32;
+    let mut ascii = 0u32;
+    for c in text.chars() {
+        if is_cjk(c) {
+            cjk += 1;
+        } else {
+            ascii += 1;
+        }
+    }
+    ascii.div_ceil(4) + cjk
 }
 
 /// Below this the billed figure is mostly prompt template, so it teaches
