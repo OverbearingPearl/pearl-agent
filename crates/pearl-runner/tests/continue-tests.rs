@@ -6,6 +6,7 @@
 
 use pearl_core::node::Oneshot;
 use pearl_core::{NodeState, Position, Queue, Request};
+use pearl_gwt::gwt;
 use pearl_log::Store;
 use pearl_provider::{
     Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall, Usage,
@@ -97,6 +98,41 @@ impl Provider for Scripted {
     }
 }
 
+/// A provider that reads once and then finishes, keeping every request it was
+/// sent so a story can read the status line the model was given.
+struct Asked {
+    calls: AtomicUsize,
+    asked: Mutex<Vec<CompletionRequest>>,
+}
+
+impl Provider for Asked {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        self.asked.lock().unwrap().push(request);
+        let round = self.calls.fetch_add(1, Ordering::SeqCst);
+        if round == 0 {
+            return Ok(Completion {
+                content: String::new(),
+                reasoning: None,
+                model: "mock".into(),
+                tool_calls: vec![ToolCall {
+                    id: "call-0".into(),
+                    kind: "function".into(),
+                    function: Function {
+                        name: "read".into(),
+                        arguments: r#"{"path":"a.txt"}"#.into(),
+                    },
+                }],
+                usage: Default::default(),
+            });
+        }
+        Ok(Completion::text(WITH_A_MOVE, "mock"))
+    }
+}
+
 fn answer_with_usage(
     content: &str,
     prompt_tokens: u32,
@@ -138,6 +174,48 @@ fn place_oneshot<P: Provider + Send + Sync + 'static>(
         )
         .unwrap()
         .0
+}
+
+gwt! {
+    #[tokio::test]
+    async
+    given "an aggressive row that read a file and is asked again"
+    when "the follow-up request is sent"
+    then "its status line names the human as the one who starts the next move and never promises the loop opens it" {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "hello\n").unwrap();
+        let mut a = runner(
+            &dir,
+            Asked {
+                calls: AtomicUsize::new(0),
+                asked: Mutex::new(Vec::new()),
+            },
+            Flow::Aggressive,
+        );
+        let (id, _) = a.queue.append("do the work");
+
+        a.step().await.unwrap();
+
+        assert_eq!(a.queue.get(id).unwrap().state, NodeState::Done);
+        let asked = a.provider().asked.lock().unwrap();
+        let status = asked
+            .last()
+            .expect("the row never asked a second question")
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == pearl_provider::Role::User && m.content.contains("aggressive:"))
+            .map(|m| m.content.clone())
+            .expect("the aggressive row was never given an aggressive status line");
+        assert!(
+            status.contains("so the human can start it"),
+            "the status line does not name the human as the one who starts the next move: {status}"
+        );
+        assert!(
+            !status.contains("opens the next row itself"),
+            "the status line still promises the loop opens the next row itself: {status}"
+        );
+    }
 }
 
 #[rstest]
