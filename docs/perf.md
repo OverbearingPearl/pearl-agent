@@ -475,3 +475,82 @@ was run for this pass, so the token reading is the diagnosis above rather
 than a fresh after-number: the chain budget and the hard-ceiling fix bound the
 next aggressive chain to 32 rounds or 400,000 uplink tokens, and the status
 wording no longer contradicts that handover.
+
+## 10. Reopen streaming pass: reading the run from the last launch
+
+### Diagnosis
+
+The baseline is `558f7807` on the same macOS arm64 host (Darwin 27.3.0, Apple
+M4 10-core, 16 GB). The sample log measured 468,486,400 bytes over 72,651
+lines, with a 12,981,903-byte index and a 396,272-byte state journal. Only
+8,774 lines (87 topics, 712 tasks) stood after the newest launch, yet every
+reopen built or loaded an index over all 72,651 records before the run-scoped
+walks could answer: 14,702 bills (8.64 MB of content) for the gauge, the queue
+restore, and `said`.
+
+The cost showed up where the first frame waits. A single cold reopen with no
+`.idx` beside the log took 495.9 ms to the quiet frame at 62,032 KB RSS; the
+startup bench's three-run median was 258.0 ms at 52,208 KB because the first
+baseline run wrote an index that the next two read.
+
+### Changes
+
+| Commit | Change |
+|---|---|
+| `Stream the reopen reads from the last launch` | Stream `for_each_content`, `said` and `for_each_restore_where_at` from the newest launch instead of building or loading the whole-log index; add a 1 MiB `BufReader` + `memchr` line walk and a canonical-prefix role check that skips non-matching roles without deserializing; keep the index for views and `entry(seq)` |
+| `Halve the memory fixtures` | Shrink the memory-test nights to just over the 8 MiB index threshold (200 to 40 snapshot rounds, 3,000 to 1,300 tool lines, 40 to 20 list-of-work rows) while keeping the same stories and thresholds |
+| `Record the reopen streaming decision` | Add ADR 191 |
+| `Report the reopen streaming pass` | Add this section |
+
+The streaming path finds the last launch boundary by scanning backwards and
+then walks forward from it. Lines that fit inside a 1 MiB chunk are passed by
+slice; only a line that crosses a chunk edge is copied. Records in the
+canonical `{"seq":N,"role":"..."` field order skip other roles from their
+opening bytes, while any other field order falls back to the skim parser, so
+neither path changes which records match. The `.idx` format is unchanged.
+
+### Measurements
+
+The cold-reopen row is a single launch with no `.idx` beside the copied log,
+which isolates the index build that the pass removes. The startup-bench rows
+are medians of three runs as printed by `scripts/startup-bench.py`; on the
+baseline one run built the index and two reused it, while the final build
+streams on all three.
+
+| Metric | Baseline (`558f7807`) | Final | Change |
+|---|---:|---:|---:|
+| Cold reopen frame (no `.idx`) | 495.9 ms | 214.7 ms | **-56.7%** |
+| Cold reopen RSS (no `.idx`) | 62,032 KB | 35,760 KB | **-42.4%** |
+| Reopen frame, startup bench | 258.0 ms | 252.5 ms | -2.1% |
+| Reopen RSS, startup bench | 52,208 KB | 35,280 KB | **-32.4%** |
+| Reopen first byte | 30.8 ms | 31.9 ms | within noise |
+| Cold first / frame | 20.1 / 110.5 ms | 20.5 / 110.9 ms | unchanged |
+| Warm first / frame | 51.6 / 141.5 ms | 47.4 / 138.0 ms | within noise |
+| Open handles | 17 | 17 | unchanged |
+| Painted bytes, reopen | 9,671 | 9,671 | unchanged |
+| `make test` | 964 passed, 15.350 s | 967 passed, 13.182 s | green |
+| `make lint` | 0 warnings | 0 warnings | green |
+| `make perf-check` | pass | pass | all budgets met |
+| `make size` | 57,312 significant lines | 57,512 significant lines | +200 (walk, fast role check, tests) |
+| JSONL / index / state | 468,486,400 / 12,981,903 / 396,272 B | unchanged | unchanged |
+
+Final `make perf-check` means (ns):
+
+| Bench | Final |
+|---|---:|
+| `queue_place_request` | 958.5 |
+| `runner_replay_history` | 53,054.0 |
+| `surface_feed_publish` | 12,366.7 |
+| `surface_key_to_screen` | 51,754.9 |
+| `surface_ledger_screen` | 66,649.3 |
+| `surface_report_lines` | 6,937.5 |
+| `surface_spend_exact` | 227,977.1 |
+
+No hot-path code changed in this pass, so the bench numbers sit where the host
+placed them and every budget in `config/ci.toml` is met. Three stories were
+added: a streamed bill read across a 1 MiB chunk edge with a final line that
+has no newline, a large reopen that reads without building an index, and a
+record written in another field order whose roles still match.
+
+No new model row was run for this pass, so token cost is `None`: the diagnosis
+in section 9 still stands, and this pass only touches the reopen read path.
