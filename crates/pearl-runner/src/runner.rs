@@ -2198,6 +2198,11 @@ impl<P: Provider + Sync> Runner<P> {
                     " | aggressive: do not hand the decision back to the human; decide from what you have and keep going, and end with a ```next block: a `need:` line says `need: yes` while the work must continue or `need: no` when the task is delivered and the moves are optional polish, then the moves; the chain takes that move only when it is marked `need: yes`",
                 );
             }
+            if self.queue.commit_of(id).is_some() {
+                status.push_str(
+                    " | this row only commits the paths its title names: do not change files or run tests, do not re-survey the tree; call the commit tool now or name what blocks it",
+                );
+            }
             request_messages.push(ChatMessage::new(Role::User, status));
             let request = CompletionRequest {
                 model: asked_model.clone(),
