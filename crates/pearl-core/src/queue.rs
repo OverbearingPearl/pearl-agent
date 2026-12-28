@@ -1266,14 +1266,13 @@ impl Queue {
         Ok((id, true, events))
     }
 
-    /// Open the one continuation the default baseline owes after a dispatch
-    /// batch settled. A batch is ready only when every member is settled, its
-    /// line is idle, and every member names the default baseline as its
-    /// origin. The continuation is keyed by the batch token, so calling this
-    /// again (or racing two workers) opens it once; each member carries a
-    /// tombstone so deleting the continuation does not reopen it. A batch
-    /// originating on a submodule line is never continued: only the default
-    /// baseline may start a round.
+    /// Open the one continuation the origin line owes after a dispatch batch
+    /// settled. A batch is ready when every member is settled and they all
+    /// name the same origin; unrelated work queued or running on a member's
+    /// line does not hold the batch back. The continuation is keyed by the
+    /// batch token, so calling this again (or racing two workers) opens it
+    /// once; each member carries a tombstone so deleting the continuation
+    /// does not reopen it.
     pub fn coordinate_dispatches(&self) -> Vec<NodeId> {
         self.tree().coordinate_dispatches()
     }
@@ -2825,6 +2824,13 @@ impl Tree {
     /// not share one origin, or whose origin line is gone, is ignored. The
     /// continuation key is the idempotence guard; `dispatch_continued` is the
     /// tombstone that keeps a deleted continuation from being reopened.
+    ///
+    /// Readiness looks only at the batch's own members. A member line may have
+    /// unrelated work queued or running: waiting for that whole line to fall
+    /// idle stranded the continuation behind work that had nothing to do with
+    /// the batch, and a long queue on one member line could hold every settled
+    /// round indefinitely. The continuation is placed on the origin line's
+    /// tail, so it still never cuts in front of the origin's own queued work.
     fn coordinate_dispatches(&mut self) -> Vec<NodeId> {
         let mut groups: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
         for id in &self.order {
@@ -2851,10 +2857,6 @@ impl Tree {
                 for id in members {
                     let node = self.nodes.get(id)?;
                     if node.dispatch_origin != Some(origin) || !node.is_settled() {
-                        return None;
-                    }
-                    let line = self.line_of_node(*id)?;
-                    if !self.line_idle(line) {
                         return None;
                     }
                 }

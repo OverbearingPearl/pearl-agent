@@ -1,8 +1,10 @@
 //! Stories for line-to-line dispatch and the default baseline's automatic
 //! continuation (ping-pong). A fan-out or a one-submodule move records the
-//! dispatch batch it belongs to; when every member of a default-originated
-//! batch has settled and its line is idle, the default baseline opens exactly
-//! one continuation. A submodule-originated batch never starts a round.
+//! dispatch batch it belongs to; when every member of a batch has settled, the
+//! origin line opens exactly one continuation, even when a member line still
+//! carries unrelated work. A submodule-originated batch never starts a round
+//! unless it dispatched from that line, and a batch whose members disagree on
+//! their origin never continues.
 
 use pearl_core::{Line, NodeId, NodeState, Queue, QueueError};
 
@@ -53,6 +55,40 @@ fn given_a_fan_out_when_one_member_is_still_queued_then_the_default_baseline_wai
     settle(&q, b);
     let opened = q.coordinate_dispatches();
     assert_eq!(opened.len(), 1, "the settled batch owed one continuation");
+}
+
+#[test]
+fn given_unrelated_work_on_a_member_line_when_the_batch_settled_then_the_continuation_still_opens()
+{
+    let (q, default, tokenizer, parser, _parent, a, b) = fanned_out();
+    settle(&q, a);
+    settle(&q, b);
+    // A member line can carry work of its own. None of it belongs to this
+    // batch, so it must not hold the settled batch's continuation hostage.
+    let (queued, _) = q
+        .place(
+            pearl_core::Request::task("tokenizer work of its own").with_line(tokenizer),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    let (running, _) = q
+        .place(
+            pearl_core::Request::task("parser work in flight").with_line(parser),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    q.start(running).unwrap();
+
+    let opened = q.coordinate_dispatches();
+    assert_eq!(
+        opened.len(),
+        1,
+        "unrelated work on a member line held the continuation back"
+    );
+    let row = q.get(opened[0]).unwrap();
+    assert_eq!(row.line, Some(default));
+    assert_eq!(q.get(queued).unwrap().state, NodeState::Queued);
+    assert_eq!(q.get(running).unwrap().state, NodeState::Running);
 }
 
 #[test]
