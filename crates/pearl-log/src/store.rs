@@ -8,45 +8,39 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
 
 use crate::entry::{Coverage, Entry, Role};
-
-#[cfg(not(windows))]
-unsafe extern "C" {
-    /// Ask the kernel whether a process exists, without sending a signal.
-    fn kill(pid: i32, sig: i32) -> i32;
-}
-
-#[cfg(not(windows))]
-fn libc_kill(pid: i32, sig: i32) -> i32 {
-    unsafe { kill(pid, sig) }
-}
+use crate::index::{
+    LinePlace, ReadSite, cache_decoded, ensure_index, forget_index, index_path,
+    large_enough_to_index, log_indexes, with_index,
+};
+use crate::lease::Lease;
 
 /// Who spoke, and where it belongs, and nothing else. Deserializing this
 /// scans a line without allocating for its content, which is how a reader
 /// skips a record it does not want and how an open counts records it will
 /// never hold.
 #[derive(serde::Deserialize)]
-struct Spoken {
+pub(crate) struct Spoken {
     role: Role,
 }
 
 /// The same scan, with what a view needs to decide about a line: the range a
 /// summary covers, and who the record was spoken for.
 #[derive(serde::Deserialize)]
-struct Skim<'a> {
-    seq: u64,
-    role: Role,
+pub(crate) struct Skim<'a> {
+    pub(crate) seq: u64,
+    pub(crate) role: Role,
     #[serde(default)]
-    covers: Option<Coverage>,
+    pub(crate) covers: Option<Coverage>,
     #[serde(default, borrow)]
-    topic: Option<std::borrow::Cow<'a, str>>,
+    pub(crate) topic: Option<std::borrow::Cow<'a, str>>,
     #[serde(default, borrow)]
-    task: Option<std::borrow::Cow<'a, str>>,
+    pub(crate) task: Option<std::borrow::Cow<'a, str>>,
 }
 
 #[derive(Debug, Error)]
@@ -63,161 +57,6 @@ pub enum StoreError {
     Busy { path: PathBuf, lock: PathBuf },
 }
 
-/// What a claim says about the process that took it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Holder {
-    /// The process is there: the claim is live and the directory is taken.
-    Runs,
-    /// The process is gone: a window killed by its terminal, whose claim the
-    /// next window may clear.
-    Gone,
-    /// Nothing here can say. The claim stands, because a guess that it does
-    /// not is the guess that costs a running window its log.
-    Unknown,
-}
-
-/// The claim one process holds on a log.
-///
-/// A log with one writer is what lets a launch hand the queue back on the next
-/// start: two processes restoring the same list would run the same tasks twice
-/// and charge for both. The claim is a file beside the log, created exclusively
-/// and removed when the last handle closes. A process that dies without
-/// cleaning up leaves it behind, so the words name the file to remove.
-#[derive(Debug)]
-struct Lease {
-    path: PathBuf,
-}
-
-impl Drop for Lease {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
-}
-
-impl Lease {
-    fn take(lock: PathBuf, log: &Path) -> Result<Arc<Self>> {
-        Self::take_once(lock, log, 0)
-    }
-
-    /// What the process named by a claim is doing.
-    ///
-    /// `kill -0` answers for a zombie too, and a window closed by its terminal
-    /// manager is exactly the case this is for, so the process's state is read:
-    /// a dead one is a `Z`, and one that no longer exists prints nothing.
-    ///
-    /// The three answers are not two. A probe that fails says nothing about
-    /// the process -- a machine may have no `ps`, and a confinement may
-    /// refuse to run one -- and reading that failure as "gone" cleared the
-    /// claim of a window that was running, which is this file's one promise
-    /// gone quietly. So an unreadable claim and an unanswerable probe are
-    /// their own answer, and the claim stands.
-    fn holder(pid: &str) -> Holder {
-        if pid.is_empty() || !pid.bytes().all(|byte| byte.is_ascii_digit()) {
-            return Holder::Unknown;
-        }
-        #[cfg(windows)]
-        {
-            use windows_sys::Win32::Foundation::{
-                CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, GetLastError,
-            };
-            use windows_sys::Win32::System::Threading::{
-                GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-            };
-
-            // `STILL_ACTIVE` is a macro in the Windows headers, not an export
-            // `windows-sys` carries.
-            const STILL_ACTIVE: u32 = 259;
-
-            let Ok(pid) = pid.parse::<u32>() else {
-                return Holder::Unknown;
-            };
-            // SAFETY: OpenProcess returns null or a handle this scope owns.
-            let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-            if handle.is_null() {
-                // SAFETY: reads the error OpenProcess just set on this thread.
-                return match unsafe { GetLastError() } {
-                    ERROR_INVALID_PARAMETER => Holder::Gone,
-                    ERROR_ACCESS_DENIED => Holder::Runs,
-                    _ => Holder::Unknown,
-                };
-            }
-            let mut code = 0u32;
-            // SAFETY: the handle is valid and `code` is a live local.
-            let read = unsafe { GetExitCodeProcess(handle, &mut code) };
-            // SAFETY: we own the handle and use it no further.
-            unsafe { CloseHandle(handle) };
-            if read == 0 {
-                return Holder::Unknown;
-            }
-            if code == STILL_ACTIVE {
-                Holder::Runs
-            } else {
-                Holder::Gone
-            }
-        }
-        #[cfg(not(windows))]
-        {
-            let alive = libc_kill(pid.parse::<i32>().unwrap_or(-1), 0) == 0;
-            if !alive {
-                let err = std::io::Error::last_os_error();
-                return if err.raw_os_error() == Some(3) {
-                    Holder::Gone
-                } else {
-                    Holder::Unknown
-                };
-            }
-            let seen = std::process::Command::new("ps")
-                .args(["-o", "stat=", "-p", pid])
-                .stderr(std::process::Stdio::null())
-                .output();
-            let out = match seen {
-                Ok(out) => out,
-                Err(_) => return Holder::Unknown,
-            };
-            let stat = String::from_utf8_lossy(&out.stdout);
-            let stat = stat.trim();
-            if stat.is_empty() {
-                return if out.status.code() == Some(1) {
-                    Holder::Gone
-                } else {
-                    Holder::Unknown
-                };
-            }
-            if stat.starts_with('Z') {
-                Holder::Gone
-            } else {
-                Holder::Runs
-            }
-        }
-    }
-
-    fn take_once(lock: PathBuf, log: &Path, tries: usize) -> Result<Arc<Self>> {
-        match OpenOptions::new().write(true).create_new(true).open(&lock) {
-            Ok(mut file) => {
-                let _ = writeln!(file, "{}", std::process::id());
-                Ok(Arc::new(Self { path: lock }))
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries == 0 => {
-                let holder = std::fs::read_to_string(&lock).unwrap_or_default();
-                if Self::holder(holder.trim()) == Holder::Gone {
-                    let _ = std::fs::remove_file(&lock);
-                    Self::take_once(lock, log, 1)
-                } else {
-                    Err(StoreError::Busy {
-                        path: log.to_path_buf(),
-                        lock,
-                    })
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(StoreError::Busy {
-                path: log.to_path_buf(),
-                lock,
-            }),
-            Err(e) => Err(e.into()),
-        }
-    }
-}
-
 /// One buffered pass over a log's non-blank lines, reusing one buffer and
 /// remembering the line number and byte offset. Every reader here walks the
 /// same way; keeping it in one place means malformed lines are reported the
@@ -229,7 +68,7 @@ impl Lease {
 /// never fills.
 const WALK_BYTES: usize = 64 * 1024;
 
-struct Lines {
+pub(crate) struct Lines {
     reader: BufReader<File>,
     buf: Vec<u8>,
     n: usize,
@@ -276,7 +115,7 @@ impl Lines {
         }
     }
 
-    fn malformed(n: usize, e: serde_json::Error) -> StoreError {
+    pub(crate) fn malformed(n: usize, e: serde_json::Error) -> StoreError {
         StoreError::Malformed {
             line: n,
             message: e.to_string(),
@@ -313,138 +152,6 @@ fn head_role(line: &[u8], want: &[u8]) -> Option<bool> {
     Some(&rest[..end] == want)
 }
 
-/// Logs at least this large are indexed once and advanced incrementally; a
-/// shorter log is read straight through, because its bytes are cheaper than
-/// keeping an index for it.
-const INDEX_MIN_BYTES: u64 = 8 * 1024 * 1024;
-
-/// How much decoded record text one log's in-memory index may hold. A request
-/// reads the same line repeatedly as its rows run; keeping the decoded records
-/// stops every read from decompressing and parsing the same JSON again. The
-/// bound keeps a long night from turning the saving into a resident cost.
-const VIEW_CACHE_BYTES: usize = 8 * 1024 * 1024;
-
-/// Where one record sits in the log and who spoke it.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-struct LineMeta {
-    line: usize,
-    seq: u64,
-    role: Role,
-    covers: Option<Coverage>,
-    topic: Option<String>,
-    task: Option<String>,
-    offset: u64,
-    end: u64,
-    /// The record decoded once a view has needed it. An index belongs to one
-    /// file state, so appends leave this valid and a reset drops it with the
-    /// rest of the index. Never written beside the log.
-    #[serde(skip)]
-    decoded: Option<Arc<Entry>>,
-}
-
-/// What a selected record needs to be materialized. Keeping this separate from
-/// `LineMeta` means a view does not clone the owner and topic strings of every
-/// line it filters.
-struct ReadSite {
-    at: usize,
-    line: usize,
-    seq: u64,
-    role: Role,
-    offset: u64,
-    end: u64,
-    decoded: Option<Arc<Entry>>,
-    /// Kept only through an explicit allowed set, from another line's talk.
-    /// This line's fold coverage must not stand in for it.
-    cross_line: bool,
-}
-
-/// What one pass over a log leaves behind: every record's place and who spoke
-/// it, plus the launch mark a view starts after. A view read on a
-/// multi-gigabyte log used to parse every line from the beginning on every
-/// call; now each appended byte is read once and a read seeks straight to the
-/// few lines the conversation holds.
-#[derive(Debug, Default)]
-struct LogIndex {
-    /// Bytes already covered by the on-disk index, so a fresh read only
-    /// re-walks the tail since the last save.
-    persisted: u64,
-    len: u64,
-    id: (u64, u64),
-    mtime: Option<SystemTime>,
-    /// Every byte before this was parsed as a whole line.
-    scanned: u64,
-    /// Lines read so far, blank ones included, for error reports.
-    line_no: usize,
-    /// Byte just past the most recent launch mark; the view starts after it.
-    start: u64,
-    lines: Vec<LineMeta>,
-    /// Decoded bytes held in `lines`. Bounded so a long night cannot grow the
-    /// process without limit.
-    cached_bytes: usize,
-}
-
-/// Where one selected record sits in the log. Reads that only need bytes keep
-/// this instead of cloning a whole `LineMeta`, whose `topic` and `task` are
-/// owned strings.
-#[derive(Clone, Copy)]
-struct LinePlace {
-    line: usize,
-    offset: u64,
-    end: u64,
-}
-
-impl LinePlace {
-    fn of(meta: &LineMeta) -> Self {
-        Self {
-            line: meta.line,
-            offset: meta.offset,
-            end: meta.end,
-        }
-    }
-}
-
-/// The index a log keeps beside it, so the next process seeks straight to
-/// the records it wants instead of walking the file from the start.
-#[derive(Debug, serde::Deserialize)]
-struct DiskIndex {
-    v: u32,
-    dev: u64,
-    ino: u64,
-    len: u64,
-    mtime: Option<(u64, u32)>,
-    scanned: u64,
-    line_no: usize,
-    start: u64,
-    lines: Vec<LineMeta>,
-}
-
-/// The same index written back without cloning every record's owner strings.
-#[derive(serde::Serialize)]
-struct DiskIndexOut<'a> {
-    v: u32,
-    dev: u64,
-    ino: u64,
-    len: u64,
-    mtime: Option<(u64, u32)>,
-    scanned: u64,
-    line_no: usize,
-    start: u64,
-    lines: &'a [LineMeta],
-}
-
-const DISK_INDEX_VERSION: u32 = 1;
-/// How many new bytes may go unindexed on disk before the index is saved
-/// again. The tail past the saved index is re-walked on the next open.
-const INDEX_SAVE_EVERY: u64 = 256 * 1024;
-
-fn index_path(log: &Path) -> PathBuf {
-    let name = log
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "pearl-log.jsonl".into());
-    log.with_file_name(format!("{name}.idx"))
-}
-
 /// The wall clock in epoch milliseconds, stamped on every record the writer
 /// appends. Zero when the clock is before the epoch, so a broken clock never
 /// stops the log.
@@ -455,170 +162,6 @@ fn epoch_ms() -> i64 {
         .unwrap_or(0)
 }
 
-fn mtime_parts(time: Option<SystemTime>) -> Option<(u64, u32)> {
-    let since = time?.duration_since(UNIX_EPOCH).ok()?;
-    Some((since.as_secs(), since.subsec_nanos()))
-}
-
-fn mtime_time(parts: Option<(u64, u32)>) -> Option<SystemTime> {
-    let (secs, nanos) = parts?;
-    Some(UNIX_EPOCH + Duration::new(secs, nanos))
-}
-
-/// Read the index saved beside `path`, keeping it only when it still
-/// describes the file in front of us: same file, not shorter, and unchanged
-/// if its length is the one the index was written at.
-fn load_index(path: &Path, meta: &std::fs::Metadata) -> Option<LogIndex> {
-    let bytes = std::fs::read(index_path(path)).ok()?;
-    let disk: DiskIndex = serde_json::from_slice(&bytes).ok()?;
-    if disk.v != DISK_INDEX_VERSION {
-        return None;
-    }
-    let id = file_identity(meta);
-    let len = meta.len();
-    let mtime = meta.modified().ok();
-    if len < disk.len || (disk.scanned > 0 && len < disk.scanned) {
-        return None;
-    }
-    if id != (0, 0) && (id.0 != disk.dev || id.1 != disk.ino) {
-        return None;
-    }
-    if len == disk.len && mtime_parts(mtime) != disk.mtime {
-        return None;
-    }
-    Some(LogIndex {
-        persisted: disk.scanned,
-        len: disk.len,
-        id,
-        mtime: mtime_time(disk.mtime),
-        scanned: disk.scanned,
-        line_no: disk.line_no,
-        start: disk.start,
-        lines: disk.lines,
-        cached_bytes: 0,
-    })
-}
-
-/// Save the index beside its log, atomically through a temporary file.
-fn save_index(path: &Path, index: &LogIndex) -> std::io::Result<()> {
-    let idx = index_path(path);
-    let mtime = mtime_parts(index.mtime);
-    let disk = DiskIndexOut {
-        v: DISK_INDEX_VERSION,
-        dev: index.id.0,
-        ino: index.id.1,
-        len: index.len,
-        mtime,
-        scanned: index.scanned,
-        line_no: index.line_no,
-        start: index.start,
-        lines: &index.lines,
-    };
-    let bytes = serde_json::to_vec(&disk).map_err(std::io::Error::other)?;
-    let name = idx
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "index".into());
-    let tmp = idx.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
-    std::fs::write(&tmp, &bytes)?;
-    if std::fs::rename(&tmp, &idx).is_ok() {
-        return Ok(());
-    }
-    let _ = std::fs::remove_file(&idx);
-    let result = std::fs::rename(&tmp, &idx);
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result
-}
-
-static LOG_INDEXES: OnceLock<Mutex<HashMap<PathBuf, LogIndex>>> = OnceLock::new();
-
-fn log_indexes() -> &'static Mutex<HashMap<PathBuf, LogIndex>> {
-    LOG_INDEXES.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-#[cfg(unix)]
-fn file_identity(meta: &std::fs::Metadata) -> (u64, u64) {
-    use std::os::unix::fs::MetadataExt;
-    (meta.dev(), meta.ino())
-}
-
-#[cfg(not(unix))]
-fn file_identity(_: &std::fs::Metadata) -> (u64, u64) {
-    (0, 0)
-}
-
-fn refresh_index(path: &Path, index: &mut LogIndex) -> Result<()> {
-    match refresh_index_inner(path, index) {
-        Ok(()) => Ok(()),
-        Err(error) => {
-            *index = LogIndex::default();
-            Err(error)
-        }
-    }
-}
-
-fn refresh_index_inner(path: &Path, index: &mut LogIndex) -> Result<()> {
-    let meta = std::fs::metadata(path)?;
-    let len = meta.len();
-    let id = file_identity(&meta);
-    let mtime = meta.modified().ok();
-    if len < index.scanned
-        || id != index.id
-        || (len == index.len && mtime != index.mtime && index.len != 0)
-    {
-        *index = LogIndex {
-            id,
-            ..LogIndex::default()
-        };
-    }
-    if len > index.scanned {
-        let mut file = File::open(path)?;
-        file.seek(SeekFrom::Start(index.scanned))?;
-        let mut reader = BufReader::new(file);
-        let mut buf = Vec::new();
-        let mut pos = index.scanned;
-        loop {
-            buf.clear();
-            let read = reader.read_until(b'\n', &mut buf)?;
-            if read == 0 {
-                break;
-            }
-            if !buf.ends_with(b"\n") {
-                break;
-            }
-            let end = pos + read as u64;
-            index.line_no += 1;
-            if !buf.iter().all(u8::is_ascii_whitespace) {
-                let skimp: Skim =
-                    serde_json::from_slice(&buf).map_err(|e| Lines::malformed(index.line_no, e))?;
-                let line = LineMeta {
-                    line: index.line_no,
-                    seq: skimp.seq,
-                    role: skimp.role,
-                    covers: skimp.covers,
-                    topic: skimp.topic.map(|t| t.into_owned()),
-                    task: skimp.task.map(|t| t.into_owned()),
-                    offset: pos,
-                    end,
-                    decoded: None,
-                };
-                if line.role == Role::Launch {
-                    index.start = line.end;
-                }
-                index.lines.push(line);
-            }
-            pos = end;
-        }
-        index.scanned = pos;
-    }
-    index.len = len;
-    index.id = id;
-    index.mtime = mtime;
-    Ok(())
-}
-
 /// A workspace-change note the harness wrote as a user turn before `Note`
 /// existed. It is not the human's word, so a fold takes it rather than
 /// sparing it, just as a fold takes a `Note` today, and a request drops it
@@ -626,57 +169,6 @@ fn refresh_index_inner(path: &Path, index: &mut LogIndex) -> Result<()> {
 /// wire again.
 fn is_harness_elsewhere(content: &str) -> bool {
     content.starts_with("elsewhere in this workspace, other work changed ")
-}
-
-/// Run `f` against the cached index for `path`, advancing it to the file end.
-/// Drop the in-memory index cached for `path`, so the next indexed read
-/// loads the saved one from disk again. A test uses this to stand in for a
-/// fresh process; a tool can use it after rewriting a log behind the store.
-pub fn forget_index(path: &Path) {
-    let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    log_indexes()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&key);
-}
-
-fn with_index<T>(path: &Path, f: impl FnOnce(&LogIndex) -> Result<T>) -> Result<T> {
-    let mut registry = log_indexes().lock().unwrap_or_else(|e| e.into_inner());
-    let index = ensure_index(&mut registry, path)?;
-    f(index)
-}
-
-/// The cached index for `path`, loaded from disk when this process has not
-/// held one yet, advanced to the file end, and saved when enough new bytes
-/// have been covered.
-fn ensure_index<'a>(
-    registry: &'a mut HashMap<PathBuf, LogIndex>,
-    path: &Path,
-) -> Result<&'a mut LogIndex> {
-    let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let index = registry.entry(key).or_default();
-    if index.scanned == 0 && index.lines.is_empty() {
-        if let Ok(meta) = std::fs::metadata(path) {
-            if let Some(loaded) = load_index(path, &meta) {
-                *index = loaded;
-            }
-        }
-    }
-    refresh_index(path, index)?;
-    // The in-memory index is only built for logs large enough to be worth it;
-    // they are the ones that also keep an index file beside them, so the next
-    // process seeks straight to the records it wants instead of walking the
-    // file from the start.
-    if index.len >= INDEX_MIN_BYTES
-        && index.scanned > 0
-        && (index.persisted == 0
-            || index.scanned.saturating_sub(index.persisted) >= INDEX_SAVE_EVERY)
-    {
-        if save_index(path, index).is_ok() {
-            index.persisted = index.scanned;
-        }
-    }
-    Ok(index)
 }
 
 /// Where a record read for a view lands: dropped, kept as a message, or kept
@@ -733,43 +225,6 @@ fn read_places<T>(
 
 fn read_lines(path: &Path, places: &[LinePlace]) -> Result<Vec<Entry>> {
     read_places(path, places, |entry| entry)
-}
-
-/// Remember records a view just decoded, within the per-log bound. The index
-/// may have been reset or replaced while the file was read, so each entry is
-/// kept only when the same record still sits at the same place.
-fn cache_decoded(path: &Path, fresh: &[(usize, u64, u64, Arc<Entry>)]) {
-    let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let mut registry = log_indexes().lock().unwrap_or_else(|e| e.into_inner());
-    let Some(index) = registry.get_mut(&key) else {
-        return;
-    };
-    for (at, offset, seq, entry) in fresh {
-        let weight = entry.content.len() + entry.calls.as_deref().map_or(0, str::len) + 64;
-        if weight > VIEW_CACHE_BYTES / 2 {
-            continue;
-        }
-        let current = index.lines.get(*at);
-        if current
-            .is_none_or(|meta| meta.offset != *offset || meta.seq != *seq || meta.decoded.is_some())
-        {
-            continue;
-        }
-        if index.cached_bytes.saturating_add(weight) > VIEW_CACHE_BYTES {
-            for line in &mut index.lines {
-                line.decoded = None;
-            }
-            index.cached_bytes = 0;
-        }
-        if let Some(meta) = index.lines.get_mut(*at) {
-            meta.decoded = Some(entry.clone());
-        }
-        index.cached_bytes += weight;
-    }
-}
-
-fn large_enough_to_index(path: &Path) -> Result<bool> {
-    Ok(std::fs::metadata(path)?.len() >= INDEX_MIN_BYTES)
 }
 
 /// The bytes a serialized launch record carries. A launch is the only record
@@ -879,7 +334,7 @@ fn read_line_from(file: &mut File, at: u64) -> Result<Vec<u8>> {
     Ok(line)
 }
 
-type Result<T> = std::result::Result<T, StoreError>;
+pub(crate) type Result<T> = std::result::Result<T, StoreError>;
 
 /// The open writer and the next sequence number, shared by every clone. One
 /// lock covers both so a record's number and its place in the file cannot
