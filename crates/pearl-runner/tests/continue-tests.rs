@@ -747,3 +747,102 @@ async fn given_an_aggressive_row_at_the_hard_limit_after_the_chain_spent_its_bud
         "the move was taken out of an answer that had to offer it once the budget ran out"
     );
 }
+
+/// A split sends work off the aggressive chain's own line. The submodule rows
+/// billed to that batch must count against the chain's budget; otherwise the
+/// budget resets at every split and the chain never stops on its own.
+#[tokio::test]
+async fn given_an_aggressive_chain_with_an_off_chain_dispatch_batch_when_its_members_spent_the_budget_then_the_next_move_stays_an_offer()
+ {
+    let dir = TempDir::new().unwrap();
+    let mut a = runner(
+        &dir,
+        Scripted::new(vec![
+            Completion::text(WITH_A_MOVE, "mock"),
+            Completion::text(WITH_A_MOVE, "mock"),
+        ]),
+        Flow::Aggressive,
+    );
+    a.queue.set_default_line("/repo", "/repo", "main", "abc");
+    let default = a.queue.default_line();
+    let (tokenizer, _) =
+        a.queue
+            .ensure_baseline_line("tokenizer", "/repo/vendored/tks", "main", true);
+    let (parser, _) = a
+        .queue
+        .ensure_baseline_line("parser", "/repo/deps/parser", "main", true);
+
+    // A parent that fanned out onto both submodule lines. The children are off
+    // the opened_after walk: they link to the parent by split_from only.
+    let (parent, _) = a
+        .queue
+        .place(
+            Request::task("sync tokenizer with parser").with_line(default),
+            Position::Last,
+        )
+        .unwrap();
+    a.queue.start(parent).unwrap();
+    a.queue
+        .complete(parent, "split into 2 submodule lines")
+        .unwrap();
+    let group = pearl_core::NodeId::new();
+    let (first, _) = a
+        .queue
+        .place_split(group, parent, tokenizer, "sync tokenizer with parser")
+        .unwrap();
+    let (second, _) = a
+        .queue
+        .place_split(group, parent, parser, "sync tokenizer with parser")
+        .unwrap();
+    for member in [first, second] {
+        a.queue.start(member).unwrap();
+        a.queue.complete(member, "settled").unwrap();
+    }
+    // The off-chain rows alone spent past the aggressive chain's uplink budget.
+    a.queue.charge(
+        first,
+        Cost {
+            up: 210_000,
+            ..Default::default()
+        },
+    );
+    a.queue.charge(
+        second,
+        Cost {
+            up: 210_000,
+            ..Default::default()
+        },
+    );
+
+    // The first step opens and runs the batch's continuation, whose next move
+    // opens one ordinary row on the default line.
+    a.step().await.unwrap();
+    let continuation = a
+        .queue
+        .all_nodes()
+        .into_iter()
+        .find(|node| node.dispatch_continuation)
+        .expect("the settled batch never opened a continuation");
+    assert_eq!(continuation.state, NodeState::Done);
+    let before = a.queue.all_nodes().len();
+
+    // The ordinary row's chain includes the off-chain batch; the budget is
+    // already gone, so its move must be left as an offer.
+    a.step().await.unwrap();
+    let row = a
+        .queue
+        .all_nodes()
+        .into_iter()
+        .find(|node| node.opened_after == Some(continuation.id))
+        .expect("the continuation did not open its next ordinary row");
+    assert_eq!(row.state, NodeState::Done);
+    assert_eq!(
+        a.queue.all_nodes().len(),
+        before,
+        "the off-chain batch spend was forgotten and the chain opened another row"
+    );
+    assert!(
+        row.result.unwrap_or_default().contains("```next"),
+        "the move was taken out of an answer that had to offer it once the budget ran out"
+    );
+}

@@ -1301,6 +1301,22 @@ impl Queue {
         }
     }
 
+    /// The non-continuation rows that belong to one dispatch batch, in queue
+    /// order. A continuation carries the same group token so it can name the
+    /// batch it reviews, but it is not a member of that batch.
+    pub fn dispatch_group_members(&self, group: NodeId) -> Vec<NodeId> {
+        let tree = self.tree();
+        tree.order
+            .iter()
+            .copied()
+            .filter(|id| {
+                tree.nodes.get(id).is_some_and(|node| {
+                    !node.dispatch_continuation && node.dispatch_group == Some(group)
+                })
+            })
+            .collect()
+    }
+
     /// Open the one continuation the origin line owes after a dispatch batch
     /// settled. A batch is ready when every member is settled and they all
     /// name the same origin; unrelated work queued or running on a member's

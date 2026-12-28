@@ -4090,21 +4090,35 @@ impl<P: Provider + Sync> Runner<P> {
     }
 
     /// The rounds and uplink tokens a row's whole chain has billed: the row
-    /// itself and every row it was opened after, walking `opened_after` back.
+    /// itself, every row it was opened after, and every member of a dispatch
+    /// batch the chain touched. A fan-out member has a `split_from` link, not
+    /// an `opened_after` one, and stands on another line, so walking only
+    /// `opened_after` would forget what the submodule rows spent and let the
+    /// budget reset every time the chain split. Each touched continuation
+    /// carries its batch token, which brings the off-chain members back in.
     fn chain_spent(&self, id: NodeId) -> (usize, u64) {
         let mut rounds = 0usize;
         let mut up = 0u64;
-        let mut cursor = Some(id);
+        let mut seen: std::collections::HashSet<NodeId> = std::collections::HashSet::new();
+        let mut next = vec![id];
         let mut walked = 0usize;
-        while let Some(row) = cursor {
+        while let Some(row) = next.pop() {
+            if !seen.insert(row) {
+                continue;
+            }
             let Some(node) = self.queue.get(row) else {
-                break;
+                continue;
             };
             rounds = rounds.saturating_add(node.bills.len());
             for bill in &node.bills {
                 up = up.saturating_add(u64::from(bill.cost.up));
             }
-            cursor = node.opened_after;
+            if let Some(previous) = node.opened_after {
+                next.push(previous);
+            }
+            if let Some(group) = node.dispatch_group {
+                next.extend(self.queue.dispatch_group_members(group));
+            }
             walked += 1;
             if walked > 512 {
                 break;
