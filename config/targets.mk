@@ -15,6 +15,9 @@ HELP_EXTRA = help-extra
 # reported and skipped. Nightly is also the only place `make perf-check' runs,
 # while a ceiling nothing enforces is a number in a comment. The script reads
 # the estimates `make perf' last wrote and fails on a row that is over.
+# Two of those three are defects in the suite, not policy here: docs/ci-upstream.md
+# carries them as entries 1 and 2, and entry 3 is why `[size] skip' repeats the
+# suite's block-comment patterns. Delete this target when 1 and 2 land upstream.
 lint: perf-budgets
 
 perf-budgets:
