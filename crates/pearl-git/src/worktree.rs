@@ -261,7 +261,7 @@ impl Repository {
 /// and operation state. `None` means the layout is not one of those, so the
 /// caller falls back to asking git (which also handles an enclosing
 /// repository when `dir` is below its top).
-fn checkout_git_dir(dir: &Path) -> Option<PathBuf> {
+pub(crate) fn checkout_git_dir(dir: &Path) -> Option<PathBuf> {
     let dot = dir.join(".git");
     if dot.is_dir() {
         return Some(dot);
@@ -386,7 +386,7 @@ fn read_head(dir: &Path) -> Option<Option<String>> {
 
 /// The branch named by `HEAD` when it is a local branch, or the short commit
 /// when it is detached. `None` hands the question back to git.
-fn read_branch(dir: &Path) -> Option<String> {
+pub(crate) fn read_branch(dir: &Path) -> Option<String> {
     let gitdir = checkout_git_dir(dir)?;
     let body = std::fs::read_to_string(gitdir.join("HEAD")).ok()?;
     let body = body.trim();
@@ -571,14 +571,24 @@ pub fn branch_commits_ahead(dir: &Path, base: &str, branch: &str) -> u32 {
 /// are listed one by one (`-uall`) so a directory's contents can never hide
 /// behind a single entry.
 pub fn dirty_paths(dir: &Path) -> Vec<String> {
-    let Ok(out) = git(
+    changed_paths(dir).unwrap_or_default()
+}
+
+/// How many paths git reports changed, or `None` when git did not answer: an
+/// unknown count is not a clean tree.
+pub(crate) fn dirty_count(dir: &Path) -> Option<usize> {
+    changed_paths(dir).map(|paths| paths.len())
+}
+
+/// The changed paths, or `None` when git could not be asked or refused.
+fn changed_paths(dir: &Path) -> Option<Vec<String>> {
+    let out = git(
         dir,
         &["status", "--porcelain", "-z", "--untracked-files=all"],
-    ) else {
-        return Vec::new();
-    };
+    )
+    .ok()?;
     if !out.status.success() {
-        return Vec::new();
+        return None;
     }
     let raw = String::from_utf8_lossy(&out.stdout);
     let mut parts = raw.split('\0');
@@ -601,7 +611,7 @@ pub fn dirty_paths(dir: &Path) -> Vec<String> {
             }
         }
     }
-    paths
+    Some(paths)
 }
 
 fn is_pearl_scratch(name: &str) -> bool {

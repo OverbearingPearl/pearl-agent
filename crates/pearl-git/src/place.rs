@@ -80,13 +80,7 @@ impl Place {
 /// root before it got here.
 fn shorten(path: &Path) -> String {
     let mut text = path.to_string_lossy().into_owned();
-    if cfg!(windows) {
-        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-            text = format!(r"\\{rest}");
-        } else if let Some(rest) = text.strip_prefix(r"\\?\") {
-            text = rest.to_string();
-        }
-    }
+    text = crate::paths::display(&text).into_owned();
     #[cfg(windows)]
     {
         if let Some(home) = windows_home() {
@@ -150,54 +144,13 @@ fn shorten_with_home(text: &str, home: &str) -> Option<String> {
 /// is read every refresh and a subprocess per frame is not a reading, it is a
 /// cost. A detached HEAD gives the short sha, because that is what it is.
 fn branch_of(root: &Path) -> Option<String> {
-    let git = git_dir(root)?;
-    let head = std::fs::read_to_string(git.join("HEAD")).ok()?;
-    let head = head.trim();
-    if let Some(r) = head.strip_prefix("ref: ") {
-        return Some(r.rsplit('/').next()?.to_string());
-    }
-    if head.len() >= 7 {
-        return Some(head[..7].to_string());
-    }
-    None
-}
-
-/// Where the repository's files are. `.git` is a directory in a normal clone
-/// and a file naming one in a worktree or a submodule.
-fn git_dir(root: &Path) -> Option<PathBuf> {
-    let dot = root.join(".git");
-    if dot.is_dir() {
-        return Some(dot);
-    }
-    let text = std::fs::read_to_string(&dot).ok()?;
-    let target = text.trim().strip_prefix("gitdir: ")?;
-    let path = PathBuf::from(target);
-    Some(if path.is_absolute() {
-        path
-    } else {
-        root.join(path)
-    })
+    crate::worktree::read_branch(root)
 }
 
 /// How many paths git reports changed. Untracked files count: a file the agent
 /// created is a change to the tree even before anyone adds it.
 fn dirty_count(root: &Path) -> Option<usize> {
-    let out = crate::command()
-        .arg("-C")
-        .arg(root)
-        .arg("status")
-        .arg("--porcelain")
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .count(),
-    )
+    crate::worktree::dirty_count(root)
 }
 
 #[cfg(test)]

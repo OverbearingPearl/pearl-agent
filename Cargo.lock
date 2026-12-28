@@ -1880,7 +1880,6 @@ version = "0.18.4"
 dependencies = [
  "base64 0.22.1",
  "flate2",
- "memchr",
  "pearl-context",
  "pearl-gwt",
  "pearl-image",

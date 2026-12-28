@@ -222,6 +222,10 @@ impl Lease {
 /// remembering the line number and byte offset. Every reader here walks the
 /// same way; keeping it in one place means malformed lines are reported the
 /// same way by all of them.
+/// The read buffer one walk holds: a long list snapshot is one line, and a
+/// megabyte buffer keeps it from being carried across chunk edges.
+const WALK_BYTES: usize = 1 << 20;
+
 struct Lines {
     reader: BufReader<File>,
     buf: Vec<u8>,
@@ -232,7 +236,7 @@ struct Lines {
 impl Lines {
     fn open(path: &Path) -> Result<Self> {
         Ok(Self {
-            reader: BufReader::new(File::open(path)?),
+            reader: BufReader::with_capacity(WALK_BYTES, File::open(path)?),
             buf: Vec::new(),
             n: 0,
             at: 0,
@@ -245,7 +249,7 @@ impl Lines {
         let mut file = File::open(path)?;
         file.seek(SeekFrom::Start(at))?;
         Ok(Self {
-            reader: BufReader::new(file),
+            reader: BufReader::with_capacity(WALK_BYTES, file),
             buf: Vec::new(),
             n: 0,
             at,
@@ -277,46 +281,15 @@ impl Lines {
     }
 }
 
-/// Walk a log's non-blank lines with their 1-based numbers. Lines that fit in
-/// the read buffer are handed over without a copy; only a line crossing a
-/// chunk edge (a long list snapshot) is carried across.
+/// Walk a log's non-blank lines with their 1-based numbers. One walker for
+/// the whole crate: `Lines` carries the same walk as a cursor and this is the
+/// loop over it, so the two readings cannot drift.
 fn for_each_line(path: &Path, mut f: impl FnMut(usize, &[u8]) -> Result<()>) -> Result<()> {
-    let mut reader = BufReader::with_capacity(1 << 20, File::open(path)?);
-    let mut carry = Vec::new();
-    let mut n = 0usize;
-    loop {
-        let buf = reader.fill_buf()?;
-        if buf.is_empty() {
-            if !carry.is_empty() {
-                n += 1;
-                if !carry.iter().all(u8::is_ascii_whitespace) {
-                    f(n, &carry)?;
-                }
-            }
-            return Ok(());
-        }
-        let mut start = 0usize;
-        while let Some(i) = memchr::memchr(b'\n', &buf[start..]) {
-            let end = start + i + 1;
-            let line = if carry.is_empty() {
-                &buf[start..end]
-            } else {
-                carry.extend_from_slice(&buf[start..end]);
-                &carry[..]
-            };
-            n += 1;
-            if !line.iter().all(u8::is_ascii_whitespace) {
-                f(n, line)?;
-            }
-            carry.clear();
-            start = end;
-        }
-        if start < buf.len() {
-            carry.extend_from_slice(&buf[start..]);
-        }
-        let used = buf.len();
-        reader.consume(used);
+    let mut lines = Lines::open(path)?;
+    while let Some((n, _, line)) = lines.next()? {
+        f(n, line)?;
     }
+    Ok(())
 }
 
 /// The role in the opening `{"seq":N,"role":"..."` fields, without parsing the
