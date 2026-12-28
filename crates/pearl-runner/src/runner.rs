@@ -3053,6 +3053,11 @@ impl<P: Provider + Sync> Runner<P> {
             if origin_work.is_none() && targets.len() >= 2 {
                 let group = NodeId::new();
                 let total = targets.len();
+                // Start the parent before its children exist: a queued parent
+                // holds its split children back (Tree::ready), so placing them
+                // first would leave them undispatched. Starting first also
+                // keeps the gate open for every child placed below.
+                self.queue.start(id)?;
                 let mut names: Vec<String> = Vec::with_capacity(total);
                 let mut missed: Vec<String> = Vec::new();
                 for (line_id, name) in &targets {
@@ -3080,7 +3085,6 @@ impl<P: Provider + Sync> Runner<P> {
                 // one whose placement failed: the continuation can then report
                 // the gap instead of silently dropping that line.
                 self.queue.set_dispatch_expected(group, total as u32);
-                self.queue.start(id)?;
                 let mut said = if names.is_empty() {
                     format!("could not dispatch to {total} line(s)")
                 } else {

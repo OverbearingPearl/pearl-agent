@@ -4247,6 +4247,16 @@ impl Tree {
         self.nodes.get(&id).is_some_and(|node| {
             node.state == NodeState::Queued
                 && !node.held
+                // A child fanned out from a parent that has not started yet
+                // waits for the parent's turn: the split is the parent's
+                // answer, so the child must never run before the parent does.
+                // A parent that is running, settled or gone lets the child go.
+                && node.split_from.is_none_or(|parent| {
+                    !self
+                        .nodes
+                        .get(&parent)
+                        .is_some_and(|p| p.state == NodeState::Queued)
+                })
                 && node.merge_of.is_none_or(|source| {
                     // Normally the merge row lives on the default line and the
                     // source is another line; wait until that line has no
