@@ -1808,6 +1808,7 @@ dependencies = [
 name = "pearl-git"
 version = "0.18.4"
 dependencies = [
+ "pearl-core",
  "pearl-gwt",
  "pearl-sandbox",
  "rstest",

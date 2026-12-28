@@ -780,3 +780,21 @@ now asserts on bytes `still(before)` held after `run()` instead of the peak.
 All 16 memory stories pass on the change. On `e6520b53` `make lint` was re-run
 green at 0 warnings and `make test` read 1,047 passed / 0 skipped in 13.5 s, so
 the fail above is closed on this tip.
+
+### One path key, `pearl-core`'s
+
+`crates/pearl-git/src/paths.rs` carried its own copy of the Windows path key
+(`key`, `trimmed`, `trim_separators`) next to `crates/pearl-core/src/paths.rs`'s
+one. The git copy is gone: `pearl-core::paths` is now public and owns the one
+key (trailing separators dropped on both platforms, root kept), `pearl-git`
+re-exports it behind its own `paths` module and depends on `pearl-core`
+(adapters after core in `config/ci.toml`).
+
+| reading | `3ef9083b` | now |
+| --- | --- | --- |
+| `make size` files / significant lines | 146 / 61,920 | 146 / 61,897 |
+| `crates/pearl-git/src/paths.rs` | 181 | 130 |
+| `crates/pearl-core/src/paths.rs` | 91 | 109 |
+
+`make test` (whole workspace) passes, `make lint` is 0 warnings with every
+perf budget under its ceiling.

@@ -12,6 +12,7 @@ keywords = ["git", "worktree", "ignore", "agent"]
 categories = ["development-tools"]
 
 [dependencies]
+pearl-core.workspace = true
 pearl-sandbox.workspace = true
 # `testkit` is the shared repository fixture the suites build git facts in.
 tempfile.workspace = true

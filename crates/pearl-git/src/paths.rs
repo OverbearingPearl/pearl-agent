@@ -8,6 +8,8 @@
 use std::borrow::Cow;
 use std::path::Path;
 
+pub(crate) use pearl_core::paths::{key, trim_separators};
+
 /// Strip the verbatim prefix Windows adds when a path is canonicalized, for
 /// text a person reads. Backslashes and case stay; every other platform comes
 /// back borrowed and untouched.
@@ -29,56 +31,6 @@ fn plain(text: &str) -> Cow<'_, str> {
     }
 }
 
-/// The key two spellings of one Windows path share: separators unified, the
-/// `\\?\` extended prefix dropped, and the name case-folded. On Unix this
-/// leaves the text alone, because case and backslash are part of the name.
-pub(crate) fn key(text: &str) -> String {
-    #[cfg(windows)]
-    {
-        let mut text = text.trim_start_matches("./").to_string();
-        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-            text = format!(r"\\{rest}");
-        } else if let Some(rest) = text.strip_prefix(r"\\?\") {
-            text = rest.to_string();
-        }
-        text.replace('/', "\\").to_lowercase()
-    }
-    #[cfg(not(windows))]
-    {
-        text.to_string()
-    }
-}
-
-/// A key with trailing separators removed, except for a filesystem root.
-fn trimmed(mut key: String) -> String {
-    #[cfg(windows)]
-    {
-        while key.len() > 3 && key.ends_with('\\') {
-            key.pop();
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        while key.len() > 1 && key.ends_with('/') {
-            key.pop();
-        }
-    }
-    key
-}
-
-/// Drop trailing directory separators from a git-reported path. On Unix a
-/// trailing backslash is an ordinary character in a filename and stays.
-pub(crate) fn trim_separators(path: &str) -> &str {
-    #[cfg(windows)]
-    {
-        path.trim_end_matches(['/', '\\'])
-    }
-    #[cfg(not(windows))]
-    {
-        path.trim_end_matches('/')
-    }
-}
-
 /// Whether two paths on disk name the same file.
 pub(crate) fn same(a: &Path, b: &Path) -> bool {
     let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
@@ -86,7 +38,7 @@ pub(crate) fn same(a: &Path, b: &Path) -> bool {
     let b = real(b);
     #[cfg(windows)]
     {
-        trimmed(key(&a.to_string_lossy())) == trimmed(key(&b.to_string_lossy()))
+        key(&a.to_string_lossy()) == key(&b.to_string_lossy())
     }
     #[cfg(not(windows))]
     {
@@ -98,7 +50,7 @@ pub(crate) fn same(a: &Path, b: &Path) -> bool {
 pub(crate) fn same_rel(a: &str, b: &str) -> bool {
     #[cfg(windows)]
     {
-        trimmed(key(a)) == trimmed(key(b))
+        key(a) == key(b)
     }
     #[cfg(not(windows))]
     {
@@ -109,8 +61,8 @@ pub(crate) fn same_rel(a: &str, b: &str) -> bool {
 /// Whether `path` is `prefix` itself or lies below it. On Windows the
 /// separator and the spelling of the letters do not decide the answer.
 pub(crate) fn is_under(path: &str, prefix: &str) -> bool {
-    let path = trimmed(key(path));
-    let prefix = trimmed(key(prefix));
+    let path = crate::paths::key(path);
+    let prefix = crate::paths::key(prefix);
     if prefix.is_empty() {
         return false;
     }
@@ -131,8 +83,6 @@ pub(crate) fn is_under(path: &str, prefix: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(windows)]
-    use super::trimmed;
     use super::{display, is_under, plain, same_rel, trim_separators};
 
     #[test]
@@ -165,7 +115,6 @@ mod tests {
             "crates/pearl-git/src/lib.rs"
         ));
         assert!(is_under(r"crates\Pearl-Git\src", "crates/pearl-git/"));
-        assert_eq!(trimmed(r"c:\".into()), r"c:\");
         assert_eq!(trim_separators(r"dir\"), "dir");
         assert_eq!(trim_separators("dir/"), "dir");
     }

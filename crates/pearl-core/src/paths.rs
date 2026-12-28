@@ -5,10 +5,11 @@
 //! return `\\?\C:\...`. The filesystem knows these are the same place; string
 //! equality does not.
 
-/// The key two spellings of one Windows path share: separators unified, the
-/// `\\?\` extended prefix dropped, and the name case-folded. On Unix this
-/// leaves the text alone, because case and backslash are part of the name.
-pub(crate) fn key(text: &str) -> String {
+/// The key two spellings of one path share: on Windows the separators are
+/// unified, the `\\?\` extended prefix is dropped, the name is case-folded
+/// and trailing separators go except at a filesystem root. On Unix case and
+/// backslash are part of the name and only a trailing `/` goes.
+pub fn key(text: &str) -> String {
     #[cfg(windows)]
     {
         let mut text = text.trim_start_matches("./").to_string();
@@ -27,7 +28,24 @@ pub(crate) fn key(text: &str) -> String {
     }
     #[cfg(not(windows))]
     {
-        text.to_string()
+        let mut text = text.to_string();
+        while text.len() > 1 && text.ends_with('/') {
+            text.pop();
+        }
+        text
+    }
+}
+
+/// Drop trailing directory separators from a git-reported path. On Unix a
+/// trailing backslash is an ordinary character in a filename and stays.
+pub fn trim_separators(path: &str) -> &str {
+    #[cfg(windows)]
+    {
+        path.trim_end_matches(['/', '\\'])
+    }
+    #[cfg(not(windows))]
+    {
+        path.trim_end_matches('/')
     }
 }
 
@@ -75,7 +93,7 @@ mod tests {
         #[cfg(windows)]
         assert_eq!(key(r"C:\work\repo\"), key(r"c:/work/repo"));
         #[cfg(not(windows))]
-        assert_eq!(key("/work/repo/"), "/work/repo/");
+        assert_eq!(key("/work/repo/"), "/work/repo");
     }
 
     #[cfg(windows)]
