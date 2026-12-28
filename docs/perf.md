@@ -83,7 +83,9 @@ The rest of the surface pricing bench -- `surface_ledger_screen` 57,484.0 ns,
 was measured and left unbudgeted in this pass, so it was a number in a report
 rather than a ceiling. All four now carry a `[perf]` ceiling set at that median
 plus about 30% (74,729.2 / 8,566.5 / 353,570.2 / 16,553.3 ns), the same rule the
-lane ladder rows use.
+lane ladder rows use. `surface_spend_exact` has since been tightened again to
+151,155.7 ns (median 116,273.6 plus about 30%) by the card-resolution change in
+the bullet below.
 
 The changes behind the numbers:
 
@@ -104,6 +106,13 @@ The changes behind the numbers:
   376.5 / 374.4 / 377.5 ns (a 2,001.5 ns first run was cold), so
   `[perf.queue_place_request] max` moved 580.8 → 490.0 ns — the median plus about
   30% head, the same rule the lane ladder rows use.
+- `surface_spend_exact` was 272 us for 8,640 bills inside the 1d window: the
+  price arithmetic was 41 us of it and the rest was `card_for` -- one `RefCell`
+  borrow and two string-keyed map lookups per bill. `spend_windows` now resolves
+  the card once per run of bills with the same `(house, model)` and prices with
+  it (`50bb4801`), taking the median from 249,652.1 to 116,273.6 ns over twelve
+  alternating old/new pairs on a host too busy for a quiet three-run median.
+  `[perf.surface_spend_exact] max` moved 353,570.2 → 151,155.7 ns.
 - The surface path was already direct-painted (ADR 146). This round saved a
   little work in idle snapshots and state copying, but a full 140x32 draw is
   still dominated by painting 40 rows; the probe measured idle screens at
