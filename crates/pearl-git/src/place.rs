@@ -75,16 +75,6 @@ impl Place {
     }
 }
 
-/// What the policy allows, in the words of the promise rather than the type.
-pub fn policy_name(policy: Policy) -> &'static str {
-    match policy {
-        Policy::ReadOnly => "read-only",
-        Policy::ScratchOnly => "scratch-only",
-        Policy::WorkspaceWrite => "workspace-write",
-        Policy::Full => "full-access",
-    }
-}
-
 /// `$HOME` as `~`, so a deep path does not spend the row on a prefix everyone
 /// already knows. Reads absolute paths, because `Place::read` resolved the
 /// root before it got here.

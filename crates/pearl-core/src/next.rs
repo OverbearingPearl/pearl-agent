@@ -29,11 +29,6 @@
 /// line in the block is a move with nothing to press.
 pub const MOST: usize = 3;
 
-/// What a block opens with: a fence tagged `next`, so a model writing code in
-/// another fence cannot make one by accident, and an answer that quotes the
-/// block as an example is read as the example it is.
-pub const FENCE: &str = "```next";
-
 /// The word a block has to open with, before its moves count as an offer.
 pub const LEFT: &str = "left:";
 

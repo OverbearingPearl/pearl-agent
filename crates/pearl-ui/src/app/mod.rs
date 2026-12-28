@@ -18,7 +18,7 @@ use pearl_gauge::{Charge, Gauge};
 use pearl_price::Card;
 use pearl_settings::{Keys, Settings};
 use pearl_terminal::{Encoding as TerminalEncoding, Support, Terminal};
-use pearl_text::{Buffer, Code, Command, Encoding, Key, KeyMap, Outcome, Plain};
+use pearl_text::{Buffer, Code, Command, Key, KeyMap, Outcome, Plain};
 use pearl_tools::Scope;
 
 /// How long after the last bill a balance ask waits, so the rounds of one
@@ -2110,16 +2110,6 @@ impl App {
         self.round_money_with(bill, &ctx)
     }
 
-    /// One task's price: the sum of what its rounds cost, said the way a
-    /// round's own line says it. Only shown when every billed round can be
-    /// priced -- a partial sum would read as the task's whole cost while
-    /// quietly missing the round no card could price. A task that has not
-    /// billed a round yet has no money to show.
-    pub fn node_money(&self, node: &pearl_core::Node) -> Option<String> {
-        let ctx = self.price_context();
-        self.node_money_with(node, &ctx)
-    }
-
     /// Say where the work lands and under which sandbox, so the surface can
     /// name the ground rather than leave the human to guess it.
     pub fn with_place(
@@ -2971,35 +2961,6 @@ pub(crate) fn now_millis() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
-}
-
-fn speak(key: &Key) -> String {
-    let mut said = String::new();
-    if key.ctrl {
-        said.push_str("C-");
-    }
-    if key.alt {
-        said.push_str("M-");
-    }
-    if key.shift && !matches!(key.code, Code::Char(_)) {
-        said.push_str("S-");
-    }
-    said.push_str(&match key.code {
-        Code::Char(character) => character.to_string(),
-        Code::Backspace => String::from("⌫"),
-        Code::Delete => String::from("Del"),
-        Code::Left => String::from("⇦"),
-        Code::Right => String::from("⇨"),
-        Code::Up => String::from("⇧"),
-        Code::Down => String::from("⇩"),
-        Code::Home => String::from("Home"),
-        Code::End => String::from("End"),
-        Code::Enter => String::from("⏎"),
-        Code::Tab => String::from("Tab"),
-        Code::Escape => String::from("␛"),
-        _ => String::from("?"),
-    });
-    said
 }
 
 fn as_key(key: KeyEvent, ctrl: bool, alt: bool) -> Key {

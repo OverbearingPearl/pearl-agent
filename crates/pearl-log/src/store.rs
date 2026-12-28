@@ -1327,16 +1327,6 @@ impl Store {
         Self::read_view_at(&self.path, topic, owners)
     }
 
-    /// The same read, limited to the rows a request may carry.
-    pub fn read_view_scoped(
-        &self,
-        topic: Option<&str>,
-        owners: &std::collections::HashMap<String, String>,
-        allowed: Option<&std::collections::HashSet<String>>,
-    ) -> Result<Vec<Entry>> {
-        Self::read_view_at_scoped(&self.path, topic, owners, allowed)
-    }
-
     /// The view a request carries, and the turns of the human a fold stands in
     /// for. A fold summarizes rounds; what the human said is the row's own
     /// text, and a number that answers a list nobody can see any more is not an
@@ -1613,15 +1603,6 @@ impl Store {
     /// is read where the child wrote it.
     pub fn read_restore_at(path: &Path) -> Result<Vec<Entry>> {
         Self::read_restore_where_at(path, |role, _| !matches!(role, Role::Tool | Role::Queue))
-    }
-
-    /// What restoring the list needs from the conversation: the newest queue
-    /// snapshot, and each row's answer, thinking and bills. The human's
-    /// notes, the harness's workspace-change messages and every other record
-    /// are skipped, so a night whose notes run to megabytes does not
-    /// materialize them just to put back a list.
-    pub fn read_restore_reports(&self) -> Result<Vec<Entry>> {
-        Self::read_restore_reports_at(&self.path)
     }
 
     /// The same reading, from a log this store does not own.

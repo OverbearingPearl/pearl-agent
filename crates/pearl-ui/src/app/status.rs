@@ -998,39 +998,6 @@ impl App {
             .collect()
     }
 
-    /// The one-line spelling, used where there is no column budget to fit
-    /// whole items. It follows the same grammar as the drawn rows: fields
-    /// separated by `⋮ `, alternate keys inside parentheses joined by `|`.
-    pub fn settings_line(&self) -> String {
-        let sep = pearl_core::FIELD_SEP;
-        let effort = self.settings.effort().map(|e| e.as_str()).unwrap_or("auto");
-        let model = self.model_label();
-        let mem = self.footprint.as_deref().unwrap_or("-");
-        let balance = match self.balance_item_at(now_millis()) {
-            Some(balance) => format!("{sep}{balance}"),
-            None => String::new(),
-        };
-        let total = match self.money() {
-            Some(money) => format!("{sep}{money}"),
-            None => String::new(),
-        };
-        let mut beside = String::new();
-        for part in self.gauge.beside(self.focused()) {
-            beside = format!("{beside}{sep}{part}");
-        }
-        let cache = match self.cache_item() {
-            Some(cache) => format!("{sep}{cache}"),
-            None => String::new(),
-        };
-        format!(
-            "{model}(m|M){sep}{effort}(e){sep}{}(w){sep}ttl {}(t){sep}{}(\\){beside}{cache}{sep}mem {mem}{balance}{total}",
-            self.gauge
-                .fill_and_fold(self.settings.window(), self.settings.fold_at()),
-            self.settings.ttl(),
-            self.settings.keys().as_str()
-        )
-    }
-
     /// What moves each window, in the style the human chose. The queue's rule
     /// names the keys that move the cursor through the tree; the report's rule
     /// names the keys that move the window down the answer. The row stopped
@@ -1139,12 +1106,6 @@ impl App {
             ]),
             _ => None,
         }
-    }
-
-    /// The footer prompt: what the human is typing, or what is in the hand.
-    pub fn prompt_line(&self) -> String {
-        let (label, body) = self.prompt_parts();
-        format!("{label}{body}")
     }
 
     /// The prompt split where a narrow window may cut it: the label says which

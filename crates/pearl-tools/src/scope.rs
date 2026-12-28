@@ -56,12 +56,6 @@ pub fn skip_name(name: &str) -> bool {
     SKIP_DIRS.contains(&name) || OS_STATE.contains(&name) || pearl_runtime(name)
 }
 
-/// Whether a directory is machinery rather than work: a skipped name, or any
-/// directory cargo tagged as a build cache, whatever it was named.
-pub fn skip_dir(path: &Path, name: &str) -> bool {
-    skip_name(name) || path.join("CACHEDIR.TAG").is_file()
-}
-
 /// A file's size and modification time, enough to tell whether an ignore file
 /// changed since git was last asked.
 type FileStamp = (u64, u128);

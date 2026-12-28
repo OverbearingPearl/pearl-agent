@@ -93,16 +93,6 @@ impl Gauge {
         r.cache_hit += u64::from(cached);
     }
 
-    /// A child's spend, counted in the log but not shown as the window.
-    /// Children share their parent's gauge and would otherwise leave the
-    /// screen at whichever child happened to answer last, while the human is
-    /// still watching the parent's row.
-    pub fn spent_in_child(&self, prompt_tokens: u32, cached: u32) {
-        let mut r = self.reading();
-        r.prompt_total += u64::from(prompt_tokens);
-        r.cache_hit += u64::from(cached);
-    }
-
     /// The share of this log's prompt tokens served from cache, or `None`
     /// before anything has been sent -- an unknown rate is not a zero rate.
     pub fn cache_rate(&self) -> Option<u32> {
@@ -144,13 +134,6 @@ impl Gauge {
     /// can be counted in tokens but has no price of its own.
     pub fn charge_at(&self, cost: Cost, at: i64) {
         self.push(cost, at, None, None);
-    }
-
-    /// Add one round's cost for the house that billed it. Kept for callers
-    /// that know the payer but not the model; such a bill falls back to the
-    /// selected row's model at draw time.
-    pub fn charge_for(&self, cost: Cost, at: i64, house: impl Into<String>) {
-        self.push(cost, at, Some(house.into()), None);
     }
 
     /// Add one round's cost with the house and model that answered it. The

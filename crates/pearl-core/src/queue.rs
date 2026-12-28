@@ -754,11 +754,6 @@ impl<'a> ViewRows<'a> {
         self.tree.shown_ids_in(scope)
     }
 
-    /// Whether the queue keeps more than one fixed work line.
-    pub fn marks_lines(&self) -> bool {
-        self.tree.lines.len() > 1
-    }
-
     /// Whether a merge row that settled Done names `line` as its source: that
     /// line's commit is already in the baseline.
     pub fn merged_line(&self, line: NodeId) -> bool {
@@ -952,17 +947,6 @@ impl Queue {
         read(self.tree().nodes.get(&id))
     }
 
-    /// Read a node together with whether it is held, under one lock.
-    pub fn with_task_guarded<R>(
-        &self,
-        id: NodeId,
-        read: impl FnOnce(Option<&Node>, bool) -> R,
-    ) -> R {
-        let tree = self.tree();
-        let guarded = tree.guarded(id);
-        read(tree.nodes.get(&id), guarded)
-    }
-
     /// Read the focused node under `scope` together with its id, whether it
     /// is held, and the work line it names (and whether that line is the
     /// default), all under one lock. A hidden row reads as absent.
@@ -1099,24 +1083,6 @@ impl Queue {
         tree.resettle_merge_rows();
         tree.mark_list_changed();
         (id, true)
-    }
-
-    /// Update the branch a baseline tracks after the repository's actual
-    /// checked-out branch is discovered. Keeps the baseline worktree-free.
-    pub fn reconcile_baseline_branch(&self, id: NodeId, branch: &str) -> bool {
-        if branch.trim().is_empty() {
-            return false;
-        }
-        let mut tree = self.tree();
-        let Some(line) = tree.lines.iter_mut().find(|line| line.id == id) else {
-            return false;
-        };
-        if !line.is_baseline() || line.branch == branch {
-            return false;
-        }
-        line.branch = branch.to_string();
-        tree.mark_list_changed();
-        true
     }
 
     /// Compatibility helper: create a baseline for `repo` when none exists,
@@ -1708,22 +1674,6 @@ impl Queue {
         }
     }
 
-    /// The non-continuation rows that belong to one dispatch batch, in queue
-    /// order. A continuation carries the same group token so it can name the
-    /// batch it reviews, but it is not a member of that batch.
-    pub fn dispatch_group_members(&self, group: NodeId) -> Vec<NodeId> {
-        let tree = self.tree();
-        tree.order
-            .iter()
-            .copied()
-            .filter(|id| {
-                tree.nodes.get(id).is_some_and(|node| {
-                    !node.dispatch_continuation && node.dispatch_group == Some(group)
-                })
-            })
-            .collect()
-    }
-
     /// Whether `title` names work this row's dispatch chain already contains.
     /// The chain walks `opened_after` and `split_from` ancestors and every
     /// member of a batch any of them touched, with a visited set so a malformed
@@ -1988,11 +1938,6 @@ impl Queue {
     /// it.
     pub fn drop_merge(&self, line: NodeId) {
         self.tree().remove_merge_rows_for(line);
-    }
-
-    /// Drop one merge row.
-    pub fn drop_merge_row(&self, row: NodeId) {
-        self.tree().remove_node(row);
     }
 
     /// Remember how many resolve rows a still-waiting merge row has had.
@@ -2554,15 +2499,6 @@ impl Queue {
         Some((before, blocker.uncommitted.clone()))
     }
 
-    /// The commit this row left on its line's branch, or `None` when it
-    /// committed nothing. A fork looks at this to stand where the row stopped.
-    pub fn end_head_of(&self, id: NodeId) -> Option<String> {
-        self.tree()
-            .nodes
-            .get(&id)
-            .and_then(|node| node.end_head.clone())
-    }
-
     pub fn end_head_to(&self, id: NodeId, head: Option<String>) -> Result<()> {
         let mut tree = self.tree();
         {
@@ -2722,10 +2658,6 @@ impl Queue {
         self.tree().visible_ids()
     }
 
-    pub fn view_len(&self) -> usize {
-        self.tree().visible_ids().len()
-    }
-
     /// The focused row when it is shown under `scope`.
     pub fn focus_in(&self, scope: RowsShown) -> Option<NodeId> {
         let tree = self.tree();
@@ -2761,17 +2693,6 @@ impl Queue {
     /// The line ids shown under `scope`, in display order.
     pub fn shown_lines(&self, scope: RowsShown) -> Vec<NodeId> {
         self.tree().shown_lines_in(scope)
-    }
-
-    /// The last row on `line` in placement order, when the line has any: the
-    /// point a new line forked from it reads up to.
-    pub fn last_row_of_line(&self, line: NodeId) -> Option<NodeId> {
-        let tree = self.tree();
-        tree.order
-            .iter()
-            .rev()
-            .copied()
-            .find(|id| tree.line_of_node(*id) == Some(line))
     }
 
     /// The first row on `line`, whether or not the current view shows it.

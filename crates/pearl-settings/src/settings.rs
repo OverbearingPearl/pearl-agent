@@ -339,12 +339,6 @@ impl Settings {
         k.candidates[k.chosen.min(k.candidates.len() - 1)].clone()
     }
 
-    /// One row by position, for a surface that highlights before it chooses.
-    pub fn chosen_at(&self, at: usize) -> Candidate {
-        let k = self.knobs();
-        k.candidates[at.min(k.candidates.len() - 1)].clone()
-    }
-
     pub fn candidates(&self) -> Vec<Candidate> {
         self.knobs().candidates.clone()
     }
@@ -386,10 +380,6 @@ impl Settings {
     /// How many newest tool results stay whole. The rest fold to stubs.
     pub fn ttl(&self) -> usize {
         self.knobs().ttl
-    }
-
-    pub fn set_ttl(&self, n: usize) {
-        self.knobs().ttl = n.clamp(1, MAX_TTL);
     }
 
     /// How many work lines may run at once. The worker fleet is always
@@ -719,12 +709,6 @@ impl Settings {
     /// for the one the process was launched against.
     pub fn address(&self) -> String {
         Self::address_locked(&self.knobs())
-    }
-
-    /// The address as a sentence names it: `-` is a config-file spelling, and
-    /// a notice that says `- refused high` makes the human decode a dash.
-    pub fn address_label(&self) -> String {
-        Self::label_of(&self.address())
     }
 
     /// The same, for callers already holding the knobs.

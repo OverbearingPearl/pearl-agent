@@ -44,16 +44,6 @@ pub struct Found {
     pub words: String,
 }
 
-/// The user's home directory as the platform spells it.
-///
-/// On Unix that is `HOME`. On Windows `USERPROFILE` (or `HOMEDRIVE` +
-/// `HOMEPATH`) is the native spelling; Git Bash and MSYS set `HOME` to a
-/// POSIX path such as `/c/Users/Ada`, which a native Windows program cannot
-/// open. Such a path is translated when it is the only answer.
-pub fn user_home() -> Option<PathBuf> {
-    user_home_from(&|name| std::env::var_os(name))
-}
-
 /// Where pearl keeps its own files: `PEARL_HOME` when it is set, and
 /// `<home>/.pearl` otherwise -- the directory `pearl` keeps its config in.
 pub fn home() -> Option<PathBuf> {

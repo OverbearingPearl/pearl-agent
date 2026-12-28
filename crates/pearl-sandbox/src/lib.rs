@@ -105,15 +105,6 @@ pub enum Network {
     Any,
 }
 
-/// Whether this platform confines a command natively.
-pub fn native_available() -> bool {
-    cfg!(any(
-        target_os = "macos",
-        target_os = "linux",
-        target_os = "windows"
-    ))
-}
-
 /// A spawned child, whether the OS gave us a `std` handle or our own.
 pub enum ConfinedChild {
     Std(std::process::Child),

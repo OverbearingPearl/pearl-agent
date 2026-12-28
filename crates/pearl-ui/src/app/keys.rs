@@ -1231,33 +1231,6 @@ impl App {
         }))
     }
 
-    /// What the terminal can tell apart, as the surface last heard it.
-    pub(super) fn draft_encoding(&self) -> Encoding {
-        if self.keys_capable {
-            Encoding::Enhanced
-        } else {
-            Encoding::Plain
-        }
-    }
-
-    /// The editor keys this terminal cannot deliver, in words: empty when every
-    /// key the style binds arrives as written.
-    pub fn draft_note(&self) -> String {
-        if self.settings.keys() == Keys::Plain {
-            return String::new();
-        }
-        let missing = self.draft_map().unreachable(self.draft_encoding());
-        if missing.is_empty() {
-            return String::new();
-        }
-        let said: Vec<String> = missing
-            .iter()
-            .take(3)
-            .map(|entry| format!("{} {}", speak(&entry.key), entry.why))
-            .collect();
-        format!("this terminal cannot send {}", said.join("; "))
-    }
-
     /// Tell the editors how wide the draft pane is. The pane calls this as it
     /// draws and the loop calls it again on a resize, so a key always folds to
     /// the glass the human can see. One column is margin. This is the only

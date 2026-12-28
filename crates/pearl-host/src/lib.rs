@@ -126,16 +126,6 @@ impl RunRequest {
         self.key = Some(key.into());
         self
     }
-
-    pub fn with_policy(mut self, policy: Policy) -> Self {
-        self.policy = policy;
-        self
-    }
-
-    pub fn with_network(mut self, network: Network) -> Self {
-        self.network = network;
-        self
-    }
 }
 
 /// Run one fresh task to a settled state and return its structured outcome.

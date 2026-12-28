@@ -469,33 +469,6 @@ pub fn lanes(settings: &pearl_settings::Settings) -> usize {
         .unwrap_or_else(|| settings.lanes())
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn spawn_runner<P: Provider + Send + Sync + 'static>(
-    root: PathBuf,
-    queue: Queue,
-    provider: P,
-    store: Store,
-    settings: pearl_settings::Settings,
-    gauge: pearl_gauge::Gauge,
-    policy: Policy,
-    network: Network,
-) -> (
-    tokio::sync::watch::Sender<bool>,
-    tokio::task::JoinHandle<Result<usize, RunnerError>>,
-) {
-    spawn_runner_with_scope(
-        root,
-        queue,
-        provider,
-        store,
-        settings,
-        gauge,
-        Scope::default(),
-        policy,
-        network,
-    )
-}
-
 /// The same launch with the surface's discovery scope. A key that puts an
 /// ignored path back into reach reaches the runner's next search this way.
 #[allow(clippy::too_many_arguments)]
