@@ -301,8 +301,16 @@ impl Reports {
             }
             Role::Assistant => {
                 let round = self.pending.entry(task.clone()).or_default();
+                // The log writes a placeholder beside the calls rather than
+                // words the model spoke, so a round that asked for tools says
+                // nothing of its own.
+                let said = if calls.is_none() {
+                    content
+                } else {
+                    String::new()
+                };
                 round.turns.push(pearl_cost::Turn {
-                    said: content,
+                    said,
                     call: calls.unwrap_or_default(),
                     result: String::new(),
                 });

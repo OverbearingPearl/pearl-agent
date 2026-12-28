@@ -587,22 +587,36 @@ fn round_detail(number: usize, paid: &Bill, width: usize) -> Vec<Line<'static>> 
     // middle where its arguments are.
     let deep = " ".repeat(crate::fit::width_of(&indent) + 2);
     let deep_room = width.saturating_sub(crate::fit::width_of(&deep)).max(1);
-    let block = |rows: &mut Vec<Line<'static>>, name: &str, body: &str| {
+    let block = |rows: &mut Vec<Line<'static>>, name: &str, body: &str, words: bool| {
         if body.trim().is_empty() {
             return;
         }
         rows.push(Line::styled(format!("{deep}{name}"), style::key()));
-        for row in wrap(body.trim(), deep_room) {
+        let broken = if words {
+            wrap_words(body.trim(), deep_room)
+                .into_iter()
+                .flat_map(|row| {
+                    if crate::fit::width_of(&row) <= deep_room {
+                        vec![row]
+                    } else {
+                        wrap(&row, deep_room)
+                    }
+                })
+                .collect()
+        } else {
+            wrap(body.trim(), deep_room)
+        };
+        for row in broken {
             rows.push(Line::styled(format!("{deep}{row}"), style::dim()));
         }
     };
     if let Some(thought) = &paid.thought {
-        block(&mut rows, "thinking", thought);
+        block(&mut rows, "thinking", thought, true);
     }
     for turn in &paid.turns {
-        block(&mut rows, "said", &turn.said);
-        block(&mut rows, "call", &turn.call);
-        block(&mut rows, "result", &turn.result);
+        block(&mut rows, "said", &turn.said, true);
+        block(&mut rows, "call", &turn.call, false);
+        block(&mut rows, "result", &turn.result, false);
     }
     rows
 }

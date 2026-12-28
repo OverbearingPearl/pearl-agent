@@ -2373,7 +2373,7 @@ impl<P: Provider + Sync> Runner<P> {
                     .map(estimate_text)
                     .unwrap_or(0),
                 completion.reasoning.clone().or_else(|| title.clone()),
-                round_turns(&completion),
+                round_turns(&completion, root.as_deref()),
             );
             if let Some(fallback) =
                 self.oneshot_ceiling_reached(id, base_rounds.saturating_add(rounds))
@@ -2416,6 +2416,10 @@ impl<P: Provider + Sync> Runner<P> {
                 // Results are collected by call position so they reach the
                 // wire in the same order as the calls that asked for them.
                 let mut tool_results: Vec<Option<ChatMessage>> =
+                    (0..completion.tool_calls.len()).map(|_| None).collect();
+                // What each call answered, whole, for the report: the wire gets
+                // the shortened copy, the round's own turn the full one.
+                let mut spoken: Vec<Option<String>> =
                     (0..completion.tool_calls.len()).map(|_| None).collect();
                 // The loop's own moves (ask, a picture, the surface, a skill)
                 // answer here, each in the call position that asked for it.
@@ -2500,6 +2504,7 @@ impl<P: Provider + Sync> Runner<P> {
                             (pearl_skills::answer(&root, &field("name")), true)
                         }
                     };
+                    spoken[at] = Some(said.clone());
                     tool_results[at] =
                         Some(self.answer_call(&call.id, said, &mut seqs, shortened)?);
                 }
@@ -2707,6 +2712,7 @@ impl<P: Provider + Sync> Runner<P> {
                                 .store
                                 .append_answered(call.id.clone(), output.content.clone())?;
                             seqs.insert(call.id.clone(), seq);
+                            spoken[*at] = Some(output.content.clone());
                             if let Some((key, start, end)) = shell_read {
                                 memory.remember(key, (start, end, seq));
                             }
@@ -2752,14 +2758,17 @@ impl<P: Provider + Sync> Runner<P> {
                         );
                         let seq = self.store.append_answered(call.id.clone(), said.clone())?;
                         seqs.insert(call.id.clone(), seq);
+                        spoken[at] = Some(said.clone());
                         *result = Some(ChatMessage::tool_result(call.id.clone(), said));
                     }
                 }
                 // The round's bill came when the model answered; what the
                 // tools said back joins the turn it asked in, so the report
                 // reads the whole round before any log is read back.
-                for result in tool_results.iter().flatten() {
-                    self.queue.heard_round(id, result.content.clone());
+                for (at, said) in spoken.into_iter().enumerate() {
+                    if let Some(said) = said {
+                        self.queue.heard_round(id, at, said);
+                    }
                 }
                 messages.extend(tool_results.into_iter().flatten());
                 // A defensive pass: the round has already put its results in
@@ -3455,15 +3464,27 @@ fn thought_title(text: &str) -> Option<String> {
 /// What a round said and asked for, before its tools answer: the words that
 /// came beside the calls and the calls themselves, as the wire wrote them.
 /// A round that answered without calling anything has no turns.
-fn round_turns(completion: &Completion) -> Vec<pearl_cost::Turn> {
+fn round_turns(completion: &Completion, root: Option<&Path>) -> Vec<pearl_cost::Turn> {
     if !completion.wants_tools() {
         return Vec::new();
     }
-    vec![pearl_cost::Turn {
-        said: completion.content.clone(),
-        call: serde_json::to_string(&completion.tool_calls).unwrap_or_default(),
-        result: String::new(),
-    }]
+    completion
+        .tool_calls
+        .iter()
+        .enumerate()
+        .map(|(at, call)| {
+            let args: Value = serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
+            pearl_cost::Turn {
+                said: if at == 0 {
+                    completion.content.clone()
+                } else {
+                    String::new()
+                },
+                call: act(&call.function.name, &args, root),
+                result: String::new(),
+            }
+        })
+        .collect()
 }
 
 fn work(completion: &Completion, root: Option<&Path>) -> String {
