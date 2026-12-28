@@ -1480,3 +1480,18 @@ nothing to do with `queue.rs`: `crates/pearl-ui/src/app/keys.rs` fails to
 compile against the pinned pearl-text / pearl-vim / pearl-emacs revisions (11
 E0308 errors on `Keymap` and `Input` arms), so the workspace test build is
 already broken here.
+
+### One `pearl-text` in the lock, so the workspace test build stands again
+
+The break above was never in `keys.rs`. `pearl-tui` asked for `pearl-text` by
+version alone while `pearl-vim` and `pearl-emacs` pinned rev `c75ef657`, so
+cargo resolved two `pearl-text` entries and `pearl-input`'s `Buffer`, `KeyMap`
+and `Outcome` could not be the product's types. `pearl-tui` upstream now pins
+`c75ef657`; here `pearl-text` names that rev as well, `pearl-tui` and
+`pearl-input` move to `f8532cdc`, and `Cargo.lock` is back to one `pearl-text`.
+
+Measured on this tip: `make size` 151 files / 62,069 significant lines
+(unchanged — no production Rust changed), `make test` 1,065 passed / 0 skipped
+in 13.392 s with `cargo nextest`, `make lint` 0 warnings with
+`surface_feed_publish` 17,416.0 against 16,553.3 (+5%) over its ceiling on this
+host and every other budget under its own.
