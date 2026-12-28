@@ -89,6 +89,9 @@ row's `opened_after` chain (up to 64 rows) and counts rows that already carry
 the trimmed title the move would create. If two rows already have it, the
 runner records that the chain stopped, leaves the move in the answer as an
 offer, and completes the row rather than opening a third identical row.
+Coordinator dispatch continuations are exempt: a multi-submodule round
+legitimately names the same task again, and the `DISPATCH_ROUNDS` cap remains
+the bound for that ping-pong (ADR 181/189).
 
 The aggressive status line now asks `chain_spent` before describing the
 budget. While open it keeps the existing wording; once spent it says the
@@ -118,6 +121,7 @@ Cost: `chain_spent` runs a bounded queue walk both when composing the status
 line and when deciding continuation, and the no-move nudge can add up to two
 model calls inside one row. The repeat guard catches only exact trimmed title
 matches, not paraphrased loops; the token budget and the dispatch round cap
-remain the backstops for those. Cautious dispatch continuations are
-intentionally left unchanged, so the aggressive budget is not a global
-continuation rule.
+remain the backstops for those. Coordinator continuations are exempt from the
+repeat guard, so a capped multi-submodule ping-pong still runs all eight
+rounds. Cautious dispatch continuations are intentionally left unchanged, so
+the aggressive budget is not a global continuation rule.
