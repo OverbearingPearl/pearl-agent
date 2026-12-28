@@ -3317,6 +3317,10 @@ impl<P: Provider + Sync> Runner<P> {
         let mut rounds = 0;
         let mut taught = false;
         let mut single_calls = 0usize;
+        // How many times this row has already nudged the model to name a
+        // concrete move after a `next` block left one out. Bounded so a model
+        // that keeps answering with prose still hands the row back.
+        let mut no_move_nudges = 0usize;
         // What this task already read or searched, keyed to the log entry
         // that answered it. A repeat is answered with that seq instead of the
         // same bytes again; a mutation clears what it made stale.
@@ -3397,10 +3401,21 @@ impl<P: Provider + Sync> Runner<P> {
                 status.push_str(
                     " | oneshot: no human is available and no row may be opened; decide for yourself from what you have and finish the task in this row",
                 );
-            } else if self.settings.flow() == pearl_settings::Flow::Aggressive {
-                status.push_str(
-                    " | aggressive: do not hand the decision back to the human; decide from what you have and keep going, and end with a ```next block naming the first move; the chain takes that move while its budget lasts and offers it after",
-                );
+            } else if self.row_oneshot.is_none()
+                && self.settings.flow() == pearl_settings::Flow::Aggressive
+            {
+                let (chain_rounds, chain_up) = self.chain_spent(id);
+                let chain_open =
+                    chain_rounds < AGGRESSIVE_CHAIN_ROUNDS && chain_up < AGGRESSIVE_CHAIN_UP;
+                if chain_open {
+                    status.push_str(
+                        " | aggressive: do not hand the decision back to the human; decide from what you have and keep going, and end with a ```next block naming the first move; the chain takes that move while its budget lasts and offers it after",
+                    );
+                } else {
+                    status.push_str(
+                        " | aggressive: do not hand the decision back to the human; decide from what you have and keep going, and end with a ```next block naming the first move; the chain has spent its budget, so the next move you name will be offered rather than taken",
+                    );
+                }
             }
             request_messages.push(ChatMessage::new(Role::User, status));
             let request = CompletionRequest {
@@ -3571,7 +3586,13 @@ impl<P: Provider + Sync> Runner<P> {
                         .unwrap_or("")
                         .to_string();
                     let said = if self.runs_without_a_human() {
-                        let _ = &question;
+                        if !question.trim().is_empty() {
+                            let _ = self.noticed(
+                                id,
+                                rounds,
+                                format!("ask (self-answered): {}", pearl_core::one_line(&question)),
+                            );
+                        }
                         let mode = if self.row_oneshot.is_some() {
                             "a oneshot"
                         } else {
@@ -3602,7 +3623,16 @@ impl<P: Provider + Sync> Runner<P> {
                         .unwrap_or("the pixels matter to this task")
                         .to_string();
                     let said = if self.runs_without_a_human() {
-                        let _ = &reason;
+                        if !reason.trim().is_empty() {
+                            let _ = self.noticed(
+                                id,
+                                rounds,
+                                format!(
+                                    "request_image (self-answered): {}",
+                                    pearl_core::one_line(&reason)
+                                ),
+                            );
+                        }
                         let mode = if self.row_oneshot.is_some() {
                             "a oneshot"
                         } else {
@@ -4047,9 +4077,11 @@ impl<P: Provider + Sync> Runner<P> {
             // The hard ceiling is a handover point, not a way around the
             // budget, so an aggressive chain that has spent its budget does
             // not reopen at 32/32. Cautious always offers unless it hit its
-            // hard limit. ADR 167/181 keeps the one-shot dispatch
-            // continuation unconditional: its answer names the submodule
-            // round it wants, and that move opens one ordinary row.
+            // hard limit. Cautious dispatch continuations stay unconditional
+            // (ADR 167/181): their answer names the submodule round it wants.
+            // In aggressive mode the chain budget covers the continuation too,
+            // so an off-chain batch cannot spend past it and still open one
+            // more round.
             let dispatch_continuation = self.queue.get(id).is_some_and(|n| n.dispatch_continuation);
             // A dispatch batch member (a split child or a moved row) is
             // continued by the default baseline's coordinator, which waits for
@@ -4074,15 +4106,67 @@ impl<P: Provider + Sync> Runner<P> {
             let chain_open = aggressive
                 && chain_rounds < AGGRESSIVE_CHAIN_ROUNDS
                 && chain_up < AGGRESSIVE_CHAIN_UP;
-            let may_continue = dispatch_continuation
-                || (!batch_member && if aggressive { chain_open } else { hit_ceiling });
+            // Cautious dispatch continuations stay unconditional (ADR 167/181):
+            // the continuation names the next submodule round. In aggressive
+            // mode the chain budget covers the whole chain, off-chain batch
+            // members included, so a continuation whose chain has spent its
+            // budget leaves its next move as an offer like any other row.
+            let may_continue = if dispatch_continuation {
+                !aggressive || chain_open
+            } else {
+                !batch_member && if aggressive { chain_open } else { hit_ceiling }
+            };
             let next_move = may_continue
                 .then(|| offer.moves.first().map(|mv| mv.said.clone()))
                 .flatten();
+            // An aggressive answer that says work is left but names no next
+            // move used to complete and wait for a human to type "continue".
+            // Nudge it in place, at most twice, to name one concrete move or
+            // finish plainly. It never nudges a batch member or a continuation
+            // (their next move is owned by the coordinator), at the hard
+            // ceiling, or after the chain budget is gone.
+            if next_move.is_none()
+                && aggressive
+                && !dispatch_continuation
+                && !batch_member
+                && chain_open
+                && !hit_ceiling
+                && !offer.left.trim().is_empty()
+                && offer.moves.is_empty()
+                && no_move_nudges < 2
+            {
+                no_move_nudges += 1;
+                let _ = self.noticed(
+                    id,
+                    rounds,
+                    format!(
+                        "aggressive nudge {}/2: the next block named no move; asked for one concrete move or a plain finish",
+                        no_move_nudges
+                    ),
+                );
+                let mut note = String::from(
+                    "[harness] keep going: this aggressive row still has work left, but your next block named no move. Name one concrete next move in a `next` block, or finish the task and end without one.",
+                );
+                note.push_str(&format!("\nleft: {}", offer.left.trim()));
+                self.store.append(EntryRole::User, note)?;
+                messages = self.messages()?;
+                continue;
+            }
             if let Some(the_move) = next_move {
-                let words = words.to_string();
-                self.queue.continue_after(id, the_move)?;
-                said = words;
+                // Repeating the exact same next move is a loop, not progress.
+                // Two rows may carry the same title; a third is refused and
+                // the move stays an offer so the human can redirect the chain.
+                if aggressive && self.chain_title_count(id, &the_move) >= 2 {
+                    let _ = self.noticed(
+                        id,
+                        rounds,
+                        "aggressive chain stopped: the same next move was named 2 times already; it is left as an offer",
+                    );
+                } else {
+                    let words = words.to_string();
+                    self.queue.continue_after(id, the_move)?;
+                    said = words;
+                }
             }
             self.queue.complete(id, said)?;
             return Ok(RowStep::Ran(id));
@@ -4125,6 +4209,40 @@ impl<P: Provider + Sync> Runner<P> {
             }
         }
         (rounds, up)
+    }
+
+    /// How many rows on the `opened_after` chain behind `id` already carry the
+    /// title a new move would give. An aggressive model that keeps naming the
+    /// same move must not open a third row with the same words: the guard
+    /// leaves the move as an offer once two rows already carry it.
+    fn chain_title_count(&self, id: NodeId, title: &str) -> usize {
+        let wanted = title.trim();
+        if wanted.is_empty() {
+            return 0;
+        }
+        let mut seen: std::collections::HashSet<NodeId> = std::collections::HashSet::new();
+        let mut next = vec![id];
+        let mut count = 0usize;
+        let mut walked = 0usize;
+        while let Some(row) = next.pop() {
+            if !seen.insert(row) {
+                continue;
+            }
+            let Some(node) = self.queue.get(row) else {
+                continue;
+            };
+            if node.title.trim() == wanted {
+                count += 1;
+            }
+            if let Some(previous) = node.opened_after {
+                next.push(previous);
+            }
+            walked += 1;
+            if walked >= 64 {
+                break;
+            }
+        }
+        count
     }
 
     /// Whether this row answers its own questions instead of stopping for a

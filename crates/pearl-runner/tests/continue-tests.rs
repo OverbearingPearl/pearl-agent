@@ -667,6 +667,13 @@ async fn given_an_aggressive_row_that_asks_a_question_then_it_answers_itself_and
         2,
         "an aggressive row waited for a human instead of deciding for itself"
     );
+    assert!(
+        row.notices
+            .iter()
+            .any(|said| said.contains("ask (self-answered): which file?")),
+        "the self-answered question was lost from the record: {:?}",
+        row.notices
+    );
 }
 
 #[tokio::test]
@@ -699,6 +706,13 @@ async fn given_an_aggressive_row_that_asks_for_a_picture_then_it_proceeds_with_w
         row.bills.len(),
         2,
         "an aggressive row waited for a picture instead of proceeding"
+    );
+    assert!(
+        row.notices
+            .iter()
+            .any(|said| said.contains("request_image (self-answered): need the screenshot")),
+        "the self-answered picture reason was lost from the record: {:?}",
+        row.notices
     );
 }
 
@@ -814,35 +828,169 @@ async fn given_an_aggressive_chain_with_an_off_chain_dispatch_batch_when_its_mem
         },
     );
 
-    // The first step opens and runs the batch's continuation, whose next move
-    // opens one ordinary row on the default line.
+    // One step opens and runs the batch's continuation. Its chain includes
+    // the off-chain batch and the budget is already gone, so even the
+    // continuation's move must stay an offer and no successor opens.
+    let before = a.queue.all_nodes().len();
     a.step().await.unwrap();
-    let continuation = a
-        .queue
-        .all_nodes()
+    let rows = a.queue.all_nodes();
+    assert_eq!(
+        rows.len(),
+        before + 1,
+        "the off-chain batch spend was forgotten and the chain opened another row"
+    );
+    let continuation = rows
         .into_iter()
         .find(|node| node.dispatch_continuation)
         .expect("the settled batch never opened a continuation");
     assert_eq!(continuation.state, NodeState::Done);
-    let before = a.queue.all_nodes().len();
+    assert!(
+        continuation.result.unwrap_or_default().contains("```next"),
+        "the move was taken out of an answer that had to offer it once the budget ran out"
+    );
+}
 
-    // The ordinary row's chain includes the off-chain batch; the budget is
-    // already gone, so its move must be left as an offer.
+const LEFT_ONLY: &str = "went as far as I could.\n\n```next\nleft: the rest of the work\n```";
+
+#[tokio::test]
+async fn given_an_aggressive_row_whose_next_block_names_no_move_then_it_nudges_in_place_and_finishes()
+ {
+    let dir = TempDir::new().unwrap();
+    let provider = Scripted::new(vec![
+        Completion::text(LEFT_ONLY, "mock"),
+        Completion::text(FINISHED, "mock"),
+    ]);
+    let mut a = runner(&dir, provider, Flow::Aggressive);
+    let (id, _) = a.queue.append("solve it");
+
     a.step().await.unwrap();
-    let row = a
-        .queue
-        .all_nodes()
-        .into_iter()
-        .find(|node| node.opened_after == Some(continuation.id))
-        .expect("the continuation did not open its next ordinary row");
+
+    let row = a.queue.get(id).unwrap();
     assert_eq!(row.state, NodeState::Done);
+    assert_eq!(row.result.as_deref(), Some(FINISHED));
+    assert_eq!(
+        row.bills.len(),
+        2,
+        "the row completed on an empty next block instead of nudging in place"
+    );
     assert_eq!(
         a.queue.all_nodes().len(),
-        before,
-        "the off-chain batch spend was forgotten and the chain opened another row"
+        1,
+        "the no-move nudge opened another row"
+    );
+}
+
+#[tokio::test]
+async fn given_an_aggressive_row_that_never_names_a_move_then_the_nudge_is_bounded() {
+    let dir = TempDir::new().unwrap();
+    let provider = Scripted::new(vec![
+        Completion::text(LEFT_ONLY, "mock"),
+        Completion::text(LEFT_ONLY, "mock"),
+        Completion::text(LEFT_ONLY, "mock"),
+    ]);
+    let mut a = runner(&dir, provider, Flow::Aggressive);
+    let (id, _) = a.queue.append("solve it");
+
+    a.step().await.unwrap();
+
+    let row = a.queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert_eq!(
+        row.bills.len(),
+        3,
+        "the no-move nudge did not stop after two attempts"
     );
     assert!(
         row.result.unwrap_or_default().contains("```next"),
-        "the move was taken out of an answer that had to offer it once the budget ran out"
+        "the bounded nudge swallowed the model's offer"
+    );
+    assert_eq!(a.queue.all_nodes().len(), 1);
+}
+
+#[tokio::test]
+async fn given_an_aggressive_chain_that_repeats_one_move_then_it_stops_at_two_rows_and_offers_the_third()
+ {
+    let dir = TempDir::new().unwrap();
+    let mut a = runner(
+        &dir,
+        Moves {
+            calls: AtomicUsize::new(0),
+        },
+        Flow::Aggressive,
+    );
+    let (start, _) = a.queue.append("do the work");
+
+    // The first answer names "do the thing", the next two rows carry that
+    // title and keep naming it again. The guard must refuse a third row.
+    a.step().await.unwrap();
+    a.step().await.unwrap();
+    a.step().await.unwrap();
+
+    let rows = a.queue.all_nodes();
+    assert_eq!(
+        rows.len(),
+        3,
+        "a repeated next move kept opening rows instead of stopping at two: {:?}",
+        rows.iter().map(|row| &row.title).collect::<Vec<_>>()
+    );
+    assert!(rows.iter().any(|row| row.id == start));
+    let last = rows.into_iter().max_by_key(|row| row.serial).unwrap();
+    assert_eq!(last.state, NodeState::Done);
+    assert!(
+        last.result.unwrap_or_default().contains("```next"),
+        "the repeated move was taken out of the answer instead of being offered"
+    );
+    assert!(
+        last.notices
+            .iter()
+            .any(|said| said.contains("the same next move was named 2 times already")),
+        "the repeated-move stop was not recorded: {:?}",
+        last.notices
+    );
+}
+
+#[tokio::test]
+async fn given_an_aggressive_row_whose_chain_spent_its_budget_then_the_status_says_the_move_will_be_offered()
+ {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "hello\n").unwrap();
+    let mut a = runner(
+        &dir,
+        Asked {
+            calls: AtomicUsize::new(0),
+            asked: Mutex::new(Vec::new()),
+        },
+        Flow::Aggressive,
+    );
+    let (id, _) = a.queue.append("do the work");
+    // The chain has already billed the whole aggressive uplink budget before
+    // this row's first request, so the status must say the move is an offer.
+    for _ in 0..20 {
+        a.queue.charge(id, Cost::round(20_000, 10, 1));
+    }
+
+    a.step().await.unwrap();
+
+    let asked = a.provider().asked.lock().unwrap();
+    let status = asked
+        .iter()
+        .flat_map(|request| request.messages.iter())
+        .rev()
+        .find(|message| {
+            message.role == pearl_provider::Role::User && message.content.contains("aggressive:")
+        })
+        .map(|message| message.content.clone())
+        .expect("the aggressive row was never given an aggressive status line");
+    assert!(
+        status.contains("the chain has spent its budget"),
+        "the status did not say the budget was spent: {status}"
+    );
+    assert!(
+        status.contains("will be offered rather than taken"),
+        "the status did not say the move would be offered: {status}"
+    );
+    assert!(
+        !status.contains("the chain takes that move while its budget lasts"),
+        "the status still promised the chain would take a move with no budget: {status}"
     );
 }
