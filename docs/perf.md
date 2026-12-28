@@ -947,3 +947,26 @@ the walk and the scan are moved rather than removed; the file that held them
 
 `make test` reads 1,046 passed / 0 skipped in 13.7 s, `make lint` is 0
 warnings with every perf budget under its ceiling.
+
+### The replay helpers in their own module
+
+`crates/pearl-runner/src/replay.rs` now holds the log-to-wire pass: the
+handover fold (`collapsed`), the picture readers (`image_parts`,
+`wire_images`, `look_image`, `request_images`), the missing-picture note
+(`with_missing`), `ReplayPlan`, `skipped`, `normalize_tool_pairs`,
+`plain_message`, `tool_message`, `provider_role` and both `replay` and
+`replay_owned`. `runner.rs` imports them through `pub(crate)` and re-exports
+`replay` / `replay_owned`, so the public surface is unchanged.
+
+| reading | `a9f800a1` | now |
+| --- | --- | --- |
+| `make size` files / significant lines | 145 / 61,685 | 146 / 61,685 |
+| `crates/pearl-runner/src/runner.rs` | 5,181 | 4,791 |
+| `crates/pearl-runner/src/replay.rs` | -- | 390 |
+
+The move is 390 significant lines out of the largest production file into one
+module of the same size, so the crate total is flat and `runner.rs` falls by
+390 — a cut by file, not by call site.
+
+`make test` reads 1,046 passed / 0 skipped in 15.1 s, `make lint` is 0
+warnings with every perf budget under its ceiling.

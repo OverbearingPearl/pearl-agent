@@ -6,14 +6,15 @@
 
 pub mod facts;
 pub mod ground;
+pub mod replay;
 pub mod runner;
 pub mod tools;
 
 /// The line claims a fleet of one launch shares.
 pub type LineClaims = pearl_runtime::LineClaims<pearl_core::NodeId>;
 pub use pearl_sandbox::{Network, Policy};
+pub use replay::replay;
 pub use runner::{
-    Runner, RunnerError, SurfaceRead, cleanup_empty_lines, replay, sweep_empty_lines,
-    sweep_merge_requests,
+    Runner, RunnerError, SurfaceRead, cleanup_empty_lines, sweep_empty_lines, sweep_merge_requests,
 };
 pub use tools::ToolRegistry;
