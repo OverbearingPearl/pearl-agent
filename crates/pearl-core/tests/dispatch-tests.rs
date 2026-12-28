@@ -28,13 +28,9 @@ fn fanned_out() -> (Queue, NodeId, NodeId, NodeId, NodeId, NodeId, NodeId) {
     let (parent, _) = q.append("sync tokenizer with parser");
     q.start(parent).unwrap();
     q.complete(parent, "split into 2 lines").unwrap();
-    let group = NodeId::new();
-    let (a, _) = q
-        .place_split(group, parent, tokenizer, "sync tokenizer with parser")
-        .unwrap();
-    let (b, _) = q
-        .place_split(group, parent, parser, "sync tokenizer with parser")
-        .unwrap();
+    let mut children = q.fan_out(parent, &[tokenizer, parser], "sync tokenizer with parser");
+    let b = children.pop().unwrap();
+    let a = children.pop().unwrap();
     (q, default, tokenizer, parser, parent, a, b)
 }
 
@@ -164,10 +160,7 @@ fn given_a_submodule_origin_batch_when_settled_then_the_submodule_line_continues
     q.assign_line(parent, tokenizer).unwrap();
     q.start(parent).unwrap();
     q.complete(parent, "split from a submodule").unwrap();
-    let group = NodeId::new();
-    let (child, _) = q
-        .place_split(group, parent, parser, "submodule-side fan-out")
-        .unwrap();
+    let child = q.fan_out(parent, &[parser], "submodule-side fan-out")[0];
     settle(&q, child);
 
     let opened = q.coordinate_dispatches();
@@ -272,11 +265,9 @@ fn given_a_mixed_origin_batch_when_settled_then_the_default_baseline_does_not_co
     let (parent, _) = q.append("mixed batch");
     q.start(parent).unwrap();
     q.complete(parent, "split").unwrap();
-    let group = NodeId::new();
-    let (a, _) = q
-        .place_split(group, parent, tokenizer, "mixed batch")
-        .unwrap();
-    let (b, _) = q.place_split(group, parent, parser, "mixed batch").unwrap();
+    let mut children = q.fan_out(parent, &[tokenizer, parser], "mixed batch");
+    let b = children.pop().unwrap();
+    let a = children.pop().unwrap();
     // Forge one member as if a submodule had originated it.
     // (Queue exposes no such path; the coordinator must still refuse it.)
     let mut snap: serde_json::Value = serde_json::from_str(&q.snapshot()).unwrap();
@@ -512,10 +503,7 @@ fn given_a_target_line_with_queued_work_when_a_split_child_lands_then_it_queues_
             pearl_core::Position::Last,
         )
         .unwrap();
-    let group = NodeId::new();
-    let (child, _) = q
-        .place_split(group, parent, tokenizer, "sync tokenizer")
-        .unwrap();
+    let child = q.fan_out(parent, &[tokenizer], "sync tokenizer")[0];
     assert_eq!(q.line_of(child), Some(tokenizer));
     assert!(
         at(&q, early) < at(&q, child),
@@ -532,10 +520,7 @@ fn given_a_split_child_when_its_parent_is_still_queued_then_the_child_is_not_dis
             pearl_core::Position::Last,
         )
         .unwrap();
-    let group = NodeId::new();
-    let (child, _) = q
-        .place_split(group, parent, tokenizer, "sync tokenizer")
-        .unwrap();
+    let child = q.fan_out(parent, &[tokenizer], "sync tokenizer")[0];
     assert_eq!(q.line_of(child), Some(tokenizer));
     assert_eq!(
         q.next_queued(),
@@ -645,8 +630,7 @@ fn given_a_child_placed_on_the_parents_own_line_when_it_settles_then_it_starts_n
             pearl_core::Position::Last,
         )
         .unwrap();
-    let group = NodeId::new();
-    let (child, _) = q.place_split(group, parent, parser, "parser work").unwrap();
+    let child = q.fan_out(parent, &[parser], "parser work")[0];
     assert_eq!(q.line_of(child), Some(parser));
     assert_eq!(q.get(child).unwrap().dispatch_group, None);
     let at = |target: NodeId| q.view_ids().iter().position(|i| *i == target).unwrap();
@@ -718,13 +702,9 @@ fn given_a_continuation_when_its_context_is_read_then_a_member_line_s_earlier_ro
     let (parent, _) = q.append("sync tokenizer with parser");
     q.start(parent).unwrap();
     q.complete(parent, "split into 2 lines").unwrap();
-    let group = NodeId::new();
-    let (a, _) = q
-        .place_split(group, parent, tokenizer, "sync tokenizer with parser")
-        .unwrap();
-    let (b, _) = q
-        .place_split(group, parent, parser, "sync tokenizer with parser")
-        .unwrap();
+    let mut children = q.fan_out(parent, &[tokenizer, parser], "sync tokenizer with parser");
+    let b = children.pop().unwrap();
+    let a = children.pop().unwrap();
     settle(&q, a);
     settle(&q, b);
 
@@ -792,10 +772,7 @@ fn given_a_chain_continuation_when_its_next_move_is_new_work_then_it_may_visit_a
         !q.work_in_chain_on_line(continuation, "write an integration test", tokenizer),
         "a fresh next move was treated as already on the tokenizer line"
     );
-    let group = NodeId::new();
-    let (child, _) = q
-        .place_split(group, next, tokenizer, "write an integration test")
-        .unwrap();
+    let child = q.fan_out(next, &[tokenizer], "write an integration test")[0];
     assert_ne!(
         child, next,
         "fresh work was refused a line an earlier round visited"
