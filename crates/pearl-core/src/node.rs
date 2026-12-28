@@ -569,6 +569,12 @@ pub struct Node {
     /// A queued task the human has held; the scheduler skips it until resumed.
     #[serde(default)]
     pub held: bool,
+    /// A row that was dispatchable when the snapshot was written and was put
+    /// back held by `restore` alone. It is approved work the restart stopped,
+    /// not work the human never started, so `!` lets it go; a `⋄` row the
+    /// human wrote and did not start carries `false`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub restored_held: bool,
     /// The paths this row changed and left uncommitted when it settled. The
     /// next row on the same line is blocked until a Pearl-opened commit row
     /// commits them, so the dirty work is recorded on the row and never
@@ -651,6 +657,7 @@ impl Node {
             merge_head: None,
             workspace: None,
             held: false,
+            restored_held: false,
             uncommitted: Vec::new(),
             commit_of: None,
             by_human: false,

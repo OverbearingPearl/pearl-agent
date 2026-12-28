@@ -2183,3 +2183,72 @@ fn given_a_workline_created_when_it_is_stored_then_it_already_sits_beside_its_ba
         "the saved line order did not come back with the workline beside its baseline"
     );
 }
+
+#[rstest]
+fn given_a_restored_queued_row_when_the_stopped_rows_are_resumed_then_it_is_dispatchable_again() {
+    let q = Queue::new();
+    let (approved, _) = q.append("write the parser");
+    q.place_held(Request::task("the unstarted work"), Position::Last)
+        .unwrap();
+    let snapshot = q.snapshot();
+
+    let fresh = Queue::new();
+    fresh
+        .restore(&snapshot)
+        .expect("the snapshot did not read back");
+    assert!(fresh.next_queued().is_none(), "a restore started a row");
+    assert!(
+        fresh.can_resume_stopped(),
+        "! was not offered for work the restart stopped"
+    );
+
+    let resumed = fresh.resume_stopped();
+    assert_eq!(resumed.rows, 1, "! did not let exactly the approved row go");
+    let row = fresh.get(approved).unwrap();
+    assert!(row.state == NodeState::Queued && !row.held);
+    assert_eq!(
+        fresh.next_queued(),
+        Some(approved),
+        "the restored row was not dispatchable after !"
+    );
+    let unstarted = fresh
+        .view()
+        .into_iter()
+        .find(|n| n.title == "the unstarted work")
+        .expect("the unstarted row did not come back");
+    assert!(unstarted.held, "! let a row the human never started go");
+}
+
+#[rstest]
+fn given_a_restored_queued_row_when_it_is_held_by_hand_then_it_waits_for_its_own_key() {
+    let q = Queue::new();
+    let (approved, _) = q.append("write the parser");
+    let snapshot = q.snapshot();
+
+    let fresh = Queue::new();
+    fresh.restore(&snapshot).unwrap();
+    fresh.hold(approved, "").unwrap();
+
+    assert_eq!(fresh.resume_stopped().rows, 0, "! let a hand-held row go");
+    assert!(fresh.get(approved).unwrap().held);
+}
+
+#[rstest]
+fn given_a_restored_queued_row_when_it_is_run_then_it_stays_dispatchable_across_a_restart() {
+    let q = Queue::new();
+    let (approved, _) = q.append("write the parser");
+    let snapshot = q.snapshot();
+
+    let fresh = Queue::new();
+    fresh.restore(&snapshot).unwrap();
+    let twice = fresh.snapshot();
+    let back = Queue::new();
+    back.restore(&twice).unwrap();
+
+    assert!(
+        back.can_resume_stopped(),
+        "a restart forgot that the human had approved the row"
+    );
+    assert_eq!(back.resume_stopped().rows, 1);
+    assert_eq!(back.next_queued(), Some(approved));
+}

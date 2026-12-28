@@ -2910,6 +2910,8 @@ impl Queue {
             if node.state == NodeState::Running {
                 node.state = NodeState::Paused;
             }
+            node.restored_held =
+                node.restored_held || (node.state == NodeState::Queued && !node.held);
             node.held = true;
         }
         for node in guard.nodes.values_mut() {
@@ -3943,7 +3945,9 @@ impl Tree {
                 ])
             }
             NodeState::Queued if Verb::Hold.accepts(state, false) => {
-                self.node_mut(id)?.held = true;
+                let node = self.node_mut(id)?;
+                node.held = true;
+                node.restored_held = false;
                 Ok(vec![Event::Held { id }])
             }
             _ => Err(Verb::Hold.wrong_state(id, state)),
@@ -3957,7 +3961,11 @@ impl Tree {
         };
         match state {
             NodeState::Paused if Verb::Run.accepts(state, false) => {
-                self.node_mut(id)?.held = false;
+                {
+                    let node = self.node_mut(id)?;
+                    node.held = false;
+                    node.restored_held = false;
+                }
                 let events = vec![
                     self.set_state(id, NodeState::Queued)?,
                     Event::Resumed { id },
@@ -3965,7 +3973,11 @@ impl Tree {
                 Ok(events)
             }
             NodeState::Queued if Verb::Run.accepts(state, held) => {
-                self.node_mut(id)?.held = false;
+                {
+                    let node = self.node_mut(id)?;
+                    node.held = false;
+                    node.restored_held = false;
+                }
                 Ok(vec![Event::Resumed { id }])
             }
             _ => Err(Verb::Run.wrong_state(id, state)),
@@ -4001,7 +4013,11 @@ impl Tree {
 
     fn start(&mut self, id: NodeId) -> Result<Vec<Event>> {
         self.expect(id, NodeState::Queued, "queued")?;
-        self.node_mut_report_state(id)?.handover = None;
+        {
+            let node = self.node_mut_report_state(id)?;
+            node.handover = None;
+            node.restored_held = false;
+        }
         Ok(vec![self.set_state(id, NodeState::Running)?])
     }
 
@@ -4101,7 +4117,8 @@ impl Tree {
             .filter(|id| {
                 self.nodes.get(id).is_some_and(|n| {
                     !n.is_settled()
-                        && matches!(n.state, NodeState::Paused | NodeState::AwaitingInput)
+                        && (matches!(n.state, NodeState::Paused | NodeState::AwaitingInput)
+                            || (n.state == NodeState::Queued && n.restored_held))
                 })
             })
             .collect();
@@ -4110,8 +4127,9 @@ impl Tree {
             if node.state == NodeState::AwaitingInput {
                 resumed.dropped_questions += 1;
             }
-            if node.held {
-                self.node_mut(row).map(|n| n.held = false).ok();
+            if let Ok(node) = self.node_mut(row) {
+                node.held = false;
+                node.restored_held = false;
             }
             let _ = self.node_mut(row).map(|n| n.question = None);
             if let Ok(events) = self.set_state(row, NodeState::Queued) {
@@ -4125,7 +4143,9 @@ impl Tree {
 
     fn can_resume_stopped(&self) -> bool {
         self.nodes.values().any(|n| {
-            !n.is_settled() && matches!(n.state, NodeState::Paused | NodeState::AwaitingInput)
+            !n.is_settled()
+                && (matches!(n.state, NodeState::Paused | NodeState::AwaitingInput)
+                    || (n.state == NodeState::Queued && n.restored_held))
         })
     }
 
@@ -4141,6 +4161,7 @@ impl Tree {
         n.error = None;
         n.result = None;
         n.held = false;
+        n.restored_held = false;
         n.steering.clear();
         n.frame = None;
         n.question = None;
