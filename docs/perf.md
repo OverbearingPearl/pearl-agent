@@ -1555,3 +1555,19 @@ Measured on this tip: `make size` 151 files / 62,181 significant lines (was
 skipped in 14.131 s with `cargo nextest`; `make lint` 0 warnings with
 `surface_feed_publish` 17,416.0 against 16,553.3 (+5%) over its ceiling on this
 host and every other budget under its own.
+
+### The loop's own tool answers read in one pass
+
+`step_task` walked `completion.tool_calls` four times — once each for `ask`, a
+picture, the surface and a skill — and every pass re-parsed the arguments and
+repeated the same `answer_call(&call.id, said, &mut seqs, …)` tail. One pass
+over the calls the loop answers itself now dispatches on the name, and the
+workspace pass filters its own four names plus `look` with one `matches!`
+instead of five chained `filter`s. Behaviour is unchanged: the same calls
+answer in the same positions with the same shortened flags.
+
+Measured on this tip: `make size` 151 files / 62,165 significant lines (was
+151 / 62,181) with `runner.rs` 3,383 (was 3,399). `make test` 1,067 passed / 0
+skipped in 14.696 s with `cargo nextest`; `make lint` 0 warnings with
+`surface_feed_publish` over its ceiling on this host as before and every other
+budget under its own.

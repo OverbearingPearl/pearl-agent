@@ -2331,106 +2331,91 @@ impl<P: Provider + Sync> Runner<P> {
                 // wire in the same order as the calls that asked for them.
                 let mut tool_results: Vec<Option<ChatMessage>> =
                     (0..completion.tool_calls.len()).map(|_| None).collect();
-                for (at, call) in completion
-                    .tool_calls
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, c)| c.function.name == ASK)
-                {
+                // The loop's own moves (ask, a picture, the surface, a skill)
+                // answer here, each in the call position that asked for it.
+                for (at, call) in completion.tool_calls.iter().enumerate().filter(|(_, c)| {
+                    matches!(
+                        c.function.name.as_str(),
+                        ASK | REQUEST_IMAGE | SURFACE | SKILL
+                    )
+                }) {
                     let args: Value =
                         serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
-                    let question = args
-                        .get("question")
-                        .and_then(|q| q.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let said = if self.runs_without_a_human() {
-                        self.self_answered(
-                            id,
-                            rounds,
-                            "ask",
-                            &question,
-                            "this is ",
-                            " with no human to ask: decide for yourself from what you have and keep going",
-                        )
-                    } else {
-                        self.wait_for_human(id, &question, "waiting for you").await
-                    };
-                    tool_results[at] = Some(self.answer_call(&call.id, said, &mut seqs, false)?);
-                }
-                for (at, call) in completion
-                    .tool_calls
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, c)| c.function.name == REQUEST_IMAGE)
-                {
-                    let args: Value =
-                        serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
-                    let reason = args
-                        .get("reason")
-                        .and_then(|q| q.as_str())
-                        .filter(|s| !s.trim().is_empty())
-                        .unwrap_or("the pixels matter to this task")
-                        .to_string();
-                    let said = if self.runs_without_a_human() {
-                        self.self_answered(
-                            id,
-                            rounds,
-                            "request_image",
-                            &reason,
-                            "no picture can be attached to ",
-                            ": proceed with what you have and name the missing picture if it matters",
-                        )
-                    } else {
-                        let question = format!(
-                            "This task needs a picture: {reason}\nAttach it on this row with s, paste the picture path into the draft, and press Enter. You can answer with words instead if you have no picture."
-                        );
-                        self.wait_for_human(id, &question, "waiting for a picture")
-                            .await
-                    };
-                    tool_results[at] = Some(self.answer_call(&call.id, said, &mut seqs, false)?);
-                }
-                for (at, call) in completion
-                    .tool_calls
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, c)| c.function.name == SURFACE)
-                {
-                    let args: Value =
-                        serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
-                    let part = args.get("part").and_then(Value::as_str).unwrap_or("all");
-                    let said = match &self.surface {
-                        Some(read) => read(part).unwrap_or_else(|why| format!("surface: {why}")),
-                        None => String::from("surface: no live surface is attached to this launch"),
-                    };
-                    tool_results[at] = Some(self.answer_call(&call.id, said, &mut seqs, true)?);
-                }
-                // A skill is the loop's own move too: the ground lists names
-                // only, and the body is read from the tree or pearl's home
-                // here, when the work asks for it by name.
-                {
-                    let root = self
-                        .tools
-                        .as_ref()
-                        .map(|t| t.root().to_path_buf())
-                        .or_else(|| self.root.clone())
-                        .unwrap_or_default();
-                    for (at, call) in completion
-                        .tool_calls
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, c)| c.function.name == SKILL)
-                    {
-                        let args: Value =
-                            serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
-                        let name = args
-                            .get("name")
-                            .and_then(|q| q.as_str())
+                    let field = |name: &str| {
+                        args.get(name)
+                            .and_then(Value::as_str)
                             .unwrap_or("")
-                            .to_string();
-                        let said = pearl_skills::answer(&root, &name);
-                        tool_results[at] = Some(self.answer_call(&call.id, said, &mut seqs, true)?);
-                    }
+                            .to_string()
+                    };
+                    let (said, shortened) = match call.function.name.as_str() {
+                        ASK => {
+                            let question = field("question");
+                            let said = if self.runs_without_a_human() {
+                                self.self_answered(
+                                    id,
+                                    rounds,
+                                    "ask",
+                                    &question,
+                                    "this is ",
+                                    " with no human to ask: decide for yourself from what you have and keep going",
+                                )
+                            } else {
+                                self.wait_for_human(id, &question, "waiting for you").await
+                            };
+                            (said, false)
+                        }
+                        REQUEST_IMAGE => {
+                            let reason = args
+                                .get("reason")
+                                .and_then(Value::as_str)
+                                .filter(|s| !s.trim().is_empty())
+                                .unwrap_or("the pixels matter to this task")
+                                .to_string();
+                            let said = if self.runs_without_a_human() {
+                                self.self_answered(
+                                    id,
+                                    rounds,
+                                    "request_image",
+                                    &reason,
+                                    "no picture can be attached to ",
+                                    ": proceed with what you have and name the missing picture if it matters",
+                                )
+                            } else {
+                                let question = format!(
+                                    "This task needs a picture: {reason}\nAttach it on this row with s, paste the picture path into the draft, and press Enter. You can answer with words instead if you have no picture."
+                                );
+                                self.wait_for_human(id, &question, "waiting for a picture")
+                                    .await
+                            };
+                            (said, false)
+                        }
+                        SURFACE => {
+                            let part = args.get("part").and_then(Value::as_str).unwrap_or("all");
+                            let said = match &self.surface {
+                                Some(read) => {
+                                    read(part).unwrap_or_else(|why| format!("surface: {why}"))
+                                }
+                                None => String::from(
+                                    "surface: no live surface is attached to this launch",
+                                ),
+                            };
+                            (said, true)
+                        }
+                        // A skill is the loop's own move too: the ground lists
+                        // names only, and the body is read from the tree or
+                        // pearl's home here, when the work asks for it by name.
+                        _ => {
+                            let root = self
+                                .tools
+                                .as_ref()
+                                .map(|t| t.root().to_path_buf())
+                                .or_else(|| self.root.clone())
+                                .unwrap_or_default();
+                            (pearl_skills::answer(&root, &field("name")), true)
+                        }
+                    };
+                    tool_results[at] =
+                        Some(self.answer_call(&call.id, said, &mut seqs, shortened)?);
                 }
                 {
                     if let Some(tools) = &mut self.tools {
@@ -2441,12 +2426,13 @@ impl<P: Provider + Sync> Runner<P> {
                             .tool_calls
                             .iter()
                             .enumerate()
-                            .filter(|(_, call)| !call.function.name.is_empty())
-                            .filter(|(_, call)| call.function.name != ASK)
-                            .filter(|(_, call)| call.function.name != REQUEST_IMAGE)
-                            .filter(|(_, call)| call.function.name != SURFACE)
-                            .filter(|(_, call)| call.function.name != SKILL)
-                            .filter(|(_, call)| call.function.name != "look")
+                            .filter(|(_, call)| {
+                                !call.function.name.is_empty()
+                                    && !matches!(
+                                        call.function.name.as_str(),
+                                        ASK | REQUEST_IMAGE | SURFACE | SKILL | "look"
+                                    )
+                            })
                             .map(|(at, call)| {
                                 (
                                     at,
