@@ -3115,13 +3115,7 @@ impl Tree {
         if self.line_is_default(&found) && found.is_baseline() {
             return None;
         }
-        if self.default_line_in() == Some(line) {
-            return None;
-        }
-        if self.has_unsettled_merge_for(line) {
-            return None;
-        }
-        if self.nodes.values().any(|node| node.line == Some(line)) {
+        if self.line_holds_work(line) {
             return None;
         }
         if found.repo.is_empty() || found.branch.is_empty() {
@@ -3140,13 +3134,7 @@ impl Tree {
         if !found.owned || !found.is_workline() {
             return None;
         }
-        if self.default_line_in() == Some(line) {
-            return None;
-        }
-        if self.has_unsettled_merge_for(line) {
-            return None;
-        }
-        if self.nodes.values().any(|node| node.line == Some(line)) {
+        if self.line_holds_work(line) {
             return None;
         }
         if found
@@ -3177,16 +3165,27 @@ impl Tree {
 
     fn empty_line(&self, line: NodeId) -> Option<Line> {
         let found = self.lines.iter().find(|held| held.id == line)?.clone();
-        if found.is_baseline() || self.default_line_in() == Some(line) {
-            return None;
-        }
-        if self.has_unsettled_merge_for(line) {
-            return None;
-        }
-        if self.nodes.values().any(|node| node.line == Some(line)) {
+        if found.is_baseline() || self.line_holds_work(line) {
             return None;
         }
         Some(found)
+    }
+
+    /// Whether `line` still holds anything that keeps it alive: the
+    /// default-line slot, an unsettled merge, or any row placed on it.
+    fn line_holds_work(&self, line: NodeId) -> bool {
+        self.default_line_in() == Some(line)
+            || self.has_unsettled_merge_for(line)
+            || self.nodes.values().any(|node| node.line == Some(line))
+    }
+
+    /// Every row paired with the line it is displayed under: its own line, else
+    /// the default line. Rows with neither are not placed and do not show.
+    fn placed_rows(&self) -> impl Iterator<Item = (NodeId, NodeId)> + '_ {
+        self.order.iter().filter_map(|id| {
+            let line = self.nodes.get(id)?.line.or(self.default_line)?;
+            Some((*id, line))
+        })
     }
 
     fn set_state(&mut self, id: NodeId, to: NodeState) -> Result<Event> {
@@ -4304,18 +4303,12 @@ impl Tree {
             return None;
         }
         let mut first: Option<(usize, NodeId)> = None;
-        for id in &self.order {
-            let Some(node) = self.nodes.get(id) else {
-                continue;
-            };
-            let Some(line) = node.line.or(self.default_line) else {
-                continue;
-            };
+        for (id, line) in self.placed_rows() {
             let Some(at) = shown.position(line) else {
                 continue;
             };
             if first.is_none_or(|(best, _)| at < best) {
-                first = Some((at, *id));
+                first = Some((at, id));
             }
         }
         first.map(|(_, id)| id)
@@ -4331,15 +4324,9 @@ impl Tree {
         let mut before = 0usize;
         let mut within = 0usize;
         let mut seen = false;
-        for row in &self.order {
-            let Some(node) = self.nodes.get(row) else {
-                continue;
-            };
-            let Some(line) = node.line.or(self.default_line) else {
-                continue;
-            };
+        for (row, line) in self.placed_rows() {
             if line == target_line {
-                if *row == id {
+                if row == id {
                     seen = true;
                 } else if !seen {
                     within += 1;
@@ -4361,17 +4348,11 @@ impl Tree {
         }
         let mut counts = vec![0usize; shown.len()];
         let mut current_row = None;
-        for id in &self.order {
-            let Some(node) = self.nodes.get(id) else {
-                continue;
-            };
-            let Some(line) = node.line.or(self.default_line) else {
-                continue;
-            };
+        for (id, line) in self.placed_rows() {
             let Some(at) = shown.position(line) else {
                 continue;
             };
-            if self.focus == Some(*id) {
+            if self.focus == Some(id) {
                 current_row = Some((at, counts[at]));
             }
             counts[at] += 1;
@@ -4412,13 +4393,10 @@ impl Tree {
                 let want = target_at - before;
                 let line = shown.get(at)?;
                 let mut seen = 0usize;
-                for id in &self.order {
-                    let Some(node) = self.nodes.get(id) else {
-                        continue;
-                    };
-                    if node.line.or(self.default_line) == Some(line) {
+                for (id, row_line) in self.placed_rows() {
+                    if row_line == line {
                         if seen == want {
-                            return Some(*id);
+                            return Some(id);
                         }
                         seen += 1;
                     }
@@ -4465,15 +4443,9 @@ impl Tree {
         }
         let lines = LineOrder::new(lines);
         let mut buckets: Vec<Vec<NodeId>> = (0..lines.len()).map(|_| Vec::new()).collect();
-        for id in &self.order {
-            let Some(node) = self.nodes.get(id) else {
-                continue;
-            };
-            let Some(line) = node.line.or(self.default_line) else {
-                continue;
-            };
+        for (id, line) in self.placed_rows() {
             if let Some(at) = lines.position(line) {
-                buckets[at].push(*id);
+                buckets[at].push(id);
             }
         }
         let mut out = Vec::with_capacity(self.order.len());

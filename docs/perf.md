@@ -1439,3 +1439,19 @@ Measured on `e3783bcf`: `make size` 151 files / 62,005 significant lines (was
 module; `make test` 1,064 passed / 0 skipped in 18.134 s; `make lint` 0 warnings
 with `surface_feed_publish` 17,416.0 against 16,553.3 (+5%) over its ceiling on
 this host and every other budget under its own.
+
+### One "line holds work" guard and one placed-row walk in `queue.rs`
+
+`reclaimable_line`, `prune_pending_line` and `empty_line` each spelled out the
+same two-guard cluster (an unsettled merge, or a row still placed on the line);
+that cluster is now `line_holds_work(line)`. The `for id in &self.order` walk
+that resolves each row's line through `node.line.or(self.default_line)` — and
+skips rows with neither — appeared five times (`first_shown_in`, `position_in`,
+both halves of `step_shown_in`, `visible_ids_for_lines`); it is now one
+`placed_rows()` iterator over `(NodeId, NodeId)` pairs.
+
+Measured on this tip: `make size` 151 files / 61,971 significant
+lines (was 151 / 62,005) — thirty-four significant lines saved, `queue.rs`
+3,664 (was 3,698); `make test` 1,064 passed / 0 skipped in 21.982 s; `make lint`
+0 warnings with `surface_feed_publish` over its ceiling on this host as before
+and every other budget under its own.
