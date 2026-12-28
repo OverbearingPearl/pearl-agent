@@ -4,7 +4,8 @@ Date: 2026-12-29
 
 ## Status
 
-Accepted
+Accepted. Amended by
+[212](0212-name-a-continuation-after-its-chain-root-and-settle-the-cut-row-first.md).
 
 ## Context
 
@@ -44,9 +45,15 @@ new constants (`settings-tests`, `contract-tests`, `queue-interaction-tests`,
 `pearl-instructions`'s third-body story). Measured on the tree after the
 change: `cargo nextest run -p pearl-context -p pearl-instructions
 -p pearl-settings -p pearl-ui` 368 passed, 0 failed; `make lint` 0 warnings.
-The token-cost halve itself is **not yet measured** against a recorded log
-after the constants moved (`docs/perf.md` section 14 records the pre-change
-sample; no model row has run on the new budgets).
+The token cost was re-taken afterwards from the live log of the line that ran
+the change, split at the commit that landed the constants and read with the
+same meter as the baseline: prompt up per round 24,381 → 18,099 (−25.8%),
+answer down per round 737 → 417 (−43.4%), `ttft` mean 3,556 → 1,956 ms
+(−45.0%), rounds per row flat at 19.1 → 19.5; `docs/perf.md` section 12 holds
+the table and the caveat that the after-sample is 24 rows on a shared host. The
+half of the axis the constants cannot reach is named in section 12 too: the
+repacked log is 77.4% smaller, but the append-only file does not shrink on its
+own.
 
 Cost: an oversized tool result now clips at 4k instead of 8k characters and
 only two results stay whole, so a row reading three large files early in a
