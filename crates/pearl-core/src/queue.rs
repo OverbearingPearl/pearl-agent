@@ -1006,11 +1006,12 @@ impl Queue {
     }
 
     /// Move one row onto a submodule baseline and remember that the move was
-    /// dispatched from `origin` (the default baseline line). The target must
-    /// be a baseline: a dispatch never lands on a workline (ADR 190). The row
-    /// is its own dispatch batch, so once it settles the default line can open
-    /// one continuation after it. A fresh batch token is minted each time: a
-    /// retried route never joins the previous batch.
+    /// dispatched from `origin`, the line the row stood on (a baseline or a
+    /// workline). The target must be a baseline: a dispatch never lands on a
+    /// workline (ADR 190). The row is its own dispatch batch, so once it
+    /// settles the origin line can open one continuation after it. A fresh
+    /// batch token is minted each time: a retried route never joins the
+    /// previous batch.
     pub fn dispatch_to_line(&self, id: NodeId, line: NodeId, origin: NodeId) -> Result<NodeId> {
         let group = NodeId::new();
         let mut tree = self.tree();
@@ -1066,9 +1067,9 @@ impl Queue {
         self.place_split_from(group, parent, line, title, origin)
     }
 
-    /// The same placement with the batch's origin named by the caller: a
-    /// batch routed from a submodule baseline names the default baseline, so
-    /// the continuation lands there and not on the submodule that asked.
+    /// The same placement with the batch's origin named by the caller: the
+    /// continuation the settled batch is owed lands on that line, so a
+    /// workline or submodule baseline that dispatched gets its own round back.
     pub fn place_split_from(
         &self,
         group: NodeId,
@@ -2724,23 +2725,14 @@ impl Tree {
         id
     }
 
-    /// Open the one continuation the default baseline owes after a dispatch
-    /// batch settled. Only the launch repository's default baseline may start
-    /// a round: a batch whose origin is a submodule line is ignored, so a
-    /// submodule can never make the first move. The continuation key is the
-    /// idempotence guard; `dispatch_continued` is the tombstone that keeps a
-    /// deleted continuation from being reopened.
+    /// Open the one continuation a dispatch batch's origin line owes after
+    /// the batch settled (ADR 190, amended). Any line that dispatched -- the
+    /// default baseline, a submodule baseline or a workline -- is owed its
+    /// continuation on the line it dispatched from; a batch whose members do
+    /// not share one origin, or whose origin line is gone, is ignored. The
+    /// continuation key is the idempotence guard; `dispatch_continued` is the
+    /// tombstone that keeps a deleted continuation from being reopened.
     fn coordinate_dispatches(&mut self) -> Vec<NodeId> {
-        let Some(default) = self.default_line_in() else {
-            return Vec::new();
-        };
-        let Some(default_line) = self.lines.iter().find(|line| line.id == default) else {
-            return Vec::new();
-        };
-        if !default_line.is_baseline() || !self.line_is_default(default_line) {
-            return Vec::new();
-        }
-
         let mut groups: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
         for id in &self.order {
             let Some(node) = self.nodes.get(id) else {
@@ -2755,12 +2747,17 @@ impl Tree {
             groups.entry(group).or_default().push(*id);
         }
 
-        let mut ready: Vec<(u64, NodeId)> = groups
+        let mut ready: Vec<(u64, NodeId, NodeId)> = groups
             .iter()
             .filter_map(|(group, members)| {
+                let first = self.nodes.get(members.first()?)?;
+                let origin = first.dispatch_origin?;
+                if !self.lines.iter().any(|line| line.id == origin) {
+                    return None;
+                }
                 for id in members {
                     let node = self.nodes.get(id)?;
-                    if node.dispatch_origin != Some(default) || !node.is_settled() {
+                    if node.dispatch_origin != Some(origin) || !node.is_settled() {
                         return None;
                     }
                     let line = self.line_of_node(*id)?;
@@ -2773,13 +2770,13 @@ impl Tree {
                     .filter_map(|id| self.nodes.get(id).map(|node| node.serial))
                     .min()
                     .unwrap_or(0);
-                Some((serial, *group))
+                Some((serial, *group, origin))
             })
             .collect();
-        ready.sort_unstable_by_key(|(serial, _)| *serial);
+        ready.sort_unstable_by_key(|(serial, _, _)| *serial);
 
         let mut opened = Vec::new();
-        for (_, group) in ready {
+        for (_, group, origin) in ready {
             let members: Vec<NodeId> = self
                 .order
                 .iter()
@@ -2849,14 +2846,14 @@ impl Tree {
                 .filter_map(|id| self.nodes.get(id).and_then(|node| node.split_from))
                 .find(|parent| self.nodes.contains_key(parent));
             let anchor = parent.or_else(|| members.first().copied());
-            // The continuation belongs to the default line, so it is placed on
+            // The continuation belongs to the origin line, so it is placed on
             // that line and nowhere else: right after the parent row when the
-            // parent stands on the default line, otherwise at the tail of the
-            // default line's queue. A single moved row has no parent, and the
+            // parent stands on the origin line, otherwise at the tail of the
+            // origin line's queue. A single moved row has no parent, and the
             // member it names stands on another line: anchoring after it would
             // land the continuation wherever that line's row happened to sit
-            // in the shared order, cutting into the default line's own work.
-            let anchor_on_default = parent.filter(|p| self.line_of_node(*p) == Some(default));
+            // in the shared order, cutting into the origin line's own work.
+            let anchor_on_origin = parent.filter(|p| self.line_of_node(*p) == Some(origin));
             let base = anchor
                 .and_then(|id| self.nodes.get(&id).map(|node| node.title.clone()))
                 .unwrap_or_default();
@@ -2869,19 +2866,19 @@ impl Tree {
             lines.sort();
             lines.dedup();
             let id = NodeId::new();
-            let mut node = Node::new(id, Some(default), continuation_title(&base, &lines));
+            let mut node = Node::new(id, Some(origin), continuation_title(&base, &lines));
             node.key = Some(key);
             node.opened_after = anchor;
             node.dispatch_group = Some(group);
-            node.dispatch_origin = Some(default);
+            node.dispatch_origin = Some(origin);
             node.dispatch_continuation = true;
             node.dispatch_round = round;
-            let position = anchor_on_default
+            let position = anchor_on_origin
                 .map(Position::AfterRow)
                 .unwrap_or(Position::Last);
             self.insert_built(node, position);
-            if anchor_on_default.is_none() {
-                self.place_on_line_tail(id, default);
+            if anchor_on_origin.is_none() {
+                self.place_on_line_tail(id, origin);
             }
             for member in members {
                 if let Some(node) = self.nodes.get_mut(&member) {

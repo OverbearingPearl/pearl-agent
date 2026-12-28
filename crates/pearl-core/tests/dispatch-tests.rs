@@ -122,7 +122,7 @@ fn given_a_deleted_continuation_when_coordinated_again_then_the_tombstone_keeps_
 }
 
 #[test]
-fn given_a_submodule_origin_batch_when_settled_then_the_default_baseline_does_not_continue() {
+fn given_a_submodule_origin_batch_when_settled_then_the_submodule_line_continues() {
     let (q, _default, tokenizer, parser) = superproject();
     let (parent, _) = q.append("submodule-side fan-out");
     q.assign_line(parent, tokenizer).unwrap();
@@ -134,9 +134,99 @@ fn given_a_submodule_origin_batch_when_settled_then_the_default_baseline_does_no
         .unwrap();
     settle(&q, child);
 
+    let opened = q.coordinate_dispatches();
+    assert_eq!(
+        opened.len(),
+        1,
+        "a submodule-originated batch was owed its continuation"
+    );
+    let row = q.get(opened[0]).unwrap();
+    assert_eq!(
+        row.line,
+        Some(tokenizer),
+        "the continuation did not land back on the line that dispatched"
+    );
+    assert_eq!(row.dispatch_origin, Some(tokenizer));
+    assert_ne!(row.line, Some(q.default_line()));
+}
+
+#[test]
+fn given_a_workline_origin_batch_when_settled_then_the_workline_continues() {
+    let (q, _default, tokenizer, _parser) = superproject();
+    let work = q.add_line(
+        Line::workline(
+            "default-2",
+            "/repo",
+            "/repo/.pearl-line-default-2",
+            "pearl/default-2",
+            "main",
+        )
+        .owned(),
+    );
+    let (parent, _) = q
+        .place(
+            pearl_core::Request::task("fix vendored/tks/src/lib.rs").with_line(work),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    q.dispatch_to_line(parent, tokenizer, work).unwrap();
+    settle(&q, parent);
+
+    let opened = q.coordinate_dispatches();
+    assert_eq!(opened.len(), 1, "the workline's batch owed a continuation");
+    let row = q.get(opened[0]).unwrap();
+    assert_eq!(
+        row.line,
+        Some(work),
+        "the continuation did not land back on the workline that dispatched"
+    );
+    assert_eq!(row.dispatch_origin, Some(work));
+}
+
+#[test]
+fn given_a_batch_whose_members_name_two_origins_when_settled_then_it_does_not_continue() {
+    let (q, _default, tokenizer, parser) = superproject();
+    let work = q.add_line(
+        Line::workline(
+            "default-3",
+            "/repo",
+            "/repo/.pearl-line-default-3",
+            "pearl/default-3",
+            "main",
+        )
+        .owned(),
+    );
+    let (parent, _) = q
+        .place(
+            pearl_core::Request::task("fan out").with_line(work),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    q.start(parent).unwrap();
+    q.complete(parent, "split").unwrap();
+    let group = NodeId::new();
+    let (a, _) = q
+        .place_split_from(group, parent, tokenizer, "fan out", Some(work))
+        .unwrap();
+    let (b, _) = q
+        .place_split_from(group, parent, parser, "fan out", Some(work))
+        .unwrap();
+    // Forge the second member as if another line had originated it: the
+    // coordinator must not pick one origin for the batch (ADR 190, amended).
+    let mut snap: serde_json::Value = serde_json::from_str(&q.snapshot()).unwrap();
+    let b_text = b.to_string();
+    for node in snap["nodes"].as_object_mut().unwrap().values_mut() {
+        if node["id"].as_str() == Some(b_text.as_str()) {
+            node["dispatch_origin"] = serde_json::Value::String(parser.to_string());
+        }
+    }
+    q.restore(&snap.to_string()).unwrap();
+    settle(&q, a);
+    settle(&q, b);
+
     assert!(
         q.coordinate_dispatches().is_empty(),
-        "a submodule-originated batch made the default baseline move"
+        "a batch naming two origins continued anyway"
     );
 }
 

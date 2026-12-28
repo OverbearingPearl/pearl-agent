@@ -2793,13 +2793,16 @@ impl<P: Provider + Sync> Runner<P> {
                 .map(|held| PathBuf::from(&held.repo))
                 .or_else(|| self.root.clone())
                 .unwrap_or_else(|| base.clone());
-            // Only the default baseline coordinates a round: a batch dispatched
-            // from a submodule baseline still names it as origin, and is not
-            // recorded at all when there is no default baseline to answer it.
-            let origin = self.queue.default_line_if_any().filter(|lid| {
+            // The line the row stands on is the batch's origin, whatever kind
+            // of line it is: the default baseline, a submodule baseline or a
+            // workline that dispatched down to a submodule baseline. The
+            // continuation the settled batch is owed opens on that line
+            // (ADR 190, amended). A row with no line is not recorded as a
+            // batch and simply moves.
+            let origin = self.queue.line_of(id).filter(|lid| {
                 self.queue
                     .line(*lid)
-                    .is_some_and(|held| held.is_baseline() && self.queue.line_is_default(&held))
+                    .is_some_and(|held| held.is_baseline() || held.is_workline())
             });
             let repos = pearl_git::worktree::repositories(&route_root);
             let hits = pearl_git::worktree::named_submodules(&repos, &task_text);

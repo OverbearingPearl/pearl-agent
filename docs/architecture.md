@@ -189,17 +189,20 @@ hierarchy (ADR 190): the row's line routes only against its own repository, so
 the default baseline or a default workline fans out onto the superproject's
 submodule baselines, a submodule baseline only onto its nested submodules, and
 sibling submodule baselines never dispatch to each other; every target is a
-baseline. A row dispatched from the default baseline to one or more submodule
-baselines records a dispatch batch (`dispatch_group`, `dispatch_origin`). When every
-member has settled and its line is idle, the default baseline opens one
-continuation row that reviews their answers. The continuation is one-shot:
+baseline. A row dispatched from a line (the default baseline, a submodule baseline or a
+workline) to one or more submodule baselines records a dispatch batch
+(`dispatch_group`, `dispatch_origin` naming the line that dispatched). When
+every member has settled and its line is idle, that origin line opens one
+continuation row that reviews their answers (ADR 192). The continuation is one-shot:
 if its answer ends with a `next` move naming submodules, that move opens an
 ordinary default-line row which fans out again. A dispatch batch member's
 own `next` move never opens the row: aggressive chains and the hard limit
 leave a member to the coordinator, so the round count advances and the cap
 fires (ADR 189). Rounds can therefore
-ping-pong while the model keeps offering a next move, but only the default
-baseline starts a round; submodule-originated batches are ignored. Merge
+ping-pong while the model keeps offering a next move, started by the line that
+dispatched -- the default baseline, a submodule baseline or a workline; a batch
+whose members name two origins is ignored, and the `DISPATCH_ROUNDS` cap stops
+the chain on the origin line. Merge
 rows stay outside this mechanism: a merge is a git operation hosted on the
 target baseline, not a model continuation (ADR 167). A oneshot row is a
 different promise: it dispatches nothing and opens no row at all, except the

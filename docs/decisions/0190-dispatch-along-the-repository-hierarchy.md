@@ -5,6 +5,9 @@ Date: 2026-12-28
 ## Status
 
 Accepted. Amends [167](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md).
+Amended by [192](0192-let-the-line-that-dispatched-own-its-continuation.md): any
+line that dispatched -- default baseline, submodule baseline or workline -- is
+owed its continuation back on that line.
 
 ## Context
 

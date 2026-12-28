@@ -85,11 +85,11 @@ pearl-chat "summarize this repo"
   workline) reaches only submodule baselines of its own repository, so a task
   naming submodules is moved or fanned out by the runner onto those baselines,
   sibling submodule baselines never dispatch to each other, and every target is
-  a baseline. When those rows settle the default baseline
+  a baseline. When those rows settle the line that dispatched
   opens a continuation that reviews their answers; if it ends with a `next`
-  move naming submodules, the default baseline dispatches another round, so a
-  task can ping-pong over several rounds. Only the default baseline can start a
-  round. Aggressive flow (the default) runs without a human: the row answers its own
+  move naming submodules, that line dispatches another round, so a task can
+  ping-pong over several rounds on that line (default baseline, submodule
+  baseline or workline). Aggressive flow (the default) runs without a human: the row answers its own
   `ask` and `request_image` calls, asks for a conclusion from round 16, and
   takes the first `next` move of an ordinary answer into the next row on the
   same line for as long as the chain it opens has budget left — 32 rounds or
