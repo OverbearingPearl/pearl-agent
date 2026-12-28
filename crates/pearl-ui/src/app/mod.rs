@@ -606,8 +606,8 @@ const VERBS: &[Verb] = &[
         keys: "T",
         row: Some("T reason"),
         tail: false,
-        en: "show or hide the model's reasoning under each answer",
-        zh: "显示或隐藏模型在每个回答下面的思考过程",
+        en: "show or hide the model's reasoning under each answer and the detail under each round's line",
+        zh: "显示或隐藏模型在每个回答下面的思考过程，以及每轮账单行下面的执行细节",
     },
     Verb {
         group: "set",
@@ -2354,40 +2354,25 @@ impl App {
         self.report_back = 0;
     }
 
-    /// Open or fold the thinking of the focused task. A task that never
-    /// thought says so, rather than leaving the key looking broken.
+    /// Open or fold the thinking of the focused task and the detail under
+    /// each of its rounds, as one key: both answer what the task did on its
+    /// way to the answer. A task that neither thought nor ran a round says
+    /// so, rather than leaving the key looking broken.
     pub fn toggle_thinking(&mut self) {
         let Some(id) = self.focused() else {
             self.notice = Some(String::from("thinking: nothing is focused"));
             return;
         };
-        let has = self
-            .queue
-            .with_task(id, |node| node.is_some_and(|n| n.reasoning.is_some()));
-        if !has {
+        let (has_thought, has_rounds) = self.queue.with_task(id, |node| {
+            node.map_or((false, false), |n| {
+                (n.reasoning.is_some(), !n.bills.is_empty())
+            })
+        });
+        if !has_thought && !has_rounds {
             self.notice = Some(String::from("no thinking recorded for this task"));
             return;
         }
         self.show_thinking = !self.show_thinking;
-        self.report_back = 0;
-        self.report_moved = false;
-    }
-
-    /// Open or fold the detail of every round the focused task has. A task
-    /// that has run no round says so, rather than leaving the key looking
-    /// broken.
-    pub fn toggle_rounds(&mut self) {
-        let Some(id) = self.focused() else {
-            self.notice = Some(String::from("rounds: nothing is focused"));
-            return;
-        };
-        let has = self
-            .queue
-            .with_task(id, |node| node.is_some_and(|n| !n.bills.is_empty()));
-        if !has {
-            self.notice = Some(String::from("no rounds recorded for this task"));
-            return;
-        }
         self.show_rounds = !self.show_rounds;
         self.report_back = 0;
         self.report_moved = false;
