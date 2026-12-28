@@ -1645,3 +1645,38 @@ Measured on this tip: `make size` 151 files / 62,068 significant lines (was
 skipped in 14.663 s with `cargo nextest`; `make lint` 0 warnings with
 `surface_feed_publish` over its ceiling on this host as before and every other
 budget under its own.
+
+## 12. Halving the repeated context budgets
+
+Baseline re-taken on this tip before the change (same host, macOS arm64 Apple
+M4 10-core, shared):
+
+    python3 scripts/token-cost.py pearl-log.jsonl
+    make size
+
+`pearl-log.jsonl`: 23,564 bills, 0 unreadable lines; prompt up 574,312,465
+(93.1% cached), answer down 17,348,291 (thinking 12,628,609), wait
+268,399,801 ms over 23,564 rounds, `ttft` mean 3,554 ms, `tpot` 5.04 ms/token
+(198.4 tok/s), 1,236 rows (19.1 rounds/row), 591,660,756 total tokens. `make
+size`: 149 files / 61,026 significant lines.
+
+The repeated per-turn constants were halved in ADR 211:
+
+| Constant | Baseline | After |
+|---|---:|---:|
+| `pearl-context::OUTPUT_LIMIT` | 8,000 | 4,000 |
+| `pearl-context::KEEP_RESULTS` | 4 | 2 |
+| `pearl-instructions::MAX_BYTES` | 8 KiB | 4 KiB |
+| `pearl-instructions::MAX_TOTAL` | 16 KiB | 8 KiB |
+| `pearl-settings::DEFAULT_TTL` | 4 | 2 |
+
+The live tail of oversized results is now 8k characters instead of 32k, and
+the instruction block 8 KiB instead of 16 KiB. Checks on the change:
+`cargo nextest run -p pearl-context -p pearl-instructions -p pearl-settings
+-p pearl-ui` 368 passed / 0 failed; `make lint` 0 warnings.
+
+Token cost, `ttft`, rounds per row and JSONL size are **not yet re-measured**
+for the halved budgets: no new model row has been run on this tree, so this
+axis is still **missed** against the halved targets and reads above as the
+baseline. `docs/glossary.md` `Settings` already names `ttl` generically and
+needs no edit.
