@@ -91,3 +91,43 @@ gwt! {
         let _ = (queued, free);
     }
 }
+
+gwt! {
+    given "a work line whose row is still queued and a merge of it asked for"
+    when "the list is read back"
+    then "the merge row says it waits on the source line and the baseline's rows say nothing" {
+        let q = Queue::new();
+        q.set_default_line("/repo", "/repo", "main", "abc");
+        let (task, _) = q.append("refactor the loop");
+        let line = q.add_line(Line::new("topic", "/repo", "/wt", "pearl/topic", "abc", true));
+        q.assign_line(task, line).unwrap();
+        assert!(q.request_merge(line), "the merge of a live line is refused");
+        let merge = q.merge_row_for(line).expect("no merge row was queued");
+        let rows = list_lines(&q, 120);
+        let drawn_merge = row(&rows, "Merge pearl/topic into main");
+        assert!(
+            drawn_merge.contains("waiting on the source line"),
+            "a merge held back by its own source line does not say so: {drawn_merge:?}"
+        );
+        for other in &rows {
+            if other.is_empty() || other.contains("Merge pearl/topic into main") {
+                continue;
+            }
+            assert!(
+                !other.contains("waiting on the source line"),
+                "a row that owes the source line no wait wears the phrase: {other:?}"
+            );
+        }
+        // The phrase goes when the source line settles, because the merge is
+        // then the scan's own next row rather than a row put off by it.
+        q.start(task).unwrap();
+        q.complete(task, "done").unwrap();
+        let after = list_lines(&q, 120);
+        let drawn_merge = row(&after, "Merge pearl/topic into main");
+        assert!(
+            !drawn_merge.contains("waiting on the source line"),
+            "the merge still says it waits after its source line settled: {drawn_merge:?}"
+        );
+        let _ = merge;
+    }
+}
