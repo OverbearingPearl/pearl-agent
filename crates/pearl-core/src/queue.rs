@@ -683,11 +683,10 @@ impl Queue {
     /// Every fixed work line, the default one first.
     pub fn lines(&self) -> Vec<Line> {
         let tree = self.tree();
-        let mut lines = tree.lines.clone();
-        if let Some(default) = tree.default_line {
-            lines.sort_by_key(|line| line.id != default);
-        }
-        lines
+        tree.ordered_lines()
+            .into_iter()
+            .filter_map(|id| tree.lines.iter().find(|line| line.id == id).cloned())
+            .collect()
     }
 
     /// One line by id.
@@ -721,6 +720,7 @@ impl Queue {
         let id = line.id;
         tree.lines.retain(|held| held.id != id);
         tree.lines.push(line);
+        tree.seat_worklines();
         tree.mark_list_changed();
         id
     }
@@ -757,6 +757,7 @@ impl Queue {
         let id = line.id;
         tree.ensure_default_line();
         tree.lines.push(line);
+        tree.seat_worklines();
         tree.mark_list_changed();
         (id, true)
     }
@@ -2463,6 +2464,7 @@ impl Tree {
                 .map(|line| line.repo.clone())
                 .unwrap_or_default();
         }
+        self.seat_worklines();
         let default = default_id;
         let known: std::collections::HashSet<NodeId> =
             self.lines.iter().map(|line| line.id).collect();
@@ -3408,21 +3410,59 @@ impl Tree {
         self.mark_list_changed();
     }
 
-    /// The fixed lines in display order: the default line first, then the
-    /// rest as they were added. The list is small, so one ordered vector beats
-    /// building a rank map on every read.
-    fn ordered_lines(&self) -> Vec<NodeId> {
-        let mut ordered = Vec::with_capacity(self.lines.len());
-        if let Some(default) = self
-            .default_line
-            .filter(|id| self.lines.iter().any(|line| line.id == *id))
-        {
-            ordered.push(default);
+    /// Seat every workline directly after the baseline it merges into in the
+    /// stored list, so the pair is adjacent from the moment the line is
+    /// created rather than only on the way to the screen.
+    fn seat_worklines(&mut self) {
+        let order = self.ordered_lines();
+        if order.len() != self.lines.len() {
+            return;
         }
-        for line in &self.lines {
-            if Some(line.id) != self.default_line {
-                ordered.push(line.id);
+        let mut seated = Vec::with_capacity(self.lines.len());
+        for id in order {
+            let Some(at) = self.lines.iter().position(|line| line.id == id) else {
+                return;
+            };
+            seated.push(self.lines.remove(at));
+        }
+        self.lines = seated;
+    }
+
+    /// The fixed lines in display order: the default line first, then the
+    /// rest as they were added, except that a workline stands directly after
+    /// the baseline it merges into so the pair reads as one unit. The list is
+    /// small, so one ordered vector beats building a rank map on every read.
+    fn ordered_lines(&self) -> Vec<NodeId> {
+        let default_at = self
+            .default_line
+            .and_then(|id| self.lines.iter().position(|line| line.id == id));
+        let mut ordered = Vec::with_capacity(self.lines.len());
+        let mut placed = vec![false; self.lines.len()];
+        let emit = |at: usize, ordered: &mut Vec<NodeId>, placed: &mut Vec<bool>| {
+            if placed[at] {
+                return;
             }
+            placed[at] = true;
+            let anchor = self.lines[at].id;
+            ordered.push(anchor);
+            // Worklines anchored to this baseline follow it in declaration
+            // order; a workline whose repository holds no baseline stays in
+            // its declared place instead.
+            for (other, line) in self.lines.iter().enumerate() {
+                if placed[other] || line.is_baseline() {
+                    continue;
+                }
+                if self.merge_host_line_for(line) == Some(anchor) {
+                    placed[other] = true;
+                    ordered.push(line.id);
+                }
+            }
+        };
+        if let Some(at) = default_at {
+            emit(at, &mut ordered, &mut placed);
+        }
+        for at in 0..self.lines.len() {
+            emit(at, &mut ordered, &mut placed);
         }
         ordered
     }
@@ -3813,10 +3853,8 @@ impl Tree {
 
     fn awaiting_question(&self, declined: &[NodeId]) -> Option<(NodeId, String)> {
         // Walk the displayed order without building `visible_ids`, which runs
-        // every frame: the default line first, then the declared line order.
-        let default = self
-            .default_line
-            .filter(|id| self.lines.iter().any(|line| line.id == *id));
+        // every frame: the default line first, then the declared line order
+        // with each workline beside its baseline.
         let in_line = |line: NodeId| {
             self.order.iter().find_map(|id| {
                 let node = self.nodes.get(id)?;
@@ -3829,16 +3867,8 @@ impl Tree {
                 Some((*id, node.question.clone().unwrap_or_default()))
             })
         };
-        if let Some(default) = default
-            && let Some(found) = in_line(default)
-        {
-            return Some(found);
-        }
-        for line in &self.lines {
-            if Some(line.id) == default {
-                continue;
-            }
-            if let Some(found) = in_line(line.id) {
+        for line in self.ordered_lines() {
+            if let Some(found) = in_line(line) {
                 return Some(found);
             }
         }

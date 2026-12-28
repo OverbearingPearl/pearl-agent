@@ -2090,3 +2090,76 @@ fn given_a_submodule_sibling_when_empty_lines_are_listed_then_only_the_main_line
         "an empty submodule sibling line was not offered for retirement"
     );
 }
+
+#[rstest]
+fn given_a_workline_declared_after_another_line_when_lines_are_shown_then_it_sits_beside_its_baseline()
+ {
+    let q = Queue::new();
+    q.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let base = q.default_line();
+    let other = q.add_line(Line::baseline("other", "/work/other", "main"));
+    let fork = q.add_line(Line::workline(
+        "rust-2",
+        "/work/rust",
+        "/work/rust-2",
+        "pearl/rust-2",
+        "main",
+    ));
+    let sub_fork = q.add_line(Line::workline(
+        "sub-2",
+        "/work/rust/sub",
+        "/work/rust-sub-2",
+        "pearl/sub-2",
+        "main",
+    ));
+    let sub = q.add_line(Line::baseline("sub", "/work/rust/sub", "main"));
+
+    assert_eq!(
+        q.lines().iter().map(|line| line.id).collect::<Vec<_>>(),
+        vec![base, fork, other, sub_fork, sub],
+        "a workline did not sit directly after the baseline it merges into"
+    );
+}
+
+#[rstest]
+fn given_a_workline_created_when_it_is_stored_then_it_already_sits_beside_its_baseline() {
+    let q = Queue::new();
+    q.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let base = q.default_line();
+    let other = q.add_line(Line::baseline("other", "/work/other", "main"));
+    let fork = q.add_line(Line::workline(
+        "rust-2",
+        "/work/rust",
+        "/work/rust-2",
+        "pearl/rust-2",
+        "main",
+    ));
+
+    // The stored list is what a snapshot writes out, so the pair must be
+    // adjacent there and not only on the way to the screen.
+    let json = q.snapshot();
+    let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let stored: Vec<String> = value["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        stored,
+        vec![base.to_string(), fork.to_string(), other.to_string()],
+        "a workline was not seated beside its baseline when it was created"
+    );
+
+    let restored = Queue::new();
+    restored.restore(&json).unwrap();
+    assert_eq!(
+        restored
+            .lines()
+            .iter()
+            .map(|line| line.id)
+            .collect::<Vec<_>>(),
+        vec![base, fork, other],
+        "the saved line order did not come back with the workline beside its baseline"
+    );
+}
