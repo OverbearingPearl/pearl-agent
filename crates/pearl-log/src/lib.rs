@@ -13,6 +13,7 @@ pub mod entry;
 pub mod fold;
 pub(crate) mod index;
 pub(crate) mod lease;
+pub(crate) mod reader;
 pub mod state;
 pub mod store;
 pub(crate) mod view;

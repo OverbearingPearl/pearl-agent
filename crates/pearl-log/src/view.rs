@@ -11,7 +11,8 @@ use crate::entry::{Coverage, Entry, Role};
 use crate::index::{
     LinePlace, ReadSite, cache_decoded, ensure_index, large_enough_to_index, log_indexes,
 };
-use crate::store::{Lines, Result, Skim, Store};
+use crate::reader::{Lines, Skim};
+use crate::store::{Result, Store};
 
 /// A workspace-change note the harness wrote as a user turn before `Note`
 /// existed. It is not the human's word, so a fold takes it rather than

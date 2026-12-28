@@ -6,14 +6,14 @@
 //! read seek straight to the few lines the conversation holds.
 
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::entry::{Coverage, Entry, Role};
-use crate::store::{Lines, Result, Skim};
+use crate::reader::{Lines, Skim};
+use crate::store::Result;
 
 /// Logs at least this large are indexed once and advanced incrementally; a
 /// shorter log is read straight through, because its bytes are cheaper than
@@ -270,42 +270,42 @@ pub(crate) fn refresh_index_inner(path: &Path, index: &mut LogIndex) -> Result<(
         };
     }
     if len > index.scanned {
-        let mut file = File::open(path)?;
-        file.seek(SeekFrom::Start(index.scanned))?;
-        let mut reader = BufReader::new(file);
-        let mut buf = Vec::new();
+        let mut lines = Lines::open_at_from(path, index.scanned, index.line_no)?;
         let mut pos = index.scanned;
         loop {
-            buf.clear();
-            let read = reader.read_until(b'\n', &mut buf)?;
-            if read == 0 {
-                break;
-            }
-            if !buf.ends_with(b"\n") {
-                break;
-            }
-            let end = pos + read as u64;
-            index.line_no += 1;
-            if !buf.iter().all(u8::is_ascii_whitespace) {
-                let skimp: Skim =
-                    serde_json::from_slice(&buf).map_err(|e| Lines::malformed(index.line_no, e))?;
-                let line = LineMeta {
-                    line: index.line_no,
-                    seq: skimp.seq,
-                    role: skimp.role,
-                    covers: skimp.covers,
-                    topic: skimp.topic.map(|t| t.into_owned()),
-                    task: skimp.task.map(|t| t.into_owned()),
-                    offset: pos,
-                    end,
-                    decoded: None,
-                };
-                if line.role == Role::Launch {
-                    index.start = line.end;
+            match lines.next()? {
+                Some((n, end, buf)) => {
+                    // A line with no newline yet is still being written; the
+                    // next refresh picks it up whole.
+                    if !buf.ends_with(b"\n") {
+                        break;
+                    }
+                    index.line_no = n;
+                    let skimp: Skim =
+                        serde_json::from_slice(buf).map_err(|e| Lines::malformed(n, e))?;
+                    let line = LineMeta {
+                        line: n,
+                        seq: skimp.seq,
+                        role: skimp.role,
+                        covers: skimp.covers,
+                        topic: skimp.topic.map(|t| t.into_owned()),
+                        task: skimp.task.map(|t| t.into_owned()),
+                        offset: pos,
+                        end,
+                        decoded: None,
+                    };
+                    if line.role == Role::Launch {
+                        index.start = line.end;
+                    }
+                    index.lines.push(line);
+                    pos = end;
                 }
-                index.lines.push(line);
+                None => {
+                    // Blank lines to EOF are covered: the walk ran out.
+                    pos = lines.at();
+                    break;
+                }
             }
-            pos = end;
         }
         index.scanned = pos;
     }
