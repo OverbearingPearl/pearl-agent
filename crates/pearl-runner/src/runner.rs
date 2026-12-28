@@ -125,6 +125,32 @@ const RETRY_DELAYS_MS: [u64; 3] = [500, 1_000, 2_000];
 /// should settle well before them.
 const ROUND_SOFT: usize = 16;
 const ROUND_HARD: usize = 32;
+/// A row PEARL opened only to commit another row's uncommitted paths runs
+/// under this short budget instead of a row's own. It has one tool call to
+/// make and nothing to change, and the full budget turned every commit row
+/// into a fresh ten-round orientation over work it did not do.
+const COMMIT_SOFT: usize = 2;
+const COMMIT_HARD: usize = 4;
+
+/// The (soft, hard) round ceilings one row runs under: a oneshot row's own
+/// typed ceiling (no soft nudge, no hard limit unless the human typed one), a
+/// commit row's short hand, or the flow's budget -- halved in cautious.
+fn round_budget(
+    flow: pearl_settings::Flow,
+    oneshot: Option<Option<usize>>,
+    commit_row: bool,
+) -> (usize, usize) {
+    if let Some(rounds) = oneshot {
+        return (usize::MAX, rounds.unwrap_or(usize::MAX));
+    }
+    if commit_row {
+        return (COMMIT_SOFT, COMMIT_HARD);
+    }
+    match flow {
+        pearl_settings::Flow::Aggressive => (ROUND_SOFT, ROUND_HARD),
+        pearl_settings::Flow::Cautious => (ROUND_SOFT / 2, ROUND_HARD / 2),
+    }
+}
 /// How many sandbox refusals one row may collect before the loop warns the
 /// model and fences the direction. A model that keeps probing past the
 /// boundary is paying for the same dead end every round and, in aggressive
@@ -2016,13 +2042,11 @@ impl<P: Provider + Sync> Runner<P> {
         // 32-round handover: without the nudge the row spends its last rounds
         // unbidden, and the handover is what turns the ceiling's move into the
         // next row. Cautious keeps the half budgets and the offered move.
-        let (round_soft, round_hard) = match &self.row_oneshot {
-            Some(oneshot) => (usize::MAX, oneshot.rounds.unwrap_or(usize::MAX)),
-            None => match self.settings.flow() {
-                pearl_settings::Flow::Aggressive => (ROUND_SOFT, ROUND_HARD),
-                pearl_settings::Flow::Cautious => (ROUND_SOFT / 2, ROUND_HARD / 2),
-            },
-        };
+        let (round_soft, round_hard) = round_budget(
+            self.settings.flow(),
+            self.row_oneshot.as_ref().map(|oneshot| oneshot.rounds),
+            self.queue.commit_of(id).is_some(),
+        );
         let (title, steering): (String, Vec<String>) = self
             .queue
             .get(id)
@@ -4248,5 +4272,49 @@ mod wire_weight_tests {
         let stub = &out[2].content;
         assert!(stub.starts_with("[folded:"), "{stub}");
         assert!(stub.contains("[seq 100]"), "{stub}");
+    }
+}
+
+#[cfg(test)]
+mod round_budget_tests {
+    use super::*;
+    use pearl_settings::Flow;
+
+    /// A commit row is a hand-off, not a task: it gets a few rounds, not a
+    /// row's full budget, whatever flow is running.
+    #[test]
+    fn given_a_commit_row_when_its_budget_is_read_then_it_is_short() {
+        assert_eq!(
+            round_budget(Flow::Cautious, None, true),
+            (COMMIT_SOFT, COMMIT_HARD)
+        );
+        assert_eq!(
+            round_budget(Flow::Aggressive, None, true),
+            (COMMIT_SOFT, COMMIT_HARD)
+        );
+    }
+
+    #[test]
+    fn given_an_ordinary_row_when_its_budget_is_read_then_the_flow_decides() {
+        assert_eq!(
+            round_budget(Flow::Cautious, None, false),
+            (ROUND_SOFT / 2, ROUND_HARD / 2)
+        );
+        assert_eq!(
+            round_budget(Flow::Aggressive, None, false),
+            (ROUND_SOFT, ROUND_HARD)
+        );
+    }
+
+    #[test]
+    fn given_a_oneshot_row_when_its_budget_is_read_then_its_own_ceiling_decides() {
+        assert_eq!(
+            round_budget(Flow::Aggressive, Some(Some(7)), true),
+            (usize::MAX, 7)
+        );
+        assert_eq!(
+            round_budget(Flow::Cautious, Some(None), false),
+            (usize::MAX, usize::MAX)
+        );
     }
 }
