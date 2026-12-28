@@ -1397,3 +1397,58 @@ gwt! {
         );
     }
 }
+
+gwt! {
+    given "a billed round whose readings the report has not unfolded"
+    when "the user asks to see every round's detail"
+    then "each round's detail is laid under its line and folding it back removes those rows" {
+        let mut cost = pearl_cost::Cost::round(1_000_000, 2_000, 500);
+        cost.cached = 400_000;
+        cost.reasoning = 700;
+        cost.ttft_ms = Some(300);
+        cost.gen_ms = Some(1_000);
+        let bill = pearl_cost::Bill::reading(cost, 600_000, "read the manifest")
+            .at(1_700_000_000_000)
+            .house("deepseek")
+            .model("deepseek-chat");
+        let (queue, id) = billed_run(bill);
+        queue.focus_on(id).unwrap();
+        let mut app = App::new(queue)
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"));
+        let folded = report_rows(&app, 100);
+        assert!(
+            !folded.iter().any(|row| row.contains("fresh 600")),
+            "the detail was open before it was asked for: {folded:#?}"
+        );
+        app.show_rounds = true;
+        let open = report_rows(&app, 100);
+        let line = open
+            .iter()
+            .position(|row| row.starts_with("round 1"))
+            .unwrap_or_else(|| panic!("no round line:\n{open:#?}"));
+        let indent = " ".repeat("round 1  ".len());
+        let detail = open[line + 1..]
+            .iter()
+            .take_while(|row| row.starts_with(&indent))
+            .map(|row| row.trim())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            !detail.is_empty(),
+            "no detail was laid under the round line:\n{open:#?}"
+        );
+        assert!(
+            detail.contains("fresh 600") && detail.contains("cached 400")
+                && detail.contains("thinking 700") && detail.contains("first 0.3s")
+                && detail.contains("decode 2000/s")
+                && detail.contains("deepseek · deepseek-chat"),
+            "the round's detail was missing a reading: {detail:?}"
+        );
+        app.show_rounds = false;
+        let back = report_rows(&app, 100);
+        assert!(
+            !back.iter().any(|row| row.contains("fresh 600")),
+            "folding the detail back left it on the page: {back:#?}"
+        );
+    }
+}

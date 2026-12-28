@@ -450,6 +450,97 @@ fn bill_line(number: usize, paid: &Bill, money: Option<&str>, width: usize) -> V
     paint_round(lay_round(number, &note, &reading, width), mark.as_deref())
 }
 
+/// What a round's bill knows beyond its line, laid under it when the human
+/// asked to see it: the prompt split between fresh and cache, thinking and
+/// image counts, the wait to the first and the last token, and the house and
+/// model that billed the round beside what the loop expected before it went
+/// out. Each part is printed only when the bill carries it, so a log written
+/// before a reading was kept draws a shorter detail than a line of zeroes.
+fn round_detail(number: usize, paid: &Bill, width: usize) -> Vec<Line<'static>> {
+    let cost = &paid.cost;
+    let lead = round_lead(number);
+    let indent = " ".repeat(crate::fit::width_of(&lead));
+    let room = width.saturating_sub(crate::fit::width_of(&indent)).max(1);
+    let mut parts: Vec<String> = Vec::new();
+    let fresh = match paid.added {
+        Some(added) if added < cost.up => Some(added),
+        _ => None,
+    };
+    let cached = cost.cached.min(cost.up);
+    match (fresh, cached) {
+        (Some(fresh), cached) if cached > 0 => parts.push(format!(
+            "fresh {} · cached {}",
+            pearl_cost::tokens(fresh),
+            pearl_cost::tokens(cached)
+        )),
+        (Some(fresh), _) => parts.push(format!("fresh {}", pearl_cost::tokens(fresh))),
+        (None, cached) if cached > 0 => {
+            parts.push(format!("cached {}", pearl_cost::tokens(cached)))
+        }
+        _ => {}
+    }
+    if cost.reasoning > 0 {
+        parts.push(format!("thinking {}", pearl_cost::tokens(cost.reasoning)));
+    }
+    if cost.images > 0 {
+        parts.push(match cost.images {
+            1 => String::from("1 image"),
+            n => format!("{n} images"),
+        });
+    }
+    if let Some(ttft) = cost.ttft_ms {
+        parts.push(format!("first {:.1}s", ttft as f64 / 1000.0));
+    }
+    if let Some(decode_ms) = cost.gen_ms
+        && decode_ms > 0
+        && cost.down > 0
+    {
+        parts.push(format!(
+            "decode {:.0}/s",
+            cost.down as f64 * 1000.0 / decode_ms as f64
+        ));
+    }
+    parts.push(pearl_cost::duration_seconds(cost.ms));
+    let billed = match (&paid.house, &paid.model) {
+        (Some(house), Some(model)) => Some(format!("{house} · {model}")),
+        (Some(house), None) => Some(house.clone()),
+        (None, Some(model)) => Some(model.clone()),
+        (None, None) => None,
+    };
+    if let Some(billed) = billed {
+        parts.push(billed);
+    }
+    if let Some(estimate) = &paid.estimate {
+        parts.push(format!(
+            "expected ↑{} ↓{} {:.1}s",
+            pearl_cost::tokens(estimate.up),
+            pearl_cost::tokens(estimate.down),
+            estimate.ms as f64 / 1000.0
+        ));
+    }
+    if let Some(pearl_cost::RoundOutcome::Refused(why)) = &paid.outcome {
+        let why = pearl_core::one_line(why);
+        if !why.is_empty() {
+            parts.push(why);
+        }
+    }
+    if parts.is_empty() {
+        return Vec::new();
+    }
+    let said = parts.join(" · ");
+    wrap_words(&said, room)
+        .into_iter()
+        .flat_map(|row| {
+            if crate::fit::width_of(&row) <= room {
+                vec![row]
+            } else {
+                wrap(&row, room)
+            }
+        })
+        .map(|row| Line::styled(format!("{indent}{row}"), style::dim()))
+        .collect()
+}
+
 /// The round in hand, before there is a bill to print. It ends in the same
 /// column a bill ends in, but says `so far` rather than showing tokens nobody
 /// has billed yet: the number is the human's wait, not a charge.
@@ -673,6 +764,9 @@ fn fold_cost(hash: u64, cost: &pearl_cost::Cost) -> u64 {
     h = fold_u32(h, cost.cached);
     h = fold_u32(h, cost.images);
     h = fold_u64(h, cost.ms);
+    h = fold_u32(h, cost.reasoning);
+    h = fold_u64(h, cost.ttft_ms.unwrap_or(u64::MAX));
+    h = fold_u64(h, cost.gen_ms.unwrap_or(u64::MAX));
     h = fold_u32(h, cost.folded);
     h = fold_u32(h, cost.window_full);
     h = fold_u32(h, cost.left_out);
@@ -699,6 +793,7 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
             let mut digest = 0xcbf2_9ce4_8422_2325;
             digest = fold(digest, &width.to_le_bytes());
             digest = fold(digest, &[u8::from(app.show_thinking)]);
+            digest = fold(digest, &[u8::from(app.show_rounds)]);
             digest = fold(
                 digest,
                 crate::view::key_name(app.settings.keys()).as_bytes(),
@@ -750,7 +845,21 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
                     }
                     if let Some(outcome) = &bill.outcome {
                         digest = fold(digest, outcome.mark().as_bytes());
+                        if let pearl_cost::RoundOutcome::Refused(why) = outcome {
+                            digest = fold(digest, why.as_bytes());
+                        }
                     }
+                    match &bill.estimate {
+                        Some(estimate) => {
+                            digest = fold(digest, &[1u8]);
+                            digest = fold_u32(digest, estimate.up);
+                            digest = fold_u32(digest, estimate.cached);
+                            digest = fold_u32(digest, estimate.down);
+                            digest = fold_u64(digest, estimate.ms);
+                        }
+                        None => digest = fold(digest, &[0u8]),
+                    }
+                    digest = fold_u64(digest, bill.added.map_or(u64::MAX, u64::from));
                     digest = fold_u64(digest, bill.note.len() as u64);
                 }
                 // What the report's oneshot opening is made of: the row's own
@@ -1026,6 +1135,9 @@ fn lay_out(
         for (i, bill) in n.bills.iter().enumerate() {
             let money = app.round_money_with(bill, ctx);
             lines.extend(bill_line(i + 1, bill, money.as_deref(), width));
+            if app.show_rounds {
+                lines.extend(round_detail(i + 1, bill, width));
+            }
         }
         if n.state == pearl_core::NodeState::Running
             && let Some(ms) = n.round_ms()
