@@ -1544,6 +1544,10 @@ fn render_report(app: &App, frame: &mut Frame, area: Rect) {
     if back > 0 {
         title = format!("{title}(+{back} newer) ");
     }
+    // The rule draws the title as far as the pane is wide and stops mid-word
+    // there (`paint::titles`), which cut the closing `)` of a long report name
+    // in a narrow window. Elide it here instead so it ends in `…`.
+    let title = crate::fit::head(&title, area.width as usize);
     let (_, motions) = app.motion_hints();
     let title_line = rule_title(&title);
     let hint_line =
