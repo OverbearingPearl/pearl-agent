@@ -27,7 +27,14 @@ number. Record the command and number for each axis:
 - **Resources**: steady and peak RSS, open handles, spikes during a row and
   across a reopen or long idle.
 - **Smoothness**: key-to-screen latency, frame time and dropped frames while
-  rows run; no key may wait behind git, disk or the model.
+  rows run, read at one lane and at the ceiling (`MAX_LANES`, 8); a mean hides
+  the tail, so give p50 and p99. No key may wait behind git, disk or the model.
+- **Concurrency**: the lane ladder 1/2/4/8 from one queue and one log on one
+  host, with the core count stated -- throughput per step, and beside it frame
+  time, key-to-screen p99, dropped frames, RSS, handles, threads and log bytes
+  added per lane, and the wait on each shared lock (log append, index, git
+  facts, queue, line claims). A reading taken at one lane does not stand for
+  the fleet.
 - **Token cost**: `up`, `down`, `cached` and the cache-hit share per row and
   per round, from the log.
 - **JSONL size**: bytes and entry count for the same recorded work, with the
@@ -53,7 +60,9 @@ Halve production code volume (§4 -- test lines move the other way), test time,
 startup and resource use; raise speed, smoothness and token cost by half
 (`ttft`, `tpot`, whole-answer time, key-to-screen latency, frame time); shrink
 the JSONL log for the same work. Story count stays at or above baseline, the
-gate stays green, no leaks or short-lived spikes, no jank tolerated.
+gate stays green, no leaks or short-lived spikes, no jank tolerated -- at one
+lane and at the ceiling alike, since a target met only on an idle screen is not
+met.
 
 One axis moving at the expense of another does not count, and a number won on
 macOS or Linux by making Windows slower, later or smaller is not a win.
@@ -185,6 +194,36 @@ departure answers a measured failure, not a fear.
   only what changed.
 - A keypress paints before anything else is done.
 
+### Concurrency
+
+One line in flight is the easy case; the ceiling is eight (`MAX_LANES`), and a
+number won at one lane has not been measured. Hold every axis at the ceiling,
+not throughput alone.
+
+- **The glass does not multiply with the fleet.** Eight live lanes each on a
+  clock of their own is eight redraws where one will do; coalesce a frame that
+  several rows changed and key the redraw on what the glass shows, not on who
+  wrote. Frame time and dropped frames at 8 lanes stay at the 1-lane reading.
+- **The keyboard never queues behind the fleet.** Key-to-screen latency is read
+  at 8 lanes and reported as p99: a person typing while eight rows stream is
+  the case the target is for.
+- **One shared cost, named.** The log append, the index, the git fact cache,
+  the queue and the line-claims lock are each taken per row, per round or per
+  frame; measure the wait on each at 8 lanes rather than guessing. Selection
+  and the claim stay one act, and a claim follows its row when it changes line.
+- **Fairness is measurable.** State the longest wait from ready to claimed at 8
+  lanes: a line with work waits a bounded time, and one busy line cannot hold
+  the gate while the others starve.
+- **Per-lane cost stays flat.** RSS, handles, threads and log bytes added per
+  lane do not grow with the lane count; a cache shared across lines (launch
+  scope, worktree roots, catalogs, plans) is read, never rebuilt per lane.
+- **Cache-hit share is read at 8 lanes.** Interleaved lines evict each other's
+  prompt prefix at the provider, so a share read from one line does not stand
+  for a fleet: report cached share per lane and across them.
+- **The curve is the reading.** Report lanes 1/2/4/8 as a curve with the core
+  count beside it, on each platform. Flattening is a host limit to state; a
+  1-lane win bought with an 8-lane regression is not a win.
+
 ### Token cost
 
 - **Raise the cache-hit share**: keep a byte-stable prefix, append rather than
@@ -287,6 +326,7 @@ met on the three that ran.
 | Startup, resources | `scripts/startup-bench.py` | same | **`None`** (see below) |
 | Token cost | `scripts/token-cost.py <log>` | same | same |
 | JSONL size | `wc -lc` over the same recorded work | same | same |
+| Concurrency, lanes 1/2/4/8 | lane ladder per §2, core count stated | same | same |
 | Test time | `time make test` | same | same, medians of warm runs |
 | Checks | `make lint` | same | same |
 
@@ -300,7 +340,8 @@ that exists Windows startup and resource use are unmeasured.
   marked `None` in §1 is the first thing the pass builds.
 - **Fix the workload before comparing.** Reopen and RSS grow with the log, so
   a startup, resource or JSONL number carries the log bytes, entry count and
-  lane count it was taken with.
+  lane count it was taken with. A smoothness, resource or token reading taken
+  at one lane is not the fleet's; the ladder is the sample.
 - **Repeat, alternate, take the median.** At least three runs, alternating
   baseline and after builds where both exist, and report the spread; one
   reading with the first run quietly dropped is not a measurement.
@@ -310,7 +351,8 @@ that exists Windows startup and resource use are unmeasured.
 - Update every claim the change moves per `AGENTS.md`, including
   `docs/architecture.md`, `docs/roadmap.md`, and `docs/perf.md` with the before
   and after number, command and platform/sample for every axis, test time
-  included; ADR (`scripts/adr new "Title"`) for each mechanism change.
+  included, and the lane ladder beside each smoothness, resource and token row;
+  ADR (`scripts/adr new "Title"`) for each mechanism change.
 - **Glossary** (`docs/glossary.md`) keeps up with the code: remove every term no
   longer used, add every new term and every term a reader must know, one word
   for one thing. When an ecosystem word would import a claim PEARL does not
