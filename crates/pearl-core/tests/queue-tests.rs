@@ -507,6 +507,28 @@ fn given_a_row_that_is_not_there_when_a_row_continues_it_then_it_is_refused_and_
 }
 
 #[rstest]
+fn given_a_commit_row_when_a_row_continues_it_then_it_is_refused_and_the_list_is_untouched() {
+    let q = Queue::new();
+    let (blocker, _) = q.append("work that left changes");
+    let (row, _) = q.append("next row");
+    let commit = q
+        .resolve_before(row, "Commit the 1 path(s) row left uncommitted: a.txt")
+        .unwrap();
+    q.commit_of_to(commit, blocker).unwrap();
+    let before = q.view_ids();
+    let refused = q.continue_after(commit, "continuation");
+    assert!(
+        matches!(refused, Err(QueueError::CommitRow(id)) if id == commit),
+        "continuing a commit row was accepted: {refused:?}"
+    );
+    assert_eq!(
+        q.view_ids(),
+        before,
+        "a refused continuation changed the list"
+    );
+}
+
+#[rstest]
 fn given_focus_elsewhere_when_a_row_continues_another_then_it_lands_directly_after_that_row() {
     let q = Queue::new();
     let (first, _) = q.append("first");

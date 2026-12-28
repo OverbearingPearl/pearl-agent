@@ -766,15 +766,20 @@ block is asked for, and the report draws the words as written. A row ends
 when the model answers, or when it is cut off by its round ceiling. The cut
 is the one objective sign the work is unfinished: an aggressive row at its
 ceiling opens the next row on the same line by itself
-(`queue::continue_after`), titled `round ceiling N reached; the next row on this line continues the work`; a cautious row stops at the ceiling and hands the line back to
-the human. A oneshot row never opens another row: it ends at its answer or
-at the ceiling the human typed.
+(`queue::continue_after`), titled `Continue "<row title>" after it reached its
+round limit`, with the cut row noting `round ceiling N reached; the next row
+on this line continues the work`; a cautious row stops at the ceiling and
+hands the line back to the human. A oneshot row never opens another row: it
+ends at its answer or at the ceiling the human typed. A commit row never opens
+another row either: its short hand-off budget ends it and the blocked row runs
+next (ADR 208).
 
 A chain of continuation rows is capped at 64 rounds and 400,000 uplink tokens;
 past that the cut row completes and no further row opens (ADR 188, 207). A
 dispatch batch member never opens a row of its own because the coordinator
 owns the round (ADR 189); a dispatch continuation is continued by the same
-ceiling rule. Aggressive rows still answer their own `ask` and
+ceiling rule. `Queue::continue_after` refuses a oneshot row and a commit row,
+so no caller can hand a short hand-off a row's full budget. Aggressive rows still answer their own `ask` and
 `request_image` calls (ADR 186), and their status line keeps the decision in
 the row; they are not asked to name a next move.
 

@@ -187,7 +187,7 @@ conclude from round 16, and runs without a human: it answers its own `ask` and
 `request_image` calls, and its status line tells the model not to hand a
 decision back. A row cut off by its round ceiling opens the row after it on
 the same line by itself, within a chain budget of 64 rounds and 400,000
-uplink tokens (ADR 207). Neither
+uplink tokens (ADR 207); a commit row never opens one (ADR 208). Neither
 changes where a task lands: the line under the cursor is the line that takes
 it. Set with `:mode aggressive|cautious`, saved with the other knobs. A oneshot
 row is fixed to the aggressive pace but settles inside itself, opening no rows
@@ -319,11 +319,14 @@ whole of the question, so a draft holding it is a draft with something in it.
 
 A row the runner opens after a row was cut off by its round ceiling. An
 aggressive row at its ceiling opens the next row on the same line by itself,
-titled `round ceiling N reached; the next row on this line continues the work`; a cautious row stops
-at the ceiling and leaves the line to the human. A chain of continuation rows
-is capped at 64 rounds and 400,000 uplink tokens across the chain, past which
-the cut row completes and no further row opens (ADR 207). There is no block to
-read in an answer and no move key: an answer is the whole answer.
+titled `Continue "<row title>" after it reached its round limit` (the cut row
+notes `round ceiling N reached; the next row on this line continues the
+work`); a cautious row stops at the ceiling and leaves the line to the human.
+A commit row never opens a continuation: its short hand-off budget ends it and
+the blocked row runs next (ADR 208). A chain of continuation rows is capped at
+64 rounds and 400,000 uplink tokens across the chain, past which the cut row
+completes and no further row opens (ADR 207). There is no block to read in an
+answer and no move key: an answer is the whole answer.
 
 ### Request
 

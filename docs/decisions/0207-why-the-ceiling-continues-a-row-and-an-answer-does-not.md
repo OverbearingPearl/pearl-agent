@@ -10,7 +10,8 @@ Accepted. Supersedes the next-block parts of
 [201](0201-only-a-workline-is-never-a-dispatch-target.md) and
 [204](0204-let-a-next-block-say-whether-its-move-is-needed.md); amends
 [188](0188-budget-an-aggressive-chain-instead-of-capping-each-row.md): the
-cap is across the chain.
+cap is across the chain. Amended by
+[208](0208-why-a-commit-row-opens-no-continuation.md).
 
 ## Context
 
@@ -43,12 +44,14 @@ An answer is the whole answer: nothing in it is parsed as a request for a row,
 no block is asked for, and the report draws the words as written.
 
 A row cut off by its round ceiling in aggressive flow opens the next row on its
-own line by itself (`queue::continue_after`), titled `round ceiling N reached;
-the next row on this line continues the work`. A cautious row stops at the
-ceiling and leaves the line to the human. A oneshot row never opens a row of
-its own. A dispatch batch member never opens a row: the coordinator owns the
-round (ADR 189), and a dispatch onto a line the chain already visited is a
-structural no-op (ADR 201, dispatch half only).
+own line by itself (`queue::continue_after`), titled `Continue "<row title>"
+after it reached its round limit`, and notes on the cut row `round ceiling N
+reached; the next row on this line continues the work`. A cautious row stops
+at the ceiling and leaves the line to the human. A oneshot row never opens a
+row of its own, and neither does a commit row (ADR 208). A dispatch batch
+member never opens a row: the coordinator owns the round (ADR 189), and a
+dispatch onto a line the chain already visited is a structural no-op (ADR
+201, dispatch half only).
 
 A chain of continuation rows is capped at 64 rounds and 400,000 uplink tokens
 across the chain; past that the cut row completes and no further row opens

@@ -2911,6 +2911,9 @@ impl App {
             QueueError::Oneshot(_) => {
                 String::from("a oneshot row settles inside its own row and dispatches nothing")
             }
+            QueueError::CommitRow(_) => {
+                String::from("a commit row runs a short hand-off and opens no row after it")
+            }
             QueueError::WorklineTarget(_) => String::from("a dispatch never lands on a workline"),
         }
     }

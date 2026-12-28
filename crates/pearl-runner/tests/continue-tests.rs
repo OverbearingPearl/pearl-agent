@@ -499,6 +499,46 @@ async fn given_an_aggressive_row_cut_off_by_its_round_ceiling_when_it_stops_then
     );
 }
 
+/// A commit row runs a short hand-off: cut off by its four-round ceiling, it
+/// opens no continuation, so an aggressive run never hands a commit job a
+/// full row's budget to wander over work it did not do.
+#[tokio::test]
+async fn given_an_aggressive_commit_row_cut_off_by_its_round_ceiling_when_it_stops_then_no_row_opens()
+ {
+    let dir = TempDir::new().unwrap();
+    let mut a = runner(&dir, AlwaysReads::new(), Flow::Aggressive);
+    let (blocker, _) = a.queue.append("work that left changes");
+    a.queue.start(blocker).unwrap();
+    a.queue.complete(blocker, FINISHED).unwrap();
+    let commit = a
+        .queue
+        .resolve_before(blocker, "Commit the 1 path(s) row left uncommitted: a.txt")
+        .unwrap();
+    a.queue.commit_of_to(commit, blocker).unwrap();
+
+    a.step().await.unwrap();
+
+    let row = a.queue.get(commit).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert_eq!(
+        row.bills.len(),
+        4,
+        "the commit row did not stop at its short hand-off budget"
+    );
+    assert_eq!(
+        a.queue.all_nodes().len(),
+        2,
+        "a commit row cut off by its ceiling opened a continuation"
+    );
+    assert!(
+        row.notices
+            .iter()
+            .any(|n| n.contains("commit row") && n.contains("opens no row")),
+        "the commit row did not say why no row followed it: {:?}",
+        row.notices
+    );
+}
+
 /// A cautious row cut off by its ceiling hands the line back to the human: no
 /// row opens after it.
 #[tokio::test]

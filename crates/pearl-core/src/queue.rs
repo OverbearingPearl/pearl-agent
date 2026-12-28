@@ -143,6 +143,8 @@ pub enum QueueError {
     SameLine(NodeId),
     #[error("oneshot row {0} settles inside its own row and dispatches nothing")]
     Oneshot(NodeId),
+    #[error("commit row {0} runs a short hand-off and opens no row after it")]
+    CommitRow(NodeId),
     #[error("line {0} is a workline; a dispatch never lands on a workline")]
     WorklineTarget(NodeId),
 }
@@ -1643,6 +1645,9 @@ impl Queue {
             let node = read.nodes.get(&row).ok_or(QueueError::Unknown(row))?;
             if node.oneshot.is_some() {
                 return Err(QueueError::Oneshot(row));
+            }
+            if node.commit_of.is_some() {
+                return Err(QueueError::CommitRow(row));
             }
             (read.line_of_node(row), node.dispatch_round)
         };

@@ -2869,7 +2869,12 @@ impl<P: Provider + Sync> Runner<P> {
                 .queue
                 .get(id)
                 .is_some_and(|n| n.dispatch_group.is_some());
-            if hit_ceiling && aggressive && !batch_member {
+            // A commit row runs a short hand-off (COMMIT_SOFT/COMMIT_HARD)
+            // and is not a task: continuing it would hand a four-round job the
+            // full aggressive budget and let it wander rounds over work it
+            // did not do. The blocked row runs next regardless.
+            let commit_row = self.queue.commit_of(id).is_some();
+            if hit_ceiling && aggressive && !batch_member && !commit_row {
                 let (chain_rounds, chain_up) = self.chain_spent(id);
                 if chain_rounds < CHAIN_ROUNDS && chain_up < CHAIN_UP {
                     let title = format!(
@@ -2897,6 +2902,14 @@ impl<P: Provider + Sync> Runner<P> {
                         ),
                     );
                 }
+            } else if hit_ceiling && commit_row {
+                let _ = self.noticed(
+                    id,
+                    rounds,
+                    format!(
+                        "round ceiling {round_hard} reached; a commit row runs a short hand-off and opens no row after it"
+                    ),
+                );
             }
             self.queue.complete(id, said)?;
             return Ok(RowStep::Ran(id));
