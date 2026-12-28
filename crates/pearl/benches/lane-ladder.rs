@@ -52,6 +52,16 @@ const REPEATS: usize = 5;
 /// is where the spread was wider than the gap the rung is judged against.
 const SOLO_REPEATS: usize = 3;
 
+/// Passes the 8 line rung keeps: typing eight lines' worth of draft with the
+/// fleet in flight is the widest reading the ladder has, so it takes more
+/// passes than the rest before its median is a number to budget from.
+const L8_REPEATS: usize = 9;
+
+/// Rounds of the typing key class inside one pass, each on a fresh draft. One
+/// round is 200 keystrokes and a p99 read off 200 is already a thin sample;
+/// pooling the rounds puts several of them behind one number.
+const TYPE_ROUNDS: usize = 3;
+
 /// The spread a fleet rung has to come in under before its median is read as
 /// the number a budget can be set against.
 const SPREAD_TARGET_PCT: f64 = 15.0;
@@ -106,8 +116,15 @@ fn main() {
         .map(|n| n.get())
         .unwrap_or(1);
     let repeats = repeats();
+    // The run is as long as its longest rung: l8 takes more passes than the
+    // rest, and the outer loop must not cut it short at `REPEATS`.
+    let passes = LANES
+        .iter()
+        .map(|lanes| passes_for(*lanes, repeats))
+        .max()
+        .unwrap_or(repeats);
     println!(
-        "# lane ladder: host={} cores={cores} frames={FRAMES} repeats={repeats}",
+        "# lane ladder: host={} cores={cores} frames={FRAMES} repeats={passes}",
         std::env::consts::OS
     );
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -128,7 +145,7 @@ fn main() {
         "ran"
     );
     let mut readings = Vec::new();
-    for pass in 0..repeats {
+    for pass in 0..passes {
         for lanes in LANES {
             let want = passes_for(lanes, repeats);
             if pass >= want {
@@ -155,10 +172,13 @@ fn main() {
 }
 
 /// Passes a rung takes: the fleet gets the whole run, the one-line rung keeps
-/// [`SOLO_REPEATS`] of it.
+/// [`SOLO_REPEATS`] of it, and the 8 line rung — the rung whose type reading
+/// was the width of the band it had to be judged in — takes [`L8_REPEATS`].
 fn passes_for(lanes: usize, repeats: usize) -> usize {
     if lanes == 1 {
         repeats.min(SOLO_REPEATS).max(1)
+    } else if lanes >= 8 {
+        repeats.max(L8_REPEATS)
     } else {
         repeats.max(1)
     }
@@ -305,13 +325,18 @@ fn measure(rt: &tokio::runtime::Handle, lanes: usize) -> Reading {
     // frame it asks for. The draft is opened here rather than with a key so
     // the number is the typing, not the mode change. `j` moves a cursor and
     // has nothing behind it; this one lays a draft out again at the caret.
-    app.mode = pearl_ui::Mode::Input(pearl_ui::Input::new(pearl_ui::InputKind::Append, ""));
+    // Rounds of the same key class, each on a fresh draft: a draft that only
+    // grows would fold one long row for the late keystrokes and one short row
+    // for the early ones, so the round resets it and the samples are pooled.
     let mut typed = Vec::new();
-    for _ in 0..TYPED {
-        let pressed = Instant::now();
-        app.handle_key(key(crossterm::event::KeyCode::Char(WIDE)));
-        let _ = screen(&app, 140, 32);
-        typed.push(nanos(pressed));
+    for _ in 0..TYPE_ROUNDS {
+        app.mode = pearl_ui::Mode::Input(pearl_ui::Input::new(pearl_ui::InputKind::Append, ""));
+        for _ in 0..TYPED {
+            let pressed = Instant::now();
+            app.handle_key(key(crossterm::event::KeyCode::Char(WIDE)));
+            let _ = screen(&app, 140, 32);
+            typed.push(nanos(pressed));
+        }
     }
     let (typed_p50, typed_p99) = percentiles(&typed);
     let ran = rt.block_on(work).map_err(|e| e.to_string()).and_then(|r| r);
