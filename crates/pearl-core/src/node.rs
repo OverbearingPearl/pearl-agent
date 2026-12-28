@@ -512,6 +512,12 @@ pub struct Node {
     /// number inherits it, so one chain can be capped.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub dispatch_round: u32,
+    /// How many rows this dispatch batch intended to place. A member that
+    /// never reached the queue -- a failed placement or a row the human
+    /// deleted -- is reported against this count instead of vanishing. Zero
+    /// means unknown, as on batches built before the count existed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub dispatch_expected: u32,
     /// The row on another line whose answer this row was opened to carry: a
     /// pointer, not a copy. The source row keeps its own line, its answer and
     /// its worktree, and `context_tasks` follows this link so the carrier can
@@ -616,6 +622,7 @@ impl Node {
             dispatch_continuation: false,
             dispatch_continued: false,
             dispatch_round: 0,
+            dispatch_expected: 0,
             oneshot: None,
             carried_from: None,
             carried_rev: None,

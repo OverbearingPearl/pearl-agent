@@ -305,6 +305,11 @@ fn given_a_single_submodule_move_when_it_settles_then_the_default_baseline_conti
     assert_eq!(q.line_of(id), Some(tokenizer));
     assert_eq!(q.get(id).unwrap().dispatch_group, Some(group));
     assert_eq!(q.get(id).unwrap().dispatch_origin, Some(default));
+    assert_eq!(
+        q.get(id).unwrap().dispatch_expected,
+        1,
+        "a single move did not record its one-member batch"
+    );
 
     settle(&q, id);
     let opened = q.coordinate_dispatches();
@@ -313,6 +318,11 @@ fn given_a_single_submodule_move_when_it_settles_then_the_default_baseline_conti
     assert_eq!(row.line, Some(default));
     assert_eq!(row.opened_after, Some(id));
     assert!(row.title.contains("tokenizer"), "{}", row.title);
+    assert!(
+        row.notices.is_empty(),
+        "a healthy single move raised a batch-health alert: {:?}",
+        row.notices
+    );
 }
 
 #[test]
@@ -763,5 +773,95 @@ fn given_a_continuation_when_its_title_is_read_then_it_names_the_line_s_boundary
     assert!(
         title.contains("next block"),
         "the continuation did not say how another round is asked for: {title}"
+    );
+}
+
+#[test]
+fn given_a_healthy_fan_out_when_coordinated_then_no_health_alert_is_recorded() {
+    let (q, _default, _tokenizer, _parser, _parent, a, b) = fanned_out();
+    let group = q.get(a).unwrap().dispatch_group.unwrap();
+    q.set_dispatch_expected(group, 2);
+    settle(&q, a);
+    settle(&q, b);
+
+    let continuation = q.coordinate_dispatches()[0];
+    let row = q.get(continuation).unwrap();
+    assert!(!row.title.contains("Batch health"), "{}", row.title);
+    assert!(row.notices.is_empty(), "{:?}", row.notices);
+}
+
+#[test]
+fn given_a_failed_member_when_the_batch_settled_then_the_continuation_reports_it() {
+    let (q, _default, _tokenizer, _parser, _parent, a, b) = fanned_out();
+    let group = q.get(a).unwrap().dispatch_group.unwrap();
+    q.set_dispatch_expected(group, 2);
+    settle(&q, a);
+    q.start(b).unwrap();
+    q.fail(b, "boom").unwrap();
+
+    let continuation = q.coordinate_dispatches()[0];
+    let row = q.get(continuation).unwrap();
+    assert!(
+        row.notices
+            .iter()
+            .any(|said| said.contains("dispatch batch: 1 done, 1 failed of 2 member(s)")),
+        "the failed member was not reported: {:?}",
+        row.notices
+    );
+    assert!(
+        row.title.contains("1 failed of 2 member(s)"),
+        "the continuation never told the model a member failed: {}",
+        row.title
+    );
+}
+
+#[test]
+fn given_a_batch_expecting_more_rows_than_it_placed_when_settled_then_the_gap_is_reported() {
+    let (q, _default, _tokenizer, _parser, _parent, a, b) = fanned_out();
+    let group = q.get(a).unwrap().dispatch_group.unwrap();
+    // Three submodules were named, but only two rows reached the queue: the
+    // third placement failed during fan-out.
+    q.set_dispatch_expected(group, 3);
+    settle(&q, a);
+    settle(&q, b);
+
+    let continuation = q.coordinate_dispatches()[0];
+    let row = q.get(continuation).unwrap();
+    assert!(
+        row.notices
+            .iter()
+            .any(|said| said.contains("dispatch batch: 2 done, 1 missing of 3 member(s)")),
+        "the unplaced member vanished silently: {:?}",
+        row.notices
+    );
+    assert!(
+        row.title.contains("1 missing of 3 member(s)"),
+        "the continuation never told the model a member was missing: {}",
+        row.title
+    );
+}
+
+#[test]
+fn given_a_member_deleted_before_coordination_when_the_batch_settled_then_the_gap_is_reported() {
+    let (q, _default, _tokenizer, _parser, _parent, a, b) = fanned_out();
+    let group = q.get(a).unwrap().dispatch_group.unwrap();
+    q.set_dispatch_expected(group, 2);
+    settle(&q, a);
+    settle(&q, b);
+    q.withdraw(b).unwrap();
+
+    let opened = q.coordinate_dispatches();
+    assert_eq!(
+        opened.len(),
+        1,
+        "the surviving member did not complete the batch"
+    );
+    let row = q.get(opened[0]).unwrap();
+    assert!(
+        row.notices
+            .iter()
+            .any(|said| said.contains("dispatch batch: 1 done, 1 missing of 2 member(s)")),
+        "the deleted member vanished silently: {:?}",
+        row.notices
     );
 }

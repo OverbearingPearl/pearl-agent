@@ -3009,6 +3009,10 @@ impl<P: Provider + Sync> Runner<P> {
                         Err(e) => missed.push(format!("{name}: {e}")),
                     }
                 }
+                // The batch records how many rows it meant to place, counting
+                // one whose placement failed: the continuation can then report
+                // the gap instead of silently dropping that submodule.
+                self.queue.set_dispatch_expected(group, hits.len() as u32);
                 self.queue.start(id)?;
                 let mut said = format!(
                     "split into {} submodule lines: {}",

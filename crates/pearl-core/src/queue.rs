@@ -1059,6 +1059,7 @@ impl Queue {
         node.dispatch_origin = Some(origin);
         node.dispatch_continuation = false;
         node.dispatch_continued = false;
+        node.dispatch_expected = 1;
         tree.place_on_line_tail(id, line);
         Ok(group)
     }
@@ -1264,6 +1265,40 @@ impl Queue {
         }
         let (id, events) = tree.place(request, position, Landing::Free)?;
         Ok((id, true, events))
+    }
+
+    /// Record how many rows a dispatch batch intended to place. Every member
+    /// of `group` carries the count, so a member that never reached the queue
+    /// (a failed placement or a row the human deleted) is reported against it
+    /// instead of vanishing. A continuation is never counted as a member.
+    pub fn set_dispatch_expected(&self, group: NodeId, count: u32) {
+        let mut tree = self.tree();
+        let members: Vec<NodeId> = tree
+            .order
+            .iter()
+            .copied()
+            .filter(|id| {
+                tree.nodes.get(id).is_some_and(|node| {
+                    !node.dispatch_continuation && node.dispatch_group == Some(group)
+                })
+            })
+            .collect();
+        if members.is_empty() {
+            return;
+        }
+        let mut changed = false;
+        for id in members {
+            if let Some(node) = tree.nodes.get_mut(&id) {
+                if node.dispatch_expected != count {
+                    node.dispatch_expected = count;
+                    Tree::mark_node_changed(node);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            tree.mark_list_changed();
+        }
     }
 
     /// Open the one continuation the origin line owes after a dispatch batch
@@ -2977,8 +3012,67 @@ impl Tree {
                 .collect();
             lines.sort();
             lines.dedup();
+            // A batch can lose a member before its continuation opens: a row
+            // the human deleted, or a placement that failed during fan-out.
+            // The expected count is the batch's own record of how many rows it
+            // meant to place, so the gap is named rather than silently dropped.
+            let expected = members
+                .iter()
+                .filter_map(|id| self.nodes.get(id).map(|node| node.dispatch_expected))
+                .max()
+                .unwrap_or(0);
+            let done = members
+                .iter()
+                .filter(|id| {
+                    self.nodes
+                        .get(id)
+                        .is_some_and(|node| node.state == NodeState::Done)
+                })
+                .count();
+            let failed = members
+                .iter()
+                .filter(|id| {
+                    self.nodes
+                        .get(id)
+                        .is_some_and(|node| node.state == NodeState::Failed)
+                })
+                .count();
+            let cancelled = members
+                .iter()
+                .filter(|id| {
+                    self.nodes
+                        .get(id)
+                        .is_some_and(|node| node.state == NodeState::Cancelled)
+                })
+                .count();
+            let missing = expected.saturating_sub(members.len() as u32);
+            let health = (failed > 0 || cancelled > 0 || missing > 0).then(|| {
+                let mut parts = vec![format!("{done} done")];
+                if failed > 0 {
+                    parts.push(format!("{failed} failed"));
+                }
+                if cancelled > 0 {
+                    parts.push(format!("{cancelled} cancelled"));
+                }
+                if missing > 0 {
+                    parts.push(format!("{missing} missing"));
+                }
+                let counts = parts.join(", ");
+                if expected > 0 {
+                    format!("{counts} of {expected} member(s)")
+                } else {
+                    counts
+                }
+            });
             let id = NodeId::new();
-            let mut node = Node::new(id, Some(origin), continuation_title(&base, &lines));
+            let mut title = continuation_title(&base, &lines);
+            if let Some(health) = &health {
+                // The continuation's title is also its task text: naming a
+                // short batch here is the only way the model learns that a
+                // member it cannot read never made it into the queue.
+                title.push_str(&format!(" Batch health: {health}."));
+            }
+            let mut node = Node::new(id, Some(origin), title);
             node.key = Some(key);
             node.opened_after = anchor;
             node.dispatch_group = Some(group);
@@ -2991,6 +3085,9 @@ impl Tree {
             self.insert_built(node, position);
             if anchor_on_origin.is_none() {
                 self.place_on_line_tail(id, origin);
+            }
+            if let Some(health) = health {
+                let _ = self.notice_at(id, "", 0, format!("dispatch batch: {health}"), true);
             }
             for member in members {
                 if let Some(node) = self.nodes.get_mut(&member) {
