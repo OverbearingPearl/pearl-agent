@@ -995,3 +995,61 @@ async fn given_a_merge_row_waiting_when_the_workline_commits_again_then_the_one_
     );
     std::fs::remove_dir_all(&path_b).ok();
 }
+
+#[rstest]
+#[tokio::test]
+async fn given_a_merge_that_failed_on_the_branch_tip_when_the_sweep_runs_then_it_does_not_open_another_row()
+ {
+    let dir = repo();
+    let mut runner = runner(&dir, Slow::default());
+    let queue = runner.queue.clone();
+    let repo_text = dir.path().to_string_lossy().to_string();
+    let head = pearl_git::worktree::head_sha(dir.path()).unwrap_or_default();
+    queue.set_default_line(&repo_text, &repo_text, "main", &head);
+    let path_b = worktree(&dir, "line-b");
+    let line_b = queue.add_line(pearl_core::Line::workline(
+        "line-b",
+        &repo_text,
+        path_b.to_string_lossy(),
+        "line-b",
+        &head,
+    ));
+    // The workline changes a.txt and the baseline checkout has its own
+    // uncommitted change to the same file, so git refuses the merge until a
+    // human settles that file.
+    std::fs::write(path_b.join("a.txt"), "line work\n").unwrap();
+    pearl_git::testkit::git(&path_b, &["add", "a.txt"]);
+    pearl_git::testkit::git(&path_b, &["commit", "-qm", "line work"]);
+    std::fs::write(dir.path().join("a.txt"), "uncommitted main work\n").unwrap();
+
+    // The first drain's sweep opens the merge row; the second drain runs it
+    // and the merge fails. The sweep after that failure must leave the same
+    // dead end alone.
+    runner.run_lanes(1).await.unwrap();
+    runner.run_lanes(1).await.unwrap();
+
+    let rows: Vec<_> = queue
+        .all_nodes()
+        .into_iter()
+        .filter(|node| node.merge_of == Some(line_b))
+        .collect();
+    assert_eq!(
+        rows.len(),
+        1,
+        "the sweep reopened the failed merge: {:?}",
+        rows.iter()
+            .map(|node| (&node.state, &node.error))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(rows[0].state, NodeState::Failed);
+
+    // A new commit moves the branch tip; the sweep may ask again for it.
+    std::fs::write(path_b.join("c.txt"), "more work\n").unwrap();
+    pearl_git::testkit::git(&path_b, &["add", "c.txt"]);
+    pearl_git::testkit::git(&path_b, &["commit", "-qm", "more work"]);
+    assert_eq!(
+        pearl_runner::sweep_merge_requests(&queue),
+        1,
+        "a moved branch tip was not asked for again"
+    );
+}

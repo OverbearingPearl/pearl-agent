@@ -2323,6 +2323,9 @@ impl<P: Provider + Sync> Runner<P> {
         // stopped on.
         let landing = pearl_git::worktree::branch_head_sha(&main_root, &line.branch)
             .filter(|sha| !sha.is_empty());
+        if let Some(sha) = landing.as_deref() {
+            self.queue.mark_merge_head(id, sha.to_string());
+        }
         let short: String = landing
             .as_deref()
             .map(|sha| sha.chars().take(7).collect())
@@ -4523,6 +4526,12 @@ pub fn sweep_merge_requests(queue: &Queue) -> usize {
             continue;
         };
         if pearl_git::worktree::branch_commits_ahead(repo, &base, &line.branch) == 0 {
+            continue;
+        }
+        let Some(head) = pearl_git::worktree::branch_head_sha(repo, &line.branch) else {
+            continue;
+        };
+        if queue.merge_failed_at(line.id, &head) {
             continue;
         }
         if queue.request_merge(line.id) {

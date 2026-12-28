@@ -1938,6 +1938,35 @@ impl Queue {
         }
     }
 
+    /// Record the source branch tip a merge row is about to merge, so a
+    /// failure stays pinned to the commit that failed.
+    pub fn mark_merge_head(&self, row: NodeId, head: String) {
+        let mut tree = self.tree();
+        let Some(node) = tree.nodes.get_mut(&row) else {
+            return;
+        };
+        if node.merge_of.is_none() || node.merge_head.as_deref() == Some(head.as_str()) {
+            return;
+        }
+        node.merge_head = Some(head);
+        Tree::mark_node_changed(node);
+        tree.mark_list_changed();
+    }
+
+    /// Whether the newest merge row for `line` failed on the same branch tip
+    /// `head`. The sweep leaves a failed merge alone until the workline moves
+    /// or the human drops the row, instead of opening another row every tick.
+    pub fn merge_failed_at(&self, line: NodeId, head: &str) -> bool {
+        let tree = self.tree();
+        tree.nodes
+            .values()
+            .filter(|node| node.merge_of == Some(line))
+            .max_by_key(|node| node.serial)
+            .is_some_and(|node| {
+                node.state == NodeState::Failed && node.merge_head.as_deref() == Some(head)
+            })
+    }
+
     /// Open the row after a row, on the same line. The new row is a fresh
     /// work item: its dispatch lineage starts empty, so a genuinely new next
     /// move may route to a line an earlier round used. The runner's structural

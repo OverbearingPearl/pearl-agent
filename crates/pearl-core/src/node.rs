@@ -556,6 +556,11 @@ pub struct Node {
     /// How many resolve or commit rows this merge row has opened so far.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub merge_attempts: u32,
+    /// The source branch tip the merge row last ran against. A failed merge
+    /// records it so the periodic sweep does not open a fresh row for the
+    /// same dead end; a new commit moves the tip and lets the sweep ask again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_head: Option<String>,
     /// A checkout this row works in instead of its line's worktree. Pearl sets
     /// this on a merge resolve row whose merge sits in another checkout, such
     /// as a submodule's own repository.
@@ -643,6 +648,7 @@ impl Node {
             resolve: false,
             merge_of: None,
             merge_attempts: 0,
+            merge_head: None,
             workspace: None,
             held: false,
             uncommitted: Vec::new(),
