@@ -1539,6 +1539,85 @@ impl<P: Provider + Sync> Runner<P> {
         Ok(())
     }
 
+    /// What the harness says when the model calls `kind` on a row with no human
+    /// to answer it: a oneshot or aggressive row decides for itself, and the
+    /// notice records the question it answered.
+    fn self_answered(
+        &mut self,
+        id: NodeId,
+        rounds: usize,
+        kind: &str,
+        gist: &str,
+        lead: &str,
+        rest: &str,
+    ) -> String {
+        if !gist.trim().is_empty() {
+            let _ = self.noticed(
+                id,
+                rounds,
+                format!("{kind} (self-answered): {}", pearl_core::one_line(gist)),
+            );
+        }
+        let mode = if self.row_oneshot.is_some() {
+            "a oneshot"
+        } else {
+            "an aggressive"
+        };
+        format!("{kind}: {lead}{mode} row{rest}")
+    }
+
+    /// Record one answered call in the log and hand its result back to the
+    /// wire: the seq is keyed to the call id, and the message the model reads
+    /// is the answer, shortened when it is a tool's reading.
+    fn answer_call(
+        &mut self,
+        call: &str,
+        said: String,
+        seqs: &mut HashMap<String, u64>,
+        shortened: bool,
+    ) -> std::result::Result<ChatMessage, RunnerError> {
+        let seq = self.store.append_answered(call.to_string(), said.clone())?;
+        seqs.insert(call.to_string(), seq);
+        let content = if shortened {
+            truncate_output(&said)
+        } else {
+            said
+        };
+        Ok(ChatMessage::tool_result(call.to_string(), content))
+    }
+
+    /// Open the row a sync left behind ahead of this one on the row's own line
+    /// and return it, so the caller can defer to it. A oneshot row settles
+    /// inside itself and opens no row ahead of it: the sync is undone and the
+    /// row is told why. `None` means nothing was queued and the row runs on the
+    /// line as it stands.
+    fn open_ahead_of_sync(
+        &mut self,
+        id: NodeId,
+        worktree: &Path,
+        title: String,
+        queued: String,
+        oneshot: String,
+        refused: String,
+    ) -> Option<NodeId> {
+        if self.row_oneshot.is_some() {
+            let _ = pearl_git::worktree::abort_merge(worktree);
+            let _ = self.queue.notice_topic(id, 0, oneshot);
+            return None;
+        }
+        match self.queue.resolve_before(id, title) {
+            Ok(row) => {
+                let _ = self.queue.notice_topic(id, 0, queued);
+                Some(row)
+            }
+            Err(_) => {
+                let _ = pearl_git::worktree::abort_merge(worktree);
+                let _ = self.queue.notice_topic(id, 0, refused);
+                None
+            }
+        }
+    }
+
     async fn step_task(&mut self, id: NodeId) -> Result<RowStep, RunnerError> {
         let mut line = self.queue.line_of(id).and_then(|lid| self.queue.line(lid));
         let workspace = self.queue.get(id).and_then(|node| node.workspace);
@@ -1862,73 +1941,29 @@ impl<P: Provider + Sync> Runner<P> {
                 match pearl_git::worktree::sync_from_main(&worktree, &main_root) {
                     Ok(pearl_git::worktree::SyncOutcome::Conflicts(paths)) => {
                         let list = paths.join(", ");
-                        if self.row_oneshot.is_some() {
-                            // A oneshot row settles inside itself and opens no
-                            // row ahead of it: undo the sync and say why.
-                            let _ = pearl_git::worktree::abort_merge(&worktree);
-                            let _ = self.queue.notice_topic(
-                                id,
-                                0,
-                                format!("git: {list} conflicts with the current commit; a oneshot row opens no resolve row"),
-                            );
-                        } else {
-                            match self
-                                .queue
-                                .resolve_before(id, format!("Resolve merge conflicts: {list}"))
-                            {
-                                Ok(row) => {
-                                    let _ = self.queue.notice_topic(
-                                        id,
-                                        0,
-                                        format!("git: {list} conflicts with the current commit; a resolve row runs first"),
-                                    );
-                                    return Ok(RowStep::Deferred(row));
-                                }
-                                Err(_) => {
-                                    let _ = pearl_git::worktree::abort_merge(&worktree);
-                                    let _ = self.queue.notice_topic(
-                                        id,
-                                        0,
-                                        format!(
-                                            "git: conflicts in {list} could not be queued for a resolve"
-                                        ),
-                                    );
-                                }
-                            }
+                        if let Some(row) = self.open_ahead_of_sync(
+                            id,
+                            &worktree,
+                            format!("Resolve merge conflicts: {list}"),
+                            format!("git: {list} conflicts with the current commit; a resolve row runs first"),
+                            format!("git: {list} conflicts with the current commit; a oneshot row opens no resolve row"),
+                            format!("git: conflicts in {list} could not be queued for a resolve"),
+                        ) {
+                            return Ok(RowStep::Deferred(row));
                         }
                     }
                     Ok(pearl_git::worktree::SyncOutcome::NeedsCommit) => {
                         // A merge left resolved but uncommitted needs the
                         // commit tool before this row can run on top of it.
-                        if self.row_oneshot.is_some() {
-                            let _ = pearl_git::worktree::abort_merge(&worktree);
-                            let _ = self.queue.notice_topic(
-                                id,
-                                0,
-                                "git: the line's merge is resolved but not committed; a oneshot row opens no commit row",
-                            );
-                        } else {
-                            match self.queue.resolve_before(
-                                id,
-                                "Commit the resolved merge with the commit tool",
-                            ) {
-                                Ok(row) => {
-                                    let _ = self.queue.notice_topic(
-                                        id,
-                                        0,
-                                        "git: the line's merge is resolved but not committed; a commit row runs first",
-                                    );
-                                    return Ok(RowStep::Deferred(row));
-                                }
-                                Err(_) => {
-                                    let _ = pearl_git::worktree::abort_merge(&worktree);
-                                    let _ = self.queue.notice_topic(
-                                        id,
-                                        0,
-                                        "git: the resolved merge could not be queued for a commit",
-                                    );
-                                }
-                            }
+                        if let Some(row) = self.open_ahead_of_sync(
+                            id,
+                            &worktree,
+                            String::from("Commit the resolved merge with the commit tool"),
+                            String::from("git: the line's merge is resolved but not committed; a commit row runs first"),
+                            String::from("git: the line's merge is resolved but not committed; a oneshot row opens no commit row"),
+                            String::from("git: the resolved merge could not be queued for a commit"),
+                        ) {
+                            return Ok(RowStep::Deferred(row));
                         }
                     }
                     Ok(_) => {}
@@ -2317,27 +2352,18 @@ impl<P: Provider + Sync> Runner<P> {
                         .unwrap_or("")
                         .to_string();
                     let said = if self.runs_without_a_human() {
-                        if !question.trim().is_empty() {
-                            let _ = self.noticed(
-                                id,
-                                rounds,
-                                format!("ask (self-answered): {}", pearl_core::one_line(&question)),
-                            );
-                        }
-                        let mode = if self.row_oneshot.is_some() {
-                            "a oneshot"
-                        } else {
-                            "an aggressive"
-                        };
-                        format!(
-                            "ask: this is {mode} row with no human to ask: decide for yourself from what you have and keep going"
+                        self.self_answered(
+                            id,
+                            rounds,
+                            "ask",
+                            &question,
+                            "this is ",
+                            " with no human to ask: decide for yourself from what you have and keep going",
                         )
                     } else {
                         self.wait_for_human(id, &question, "waiting for you").await
                     };
-                    let seq = self.store.append_answered(call.id.clone(), said.clone())?;
-                    seqs.insert(call.id.clone(), seq);
-                    tool_results[at] = Some(ChatMessage::tool_result(call.id.clone(), said));
+                    tool_results[at] = Some(self.answer_call(&call.id, said, &mut seqs, false)?);
                 }
                 for (at, call) in completion
                     .tool_calls
@@ -2354,23 +2380,13 @@ impl<P: Provider + Sync> Runner<P> {
                         .unwrap_or("the pixels matter to this task")
                         .to_string();
                     let said = if self.runs_without_a_human() {
-                        if !reason.trim().is_empty() {
-                            let _ = self.noticed(
-                                id,
-                                rounds,
-                                format!(
-                                    "request_image (self-answered): {}",
-                                    pearl_core::one_line(&reason)
-                                ),
-                            );
-                        }
-                        let mode = if self.row_oneshot.is_some() {
-                            "a oneshot"
-                        } else {
-                            "an aggressive"
-                        };
-                        format!(
-                            "request_image: no picture can be attached to {mode} row: proceed with what you have and name the missing picture if it matters"
+                        self.self_answered(
+                            id,
+                            rounds,
+                            "request_image",
+                            &reason,
+                            "no picture can be attached to ",
+                            ": proceed with what you have and name the missing picture if it matters",
                         )
                     } else {
                         let question = format!(
@@ -2379,9 +2395,7 @@ impl<P: Provider + Sync> Runner<P> {
                         self.wait_for_human(id, &question, "waiting for a picture")
                             .await
                     };
-                    let seq = self.store.append_answered(call.id.clone(), said.clone())?;
-                    seqs.insert(call.id.clone(), seq);
-                    tool_results[at] = Some(ChatMessage::tool_result(call.id.clone(), said));
+                    tool_results[at] = Some(self.answer_call(&call.id, said, &mut seqs, false)?);
                 }
                 for (at, call) in completion
                     .tool_calls
@@ -2396,12 +2410,7 @@ impl<P: Provider + Sync> Runner<P> {
                         Some(read) => read(part).unwrap_or_else(|why| format!("surface: {why}")),
                         None => String::from("surface: no live surface is attached to this launch"),
                     };
-                    let seq = self.store.append_answered(call.id.clone(), said.clone())?;
-                    seqs.insert(call.id.clone(), seq);
-                    tool_results[at] = Some(ChatMessage::tool_result(
-                        call.id.clone(),
-                        truncate_output(&said),
-                    ));
+                    tool_results[at] = Some(self.answer_call(&call.id, said, &mut seqs, true)?);
                 }
                 // A skill is the loop's own move too: the ground lists names
                 // only, and the body is read from the tree or pearl's home
@@ -2427,12 +2436,7 @@ impl<P: Provider + Sync> Runner<P> {
                             .unwrap_or("")
                             .to_string();
                         let said = pearl_skills::answer(&root, &name);
-                        let seq = self.store.append_answered(call.id.clone(), said.clone())?;
-                        seqs.insert(call.id.clone(), seq);
-                        tool_results[at] = Some(ChatMessage::tool_result(
-                            call.id.clone(),
-                            truncate_output(&said),
-                        ));
+                        tool_results[at] = Some(self.answer_call(&call.id, said, &mut seqs, true)?);
                     }
                 }
                 {

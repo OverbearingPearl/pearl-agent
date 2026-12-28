@@ -1481,6 +1481,25 @@ compile against the pinned pearl-text / pearl-vim / pearl-emacs revisions (11
 E0308 errors on `Keymap` and `Input` arms), so the workspace test build is
 already broken here.
 
+### One sync, one self-answer and one answered call in `step_task`
+
+`step_task` spelled the resolve-or-commit sync branch out twice — the oneshot
+abort, the notice and the `resolve_before` outcome each time — so that branch is
+now one `open_ahead_of_sync` helper that either opens the row ahead and tells
+the caller to defer to it or undoes the sync and says why. The two
+self-answered tool notices (oneshot and aggressive rows answering their own
+question) are one `self_answered(kind, gist, lead, rest)`, which picks `a
+oneshot` / `an aggressive` from `row_oneshot` instead of repeating the match at
+each site. And the six answered-call sites each appended to the log, keyed the
+seq by call id and shortened the tool reading by hand; they are one
+`answer_call(&call.id, said, &mut seqs, shortened)`.
+
+Measured on this tip: `make size` 151 files / 62,061 significant lines (was
+151 / 62,069) — eight significant lines saved, `runner.rs` 3,405 (was 3,413);
+`make test` 1,065 passed / 0 skipped in 13.659 s with `cargo nextest`;
+`make lint` 0 warnings with `surface_feed_publish` 17,416.0 against 16,553.3
+(+5%) over its ceiling on this host and every other budget under its own.
+
 ### One `pearl-text` in the lock, so the workspace test build stands again
 
 The break above was never in `keys.rs`. `pearl-tui` asked for `pearl-text` by
