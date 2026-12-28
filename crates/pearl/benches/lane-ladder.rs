@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use pearl_core::{Line, Position, Queue, Request};
+use pearl_core::{Line, Position, Queue, Request, RowsShown};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Provider, ProviderError};
 use pearl_runner::{Policy, Runner};
@@ -110,6 +110,27 @@ fn measure(rt: &tokio::runtime::Handle, lanes: usize) {
         idle.push(nanos(started));
     }
     let (idle_p50, idle_p99) = percentiles(&idle);
+    // The draw's lines read, split: `view.lines()` clones every line out of
+    // the tree and `shown_lines_in` walks the fence for the scope. Timed in
+    // one view pass so neither number pays for the lock or the rows.
+    let mut read_lines = Vec::new();
+    let mut read_shown = Vec::new();
+    for _ in 0..IDLE {
+        let (lines_ns, shown_ns) = queue.with_view_rows(|view| {
+            let started = Instant::now();
+            let lines = view.lines();
+            std::hint::black_box(&lines);
+            let lines_ns = nanos(started);
+            let started = Instant::now();
+            let shown = view.shown_lines_in(RowsShown::All);
+            std::hint::black_box(&shown);
+            (lines_ns, nanos(started))
+        });
+        read_lines.push(lines_ns);
+        read_shown.push(shown_ns);
+    }
+    let (lines_p50, lines_p99) = percentiles(&read_lines);
+    let (shown_p50, shown_p99) = percentiles(&read_shown);
     let done = Arc::new(AtomicBool::new(false));
     let flag = done.clone();
     let work = rt.spawn(async move {
@@ -170,6 +191,13 @@ fn measure(rt: &tokio::runtime::Handle, lanes: usize) {
         ms(press_p99),
         ms(drawn_p50),
         ms(drawn_p99),
+    );
+    println!(
+        "   view.lines {:.3}/{:.3} ms   shown_lines_in {:.3}/{:.3} ms",
+        ms(lines_p50),
+        ms(lines_p99),
+        ms(shown_p50),
+        ms(shown_p99),
     );
     report(&format!("lane_frame_time_l{lanes}"), frame_p99);
     report(&format!("lane_key_to_screen_l{lanes}"), key_p99);
