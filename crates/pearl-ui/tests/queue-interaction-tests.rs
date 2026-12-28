@@ -942,8 +942,7 @@ fn a_wide_flash_glyph_clears_the_cell_it_covers() {
 fn an_unbound_default_line_does_not_show_an_empty_branch_or_pending_worktree() {
     let mut app = App::new(Queue::new());
     app.handle_key(key(KeyCode::Char('a')));
-    type_text(&mut app, "work");
-    app.handle_key(key(KeyCode::Enter));
+    typed_enter(&mut app, "work");
 
     let banner = app.line_banner().expect("the default line has a banner");
     assert!(banner.contains("⑂ line:main"), "missing line: {banner}");
@@ -1019,8 +1018,7 @@ fn a_refused_config_line_keeps_its_words_for_a_retry() {
     let mut app = App::new(Queue::new()).with_settings(settings.clone());
 
     app.handle_key(key(KeyCode::Char(':')));
-    type_text(&mut app, "model");
-    app.handle_key(key(KeyCode::Enter));
+    typed_enter(&mut app, "model");
 
     let Mode::Input(input) = &app.mode else {
         panic!("the refused config line was dropped");
@@ -1035,8 +1033,7 @@ fn a_refused_config_line_keeps_its_words_for_a_retry() {
         matches!(&app.mode, Mode::Input(input) if input.focused && input.draft.text() == "model"),
         "Enter did not return to the kept config line"
     );
-    type_text(&mut app, " deepseek-reasoner");
-    app.handle_key(key(KeyCode::Enter));
+    typed_enter(&mut app, " deepseek-reasoner");
     assert_eq!(settings.model(), "deepseek-reasoner");
 }
 
@@ -1045,8 +1042,7 @@ fn a_refused_scope_path_keeps_its_words_for_a_retry() {
     let mut app = App::new(Queue::new());
 
     app.handle_key(key(KeyCode::Char('X')));
-    type_text(&mut app, "../outside");
-    app.handle_key(key(KeyCode::Enter));
+    typed_enter(&mut app, "../outside");
 
     let Mode::Input(input) = &app.mode else {
         panic!("the refused scope path was dropped");
@@ -1068,8 +1064,7 @@ fn a_refused_model_id_keeps_its_words_for_a_retry() {
         "",
     ));
 
-    type_text(&mut app, "two words");
-    app.handle_key(key(KeyCode::Enter));
+    typed_enter(&mut app, "two words");
 
     let Mode::Input(input) = &app.mode else {
         panic!("the refused model id was dropped");
@@ -1457,6 +1452,13 @@ fn type_text(app: &mut App, text: &str) {
     }
 }
 
+/// Types `text` into the open draft and presses Enter, the two calls every
+/// submit-then-read story makes.
+fn typed_enter(app: &mut App, text: &str) {
+    type_text(app, text);
+    app.handle_key(key(KeyCode::Enter));
+}
+
 fn two_line_app() -> (
     App,
     pearl_core::NodeId,
@@ -1549,8 +1551,7 @@ fn a_task_added_while_watching_running_lines_stays_visible() {
     assert_eq!(app.line_view.as_str(), "running lines");
 
     app.handle_key(key(KeyCode::Char('a')));
-    type_text(&mut app, "fix vendored/tks/src/lib.rs");
-    app.handle_key(key(KeyCode::Enter));
+    typed_enter(&mut app, "fix vendored/tks/src/lib.rs");
 
     let placed = app
         .queue
@@ -1588,8 +1589,7 @@ fn selecting_an_empty_line_aims_new_tasks_and_new_forks_at_it() {
     );
 
     app.handle_key(key(KeyCode::Char('a')));
-    type_text(&mut app, "runs in the submodule");
-    app.handle_key(key(KeyCode::Enter));
+    typed_enter(&mut app, "runs in the submodule");
     let placed = app
         .queue
         .view()
@@ -1645,8 +1645,7 @@ fn selecting_an_empty_line_shows_it_in_the_all_lines_view() {
     );
 
     app.handle_key(key(KeyCode::Char('a')));
-    type_text(&mut app, "next on the empty line");
-    app.handle_key(key(KeyCode::Enter));
+    typed_enter(&mut app, "next on the empty line");
     let placed = app
         .queue
         .view()
@@ -1771,8 +1770,7 @@ fn s_steers_a_paused_row_instead_of_refusing_it() {
         "s did not open a steer draft for the paused row: {:?}",
         app.notice
     );
-    type_text(&mut app, "also handle errors");
-    app.handle_key(key(KeyCode::Enter));
+    typed_enter(&mut app, "also handle errors");
 
     let node = app.queue.get(id).expect("paused row");
     assert_eq!(node.state, pearl_core::NodeState::Paused);
@@ -2230,8 +2228,7 @@ fn a_running_row_without_an_explicit_line_still_takes_the_new_task() {
     let mut app = App::new(queue);
 
     app.handle_key(key(KeyCode::Char('a')));
-    type_text(&mut app, "parallel work");
-    app.handle_key(key(KeyCode::Enter));
+    typed_enter(&mut app, "parallel work");
 
     // The row names no line, so the cursor's line is the default baseline,
     // and a baseline takes no human row: the task gets a workline forked
@@ -2310,8 +2307,7 @@ fn a_blank_task_does_not_fork_a_busy_line(#[case] command: char, #[case] verb: &
     let mut app = App::new(queue);
 
     app.handle_key(key(KeyCode::Char(command)));
-    type_text(&mut app, "   ");
-    app.handle_key(key(KeyCode::Enter));
+    typed_enter(&mut app, "   ");
 
     let lines = app.queue.lines();
     assert_eq!(
@@ -2655,8 +2651,7 @@ fn a_submodule_repo_spelled_differently_does_not_create_or_route_to_a_duplicate_
     ]);
 
     app.handle_key(key(KeyCode::Char('a')));
-    type_text(&mut app, "fix tokenizer tests");
-    app.handle_key(key(KeyCode::Enter));
+    typed_enter(&mut app, "fix tokenizer tests");
     let names: Vec<String> = app.queue.lines().into_iter().map(|l| l.name).collect();
     assert_eq!(
         names.iter().filter(|name| *name == "tokenizer").count(),
@@ -2685,8 +2680,7 @@ fn a_submodule_repo_spelled_differently_does_not_create_or_route_to_a_duplicate_
 
     app.queue.focus_line_on(existing).unwrap();
     app.handle_key(key(KeyCode::Char('a')));
-    type_text(&mut app, "more tokenizer work");
-    app.handle_key(key(KeyCode::Enter));
+    typed_enter(&mut app, "more tokenizer work");
     let second = app
         .queue
         .view()
@@ -2733,8 +2727,7 @@ fn moving_an_automatically_placed_row_aims_new_tasks_at_its_new_line() {
     ]);
 
     app.handle_key(key(KeyCode::Char('a')));
-    type_text(&mut app, "fix vendored/parser/src/lib.rs");
-    app.handle_key(key(KeyCode::Enter));
+    typed_enter(&mut app, "fix vendored/parser/src/lib.rs");
     let routed = app
         .queue
         .view()
@@ -2769,8 +2762,7 @@ fn moving_an_automatically_placed_row_aims_new_tasks_at_its_new_line() {
     );
 
     app.handle_key(key(KeyCode::Char('a')));
-    type_text(&mut app, "next plain task");
-    app.handle_key(key(KeyCode::Enter));
+    typed_enter(&mut app, "next plain task");
     let next = app
         .queue
         .view()
@@ -2794,8 +2786,7 @@ fn confirming_the_same_line_by_hand_clears_an_automatic_target() {
     ]);
 
     app.handle_key(key(KeyCode::Char('a')));
-    type_text(&mut app, "fix vendored/parser/src/lib.rs");
-    app.handle_key(key(KeyCode::Enter));
+    typed_enter(&mut app, "fix vendored/parser/src/lib.rs");
     let routed = app
         .queue
         .view()
@@ -2818,8 +2809,7 @@ fn confirming_the_same_line_by_hand_clears_an_automatic_target() {
     app.handle_key(key(KeyCode::Esc));
 
     app.handle_key(key(KeyCode::Char('a')));
-    type_text(&mut app, "next plain task");
-    app.handle_key(key(KeyCode::Enter));
+    typed_enter(&mut app, "next plain task");
     let next = app
         .queue
         .view()
@@ -3953,8 +3943,7 @@ fn x_takes_a_path_back_out_with_a_leading_minus() {
 
     assert_eq!(app.scope_items(), vec![String::from("scope+1")]);
     app.handle_key(key(KeyCode::Char('X')));
-    type_text(&mut app, "-ignored");
-    app.handle_key(key(KeyCode::Enter));
+    typed_enter(&mut app, "-ignored");
 
     assert!(
         app.scope_items().is_empty(),

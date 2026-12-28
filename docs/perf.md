@@ -1368,3 +1368,17 @@ bindings dangling and did not compile (E0425); the tip here is the repaired one.
 `make lint` 0 warnings with one row reported over its ceiling
 (`surface_feed_publish` 17,416.0 against 16,553.3, +5%) and every other budget
 under its own.
+
+### One typed submit in the interaction stories
+
+The `type_text(&mut app, "…")` followed by `app.handle_key(key(KeyCode::Enter))`
+pair was written out across `crates/pearl-ui/tests/queue-interaction-tests.rs`.
+It now reads through `typed_enter(&mut app, "text")`.
+
+`make size` 150 files / 62,019 significant lines (was 62,033), the test file
+3,891 significant lines (4,552 -> 4,541 raw lines, +25 / -36),
+`cargo nextest run -p pearl-ui --test queue-interaction-tests` 130 passed /
+0 skipped in 0.159 s, `make test` 1,064 passed / 0 skipped in 13.273 s,
+`make lint` 0 warnings with one row reported over its ceiling
+(`surface_feed_publish` 17,416.0 against 16,553.3, +5%) and every other budget
+under its own.
