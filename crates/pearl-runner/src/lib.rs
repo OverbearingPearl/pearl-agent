@@ -6,6 +6,7 @@
 
 pub mod facts;
 pub mod ground;
+pub mod reads;
 pub mod replay;
 pub mod runner;
 pub mod tools;

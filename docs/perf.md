@@ -970,3 +970,28 @@ module of the same size, so the crate total is flat and `runner.rs` falls by
 
 `make test` reads 1,046 passed / 0 skipped in 15.1 s, `make lint` is 0
 warnings with every perf budget under its ceiling.
+
+### The read-only command predicates in their own module
+
+`crates/pearl-runner/src/reads.rs` now holds whether a shell command can only
+look: the tokenizer (`shell_pipelines`, `shell_segments`), `words_read_only`
+and the per-program checks (`sed_reads_only`, `sed_script_reads_only`,
+`sed_substitution_reads_only`, `git_reads_only`, `xargs_reads_only`,
+`uniq_positionals`), with their story moved alongside them. `runner.rs` keeps
+the range readers that name a file (`shell_read_spec`, `sed_range_nudge`) and
+imports `shell_reads_only` / `shell_pipelines` through a `pub(crate)` seam.
+
+| reading | `4054fc48` | now |
+| --- | --- | --- |
+| `make size` files / significant lines | 146 / 61,840 | 147 / 61,843 |
+| `crates/pearl-runner/src/runner.rs` | 4,791 | 4,322 |
+| `crates/pearl-runner/src/reads.rs` | -- | 472 |
+
+The move is 469 significant lines out of `runner.rs` into a module of 472, so
+the crate total rises 3 lines for the module header — a cut by file, not a cut
+by call site. Re-measuring the clean tip read 61,840 significant lines rather
+than the 61,685 the row above records, so the before side here is the measured
+figure; the earlier row is left as it was written.
+
+`make test` reads 1,053 passed / 0 skipped in 22.971 s, `make lint` is 0
+warnings with every perf budget under its ceiling.
