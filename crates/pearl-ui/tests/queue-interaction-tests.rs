@@ -92,6 +92,19 @@ fn rows(names: &[&str]) -> (Queue, Vec<pearl_core::NodeId>) {
     (queue, ids)
 }
 
+/// The two-row queue `["first", "second"]` with the cursor on the row at
+/// `position`, wrapped in an app under `keys` (or the default key map for
+/// `None`), giving back the app and the two row ids.
+fn two_row_app(keys: Option<Keys>, position: usize) -> (App, Vec<pearl_core::NodeId>) {
+    let (queue, ids) = rows(&["first", "second"]);
+    queue.focus_on(ids[position]).unwrap();
+    let app = match keys {
+        Some(keys) => app_with_keys(keys, queue),
+        None => App::new(queue),
+    };
+    (app, ids)
+}
+
 /// Carries `source` onto the line `other` through the line picker, giving back
 /// the carried row as `(id, held, line)`.
 fn carry_onto(
@@ -148,6 +161,15 @@ fn still_on(app: &App, row: pearl_core::NodeId, why: &str) {
     assert_eq!(app.queue.focus(), Some(row), "{why}");
 }
 
+/// Asserts the cursor's line is the queue's default line.
+fn on_default_line(app: &App, why: &str) {
+    assert_eq!(
+        app.queue.focus_line(),
+        Some(app.queue.default_line()),
+        "{why}"
+    );
+}
+
 /// Asserts the notice tells the human the refused words are kept for a retry.
 fn assert_kept_for_retry(app: &App) {
     let notice = app.notice.as_deref().unwrap_or_default();
@@ -159,9 +181,7 @@ fn assert_kept_for_retry(app: &App) {
 
 #[rstest]
 fn a_vim_half_chord_is_cancelled_by_an_unrelated_key() {
-    let (queue, ids) = rows(&["first", "second"]);
-    queue.focus_on(ids[1]).unwrap();
-    let mut app = app_with_keys(Keys::Vim, queue);
+    let (mut app, ids) = two_row_app(Some(Keys::Vim), 1);
 
     app.handle_key(key(KeyCode::Char('g')));
     app.handle_key(key(KeyCode::Char('z')));
@@ -174,18 +194,12 @@ fn a_vim_half_chord_is_cancelled_by_an_unrelated_key() {
         None,
         "completed gg did not land on the line header at the top"
     );
-    assert_eq!(
-        app.queue.focus_line(),
-        Some(app.queue.default_line()),
-        "completed gg did not jump to the top of the list"
-    );
+    on_default_line(&app, "completed gg did not jump to the top of the list");
 }
 
 #[rstest]
 fn an_early_key_cancels_a_half_typed_chord() {
-    let (queue, ids) = rows(&["first", "second"]);
-    queue.focus_on(ids[1]).unwrap();
-    let mut app = app_with_keys(Keys::Vim, queue);
+    let (mut app, ids) = two_row_app(Some(Keys::Vim), 1);
 
     app.handle_key(key(KeyCode::Char('g')));
     app.handle_key(key(KeyCode::Char('?')));
@@ -200,15 +214,9 @@ fn an_early_key_cancels_a_half_typed_chord() {
         None,
         "a fresh gg did not land on the line header at the top"
     );
-    assert_eq!(
-        app.queue.focus_line(),
-        Some(app.queue.default_line()),
-        "a fresh gg did not jump to the top of the list"
-    );
+    on_default_line(&app, "a fresh gg did not jump to the top of the list");
 
-    let (queue, ids) = rows(&["first", "second"]);
-    queue.focus_on(ids[1]).unwrap();
-    let mut app = app_with_keys(Keys::Vim, queue);
+    let (mut app, ids) = two_row_app(Some(Keys::Vim), 1);
     app.handle_key(key(KeyCode::Char('g')));
     app.handle_key(key(KeyCode::Char('d')));
     assert!(app.telemetry, "d did not open telemetry");
@@ -217,9 +225,7 @@ fn an_early_key_cancels_a_half_typed_chord() {
     app.handle_key(key(KeyCode::Char('g')));
     still_on(&app, ids[1], "a half-typed g survived telemetry");
 
-    let (queue, ids) = rows(&["first", "second"]);
-    queue.focus_on(ids[1]).unwrap();
-    let mut app = app_with_keys(Keys::Vim, queue);
+    let (mut app, ids) = two_row_app(Some(Keys::Vim), 1);
     app.handle_key(key(KeyCode::Char('g')));
     app.handle_key(ctrl_alt('i'));
     app.handle_key(key(KeyCode::Char('g')));
@@ -254,9 +260,7 @@ fn a_wheel_cancels_a_half_typed_vim_g_chord() {
 
 #[rstest]
 fn a_vim_control_g_does_not_arm_the_g_chord() {
-    let (queue, ids) = rows(&["first", "second"]);
-    queue.focus_on(ids[1]).unwrap();
-    let mut app = app_with_keys(Keys::Vim, queue);
+    let (mut app, ids) = two_row_app(Some(Keys::Vim), 1);
 
     app.handle_key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL));
     app.handle_key(key(KeyCode::Char('g')));
@@ -265,9 +269,7 @@ fn a_vim_control_g_does_not_arm_the_g_chord() {
 
 #[rstest]
 fn ctrl_modified_digits_and_arrows_do_not_leak_into_plain_motions() {
-    let (queue, ids) = rows(&["first", "second"]);
-    queue.focus_on(ids[0]).unwrap();
-    let mut app = App::new(queue);
+    let (mut app, ids) = two_row_app(None, 0);
     app.set_panes(Panes::Split);
 
     app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::CONTROL));
@@ -280,9 +282,7 @@ fn ctrl_modified_digits_and_arrows_do_not_leak_into_plain_motions() {
 
 #[rstest]
 fn vim_g_does_not_fall_through_control_to_the_queue_end() {
-    let (queue, ids) = rows(&["first", "second"]);
-    queue.focus_on(ids[0]).unwrap();
-    let mut app = app_with_keys(Keys::Vim, queue);
+    let (mut app, ids) = two_row_app(Some(Keys::Vim), 0);
 
     app.handle_key(KeyEvent::new(KeyCode::Char('G'), KeyModifiers::CONTROL));
     still_on(&app, ids[0], "Ctrl-G fell through to the queue end");
@@ -290,9 +290,7 @@ fn vim_g_does_not_fall_through_control_to_the_queue_end() {
 
 #[rstest]
 fn emacs_alt_n_is_report_motion_not_queue_motion() {
-    let (queue, ids) = rows(&["first", "second"]);
-    queue.focus_on(ids[0]).unwrap();
-    let mut app = app_with_keys(Keys::Emacs, queue);
+    let (mut app, ids) = two_row_app(Some(Keys::Emacs), 0);
 
     app.handle_key(KeyEvent::new(
         KeyCode::Char('n'),
@@ -303,9 +301,7 @@ fn emacs_alt_n_is_report_motion_not_queue_motion() {
 
 #[rstest]
 fn an_unbound_emacs_c_x_completion_is_swallowed() {
-    let (queue, ids) = rows(&["first", "second"]);
-    queue.focus_on(ids[1]).unwrap();
-    let mut app = app_with_keys(Keys::Emacs, queue);
+    let (mut app, ids) = two_row_app(Some(Keys::Emacs), 1);
     app.set_panes(Panes::Split);
 
     app.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
@@ -1510,11 +1506,7 @@ fn running_view_steps_only_over_shown_rows() {
         None,
         "Up should leave the shown row for its line header"
     );
-    assert_eq!(
-        app.queue.focus_line(),
-        Some(app.queue.default_line()),
-        "Up was not limited to the shown lines"
-    );
+    on_default_line(&app, "Up was not limited to the shown lines");
     app.handle_key(key(KeyCode::Down));
     still_on(
         &app,
@@ -3522,11 +3514,7 @@ fn bare_digits_choose_lines_directly_and_tab_switches_views() {
     app.handle_key(key(KeyCode::Char('l')));
     app.handle_key(key(KeyCode::Char('1')));
     assert!(app.picker.is_none(), "1 did not commit the line picker");
-    assert_eq!(
-        app.queue.focus_line(),
-        Some(app.queue.default_line()),
-        "1 did not focus the default line"
-    );
+    on_default_line(&app, "1 did not focus the default line");
     assert!(
         app.notice
             .as_deref()

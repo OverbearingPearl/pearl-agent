@@ -1334,3 +1334,19 @@ panic message.
 `make lint` 0 warnings with one row reported over its ceiling
 (`surface_feed_publish` 17,416.0 against 16,553.3, +5%) and every other budget
 under its own.
+
+### One two-row app in the interaction stories
+
+Counting the `rows(&["first", "second"])` + `queue.focus_on(ids[N])` + app
+build openings in `crates/pearl-ui/tests/queue-interaction-tests.rs` found the
+three-line pair written out nine times. They now call
+`two_row_app(Some(Keys::Emacs | Keys::Vim) | None, position)`, which gives the
+app and the two row ids back.
+
+`make size` 150 files / 62,050 significant lines (was 62,068), the test file
+3,922 significant lines (4,579 -> 4,567 raw lines, +35 / -47),
+`cargo nextest run -p pearl-ui --test queue-interaction-tests` 130 passed /
+0 skipped in 0.178 s, `make test` 1,064 passed / 0 skipped in 13.564 s,
+`make lint` 0 warnings with one row reported over its ceiling
+(`surface_feed_publish` 17,416.0 against 16,553.3, +5%) and every other budget
+under its own.
