@@ -636,7 +636,10 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
             Some(c) => format!("for {}  {motion} move  ⏎/1-9 pick", c.label()),
             None => format!("for a new row  {motion} move  ⏎/1-9 pick"),
         },
-        Pick::Oneshot => format!("{motion} move  ←→ change  ⏎ edit / write the task"),
+        Pick::Oneshot => format!(
+            "{motion} move  {} change  ⏎ edit / write the task",
+            app.change_motion()
+        ),
     };
     let room = content.height.saturating_sub(2) as usize;
     let (start, end) = pearl_tui::window(total, at, room.max(1));
@@ -677,12 +680,6 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
     );
 
     let count_width = total.to_string().len();
-    let line_picker = matches!(app.pick_kind, Pick::Lines);
-    let checked_at = if line_picker {
-        None
-    } else {
-        Some(app.picker_start())
-    };
     // A ceiling typed on its row keeps the page up: the row under the cursor
     // shows the live buffer with the caret in it, and nothing is drawn on the
     // footer but the refusal, if the last keystroke made one.
@@ -701,7 +698,6 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
                 return picker_edit_line(
                     i + 1,
                     count_width,
-                    checked_at == Some(i),
                     App::oneshot_field_label(edit.field),
                     &edit.buffer,
                     edit.caret,
@@ -711,8 +707,6 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
             picker_body_line(
                 i + 1,
                 count_width,
-                checked_at == Some(i),
-                line_picker,
                 i == at,
                 app.picker_row_is_human_line(i),
                 rows.get(i).map(String::as_str).unwrap_or(""),
@@ -729,13 +723,18 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
 
     let close = format!("{} close", app.close_label());
     let left = match editing {
-        Some((_, edit)) => edit
-            .error
+        Some((_, edit)) => format!(
+            "{}  ⏎ keep  {} cancel",
+            edit.error.as_deref().unwrap_or("digits or ∞"),
+            app.close_label()
+        ),
+        None => app
+            .notice
             .as_deref()
-            .unwrap_or("digits or ∞  ⏎ keep  ␛ cancel"),
-        None => app.notice.as_deref().unwrap_or("1-9 pick  ⏎ choose"),
+            .unwrap_or("1-9 pick  ⏎ choose")
+            .to_string(),
     };
-    let footer = card_footer(Some(left), &close, width);
+    let footer = card_footer(Some(&left), &close, width);
     frame.render_widget(
         Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
             paint::paragraph_line(buf, area, &footer, ratatui::style::Style::default())
@@ -747,26 +746,18 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
 /// One numbered row inside the picker card. The `Pick::Lines` rows already
 /// carry their owner prefix in their own text, so this renderer adds no mark
 /// beside them.
-#[allow(clippy::too_many_arguments)]
 fn picker_body_line(
     number: usize,
     count_width: usize,
-    checked: bool,
-    line_picker: bool,
     selected: bool,
     human_line: bool,
     body: &str,
     width: usize,
 ) -> Line<'static> {
     let inner = width.saturating_sub(4);
-    let prefix = if line_picker {
-        format!("{number:>count_width$}  ")
-    } else {
-        format!(
-            "{} {number:>count_width$}  ",
-            if checked { "*" } else { " " }
-        )
-    };
+    // The cursor opens on the value in force, so a `*` beside it would only
+    // repeat what the highlighted row already says.
+    let prefix = format!("{number:>count_width$}  ");
     let prefix_width = fit::width_of(&prefix);
     let body = fit::head(body, inner.saturating_sub(prefix_width));
     let used = prefix_width + fit::width_of(&body);
@@ -782,7 +773,7 @@ fn picker_body_line(
     // hand is already sitting on it.
     let body_style = if selected {
         style::marked()
-    } else if checked || human_line {
+    } else if human_line {
         style::typed()
     } else {
         ratatui::style::Style::default()
@@ -810,17 +801,13 @@ fn picker_body_line(
 fn picker_edit_line(
     number: usize,
     count_width: usize,
-    checked: bool,
     label: &str,
     buffer: &str,
     caret: usize,
     width: usize,
 ) -> Line<'static> {
     let inner = width.saturating_sub(4);
-    let prefix = format!(
-        "{} {number:>count_width$}  ",
-        if checked { "*" } else { " " }
-    );
+    let prefix = format!("{number:>count_width$}  ");
     let prefix_width = fit::width_of(&prefix);
     let room = inner.saturating_sub(prefix_width + fit::width_of(label));
     let mut spans = vec![
