@@ -1698,3 +1698,13 @@ per row is flat, which is the point: the saving is per turn, not in a shorter
 row.
 
 `docs/glossary.md` `Settings` already names `ttl` generically and needs no edit.
+
+JSONL size was re-taken the same way as in section 6, against a copy of the
+same live log (`wc -lc pearl-log.jsonl`, `pearl compact --log <copy>`): the
+append-only file is 114,974 lines / 514,733,058 bytes, and the repacked copy
+109,102 lines / 116,242,520 bytes, 77.4% smaller for the same recorded work.
+The log does not shrink on its own, so the axis is met on repack only, as
+before. Per-row bytes could not be split before and after the halved constants:
+both halves of the log split at `8c624a8a` are already compacted, so their
+sizes are not comparable; over the whole repacked copy the 1,277 rows average
+90,935 bytes each.
