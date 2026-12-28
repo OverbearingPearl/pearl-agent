@@ -163,7 +163,7 @@
 | 0164 | [Keep the first move of a repeated kind instead of refusing the whole block](0164-keep-the-first-move-of-a-repeated-kind-instead-of-refusing-the-whole-block.md) | Accepted. Amends |
 | 0165 | [Why a forked line carries the history it was forked from](0165-why-a-forked-line-carries-the-history-it-was-forked-from.md) | Accepted. Amended by |
 | 0166 | [Why search stays text and ripgrep stays in the shell](0166-why-search-stays-text-and-ripgrep-stays-in-the-shell.md) | Accepted |
-| 0167 | [Ping-pong between the default baseline and submodule baselines](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md) | Accepted. Amended by [181](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md) and by [190](0190-dispatch-along-the-repository-hierarchy.md): a line routes only against its own repository's submodule baselines. |
+| 0167 | [Ping-pong between the default baseline and submodule baselines](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md) | Accepted. Amended by [181](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md), |
 | 0168 | [Say in the ground which language the answer speaks](0168-say-in-the-ground-which-language-the-answer-speaks.md) | Accepted |
 | 0169 | [Bound a row at 32 rounds and continue only at the hard limit or dispatch](0169-bound-a-row-at-32-rounds-and-continue-only-at-the-hard-limit-or-dispatch.md) | Accepted. Amends [129](0129-why-the-round-limit-opens-the-row-the-answer-named-and-why-pearl-s-own-rows-are-drawn-dim.md) |
 | 0170 | [Point a repeated shell read at the entry that already answered it](0170-point-a-repeated-shell-read-at-the-entry-that-already-answered-it.md) | Accepted. Amends [159](0159-point-a-repeated-read-at-the-entry-that-already-answered-it.md) |
@@ -177,7 +177,7 @@
 | 0178 | [Read the ignore file before starting git](0178-read-the-ignore-file-before-starting-git.md) | Accepted. Amends [174](0174-read-the-launch-tree-once-before-the-first-frame.md): |
 | 0179 | [Read the bills off the log after the first frame](0179-read-the-bills-off-the-log-after-the-first-frame.md) | Accepted. Amends [174](0174-read-the-launch-tree-once-before-the-first-frame.md): |
 | 0180 | [Why a fork stops at the row under the cursor](0180-why-a-fork-stops-at-the-row-under-the-cursor.md) | Accepted. Amends |
-| 0181 | [Cap the ping-pong at a fixed number of rounds](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md) | Accepted. Amends [167](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md) |
+| 0181 | [Cap the ping-pong at a fixed number of rounds](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md) | Accepted. Amends |
 | 0182 | [Put the reply before the next block so prose after it loses no keys](0182-put-the-reply-before-the-next-block-so-prose-after-it-loses-no-keys.md) | Accepted |
 | 0183 | [Refuse a commit that repeats the subject on top](0183-refuse-a-commit-that-repeats-the-subject-on-top.md) | Accepted |
 | 0184 | [Why the surface measures glyphs by the terminal's width mode](0184-why-the-surface-measures-glyphs-by-the-terminal-s-width-mode.md) | Accepted. Amends [133](0133-why-every-badge-is-a-glyph-an-ambiguous-width-terminal-cannot-widen.md) |
@@ -190,11 +190,12 @@
 | 0191 | [Stream the reopen reads from the last launch](0191-stream-the-reopen-reads-from-the-last-launch.md) | Accepted. Amends [179](0179-read-the-bills-off-the-log-after-the-first-frame.md): |
 | 0192 | [Let the line that dispatched own its continuation](0192-let-the-line-that-dispatched-own-its-continuation.md) | Accepted. Amends [190](0190-dispatch-along-the-repository-hierarchy.md). |
 | 0193 | [Stamp each log entry with the time it was written](0193-stamp-each-log-entry-with-the-time-it-was-written.md) | Accepted |
-| 0194 | [Bound a ping-pong chain by its uplink budget and name the continuation's boundary](0194-bound-a-ping-pong-chain-by-its-uplink-budget-and-name-the-continuation-s-boundary.md) | Accepted |
+| 0194 | [Bound a ping-pong chain by its uplink budget and name the continuation's boundary](0194-bound-a-ping-pong-chain-by-its-uplink-budget-and-name-the-continuation-s-boundary.md) | Accepted. Amended by |
 | 0195 | [Let the origin checkout's own paths stay on the origin line](0195-let-the-origin-checkout-s-own-paths-stay-on-the-origin-line.md) | Accepted. Amends [190](0190-dispatch-along-the-repository-hierarchy.md). |
 | 0196 | [Leave a row's uncommitted paths to the next row on its line](0196-leave-a-row-s-uncommitted-paths-to-the-next-row-on-its-line.md) | Accepted. Extends [151](0151-trust-a-row-s-own-commit-when-settling.md). |
 | 0197 | [Retry a rejected push on a row after the one that lost the race](0197-retry-a-rejected-push-on-a-row-after-the-one-that-lost-the-race.md) | Accepted. |
 | 0198 | [Weigh a carry page on the wire it will be sent as](0198-weigh-a-carry-page-on-the-wire-it-will-be-sent-as.md) | Accepted. |
 | 0199 | [Let dispatch batches outlive member lines and account for every member](0199-let-dispatch-batches-outlive-member-lines-and-account-for-every-member.md) | Accepted. Amends [189](0189-let-the-coordinator-own-a-dispatch-member-s-next-move.md): |
 | 0200 | [Make an aggressive chain budget-aware and keep it moving](0200-make-an-aggressive-chain-budget-aware-and-keep-it-moving.md) | Accepted. Amends [186](0186-make-aggressive-run-without-a-human-and-let-a-oneshot-row-finish-inside-itself.md) |
+| 0201 | [Only a workline is never a dispatch target](0201-only-a-workline-is-never-a-dispatch-target.md) | Accepted. Amends |
 

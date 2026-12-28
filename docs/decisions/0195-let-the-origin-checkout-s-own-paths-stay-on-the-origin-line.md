@@ -5,6 +5,9 @@ Date: 2026-12-28
 ## Status
 
 Accepted. Amends [190](0190-dispatch-along-the-repository-hierarchy.md).
+Amended by [201](0201-only-a-workline-is-never-a-dispatch-target.md): the
+origin-path rule still wins over routing now that dispatch is free in every
+other direction.
 
 ## Context
 

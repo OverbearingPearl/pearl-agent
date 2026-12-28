@@ -42,25 +42,25 @@ Automatic rules remove most manual line work:
   longer discovered. A workline that holds a row is kept; an empty workline is
   reclaimed once git proves its branch has landed and its checkout is clean.
 - The surface never retargets a task: `a` puts the row on the line under the
-  cursor and nowhere else. The runner, which knows the rails, does two narrow
-  things when a row starts:
-  - On a baseline -- the default baseline or a submodule baseline alike -- a
-    task naming one submodule is moved to that submodule's baseline and the row
-    says so. A submodule baseline routes against the launch superproject, so it
-    can name a sibling and the row is handed there; naming its own submodule
-    leaves the row where it is.
-  - On a baseline, a task naming two or more submodules is fanned out into one
-    row on each named submodule's baseline; the original row settles with
-    `split into N submodule lines: ...`.
-  - When every row dispatched by a baseline task has settled and its line is
-    idle, the default baseline opens one continuation row that reviews their
-    answers. If the continuation's answer ends with a `next` move naming
-    submodules, the default baseline dispatches another round; only the default
-    baseline can start a round and a submodule line never does, so a batch
-    started on a submodule baseline belongs to the default baseline. A chain
-    stops after `DISPATCH_ROUNDS` rounds whatever the model asks for.
-  On a workline forked with `L`, or on a row already fanned out, the text runs
-  exactly as written -- naming several submodules never blocks sending. A row
+  cursor and nowhere else. The runner routes a row whose text names another
+  line when the row starts:
+  - Routing is free in every direction -- baseline to baseline, superproject
+    to submodule and back, sibling to sibling, cross-repository and workline to
+    baseline -- with one rule: a dispatch never lands on a workline (ADR 201).
+  - A task naming one baseline is moved to that baseline and the row says so.
+    A task naming two or more baselines is fanned out into one row on each
+    named baseline; the original row settles with `split into N lines: ...`.
+    A task naming only its own line leaves the row where it is, and the origin
+    checkout's own paths keep the row on its line (ADR 195).
+  - When every row dispatched by a line has settled, that origin line opens one
+    continuation row that reviews their answers (ADRs 192, 199). If the
+    continuation's answer ends with a `next` move, the origin line opens an
+    ordinary row for it and the chain can ping-pong. A move that repeats work
+    already in the chain stays an offer, and a dispatch onto a line the chain
+    already visited is a no-op; no round or token cap stops the chain
+    (ADR 201).
+  On a workline forked with `L`, or on a row already dispatched, the text runs
+  exactly as written -- naming several baselines never blocks sending. A row
   still never writes into another repository.
 - A merge row is a git merge hosted on the target baseline; it is never a
   dispatch continuation and does not start a ping-pong.
@@ -165,9 +165,8 @@ The status bar shows the flow mode beside reasoning effort as `aggr(A)` or
 `:mode aggressive` (default) runs without a human: it asks the model to start
 concluding from round 16, answers the row's own `ask` and `request_image`
 calls, and tells the model not to hand a decision back. An ordinary answer's
-first `next` move opens the next row on the line while the chain has budget
-left (32 rounds, 400,000 uplink tokens); past that it is an offer the human
-starts (ADR 188). `cautious` halves the round
+first `next` move opens the next row on the line; a move that repeats work
+already in the chain stays an offer (ADR 201). `cautious` halves the round
 budgets to 16, leaves every `next` move as an offer, and waits for the human to
 answer questions. Neither mode changes where a task lands: `a` puts the row on
 the line under the cursor either way, and `L` and `l` remain available. The
@@ -192,7 +191,7 @@ only in its own unit and never converted.
   never stages or commits a submodule gitlink and refuses file-tool writes
   inside it, so work in a submodule belongs on that submodule's own line
   (discovered recursively, including nested and out-of-tree submodules). A
-  baseline row that names one is dispatched there by the runner.
+  row that names one is dispatched there by the runner.
 - The commit tool commits only the paths the row actually changed. Unrelated
   dirty files in the human's checkout are never swept into a row's commit.
   It writes the commit message through the model when the call does not supply

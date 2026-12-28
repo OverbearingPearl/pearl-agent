@@ -8,7 +8,9 @@ Accepted. Amends [189](0189-let-the-coordinator-own-a-dispatch-member-s-next-mov
 readiness now depends only on the batch's own members, not on the idle state
 of their lines. Extends
 [194](0194-bound-a-ping-pong-chain-by-its-uplink-budget-and-name-the-continuation-s-boundary.md)
-with batch-member accounting.
+with batch-member accounting. Amended by
+[201](0201-only-a-workline-is-never-a-dispatch-target.md): the coordinator
+still owns the next move and now propagates the members' dispatch lineage.
 
 ## Context
 

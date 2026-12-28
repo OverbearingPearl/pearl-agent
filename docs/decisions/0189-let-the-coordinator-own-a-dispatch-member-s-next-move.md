@@ -6,6 +6,10 @@ Date: 2026-12-28
 
 Accepted. Amends [181](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md)
 and [188](0188-budget-an-aggressive-chain-instead-of-capping-each-row.md).
+Amended by
+[201](0201-only-a-workline-is-never-a-dispatch-target.md): the coordinator
+still owns a batch member's next move, but no chain budget stops its own
+continuation.
 
 ## Context
 

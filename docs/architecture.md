@@ -184,33 +184,43 @@ meaningful message from the diff and recent history when the call omits one,
 and the repository's commit-msg hook judges it. Reclaiming a workline's
 worktree stays conservative (ADRs 138, 139, 142).
 
-A row whose text names submodules is auto-dispatched along the repository
-hierarchy (ADR 190): the row's line routes only against its own repository, so
-the default baseline or a default workline fans out onto the superproject's
-submodule baselines, a submodule baseline only onto its nested submodules, and
-sibling submodule baselines never dispatch to each other; every target is a
-baseline. A row dispatched from a line (the default baseline, a submodule baseline or a
-workline) to one or more submodule baselines records a dispatch batch
-(`dispatch_group`, `dispatch_origin` naming the line that dispatched). When
-every member has settled and its line is idle, that origin line opens one
-continuation row that reviews their answers (ADR 192). The continuation is one-shot:
-if its answer ends with a `next` move naming submodules, that move opens an
-ordinary default-line row which fans out again. A dispatch batch member's
-own `next` move never opens the row: aggressive chains and the hard limit
-leave a member to the coordinator, so the round count advances and the cap
-fires (ADR 189). Rounds can therefore
-ping-pong while the model keeps offering a next move, started by the line that
-dispatched -- the default baseline, a submodule baseline or a workline; a batch
-whose members name two origins is ignored, and the `DISPATCH_ROUNDS` cap or
-the chain's uplink budget `DISPATCH_CHAIN_UP` stops the chain on the origin
-line. The continuation's view carries each batch member's own row, not the
-history of the line the member stood on, and its title names the boundary: it
-commits the pointers on its own line and does not write inside a submodule
-(ADR 194). Merge
-rows stay outside this mechanism: a merge is a git operation hosted on the
-target baseline, not a model continuation (ADR 167). A oneshot row is a
-different promise: it dispatches nothing and opens no row at all, except the
-merge back to its baseline (ADR 186).
+A row whose text names another line is auto-dispatched. Routing is free in
+every direction -- baseline to baseline, superproject to submodule and back,
+sibling to sibling, cross-repository, and workline to baseline -- with one
+structural restriction: a dispatch never lands on a workline, because a
+workline is a private branch a human or a running row owns (ADR 201). A row
+that already carries dispatch provenance (`dispatch_group`, `split_from`,
+`dispatch_continuation` or a non-empty `dispatch_lineage`) does not route
+again, so provenance stops a bounce. Candidate targets are every baseline in
+the queue plus repositories discovered under the launch root and the current
+line's repository; a candidate is named when the task names its line, its
+repository basename or its path. Routing skips the current line, worklines,
+lines already in the row's `dispatch_lineage`, and lines already carrying the
+same canonical work in the chain. Several named baselines fan out (`split into
+N lines: ...`); one named baseline moves the row; naming only its own line
+leaves it where it is. The origin checkout's own paths still win over routing
+(ADR 195).
+
+A row dispatched from a line (the default baseline, a submodule baseline or a
+workline) to one or more baselines records a dispatch batch (`dispatch_group`,
+`dispatch_origin` naming the line that dispatched, and the lineage the work
+has visited). When every member has settled, that origin line opens one
+continuation row that reviews their answers (ADRs 192, 199). The continuation
+is one-shot and never auto-routes by title; if its answer ends with a `next`
+move, that move opens an ordinary row on the origin line with the chain's
+lineage carried forward. A dispatch batch member's own `next` move never opens
+the row: the coordinator owns the next move (ADR 189). Rounds can therefore
+ping-pong while the model keeps offering new work, started by the line that
+dispatched. Nothing stops the chain by counting rounds or tokens: a move that
+repeats work already in the chain, or names a line the chain has already
+visited, stays an offer or a structural no-op (ADR 201). The continuation's
+view carries each batch member's own row, not the history of the line the
+member stood on, and its title names the boundary: it commits the pointers on
+its own line and does not write inside another line (ADR 194). Merge rows stay
+outside this mechanism: a merge is a git operation hosted on the target
+baseline, not a model continuation (ADR 167). A oneshot row is a different
+promise: it dispatches nothing and opens no row at all, except the merge back
+to its baseline (ADR 186).
 
 Below the list is the report of the focused row: its answer, failure reason,
 bills, the line it stands on, or — while it runs — the act it is on, or
@@ -764,16 +774,16 @@ and drops the repeats, so the block still offers its other keys (ADR 164). The
 rounds' own hard-limit continuation
 opens a row only from a block that named its gap. In cautious an ordinary
 answer keeps the block as an offer and waits; aggressive opens the next row
-from the first move while the chain has budget left (32 rounds or 400,000
-uplink tokens), past which the block is an offer again (ADR 188), and it still
-answers the row's own `ask` and `request_image` calls (ADR 186). A oneshot row never opens another row:
+from the first move unless it repeats work already in the chain (ADR 201),
+and it still answers the row's own `ask` and `request_image` calls (ADR 186).
+A oneshot row never opens another row:
 when its answer still leaves a gap or names a move, the harness appends a
 keep-going instruction and asks again inside the same row until the answer has
 neither, its typed ceiling is reached, or a provider error fails it. The
-one-shot dispatch continuation still takes its named move on the default
-baseline (ADR 167), and a dispatch batch member's own move is left to the
-coordinator (ADR 189). A workline row routes like its repository's baseline
-(ADR 190).
+dispatch continuation takes its named move on the origin line, and a
+dispatch batch member's own move is left to the coordinator (ADR 189). A
+workline row routes like every other row: every baseline is a target and only
+a workline is never one (ADR 201).
 
 ### A row is flat, and a line is a repository, branch and optional worktree
 
@@ -1814,7 +1824,7 @@ claims a row whose line nobody holds, then follows that row's line until the
 row settles: if a run auto-routes a row to a submodule line, its claim leaves
 the old line at once and protects the new one (or defers the row when another
 worker already holds it). A settled dispatch batch is coordinated from the same idle
-gate, so a serving fleet opens the default line's continuation without
+gate, so a serving fleet opens the origin line's continuation without
 waiting for a human to wake it. Two lines progress together while rows on one line
 stay serial. The
 runners share the queue, log, gauge and an `Arc` of the provider; each has its

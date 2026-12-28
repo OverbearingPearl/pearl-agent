@@ -4,9 +4,12 @@ Date: 2026-12-26
 
 ## Status
 
-Accepted. Amends [167](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md)
-Amended by [189](0189-let-the-coordinator-own-a-dispatch-member-s-next-move.md).
-with a ceiling on how deep one chain may run.
+Accepted. Amends
+[167](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md).
+Amended by
+[189](0189-let-the-coordinator-own-a-dispatch-member-s-next-move.md) and
+[201](0201-only-a-workline-is-never-a-dispatch-target.md): the round cap is
+removed and a chain stops only on structural repeats.
 
 ## Context
 

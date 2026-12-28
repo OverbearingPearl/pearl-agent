@@ -8,7 +8,10 @@ Accepted. Amends [186](0186-make-aggressive-run-without-a-human-and-let-a-onesho
 and [188](0188-budget-an-aggressive-chain-instead-of-capping-each-row.md).
 Cautious dispatch continuations remain unconditional under
 [167](0167-ping-pong-between-the-default-baseline-and-submodule-baselines.md)
-and [181](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md).
+and [181](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md). Amended by
+[201](0201-only-a-workline-is-never-a-dispatch-target.md): the chain budgets
+and repeated-title counter are removed; aggressive chains stop on structural
+repeats instead.
 
 ## Context
 

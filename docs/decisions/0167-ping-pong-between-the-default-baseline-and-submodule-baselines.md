@@ -4,7 +4,11 @@ Date: 2026-12-25
 
 ## Status
 
-Accepted. Amended by [181](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md) and by [190](0190-dispatch-along-the-repository-hierarchy.md): a line routes only against its own repository's submodule baselines.
+Accepted. Amended by [181](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md),
+[190](0190-dispatch-along-the-repository-hierarchy.md), and
+[201](0201-only-a-workline-is-never-a-dispatch-target.md). ADR 201 replaces
+the routing hierarchy and numeric caps with one target rule -- only a
+workline is never a dispatch target -- and structural provenance.
 
 ## Context
 

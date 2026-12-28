@@ -184,10 +184,8 @@ before the list paints (ADR 174).
 conclude from round 16, and runs without a human: it answers its own `ask` and
 `request_image` calls, and its status line tells the model not to hand a
 decision back. An ordinary answer's first `next` move opens the row after it
-on the same line, so the loop keeps moving without a key, but only while the
-row's chain has budget left: once the rows opened one after another on a line
-have spent 32 rounds or 400,000 uplink tokens, the move is an offer the human
-starts (ADR 188). `cautious` halves the round
+on the same line, so the loop keeps moving without a key; a move that repeats
+work already in the chain stays an offer (ADR 201). `cautious` halves the round
 budgets to 16, leaves every move as an offer, and waits for the human. Neither
 changes where a task lands: the line under the cursor is the line that takes
 it. Set with `:mode aggressive|cautious`, saved with the other knobs. A oneshot
@@ -199,50 +197,43 @@ and dispatching nothing except its merge back to the baseline (ADR 186).
 A line provisioned by rule instead of by hand: one worktree-free baseline per
 discovered submodule (on the branch its checkout already has checked out), and
 a numbered planned workline (`<line>-2`, branch `pearl/<line>-2`) forked by `L`.
-Routing follows the repository hierarchy (ADR 190): a line dispatches only to
-submodule baselines of its own repository, so the superproject baseline (or a
-workline forked from it) reaches its submodule baselines, a submodule baseline
-reaches only its own nested submodules, and sibling submodule baselines never
-dispatch to each other. A task naming one submodule is moved by the runner to
-that submodule's baseline; a task naming two or more is fanned out into one row
-on each named submodule's baseline, and the original row settles with
-`split into N submodule lines: ...`. Targets are always baselines, so a
-baseline never dispatches to a workline; naming a submodule outside the line's
-own repository leaves the row where it is. `L` forks from the line under the cursor and opens the
-add draft on the new line, and inside `l` it forks the line under the cursor
-and leaves the picker standing on the new empty line with the focused row
-intact, so `m` moves that row onto it or `c` copies it there as a held carrier
-(`Enter` then makes the new line the cursor's line). `l` itself jumps the
-cursor to a line's header, moves a row (`m`) or copies it as a held carrier
-(`c`). The line under the cursor is the target, running or not; the surface
-never relocates a task the human placed.
+Auto-dispatch is free in every direction -- baseline to baseline, superproject
+to submodule and back, sibling to sibling, cross-repository and workline to
+baseline -- with one restriction: a dispatch never lands on a workline
+(ADR 201). A task naming one baseline is moved by the runner to that baseline;
+a task naming two or more is fanned out into one row on each named baseline,
+and the original row settles with `split into N lines: ...`. A task naming only
+its own line leaves the row where it is, and the origin checkout's own paths
+keep the row on its line (ADR 195). `L` forks from the line under the cursor
+and opens the add draft on the new line, and inside `l` it forks the line under
+the cursor and leaves the picker standing on the new empty line with the
+focused row intact, so `m` moves that row onto it or `c` copies it there as a
+held carrier (`Enter` then makes the new line the cursor's line). `l` itself
+jumps the cursor to a line's header, moves a row (`m`) or copies it as a held
+carrier (`c`). The line under the cursor is the target, running or not; the
+surface never relocates a task the human placed.
 
 ### Dispatch batch and ping-pong
 
-A task that names submodules dispatches rows onto those submodule baselines:
-two or more named submodules fan out one child per baseline, and one named
-submodule moves the row. A line routes only against its own repository's
-submodule baselines -- a workline or superproject baseline reaches its
-submodule baselines, a submodule baseline only its own nested submodules,
-never a sibling (ADR 190) -- and every target is a baseline. Every dispatched
-row carries
-a `dispatch_group` token and the `dispatch_origin` default baseline line.
-When every member of a default-originated batch has settled and its line is
-idle, the default baseline opens one **continuation** row that reads the
-submodule answers. The continuation is keyed by the batch and never
-auto-routes by title; if its answer ends with a `next` move naming
-submodules, that move opens an ordinary default-line row and the cycle
-repeats -- a **ping-pong**. A dispatch batch member never opens a row from
-its own `next` move: the default baseline's continuation owns the next
-round (ADR 189). Only the default baseline can start a round; a
-batch whose origin is a submodule line is ignored. Every row in the chain
-carries a `dispatch_round` depth, and the default baseline stops after
-`DISPATCH_ROUNDS` continuations or once the chain it read off its rows has
-billed `DISPATCH_CHAIN_UP` uplink tokens, saying so on the anchor row instead
-of opening another (ADR 194). A continuation reads each member's own row and
-not the member line's earlier history, and its title names the boundary: it
-commits pointers on its own line and never writes inside a submodule. A merge
-row is a git merge hosted on the target baseline, not a dispatch continuation.
+A task that names other lines dispatches rows onto those lines' baselines: two
+or more named baselines fan out one child per baseline, and one named baseline
+moves the row. Every target is a baseline: nobody dispatches to a workline,
+and every other direction is allowed (ADR 201). Every dispatched row carries a
+`dispatch_group` token, the `dispatch_origin` line, and the `dispatch_lineage`
+of lines the work has passed through. When every member of a batch has
+settled, the origin line opens one **continuation** row that reads the member
+answers (ADRs 192, 199). The continuation is keyed by the batch, carries the
+union of the members' lineages, and never auto-routes by title; if its answer
+ends with a `next` move, that move opens an ordinary row on the origin line
+and the cycle repeats -- a **ping-pong**. A dispatch batch member never opens
+a row from its own `next` move: the coordinator owns the next round (ADR 189).
+The chain is guarded by provenance, not by a numeric cap: a move that repeats
+work already in the chain stays an offer, and a dispatch onto a line the chain
+has already visited is a structural no-op (ADR 201). A continuation reads each
+member's own row and not the member line's earlier history, and its title
+commits pointers on its own line and never writes inside another line (ADR
+194). A merge row is a git merge hosted on the target baseline, not a dispatch
+continuation.
 
 ### Cursor line
 
@@ -584,8 +575,9 @@ One model call and the tools it asked for. A row may spend 16 of them without an
 answer in `cautious` flow and 32 in `aggressive`; `cautious` starts asking for a
 conclusion at 8, while `aggressive` does so at 16. At the hard limit the first
 `next` move opens the row after it and comes out of the answer (ADR 129; ADR
-186 took it on every answer, ADR 187 put it back at the hard limit, and ADR 188
-lets an aggressive chain open rows only while its chain budget lasts). A oneshot row has no
+186 took it on every answer, ADR 187 put it back at the hard limit, and ADR 201
+lets an aggressive chain keep moving until a move repeats work already in the
+chain). A oneshot row has no
 round ceiling unless the human typed one and keeps working inside itself until
 it finishes or reaches its typed rounds, fresh tokens or spend ceiling. The
 count is the loop's bound on a model that keeps asking, and it is the human's
