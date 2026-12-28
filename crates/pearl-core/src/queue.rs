@@ -63,6 +63,15 @@ pub fn same_repo(a: &str, b: &str) -> bool {
 /// members tombstoned and says so on the anchor row.
 pub const DISPATCH_ROUNDS: u32 = 8;
 
+/// How many uplink tokens one ping-pong chain may bill before the coordinator
+/// stops opening continuations. Rounds alone do not bound the bill: a
+/// continuation carries its line's history and the batch's member rows under
+/// it, so the same round costs more the deeper the chain runs. The budget is
+/// read off the rows the chain already left -- the `opened_after` walk from
+/// the anchor plus the settled members off that walk -- so it needs no extra
+/// bookkeeping and a reopened queue measures the same chain again.
+pub const DISPATCH_CHAIN_UP: u64 = 2_000_000;
+
 /// The external key that makes one dispatch batch's continuation idempotent.
 fn dispatch_continuation_key(group: NodeId) -> String {
     format!("dispatch:{group}")
@@ -75,7 +84,7 @@ fn dispatch_continuation_key(group: NodeId) -> String {
 /// model learns which submodules took part, and a `next` move only fans out
 /// again when it names them.
 fn continuation_title(base: &str, lines: &[String]) -> String {
-    const ROOM: usize = 90;
+    const ROOM: usize = 140;
     let base = crate::one_line(base);
     let head: String = base.chars().take(ROOM).collect();
     let head = head.trim();
@@ -84,14 +93,15 @@ fn continuation_title(base: &str, lines: &[String]) -> String {
     } else {
         format!("the {} submodule rows", lines.join(", "))
     };
+    // The boundary is named in the row itself: a continuation stands on the
+    // line that dispatched and the sandbox refuses a write inside a submodule
+    // there. Left to a base title that says "change the submodule", a row
+    // spent rounds on refusals; the continuation says what it may do instead.
+    const ASK: &str = "Review their results and carry the task forward on this line: read the submodule rows and commit the pointers here, do not write inside a submodule, and end with a next block naming any submodule needed for another round.";
     if head.is_empty() {
-        format!(
-            "Continue after {ran} settled. Review their results and carry the task forward; end with a next block naming any submodule needed for another round."
-        )
+        format!("Continue after {ran} settled. {ASK}")
     } else {
-        format!(
-            "Continue after {ran} settled: {head}. Review their results and carry the task forward; end with a next block naming any submodule needed for another round."
-        )
+        format!("Continue after {ran} settled: {head}. {ASK}")
     }
 }
 
@@ -2840,6 +2850,23 @@ impl Tree {
                 self.mark_list_changed();
                 continue;
             }
+            if let Some(at) = anchor_id {
+                let spent = self.dispatch_chain_up(at, &members);
+                if spent >= DISPATCH_CHAIN_UP {
+                    let text = format!(
+                        "ping-pong stopped: the chain has billed {spent} up tokens (budget {DISPATCH_CHAIN_UP}); the batch's continuation did not open"
+                    );
+                    let _ = self.notice_at(at, "", 0, text, true);
+                    for id in members {
+                        if let Some(node) = self.nodes.get_mut(&id) {
+                            node.dispatch_continued = true;
+                            Tree::mark_node_changed(node);
+                        }
+                    }
+                    self.mark_list_changed();
+                    continue;
+                }
+            }
 
             let parent = members
                 .iter()
@@ -3771,6 +3798,35 @@ impl Tree {
     /// forked from a row — the same slice on the line it forked from, each
     /// followed at most `CARRY_HOPS` times. The later line reads the earlier
     /// one; the earlier line never sees what was forked from it.
+    /// What the chain behind `anchor` has billed, in uplink tokens: the rows
+    /// linked through `opened_after` from the anchor, plus the members that
+    /// stand off that walk (a fan-out child is placed fresh, with no
+    /// `opened_after` of its own).
+    fn dispatch_chain_up(&self, anchor: NodeId, members: &[NodeId]) -> u64 {
+        let mut walked: HashSet<NodeId> = HashSet::new();
+        let mut up = 0u64;
+        let mut cursor = Some(anchor);
+        while let Some(id) = cursor {
+            if !walked.insert(id) {
+                break;
+            }
+            let Some(node) = self.nodes.get(&id) else {
+                break;
+            };
+            up = up.saturating_add(u64::from(node.cost.up));
+            cursor = node.opened_after;
+        }
+        for id in members {
+            if walked.contains(id) {
+                continue;
+            }
+            if let Some(node) = self.nodes.get(id) {
+                up = up.saturating_add(u64::from(node.cost.up));
+            }
+        }
+        up
+    }
+
     fn context_tasks(&self, id: NodeId) -> std::collections::HashSet<String> {
         const CARRY_HOPS: usize = 2;
         let mut out = std::collections::HashSet::new();
@@ -3778,7 +3834,10 @@ impl Tree {
         let mut next = vec![(id, CARRY_HOPS)];
         // A dispatch continuation reads the submodule rows whose completion
         // opened it as well as its own default-line history. The group token
-        // names exactly those rows; ordinary rows never take this path.
+        // names exactly those rows; ordinary rows never take this path. A
+        // member comes in alone (`hops` 0): its own row -- request, handover
+        // and answer -- and not the history of the line it stood on, which is
+        // another conversation the continuation never asked about.
         if let Some(group) = self
             .nodes
             .get(&id)
@@ -3790,12 +3849,16 @@ impl Tree {
                     && node.dispatch_group == Some(group)
                     && !node.dispatch_continuation
                 {
-                    next.push((*held, CARRY_HOPS));
+                    next.push((*held, 0));
                 }
             }
         }
         while let Some((row, hops)) = next.pop() {
             if !seen.insert(row) {
+                continue;
+            }
+            if hops == 0 {
+                out.insert(row.to_string());
                 continue;
             }
             let Some(line) = self.line_of_node(row) else {

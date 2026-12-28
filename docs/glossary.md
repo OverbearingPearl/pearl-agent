@@ -237,9 +237,12 @@ its own `next` move: the default baseline's continuation owns the next
 round (ADR 189). Only the default baseline can start a round; a
 batch whose origin is a submodule line is ignored. Every row in the chain
 carries a `dispatch_round` depth, and the default baseline stops after
-`DISPATCH_ROUNDS` continuations, saying so on the anchor row instead of
-opening another. A merge row is a git merge hosted on the target baseline,
-not a dispatch continuation.
+`DISPATCH_ROUNDS` continuations or once the chain it read off its rows has
+billed `DISPATCH_CHAIN_UP` uplink tokens, saying so on the anchor row instead
+of opening another (ADR 194). A continuation reads each member's own row and
+not the member line's earlier history, and its title names the boundary: it
+commits pointers on its own line and never writes inside a submodule. A merge
+row is a git merge hosted on the target baseline, not a dispatch continuation.
 
 ### Cursor line
 

@@ -89,7 +89,8 @@ pearl-chat "summarize this repo"
   opens a continuation that reviews their answers; if it ends with a `next`
   move naming submodules, that line dispatches another round, so a task can
   ping-pong over several rounds on that line (default baseline, submodule
-  baseline or workline). Aggressive flow (the default) runs without a human: the row answers its own
+  baseline or workline) until the chain reaches `DISPATCH_ROUNDS` rounds or
+  its uplink token budget (ADR 194). Aggressive flow (the default) runs without a human: the row answers its own
   `ask` and `request_image` calls, asks for a conclusion from round 16, and
   takes the first `next` move of an ordinary answer into the next row on the
   same line for as long as the chain it opens has budget left — 32 rounds or

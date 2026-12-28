@@ -201,8 +201,12 @@ leave a member to the coordinator, so the round count advances and the cap
 fires (ADR 189). Rounds can therefore
 ping-pong while the model keeps offering a next move, started by the line that
 dispatched -- the default baseline, a submodule baseline or a workline; a batch
-whose members name two origins is ignored, and the `DISPATCH_ROUNDS` cap stops
-the chain on the origin line. Merge
+whose members name two origins is ignored, and the `DISPATCH_ROUNDS` cap or
+the chain's uplink budget `DISPATCH_CHAIN_UP` stops the chain on the origin
+line. The continuation's view carries each batch member's own row, not the
+history of the line the member stood on, and its title names the boundary: it
+commits the pointers on its own line and does not write inside a submodule
+(ADR 194). Merge
 rows stay outside this mechanism: a merge is a git operation hosted on the
 target baseline, not a model continuation (ADR 167). A oneshot row is a
 different promise: it dispatches nothing and opens no row at all, except the

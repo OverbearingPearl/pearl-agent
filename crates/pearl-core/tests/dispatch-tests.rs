@@ -605,3 +605,127 @@ fn given_a_workline_target_when_a_row_is_dispatched_or_fanned_out_then_the_targe
     );
     let _ = tokenizer;
 }
+
+#[test]
+fn given_a_continuation_when_its_context_is_read_then_a_member_line_s_earlier_rows_stay_out() {
+    let (q, _default, tokenizer, parser) = superproject();
+    // Work that stood on the submodule lines before the batch ran: it is the
+    // submodule line's own conversation, not the continuation's.
+    let (old_tks, _) = q
+        .place(
+            pearl_core::Request::task("earlier tokenizer work").with_line(tokenizer),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    let (old_parser, _) = q
+        .place(
+            pearl_core::Request::task("earlier parser work").with_line(parser),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    settle(&q, old_tks);
+    settle(&q, old_parser);
+    let (parent, _) = q.append("sync tokenizer with parser");
+    q.start(parent).unwrap();
+    q.complete(parent, "split into 2 submodule lines").unwrap();
+    let group = NodeId::new();
+    let (a, _) = q
+        .place_split(group, parent, tokenizer, "sync tokenizer with parser")
+        .unwrap();
+    let (b, _) = q
+        .place_split(group, parent, parser, "sync tokenizer with parser")
+        .unwrap();
+    settle(&q, a);
+    settle(&q, b);
+
+    let continuation = q.coordinate_dispatches()[0];
+    let allowed = q.context_tasks(continuation);
+    assert!(
+        allowed.contains(&a.to_string()),
+        "the first member was not carried"
+    );
+    assert!(
+        allowed.contains(&b.to_string()),
+        "the second member was not carried"
+    );
+    assert!(
+        !allowed.contains(&old_tks.to_string()),
+        "the tokenizer line's earlier row was carried into the continuation"
+    );
+    assert!(
+        !allowed.contains(&old_parser.to_string()),
+        "the parser line's earlier row was carried into the continuation"
+    );
+}
+
+#[test]
+fn given_a_chain_over_its_token_budget_when_coordinated_then_the_continuation_does_not_open() {
+    use pearl_core::queue::DISPATCH_CHAIN_UP;
+    let (q, _default, _tokenizer, _parser, _parent, a, b) = fanned_out();
+    settle(&q, a);
+    settle(&q, b);
+    // A settled member's bill is what the chain already spent.
+    q.charge(
+        a,
+        pearl_cost::Cost {
+            up: DISPATCH_CHAIN_UP as u32,
+            ..Default::default()
+        },
+    );
+
+    assert!(
+        q.coordinate_dispatches().is_empty(),
+        "a chain over its uplink budget opened one more round"
+    );
+    assert!(
+        q.all_nodes().iter().any(|node| node
+            .notices
+            .iter()
+            .any(|said| said.contains("ping-pong stopped") && said.contains("up tokens"))),
+        "the stopped chain never said it hit its budget"
+    );
+    assert!(q.get(a).unwrap().dispatch_continued);
+    assert!(q.get(b).unwrap().dispatch_continued);
+    assert!(
+        q.coordinate_dispatches().is_empty(),
+        "a second pass reopened the over-budget chain"
+    );
+}
+
+#[test]
+fn given_a_chain_within_its_token_budget_when_coordinated_then_the_continuation_still_opens() {
+    use pearl_core::queue::DISPATCH_CHAIN_UP;
+    let (q, _default, _tokenizer, _parser, _parent, a, b) = fanned_out();
+    settle(&q, a);
+    settle(&q, b);
+    q.charge(
+        a,
+        pearl_cost::Cost {
+            up: (DISPATCH_CHAIN_UP - 1) as u32,
+            ..Default::default()
+        },
+    );
+
+    assert_eq!(
+        q.coordinate_dispatches().len(),
+        1,
+        "a chain under its budget stopped early"
+    );
+}
+
+#[test]
+fn given_a_continuation_when_its_title_is_read_then_it_names_the_line_s_boundary() {
+    let (q, _default, _tokenizer, _parser, _parent, a, b) = fanned_out();
+    settle(&q, a);
+    settle(&q, b);
+    let continuation = q.coordinate_dispatches()[0];
+    let title = &q.get(continuation).unwrap().title;
+    assert!(
+        title.contains("do not write inside a submodule"),
+        "the continuation did not say a submodule is read-only from its line: {title}"
+    );
+    assert!(
+        title.contains("next block"),
+        "the continuation did not say how another round is asked for: {title}"
+    );
+}

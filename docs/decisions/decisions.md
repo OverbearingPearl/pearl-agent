@@ -190,4 +190,5 @@
 | 0191 | [Stream the reopen reads from the last launch](0191-stream-the-reopen-reads-from-the-last-launch.md) | Accepted. Amends [179](0179-read-the-bills-off-the-log-after-the-first-frame.md): |
 | 0192 | [Let the line that dispatched own its continuation](0192-let-the-line-that-dispatched-own-its-continuation.md) | Accepted. Amends [190](0190-dispatch-along-the-repository-hierarchy.md). |
 | 0193 | [Stamp each log entry with the time it was written](0193-stamp-each-log-entry-with-the-time-it-was-written.md) | Accepted |
+| 0194 | [Bound a ping-pong chain by its uplink budget and name the continuation's boundary](0194-bound-a-ping-pong-chain-by-its-uplink-budget-and-name-the-continuation-s-boundary.md) | Accepted |
 
