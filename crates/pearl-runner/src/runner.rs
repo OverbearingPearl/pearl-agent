@@ -405,11 +405,6 @@ impl<P: Provider + Sync> Runner<P> {
         Ok(())
     }
 
-    /// A flat list has no children: nothing runs before a row.
-    fn findings(&self, _parent: NodeId) -> Vec<String> {
-        Vec::new()
-    }
-
     /// The tools this loop offers: the workspace's, plus the host tools.
     pub fn all_specs(&self) -> Vec<pearl_provider::ToolSpec> {
         let mut specs = self.tools.as_ref().map(|t| t.specs()).unwrap_or_default();
@@ -1384,9 +1379,8 @@ impl<P: Provider + Sync> Runner<P> {
                     }
                 }
                 Ok(_) => {}
-                Err(e) => {
+                Err(_) => {
                     let _ = pearl_git::worktree::abort_merge(&worktree);
-                    let _ = e;
                 }
             }
         }
@@ -2029,9 +2023,6 @@ impl<P: Provider + Sync> Runner<P> {
         self.queue.drain_steering(id)?;
         let said = self.store.append(EntryRole::User, title.clone())?;
         self.request = Some((id, said, title));
-        for finding in self.findings(id) {
-            self.store.append(EntryRole::User, finding)?;
-        }
         if let Some(root) = row_root.as_deref() {
             let contract = self.row_contract(root);
             if !contract.is_empty() {

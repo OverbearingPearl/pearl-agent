@@ -1166,3 +1166,18 @@ The live log has grown since `b00d5535` (87,703 → 96,687 lines, 483,287,576 �
 `make test` 1,063 passed / 0 skipped in 15.724 s, `make lint` 0 warnings with
 every measured budget under its ceiling, `make size` 150 files / 62,514
 significant lines.
+
+### Dead code cut out of `runner.rs`
+
+Deleted rather than moved. Two paths in `crates/pearl-runner/src/runner.rs`
+were reached by no caller and no test:
+
+- `Runner::findings(&self, _parent)` returned `Vec::new()` on every call and
+  its only caller appended the empty result — a hook with nothing behind it.
+- The settle branch bound `let _ = e;` and threw the error away; it now matches
+  `Err(_)`.
+
+`make size` 150 files / 62,552 significant lines, `runner.rs` 3,426,
+`make test` 1,064 passed / 0 skipped in 13.609 s, `make lint` 0 warnings with one
+row reported over its ceiling on a busy pass (`surface_feed_publish` 17,416.0
+against 16,553.3, +5%) and every other budget under its own.
