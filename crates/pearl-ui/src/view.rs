@@ -1398,6 +1398,11 @@ pub struct Listed {
     >,
     running_count: usize,
     waiting_count: usize,
+    /// Every fixed work line, read in the same tree pass as the rows, so a
+    /// draw does not walk the fence again for each line it draws.
+    lines: std::sync::Arc<Vec<pearl_core::Line>>,
+    /// The line ids shown under `scope`, in the order the list groups them.
+    shown_lines: std::sync::Arc<Vec<pearl_core::NodeId>>,
 }
 
 /// What a frame draws: the cached rows, where the cursor stands among them,
@@ -1406,6 +1411,8 @@ struct Shown {
     rows: std::sync::Arc<Vec<std::sync::Arc<DrawnRow>>>,
     focus_row: Option<usize>,
     focus_line: Option<pearl_core::NodeId>,
+    lines: std::sync::Arc<Vec<pearl_core::Line>>,
+    shown_lines: std::sync::Arc<Vec<pearl_core::NodeId>>,
     line_stats: std::sync::Arc<
         std::collections::HashMap<pearl_core::NodeId, (usize, usize, usize, u64, u64)>,
     >,
@@ -1511,6 +1518,8 @@ fn shown(app: &App, width: usize) -> Shown {
             rows: std::sync::Arc::clone(&listed.rows),
             focus_row: listed.focus_row,
             focus_line: listed.focus_line,
+            lines: std::sync::Arc::clone(&listed.lines),
+            shown_lines: std::sync::Arc::clone(&listed.shown_lines),
             line_stats: std::sync::Arc::clone(&listed.line_stats),
             running_count: listed.running_count,
             waiting_count: listed.waiting_count,
@@ -1527,112 +1536,137 @@ fn shown(app: &App, width: usize) -> Shown {
             && listed.model == ctx.model
     });
     let (running_count, waiting_count) = queue.queue_counts();
-    let (ids, keys, versions, clocks, merged, rows, focus_row, focus_line, line_stats) = queue
-        .with_view_rows(|view| {
-            let focus = view.focus_in(scope);
-            let focus_line = view.focus_line_in(scope);
-            let nodes_len = view.len();
-            let mut ids = Vec::with_capacity(nodes_len);
-            let mut keys = Vec::with_capacity(nodes_len);
-            let mut versions = Vec::with_capacity(nodes_len);
-            let mut clocks = Vec::with_capacity(nodes_len);
-            let mut merged = Vec::with_capacity(nodes_len);
-            let mut rows: Vec<std::sync::Arc<DrawnRow>> = Vec::with_capacity(nodes_len);
-            let mut line_stats: std::collections::HashMap<
-                pearl_core::NodeId,
-                (usize, usize, usize, u64, u64),
-            > = std::collections::HashMap::new();
-            let mut focus_row = None;
-            for (at, node) in view.nodes().enumerate() {
-                let at_focus = Some(node.id) == focus;
-                if at_focus {
-                    focus_row = Some(at);
-                }
-                let landed = view
-                    .line_of(node)
-                    .is_some_and(|line| view.merged_line(line.id));
-                let worked_secs = if node.state == NodeState::Running {
-                    node.worked_ms().div_euclid(1_000)
-                } else {
-                    0
-                };
-                // Fast path: the same row, untouched since its last write, and
-                // with the same focus and running second. No hashing, no build.
-                let cached = reusable.and_then(|listed| {
-                    let old = listed.rows.get(at)?;
-                    (listed.ids.get(at) == Some(&node.id)
-                        && listed.versions.get(at) == Some(&node.list_version)
-                        && listed.clocks.get(at) == Some(&worked_secs)
-                        && listed.merged.get(at) == Some(&landed)
-                        && old.focused == at_focus)
-                        .then(|| (listed.keys[at], std::sync::Arc::clone(old)))
-                });
-                let (key, drawn) = match cached {
-                    Some((key, drawn)) => (key, drawn),
-                    None => {
-                        // The key folds the pricing inputs without pricing the
-                        // row, so a row whose cells would come out identical is
-                        // handed back without reading a single card. Only a
-                        // row that is actually built pays for its money.
-                        let key = row_key(
-                            &view,
-                            node,
-                            width,
-                            focus,
-                            (cards_epoch, &ctx.house, &ctx.model),
-                        );
-                        let kept = reusable.and_then(|listed| {
-                            (listed.keys.get(at) == Some(&key)
-                                && listed.ids.get(at) == Some(&node.id)
-                                && listed
-                                    .rows
-                                    .get(at)
-                                    .is_some_and(|old| old.focused == at_focus))
-                            .then(|| std::sync::Arc::clone(&listed.rows[at]))
-                        });
-                        (
-                            key,
-                            kept.unwrap_or_else(|| {
-                                let money = app.node_money_with(node, &ctx);
-                                std::sync::Arc::new(drawn_row(
-                                    &view,
-                                    node,
-                                    width,
-                                    focus,
-                                    money.as_deref(),
-                                ))
-                            }),
-                        )
-                    }
-                };
-                if let Some(line) = view.line_of(node) {
-                    let entry = line_stats.entry(line.id).or_default();
-                    let (running, waiting, held, serial, activity) = entry;
-                    *serial = (*serial).max(node.serial);
-                    *activity = activity
-                        .saturating_add(node.cost.rounds as u64)
-                        .saturating_add(node.bills.len() as u64);
-                    match node.state {
-                        NodeState::Running => *running += 1,
-                        NodeState::Queued if !node.held => *waiting += 1,
-                        NodeState::Paused | NodeState::AwaitingInput => *held += 1,
-                        _ if node.held => *held += 1,
-                        _ => {}
-                    }
-                }
-                ids.push(node.id);
-                keys.push(key);
-                versions.push(node.list_version);
-                clocks.push(worked_secs);
-                merged.push(landed);
-                rows.push(drawn);
+    let (
+        ids,
+        keys,
+        versions,
+        clocks,
+        merged,
+        rows,
+        focus_row,
+        focus_line,
+        line_stats,
+        lines,
+        shown_lines,
+    ) = queue.with_view_rows(|view| {
+        let focus = view.focus_in(scope);
+        let focus_line = view.focus_line_in(scope);
+        let nodes_len = view.len();
+        let mut ids = Vec::with_capacity(nodes_len);
+        let mut keys = Vec::with_capacity(nodes_len);
+        let mut versions = Vec::with_capacity(nodes_len);
+        let mut clocks = Vec::with_capacity(nodes_len);
+        let mut merged = Vec::with_capacity(nodes_len);
+        let mut rows: Vec<std::sync::Arc<DrawnRow>> = Vec::with_capacity(nodes_len);
+        let mut line_stats: std::collections::HashMap<
+            pearl_core::NodeId,
+            (usize, usize, usize, u64, u64),
+        > = std::collections::HashMap::new();
+        let mut focus_row = None;
+        for (at, node) in view.nodes().enumerate() {
+            let at_focus = Some(node.id) == focus;
+            if at_focus {
+                focus_row = Some(at);
             }
-            (
-                ids, keys, versions, clocks, merged, rows, focus_row, focus_line, line_stats,
-            )
-        });
+            let landed = view
+                .line_of(node)
+                .is_some_and(|line| view.merged_line(line.id));
+            let worked_secs = if node.state == NodeState::Running {
+                node.worked_ms().div_euclid(1_000)
+            } else {
+                0
+            };
+            // Fast path: the same row, untouched since its last write, and
+            // with the same focus and running second. No hashing, no build.
+            let cached = reusable.and_then(|listed| {
+                let old = listed.rows.get(at)?;
+                (listed.ids.get(at) == Some(&node.id)
+                    && listed.versions.get(at) == Some(&node.list_version)
+                    && listed.clocks.get(at) == Some(&worked_secs)
+                    && listed.merged.get(at) == Some(&landed)
+                    && old.focused == at_focus)
+                    .then(|| (listed.keys[at], std::sync::Arc::clone(old)))
+            });
+            let (key, drawn) = match cached {
+                Some((key, drawn)) => (key, drawn),
+                None => {
+                    // The key folds the pricing inputs without pricing the
+                    // row, so a row whose cells would come out identical is
+                    // handed back without reading a single card. Only a
+                    // row that is actually built pays for its money.
+                    let key = row_key(
+                        &view,
+                        node,
+                        width,
+                        focus,
+                        (cards_epoch, &ctx.house, &ctx.model),
+                    );
+                    let kept = reusable.and_then(|listed| {
+                        (listed.keys.get(at) == Some(&key)
+                            && listed.ids.get(at) == Some(&node.id)
+                            && listed
+                                .rows
+                                .get(at)
+                                .is_some_and(|old| old.focused == at_focus))
+                        .then(|| std::sync::Arc::clone(&listed.rows[at]))
+                    });
+                    (
+                        key,
+                        kept.unwrap_or_else(|| {
+                            let money = app.node_money_with(node, &ctx);
+                            std::sync::Arc::new(drawn_row(
+                                &view,
+                                node,
+                                width,
+                                focus,
+                                money.as_deref(),
+                            ))
+                        }),
+                    )
+                }
+            };
+            if let Some(line) = view.line_of(node) {
+                let entry = line_stats.entry(line.id).or_default();
+                let (running, waiting, held, serial, activity) = entry;
+                *serial = (*serial).max(node.serial);
+                *activity = activity
+                    .saturating_add(node.cost.rounds as u64)
+                    .saturating_add(node.bills.len() as u64);
+                match node.state {
+                    NodeState::Running => *running += 1,
+                    NodeState::Queued if !node.held => *waiting += 1,
+                    NodeState::Paused | NodeState::AwaitingInput => *held += 1,
+                    _ if node.held => *held += 1,
+                    _ => {}
+                }
+            }
+            ids.push(node.id);
+            keys.push(key);
+            versions.push(node.list_version);
+            clocks.push(worked_secs);
+            merged.push(landed);
+            rows.push(drawn);
+        }
+        let lines = view.lines();
+        let shown_lines = view.shown_lines_in(scope);
+        (
+            ids,
+            keys,
+            versions,
+            clocks,
+            merged,
+            rows,
+            focus_row,
+            focus_line,
+            line_stats,
+            lines,
+            shown_lines,
+        )
+    });
     let rows = std::sync::Arc::new(rows);
     let line_stats = std::sync::Arc::new(line_stats);
+    let lines = std::sync::Arc::new(lines);
+    let shown_lines = std::sync::Arc::new(shown_lines);
     *app.list.borrow_mut() = Some(Listed {
         list_revision,
         clock,
@@ -1653,11 +1687,15 @@ fn shown(app: &App, width: usize) -> Shown {
         line_stats: std::sync::Arc::clone(&line_stats),
         running_count,
         waiting_count,
+        lines: std::sync::Arc::clone(&lines),
+        shown_lines: std::sync::Arc::clone(&shown_lines),
     });
     Shown {
         rows,
         focus_row,
         focus_line,
+        lines,
+        shown_lines,
         line_stats,
         running_count,
         waiting_count,
@@ -2046,11 +2084,11 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         width: area.width.saturating_sub(2),
         height: area.height.saturating_sub(2),
     };
-    let all_lines = queue.lines();
-    let has_lines = !all_lines.is_empty();
-    // The rows are the source of the overview's readings too, so show them
-    // first and keep the line overview on the same single tree pass.
+    // The rows and the lines are read in one tree pass, so a frame draws what
+    // it was handed: no walk of the fence, no clone of every line, per draw.
     let laid = shown(app, inner.width.saturating_sub(2) as usize);
+    let all_lines: &[pearl_core::Line] = laid.lines.as_slice();
+    let has_lines = !all_lines.is_empty();
     let cursor_line = laid.focus_line.or_else(|| {
         laid.focus_row
             .and_then(|at| laid.rows.get(at))
@@ -2060,7 +2098,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         line_overview(
             inner.width as usize,
             cursor_line,
-            &all_lines,
+            all_lines,
             &laid.line_stats,
         )
     });
@@ -2077,8 +2115,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         Header(pearl_core::NodeId),
         Row(usize),
     }
-    let scope = app.focus_scope();
-    let shown_lines = queue.shown_lines(scope);
+    let shown_lines = &laid.shown_lines;
     let mut by_line: std::collections::HashMap<pearl_core::NodeId, Vec<usize>> =
         std::collections::HashMap::with_capacity(shown_lines.len());
     for (at, row) in laid.rows.iter().enumerate() {
@@ -2091,7 +2128,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         std::collections::HashMap::with_capacity(all_lines.len());
     let mut total = 0usize;
     if has_lines {
-        for line in &all_lines {
+        for line in all_lines {
             if !shown_lines.contains(&line.id) {
                 continue;
             }
