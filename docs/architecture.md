@@ -823,9 +823,11 @@ source line is idle. A submodule workline's merge is therefore hosted on the
 submodule baseline, never on the superproject's default line. Neither step
 invents a commit message in git: a non-fast-forward merge is staged with
 `MERGE_HEAD` and a conflicted sync is left mid-rebase, each waiting for a
-commit row that calls Pearl's commit tool. The tool asks the model to write a
-meaningful message from the diff when the call omits one, and the repository's
-commit-msg hook judges it. A row commits through Pearl's commit tool in its own
+commit row that calls Pearl's commit tool. The merge-commit resolve row runs
+the commit hand-off's short hand -- 2 rounds before the nudge, 4 before the
+hard limit, lowered effort, commit-only prompt, no continuation (ADR 210). The
+tool asks the model to write a meaningful message from the diff when the call
+omits one, and the repository's commit-msg hook judges it. A row commits through Pearl's commit tool in its own
 line's checkout; it never commits on its own at row end, and a drop only takes
 the row off the list. Cleaning up stays conservative: Pearl reclaims an empty
 workline once git proves its branch has landed (an ancestor or an equivalent

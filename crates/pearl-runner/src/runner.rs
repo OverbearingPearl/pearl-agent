@@ -1533,6 +1533,7 @@ impl<P: Provider + Sync> Runner<P> {
                     format!("Commit the merge of {}", line.branch),
                     "the commit",
                     &at,
+                    true,
                 );
             }
             Ok(pearl_git::worktree::MergeOutcome::Conflicts(paths)) => {
@@ -1554,6 +1555,7 @@ impl<P: Provider + Sync> Runner<P> {
                     format!("Resolve merge conflicts: {list}"),
                     "a resolve row",
                     &at,
+                    false,
                 );
             }
             Err(e) => {
@@ -1579,6 +1581,7 @@ impl<P: Provider + Sync> Runner<P> {
         title: String,
         what: &str,
         at: &str,
+        commit_only: bool,
     ) -> Result<Option<NodeId>, RunnerError> {
         let host_in_main = host.is_baseline() && pearl_core::same_repo(host.checkout(), &line.repo);
         let opened = if host_in_main {
@@ -1589,6 +1592,9 @@ impl<P: Provider + Sync> Runner<P> {
         };
         match opened {
             Ok(row) => {
+                if commit_only {
+                    let _ = self.queue.commit_only_to(row);
+                }
                 self.queue.retry_merge_row(id, attempts.saturating_add(1));
                 Ok(Some(row))
             }
@@ -2108,7 +2114,7 @@ impl<P: Provider + Sync> Runner<P> {
         // the line back to the human (ADR 209).
         let (round_soft, round_hard) = round_budget(
             self.row_oneshot.as_ref().map(|oneshot| oneshot.rounds),
-            self.queue.commit_of(id).is_some(),
+            self.is_commit_handoff(id),
         );
         let (title, steering): (String, Vec<String>) = self
             .queue
@@ -2256,11 +2262,15 @@ impl<P: Provider + Sync> Runner<P> {
                 status.push_str(
                     " | this row only commits the paths its title names: do not change files or run tests, do not re-survey the tree; call the commit tool now or name what blocks it",
                 );
+            } else if self.queue.get(id).is_some_and(|n| n.commit_only) {
+                status.push_str(
+                    " | this row only commits the staged merge its title names: do not change files or run tests, do not re-survey the tree; call the commit tool now or name what blocks it",
+                );
             }
             request_messages.push(ChatMessage::new(Role::User, status));
             let request = CompletionRequest {
                 model: asked_model.clone(),
-                effort: self.row_effort(self.queue.commit_of(id).is_some()),
+                effort: self.row_effort(self.is_commit_handoff(id)),
                 summary: None,
                 dialect: self.settings.dialect(),
                 window: self.row_window(),
@@ -2277,7 +2287,7 @@ impl<P: Provider + Sync> Runner<P> {
                         ) =>
                 {
                     taught = true;
-                    let said = match self.row_effort(self.queue.commit_of(id).is_some()) {
+                    let said = match self.row_effort(self.is_commit_handoff(id)) {
                         Some(rung) if kind == RefusalKind::ThinkingRung => {
                             let said = self.settings.refuse(rung);
                             self.row_went_auto();
@@ -2870,7 +2880,7 @@ impl<P: Provider + Sync> Runner<P> {
             // and is not a task: continuing it would hand a four-round job the
             // full aggressive budget and let it wander rounds over work it
             // did not do. The blocked row runs next regardless.
-            let commit_row = self.queue.commit_of(id).is_some();
+            let commit_row = self.is_commit_handoff(id);
             if hit_ceiling && aggressive && !batch_member && !commit_row {
                 let (chain_rounds, chain_up) = self.chain_spent(id);
                 if chain_rounds < CHAIN_ROUNDS && chain_up < CHAIN_UP {
@@ -2911,6 +2921,16 @@ impl<P: Provider + Sync> Runner<P> {
             self.queue.complete(id, said)?;
             return Ok(RowStep::Ran(id));
         }
+    }
+
+    /// A row that only commits work already in the tree: the Pearl-opened
+    /// commit row for another row's uncommitted paths (`commit_of`), or the
+    /// resolve row that commits a staged merge (`commit_only`). They share the
+    /// short hand, the lowered effort and the commit-only prompt.
+    fn is_commit_handoff(&self, id: NodeId) -> bool {
+        self.queue
+            .get(id)
+            .is_some_and(|n| n.commit_of.is_some() || n.commit_only)
     }
 
     /// Whether this row answers its own questions instead of stopping for a

@@ -324,7 +324,9 @@ titled `Continue "<row title>" after it reached its round limit` (the cut row
 notes `round ceiling N reached; the next row on this line continues the
 work`); a cautious row stops at the ceiling and leaves the line to the human.
 A commit row never opens a continuation: its short hand-off budget ends it and
-the blocked row runs next (ADR 208). A chain of continuation rows is capped at
+the blocked row runs next (ADR 208). The resolve row that commits a staged
+merge (`Commit the merge of <branch>`) is a commit hand-off too: short budget,
+lowered effort, commit-only prompt, no continuation (ADR 210). A chain of continuation rows is capped at
 32 rounds and 1,000,000 uplink tokens across the chain, past which the cut row
 completes and no further row opens (ADR 207, 209). There is no block to read in an
 answer and no move key: an answer is the whole answer.

@@ -1233,6 +1233,16 @@ async fn given_a_non_fast_forward_line_merge_when_it_drains_then_the_commit_tool
     assert_eq!(commits.len(), 1, "no commit row opened: {commits:?}");
     assert_eq!(commits[0].state, NodeState::Done, "{:?}", commits[0]);
     assert!(
+        commits[0].commit_only,
+        "the merge-commit resolve row did not run as a commit hand-off: {:?}",
+        commits[0]
+    );
+    assert!(
+        commits[0].bills.len() <= 4,
+        "the merge-commit row ran past the short hand-off budget: {} rounds",
+        commits[0].bills.len()
+    );
+    assert!(
         !pearl_git::worktree::in_merge(dir.path()),
         "the merge was left in progress"
     );

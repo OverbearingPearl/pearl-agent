@@ -2141,6 +2141,19 @@ impl Queue {
         Ok(())
     }
 
+    /// Mark a Pearl-opened resolve row whose only job is to commit a staged
+    /// merge: it runs the commit row's short hand, lowered effort and
+    /// commit-only prompt, and never opens a continuation.
+    pub fn commit_only_to(&self, id: NodeId) -> Result<()> {
+        let mut tree = self.tree();
+        let node = tree.node_mut(id)?;
+        if !node.commit_only {
+            node.commit_only = true;
+            Tree::mark_node_changed(node);
+        }
+        Ok(())
+    }
+
     /// Forget the uncommitted paths recorded on a row once they are committed.
     pub fn clear_uncommitted(&self, id: NodeId) {
         let mut tree = self.tree();

@@ -566,6 +566,11 @@ pub struct Node {
     /// exists to commit. Set only on such a commit row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit_of: Option<NodeId>,
+    /// A Pearl-opened resolve row whose only job is to commit a merge that is
+    /// staged but not committed. It runs the commit row's short hand and
+    /// lowered effort, and never opens a continuation.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub commit_only: bool,
     /// Set when a human made this row themselves or moved, copied or took it
     /// over by hand. It wins over the markers below: a row PEARL opened is
     /// drawn dim, one the human owns is drawn bright.
@@ -640,6 +645,7 @@ impl Node {
             restored_held: false,
             uncommitted: Vec::new(),
             commit_of: None,
+            commit_only: false,
             by_human: false,
             report_version: 0,
             list_version: 0,
