@@ -4593,3 +4593,47 @@ fn a_wheel_tail_in_the_report_does_not_open_the_model_picker() {
         "the wheel tail stepped the model"
     );
 }
+
+#[rstest]
+fn opening_thinking_rests_the_report_at_the_thinking_head() {
+    let queue = Queue::new();
+    let (id, _) = queue.append("task");
+    queue.start(id).unwrap();
+    let thought = (1..=20)
+        .map(|n| format!("thought {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    queue.thought(id, thought).unwrap();
+    let answer = (1..=30)
+        .map(|n| format!("answer line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    queue.complete(id, answer).unwrap();
+    queue.focus_on(id).unwrap();
+
+    let mut app = app_with_keys(Keys::Vim, queue);
+    app.set_panes(Panes::Report);
+    let _ = screen(&app, 80, 12);
+
+    app.handle_key(key(KeyCode::Char('T')));
+    let drawn = screen(&app, 80, 12);
+    assert!(
+        drawn.contains("thinking") && drawn.contains("thought 1"),
+        "opening the thinking left its rows above the window:\n{drawn}"
+    );
+    assert!(
+        !drawn.contains("answer line 1"),
+        "opening the thinking still rested at the answer:\n{drawn}"
+    );
+
+    app.handle_key(key(KeyCode::Char('T')));
+    let folded = screen(&app, 80, 12);
+    assert!(
+        folded.contains("answer line 1"),
+        "folding the thinking did not rest back at the answer:\n{folded}"
+    );
+    assert!(
+        !folded.contains("thought 2"),
+        "the folded thinking is still on the page:\n{folded}"
+    );
+}

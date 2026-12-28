@@ -782,8 +782,10 @@ pub struct Laid {
     /// its state, the width they were fitted to, and whether thinking is shown.
     digest: u64,
     lines: std::sync::Arc<Vec<Line<'static>>>,
-    /// The row the answer begins on, once the task has settled: the window
-    /// rests there rather than at the bottom of a long answer.
+    /// The row the window rests on, once the task has settled: the answer,
+    /// or the head of the first door `T` has open, so the key shows what it
+    /// just unfolded rather than rows above the window. The pane rests there
+    /// rather than at the bottom of a long answer.
     answer: Option<usize>,
     /// What the report title has to say about what is folded away on the
     /// page: how many lines the thinking has and how many rounds carry a
@@ -1204,6 +1206,9 @@ fn lay_out(
         .unwrap_or_else(|| String::from("no report yet"));
     let dim = style::dim();
     let mut lines: Vec<Line<'static>> = Vec::new();
+    // Where the detail under the rounds begins, when it stands open above
+    // the answer: the head of the first door `T` opens.
+    let mut rounds_at: Option<usize> = None;
     if let Some(n) = node
         && !n.images.is_empty()
     {
@@ -1280,6 +1285,9 @@ fn lay_out(
         }
         if let Some(o) = &n.oneshot {
             lines.extend(oneshot_lines(app, o, width));
+        }
+        if app.show_rounds && !n.bills.is_empty() {
+            rounds_at = Some(lines.len());
         }
         for (i, bill) in n.bills.iter().enumerate() {
             let money = app.round_money_with(bill, ctx);
@@ -1382,7 +1390,9 @@ fn lay_out(
         lines.extend(wrap(question, width).into_iter().map(|l| Line::from(l)));
         lines.push(Line::default());
     }
+    let mut thought_at: Option<usize> = None;
     if let (Some(t), true) = (&thought, app.show_thinking) {
+        thought_at = Some(lines.len());
         lines.push(Line::styled(String::from("thinking"), style::key()));
         lines.extend(wrap(t, width).into_iter().map(|l| Line::styled(l, dim)));
         lines.push(Line::default());
@@ -1417,7 +1427,22 @@ fn lay_out(
         lines.push(Line::default());
         lines.push(end_of_report(width.max(1)));
     }
-    (lines, settled.then_some(answer_at), doors)
+    // With a door open the window rests at the head of the earliest one:
+    // both doors stand above the answer, so a window left at the answer
+    // shows the title say `thinking open` over the very rows it unfolded
+    // and not one row of them. Folded again, the answer is the rest.
+    let rest_at = if app.show_thinking
+        && let Some(at) = thought_at
+    {
+        at
+    } else if app.show_rounds
+        && let Some(at) = rounds_at
+    {
+        at
+    } else {
+        answer_at
+    };
+    (lines, settled.then_some(rest_at), doors)
 }
 
 /// The report's title: the pane's name, then what `T` has open or folded
@@ -1516,8 +1541,8 @@ pub fn report_offset(app: &App, height: usize, len: usize) -> usize {
         .saturating_sub(height)
 }
 
-/// Where a settled task's answer begins in the report's rows, when the pane is
-/// following and has one: the resting place of the window after a task ends.
+/// Where a settled task's report rests in its rows, when the pane is following
+/// and has one: the answer, or the head of the first door `T` has open.
 pub fn report_answer(app: &App) -> Option<usize> {
     app.report.borrow().as_ref().and_then(|laid| laid.answer)
 }
