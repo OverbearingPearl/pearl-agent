@@ -1455,3 +1455,28 @@ lines (was 151 / 62,005) — thirty-four significant lines saved, `queue.rs`
 3,664 (was 3,698); `make test` 1,064 passed / 0 skipped in 21.982 s; `make lint`
 0 warnings with `surface_feed_publish` over its ceiling on this host as before
 and every other budget under its own.
+
+### One placed-row walk for the visible list, owners and line predicates
+
+`visible_ids_for_lines` carried a hand-written single-line special case that
+walked `self.order` through `nodes.get` and resolved `node.line.or(default_line)`
+once more — the third copy of the guard the previous row folded into
+`placed_rows()`. It is gone: one line and many lines now go through the same
+bucket pass, and `shown_ids_in` was only a rename of `visible_ids_in`, so it
+went with it. `visible_ids()` also reads `visible_ids_in(RowsShown::All)` rather
+than re-deriving `ordered_lines()`. `line_has_running` and `line_has_rows` asked
+the same per-line question over `nodes.values()` and `nodes.keys()` with two
+resolutions of the row's line; both are one `line_has(line, predicate)`. And
+`owners()` spelled out a fourth `placed_rows` walk by hand, so it now maps the
+iterator.
+
+Measured on this tip: `make size` 151 files / 62,069 significant lines (was
+151 / 62,098 in the same tree with the change stashed) — twenty-nine significant
+lines saved, `queue.rs` 3,635 (was 3,664); `cargo nextest run -p pearl-core`
+196 passed / 0 skipped; `make lint` 0 warnings with `surface_feed_publish`
+17,416.0 against 16,553.3 (+5%) over its ceiling on this host and every other
+budget under its own. `make test` cannot run on this tip for a reason that has
+nothing to do with `queue.rs`: `crates/pearl-ui/src/app/keys.rs` fails to
+compile against the pinned pearl-text / pearl-vim / pearl-emacs revisions (11
+E0308 errors on `Keymap` and `Input` arms), so the workspace test build is
+already broken here.

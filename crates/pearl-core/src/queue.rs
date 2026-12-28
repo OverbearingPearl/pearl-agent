@@ -2677,7 +2677,7 @@ impl Queue {
 
     /// Every displayed row under `scope`, in display order.
     pub fn shown_ids(&self, scope: RowsShown) -> Vec<NodeId> {
-        self.tree().shown_ids_in(scope)
+        self.tree().visible_ids_in(scope)
     }
 
     /// Move focus by `delta` among the rows shown under `scope`, clamped to
@@ -4193,18 +4193,11 @@ impl Tree {
         ordered
     }
 
-    /// Whether a line has at least one row running right now.
-    fn line_has_running(&self, line: NodeId) -> bool {
-        self.nodes.values().any(|node| {
-            node.state == NodeState::Running && node.line.or(self.default_line) == Some(line)
-        })
-    }
-
-    /// Whether a line holds any row at all.
-    fn line_has_rows(&self, line: NodeId) -> bool {
+    /// Whether a line holds a row the `wanted` predicate accepts.
+    fn line_has(&self, line: NodeId, wanted: impl Fn(&Node) -> bool) -> bool {
         self.nodes
-            .keys()
-            .any(|id| self.line_of_node(*id) == Some(line))
+            .values()
+            .any(|node| wanted(node) && node.line.or(self.default_line) == Some(line))
     }
 
     /// The default line, when it still exists.
@@ -4236,8 +4229,8 @@ impl Tree {
         match scope {
             RowsShown::All => true,
             _ if self.is_pinned_line(line) => true,
-            RowsShown::NonEmpty => self.line_has_rows(line),
-            RowsShown::Running => self.line_has_running(line),
+            RowsShown::NonEmpty => self.line_has(line, |_| true),
+            RowsShown::Running => self.line_has(line, |node| node.state == NodeState::Running),
         }
     }
 
@@ -4407,11 +4400,6 @@ impl Tree {
         None
     }
 
-    /// Every displayed row under `scope`, in display order.
-    fn shown_ids_in(&self, scope: RowsShown) -> Vec<NodeId> {
-        self.visible_ids_in(scope)
-    }
-
     /// Every row under `scope`, grouped in the order its line is shown.
     fn visible_ids_in(&self, scope: RowsShown) -> Vec<NodeId> {
         self.visible_ids_for_lines(self.shown_lines_in(scope))
@@ -4419,28 +4407,12 @@ impl Tree {
 
     /// Every row, grouped in display line order.
     fn visible_ids(&self) -> Vec<NodeId> {
-        self.visible_ids_for_lines(self.ordered_lines())
+        self.visible_ids_in(RowsShown::All)
     }
 
-    /// Group `order` by `lines`, keeping the given line order and the order
-    /// rows were placed in.
+    /// Group the placed rows by `lines`, keeping the given line order and the
+    /// order rows were placed in.
     fn visible_ids_for_lines(&self, lines: Vec<NodeId>) -> Vec<NodeId> {
-        if lines.is_empty() {
-            return Vec::new();
-        }
-        if lines.len() == 1 {
-            let line = lines[0];
-            return self
-                .order
-                .iter()
-                .copied()
-                .filter(|id| {
-                    self.nodes
-                        .get(id)
-                        .is_some_and(|node| node.line.or(self.default_line) == Some(line))
-                })
-                .collect();
-        }
         let lines = LineOrder::new(lines);
         let mut buckets: Vec<Vec<NodeId>> = (0..lines.len()).map(|_| Vec::new()).collect();
         for (id, line) in self.placed_rows() {
@@ -4457,14 +4429,9 @@ impl Tree {
 
     /// Every task's work line, keyed by the name a log stamps it with.
     fn owners(&self) -> HashMap<String, String> {
-        let mut owners = HashMap::with_capacity(self.nodes.len());
-        for (id, node) in &self.nodes {
-            let Some(line) = node.line.or(self.default_line) else {
-                continue;
-            };
-            owners.insert(id.to_string(), line.to_string());
-        }
-        owners
+        self.placed_rows()
+            .map(|(id, line)| (id.to_string(), line.to_string()))
+            .collect()
     }
 
     /// The rows whose words may go into a request for `id`: its own line up to
