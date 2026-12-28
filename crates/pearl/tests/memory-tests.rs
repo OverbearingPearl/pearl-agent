@@ -100,6 +100,14 @@ fn grew(from: u64) -> u64 {
     PEAK.load(Ordering::SeqCst).saturating_sub(from)
 }
 
+/// What the measurement still holds when it has settled. A walk's scratch
+/// buffer is a peak -- it is freed before the call returns -- and a story
+/// about what the window keeps is about the bytes still held, not the high
+/// water mark of a reading pass.
+fn still(from: u64) -> u64 {
+    LIVE.load(Ordering::SeqCst).saturating_sub(from)
+}
+
 /// How often the allocator has been asked for memory so far.
 fn asked() -> u64 {
     ASKED.load(Ordering::SeqCst)
@@ -547,7 +555,10 @@ async fn given_a_list_of_work_when_it_all_runs_then_the_window_grows_with_the_ro
     }
     let ran = runner.run().await.unwrap();
     assert_eq!(ran, 20, "the second twenty rows did not all run");
-    let after = grew(before);
+    // What the window keeps once the run has settled, not the high-water mark
+    // of a read pass: a walk holds a read buffer while it runs and frees it
+    // before `run()` returns, and that transient is not the window growing.
+    let after = still(before);
     // A settled row keeps its bounded handover line (ADR 172): about 0.4 KiB
     // on Unix, and the ceiling allows 1 KiB per row for it on any heap. The
     // Windows heap rounds each of the many small row allocations up more
@@ -561,7 +572,7 @@ async fn given_a_list_of_work_when_it_all_runs_then_the_window_grows_with_the_ro
     };
     assert!(
         after < ceiling,
-        "twenty more rows cost {after} bytes, which is the steps and not the rows"
+        "twenty more rows keep {after} bytes, which is the steps and not the rows"
     );
 }
 

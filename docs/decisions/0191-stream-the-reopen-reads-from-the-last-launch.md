@@ -37,9 +37,14 @@ the queue restore and `said` only look at records after the newest launch.
 instead of building or loading the index. The launch boundary is found by a
 backward scan (`last_launch_end`), and the walks start there.
 
-The streaming walk (`for_each_line`) reads 1 MiB chunks through a `BufReader`,
-finds newlines with `memchr`, and copies only lines that straddle a chunk
-boundary; blank lines are skipped and lines are numbered from one. Before
+The streaming walk (`for_each_line`) is a loop over `Lines`'s cursor rather
+than a hand-written chunk walk, so every reader of the log reports a malformed
+line the same way; blank lines are skipped and lines are numbered from one.
+The cursor's read buffer is a 64 KiB chunk (`WALK_BYTES`), not a megabyte: a
+line longer than the chunk is still read whole into the cursor's line buffer,
+whose capacity is kept for the rest of the walk, so a long list snapshot costs
+its own length either way and a short walk does not hold a megabyte it never
+fills. Before
 deserializing a line, `head_role` checks the canonical
 `{"seq":N,"role":"..."` prefix and skips non-matching roles from their opening
 bytes. Records written in another field order fall back to a `Skim` parse, so
@@ -59,6 +64,8 @@ so a second run-scoped read in the same process rescans the file.
 
 Cost: a run-scoped walk touches the bytes after the last launch every time;
 the bill walk on the 468 MB sample takes roughly 140-180 ms, while `said`
-takes a few milliseconds. Lines crossing a 1 MiB chunk boundary are copied
-once. The `.idx` sidecar remains for views and random access, so both the
-streaming and indexed paths must keep the same record semantics.
+takes a few milliseconds. A line longer than the 64 KiB read chunk grows the
+cursor's own line buffer once and reuses that capacity for the walk instead of
+being carried across a boundary; the `.idx` sidecar remains for views and
+random access, so both the streaming and indexed paths must keep the same
+record semantics.

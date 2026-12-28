@@ -748,8 +748,16 @@ log is append-only by contract.
 
 `make test` on this tip: 1,047 tests, 1,046 passed, 1 failed (`pearl-agent::
 memory-tests given_a_list_of_work_when_it_all_runs_then_the_window_grows_with_the_rows_and_not_the_steps`,
-5.620 s), 33.726 s nextest time. That failure was not introduced by the two
-commits — it is the memory-window story whose fixture was shrunk in the earlier
-halve pass and reads a threshold that the busy host's timing trips — but it is
-open. `make lint` was not re-run on this tip; the last run before `cd07a8e3`
-was green at 0 warnings, and the two commits only delete code and reroute calls.
+5.620 s), 33.726 s nextest time. That failure was re-checked alone and does not
+reproduce from timing: the story read a high-water mark of 1,231,757 bytes,
+and an allocator probe showed the log after forty rows is 64,981 bytes and the
+bytes still held are 224,638 (~5.6 KiB per row, a handover line), so the spike
+was transient. `b00d5535` had just raised every `Lines` walk (a `BufReader` in
+`mark.rs`'s place) from 8 KiB to a 1 MiB `WALK_BYTES`, and the story's `grew()`
+counted that walk buffer as the window growing. The reader is back to a 64 KiB
+chunk — a line longer than the chunk still reads whole into the cursor's
+buffer, which keeps its capacity for the walk, so the long-line promise holds
+and a short walk no longer pays for a megabyte it never fills — and the story
+now asserts on bytes `still(before)` held after `run()` instead of the peak.
+All 16 memory stories pass on the change. `make lint` was not re-run on this
+tip; the last run before `cd07a8e3` was green at 0 warnings.

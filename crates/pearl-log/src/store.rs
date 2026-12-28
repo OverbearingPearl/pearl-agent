@@ -222,9 +222,12 @@ impl Lease {
 /// remembering the line number and byte offset. Every reader here walks the
 /// same way; keeping it in one place means malformed lines are reported the
 /// same way by all of them.
-/// The read buffer one walk holds: a long list snapshot is one line, and a
-/// megabyte buffer keeps it from being carried across chunk edges.
-const WALK_BYTES: usize = 1 << 20;
+/// The read buffer one walk holds. It is the reader's chunk size, not the
+/// line size: a line longer than this is still read whole into `buf`, which
+/// keeps its capacity for the rest of the walk, so a long list snapshot costs
+/// its own length either way and a short walk does not pay for a megabyte it
+/// never fills.
+const WALK_BYTES: usize = 64 * 1024;
 
 struct Lines {
     reader: BufReader<File>,
