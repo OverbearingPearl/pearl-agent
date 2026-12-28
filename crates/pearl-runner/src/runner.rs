@@ -2258,7 +2258,7 @@ impl<P: Provider + Sync> Runner<P> {
                 format!(
                     "git: cannot merge {}: repository {} is missing",
                     line.branch,
-                    crate::paths::display(Path::new(&line.repo))
+                    pearl_core::paths::display(&line.repo)
                 ),
             )?;
             return Ok(Some(id));
@@ -2880,7 +2880,7 @@ impl<P: Provider + Sync> Runner<P> {
         }
         let mut note = format!(
             "This row works in {}, a different tree from the launch root. The words below are this tree's own and are part of the task.",
-            crate::paths::display(row_root)
+            pearl_core::paths::display_path(row_root)
         );
         if tree != launch_tree {
             note.push_str(&tree);

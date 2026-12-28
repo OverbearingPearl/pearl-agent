@@ -3,47 +3,13 @@
 //! git reports repository-relative names with forward slashes, the Windows
 //! filesystem and `canonicalize` hand back backslashes and `\\?\` prefixes,
 //! and a model may write either. The filesystem treats them as one place;
-//! string equality does not.
+//! string equality does not. The rules live in `pearl_core::paths`.
 
-pub(crate) use pearl_core::paths::{is_under, real, same, same_rel, trim_separators};
-use std::borrow::Cow;
-
-/// Strip the verbatim prefix Windows adds when a path is canonicalized, for
-/// text a person reads. Backslashes and case stay; every other platform comes
-/// back borrowed and untouched.
-pub(crate) fn display(text: &str) -> Cow<'_, str> {
-    if cfg!(windows) {
-        plain(text)
-    } else {
-        Cow::Borrowed(text)
-    }
-}
-
-fn plain(text: &str) -> Cow<'_, str> {
-    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-        Cow::Owned(format!(r"\\{rest}"))
-    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
-        Cow::Borrowed(rest)
-    } else {
-        Cow::Borrowed(text)
-    }
-}
+pub(crate) use pearl_core::paths::{display, is_under, real, same, same_rel, trim_separators};
 
 #[cfg(test)]
 mod tests {
-    use super::{display, is_under, plain, same_rel, trim_separators};
-
-    #[test]
-    fn verbatim_prefixes_are_spelled_for_reading() {
-        assert_eq!(
-            plain(r"\\?\C:\Users\Ada\projects"),
-            r"C:\Users\Ada\projects"
-        );
-        assert_eq!(plain(r"\\?\UNC\server\share\work"), r"\\server\share\work");
-        assert_eq!(plain(r"C:\Users\Ada"), r"C:\Users\Ada");
-        assert_eq!(plain("/tmp/work"), "/tmp/work");
-        assert_eq!(display("/tmp/work"), "/tmp/work");
-    }
+    use super::{is_under, same_rel, trim_separators};
 
     #[test]
     fn a_path_is_under_its_directory_but_not_its_sibling() {

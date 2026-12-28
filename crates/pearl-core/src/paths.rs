@@ -36,6 +36,36 @@ pub fn key(text: &str) -> String {
     }
 }
 
+/// How a path is spelled when a person reads it: on Windows the verbatim
+/// `\\?\` prefix `canonicalize` adds is dropped, and a UNC name keeps its
+/// `\\server\share` form. Backslashes and case stay -- this is for reading,
+/// not for comparison. Every other platform borrows the text untouched.
+pub fn display(text: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(windows) {
+        plain(text)
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
+/// The same spelling decision on text, so the rule is tested on every platform
+/// that runs the suite.
+pub fn plain(text: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        Cow::Owned(format!(r"\\{rest}"))
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        Cow::Borrowed(rest)
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+/// `display` for a path value, owning the lossy spelling.
+pub fn display_path(path: &std::path::Path) -> String {
+    display(&path.to_string_lossy()).into_owned()
+}
+
 /// Drop trailing directory separators from a git-reported path. On Unix a
 /// trailing backslash is an ordinary character in a filename and stays.
 pub fn trim_separators(path: &str) -> &str {
@@ -156,7 +186,7 @@ pub(crate) fn same_canonical(a: &std::path::Path, b: &std::path::Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::key;
+    use super::{key, plain};
 
     #[test]
     fn a_trailing_separator_is_not_part_of_the_name() {
@@ -164,6 +194,17 @@ mod tests {
         assert_eq!(key(r"C:\work\repo\"), key(r"c:/work/repo"));
         #[cfg(not(windows))]
         assert_eq!(key("/work/repo/"), "/work/repo");
+    }
+
+    #[test]
+    fn verbatim_prefixes_are_spelled_for_reading() {
+        assert_eq!(
+            plain(r"\\?\C:\Users\Ada\projects"),
+            r"C:\Users\Ada\projects"
+        );
+        assert_eq!(plain(r"\\?\UNC\server\share\work"), r"\\server\share\work");
+        assert_eq!(plain(r"C:\Users\Ada"), r"C:\Users\Ada");
+        assert_eq!(plain("/tmp/work"), "/tmp/work");
     }
 
     #[cfg(windows)]

@@ -10,7 +10,6 @@
 mod app;
 pub mod external;
 mod paint;
-mod paths;
 pub mod picture;
 pub mod snapshot;
 mod surface;

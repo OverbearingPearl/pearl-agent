@@ -870,7 +870,7 @@ impl ToolRegistry {
             Policy::ScratchOnly => String::from("the policy is scratch-only"),
             _ => format!(
                 "writes land under {} and the scratch roots",
-                crate::paths::display(self.workspace.root())
+                pearl_core::paths::display_path(self.workspace.root())
             ),
         };
         if allows == said {
@@ -1182,7 +1182,9 @@ fn relative_key(value: &str) -> String {
     let value = value.trim_start_matches("./");
     #[cfg(windows)]
     {
-        crate::paths::plain(value).replace('\\', "/").to_lowercase()
+        pearl_core::paths::plain(value)
+            .replace('\\', "/")
+            .to_lowercase()
     }
     #[cfg(not(windows))]
     {

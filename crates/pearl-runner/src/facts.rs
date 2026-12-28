@@ -84,7 +84,7 @@ pub fn status(
         spent.ms as f64 / 1000.0,
     );
     if let Some(root) = root {
-        line.push_str(&format!(" | cwd {}", crate::paths::display(root)));
+        line.push_str(&format!(" | cwd {}", pearl_core::paths::display_path(root)));
     }
     if round == 1
         && let Some(anchor) = anchor

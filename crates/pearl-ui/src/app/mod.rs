@@ -1471,7 +1471,7 @@ pub(crate) fn line_place(line: &pearl_core::Line) -> std::borrow::Cow<'_, str> {
         None if line.repo.is_empty() => return std::borrow::Cow::Borrowed("launch root"),
         None => &line.repo,
     };
-    crate::paths::display(place)
+    pearl_core::paths::display(place)
 }
 
 /// What kind of line this is, in the vocabulary of the queue: a baseline runs

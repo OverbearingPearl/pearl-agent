@@ -878,3 +878,22 @@ root, which is the same answer with one call instead of two.
 
 `make test` reads 1,047 passed / 0 skipped in 13.4 s, `make lint` is 0
 warnings with every perf budget under its ceiling.
+
+The verbatim-prefix `display` rule now has one home as well. `pearl-ui`'s and
+`pearl-runner`'s `paths.rs` files are deleted; `pearl_core::paths` owns
+`display` (text, borrowed on Unix), `plain` (the same rule testable on every
+platform) and `display_path` (a path value, owning the lossy spelling), and
+`pearl-git`'s `paths.rs` re-exports `display` instead of carrying its own
+`plain` closure. The prefix test moved to `pearl-core` so it runs on both
+platforms.
+
+| reading | `763e2757` | now |
+| --- | --- | --- |
+| `make size` files / significant lines | 146 / 61,745 | 144 / 61,686 |
+| `crates/pearl-ui/src/paths.rs` | 46 | deleted |
+| `crates/pearl-runner/src/paths.rs` | 52 | deleted |
+| `crates/pearl-git/src/paths.rs` | 78 | 44 |
+| `crates/pearl-core/src/paths.rs` | 179 | 220 |
+
+`make test` reads 1,047 passed / 0 skipped in 13.4 s, `make lint` is 0
+warnings with every perf budget under its ceiling.

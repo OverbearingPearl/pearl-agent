@@ -21,7 +21,7 @@ pub fn words(root: &Path, policy: Policy, network: Network) -> String {
         }
         Policy::WorkspaceWrite => format!(
             "Writes land under {} and nowhere else; the operating system refuses the rest.",
-            crate::paths::display(root)
+            pearl_core::paths::display_path(root)
         ),
     };
     let reach = if network == Network::Any {
@@ -65,7 +65,7 @@ pub fn words(root: &Path, policy: Policy, network: Network) -> String {
     );
     format!(
         "{}{}{}",
-        body.replace("{root}", &crate::paths::display(root))
+        body.replace("{root}", &pearl_core::paths::display_path(root))
             .replace("{allows}", &allows)
             .replace("{reach}", reach),
         instructions(root),
