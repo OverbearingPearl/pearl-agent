@@ -404,7 +404,7 @@ pub fn run_with_stop(
 /// is stopping, a change flash still has to be erased after its second, or a
 /// spend has not yet settled into a balance ask. An idle screen asks for no
 /// tick at all and parks in the terminal's reader.
-fn surface_moving(app: &App) -> bool {
+pub fn surface_moving(app: &App) -> bool {
     app.stopping
         || app.queue.moving()
         || app.queue.dispatch_pending()
@@ -416,7 +416,7 @@ fn surface_moving(app: &App) -> bool {
 
 /// How far apart the self-driven wakes are. Moving work wants the busy rate;
 /// a lone flash or an unsettled spend needs only one wake after its window.
-fn surface_tick(app: &App) -> Duration {
+pub fn surface_tick(app: &App) -> Duration {
     if app.stopping
         || app.queue.moving()
         || app.queue.dispatch_pending()
