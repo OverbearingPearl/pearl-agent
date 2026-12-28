@@ -152,6 +152,51 @@ host, so a line count beyond the machine's spare cores buys little; the
 difference is that a row now costs milliseconds of work rather than tens of
 milliseconds of subprocesses.
 
+### The lane ladder — `crates/pearl/benches/lane-ladder.rs`
+
+    cargo bench -p pearl-agent --bench lane-ladder
+
+Throughput answers how much work the fleet gets done; it does not answer what a
+frame costs a human while the fleet is working. The ladder drives one queue, one
+log and one host through lanes 1, 2, 4 and 8 while a key keeps arriving, and
+writes each rung's **p99** (`frame_p99`, `key_p99`) into
+`target/criterion/lane_frame_time_l{N}` and `lane_key_to_screen_l{N}`
+(`harness = false`, like the other benches here). It prints the host and the core
+count with the numbers, because a machine with fewer cores reads higher on the 8
+lane rows.
+
+The reading kept is the middle pass of interleaved repeats — five for the fleet
+rungs l2/l4/l8, three for l1 — with each rung's own cold pass thrown away first
+(a rung's first walk builds the repo and worktrees, starts the runner and
+touches that lane count's pages; a whole warm-up ladder before the run was tried
+first and did not remove it, so the cost is per rung). Dropped passes print with
+a `#`. Each rung prints the spread of the passes it kept, marked `tight` or
+`wide` at ±15%: a rung whose passes disagree by more than that has not measured
+anything yet.
+
+`host=macos cores=10`, two consecutive runs, medians in ns:
+
+| lanes | frame p99 (A / B) | spread B | key p99 (A / B) | spread B | budget |
+|---|---|---|---|---|---|
+| 1 | 39,000 / 41,458 | ±4% | 40,000 / 40,250 | ±3% | 53,895 / 52,325 |
+| 2 | 45,000 / 45,750 | ±51% | 46,000 / 46,292 | ±35% | 59,475 / 60,180 |
+| 4 | 61,000 / 57,792 | ±6% | 57,000 / 58,875 | ±3% | 75,130 / 76,538 |
+| 8 | 70,000 / 72,459 | ±8% | 71,000 / 73,292 | ±10% | 94,197 / 95,280 |
+
+Each budget is the worse of the two medians plus about 30% head, so the eight
+lane rows pass with room for the spread the bench measures. `lane_frame_time_l8`
+used to be a ratchet at half the measured p99 — it was red at 1.67 ms while the
+fleet redrew per line. Two commits took it there: `458ace81` reads the lines
+inside the same tree lock as the rows (replacing one fence walk per line per
+frame), and `b68c7c07` caches the lines and shown lines on `Listed` beside the
+rows, so `render_list` reads the cache instead of asking the queue twice a
+frame. `lane_frame_time_l8` fell 1.67 ms → 0.072 ms; the ratchet is gone because
+there is no longer anything to ratchet against.
+
+The rung that is still wide is lane 2 (±51% on frame p99: one of its five passes
+read 0.091 ms against 0.045). Its two rows keep the same 30% head as the others;
+if they go red first, read the spread line before believing a regression.
+
 ## 3. Startup and resources — `scripts/startup-bench.py`
 
     cargo build --release -p pearl-agent

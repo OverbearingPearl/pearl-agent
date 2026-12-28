@@ -57,38 +57,56 @@ max = 175541.7
 # fewer cores reads higher on the 8 lane rows). Re-measure on the runner before
 # believing a failure here.
 #
-# lanes 1, 2 and 4 are ceilings at the measured p99: no regression. lanes 8 is
-# the ratchet, half of the measured p99: that is the target, and these two rows
-# keep the gate red until the fleet stops redrawing per line.
+# The ladder now reads the middle of an interleaved repeat with each rung's cold
+# pass dropped (`c801f0a5`, `744d582f`), so the spread between passes is small
+# enough to set a budget against; every `max` below is that median plus about
+# 30% head, and none of them is the old half-the-measured target any more --
+# the fleet no longer redraws per line, and the ceiling that was holding the
+# gate red is gone with it.
+#
+# Two runs of `cargo bench -p pearl-agent --bench lane-ladder` on the same host,
+# medians in ns:
+#
+#   lanes   frame p99 (run A / run B)   key p99 (run A / run B)
+#   1       39,000 / 41,458              40,000 / 40,250
+#   2       45,000 / 45,750              46,000 / 46,292
+#   4       61,000 / 57,792              57,000 / 58,875
+#   8       70,000 / 72,459              71,000 / 73,292
+#
+# Spread of the middle pass, run B: l1 +-4% / +-3%, l4 +-6% / +-3%, l8 +-8% /
+# +-10% -- inside the 15% the bench calls tight. l2 came in at +-51% / +-35%
+# that run (one of its five frames p99 passes read 0.091 ms against 0.045), so
+# its two rows keep less head than the others assume; if they go red first,
+# read the spread line before believing a regression.
 
-# lanes=1 cores=10
+# lanes=1 cores=10 (frame median 39,000 / 41,458, worse + 30%)
 [perf.lane_frame_time_l1]
-max = 68541.0
+max = 53895.0
 
-# lanes=2 cores=10
+# lanes=2 cores=10 (frame median 45,000 / 45,750, worse + 30%)
 [perf.lane_frame_time_l2]
-max = 221625.0
+max = 59475.0
 
-# lanes=4 cores=10
+# lanes=4 cores=10 (frame median 61,000 / 57,792, worse + 30%)
 [perf.lane_frame_time_l4]
-max = 621834.0
+max = 75130.0
 
-# lanes=8 cores=10 (ratchet: half of the measured 1673833)
+# lanes=8 cores=10 (frame median 70,000 / 72,459, worse + 30%)
 [perf.lane_frame_time_l8]
-max = 836916.5
+max = 94197.0
 
-# lanes=1 cores=10
+# lanes=1 cores=10 (key median 40,000 / 40,250, worse + 30%)
 [perf.lane_key_to_screen_l1]
-max = 77583.0
+max = 52325.0
 
-# lanes=2 cores=10
+# lanes=2 cores=10 (key median 46,000 / 46,292, worse + 30%)
 [perf.lane_key_to_screen_l2]
-max = 257583.0
+max = 60180.0
 
-# lanes=4 cores=10
+# lanes=4 cores=10 (key median 57,000 / 58,875, worse + 30%)
 [perf.lane_key_to_screen_l4]
-max = 478625.0
+max = 76538.0
 
-# lanes=8 cores=10 (ratchet: half of the measured 1441042)
+# lanes=8 cores=10 (key median 71,000 / 73,292, worse + 30%)
 [perf.lane_key_to_screen_l8]
-max = 720521.0
+max = 95280.0
