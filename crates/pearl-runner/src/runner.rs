@@ -3522,46 +3522,27 @@ fn work(completion: &Completion, root: Option<&Path>) -> String {
         return answer_note(&completion.content);
     }
     const NAMED: usize = 2;
-    // A file tool names the path it touched, because the path is what says
-    // what the round was about: two reads are the same word and different
-    // rounds. Everything else is a shell command, and a command's text is long
-    // enough to fill the row it rides on -- so those are counted, and their
-    // text is left to the `call` block T opens.
+    // Up to two calls are named on the row. A file tool names the path it
+    // touched, because the path is what says what the round was about: two
+    // reads are the same word and different rounds. A shell command names the
+    // start of what it ran, clipped at GLANCE so a long pipeline reads as its
+    // first words instead of filling the row the bill rides on -- the whole
+    // text is still in the `call` block T opens. Past the two, the tail is
+    // counted (`+2`).
+    const GLANCE: usize = 48;
     let mut said: Vec<String> = Vec::new();
-    let mut named = 0usize;
-    let mut ran = 0usize;
-    for call in &completion.tool_calls {
-        match call.function.name.as_str() {
-            "read" | "search" | "write" | "edit" => {
-                if named < NAMED {
-                    let args: Value =
-                        serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
-                    said.push(act(&call.function.name, &args, root));
-                    named += 1;
-                }
-            }
-            _ => ran += 1,
-        }
+    for call in completion.tool_calls.iter().take(NAMED) {
+        let args: Value = serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
+        let named = act(&call.function.name, &args, root);
+        let named = match call.function.name.as_str() {
+            "read" | "search" | "write" | "edit" => named,
+            _ => clip_said(&named, GLANCE),
+        };
+        said.push(named);
     }
-    let rest = completion
-        .tool_calls
-        .iter()
-        .filter(|call| {
-            matches!(
-                call.function.name.as_str(),
-                "read" | "search" | "write" | "edit"
-            )
-        })
-        .count()
-        .saturating_sub(named);
+    let rest = completion.tool_calls.len().saturating_sub(said.len());
     if rest > 0 {
         said.push(format!("+{rest}"));
-    }
-    if ran > 0 {
-        said.push(match ran {
-            1 => String::from("Ran 1 shell command"),
-            n => format!("Ran {n} shell commands"),
-        });
     }
     let together = completion.tool_calls.len() > 1
         && completion
@@ -3609,6 +3590,16 @@ fn exit_code_of(content: &str) -> Option<i32> {
         .take_while(|c| c.is_ascii_digit() || *c == '-')
         .collect();
     digits.parse().ok()
+}
+
+/// One call as the row has room for it: its first line, cut at `limit`
+/// characters with a `…` where the rest went.
+fn clip_said(said: &str, limit: usize) -> String {
+    let line = said.lines().next().unwrap_or_default().trim();
+    match line.char_indices().nth(limit) {
+        Some((at, _)) => format!("{}…", line[..at].trim_end()),
+        None => line.to_string(),
+    }
 }
 
 fn act(tool: &str, args: &Value, root: Option<&Path>) -> String {
