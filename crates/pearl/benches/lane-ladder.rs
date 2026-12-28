@@ -31,7 +31,17 @@ const LANES: [usize; 4] = [1, 2, 4, 8];
 /// Each pass walks every rung, so a machine that warms up or takes a stray load
 /// moves all rungs together instead of one of them, and the middle pass — not
 /// the best one — is the reading the budget is compared against.
-const REPEATS: usize = 3;
+const REPEATS: usize = 5;
+
+/// Passes the one-line rung keeps: a single line has nothing to race against,
+/// so its passes already agree within a few per cent and the extra two pay for
+/// nothing. The fleet rungs — l2, l4, l8 — take all [`REPEATS`], because that
+/// is where the spread was wider than the gap the rung is judged against.
+const SOLO_REPEATS: usize = 3;
+
+/// The spread a fleet rung has to come in under before its median is read as
+/// the number a budget can be set against.
+const SPREAD_TARGET_PCT: f64 = 15.0;
 
 /// Frames sampled while the lanes are in flight, capped so a stalled run ends.
 const FRAMES: usize = 400;
@@ -81,12 +91,26 @@ fn main() {
     let mut readings = Vec::new();
     for pass in 0..repeats {
         for lanes in LANES {
-            eprintln!("pass {}/{repeats}, lanes {lanes}", pass + 1);
+            let want = passes_for(lanes, repeats);
+            if pass >= want {
+                continue;
+            }
+            eprintln!("pass {}/{want}, lanes {lanes}", pass + 1);
             readings.push(measure(rt.handle(), lanes));
         }
     }
     for lanes in LANES {
         report_lane(lanes, &readings);
+    }
+}
+
+/// Passes a rung takes: the fleet gets the whole run, the one-line rung keeps
+/// [`SOLO_REPEATS`] of it.
+fn passes_for(lanes: usize, repeats: usize) -> usize {
+    if lanes == 1 {
+        repeats.min(SOLO_REPEATS).max(1)
+    } else {
+        repeats.max(1)
     }
 }
 
@@ -273,14 +297,18 @@ fn report_lane(lanes: usize, all: &[Reading]) {
             .map(|n| n.to_string())
             .unwrap_or_else(|_| "err".into()),
     );
+    let frame_spread = spread_pct(frame_p99, frame_lo, frame_hi);
+    let key_spread = spread_pct(key_p99, key_lo, key_hi);
     println!(
-        "   spread frame_p99 {:.3}..{:.3} ms (±{:.0}%)   key_p99 {:.3}..{:.3} ms (±{:.0}%)",
+        "   spread frame_p99 {:.3}..{:.3} ms (±{:.0}% {})   key_p99 {:.3}..{:.3} ms (±{:.0}% {})",
         ms(frame_lo),
         ms(frame_hi),
-        spread_pct(frame_p99, frame_lo, frame_hi),
+        frame_spread,
+        band(frame_spread),
         ms(key_lo),
         ms(key_hi),
-        spread_pct(key_p99, key_lo, key_hi),
+        key_spread,
+        band(key_spread),
     );
     println!(
         "   passes frame_p99 [{}]   key_p99 [{}]",
@@ -322,6 +350,16 @@ fn median_spread(sample: &[u64]) -> (u64, u64, u64) {
         sorted[0],
         sorted[sorted.len() - 1],
     )
+}
+
+/// `tight` while the passes agree closely enough that the median is the number,
+/// `wide` while they do not: a wide row's median is a reading, not a budget.
+fn band(spread: f64) -> &'static str {
+    if spread <= SPREAD_TARGET_PCT {
+        "tight"
+    } else {
+        "wide"
+    }
 }
 
 /// Half the range of the passes as a share of the middle one: the band a
