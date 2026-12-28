@@ -553,9 +553,33 @@ impl LineOrder {
             None => self.ids.iter().position(|held| *held == id),
         }
     }
+}
 
-    fn into_ids(self) -> Vec<NodeId> {
-        self.ids
+/// The rows a scope shows, bucketed under the line each is drawn by: the shown
+/// lines in display order, and each line's rows in placed order.
+/// `first_shown_in`, `position_in`, `step_shown_in` and `visible_ids_in` are
+/// four readings of this one list.
+struct Placement {
+    lines: LineOrder,
+    rows: Vec<Vec<NodeId>>,
+}
+
+impl Placement {
+    fn of(tree: &Tree, scope: RowsShown) -> Self {
+        let lines = LineOrder::new(tree.shown_lines_in(scope));
+        let mut rows = vec![Vec::new(); lines.len()];
+        for (id, line) in tree.placed_rows() {
+            if let Some(at) = lines.position(line) {
+                rows[at].push(id);
+            }
+        }
+        Self { lines, rows }
+    }
+
+    /// How many displayed items stand before line `at`'s header: one header
+    /// and one item per row for every line ahead of it.
+    fn items_before(&self, at: usize) -> usize {
+        self.rows[..at].iter().map(|bucket| bucket.len() + 1).sum()
     }
 }
 
@@ -4230,11 +4254,8 @@ impl Tree {
                 running[at] = true;
             }
         }
-        let default = self.default_line_in();
-        let focus_line = self.focus_line;
-        let focus_owned = self.focus.and_then(|id| self.line_of_node(id));
         ordered
-            .into_ids()
+            .ids
             .into_iter()
             .enumerate()
             .filter_map(|(at, line)| {
@@ -4243,11 +4264,7 @@ impl Tree {
                     RowsShown::NonEmpty => has_rows[at],
                     RowsShown::Running => running[at],
                 };
-                (qualifies
-                    || Some(line) == default
-                    || Some(line) == focus_line
-                    || Some(line) == focus_owned)
-                    .then_some(line)
+                (qualifies || self.is_pinned_line(line)).then_some(line)
             })
             .collect()
     }
@@ -4263,22 +4280,12 @@ impl Tree {
         }
     }
 
-    /// The first displayed row under `scope`, without allocating the list.
+    /// The first displayed row under `scope`.
     fn first_shown_in(&self, scope: RowsShown) -> Option<NodeId> {
-        let shown = LineOrder::new(self.shown_lines_in(scope));
-        if shown.len() == 0 {
-            return None;
-        }
-        let mut first: Option<(usize, NodeId)> = None;
-        for (id, line) in self.placed_rows() {
-            let Some(at) = shown.position(line) else {
-                continue;
-            };
-            if first.is_none_or(|(best, _)| at < best) {
-                first = Some((at, id));
-            }
-        }
-        first.map(|(_, id)| id)
+        Placement::of(self, scope)
+            .rows
+            .iter()
+            .find_map(|bucket| bucket.first().copied())
     }
 
     /// `id`'s position in the displayed order under `scope`, including the
@@ -4286,55 +4293,32 @@ impl Tree {
     fn position_in(&self, scope: RowsShown, id: NodeId) -> Option<usize> {
         let target = self.nodes.get(&id)?;
         let target_line = target.line.or(self.default_line)?;
-        let shown = LineOrder::new(self.shown_lines_in(scope));
-        let target_at = shown.position(target_line)?;
-        let mut before = 0usize;
-        let mut within = 0usize;
-        let mut seen = false;
-        for (row, line) in self.placed_rows() {
-            if line == target_line {
-                if row == id {
-                    seen = true;
-                } else if !seen {
-                    within += 1;
-                }
-            } else if shown.position(line).is_some_and(|at| at < target_at) {
-                before += 1;
-            }
-        }
-        seen.then_some(before + target_at + 1 + within)
+        let placement = Placement::of(self, scope);
+        let at = placement.lines.position(target_line)?;
+        let within = placement.rows[at].iter().position(|row| *row == id)?;
+        Some(placement.items_before(at) + 1 + within)
     }
 
     /// Step the cursor by `delta` through the displayed order without
     /// materialising it. Every shown line contributes its header as one item,
     /// then its rows.
     fn step_shown_in(&self, scope: RowsShown, delta: isize) -> Option<NodeId> {
-        let shown = LineOrder::new(self.shown_lines_in(scope));
+        let placement = Placement::of(self, scope);
+        let shown = &placement.lines;
         if shown.len() == 0 {
             return None;
         }
-        let mut counts = vec![0usize; shown.len()];
-        let mut current_row = None;
-        for (id, line) in self.placed_rows() {
-            let Some(at) = shown.position(line) else {
-                continue;
-            };
-            if self.focus == Some(id) {
-                current_row = Some((at, counts[at]));
-            }
-            counts[at] += 1;
-        }
-        let item_counts: Vec<usize> = counts.iter().map(|count| count + 1).collect();
-        let total: usize = item_counts.iter().sum();
-        if total == 0 {
-            return None;
-        }
+        let counts: Vec<usize> = placement.rows.iter().map(Vec::len).collect();
+        let total: usize = counts.iter().map(|count| count + 1).sum();
         let current_pos = if let Some(line) = self.focus_line {
-            shown
-                .position(line)
-                .map(|at| item_counts[..at].iter().sum::<usize>())
+            shown.position(line).map(|at| placement.items_before(at))
         } else {
-            current_row.map(|(at, within)| item_counts[..at].iter().sum::<usize>() + 1 + within)
+            (0..shown.len()).find_map(|at| {
+                let within = placement.rows[at]
+                    .iter()
+                    .position(|id| Some(*id) == self.focus)?;
+                Some(placement.items_before(at) + 1 + within)
+            })
         };
         let position = match current_pos {
             Some(position) => position,
@@ -4355,50 +4339,22 @@ impl Tree {
                 return shown.get(at);
             }
             before += 1;
-            let count = counts[at];
-            if target_at < before + count {
-                let want = target_at - before;
-                let line = shown.get(at)?;
-                let mut seen = 0usize;
-                for (id, row_line) in self.placed_rows() {
-                    if row_line == line {
-                        if seen == want {
-                            return Some(id);
-                        }
-                        seen += 1;
-                    }
-                }
+            if target_at < before + counts[at] {
+                return placement.rows[at].get(target_at - before).copied();
             }
-            before += count;
+            before += counts[at];
         }
         None
     }
 
     /// Every row under `scope`, grouped in the order its line is shown.
     fn visible_ids_in(&self, scope: RowsShown) -> Vec<NodeId> {
-        self.visible_ids_for_lines(self.shown_lines_in(scope))
+        Placement::of(self, scope).rows.concat()
     }
 
     /// Every row, grouped in display line order.
     fn visible_ids(&self) -> Vec<NodeId> {
         self.visible_ids_in(RowsShown::All)
-    }
-
-    /// Group the placed rows by `lines`, keeping the given line order and the
-    /// order rows were placed in.
-    fn visible_ids_for_lines(&self, lines: Vec<NodeId>) -> Vec<NodeId> {
-        let lines = LineOrder::new(lines);
-        let mut buckets: Vec<Vec<NodeId>> = (0..lines.len()).map(|_| Vec::new()).collect();
-        for (id, line) in self.placed_rows() {
-            if let Some(at) = lines.position(line) {
-                buckets[at].push(id);
-            }
-        }
-        let mut out = Vec::with_capacity(self.order.len());
-        for bucket in buckets {
-            out.extend(bucket);
-        }
-        out
     }
 
     /// Every task's work line, keyed by the name a log stamps it with.

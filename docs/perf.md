@@ -1607,3 +1607,23 @@ Measured on this tip: `make size` 151 files / 62,126 significant lines (was
 skipped in 14.195 s with `cargo nextest`; `make lint` 0 warnings with
 `surface_feed_publish` over its ceiling on this host as before and every other
 budget under its own.
+
+### The view readings share one placement pass
+
+`first_shown_in`, `position_in`, `step_shown_in` and `visible_ids_in` each
+rebuilt the same thing: a `LineOrder` over the scope's shown lines and then a
+walk of `placed_rows()` asking `shown.position(line)` per row. The two
+positional readings each walked twice more inside their own body, and
+`step_shown_in` counted the rows per line to reach a focus only to walk the
+placed rows a third time to find the row inside that line. One `Placement` —
+the shown lines in display order plus each line's rows in placed order — now
+answers all four, `visible_ids_for_lines` is gone (its one caller is
+`visible_ids_in`), `items_before` is the one prefix count the two positions
+shared, and `shown_lines_in`'s narrow filter asks `is_pinned_line` instead of
+re-spelling the default, cursor-line and cursor-row comparisons.
+
+Measured on this tip: `make size` 151 files / 62,077 significant lines (was
+151 / 62,126) with `queue.rs` 3,554 (was 3,603). `make test` 1,067 passed / 0
+skipped in 14.638 s with `cargo nextest`; `make lint` 0 warnings with
+`surface_feed_publish` over its ceiling on this host as before and every other
+budget under its own.
