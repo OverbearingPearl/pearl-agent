@@ -1324,9 +1324,10 @@ read at three scopes, so the readings add up instead of being three opinions:
   `Ran 2 shell commands`) and the `call` block `T` opens carries the command
   itself. A bill with no subject says a
   numbers follow it. What the bill knows beyond its line is laid under it in
-  short rows when `T` opens the rounds -- what it spent, who billed it and how
-  long it took, then the guess the loop made before it went out -- so no reading
-  is cut in the middle of a word;
+  short rows when `T` opens the rounds -- what it spent, who billed it, then the
+  guess the loop made before it went out -- so no reading is cut in the middle
+  of a word. The wait is not repeated: the round's own line above already says
+  it, and the same `0.5s` under `0.5s` read as one fact told twice;
 - a **task** carries its total on its queue row: every row pays for its own
   rounds;
 - the **directory** total sits on the status line.
