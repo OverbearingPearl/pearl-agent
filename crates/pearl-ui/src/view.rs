@@ -285,6 +285,90 @@ fn wrap_words(said: &str, room: usize) -> Vec<String> {
     rows
 }
 
+/// A sentence wrapped between its words, and a word too wide for its room
+/// broken between the slashes of a path before any of its segments is cut
+/// mid-name.
+///
+/// `wrap_words` leaves a word wider than the room whole past the margin, which
+/// is right for a move and wrong for the worktree a line's header names: the
+/// cell cut turns `/Users/ada/Projects/rust/pearl-keys-playground` into
+/// `/Users/ada/Pro`, `jects/rust/pearl-key`, `s-playground`, and a reader
+/// looking for that directory finds three that do not exist. So a path breaks
+/// after its `/`, and only a segment wider than the room is cut in cells.
+fn wrap_paths(said: &str, room: usize) -> Vec<String> {
+    let room = room.max(1);
+    let mut rows: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut width = 0usize;
+    for word in said.split_whitespace() {
+        let cell = crate::fit::width_of(word);
+        if cell <= room {
+            if !current.is_empty() && width + 1 + cell > room {
+                rows.push(std::mem::take(&mut current));
+                width = 0;
+            }
+            if !current.is_empty() {
+                current.push(' ');
+                width += 1;
+            }
+            current.push_str(word);
+            width += cell;
+            continue;
+        }
+        for (i, piece) in path_pieces(word, room).into_iter().enumerate() {
+            if i == 0 && !current.is_empty() && width + 1 + crate::fit::width_of(&piece) <= room {
+                current.push(' ');
+                current.push_str(&piece);
+                width += 1 + crate::fit::width_of(&piece);
+            } else {
+                if !current.is_empty() {
+                    rows.push(std::mem::take(&mut current));
+                }
+                width = crate::fit::width_of(&piece);
+                current = piece;
+            }
+        }
+    }
+    if !current.is_empty() || rows.is_empty() {
+        rows.push(current);
+    }
+    rows
+}
+
+/// One word wider than its room, cut after its `/` so every piece but a
+/// segment wider than the room ends on a separator the reader can follow.
+fn path_pieces(word: &str, room: usize) -> Vec<String> {
+    let room = room.max(1);
+    let mut out: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut width = 0usize;
+    for seg in word.split_inclusive('/') {
+        let cell = crate::fit::width_of(seg);
+        if !current.is_empty() && width + cell > room {
+            out.push(std::mem::take(&mut current));
+            width = 0;
+        }
+        if cell > room {
+            let joined = format!("{current}{seg}");
+            let mut cells = wrap(&joined, room);
+            let tail = cells.pop().unwrap_or_default();
+            out.extend(cells);
+            width = crate::fit::width_of(&tail);
+            current = tail;
+        } else {
+            current.push_str(seg);
+            width += cell;
+        }
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+    if out.is_empty() {
+        out.push(String::new());
+    }
+    out
+}
+
 /// The widest word a sentence carries, in cells: what a wrapped move may not
 /// be broken below, so the reader never gets a letter per row.
 fn longest_word(said: &str) -> usize {
@@ -2300,14 +2384,7 @@ fn group_header(
         .saturating_sub(crate::fit::width_of(&lead) + crate::fit::width_of(hang))
         .max(1);
     let said = pearl_core::one_line(&format!("{branch}{tail} · ▣ {place}{kind}"));
-    let mut bodies: Vec<String> = Vec::new();
-    for row in wrap_words(&said, room) {
-        if crate::fit::width_of(&row) <= room {
-            bodies.push(row);
-        } else {
-            bodies.extend(wrap(&row, room));
-        }
-    }
+    let mut bodies = wrap_paths(&said, room);
     if bodies.is_empty() {
         bodies.push(String::new());
     }
@@ -2676,6 +2753,27 @@ mod tests {
                 "mark is not one cell: {glyph:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_long_path_wraps_at_a_slash_before_it_is_cut_in_cells() {
+        let said = "· ⎇ main · 1 row(s) serial queue · ▣ /Users/ada/Projects/rust/pearl-emacs · submodule baseline";
+        let rows = wrap_paths(said, 20);
+        for row in &rows {
+            assert!(
+                crate::fit::width_of(row) <= 20,
+                "a wrapped row runs past the room: {row:?}"
+            );
+        }
+        assert!(
+            rows.iter().any(|row| row == "/Users/ada/Projects/"),
+            "the path was not broken after a slash: {rows:?}"
+        );
+        assert!(
+            rows.iter()
+                .all(|row| !row.starts_with("jects/") && !row.starts_with("emacs")),
+            "a path segment was cut mid-name: {rows:?}"
+        );
     }
 
     #[test]
