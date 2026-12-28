@@ -1224,3 +1224,18 @@ mechanism to delete behind it.
 3,713), `make test` 1,064 passed / 0 skipped in 13.9 s, `make lint` 0 warnings
 with one row reported over its ceiling (`surface_feed_publish`, busy pass) and
 every other budget under its own.
+
+### One lined queue in the interaction stories
+
+Fifteen stories in `crates/pearl-ui/tests/queue-interaction-tests.rs` each built
+the same two-line queue by hand — `Queue::new()`, `set_default_line("/work/rust",
+…)`, then `add_line` for `tokenizer` under `vendored/tks` on `pearl/tokenizer`
+— and every one of them then only read the returned id or ignored it. They now
+call one `lined_queue()` helper that returns the queue and that id.
+
+`make size` 150 files / 62,398 significant lines (was 62,520), the test file
+4,270 significant lines (4,999 → 4,879 raw lines, +31 / −150),
+`cargo nextest run -p pearl-ui --test queue-interaction-tests` 130 passed /
+0 skipped in 0.168 s, `make lint` 0 warnings with one row reported over its
+ceiling (`surface_feed_publish` 17,416.0 against 16,553.3, +5%) and every other
+budget under its own.

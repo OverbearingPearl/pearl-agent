@@ -16,6 +16,22 @@ fn app_with_keys(keys: Keys, queue: Queue) -> App {
     App::new(queue).with_settings(settings)
 }
 
+/// The queue a line-view story starts from: the default line at `/work/rust`
+/// and a second line `tokenizer` under `vendored/tks`.
+fn lined_queue() -> (Queue, pearl_core::NodeId) {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let other = queue.add_line(pearl_core::Line::new(
+        "tokenizer",
+        "/work/rust/vendored/tks",
+        "/work/rust/vendored/tks",
+        "pearl/tokenizer",
+        "abc",
+        true,
+    ));
+    (queue, other)
+}
+
 fn rows(names: &[&str]) -> (Queue, Vec<pearl_core::NodeId>) {
     let queue = Queue::new();
     let ids = names.iter().map(|name| queue.append(*name).0).collect();
@@ -1455,16 +1471,7 @@ fn two_line_app() -> (
     pearl_core::NodeId,
     pearl_core::NodeId,
 ) {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let other = queue.add_line(pearl_core::Line::new(
-        "tokenizer",
-        "/work/rust/vendored/tks",
-        "/work/rust/vendored/tks",
-        "pearl/tokenizer",
-        "abc",
-        true,
-    ));
+    let (queue, other) = lined_queue();
     let (run, _) = queue
         .place(
             pearl_core::Request::task("running work").with_line(queue.default_line()),
@@ -1517,16 +1524,7 @@ fn running_view_steps_only_over_shown_rows() {
 
 #[rstest]
 fn running_view_focus_repairs_when_its_line_stops_running() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let other = queue.add_line(pearl_core::Line::new(
-        "tokenizer",
-        "/work/rust/vendored/tks",
-        "/work/rust/vendored/tks",
-        "pearl/tokenizer",
-        "abc",
-        true,
-    ));
+    let (queue, other) = lined_queue();
     let (first, _) = queue
         .place(
             pearl_core::Request::task("default work").with_line(queue.default_line()),
@@ -1620,16 +1618,7 @@ fn a_task_added_while_watching_running_lines_stays_visible() {
 
 #[rstest]
 fn selecting_an_empty_line_aims_new_tasks_and_new_forks_at_it() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let other = queue.add_line(pearl_core::Line::new(
-        "tokenizer",
-        "/work/rust/vendored/tks",
-        "/work/rust/vendored/tks",
-        "pearl/tokenizer",
-        "abc",
-        true,
-    ));
+    let (queue, other) = lined_queue();
     let (row, _) = queue
         .place(
             pearl_core::Request::task("default work").with_line(queue.default_line()),
@@ -1679,16 +1668,7 @@ fn selecting_an_empty_line_aims_new_tasks_and_new_forks_at_it() {
 
 #[rstest]
 fn selecting_an_empty_line_shows_it_in_the_all_lines_view() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let other = queue.add_line(pearl_core::Line::new(
-        "tokenizer",
-        "/work/rust/vendored/tks",
-        "/work/rust/vendored/tks",
-        "pearl/tokenizer",
-        "abc",
-        true,
-    ));
+    let (queue, other) = lined_queue();
     let (row, _) = queue
         .place(
             pearl_core::Request::task("default work").with_line(queue.default_line()),
@@ -1793,16 +1773,7 @@ fn all_lines_shows_a_group_header_for_every_empty_line() {
 
 #[rstest]
 fn task_rows_align_under_their_line_header() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let other = queue.add_line(pearl_core::Line::new(
-        "tokenizer",
-        "/work/rust/vendored/tks",
-        "/work/rust/vendored/tks",
-        "pearl/tokenizer",
-        "abc",
-        true,
-    ));
+    let (queue, other) = lined_queue();
     for (title, line) in [
         ("work on main", queue.default_line()),
         ("work on tokenizer", other),
@@ -2007,16 +1978,7 @@ fn running_view_counts_only_shown_rows_and_keeps_the_pinned_report() {
 
 #[rstest]
 fn line_overview_counts_rows_on_the_default_line() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    queue.add_line(pearl_core::Line::new(
-        "tokenizer",
-        "/work/rust/vendored/tks",
-        "/work/rust/vendored/tks",
-        "pearl/tokenizer",
-        "abc",
-        true,
-    ));
+    let (queue, _) = lined_queue();
     let (implicit, _) = queue.append("implicit work");
     queue.start(implicit).unwrap();
     queue.focus_on(implicit).unwrap();
@@ -2039,16 +2001,7 @@ fn line_overview_counts_rows_on_the_default_line() {
 
 #[rstest]
 fn the_line_overview_and_picker_mark_the_line_new_tasks_really_land_on() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let tokenizer = queue.add_line(pearl_core::Line::new(
-        "tokenizer",
-        "/work/rust/vendored/tks",
-        "/work/rust/vendored/tks",
-        "pearl/tokenizer",
-        "abc",
-        true,
-    ));
+    let (queue, tokenizer) = lined_queue();
     let (default_row, _) = queue
         .place(
             pearl_core::Request::task("default row").with_line(queue.default_line()),
@@ -2170,16 +2123,7 @@ fn picker_ignores_unrelated_modifiers_and_keeps_notices_until_used() {
 
 #[rstest]
 fn emacs_control_alt_n_does_not_move_the_picker() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    queue.add_line(pearl_core::Line::new(
-        "tokenizer",
-        "/work/rust/vendored/tks",
-        "/work/rust/vendored/tks",
-        "pearl/tokenizer",
-        "abc",
-        true,
-    ));
+    let (queue, _) = lined_queue();
     let mut app = app_with_keys(Keys::Emacs, queue);
     app.handle_key(key(KeyCode::Char('l')));
     let start = app.picker;
@@ -2230,16 +2174,7 @@ fn model_picker_modifiers_do_not_drop_candidates() {
 
 #[rstest]
 fn line_picker_same_line_move_is_a_noop_and_a_real_move_still_works() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let other = queue.add_line(pearl_core::Line::new(
-        "tokenizer",
-        "/work/rust/vendored/tks",
-        "/work/rust/vendored/tks",
-        "pearl/tokenizer",
-        "abc",
-        true,
-    ));
+    let (queue, other) = lined_queue();
     let (row, _) = queue
         .place(
             pearl_core::Request::task("settled work").with_line(queue.default_line()),
@@ -2279,16 +2214,7 @@ fn line_picker_same_line_move_is_a_noop_and_a_real_move_still_works() {
 
 #[rstest]
 fn moving_a_row_off_running_lines_keeps_it_visible() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let other = queue.add_line(pearl_core::Line::new(
-        "tokenizer",
-        "/work/rust/vendored/tks",
-        "/work/rust/vendored/tks",
-        "pearl/tokenizer",
-        "abc",
-        true,
-    ));
+    let (queue, other) = lined_queue();
     let (running, _) = queue
         .place(
             pearl_core::Request::task("running work").with_line(queue.default_line()),
@@ -2347,16 +2273,7 @@ fn line_picker_move_without_a_focused_row_explains_itself() {
 
 #[rstest]
 fn a_stale_picker_index_is_clamped_before_navigation_and_choice() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    queue.add_line(pearl_core::Line::new(
-        "tokenizer",
-        "/work/rust/vendored/tks",
-        "/work/rust/vendored/tks",
-        "pearl/tokenizer",
-        "abc",
-        true,
-    ));
+    let (queue, _) = lined_queue();
     let mut app = App::new(queue);
     app.handle_key(key(KeyCode::Char('l')));
     let rows = app.picker_rows().len();
@@ -2645,16 +2562,7 @@ fn question_mark_and_d_stay_text_in_a_focused_draft() {
 
 #[rstest]
 fn l_forks_the_chosen_active_line_while_the_cursor_stays_on_another() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let other = queue.add_line(pearl_core::Line::new(
-        "tokenizer",
-        "/work/rust/vendored/tks",
-        "/work/rust/vendored/tks",
-        "pearl/tokenizer",
-        "abc",
-        true,
-    ));
+    let (queue, other) = lined_queue();
     let (row, _) = queue
         .place(
             pearl_core::Request::task("default work").with_line(queue.default_line()),
@@ -2689,16 +2597,7 @@ fn l_forks_the_chosen_active_line_while_the_cursor_stays_on_another() {
 
 #[rstest]
 fn l_in_the_line_list_forks_the_line_under_the_cursor() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let _other = queue.add_line(pearl_core::Line::new(
-        "tokenizer",
-        "/work/rust/vendored/tks",
-        "/work/rust/vendored/tks",
-        "pearl/tokenizer",
-        "abc",
-        true,
-    ));
+    let (queue, _) = lined_queue();
     let (row, _) = queue
         .place(
             pearl_core::Request::task("default work").with_line(queue.default_line()),
@@ -3004,16 +2903,7 @@ fn a_submodule_repo_spelled_differently_does_not_create_or_route_to_a_duplicate_
 
 #[rstest]
 fn moving_an_automatically_placed_row_aims_new_tasks_at_its_new_line() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let other = queue.add_line(pearl_core::Line::new(
-        "tokenizer",
-        "/work/rust/vendored/tks",
-        "/work/rust/vendored/tks",
-        "pearl/tokenizer",
-        "abc",
-        true,
-    ));
+    let (queue, other) = lined_queue();
     let (row, _) = queue
         .place(
             pearl_core::Request::task("default work").with_line(queue.default_line()),
@@ -4286,16 +4176,7 @@ fn the_big_c_key_says_so_when_nothing_waits() {
 
 #[rstest]
 fn c_dropping_the_last_row_of_a_line_keeps_the_cursor_on_that_line() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let other = queue.add_line(pearl_core::Line::new(
-        "tokenizer",
-        "/work/rust/vendored/tks",
-        "/work/rust/vendored/tks",
-        "pearl/tokenizer",
-        "abc",
-        true,
-    ));
+    let (queue, other) = lined_queue();
     let (first, _) = queue
         .place(
             pearl_core::Request::task("first").with_line(queue.default_line()),
