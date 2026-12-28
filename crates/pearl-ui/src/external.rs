@@ -20,6 +20,30 @@ fn editor() -> Option<(String, Vec<String>)> {
     Some((program, words.collect()))
 }
 
+/// Editors that open a window of their own unless told to take the terminal:
+/// `emacsclient` asks an Emacs frame to show the file, and that frame cannot
+/// see the draft's row or give the terminal back to PEARL. The flags that keep
+/// it in the terminal are `-t` and `-nw` (`--tty`); without one there is
+/// nothing to hand the draft to, so the key says why instead of starting it.
+fn takes_no_terminal(program: &str, args: &[String]) -> Option<String> {
+    let name = std::path::Path::new(program)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(program);
+    let name = name.strip_suffix(".exe").unwrap_or(name);
+    if name != "emacsclient" {
+        return None;
+    }
+    let terminal = args
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "-t" | "-nw" | "--tty"));
+    (!terminal).then(|| {
+        String::from(
+            "emacsclient opens no terminal: add -t or -nw to $VISUAL or $EDITOR to edit the draft in its row",
+        )
+    })
+}
+
 /// The file the child edits. Named by process and frame so two surfaces in one
 /// session never write the same path, under the temporary directory the
 /// platform gave this process.
@@ -44,6 +68,9 @@ pub fn edit(text: &str) -> Result<String, String> {
             "no editor named: set $VISUAL or $EDITOR to edit the draft outside",
         ));
     };
+    if let Some(why) = takes_no_terminal(&program, &args) {
+        return Err(why);
+    }
     let path = scratch();
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("no scratch file for the draft: {e}"))?;

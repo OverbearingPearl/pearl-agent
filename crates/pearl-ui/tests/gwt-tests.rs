@@ -1398,6 +1398,53 @@ gwt! {
     }
 }
 
+#[cfg(unix)]
+gwt! {
+    /// `emacsclient` asks a separate Emacs frame to show the file, and that
+    /// frame has no terminal to give the draft's row back to. Refusing it with
+    /// the reason keeps the draft where the human typed it.
+    effects(env);
+    given "a draft typed into a task, and emacsclient named without a terminal flag"
+    when "the user presses C-g to hand the draft out"
+    then "the notice asks for -t or -nw and the draft is as it was" {
+        story.env("VISUAL", "emacsclient");
+
+        let mut app = App::new(Queue::new());
+        app.handle_key(key(KeyCode::Char('a')));
+        for c in "hello".chars() {
+            app.handle_key(key(KeyCode::Char(c)));
+        }
+
+        app.handle_key(crossterm::event::KeyEvent::new(
+            KeyCode::Char('g'),
+            crossterm::event::KeyModifiers::CONTROL,
+        ));
+        assert!(app.pending_edit, "C-g did not ask the host for the editor");
+
+        let handed = match &app.mode {
+            Mode::Input(input) => input.draft.text().to_owned(),
+            Mode::Normal => panic!("the draft was lost on the way to the editor"),
+        };
+        let outcome = pearl_ui::external::edit(&handed);
+        assert!(outcome.is_err(), "a windowed emacsclient was started anyway");
+        app.settle_edit(outcome);
+
+        let Mode::Input(input) = &app.mode else {
+            panic!("the draft did not come back");
+        };
+        assert_eq!(
+            input.draft.text(),
+            "hello",
+            "the draft changed although no editor ran"
+        );
+        let notice = app.notice.as_deref().unwrap_or_default();
+        assert!(
+            notice.contains("emacsclient") && notice.contains("-nw"),
+            "the notice did not say why the editor was refused: {notice:?}"
+        );
+    }
+}
+
 gwt! {
     given "a billed round whose readings the report has not unfolded"
     when "the user asks to see every round's detail"
