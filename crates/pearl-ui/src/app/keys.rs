@@ -783,6 +783,14 @@ impl App {
             Outcome::Host(Command::Submit) => self.commit_input(),
             Outcome::Host(Command::Cancel) => self.put_down(),
             Outcome::Host(Command::Leave) => self.blur_draft(),
+            // A child process and raw mode belong to the loop, not to the
+            // surface: the key says the draft wants out, and `settle` runs the
+            // editor between two frames and puts back what came home.
+            Outcome::Host(Command::ExternalEditor) => {
+                self.pending_edit = true;
+                self.completion = None;
+                self.notice = Some(String::from("opening the draft in your editor..."));
+            }
             _ => self.recenter = None,
         }
         self.mirror_yank_to_clipboard(style, before.as_deref(), vim_yank);

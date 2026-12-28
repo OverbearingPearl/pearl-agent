@@ -522,6 +522,15 @@ where
             self.app.notice = Some(delivery.words(text.chars().count()));
             touched = true;
         }
+        if std::mem::take(&mut self.app.pending_edit) {
+            let text = match &self.app.mode {
+                Mode::Input(input) => input.draft.text().to_owned(),
+                Mode::Normal => String::new(),
+            };
+            let outcome = external::edit(&text);
+            self.app.settle_edit(outcome);
+            touched = true;
+        }
         if self.app.save_requested {
             let outcome = (self.save)();
             self.app.settle_save(outcome);
