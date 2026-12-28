@@ -643,13 +643,20 @@ fn round_detail(number: usize, paid: &Bill, width: usize) -> Vec<Line<'static>> 
     // the pane, so a long command reads whole instead of being cut in the
     // middle where its arguments are.
     let deep = " ".repeat(crate::fit::width_of(&indent) + 2);
-    let deep_room = width.saturating_sub(crate::fit::width_of(&deep)).max(1);
+    // Every name pads to the widest block name, so every body starts in one
+    // column and a name rides on its body's first row instead of spending a row
+    // of its own: four names on four rows pushed the round's own line off a
+    // short pane, and a name in a column reads as a table where a name over the
+    // body reads as a heading.
+    const NAME: usize = 8;
+    let deep_room = width
+        .saturating_sub(crate::fit::width_of(&deep) + NAME + 2)
+        .max(1);
     let block = |rows: &mut Vec<Line<'static>>, name: &str, body: &str, words: bool| {
         if body.trim().is_empty() {
             return;
         }
-        rows.push(Line::styled(format!("{deep}{name}"), style::key()));
-        let broken = if words {
+        let broken: Vec<String> = if words {
             wrap_words(body.trim(), deep_room)
                 .into_iter()
                 .flat_map(|row| {
@@ -663,8 +670,12 @@ fn round_detail(number: usize, paid: &Bill, width: usize) -> Vec<Line<'static>> 
         } else {
             wrap(body.trim(), deep_room)
         };
-        for row in broken {
-            rows.push(Line::styled(format!("{deep}{row}"), style::dim()));
+        for (at, row) in broken.into_iter().enumerate() {
+            let name = if at == 0 { name } else { "" };
+            rows.push(Line::from(vec![
+                Span::styled(format!("{deep}{name:NAME$}  "), style::key()),
+                Span::styled(row, style::dim()),
+            ]));
         }
     };
     if let Some(thought) = &paid.thought {
