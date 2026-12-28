@@ -29,8 +29,17 @@ impl App {
         // hand its placement to the next one.
         let recenter = self.recenter.take();
         let mut key = spelled(key);
-        if !matches!(&self.mode, Mode::Input(input) if input.focused) {
+        let typing = matches!(&self.mode, Mode::Input(input) if input.focused);
+        if !typing {
             key = super::ime(key);
+            // A fast wheel can split a mouse escape mid-sequence and leave
+            // its tail (`M`, `m`, `d`, `?`, `;`) to be read as a key. Within
+            // one breath of a mouse event, a bare letter is that tail and not
+            // a keypress, so it changes nothing and is not counted.
+            if self.mouse_leftover(&key) {
+                self.abandon_chord();
+                return;
+            }
             let counted = named(key);
             *self.usage.entry(counted).or_insert(0) += 1;
         }
@@ -178,6 +187,35 @@ impl App {
             }
             _ => self.handle_normal_key(key),
         }
+    }
+
+    /// Remember when the last mouse event arrived, so a bare letter arriving
+    /// in the same breath can be told apart from a key the human pressed.
+    fn note_mouse(&self) {
+        self.last_mouse.set(Some(std::time::Instant::now()));
+    }
+
+    /// How long after a mouse event a bare letter still counts as a piece of
+    /// the mouse sequence that carried it. One wheel notch and the escape it
+    /// is written as arrive far closer to each other than two taps of a hand.
+    const MOUSE_TAIL_MS: u128 = 150;
+
+    /// Whether `key` is the leftover tail of a mouse escape sequence: a bare
+    /// character from the letters the sequence ends in or the actions that
+    /// would open a view or change a setting, arriving right after a mouse
+    /// event. A key with Control or Alt, or one the human typed at an ordinary
+    /// pace, is never one.
+    fn mouse_leftover(&self, key: &KeyEvent) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL) || meta(key.modifiers) {
+            return false;
+        }
+        let Some(at) = self.last_mouse.get() else {
+            return false;
+        };
+        if at.elapsed().as_millis() > Self::MOUSE_TAIL_MS {
+            return false;
+        }
+        matches!(key.code, KeyCode::Char('M' | 'm' | 'd' | '?' | ';'))
     }
 
     /// A half-typed chord belongs to the key that completes it, and to no
@@ -381,6 +419,7 @@ impl App {
     /// is on. Buttons other than the wheel are not actions on the surface: a
     /// click is never a stand-in for a key (there is no click-to-focus).
     pub fn handle_mouse(&mut self, mouse: MouseEvent) -> bool {
+        self.note_mouse();
         let lines = match mouse.kind {
             MouseEventKind::ScrollDown => 1,
             MouseEventKind::ScrollUp => -1,
