@@ -28,7 +28,7 @@ const MAX_BYTES: usize = 4 * 1024;
 /// The whole instruction block is capped too: eight files at the per-file cap
 /// would still be a long document on every request. Kept bodies are charged
 /// against this budget in the order they are said.
-const MAX_TOTAL: usize = 16 * 1024;
+const MAX_TOTAL: usize = 8 * 1024;
 
 /// The name the user-level file is said under: the ground says where the words
 /// came from, and pearl's home is not under the root the work stands in.
