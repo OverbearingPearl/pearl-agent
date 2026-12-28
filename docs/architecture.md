@@ -269,7 +269,8 @@ folded away again on the next press. The report's rule names the doors `T`
 holds for the row under the cursor: the thinking's lines when the row wrote
 any, and the billed rounds whenever it has a bill — `+rounds` while they are
 folded away, `rounds open` while they are on the page, so a row that wrote no
-thinking still says what the key would open.
+thinking still says what the key would open. When a row has both doors they
+share one pair of parentheses, `report (thinking open, +rounds)`.
 
 ### The log is replayed as the conversation it recorded
 
