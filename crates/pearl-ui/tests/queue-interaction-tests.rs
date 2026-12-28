@@ -2448,11 +2448,14 @@ fn a_running_row_without_an_explicit_line_still_takes_the_new_task() {
     type_text(&mut app, "parallel work");
     app.handle_key(key(KeyCode::Enter));
 
+    // The row names no line, so the cursor's line is the default baseline,
+    // and a baseline takes no human row: the task gets a workline forked
+    // from it instead of landing on the running row's line.
     let lines = app.queue.lines();
     assert_eq!(
         lines.len(),
-        1,
-        "a task on a running line forked behind the cursor's back: {lines:?}"
+        2,
+        "a task with no explicit line landed on the baseline: {lines:?}"
     );
     let placed = app
         .queue
@@ -2460,10 +2463,15 @@ fn a_running_row_without_an_explicit_line_still_takes_the_new_task() {
         .into_iter()
         .find(|node| node.title == "parallel work")
         .expect("second row");
-    assert_eq!(
-        app.queue.line_of(placed.id),
-        Some(app.queue.default_line()),
-        "the task left the line the cursor named"
+    let line = app.queue.line_of(placed.id).expect("row has no line");
+    assert_ne!(
+        line,
+        app.queue.default_line(),
+        "the task joined the baseline anyway"
+    );
+    assert!(
+        app.queue.line(line).is_some_and(|held| held.is_workline()),
+        "the task did not get a workline"
     );
 }
 
@@ -2913,9 +2921,10 @@ fn a_submodule_repo_spelled_differently_does_not_create_or_route_to_a_duplicate_
         "main",
         "abc",
     );
+    let existing_repo = format!("{}/", submodule.display());
     let existing = queue.add_line(pearl_core::Line::new(
         "tokenizer",
-        &format!("{}/", submodule.display()),
+        &existing_repo,
         "",
         "pearl/tokenizer",
         "abc",
@@ -2941,10 +2950,18 @@ fn a_submodule_repo_spelled_differently_does_not_create_or_route_to_a_duplicate_
         .into_iter()
         .find(|n| n.title == "fix tokenizer tests")
         .expect("first row");
-    assert_eq!(
-        app.queue.line_of(first.id),
-        Some(app.queue.default_line()),
-        "the surface retargeted a task the cursor put on the superproject line"
+    // The cursor stood on the superproject's baseline, which takes no human
+    // row: the row got a workline of its own there, and was not routed to the
+    // submodule line the repo spelling happens to match.
+    let first_line = app.queue.line_of(first.id).expect("first row has no line");
+    assert_ne!(
+        first_line,
+        app.queue.default_line(),
+        "the surface left a typed row on the superproject baseline"
+    );
+    assert_ne!(
+        first_line, existing,
+        "the surface retargeted a task the cursor put on the superproject baseline"
     );
 
     app.queue.focus_line_on(existing).unwrap();
@@ -2957,20 +2974,31 @@ fn a_submodule_repo_spelled_differently_does_not_create_or_route_to_a_duplicate_
         .into_iter()
         .find(|n| n.title == "more tokenizer work")
         .expect("second row");
-    assert_eq!(
-        app.queue.line_of(second.id),
-        Some(existing),
-        "the second row left the submodule line"
+    // The submodule's line is a baseline of its own repository, and a
+    // baseline takes no human row either: the second task forks a workline
+    // under the same repository instead of joining the baseline.
+    let second_line = app
+        .queue
+        .line_of(second.id)
+        .expect("second row has no line");
+    assert_ne!(
+        second_line, existing,
+        "the second row joined the submodule baseline"
     );
-    let notice = app.notice.clone().unwrap_or_default();
+    let held = app.queue.line(second_line).expect("second row's line");
     assert!(
-        !notice.contains("auto line:"),
-        "already on that submodule's line, yet the notice said: {notice}"
+        held.is_workline(),
+        "the second row did not get a workline of its own: {held:?}"
     );
     assert_eq!(
-        app.queue.lines().len(),
-        2,
-        "a duplicate line appeared after reusing the submodule line"
+        held.repo, existing_repo,
+        "the second row's workline left the submodule's repository"
+    );
+    let after: Vec<String> = app.queue.lines().into_iter().map(|l| l.name).collect();
+    assert_eq!(
+        after.iter().filter(|name| *name == "tokenizer").count(),
+        1,
+        "a duplicate tokenizer line appeared: {after:?}"
     );
 }
 
@@ -3015,10 +3043,19 @@ fn moving_an_automatically_placed_row_aims_new_tasks_at_its_new_line() {
     );
 
     app.handle_key(key(KeyCode::Char('l')));
-    // The picker opens on the cursor's line (the routed row's parser line);
-    // walk to tokenizer explicitly rather than assuming a global start.
+    // Walk to the tokenizer line by its place in the list rather than by a
+    // fixed step: the routed row forked a workline of its own, so how many
+    // lines stand above tokenizer depends on the fixture.
+    let wanted = app
+        .queue
+        .lines()
+        .iter()
+        .position(|line| line.id == other)
+        .expect("the tokenizer line is listed");
     app.handle_key(key(KeyCode::Home));
-    app.handle_key(key(KeyCode::Down));
+    while app.picker.unwrap_or(0) < wanted {
+        app.handle_key(key(KeyCode::Down));
+    }
     app.handle_key(key(KeyCode::Char('m')));
     assert_eq!(
         app.queue.line_of(routed.id),
