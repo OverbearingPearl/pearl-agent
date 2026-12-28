@@ -2127,6 +2127,19 @@ impl Queue {
             .unwrap_or_default()
     }
 
+    /// The row queued after `id` on its line, when `id` opened one: a
+    /// continuation cut off by its round ceiling (ADR 207), a retry row, or a
+    /// resolve row for conflicts it left behind. A row being continued still
+    /// has work in flight, so what it left in the tree is not committed yet.
+    pub fn continuation_of(&self, id: NodeId) -> Option<NodeId> {
+        let tree = self.tree();
+        tree.nodes
+            .iter()
+            .filter(|(_, node)| node.opened_after == Some(id))
+            .min_by_key(|(_, node)| node.serial)
+            .map(|(next, _)| *next)
+    }
+
     /// The row whose uncommitted paths a Pearl-opened commit row commits.
     pub fn commit_of(&self, id: NodeId) -> Option<NodeId> {
         self.tree().nodes.get(&id).and_then(|node| node.commit_of)

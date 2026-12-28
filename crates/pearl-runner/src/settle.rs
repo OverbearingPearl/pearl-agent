@@ -149,15 +149,50 @@ impl<P: Provider + Sync> Runner<P> {
             };
             if !dirty.is_empty() {
                 self.queue.uncommitted_to(id, dirty.clone())?;
-                let _ = self.queue.notice_topic(
-                    id,
-                    0,
-                    format!(
+                // A line with no next row queued still lands its work: the
+                // commit row is opened here rather than left to whichever row
+                // is chosen next (ADR 196). A row cut off at its round ceiling
+                // already queued its continuation and the rest of its work is
+                // in that continuation's hands (ADR 207); a commit, resolve or
+                // oneshot row opens none.
+                let node = self.queue.get(id);
+                let handoff = node.as_ref().is_some_and(|n| {
+                    n.commit_of.is_some() || n.commit_only || n.resolve || n.oneshot.is_some()
+                });
+                let continued = self.queue.continuation_of(id).is_some();
+                let commit = if handoff || continued {
+                    None
+                } else {
+                    let title = format!(
+                        "Commit the {} path(s) row #{} left uncommitted: {}; use the commit tool so the next row on this line can run",
+                        dirty.len(),
+                        node.as_ref().map(|n| n.serial).unwrap_or(0),
+                        dirty.join(", ")
+                    );
+                    match self.queue.resolve_after(id, title) {
+                        Ok((commit, _)) => {
+                            self.queue.commit_of_to(commit, id)?;
+                            Some(commit)
+                        }
+                        Err(_) => None,
+                    }
+                };
+                let said = match commit {
+                    Some(commit) => {
+                        let serial = self.queue.get(commit).map(|n| n.serial).unwrap_or(0);
+                        format!(
+                            "git: {} changed path(s) left uncommitted on {}; queued commit row #{serial} after this one",
+                            dirty.len(),
+                            line.branch
+                        )
+                    }
+                    None => format!(
                         "git: {} changed path(s) left uncommitted on {}; the next row on this line commits them first",
                         dirty.len(),
                         line.branch
                     ),
-                );
+                };
+                let _ = self.queue.notice_topic(id, 0, said);
             }
         }
         // A row Pearl opened to commit another row's uncommitted paths forgets
