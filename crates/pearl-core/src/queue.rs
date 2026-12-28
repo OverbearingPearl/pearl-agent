@@ -1269,12 +1269,11 @@ impl Queue {
         }
         {
             let node = tree.node_mut(id)?;
-            node.line = Some(line);
             // A human moved the row: it is theirs now, drawn bright even if
             // PEARL opened it.
             node.by_human = true;
         }
-        tree.place_on_line_tail(id, line);
+        tree.move_onto_line(id, line);
         Ok(())
     }
 
@@ -1326,7 +1325,6 @@ impl Queue {
                 lineage.push(at);
             }
         }
-        node.line = Some(line);
         node.dispatch_group = Some(group);
         node.dispatch_origin = Some(origin);
         node.dispatch_continuation = false;
@@ -1334,7 +1332,7 @@ impl Queue {
         node.dispatch_expected = 1;
         node.dispatch_lineage = lineage;
         Tree::mark_node_changed(node);
-        tree.place_on_line_tail(id, line);
+        tree.move_onto_line(id, line);
         Ok(group)
     }
 
@@ -3272,6 +3270,17 @@ impl Tree {
         self.mark_list_changed();
     }
 
+    /// The one writer for a row moving off the line it stood on: stamp the
+    /// new line and queue the row at that line's tail. Every move -- a human
+    /// assign, a dispatch, a settled merge host -- goes through here so the
+    /// two steps never drift apart.
+    fn move_onto_line(&mut self, id: NodeId, line: NodeId) {
+        if let Some(node) = self.nodes.get_mut(&id) {
+            node.line = Some(line);
+        }
+        self.place_on_line_tail(id, line);
+    }
+
     /// Put an already-built row into the tree and the display order. Every
     /// kind of row -- human, split child, merge row, dispatch continuation --
     /// is placed here, so serial stamping, focus and invalidation stay in one
@@ -3632,9 +3641,6 @@ impl Tree {
     /// order, not a separate request list, decides when the merge runs.
     fn create_merge_row(&mut self, line: NodeId) -> Option<NodeId> {
         let source = self.lines.iter().find(|held| held.id == line)?.clone();
-        if source.is_baseline() {
-            return None;
-        }
         let branch = source.branch.clone();
         let host = self.merge_host_line_for(&source)?;
         let into = self
@@ -3681,10 +3687,7 @@ impl Tree {
             }
         }
         for (row, host) in moved {
-            if let Some(node) = self.nodes.get_mut(&row) {
-                node.line = Some(host);
-            }
-            self.place_on_line_tail(row, host);
+            self.move_onto_line(row, host);
         }
     }
 

@@ -1408,3 +1408,18 @@ The honest reading: 1 significant line saved. The interaction story file has
 been folded ten times now and the repeated *call sites* are gone; what is left
 in its 3,890 significant lines is distinct per-story setup and distinct
 assertions.
+
+### One writer for a row moving lines
+
+Three places in `crates/pearl-core/src/queue.rs` each stamped `node.line = Some(line)`
+and then called `place_on_line_tail(id, line)` by hand: the human assign
+(`move`), the dispatch group (`dispatch_group_of`), and the settled merge host
+(`merge_host_line_for`). All three now call one `move_onto_line(id, line)`, so
+the two steps cannot drift apart. A redundant `if source.is_baseline() { return None; }`
+guard went with it — `baseline_of` already excludes the baseline line.
+
+`make size` 150 files / 62,016 significant lines (was 62,018), `queue.rs`
+3,698 (was 3,700), `cargo nextest run -p pearl-core` 196 passed / 0 skipped,
+`make test` 1,064 passed / 0 skipped in 15.625 s, `make lint` 0 warnings with
+`surface_feed_publish` 17,416.0 against 16,553.3 (+5%) over its ceiling on this
+host and every other budget under its own.
