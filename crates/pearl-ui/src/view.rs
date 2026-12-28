@@ -454,7 +454,8 @@ fn bill_line(number: usize, paid: &Bill, money: Option<&str>, width: usize) -> V
 /// asked to see it: the prompt split between fresh and cache, thinking and
 /// image counts, the wait to the first and the last token, and the house and
 /// model that billed the round beside what the loop expected before it went
-/// out. Each part is printed only when the bill carries it, so a log written
+/// out, including how much of that prompt it expected to hit the cache. Each
+/// part is printed only when the bill carries it, so a log written
 /// before a reading was kept draws a shorter detail than a line of zeroes.
 fn round_detail(number: usize, paid: &Bill, width: usize) -> Vec<Line<'static>> {
     let cost = &paid.cost;
