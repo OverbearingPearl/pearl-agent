@@ -4449,6 +4449,59 @@ fn the_legend_and_the_key_screen_offer_x_for_the_scope() {
     );
 }
 
+/// `T` reasons about the row's own work, so it rides in the `look` card with
+/// the other keys that read a row; the card keeps the row's own order, and no
+/// card is left holding one key alone.
+#[rstest]
+fn the_look_page_keeps_t_reason_with_the_other_reading_keys() {
+    let app = App::new(Queue::new());
+    let groups = app.help_groups();
+    let names: Vec<&str> = groups.iter().map(|(en, _, _)| *en).collect();
+    assert!(
+        !names.contains(&"ask"),
+        "the key screen still held a one-key ask card: {names:?}"
+    );
+    let (_, zh, rows) = groups
+        .iter()
+        .find(|(en, _, _)| *en == "look")
+        .expect("the key screen has a look card");
+    assert_eq!(*zh, "浏览");
+    let keys: Vec<&str> = rows.iter().map(|row| row.keys.as_str()).collect();
+    assert_eq!(
+        keys,
+        vec!["queue", "report", "1|2|3", "d", "?", "v", "X", "T"],
+        "the look card changed its order: {keys:?}"
+    );
+    let t = rows.last().expect("T reason closes the look card");
+    assert_eq!(t.keys, "T");
+    assert!(
+        t.en.contains("the detail under each round's line"),
+        "the look card's T row lost its sentence: {:?}",
+        t.en
+    );
+
+    let mut app = app;
+    app.handle_key(key(KeyCode::Char('?')));
+    let drawn = screen(&app, 160, 80);
+    let look = drawn
+        .find("look")
+        .unwrap_or_else(|| panic!("the drawn key screen hid the look card:\n{drawn}"));
+    let t_at = drawn
+        .find("the detail under each round's line")
+        .unwrap_or_else(|| panic!("the drawn key screen hid T reason:\n{drawn}"));
+    let x_at = drawn
+        .find("put a git-ignored path into discovery")
+        .unwrap_or_else(|| panic!("the drawn key screen hid X scope:\n{drawn}"));
+    assert!(
+        look < x_at && x_at < t_at,
+        "T did not ride after X inside the look card:\n{drawn}"
+    );
+    assert!(
+        !drawn.contains("ask\n") && !drawn.contains("─ ask "),
+        "the drawn key screen still drew an ask card:\n{drawn}"
+    );
+}
+
 /// The key a hand presses to reach the table is a row of the table: the row
 /// that carries it says so, in the first group the screen reads, so a human
 /// looking up the key they just pressed finds it named rather than missing.
