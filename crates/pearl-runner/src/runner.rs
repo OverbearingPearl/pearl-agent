@@ -3492,18 +3492,46 @@ fn work(completion: &Completion, root: Option<&Path>) -> String {
         return answer_note(&completion.content);
     }
     const NAMED: usize = 2;
-    let mut said: Vec<String> = completion
+    // A file tool names the path it touched, because the path is what says
+    // what the round was about: two reads are the same word and different
+    // rounds. Everything else is a shell command, and a command's text is long
+    // enough to fill the row it rides on -- so those are counted, and their
+    // text is left to the `call` block T opens.
+    let mut said: Vec<String> = Vec::new();
+    let mut named = 0usize;
+    let mut ran = 0usize;
+    for call in &completion.tool_calls {
+        match call.function.name.as_str() {
+            "read" | "search" | "write" | "edit" => {
+                if named < NAMED {
+                    let args: Value =
+                        serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
+                    said.push(act(&call.function.name, &args, root));
+                    named += 1;
+                }
+            }
+            _ => ran += 1,
+        }
+    }
+    let rest = completion
         .tool_calls
         .iter()
-        .take(NAMED)
-        .map(|call| {
-            let args: Value = serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
-            act(&call.function.name, &args, root)
+        .filter(|call| {
+            matches!(
+                call.function.name.as_str(),
+                "read" | "search" | "write" | "edit"
+            )
         })
-        .collect();
-    let rest = completion.tool_calls.len().saturating_sub(said.len());
+        .count()
+        .saturating_sub(named);
     if rest > 0 {
         said.push(format!("+{rest}"));
+    }
+    if ran > 0 {
+        said.push(match ran {
+            1 => String::from("Ran 1 shell command"),
+            n => format!("Ran {n} shell commands"),
+        });
     }
     let together = completion.tool_calls.len() > 1
         && completion
