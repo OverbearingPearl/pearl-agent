@@ -221,6 +221,10 @@ gwt! {
             !status.contains("so the human can start it"),
             "the status line hands every next move to the human instead of the chain: {status}"
         );
+        assert!(
+            status.contains("need: no"),
+            "the status line never tells an aggressive row how to hand an optional move back: {status}"
+        );
     }
 }
 
@@ -1237,4 +1241,81 @@ async fn given_a_row_that_probes_the_boundary_again_after_the_stop_notice_then_t
         "another request was sent after the repeated refusal"
     );
     assert_eq!(a.queue.all_nodes().len(), 1);
+}
+
+/// A model that delivered the task may still name the polish it would do
+/// next. `need: no` says so, and an aggressive row leaves it as an offer
+/// instead of opening another row for work nobody asked for.
+#[tokio::test]
+async fn given_an_aggressive_row_whose_next_block_says_need_no_then_the_move_is_left_as_an_offer() {
+    let dir = TempDir::new().unwrap();
+    let answer = "delivered the keybinding.\n\n```next\nleft: optional polish\nneed: no\nfix: tidy the round loop\n```";
+    let provider = Scripted::new(vec![Completion::text(answer, "mock")]);
+    let mut a = runner(&dir, provider, Flow::Aggressive);
+    let (id, _) = a.queue.append("do the work");
+
+    a.step().await.unwrap();
+
+    let row = a.queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert_eq!(
+        a.queue.all_nodes().len(),
+        1,
+        "a move the model marked optional opened another row"
+    );
+    let result = row.result.unwrap_or_default();
+    assert!(
+        result.contains("```next") && result.contains("need: no"),
+        "the optional move was taken out of the answer that still had to offer it: {result}"
+    );
+    assert!(
+        row.notices
+            .iter()
+            .any(|said| said.contains("next block says need: no")),
+        "the optional stop was not recorded: {:?}",
+        row.notices
+    );
+}
+
+#[tokio::test]
+async fn given_an_aggressive_row_whose_next_block_says_need_yes_then_the_chain_still_opens_the_next_row()
+ {
+    let dir = TempDir::new().unwrap();
+    let answer =
+        "still working.\n\n```next\nleft: the retry loop\nneed: yes\nfix: tighten the loop\n```";
+    let provider = Scripted::new(vec![Completion::text(answer, "mock")]);
+    let mut a = runner(&dir, provider, Flow::Aggressive);
+    let (id, _) = a.queue.append("do the work");
+
+    a.step().await.unwrap();
+
+    let rows = a.queue.all_nodes();
+    assert_eq!(rows.len(), 2, "a needed move did not open the next row");
+    assert_eq!(rows[1].title, "tighten the loop");
+    assert_eq!(a.queue.get(id).unwrap().state, NodeState::Done);
+}
+
+#[tokio::test]
+async fn given_a_oneshot_row_whose_next_block_says_need_no_then_it_completes_without_another_request()
+ {
+    let dir = TempDir::new().unwrap();
+    let answer = "delivered the work.\n\n```next\nleft: optional polish\nneed: no\ncheck: rerun the lanes\n```";
+    let provider = Scripted::new(vec![Completion::text(answer, "mock")]);
+    let mut a = runner(&dir, provider, Flow::Aggressive);
+    let id = place_oneshot(&a, Oneshot::default());
+
+    a.step().await.unwrap();
+
+    let row = a.queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert_eq!(
+        row.bills.len(),
+        1,
+        "a oneshot row kept working for a move the model marked optional"
+    );
+    assert_eq!(
+        a.queue.all_nodes().len(),
+        1,
+        "a oneshot row opened another row"
+    );
 }

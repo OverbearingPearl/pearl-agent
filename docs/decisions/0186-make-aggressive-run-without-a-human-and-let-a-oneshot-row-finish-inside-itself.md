@@ -8,7 +8,9 @@ Accepted. Amends [129](0129-why-the-round-limit-opens-the-row-the-answer-named-a
 and [169](0169-bound-a-row-at-32-rounds-and-continue-only-at-the-hard-limit-or-dispatch.md).
 Amended by [187](0187-keep-the-soft-nudge-and-hand-the-row-back-at-the-hard-limit.md):
 an aggressive row keeps the soft nudge and only the hard limit hands the row
-over; oneshot rows are unchanged.
+over; oneshot rows are unchanged. Amended by
+[204](0204-let-a-next-block-say-whether-its-move-is-needed.md): a block marked
+`need: no` leaves its move as an offer even in aggressive mode.
 
 ## Context
 

@@ -762,7 +762,11 @@ The block has to open with `left:` and one sentence naming what the message
 asked for that the answer did not do, before any of its lines count: a row that
 has finished has nothing to write there, so a block padded out to fill its three
 lines is not an offer at all. Its lines stay in the answer as words and no key
-takes them. Each move opens with one of four kinds -- `fix` writes, `check` runs,
+takes them. A `need:` line says whether the work must continue (`need: yes`, the
+default when the line is absent) or the task is delivered and the moves are
+optional polish (`need: no`); a `need:` line is never offered as a move, and a
+word other than `no`, `false` or `optional` still needs the move (ADR 204).
+Each move opens with one of four kinds -- `fix` writes, `check` runs,
 `read` looks, `commit` lands -- and the report draws the kind in a column of its
 own between the key and the sentence, so three offers that differ only in what
 taking one costs say that cost where the human compares them. A move written
@@ -774,12 +778,15 @@ and drops the repeats, so the block still offers its other keys (ADR 164). The
 rounds' own hard-limit continuation
 opens a row only from a block that named its gap. In cautious an ordinary
 answer keeps the block as an offer and waits; aggressive opens the next row
-from the first move unless it repeats work already in the chain (ADR 201),
-and it still answers the row's own `ask` and `request_image` calls (ADR 186).
+from the first move unless it repeats work already in the chain (ADR 201) or
+the block says `need: no` (ADR 204), and it still answers the row's own `ask`
+and `request_image` calls (ADR 186).
 A oneshot row never opens another row:
 when its answer still leaves a gap or names a move, the harness appends a
 keep-going instruction and asks again inside the same row until the answer has
-neither, its typed ceiling is reached, or a provider error fails it. The
+neither, its typed ceiling is reached, or a provider error fails it. A block
+marked `need: no` completes the row and leaves its moves as offers instead of
+another turn. The
 dispatch continuation takes its named move on the origin line, and a
 dispatch batch member's own move is left to the coordinator (ADR 189). A
 workline row routes like every other row: every baseline is a target and only

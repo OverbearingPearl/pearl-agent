@@ -1,7 +1,7 @@
 //! Stories for reading the block an answer ends with: the gap it names, the
 //! kinds its moves wear, and the kinds a block may not wear twice.
 
-use pearl_core::next::split;
+use pearl_core::next::{Need, split};
 use pearl_gwt::gwt;
 use rstest::rstest;
 
@@ -129,4 +129,64 @@ gwt! {
         assert_eq!(offer.moves.len(), 1);
         assert_eq!(offer.moves[0].kind, Some("fix"));
     }
+}
+
+gwt! {
+    given "a model marks its block's move optional with need: no"
+    when "the answer is read for the moves it offers"
+    then "the move is still offered and the block says the work need not continue" {
+        let answer = "done\n\n```next\nleft: optional polish\nneed: no\nfix: tidy the loop\n```";
+        let (said, offer) = split(answer);
+        assert_eq!(said, "done");
+        assert_eq!(offer.need, Need::No);
+        assert!(!offer.needed());
+        assert_eq!(offer.moves.len(), 1);
+        assert_eq!(offer.moves[0].kind, Some("fix"));
+        assert_eq!(offer.moves[0].said, "tidy the loop");
+    }
+}
+
+gwt! {
+    given "a model writes a block with no need line"
+    when "the answer is read for the moves it offers"
+    then "the move is still needed, as it was before the line existed" {
+        let answer = "done\n\n```next\nleft: the retry loop\nfix: tighten the loop\n```";
+        let (_, offer) = split(answer);
+        assert_eq!(offer.need, Need::Yes);
+        assert!(offer.needed());
+        assert_eq!(offer.moves.len(), 1);
+        assert_eq!(offer.moves[0].said, "tighten the loop");
+    }
+}
+
+gwt! {
+    given "a model dresses the need line in backticks or writes its colon wide"
+    when "the answer is read for the moves it offers"
+    then "the line is never offered as a move and its word is still read" {
+        let dressed = "done\n\n```next\nleft: optional polish\n**need:** no\nfix: tidy the loop\n```";
+        let (_, offer) = split(dressed);
+        assert_eq!(offer.need, Need::No);
+        assert_eq!(offer.moves.len(), 1);
+        assert_eq!(offer.moves[0].said, "tidy the loop");
+
+        let wide = "done\n\n```next\nleft: optional polish\nneed： no\ncheck: rerun the lanes\n```";
+        let (_, offer) = split(wide);
+        assert_eq!(offer.need, Need::No);
+        assert_eq!(offer.moves.len(), 1);
+        assert_eq!(offer.moves[0].kind, Some("check"));
+    }
+}
+
+#[rstest]
+fn given_a_block_whose_need_word_is_not_a_verdict_when_it_is_read_then_the_move_is_still_needed() {
+    let answer = "done\n\n```next\nleft: the retry loop\nneed: maybe\nfix: tighten the loop\n```";
+    let (_, offer) = split(answer);
+    assert_eq!(offer.need, Need::Yes);
+    assert!(offer.needed());
+    assert!(
+        offer.moves.iter().all(|mv| !mv.said.contains("need:")),
+        "a need line leaked into the offered moves: {:?}",
+        offer.moves
+    );
+    assert_eq!(offer.moves.len(), 1);
 }

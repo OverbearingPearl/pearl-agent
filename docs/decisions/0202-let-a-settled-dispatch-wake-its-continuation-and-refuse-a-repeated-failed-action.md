@@ -9,7 +9,9 @@ Accepted. Amends
 [192](0192-let-the-line-that-dispatched-own-its-continuation.md),
 [194](0194-bound-a-ping-pong-chain-by-its-uplink-budget-and-name-the-continuation-s-boundary.md),
 [200](0200-make-an-aggressive-chain-budget-aware-and-keep-it-moving.md),
-and [201](0201-only-a-workline-is-never-a-dispatch-target.md).
+and [201](0201-only-a-workline-is-never-a-dispatch-target.md). Amended by
+[204](0204-let-a-next-block-say-whether-its-move-is-needed.md): a continuation
+also refuses a move whose block says `need: no`.
 
 ## Context
 

@@ -367,7 +367,7 @@ fn continuation_title(base: &str, lines: &[String]) -> String {
     // line that dispatched and a write into another line's checkout is refused
     // there. Left to a base title that names another repository, a row spent
     // rounds on refusals; the continuation says what it may do instead.
-    const ASK: &str = "Review their results and carry the task forward on this line: read the dispatched rows and commit the pointers here, do not write inside another line's checkout, and end with a next block naming any line needed for another round.";
+    const ASK: &str = "Review their results and carry the task forward on this line: read the dispatched rows and commit the pointers here, do not write inside another line's checkout, and end with a next block naming any line needed for another round, with `need: yes` when another round is required and `need: no` when the batch's work is done.";
     if head.is_empty() {
         format!("Continue after {ran} settled. {ASK}")
     } else {

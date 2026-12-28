@@ -3499,7 +3499,7 @@ impl<P: Provider + Sync> Runner<P> {
                 && self.settings.flow() == pearl_settings::Flow::Aggressive
             {
                 status.push_str(
-                    " | aggressive: do not hand the decision back to the human; decide from what you have and keep going, and end with a ```next block naming the first move; the chain takes that move",
+                    " | aggressive: do not hand the decision back to the human; decide from what you have and keep going, and end with a ```next block: a `need:` line says `need: yes` while the work must continue or `need: no` when the task is delivered and the moves are optional polish, then the moves; the chain takes that move only when it is marked `need: yes`",
                 );
             }
             request_messages.push(ChatMessage::new(Role::User, status));
@@ -4204,8 +4204,9 @@ impl<P: Provider + Sync> Runner<P> {
                 // a named gap) becomes the next turn's instruction. This is
                 // the one place the loop continues without a human, and it
                 // stays bounded only by the ceilings the human set.
-                let unfinished =
-                    !sandbox_fused && (!offer.left.trim().is_empty() || !offer.moves.is_empty());
+                let unfinished = !sandbox_fused
+                    && offer.needed()
+                    && (!offer.left.trim().is_empty() || !offer.moves.is_empty());
                 if unfinished {
                     let mut note = String::from(
                         "[harness] keep going: this is a oneshot row with no human to ask; decide for yourself and finish the task.",
@@ -4232,6 +4233,9 @@ impl<P: Provider + Sync> Runner<P> {
             // opens a row of its own, because the coordinator owns the round.
             // There is no chain budget or row-count fuse: duplicate work in
             // the chain is refused structurally, and lineage stops a cycle.
+            // A block marked `need: no` says the task is delivered and the
+            // moves are optional polish, so even an aggressive row leaves it
+            // as an offer instead of opening a row for it (ADR 204).
             let dispatch_continuation = self.queue.get(id).is_some_and(|n| n.dispatch_continuation);
             // A dispatch batch member (a split child or a moved row) is
             // continued by the origin line's coordinator, which waits for the
@@ -4265,6 +4269,7 @@ impl<P: Provider + Sync> Runner<P> {
                 && !dispatch_continuation
                 && !batch_member
                 && !hit_ceiling
+                && offer.needed()
                 && !offer.left.trim().is_empty()
                 && offer.moves.is_empty()
                 && no_move_nudges < 2
@@ -4279,7 +4284,7 @@ impl<P: Provider + Sync> Runner<P> {
                     ),
                 );
                 let mut note = String::from(
-                    "[harness] keep going: this aggressive row still has work left, but your next block named no move. Name one concrete next move in a `next` block, or finish the task and end without one.",
+                    "[harness] keep going: this aggressive row still has work left, but your next block named no move. Name one concrete next move in a `next` block (with `need: yes`), or finish the task and end without one (or with `need: no` when the move is optional).",
                 );
                 note.push_str(&format!("\nleft: {}", offer.left.trim()));
                 self.store.append(EntryRole::User, note)?;
@@ -4287,11 +4292,21 @@ impl<P: Provider + Sync> Runner<P> {
                 continue;
             }
             if let Some((kind, the_move)) = next_move {
-                // A move that repeats work already in this chain would open a
-                // duplicate row (and in a dispatch chain, another round of the
-                // same dispatch). Work identity is structural, so this stops a
-                // loop without a numeric cap: the move stays an offer instead.
-                if self.queue.work_in_chain(id, &the_move) {
+                // A block whose `need:` line says no has delivered the task
+                // and only offers polish; opening a row for it is the
+                // improvement treadmill, so the move stays an offer.
+                if !offer.needed() {
+                    let _ = self.noticed(
+                        id,
+                        rounds,
+                        "next block says need: no; the optional move is left as an offer",
+                    );
+                } else if self.queue.work_in_chain(id, &the_move) {
+                    // A move that repeats work already in this chain would open
+                    // a duplicate row (and in a dispatch chain, another round
+                    // of the same dispatch). Work identity is structural, so
+                    // this stops a loop without a numeric cap: the move stays
+                    // an offer instead.
                     let _ = self.noticed(
                         id,
                         rounds,

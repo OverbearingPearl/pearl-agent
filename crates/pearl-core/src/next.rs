@@ -11,14 +11,19 @@
 //! rather than as a code block nobody can press, and an answer that ends
 //! without a block is read as it stands: a move nobody offered costs nothing.
 //!
-//! Two things the block has to say before its moves count. It opens with
+//! Three things the block says before its moves count. It opens with
 //! `left:`, the one thing the message asked for that the answer did not do --
 //! a row that has nothing left to name has no block to write, so a model that
-//! would pad the block has to name a gap it cannot name. And every move carries
-//! one of four kinds, so three offers are told apart by what taking one costs
-//! rather than by their order. A kind the block repeats is read once, on the
-//! first move that wears it: the repeat is dropped, and the block still offers
-//! the keys it got right.
+//! would pad the block has to name a gap it cannot name. A `need:` line says
+//! whether the work must continue (`need: yes`, the default when the line is
+//! absent) or the task is delivered and the moves are optional polish
+//! (`need: no`): the surface still offers a `need: no` move to a human, while
+//! an automatic continuation leaves it as an offer instead of opening a row
+//! for work nobody asked for. And every move carries one of four kinds, so
+//! three offers are told apart by what taking one costs rather than by their
+//! order. A kind the block repeats is read once, on the first move that wears
+//! it: the repeat is dropped, and the block still offers the keys it got
+//! right.
 
 /// The most moves a block may name: the surface has three keys, and a fourth
 /// line in the block is a move with nothing to press.
@@ -31,6 +36,11 @@ pub const FENCE: &str = "```next";
 
 /// The word a block has to open with, before its moves count as an offer.
 pub const LEFT: &str = "left:";
+
+/// The word a block writes to say whether its moves must be taken or are
+/// optional; a block without it keeps the meaning it always had and needs the
+/// move.
+pub const NEED: &str = "need:";
 
 /// The kinds a move can be, and the whole list: what taking one asks of the
 /// human's tree, in the order the words are offered. `fix` writes, `check`
@@ -53,11 +63,28 @@ pub struct Move {
     pub said: String,
 }
 
-/// What a block offers: the gap it named, and the moves it would make.
+/// Whether a block says the work must continue or its moves are optional.
+///
+/// A block written before the line existed carries no `need:` and keeps the
+/// meaning it had: the move is needed. `need: no` is how the model says the
+/// task is delivered while still offering the polish a human may press for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Need {
+    /// The work must continue; the default when the block names no `need:`.
+    #[default]
+    Yes,
+    /// The task is delivered and the moves are optional polish.
+    No,
+}
+
+/// What a block offers: the gap it named, whether its moves are needed, and
+/// the moves it would make.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Offer {
     /// The line under `left:`, empty when there is no block.
     pub left: String,
+    /// What the block says about whether the work must continue.
+    pub need: Need,
     /// The moves, in the order the model put them.
     pub moves: Vec<Move>,
 }
@@ -65,6 +92,12 @@ pub struct Offer {
 impl Offer {
     pub fn is_empty(&self) -> bool {
         self.moves.is_empty()
+    }
+
+    /// Whether the block says the work must continue; a block that was never
+    /// read, or one that carried no `need:` line, needs its move.
+    pub fn needed(&self) -> bool {
+        self.need == Need::Yes
     }
 }
 
@@ -82,13 +115,7 @@ impl Offer {
 pub fn split(answer: &str) -> (&str, Offer) {
     match block(answer) {
         Some((start, _, offer)) => (answer[..start].trim_end(), offer),
-        None => (
-            answer,
-            Offer {
-                left: String::new(),
-                moves: Vec::new(),
-            },
-        ),
+        None => (answer, Offer::default()),
     }
 }
 
@@ -133,11 +160,19 @@ fn block(answer: &str) -> Option<(usize, usize, Offer)> {
     let told = lines_of(&answer[body.min(end)..body_end.min(end)]);
     let mut it = told.into_iter();
     let left = left_of(&it.next()?)?;
-    let moves: Vec<Move> = apart(it.map(|line| move_of(&line)))
+    let mut need = Need::Yes;
+    let mut rest: Vec<String> = Vec::new();
+    for line in it {
+        match need_of(&line) {
+            Some(found) => need = found,
+            None => rest.push(line),
+        }
+    }
+    let moves: Vec<Move> = apart(rest.into_iter().map(|line| move_of(&line)))
         .into_iter()
         .take(MOST)
         .collect();
-    Some((start, end, Offer { left, moves }))
+    Some((start, end, Offer { left, need, moves }))
 }
 
 /// One move per kind, in the order the model put them: two offers of one kind
@@ -168,6 +203,24 @@ fn left_of(line: &str) -> Option<String> {
     }
     let left = said[LEFT.len()..].trim();
     (!left.is_empty()).then(|| left.to_string())
+}
+
+/// The worth a `need:` line states, if the line is one. Any word other than
+/// `no`, `false` or `optional` needs the move, so a misspelt value cannot
+/// silently turn required work into an offer; a line wearing `need:` is never
+/// a move, whatever follows the colon.
+fn need_of(line: &str) -> Option<Need> {
+    let said = undressed(line);
+    let rest = said
+        .get(..NEED.len())?
+        .eq_ignore_ascii_case(NEED)
+        .then(|| &said[NEED.len()..])?;
+    let value = rest.trim().trim_end_matches('.').to_ascii_lowercase();
+    Some(if matches!(value.as_str(), "no" | "false" | "optional") {
+        Need::No
+    } else {
+        Need::Yes
+    })
 }
 
 /// One move, read off its line: the kind the model put in front, and the

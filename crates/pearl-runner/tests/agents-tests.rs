@@ -88,7 +88,7 @@ gwt! {
             "the language rule replaced the answer ending: {words}"
         );
         assert!(
-            words.contains("The fence tag, `left:` and the kinds stay as written there"),
+            words.contains("The fence tag, `left:`, `need:` and the kinds stay as written there"),
             "the language rule can translate the words a reader matches: {words}"
         );
         assert!(
