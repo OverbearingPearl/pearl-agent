@@ -2325,6 +2325,39 @@ impl App {
         self.report_moved = false;
     }
 
+    /// Take back what the human's editor wrote, as one step of the draft's
+    /// undo history: the whole old text goes out and the whole new text comes
+    /// in inside one group, so a single undo puts the draft back as it was. A
+    /// child that would not start, or left with a bad code, says why and
+    /// leaves every word where it stood.
+    pub fn settle_edit(&mut self, outcome: Result<String, String>) {
+        self.pending_edit = false;
+        let Mode::Input(input) = &mut self.mode else {
+            return;
+        };
+        match outcome {
+            Ok(text) => {
+                if text == input.draft.text() {
+                    self.notice = Some(String::from("the editor left the draft as it was"));
+                    return;
+                }
+                let words = text.chars().count();
+                input.draft.begin_group();
+                input.draft.set_caret(0);
+                let end = input.draft.len_chars();
+                input.draft.cut(0, end);
+                input.draft.insert(&text);
+                input.draft.end_group();
+                self.completion = None;
+                self.notice = Some(format!(
+                    "the draft is back from the editor ({words} character{})",
+                    if words == 1 { "" } else { "s" }
+                ));
+            }
+            Err(why) => self.notice = Some(why),
+        }
+    }
+
     /// Show where the knobs were kept, or why they were not.
     pub fn settle_save(&mut self, outcome: Result<String, String>) {
         self.save_requested = false;
