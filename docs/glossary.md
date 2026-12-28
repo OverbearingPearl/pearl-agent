@@ -21,7 +21,9 @@ written is put right when the log opens (ADR 46). Projected by folding, never ed
 One line of the log: a seq, a role, its words, and the `covers` range it stands
 in for if it is a fold. An entry names the task it was spoken for, so a row's
 report reads the entries spoken for it. A tool call and its result are two
-entries.
+entries. The writer stamps each entry with `at`, the epoch milliseconds it was
+written at, so a gap between two entries is a duration; a record from before
+the stamp existed has no `at` (ADR 193).
 
 ### Packed entry
 

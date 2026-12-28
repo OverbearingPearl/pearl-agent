@@ -23,6 +23,31 @@ fn given_new_store_when_append_then_read_back_in_order(dir: TempDir) {
     assert_eq!(entries[0].seq, 0);
     assert_eq!(entries[1].seq, 1);
     assert_eq!(entries[1].content, "hi");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    for entry in &entries {
+        let at = entry.at.expect("a written record carried no time");
+        assert!(
+            (now - at).abs() < 60_000,
+            "the stamp {at} was not near now {now}"
+        );
+    }
+    assert!(entries[0].at <= entries[1].at, "time ran backwards");
+}
+
+/// A record written before the stamp existed still reads back: the field is
+/// absent, not an error, and the entry says it has no time.
+#[rstest]
+fn given_a_record_without_a_stamp_when_the_log_is_read_then_it_has_no_time(dir: TempDir) {
+    let path = dir.path().join("log.jsonl");
+    let old = "{\"seq\":0,\"role\":\"user\",\"content\":\"an old line\"}\n";
+    std::fs::write(&path, old).unwrap();
+    let entries = Store::open(&path).unwrap().read().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].at, None);
+    assert_eq!(entries[0].content, "an old line");
 }
 
 #[rstest]

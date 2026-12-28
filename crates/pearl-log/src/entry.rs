@@ -93,6 +93,14 @@ pub struct Entry {
     /// topic moves its record with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<String>,
+    /// When the record was written, in milliseconds since the Unix epoch. The
+    /// writer stamps it, so every line carries the instant a `seq` cannot
+    /// give: a gap between two entries is a duration, and a log read back
+    /// after a resume still says which hour its rows ran in. Local time is
+    /// for the eye and drifts with the zone; this is the absolute instant.
+    /// `None` on records written before the stamp existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<i64>,
 }
 
 impl Entry {
@@ -107,6 +115,7 @@ impl Entry {
             call: None,
             topic: None,
             task: None,
+            at: None,
         }
     }
 
@@ -122,6 +131,7 @@ impl Entry {
             call: None,
             topic: None,
             task: None,
+            at: None,
         }
     }
 
@@ -137,6 +147,7 @@ impl Entry {
             call: None,
             topic: None,
             task: None,
+            at: None,
         }
     }
 
@@ -152,6 +163,7 @@ impl Entry {
             call: Some(call.into()),
             topic: None,
             task: None,
+            at: None,
         }
     }
 

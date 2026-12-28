@@ -469,6 +469,16 @@ fn index_path(log: &Path) -> PathBuf {
     log.with_file_name(format!("{name}.idx"))
 }
 
+/// The wall clock in epoch milliseconds, stamped on every record the writer
+/// appends. Zero when the clock is before the epoch, so a broken clock never
+/// stops the log.
+fn epoch_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
 fn mtime_parts(time: Option<SystemTime>) -> Option<(u64, u32)> {
     let since = time?.duration_since(UNIX_EPOCH).ok()?;
     Some((since.as_secs(), since.subsec_nanos()))
@@ -1127,6 +1137,9 @@ impl Store {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let seq = journal.next_seq;
         entry.seq = seq;
+        if entry.at.is_none() {
+            entry.at = Some(epoch_ms());
+        }
         let mut line = serde_json::to_vec(&entry).map_err(|e| StoreError::Malformed {
             line: seq as usize,
             message: e.to_string(),
