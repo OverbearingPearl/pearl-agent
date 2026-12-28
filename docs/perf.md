@@ -1303,3 +1303,17 @@ out twenty-two times, and the follow-on `place_task(…, "running work", …)` p
 `make lint` 0 warnings with one row reported over its ceiling
 (`surface_feed_publish` 17,416.0 against 16,553.3, +5%) and every other budget
 under its own.
+
+### One focused-row app in the interaction stories
+
+`queue.focus_on(ids[0])` over `rows(&["first"])` plus the app build was written
+out twelve times in `crates/pearl-ui/tests/queue-interaction-tests.rs`, the
+overlay stories' opening. They now call `focused_one()` or
+`focused_one_with_keys(Keys::Emacs | Keys::Vim)`.
+
+`make size` 150 files / 62,117 significant lines (was 62,131), the test file
+3,989 significant lines (4,635 -> 4,626 raw lines, +27 / -36),
+`cargo nextest run -p pearl-ui --test queue-interaction-tests` 130 passed /
+0 skipped in 0.156 s, `make test` 1,064 passed / 0 skipped in 13.844 s,
+`make lint` 0 warnings with one row reported over its ceiling
+(`surface_feed_publish`) and every other budget under its own.

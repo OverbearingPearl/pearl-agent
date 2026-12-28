@@ -71,6 +71,21 @@ fn app_on(queue: Queue, row: pearl_core::NodeId) -> App {
     App::new(queue)
 }
 
+/// An app on a one-row queue with that row focused, the way the overlay
+/// stories start.
+fn focused_one() -> App {
+    let (queue, ids) = rows(&["first"]);
+    queue.focus_on(ids[0]).unwrap();
+    App::new(queue)
+}
+
+/// The same, under the key map `keys`.
+fn focused_one_with_keys(keys: Keys) -> App {
+    let (queue, ids) = rows(&["first"]);
+    queue.focus_on(ids[0]).unwrap();
+    app_with_keys(keys, queue)
+}
+
 fn rows(names: &[&str]) -> (Queue, Vec<pearl_core::NodeId>) {
     let queue = Queue::new();
     let ids = names.iter().map(|name| queue.append(*name).0).collect();
@@ -2900,15 +2915,11 @@ fn v_without_a_visible_focused_row_does_not_open_an_empty_reader() {
         app.notice
     );
 
-    let (queue, ids) = rows(&["first"]);
-    queue.focus_on(ids[0]).unwrap();
-    let mut app = App::new(queue);
+    let mut app = focused_one();
     app.handle_key(key(KeyCode::Char('v')));
     assert!(app.read, "v did not open the focused task's request");
 
-    let (queue, ids) = rows(&["first"]);
-    queue.focus_on(ids[0]).unwrap();
-    let mut app = App::new(queue);
+    let mut app = focused_one();
     app.handle_key(key(KeyCode::Char('l')));
     app.handle_key(key(KeyCode::Char('r')));
     app.handle_key(key(KeyCode::Char('v')));
@@ -2933,9 +2944,7 @@ fn draft_ready_to_recenter(app: &mut App) {
 
 #[rstest]
 fn c_l_placement_does_not_leak_past_the_key_or_the_draft() {
-    let (queue, ids) = rows(&["first"]);
-    queue.focus_on(ids[0]).unwrap();
-    let mut app = app_with_keys(Keys::Emacs, queue);
+    let mut app = focused_one_with_keys(Keys::Emacs);
 
     draft_ready_to_recenter(&mut app);
     app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
@@ -2981,9 +2990,7 @@ fn c_l_placement_does_not_leak_past_the_key_or_the_draft() {
 
 #[rstest]
 fn ending_the_request_reader_leaves_scroll_where_the_glass_can_return() {
-    let (queue, ids) = rows(&["first"]);
-    queue.focus_on(ids[0]).unwrap();
-    let mut app = App::new(queue);
+    let mut app = focused_one();
     app.read = true;
     app.read_text = Some(scrolling_read());
 
@@ -3023,9 +3030,7 @@ fn ending_the_request_reader_leaves_scroll_where_the_glass_can_return() {
 
 #[rstest]
 fn ending_the_key_screen_leaves_scroll_where_the_glass_can_return() {
-    let (queue, ids) = rows(&["first"]);
-    queue.focus_on(ids[0]).unwrap();
-    let mut app = App::new(queue);
+    let mut app = focused_one();
     app.help = true;
     let total = app.help_len();
     // Header and hint take two rows; the rest is the scrolling body.
@@ -3090,9 +3095,7 @@ fn a_taller_glass_does_not_swallow_the_first_step_back_up_telemetry() {
 
 #[rstest]
 fn chords_do_not_scroll_the_request_reader() {
-    let (queue, ids) = rows(&["first"]);
-    queue.focus_on(ids[0]).unwrap();
-    let mut app = app_with_keys(Keys::Emacs, queue);
+    let mut app = focused_one_with_keys(Keys::Emacs);
     app.read = true;
     app.read_text = Some(scrolling_read());
     let _ = screen(&app, 80, 10);
@@ -3126,9 +3129,7 @@ fn chords_do_not_scroll_the_request_reader() {
         "M-v must still page the request reader back up"
     );
 
-    let (queue, ids) = rows(&["first"]);
-    queue.focus_on(ids[0]).unwrap();
-    let mut app = app_with_keys(Keys::Vim, queue);
+    let mut app = focused_one_with_keys(Keys::Vim);
     app.read = true;
     let _ = screen(&app, 80, 10);
     app.handle_key(ctrl('j'));
@@ -3155,9 +3156,7 @@ fn chords_do_not_scroll_the_request_reader() {
 
 #[rstest]
 fn chords_do_not_scroll_the_key_screen() {
-    let (queue, ids) = rows(&["first"]);
-    queue.focus_on(ids[0]).unwrap();
-    let mut app = app_with_keys(Keys::Emacs, queue);
+    let mut app = focused_one_with_keys(Keys::Emacs);
     app.help = true;
     let _ = screen(&app, 100, 10);
 
@@ -3189,9 +3188,7 @@ fn chords_do_not_scroll_the_key_screen() {
         "M-v must still page the key screen back up"
     );
 
-    let (queue, ids) = rows(&["first"]);
-    queue.focus_on(ids[0]).unwrap();
-    let mut app = app_with_keys(Keys::Vim, queue);
+    let mut app = focused_one_with_keys(Keys::Vim);
     app.help = true;
     let _ = screen(&app, 100, 10);
     app.handle_key(ctrl('j'));
@@ -3224,9 +3221,7 @@ fn chords_do_not_scroll_telemetry() {
 
 #[rstest]
 fn the_key_screen_caches_its_drawn_line_count_and_clears_it_on_close() {
-    let (queue, ids) = rows(&["first"]);
-    queue.focus_on(ids[0]).unwrap();
-    let mut app = App::new(queue);
+    let mut app = focused_one();
 
     app.handle_key(key(KeyCode::Char('?')));
     assert!(app.help, "? did not open the key screen");
@@ -3260,9 +3255,7 @@ fn the_key_screen_caches_its_drawn_line_count_and_clears_it_on_close() {
 
 #[rstest]
 fn vim_page_keys_scroll_the_key_screen_instead_of_closing_it() {
-    let (queue, ids) = rows(&["first"]);
-    queue.focus_on(ids[0]).unwrap();
-    let mut app = app_with_keys(Keys::Vim, queue);
+    let mut app = focused_one_with_keys(Keys::Vim);
     app.help = true;
     let _ = screen(&app, 100, 10);
 
@@ -3280,9 +3273,7 @@ fn vim_page_keys_scroll_the_key_screen_instead_of_closing_it() {
 
 #[rstest]
 fn modified_tab_does_not_toggle_overlay_state() {
-    let (queue, ids) = rows(&["first"]);
-    queue.focus_on(ids[0]).unwrap();
-    let mut app = App::new(queue);
+    let mut app = focused_one();
 
     app.help = true;
     let before = app.help_lang;
