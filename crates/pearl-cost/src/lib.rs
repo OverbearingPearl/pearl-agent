@@ -31,8 +31,18 @@ pub struct Cost {
     /// text-only rate card.
     #[serde(default, skip_serializing_if = "zero")]
     pub images: u32,
-    /// Wall time spent waiting for the endpoint, in milliseconds.
+    /// Wall time the round took, in milliseconds: the wait for the endpoint
+    /// plus the tools it asked for. The human's clock, so a row's lines add up
+    /// to the time they watched.
     pub ms: u64,
+    /// The part of `ms` the round's own tools ran, in milliseconds. A round
+    /// that waited two seconds and then ran a two-minute build reads `ms` as
+    /// that whole wait; this is the number that says which half was the
+    /// endpoint and which the tool, so a slow tool is never read as a slow
+    /// model. Written when a round's tools settle, and zero for a bill whose
+    /// tools have not reported yet or ran instantly.
+    #[serde(default, skip_serializing_if = "zero_u64")]
+    pub tool_ms: u64,
     /// Time from the request leaving to the first content delta arriving,
     /// summed over the rounds that streamed. `None` means no round here was
     /// measured: a log written before streaming, or a wire that answered whole.
@@ -94,6 +104,10 @@ fn zero(n: &u32) -> bool {
     *n == 0
 }
 
+fn zero_u64(n: &u64) -> bool {
+    *n == 0
+}
+
 /// Sum of two readings that may each be absent: either present is a reading,
 /// and neither is still none.
 fn add_optional(a: Option<u64>, b: Option<u64>) -> Option<u64> {
@@ -133,6 +147,7 @@ impl Cost {
         self.reasoning = self.reasoning.saturating_add(other.reasoning);
         self.images = self.images.saturating_add(other.images);
         self.ms = self.ms.saturating_add(other.ms);
+        self.tool_ms = self.tool_ms.saturating_add(other.tool_ms);
         self.ttft_ms = add_optional(self.ttft_ms, other.ttft_ms);
         self.gen_ms = add_optional(self.gen_ms, other.gen_ms);
         self.rounds = self.rounds.saturating_add(other.rounds);

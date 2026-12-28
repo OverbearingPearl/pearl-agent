@@ -697,6 +697,30 @@ impl App {
                 card.push(kv_strong(label, value, 11));
             }
         }
+        // The endpoint's own state beside the averages above: the worst of
+        // the last minute, read through the same thresholds the status row
+        // uses, so a slowdown shows up as a change of state instead of a mean
+        // that drifts a point at a time.
+        let peaks = self.endpoint_peak_items();
+        if !peaks.is_empty() {
+            let mut spans: Vec<Span<'static>> =
+                vec![Span::styled(pad_right("last 1m", 11), style::dim())];
+            for (i, (label, value, loud)) in peaks.iter().enumerate() {
+                if i > 0 {
+                    spans.push(Span::raw("  "));
+                }
+                spans.push(Span::styled(format!("{label} "), style::dim()));
+                spans.push(Span::styled(
+                    value.clone(),
+                    if *loud {
+                        style::alert()
+                    } else {
+                        style::strong()
+                    },
+                ));
+            }
+            card.push(Line::from(spans));
+        }
         let label_w = 8;
         let gap = 2usize;
         let min_spark = 12usize;
@@ -835,7 +859,7 @@ impl App {
         let mut card = Card::new("Context");
         let window = self.settings.window();
         let fold = self.settings.fold_at();
-        let fill = self.gauge.prompt_tokens();
+        let fill = self.gauge.peak_prompt_tokens();
         let bar_w = inner.clamp(10, 64);
         let fill_cells = if window == 0 {
             0

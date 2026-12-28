@@ -42,11 +42,11 @@ gwt! {
             "the single default line has no overview strip:\n{drawn}"
         );
         assert!(app.line_banner().unwrap().contains("line:rust"));
-        assert!(drawn.contains("aggr(A)"), "flow mode missing from status bar:\n{drawn}");
+        assert!(drawn.contains("caut(A)"), "flow mode missing from status bar:\n{drawn}");
         app.handle_key(key(KeyCode::Char('A')));
-        assert_eq!(app.settings.flow(), pearl_settings::Flow::Cautious);
+        assert_eq!(app.settings.flow(), pearl_settings::Flow::Aggressive);
         assert!(app.flash.is_active("flow"));
-        assert!(app.notice.as_deref().unwrap_or_default().contains("cautious"));
+        assert!(app.notice.as_deref().unwrap_or_default().contains("aggressive"));
         app.handle_key(key(KeyCode::Char('m')));
         assert!(app.flash.is_active("model"));
         app.handle_key(key(KeyCode::Char('e')));
@@ -1633,5 +1633,93 @@ gwt! {
             after.lines().any(|row| row.contains("❯") && row.contains("queued work 4")),
             "the placement moved the cursor off its row:\n{after}"
         );
+    }
+}
+
+gwt! {
+    given "a launch whose endpoint has just answered slowly"
+    when "the surface draws its status row"
+    then "the row names the worst first-token wait and decode rate of the last minute and marks the slow one" {
+        let gauge = pearl_gauge::Gauge::new();
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        gauge.charge_for_model(
+            pearl_cost::Cost {
+                up: 12_000,
+                cached: 11_000,
+                down: 500,
+                ms: 8_200,
+                ttft_ms: Some(5_200),
+                gen_ms: Some(3_000),
+                rounds: 1,
+                ..pearl_cost::Cost::default()
+            },
+            at,
+            "deepseek",
+            "deepseek-flash",
+        );
+        let app = App::new(Queue::new()).with_gauge(gauge);
+        let items = app.settings_items();
+        assert!(
+            items.iter().any(|item| item == "ttft !5.2s"),
+            "the slow first token carries no alert mark: {items:?}"
+        );
+        assert!(
+            items.iter().any(|item| item == "dec !166/s"),
+            "the slow decode rate carries no alert mark: {items:?}"
+        );
+        let drawn = screen(&app, 160, 24);
+        let head = drawn.lines().next().unwrap_or_default();
+        assert!(
+            head.contains("ttft 5.2s"),
+            "the status row did not name the slow first token: {head:?}"
+        );
+        assert!(
+            head.contains("dec 166/s"),
+            "the status row did not name the slow decode rate: {head:?}"
+        );
+    }
+}
+
+gwt! {
+    given "a launch whose endpoint has just answered fast"
+    when "the surface draws its status row"
+    then "the endpoint readings stay quiet beside the other readings" {
+        let gauge = pearl_gauge::Gauge::new();
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        gauge.charge_for_model(
+            pearl_cost::Cost {
+                up: 12_000,
+                cached: 11_000,
+                down: 500,
+                ms: 2_800,
+                ttft_ms: Some(800),
+                gen_ms: Some(2_000),
+                rounds: 1,
+                ..pearl_cost::Cost::default()
+            },
+            at,
+            "deepseek",
+            "deepseek-flash",
+        );
+        let app = App::new(Queue::new()).with_gauge(gauge);
+        let items = app.settings_items();
+        assert!(
+            items.iter().any(|item| item == "ttft 0.8s"),
+            "a fast wait was marked loud: {items:?}"
+        );
+        assert!(
+            items.iter().any(|item| item == "dec 250/s"),
+            "a healthy decode rate was marked loud: {items:?}"
+        );
+        let drawn = screen(&app, 160, 24);
+        let head = drawn.lines().next().unwrap_or_default();
+        assert!(head.contains("ttft 0.8s"), "the fast wait is missing: {head:?}");
+        assert!(head.contains("dec 250/s"), "the healthy decode rate is missing: {head:?}");
     }
 }

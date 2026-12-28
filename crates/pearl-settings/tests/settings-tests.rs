@@ -398,12 +398,13 @@ fn given_cautious_mode_when_saved_and_loaded_it_survives() {
     let dir = tempfile::TempDir::new().unwrap();
     let path = dir.path().join("config");
     let s = Settings::new("deepseek-flash");
+    assert_eq!(s.flow(), pearl_settings::Flow::Cautious);
+    s.apply("mode aggressive").unwrap();
     assert_eq!(s.flow(), pearl_settings::Flow::Aggressive);
-    s.apply("mode cautious").unwrap();
     s.save(&path).unwrap();
     let loaded = Settings::new("deepseek-flash");
     loaded.load(&path).unwrap();
-    assert_eq!(loaded.flow(), pearl_settings::Flow::Cautious);
+    assert_eq!(loaded.flow(), pearl_settings::Flow::Aggressive);
 }
 
 #[rstest]

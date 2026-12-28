@@ -210,12 +210,17 @@ struct Knobs {
 }
 
 /// How much automation and rope the loop gets.
+///
+/// Cautious is the default: half the round budget and no automatic line
+/// changes. A launch that has not said otherwise keeps the rows it was given
+/// and hands moves back as offers, because an aggressive launch spends its
+/// budget opening rows and lines nobody asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Flow {
-    /// Default: long autonomous runs, automatic line routing/forking.
-    #[default]
+    /// Long autonomous runs, automatic line routing/forking.
     Aggressive,
-    /// Narrower round budgets and no automatic line changes.
+    /// Default: narrower round budgets and no automatic line changes.
+    #[default]
     Cautious,
 }
 

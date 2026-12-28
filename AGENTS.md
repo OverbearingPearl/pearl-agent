@@ -19,6 +19,12 @@
   `crates/pearl/tests/` drives the product (a key pressed, a screen rendered, a
   line read back).
 - Story requirements and conventions are in `docs/testing.md`.
+- While iterating, run the narrowed suite (`cargo nextest run -p <crate>` or a
+  single test name). Run the full `make test` once per line before handing it
+  back, not after every edit; a suite that was green is reused until another
+  `.rs` file changes.
+- A change that only bumps a dependency revision or `Cargo.lock` is verified
+  with `cargo check --locked`; a docs-only change needs no test run.
 
 ## Layers and publishing
 

@@ -180,13 +180,14 @@ before the list paints (ADR 174).
 
 ### Flow mode
 
-`aggressive` (default) allows up to 32 rounds per row, asks the model to
-conclude from round 16, and runs without a human: it answers its own `ask` and
-`request_image` calls, and its status line tells the model not to hand a
-decision back. An ordinary answer's first `next` move opens the row after it
-on the same line, so the loop keeps moving without a key; a move that repeats
-work already in the chain stays an offer (ADR 201). `cautious` halves the round
-budgets to 16, leaves every move as an offer, and waits for the human. Neither
+`cautious` (default) halves the round budgets to 16, leaves every move as an
+offer, and waits for the human to answer questions. `aggressive` allows up to
+32 rounds per row, asks the model to conclude from round 16, and runs without
+a human: it answers its own `ask` and `request_image` calls, and its status
+line tells the model not to hand a decision back. An ordinary answer's first
+`next` move opens the row after it on the same line, so the loop keeps moving
+without a key; a move that repeats work already in the chain stays an offer
+(ADR 201). Neither
 changes where a task lands: the line under the cursor is the line that takes
 it. Set with `:mode aggressive|cautious`, saved with the other knobs. A oneshot
 row is fixed to the aggressive pace but settles inside itself, opening no rows

@@ -533,8 +533,8 @@ const VERBS: &[Verb] = &[
         keys: "A",
         row: None,
         tail: false,
-        en: "toggle flow mode between aggressive (long autonomous runs) and cautious (half the round budget)",
-        zh: "在 aggressive（更长自主运行）与 cautious（轮次预算减半）之间切换",
+        en: "toggle flow mode between cautious (the default: half the round budget, moves stay offers) and aggressive (long autonomous runs)",
+        zh: "在 cautious（默认：轮次预算减半、动作留作提议）与 aggressive（更长自主运行）之间切换",
     },
     Verb {
         group: "work",

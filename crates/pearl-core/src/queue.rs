@@ -2322,14 +2322,18 @@ impl Queue {
         Ok(())
     }
 
+    /// Charge the round's last bill with the time its tools ran. The round's
+    /// `ms` stays the clock the human watched and grows by the same amount;
+    /// `tool_ms` is the part that was tools, so the wait for the endpoint is
+    /// `ms - tool_ms` and a slow build is never read as a slow model.
     pub fn add_time(&self, id: NodeId, ms: u64) {
         let mut tree = self.tree();
-        let before = {
+        let (before, before_tools) = {
             let read: &Tree = &tree;
             let Some(last) = read.nodes.get(&id).and_then(|node| node.bills.last()) else {
                 return;
             };
-            last.cost.ms
+            (last.cost.ms, last.cost.tool_ms)
         };
         if ms == 0 || before.saturating_add(ms) == before {
             return;
@@ -2337,6 +2341,7 @@ impl Queue {
         if let Some(node) = tree.report_mut(id) {
             if let Some(last) = node.bills.last_mut() {
                 last.cost.ms = before.saturating_add(ms);
+                last.cost.tool_ms = before_tools.saturating_add(ms);
             }
         }
     }

@@ -5,8 +5,16 @@
 
 use super::*;
 
-/// Below this share the latest round's cache reading carries `!` and `alert`.
+/// Below this share the last minute's cache reading carries `!` and `alert`.
 const LOW_CACHE_SHARE: u32 = 90;
+/// Above this wait for the first token, in milliseconds, the endpoint's ttft
+/// reading carries `!` and `alert`. A healthy endpoint answers inside a
+/// second; a minute that waited three has gone slow.
+const SLOW_TTFT_MS: u32 = 3_000;
+/// Below this decode rate, in output tokens per second, the endpoint's
+/// reading carries `!` and `alert`. A healthy endpoint streams near two
+/// hundred and fifty; a minute that fell under two hundred has slowed.
+const SLOW_DECODE_PER_S: u32 = 200;
 
 impl App {
     /// What `c` does to the row at hand, chosen by the queue's own table.
@@ -920,6 +928,7 @@ impl App {
         ];
         items.extend(self.gauge.beside(self.focused()));
         items.extend(self.cache_item());
+        items.extend(self.endpoint_items());
         if let Some(mem) = &self.footprint {
             items.push(format!("mem {mem}"));
         }
@@ -932,16 +941,49 @@ impl App {
         items
     }
 
-    /// The launch's latest round cache hit rate, beside the spend readings.
-    /// Marked `!` below nine tenths so the warning survives a surface with no
-    /// colour; nothing is shown before a round reports its cache share, since
-    /// an unknown rate is not a zero rate.
+    /// The worst cache share the last minute saw, beside the spend readings.
+    /// The minute's peak rather than the latest reply alone: a single cold
+    /// round is the one worth seeing, and it stays in sight for the minute
+    /// after it rather than vanishing with the next warm answer. Marked `!`
+    /// below nine tenths so the warning survives a surface with no colour;
+    /// nothing is shown before a round reports its cache share, since an
+    /// unknown rate is not a zero rate.
     fn cache_item(&self) -> Option<String> {
-        let rate = self.gauge.last_cache_rate()?;
+        let rate = self.gauge.peak_cache_rate()?;
         Some(format!(
             "cache {}{rate}%",
             if rate < LOW_CACHE_SHARE { "!" } else { "" }
         ))
+    }
+
+    /// The endpoint's readings as status-row items: `ttft 5.2s`, `dec 170/s`.
+    /// The wait for the first token and the decode rate are the two numbers
+    /// that say the answer is slow before the clock on a round does, and both
+    /// carry `!` once they leave the band a healthy endpoint stays in.
+    fn endpoint_items(&self) -> Vec<String> {
+        self.endpoint_peak_items()
+            .into_iter()
+            .map(|(label, value, loud)| format!("{label} {}{value}", if loud { "!" } else { "" }))
+            .collect()
+    }
+
+    /// The endpoint's worst readings inside the last minute as (label, value,
+    /// whether the value is past its band). The status row and the telemetry
+    /// board both paint these, so the threshold that turns a reading loud is
+    /// decided in one place.
+    pub(super) fn endpoint_peak_items(&self) -> Vec<(&'static str, String, bool)> {
+        let Some(peak) = self.gauge.endpoint_peak() else {
+            return Vec::new();
+        };
+        let mut items = vec![(
+            "ttft",
+            format!("{:.1}s", f64::from(peak.ttft_ms) / 1000.0),
+            peak.ttft_ms >= SLOW_TTFT_MS,
+        )];
+        if let Some(decode) = peak.decode_per_s {
+            items.push(("dec", format!("{decode}/s"), decode <= SLOW_DECODE_PER_S));
+        }
+        items
     }
 
     /// The second status row: the last few minutes of spend, as money. A

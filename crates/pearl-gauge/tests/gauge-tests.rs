@@ -336,3 +336,106 @@ fn given_a_seeded_log_when_nothing_is_charged_then_the_launch_total_is_empty() {
         "the launch total did not count only the round it charged"
     );
 }
+
+/// The status row reads the worst of the last minute rather than the latest
+/// reply alone: a fold or a shorter round should not wipe the climb out of
+/// sight before an eye reads it, and a minute that saw no reply keeps the
+/// last reading instead of blanking the row.
+#[rstest]
+fn given_two_fills_inside_a_minute_when_the_peak_is_read_then_it_names_the_fuller() {
+    let gauge = Gauge::new();
+    let at = 2_000_000_000_000i64;
+    gauge.spent_with_cache_at(20_000, 19_000, at);
+    gauge.spent_with_cache_at(40_000, 38_000, at + 10_000);
+    gauge.spent_with_cache_at(25_000, 24_000, at + 20_000);
+    assert_eq!(gauge.peak_prompt_tokens_at(at + 20_000), 40_000);
+    assert_eq!(
+        gauge.prompt_tokens(),
+        25_000,
+        "the latest reply's own count moved with the peak"
+    );
+    // The window slides with the samples, it does not refresh on a tick.
+    assert_eq!(
+        gauge.peak_prompt_tokens_at(at + 70_001),
+        25_000,
+        "the sample at the start of the minute was still counted past sixty seconds"
+    );
+    // A minute without a reply holds the last reading rather than zeroing it.
+    assert_eq!(gauge.peak_prompt_tokens_at(at + 200_000), 25_000);
+    // A fresh sample starts the next minute.
+    gauge.spent_with_cache_at(18_000, 17_000, at + 200_000);
+    assert_eq!(gauge.peak_prompt_tokens_at(at + 200_000), 18_000);
+}
+
+/// The worst cache share inside the minute, not the latest answer's: one cold
+/// round is the reading worth seeing, and it stays on the row for the minute
+/// after it.
+#[rstest]
+fn given_a_cold_round_inside_the_minute_when_the_cache_peak_is_read_then_it_holds_the_worst_share()
+{
+    let gauge = Gauge::new();
+    let at = 2_000_000_000_000i64;
+    gauge.spent_with_cache_at(10_000, 9_800, at);
+    gauge.spent_with_cache_at(10_000, 5_000, at + 5_000);
+    gauge.spent_with_cache_at(10_000, 9_900, at + 10_000);
+    assert_eq!(gauge.peak_cache_rate_at(at + 10_000), Some(50));
+    assert_eq!(gauge.peak_cache_rate_at(at + 120_000), Some(50));
+    gauge.spent_with_cache_at(10_000, 9_900, at + 120_000);
+    assert_eq!(gauge.peak_cache_rate_at(at + 120_000), Some(99));
+}
+
+/// The endpoint's state as the row reads it: the slowest first-token wait and
+/// the slowest decode rate inside the minute, held after it.
+#[rstest]
+fn given_a_slow_reply_inside_the_minute_when_the_endpoint_peak_is_read_then_it_holds_the_slowest() {
+    let gauge = Gauge::new();
+    let at = 2_000_000_000_000i64;
+    let reply = |ttft: u64, decode_ms: u64, down: u32| pearl_cost::Cost {
+        ttft_ms: Some(ttft),
+        gen_ms: Some(decode_ms),
+        down,
+        rounds: 1,
+        ..pearl_cost::Cost::default()
+    };
+    gauge.charge_at(reply(800, 2_000, 500), at);
+    assert_eq!(
+        gauge.endpoint_peak_at(at),
+        Some(pearl_gauge::EndpointPeak {
+            ttft_ms: 800,
+            decode_per_s: Some(250),
+        })
+    );
+    gauge.charge_at(reply(5_200, 5_000, 750), at + 5_000);
+    assert_eq!(
+        gauge.endpoint_peak_at(at + 5_000),
+        Some(pearl_gauge::EndpointPeak {
+            ttft_ms: 5_200,
+            decode_per_s: Some(150),
+        })
+    );
+    assert_eq!(
+        gauge.endpoint_peak_at(at + 120_000),
+        Some(pearl_gauge::EndpointPeak {
+            ttft_ms: 5_200,
+            decode_per_s: Some(150),
+        }),
+        "a quiet minute dropped the slow reading"
+    );
+    gauge.charge_at(reply(700, 2_000, 540), at + 120_000);
+    assert_eq!(
+        gauge.endpoint_peak_at(at + 120_000),
+        Some(pearl_gauge::EndpointPeak {
+            ttft_ms: 700,
+            decode_per_s: Some(270),
+        }),
+        "the slow minute outlived its own window"
+    );
+}
+
+#[rstest]
+fn given_a_reply_that_never_streamed_when_the_endpoint_peak_is_read_then_it_is_unknown() {
+    let gauge = Gauge::new();
+    let at = 2_000_000_000_000i64;
+    gauge.charge_at(pearl_cost::Cost::round(1_000, 100, 500), at);
+    assert_eq!(gauge.endpoint_peak_at(at), None);
+}

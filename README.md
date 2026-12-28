@@ -90,13 +90,16 @@ pearl-chat "summarize this repo"
   move naming submodules, that line dispatches another round, so a task can
   ping-pong over several rounds on that line (default baseline, submodule
   baseline or workline) until the chain reaches `DISPATCH_ROUNDS` rounds or
-  its uplink token budget (ADR 194). Aggressive flow (the default) runs without a human: the row answers its own
-  `ask` and `request_image` calls, asks for a conclusion from round 16, and
-  takes the first `next` move of an ordinary answer into the next row on the
-  same line for as long as the chain it opens has budget left — 32 rounds or
-  400,000 uplink tokens — past which the move is an offer again (ADR 188); a
-  dispatch batch member's own move is left to the default baseline's
-  continuation (ADR 189). A oneshot row (`o`) instead
+  its uplink token budget (ADR 194). Cautious flow (the default) keeps the
+  rows it was given: the row's moves stay offers that wait for a human, the
+  round budget halves to 8 soft and 16 hard, and no line is routed or forked
+  on its own. Aggressive flow (`A` switches to it) runs without a human: the
+  row answers its own `ask` and `request_image` calls, asks for a conclusion
+  from round 16, and takes the first `next` move of an ordinary answer into
+  the next row on the same line for as long as the chain it opens has budget
+  left — 32 rounds or 400,000 uplink tokens — past which the move is an offer
+  again (ADR 188); a dispatch batch member's own move is left to the default
+  baseline's continuation (ADR 189). A oneshot row (`o`) instead
   settles inside itself, bounded only by its typed round, fresh-token and --
   when a cost unit is known -- spend ceilings, all defaulting to `∞`. `a`
   always lands on the line under the cursor, running or not. Multiple lines

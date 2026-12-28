@@ -383,10 +383,20 @@ fn given_a_charged_round_when_time_is_added_then_the_line_carries_both() {
     );
     q.add_time(id, 2500);
 
-    let said = q.get(id).unwrap().bills.last().unwrap().describe();
+    let bill = q.get(id).unwrap().bills.last().unwrap().clone();
+    let said = bill.describe();
     assert!(
         said.contains("4.0s"),
         "the round's wait is not one number: {said}"
+    );
+    assert_eq!(
+        bill.cost.tool_ms, 2500,
+        "the time the tools ran was not told apart from the endpoint's wait"
+    );
+    assert_eq!(
+        bill.cost.ms - bill.cost.tool_ms,
+        1500,
+        "the endpoint's wait cannot be read back off the round's clock"
     );
 }
 

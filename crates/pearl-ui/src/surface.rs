@@ -74,7 +74,7 @@ pub(crate) fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     header.extend(s.iter().skip(4).cloned());
     header.extend(meter_items);
     let head = header_row(&header, money.as_deref(), inner);
-    let over = app.gauge.prompt_tokens() > app.settings.fold_at();
+    let over = app.gauge.peak_prompt_tokens() > app.settings.fold_at();
     let head_line = styled_header(&head, &app.flash, over);
     frame.render_widget(
         Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
@@ -405,11 +405,14 @@ fn styled_header(text: &str, flash: &pearl_tui::Flash, over: bool) -> Line<'stat
         }
         // A label and its reading are one item; the reading is what a band
         // can leave, so the label keeps its plain weight and only the number
-        // is painted. `bal !` and `bal ~!` are a low balance, and `cache !`
-        // is a latest round mostly billed fresh; both are warnings, not
-        // failures.
-        let low =
-            item.starts_with("bal !") || item.starts_with("bal ~!") || item.starts_with("cache !");
+        // is painted. `bal !` and `bal ~!` are a low balance, `cache !` is a
+        // minute billed mostly fresh, and `ttft !` / `dec !` are an endpoint
+        // answering slowly; all are warnings, not failures.
+        let low = item.starts_with("bal !")
+            || item.starts_with("bal ~!")
+            || item.starts_with("cache !")
+            || item.starts_with("ttft !")
+            || item.starts_with("dec !");
         let loud = low || over_mem(item) || at_ceiling(item) || unbounded(item);
         let base = if i == 0 {
             style::cursor()
@@ -536,7 +539,9 @@ fn push_loud(spans: &mut Vec<Span<'static>>, item: &str) {
                 || label == "mem"
                 || label == "cache"
                 || label == "ttl"
-                || label == "lanes" =>
+                || label == "lanes"
+                || label == "ttft"
+                || label == "dec" =>
         {
             (label, value)
         }
@@ -1571,6 +1576,30 @@ mod tests {
             vec![
                 ("cache ".to_string(), style::strong()),
                 ("87%".to_string(), style::alert()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_slow_first_token_alerts_only_the_reading() {
+        let spans = painted("ttft !5.2s");
+        assert_eq!(
+            spans,
+            vec![
+                ("ttft ".to_string(), style::strong()),
+                ("5.2s".to_string(), style::alert()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_slow_decode_rate_alerts_only_the_reading() {
+        let spans = painted("dec !150/s");
+        assert_eq!(
+            spans,
+            vec![
+                ("dec ".to_string(), style::strong()),
+                ("150/s".to_string(), style::alert()),
             ]
         );
     }

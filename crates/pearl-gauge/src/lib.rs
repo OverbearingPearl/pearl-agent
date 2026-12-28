@@ -5,7 +5,7 @@
 //! reads the same handle, so the fill of the window is on the screen while the
 //! work runs rather than in a log afterwards.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::MutexGuard;
 
 const FIELD_SEP: &str = "\u{22ee} ";
@@ -15,7 +15,7 @@ use pearl_runtime::Shared;
 use pearl_core::NodeId;
 use pearl_cost::{Bill, Cost};
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Reading {
     prompt_tokens: u32,
     /// How many of the latest request's prompt tokens the provider served
@@ -48,6 +48,125 @@ struct Reading {
     /// one wake alive to paint the bills when they land instead of parking on
     /// an empty spend row.
     seed_pending: bool,
+    /// The most of the window the last minute saw filled. `prompt_tokens`
+    /// stays the latest reply's own count; the row shows the peak so a fold
+    /// or a shorter round does not wipe the climb out of sight before an eye
+    /// reads it.
+    fill_peak: Peak,
+    /// The worst cache share the last minute saw.
+    cache_peak: Peak,
+    /// The endpoint's slowest first-token wait inside the last minute.
+    ttft_peak: Peak,
+    /// The endpoint's slowest decode rate inside the last minute.
+    decode_peak: Peak,
+}
+
+/// How long a reading's peak is held: the sliding minute the status row
+/// reads. It slides with every sample rather than pausing between clock
+/// ticks, and a minute that saw no sample keeps the last reading instead of
+/// blanking it -- an idle line is not a healthy endpoint.
+const PEAK_WINDOW_MS: i64 = 60_000;
+
+/// One reading's worst value inside the last minute, or the last one it saw.
+///
+/// A status reading that follows the latest reply alone flickers with every
+/// round and with whichever line answered first; an average hides a fivefold
+/// slowdown until an hour has passed. What a person can act on is the worst
+/// the last minute held, held a minute past the last sample so a quiet spell
+/// keeps the last word.
+#[derive(Debug, Default, Clone)]
+struct Peak {
+    /// Whether the worse value is the larger one: a fuller window or a longer
+    /// first-token wait. A cache share and a decode rate are worse lower.
+    high_is_worse: bool,
+    /// Samples inside the window, oldest first.
+    samples: VecDeque<(i64, u32)>,
+    /// The last reading a look returned, for the minute after the last sample
+    /// left the window.
+    held: Option<u32>,
+}
+
+impl Peak {
+    /// A reading whose worse value is the larger one.
+    fn high() -> Self {
+        Self {
+            high_is_worse: true,
+            ..Self::default()
+        }
+    }
+
+    /// A reading whose worse value is the smaller one.
+    fn low() -> Self {
+        Self::default()
+    }
+
+    /// Record one sample at `at`, letting go of what left the window.
+    fn record(&mut self, at: i64, value: u32) {
+        self.samples.push_back((at, value));
+        self.prune(at);
+        self.held = self.worst();
+    }
+
+    /// The reading at `now`: the worst sample of the last minute, or the last
+    /// reading when the minute held none.
+    fn read(&mut self, now: i64) -> Option<u32> {
+        self.prune(now);
+        if let Some(worst) = self.worst() {
+            self.held = Some(worst);
+        }
+        self.held
+    }
+
+    fn prune(&mut self, now: i64) {
+        let cutoff = now.saturating_sub(PEAK_WINDOW_MS);
+        while self.samples.front().is_some_and(|(at, _)| *at < cutoff) {
+            self.samples.pop_front();
+        }
+    }
+
+    fn worst(&self) -> Option<u32> {
+        let mut values = self.samples.iter().map(|(_, value)| *value);
+        let first = values.next()?;
+        Some(values.fold(first, |worst, value| {
+            if self.high_is_worse {
+                worst.max(value)
+            } else {
+                worst.min(value)
+            }
+        }))
+    }
+}
+
+/// The endpoint's worst readings inside the last minute, as the status row
+/// shows them: the slowest wait for the first token, and the slowest decode
+/// rate when the round that waited also streamed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EndpointPeak {
+    /// The slowest first-token wait of the last minute, in milliseconds.
+    pub ttft_ms: u32,
+    /// The slowest decode rate of the last minute, in output tokens per
+    /// second, or `None` when no streamed reply reported one.
+    pub decode_per_s: Option<u32>,
+}
+
+impl Default for Reading {
+    fn default() -> Self {
+        Self {
+            prompt_tokens: 0,
+            last_cached: None,
+            folds: HashMap::new(),
+            cost: Cost::default(),
+            launched: Cost::default(),
+            prompt_total: 0,
+            cache_hit: 0,
+            bills: Vec::new(),
+            seed_pending: false,
+            fill_peak: Peak::high(),
+            cache_peak: Peak::low(),
+            ttft_peak: Peak::high(),
+            decode_peak: Peak::low(),
+        }
+    }
 }
 
 /// One bill as the meter sees it: when it landed, who billed it, under which
@@ -78,19 +197,39 @@ impl Gauge {
 
     /// What the last request was billed for, in the provider's own tokens.
     pub fn spent(&self, prompt_tokens: u32) {
+        self.spent_at(prompt_tokens, now_millis());
+    }
+
+    /// The same report at `at`, the moment the endpoint answered, so a story
+    /// can read the minute's peak at a clock of its own choosing.
+    pub fn spent_at(&self, prompt_tokens: u32, at: i64) {
         let mut r = self.reading();
         r.prompt_tokens = prompt_tokens;
         r.last_cached = None;
+        r.fill_peak.record(at, prompt_tokens);
     }
 
     /// Record a request's billed prompt and how much of it the provider
     /// served from cache.
     pub fn spent_with_cache(&self, prompt_tokens: u32, cached: u32) {
+        self.spent_with_cache_at(prompt_tokens, cached, now_millis());
+    }
+
+    /// The same report at `at`: the fill peak and the cache peak both slide
+    /// from the moment the endpoint answered, not from the moment the screen
+    /// next looked.
+    pub fn spent_with_cache_at(&self, prompt_tokens: u32, cached: u32, at: i64) {
         let mut r = self.reading();
         r.prompt_tokens = prompt_tokens;
         r.last_cached = Some(cached);
         r.prompt_total += u64::from(prompt_tokens);
         r.cache_hit += u64::from(cached);
+        r.fill_peak.record(at, prompt_tokens);
+        if prompt_tokens > 0 {
+            let share =
+                (u64::from(cached.min(prompt_tokens)) * 100 / u64::from(prompt_tokens)) as u32;
+            r.cache_peak.record(at, share);
+        }
     }
 
     /// The share of this log's prompt tokens served from cache, or `None`
@@ -122,6 +261,47 @@ impl Gauge {
 
     pub fn prompt_tokens(&self) -> u32 {
         self.reading().prompt_tokens
+    }
+
+    /// The most of the window the last minute saw filled: the reading the
+    /// status row shows. A minute without a reply keeps the last value instead
+    /// of falling back to zero, which would read as an empty window.
+    pub fn peak_prompt_tokens(&self) -> u32 {
+        self.peak_prompt_tokens_at(now_millis())
+    }
+
+    /// The fill peak as it stands at `now`: the fullest sample of the last
+    /// minute, or the last reading when the minute held none.
+    pub fn peak_prompt_tokens_at(&self, now: i64) -> u32 {
+        self.reading().fill_peak.read(now).unwrap_or(0)
+    }
+
+    /// The worst cache share the last minute saw, or `None` before a request
+    /// has reported its cache share.
+    pub fn peak_cache_rate(&self) -> Option<u32> {
+        self.peak_cache_rate_at(now_millis())
+    }
+
+    /// The same peak at `now`.
+    pub fn peak_cache_rate_at(&self, now: i64) -> Option<u32> {
+        self.reading().cache_peak.read(now)
+    }
+
+    /// The endpoint's worst readings inside the last minute, or `None` before
+    /// a reply reported its timing.
+    pub fn endpoint_peak(&self) -> Option<EndpointPeak> {
+        self.endpoint_peak_at(now_millis())
+    }
+
+    /// The same reading at `now`.
+    pub fn endpoint_peak_at(&self, now: i64) -> Option<EndpointPeak> {
+        let mut r = self.reading();
+        let ttft_ms = r.ttft_peak.read(now)?;
+        let decode_per_s = r.decode_peak.read(now);
+        Some(EndpointPeak {
+            ttft_ms,
+            decode_per_s,
+        })
     }
 
     /// Add one round's cost to the running total.
@@ -213,6 +393,21 @@ impl Gauge {
         });
         r.cost.add(cost);
         r.launched.add(cost);
+        // The endpoint's own state is read off the replies that carried it: a
+        // bill written before streaming, or answered whole, has no wait and
+        // no decode rate and is left out rather than recorded as a zero.
+        let rounds = u64::from(cost.rounds.max(1));
+        if let Some(ttft) = cost.ttft_ms {
+            let per_round = (ttft / rounds).min(u64::from(u32::MAX)) as u32;
+            r.ttft_peak.record(at, per_round);
+        }
+        if let Some(decode) = cost.gen_ms
+            && decode > 0
+            && cost.down > 0
+        {
+            let rate = (u64::from(cost.down) * 1000 / decode).min(u64::from(u32::MAX)) as u32;
+            r.decode_peak.record(at, rate);
+        }
     }
 
     /// The last five minutes, hour and day, each a cost of its own. A window
@@ -340,8 +535,9 @@ impl Gauge {
     /// the unit is noise at this scale. This is the one reading `w` and `W`
     /// change, so a surface can put the keys beside it and nowhere else.
     pub fn fill(&self, window: u32) -> String {
-        let r = self.reading();
-        format!("{}k/{}k", r.prompt_tokens / 1000, window / 1000)
+        let mut r = self.reading();
+        let fill = r.fill_peak.read(now_millis()).unwrap_or(0);
+        format!("{}k/{}k", fill / 1000, window / 1000)
     }
 
     /// The same climb, told with what the page is measured against: `22k/128k
@@ -356,13 +552,9 @@ impl Gauge {
     /// another field. The share brings its own spaces, so it reads the same
     /// whether a key hint follows it or not.
     pub fn fill_and_fold(&self, window: u32, fold: u32) -> String {
-        let r = self.reading();
-        format!(
-            "{}k/{}k{}",
-            r.prompt_tokens / 1000,
-            window / 1000,
-            share(fold, window)
-        )
+        let mut r = self.reading();
+        let fill = r.fill_peak.read(now_millis()).unwrap_or(0);
+        format!("{}k/{}k{}", fill / 1000, window / 1000, share(fold, window))
     }
 
     /// The work point as the fraction of the window it sits at (`¼`), so two
