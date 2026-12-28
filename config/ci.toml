@@ -72,10 +72,21 @@ max = 57041.1
 #
 # `surface_ledger_screen` 57,074.3 / 57,670.1 / 57,921.5 / 57,452.1 / 57,484.0
 # (median 57,484.0); `surface_report_lines` 6,589.6 / 6,555.6 / 6,627.1 /
-# 6,757.6 / 6,462.5 (median 6,589.6); `surface_spend_exact` 271,570.1 /
-# 283,508.3 / 272,627.8 / 270,227.8 / 271,977.1 (median 271,977.1 -- a 366,325.0
-# first run was cold); `surface_feed_publish` 12,565.3 / 12,884.7 / 12,756.2 /
-# 12,733.3 / 12,640.3 (median 12,733.3).
+# 6,757.6 / 6,462.5 (median 6,589.6); `surface_feed_publish` 12,565.3 /
+# 12,884.7 / 12,756.2 / 12,733.3 / 12,640.3 (median 12,733.3).
+#
+# `surface_spend_exact` is the one row that moved since: `spend_windows` now
+# resolves `card_for(house, model)` once per run of bills instead of once per
+# bill (`50bb4801`), over 8,640 bills inside the 1d window. Measured by
+# alternating the pre-change and post-change bench binaries on this host, 12
+# pairs: before 257,323.6 / 256,336.1 / 642,925.0 / 234,986.8 / 258,621.5 /
+# 245,648.6 / 253,655.6 / 244,920.8 / 232,502.1 / 266,793.1 / 241,041.7 /
+# 236,284.0 (median 249,652.1), after 128,872.9 / 177,541.7 / 102,075.0 /
+# 118,277.8 / 147,909.7 / 126,694.4 / 100,041.7 / 134,251.4 / 106,738.2 /
+# 114,269.4 / 105,154.9 / 113,007.6 (median 116,273.6). The two ranges do not
+# overlap -- every "after" run is below every "before" run but one -- so the
+# 2.15x is the change and not the host; the ceiling below is the after median
+# plus about 30%, moved from 353,570.2 (itself 271,977.1 plus 30%).
 [perf.surface_ledger_screen]
 max = 74729.2
 
@@ -83,7 +94,7 @@ max = 74729.2
 max = 8566.5
 
 [perf.surface_spend_exact]
-max = 353570.2
+max = 151155.7
 
 [perf.surface_feed_publish]
 max = 16553.3
