@@ -540,9 +540,9 @@ fn round_detail(number: usize, paid: &Bill, width: usize) -> Vec<Line<'static>> 
     if cost.tool_ms > 0 {
         parts.push(format!("tools {:.1}s", cost.tool_ms as f64 / 1000.0));
     }
-    // The round's own line above prints the wait with a tenth below a minute,
-    // so the detail under it does too: `0s` beneath `0.5s` reads as a claim.
-    tail.push(cost.describe_time());
+    // The round's own line above already prints the wait, so the detail under
+    // it keeps to who billed the round: the same `0.5s` under `0.5s` read as
+    // one fact told twice and spent a row a short pane did not have.
     let billed = match (&paid.house, &paid.model) {
         (Some(house), Some(model)) => Some(format!("{house} · {model}")),
         (Some(house), None) => Some(house.clone()),
@@ -635,7 +635,9 @@ fn round_detail(number: usize, paid: &Bill, width: usize) -> Vec<Line<'static>> 
     }
     for turn in &paid.turns {
         block(&mut rows, "said", &turn.said, true);
-        block(&mut rows, "call", &turn.call, false);
+        // A command reads by its words: hard wrapping it broke `HEAD` into
+        // `H` and `EAD`, which is not how anyone types or greps for it.
+        block(&mut rows, "call", &turn.call, true);
         block(&mut rows, "result", &turn.result, false);
     }
     rows

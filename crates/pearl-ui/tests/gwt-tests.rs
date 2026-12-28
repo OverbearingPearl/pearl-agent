@@ -1530,7 +1530,6 @@ gwt! {
             "thinking 700",
             "first 0.3s",
             "decode 2000/s",
-            "0.5s",
             "deepseek · deepseek-chat",
             "expected ↑900.0k cached 300.0k ↓500 1.2s",
         ] {
