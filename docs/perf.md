@@ -1206,3 +1206,21 @@ private methods stay.
 `make test` 1,064 passed / 0 skipped in 13.937 s, `make lint` 0 warnings with one
 row reported over its ceiling (`surface_feed_publish`, busy pass) and every other
 budget under its own.
+
+### One baseline lookup in the queue
+
+Four readers in `crates/pearl-core/src/queue.rs` spelled out the same
+`is_baseline() && same_repo(…)` rule by hand — `ensure_baseline_line`,
+`ensure_pending_line`, `baseline_for_repo` and `merge_host_line_for`, the last
+two each picking `default_line_in()` first with a copy of the rule inside the
+inner `find`. They now go through one private `baseline_of` that takes the
+preferred id and an id to skip.
+
+`same_repo` was already a one-line delegate to `paths::same_text`, and
+`canonical_work`'s twin lives in another crate, so neither had a second
+mechanism to delete behind it.
+
+`make size` 150 files / 62,520 significant lines, `queue.rs` 3,700 (was
+3,713), `make test` 1,064 passed / 0 skipped in 13.9 s, `make lint` 0 warnings
+with one row reported over its ceiling (`surface_feed_publish`, busy pass) and
+every other budget under its own.
