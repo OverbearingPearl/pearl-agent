@@ -387,6 +387,7 @@ pub fn run_with_stop(
             halt: &mut halt,
             runner_done: &mut runner_done,
             halted: false,
+            keys_pushed: false,
             slot,
             last_footprint: Instant::now() - Duration::from_secs(10),
         };
@@ -438,6 +439,9 @@ struct HostAdapter<'a, Save, Halt, RunnerDone> {
     halt: Halt,
     runner_done: RunnerDone,
     halted: bool,
+    /// Whether this screen pushed the keyboard enhancement flags, and so owes
+    /// the same push back to the terminal after a child hands it over.
+    keys_pushed: bool,
     slot: Arc<Mutex<Option<String>>>,
     last_footprint: Instant,
 }
@@ -532,7 +536,7 @@ where
                 Mode::Input(input) => input.draft.text().to_owned(),
                 Mode::Normal => String::new(),
             };
-            let outcome = external::edit(&text);
+            let outcome = external::edit(&text, self.keys_pushed);
             self.app.settle_edit(outcome);
             touched = true;
         }
@@ -553,6 +557,7 @@ where
     }
 
     fn enhanced(&mut self, capable: bool) {
+        self.keys_pushed = capable;
         self.app.set_enhanced(capable);
     }
 }

@@ -1364,7 +1364,7 @@ gwt! {
             Mode::Input(input) => input.draft.text().to_owned(),
             Mode::Normal => panic!("the draft was lost on the way to the editor"),
         };
-        let outcome = pearl_ui::external::edit(&handed);
+        let outcome = pearl_ui::external::edit(&handed, false);
         app.settle_edit(outcome);
 
         let Mode::Input(input) = &app.mode else {
@@ -1436,7 +1436,7 @@ gwt! {
                 Mode::Input(input) => input.draft.text().to_owned(),
                 Mode::Normal => panic!("the draft was lost on the way to the editor"),
             };
-            let outcome = pearl_ui::external::edit(&handed);
+            let outcome = pearl_ui::external::edit(&handed, false);
             assert!(
                 outcome.is_err(),
                 "{editor:?} was started although it takes no terminal"
@@ -1504,7 +1504,7 @@ gwt! {
                 Mode::Input(input) => input.draft.text().to_owned(),
                 Mode::Normal => panic!("the draft was lost on the way to the editor"),
             };
-            let outcome = pearl_ui::external::edit(&handed);
+            let outcome = pearl_ui::external::edit(&handed, false);
             app.settle_edit(outcome);
 
             let notice = app.notice.as_deref().unwrap_or_default();

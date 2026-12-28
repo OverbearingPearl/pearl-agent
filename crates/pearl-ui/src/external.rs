@@ -4,9 +4,15 @@
 //! alone, so one key hands the whole draft to `$VISUAL` or `$EDITOR` and takes
 //! back whatever that program wrote. The surface itself stays pure: the key
 //! only says a draft wants out, and the host loop does the work between two
-//! frames, when it owns the terminal and can drop raw mode for the child.
+//! frames, when it owns the terminal and can hand the whole lease back to the
+//! child and take it again after.
 
+use std::io::Write;
 use std::process::Command;
+
+use crossterm::event::{EnableBracketedPaste, EnableMouseCapture};
+use crossterm::terminal::{EnterAlternateScreen, disable_raw_mode, enable_raw_mode};
+use pearl_terminal::screen::{push_key_flags, restore};
 
 /// Which program edits a file: `$VISUAL`, then `$EDITOR`, read as a command
 /// line so `code --wait` works. The programme is the first word.
@@ -69,9 +75,15 @@ fn scratch() -> std::path::PathBuf {
 }
 
 /// Hand `text` to the human's editor and read back what it wrote, or say why
-/// there is nothing to take back. Raw mode is dropped for the child and put
-/// back before the surface draws again, on every path out.
-pub fn edit(text: &str) -> Result<String, String> {
+/// there is nothing to take back.
+///
+/// The whole terminal lease goes back to the child: `asked` says whether the
+/// keyboard flag stack was pushed, and `restore` leaves the alternate screen,
+/// turns off bracketed paste and mouse capture, and pops those flags. Raw mode
+/// comes off last so the terminal does not echo the sequences on their way
+/// out. The same lease is taken again before the surface draws, on every path
+/// out of the child.
+pub fn edit(text: &str, asked: bool) -> Result<String, String> {
     let Some((program, args)) = editor() else {
         return Err(String::from(
             "no editor named: set $VISUAL or $EDITOR to edit the draft outside",
@@ -87,11 +99,24 @@ pub fn edit(text: &str) -> Result<String, String> {
     std::fs::write(&path, text).map_err(|e| format!("no scratch file for the draft: {e}"))?;
     let raw = crossterm::terminal::is_raw_mode_enabled().unwrap_or(false);
     if raw {
-        let _ = crossterm::terminal::disable_raw_mode();
+        let mut out = std::io::stdout();
+        restore(&mut out, asked);
+        let _ = out.flush();
+        let _ = disable_raw_mode();
     }
     let ran = Command::new(&program).args(&args).arg(&path).status();
     if raw {
-        let _ = crossterm::terminal::enable_raw_mode();
+        let _ = enable_raw_mode();
+        let mut out = std::io::stdout();
+        // Each command on its own: a console can refuse the mouse request, and
+        // a chain would stop everything after it.
+        let _ = crossterm::execute!(out, EnterAlternateScreen);
+        let _ = crossterm::execute!(out, EnableBracketedPaste);
+        let _ = crossterm::execute!(out, EnableMouseCapture);
+        if asked {
+            let _ = push_key_flags(&mut out);
+        }
+        let _ = out.flush();
     }
     let taken = match ran {
         Ok(status) if status.success() => std::fs::read_to_string(&path)
