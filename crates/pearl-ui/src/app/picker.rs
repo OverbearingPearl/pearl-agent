@@ -1524,6 +1524,9 @@ impl App {
         let mut text = drop_leading_blank_lines(input.draft.into_text());
         let mut early: Vec<pearl_image::ImageRef> = Vec::new();
         let mut landed: Option<NodeId> = None;
+        // The workline a typed task had to fork because the draft named a
+        // baseline: kept so the notice can name the line it went to.
+        let mut forked: Option<(NodeId, String, String, String)> = None;
         match kind {
             InputKind::Append | InputKind::InsertNow | InputKind::Oneshot => {
                 let append = !matches!(kind, InputKind::InsertNow);
@@ -1551,8 +1554,23 @@ impl App {
                 // purpose. A superproject row that turns out to touch a
                 // submodule is moved by the runner, which knows the rails;
                 // the surface never quietly retargets the words.
+                // The baseline hosts PEARL's own dispatch rows: a row the
+                // human writes is work of its own, so it lands on a freshly
+                // forked workline standing where the baseline stands. The
+                // baseline is never the line a typed task joins.
+                let target = opened_on.or_else(|| self.target_line());
+                let on_baseline = target
+                    .and_then(|id| self.queue.line(id))
+                    .filter(|line| line.is_baseline());
                 let mut request = Request::task(text);
-                request.line = opened_on.or_else(|| self.target_line());
+                request.line = match on_baseline {
+                    Some(line) => {
+                        let (id, name, branch, base) = self.fork_line(&line, ForkAt::Start);
+                        forked = Some((id, name, branch, base));
+                        Some(id)
+                    }
+                    None => target,
+                };
                 if matches!(kind, InputKind::Oneshot) {
                     request.oneshot = Some(self.oneshot_spec());
                 }
@@ -1565,6 +1583,16 @@ impl App {
                         Position::Now
                     },
                 );
+                if landed.is_some()
+                    && let Some((id, name, branch, base)) = forked
+                {
+                    let from = fork_base_note(&base);
+                    self.line_view = LineView::All;
+                    self.flash.flash(format!("line:{id}"));
+                    self.note_after(&format!(
+                        "the baseline keeps PEARL's dispatch rows: created line:{name} · branch ⎇ {branch}{from} · wt pending (first run)"
+                    ));
+                }
             }
             InputKind::Steer(id) => {
                 let outcome = self.queue.steer(id, text.clone());

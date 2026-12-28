@@ -55,30 +55,43 @@ gwt! {
 }
 
 gwt! {
-    given "only the default line exists and a task sits on it"
+    given "only the baseline exists and the user types a task on it"
     when "the user looks at the queue"
-    then "the line header and the overview strip are drawn the same as for many lines" {
+    then "the task sits on a workline forked from the baseline and the baseline keeps its own header" {
         let mut app = bound_app();
         app.handle_key(key(KeyCode::Char('a')));
         typed(&mut app, "hello");
         let drawn = screen(&app, 140, 32);
-        assert_eq!(app.queue.lines().len(), 1, "the story needs a single line");
+        let row = app.queue.view_ids()[0];
+        let line = app.queue.line_of(row).expect("the row has no line");
+        assert_ne!(
+            line,
+            app.queue.default_line(),
+            "a typed task joined the baseline"
+        );
+        let held = app.queue.line(line).expect("the row's line is gone");
+        assert!(held.is_workline(), "the typed task did not get a workline");
+        assert_eq!(held.name, "rust-2", "the fork did not take the next name");
         assert!(
             drawn.contains("▾ ⑂ line:rust"),
-            "no group header for the only line:\n{drawn}"
+            "no group header for the baseline:\n{drawn}"
+        );
+        assert!(
+            drawn.contains("line:rust-2"),
+            "no group header for the forked line:\n{drawn}"
         );
         let overview = drawn
             .lines()
             .find(|line| line.contains("lines ") && line.contains("line:") && !line.contains("view:"))
-            .unwrap_or_else(|| panic!("no overview strip for the only line:\n{drawn}"));
-        assert!(overview.contains("line:rust"), "overview lacks the only line: {overview}");
+            .unwrap_or_else(|| panic!("no overview strip for the lines:\n{drawn}"));
+        assert!(overview.contains("line:rust"), "overview lacks the baseline: {overview}");
     }
 }
 
 gwt! {
     given "a task touches a submodule before the user knew it needed its own line"
-    when "the user adds it from the superproject line"
-    then "the row stays on the line under the cursor and the surface invents no line" {
+    when "the user adds it from the superproject baseline"
+    then "the row lands on one workline forked from that baseline and no submodule line is invented" {
         let mut app = bound_app();
         app.handle_key(key(KeyCode::Char('a')));
         typed(&mut app, "update pearl-agent submodule");
@@ -87,15 +100,16 @@ gwt! {
             .iter()
             .find(|n| n.title == "update pearl-agent submodule")
             .expect("the row was not placed");
-        assert_eq!(
-            app.queue.line_of(row.id),
-            Some(app.queue.default_line()),
-            "`a` named a line the cursor was not on"
+        let line = app.queue.line_of(row.id).expect("the row has no line");
+        assert_ne!(line, app.queue.default_line(), "a typed task joined the baseline");
+        assert!(
+            app.queue.line(line).is_some_and(|held| held.is_workline()),
+            "the row did not land on a workline"
         );
         assert_eq!(
             app.queue.lines().len(),
-            1,
-            "the surface provisioned a line of its own"
+            2,
+            "the surface provisioned more than one fork of the baseline"
         );
         assert!(
             !app.notice.clone().unwrap_or_default().contains("auto line:"),
@@ -114,11 +128,21 @@ gwt! {
         typed(&mut app, "first task on main");
         app.handle_key(key(KeyCode::Char('L')));
         assert_eq!(app.line_view.as_str(), "all lines");
+        // The first task already forked rust-2 off the baseline, so `L` on it
+        // opens the next numbered sibling.
+        let newest = app
+            .queue
+            .lines()
+            .into_iter()
+            .filter(|l| l.is_workline())
+            .max_by_key(|l| l.name.clone())
+            .expect("the baseline has no fork");
+        assert_eq!(newest.name, "rust-3", "L did not fork the next sibling");
         let after_l = screen(&app, 150, 34);
-        assert!(after_l.contains("line:rust-2"), "the new line is nowhere on screen after L:\n{after_l}");
+        assert!(after_l.contains(&format!("line:{}", newest.name)), "the new line is nowhere on screen after L:\n{after_l}");
         assert!(app.notice.as_deref().unwrap_or_default().contains("⏎ adds it"), "empty target line has no hint: {:?}", app.notice);
         assert!(after_l.contains("view:all lines"), "the queue did not show every line:\n{after_l}");
-        assert!(after_l.contains("❯ ▾ ⑂ line:rust-2"), "the target line is not marked as where new work goes:\n{after_l}");
+        assert!(after_l.contains(&format!("❯ ▾ ⑂ line:{}", newest.name)), "the target line is not marked as where new work goes:\n{after_l}");
         let Mode::Input(draft) = &app.mode else {
             panic!("L did not open a draft on the line it just forked");
         };
@@ -126,7 +150,7 @@ gwt! {
         typed(&mut app, "second task on the fork");
         let rows = app.queue.view();
         let second = rows.iter().find(|n| n.title == "second task on the fork").expect("second row");
-        assert_eq!(app.queue.line(second.line.unwrap()).expect("line").name, "rust-2");
+        assert_eq!(app.queue.line(second.line.unwrap()).expect("line").name, newest.name);
         let after_a = screen(&app, 150, 34);
         assert!(after_a.contains("second task on the fork"), "the new row vanished:\n{after_a}");
     }
@@ -162,37 +186,37 @@ gwt! {
 }
 
 gwt! {
-    given "a lazy user never presses L: main is running and a task names a submodule"
-    when "they add two tasks"
-    then "both land on the line under the cursor and nothing forked or moved behind their back" {
+    given "a lazy user never presses L: the baseline holds the first task and is running"
+    when "they add two more tasks on the baseline"
+    then "each typed task forks its own workline and the baseline keeps only PEARL's own rows" {
         let mut app = bound_app();
         app.handle_key(key(KeyCode::Char('a')));
         typed(&mut app, "first work");
-        let first = app.queue.view_ids()[0];
+        let rows = app.queue.view();
+        let first = rows.iter().find(|n| n.title == "first work").expect("first row").id;
+        let fork = app.queue.line_of(first).expect("the first row has no line");
+        assert_ne!(fork, app.queue.default_line(), "a typed task joined the baseline");
         app.queue.start(first).unwrap();
+        // The cursor rests on the forked line now: the next task joins it.
         app.handle_key(key(KeyCode::Char('a')));
         typed(&mut app, "second parallel work");
         let rows = app.queue.view();
         let second = rows.iter().find(|n| n.title == "second parallel work").expect("second row");
         assert_eq!(
             app.queue.line_of(second.id),
-            Some(app.queue.default_line()),
-            "a running line forked behind the cursor's back"
+            Some(fork),
+            "a task on a workline left the line the cursor was on"
         );
+        // The baseline still takes no human row: adding on it forks again.
+        app.queue.focus_line_on(app.queue.default_line()).unwrap();
         app.handle_key(key(KeyCode::Char('a')));
         typed(&mut app, "fix pearl-agent tests");
         let rows = app.queue.view();
         let sub = rows.iter().find(|n| n.title == "fix pearl-agent tests").expect("sub row");
-        assert_eq!(
-            app.queue.line_of(sub.id),
-            Some(app.queue.default_line()),
-            "`a` retargeted words the cursor wrote on the superproject line"
-        );
-        assert_eq!(
-            app.queue.lines().len(),
-            1,
-            "the surface invented a line nobody asked for"
-        );
+        let sub_line = app.queue.line_of(sub.id).expect("the sub row has no line");
+        assert_ne!(sub_line, app.queue.default_line(), "`a` on the baseline landed there anyway");
+        assert!(app.queue.line(sub_line).is_some_and(|held| held.is_workline()));
+        assert_eq!(app.queue.lines().len(), 3, "the surface forked the wrong number of lines");
         let all = screen(&app, 150, 40);
         for needle in ["view:all", "⑂ line:rust", "first work", "second parallel work", "fix pearl-agent tests"] {
             assert!(all.contains(needle), "all-lines view missing {needle}:\n{all}");
@@ -218,7 +242,14 @@ gwt! {
             .find(|n| n.title == "work on the fork")
             .expect("fork row");
         let hand = app.queue.line_of(fork_row.id).expect("fork row has no line");
-        assert_eq!(app.queue.line(hand).unwrap().name, "rust-2");
+        let hand_line = app.queue.line(hand).unwrap();
+        assert!(hand_line.is_workline(), "the hand fork is not a workline");
+        assert_ne!(hand, app.queue.default_line(), "L left the row on the baseline");
+        assert_ne!(
+            hand,
+            app.queue.line_of(first).expect("the first row has no line"),
+            "L reused the line the cursor named instead of forking a sibling"
+        );
 
         // A hand-chosen line keeps its tasks: adding on the fork joins it.
         app.handle_key(key(KeyCode::Char('a')));
@@ -243,19 +274,21 @@ gwt! {
             }
             app.handle_key(key(KeyCode::Up));
         }
-        assert_eq!(app.queue.focus(), Some(first), "the cursor never reached the main row");
+        assert_eq!(app.queue.focus(), Some(first), "the cursor never reached the first row");
         app.handle_key(key(KeyCode::Char('a')));
-        typed(&mut app, "parallel work on main");
+        typed(&mut app, "parallel work on the fork");
         let parallel = app
             .queue
             .view()
             .into_iter()
-            .find(|n| n.title == "parallel work on main")
+            .find(|n| n.title == "parallel work on the fork")
             .expect("parallel row");
+        let main_line = app.queue.line_of(first).expect("the first row has no line");
+        assert_ne!(main_line, app.queue.default_line(), "the first task sat on the baseline");
         assert_eq!(
             app.queue.line_of(parallel.id),
-            Some(app.queue.default_line()),
-            "the running line under the cursor did not take its own task"
+            Some(main_line),
+            "the running workline under the cursor did not take its own task"
         );
     }
 }
@@ -299,14 +332,12 @@ gwt! {
         typed(&mut app, "fix vendored/tks/src/lib.rs");
         let rows = app.queue.view();
         assert_eq!(rows.len(), 1, "the row was not placed: {rows:?}");
-        assert_eq!(
-            app.queue.line_of(rows[0].id),
-            Some(app.queue.default_line()),
-            "`a` moved the words to a line the cursor was not on"
-        );
+        let first_line = app.queue.line_of(rows[0].id).expect("the row has no line");
+        assert_ne!(first_line, app.queue.default_line(), "`a` landed the row on the baseline");
+        assert!(app.queue.line(first_line).is_some_and(|held| held.is_workline()));
         assert_eq!(
             app.queue.lines().len(),
-            1,
+            2,
             "the surface provisioned a submodule line of its own"
         );
 
@@ -315,11 +346,9 @@ gwt! {
         typed(&mut app, "support tokenizer streaming");
         let rows = app.queue.view();
         let second = rows.iter().find(|n| n.title == "support tokenizer streaming").expect("second row");
-        assert_eq!(
-            app.queue.line_of(second.id),
-            Some(app.queue.default_line()),
-            "the second row left the cursor's line"
-        );
+        let second_line = app.queue.line_of(second.id).expect("the second row has no line");
+        assert_ne!(second_line, app.queue.default_line(), "the second row joined the baseline");
+        assert_ne!(second_line, first_line, "the second baseline task reused the first fork");
     }
 }
 
@@ -333,8 +362,9 @@ gwt! {
         let rows = app.queue.view();
         assert_eq!(rows.len(), 1, "the row was not placed");
         assert_eq!(rows[0].title, "sync tokenizer with parser");
-        assert_eq!(app.queue.line_of(rows[0].id), Some(app.queue.default_line()));
-        assert_eq!(app.queue.lines().len(), 1, "the UI must not fabricate submodule lines");
+        let line = app.queue.line_of(rows[0].id).expect("the row has no line");
+        assert_ne!(line, app.queue.default_line(), "the row joined the baseline");
+        assert_eq!(app.queue.lines().len(), 2, "the UI must not fabricate submodule lines");
         assert!(matches!(app.mode, Mode::Normal), "the row was not sent: {:?}", app.mode);
         let notice = app.notice.clone().unwrap_or_default();
         assert!(!notice.contains("split"), "the row was refused: {notice}");
