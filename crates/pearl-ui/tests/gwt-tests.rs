@@ -1466,3 +1466,50 @@ gwt! {
         );
     }
 }
+
+gwt! {
+    given "a tall queue whose cursor sits on a row in a short panel"
+    when "PEARL places a new row right below the cursor"
+    then "the new row is visible on the screen the first frame it exists" {
+        let queue = Queue::new();
+        queue.set_default_line("/work/rust", "/work/rust", "main", "abc123");
+        let mut ids = Vec::new();
+        for at in 0..8 {
+            let (id, _) = queue
+                .place(
+                    Request::task(format!("queued work {at}")).with_line(queue.default_line()),
+                    Position::Last,
+                )
+                .unwrap();
+            ids.push(id);
+        }
+        // The fifth row, so rows wait both above and below the cursor.
+        let cursor = ids[4];
+        queue.focus_on(cursor).unwrap();
+        let mut app = App::new(queue);
+        // Twelve rows tall leaves the panel a handful of list rows.
+        let before = screen(&app, 100, 12);
+        assert!(
+            before.lines().any(|row| row.contains("❯") && row.contains("queued work 4")),
+            "the cursor row is not drawn before the placement:\n{before}"
+        );
+        let (placed, _) = app
+            .queue
+            .place(
+                Request::task("new row from pearl").with_line(app.queue.default_line()),
+                Position::AfterRow(cursor),
+            )
+            .unwrap();
+        let _ = placed;
+        app.follow();
+        let after = screen(&app, 100, 12);
+        assert!(
+            after.contains("new row from pearl"),
+            "the row PEARL placed under the cursor landed off the glass:\n{after}"
+        );
+        assert!(
+            after.lines().any(|row| row.contains("❯") && row.contains("queued work 4")),
+            "the placement moved the cursor off its row:\n{after}"
+        );
+    }
+}

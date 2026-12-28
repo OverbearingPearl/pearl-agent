@@ -2502,11 +2502,16 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
             })
         })
         .unwrap_or(0);
+    // A row the cursor can sit on is never the window's last row while another
+    // item waits below it: a row PEARL places under the cursor lands in the
+    // one spare row instead of off the glass. Only on the list's own tail may
+    // the cursor reach the bottom edge (ADR 205).
+    let keep_below = usize::from(rows > 1 && focus_item + 1 < items.len());
     let mut start = app.list_top.get().min(items.len().saturating_sub(rows));
     if focus_item < start {
         start = focus_item;
-    } else if focus_item >= start + rows {
-        start = focus_item + 1 - rows;
+    } else if focus_item + keep_below >= start + rows {
+        start = focus_item + keep_below + 1 - rows;
     }
     start = start.min(items.len().saturating_sub(rows));
     app.list_top.set(start);
