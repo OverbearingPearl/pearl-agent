@@ -924,3 +924,26 @@ their tests while the two callers lost their copies.
 
 `make test` reads 1,046 passed / 0 skipped in 14.4 s, `make lint` is 0
 warnings with every perf budget under its ceiling.
+
+### One reader module for the log walk and tail scan
+
+`crates/pearl-log/src/reader.rs` now holds the one line walk (`Lines`,
+`for_each_line`), the one backward scan (`line_start_before`), the tail
+readers (`last_content`, `read_line_from`, `last_line`) and the launch search
+(`last_launch_end`). `index.rs`, `store.rs` and `view.rs` read through it and
+their second copies are deleted.
+
+| reading | `bba767b2` | now |
+| --- | --- | --- |
+| `make size` files / significant lines | 144 / 61,687 | 145 / 61,685 |
+| `crates/pearl-log/src/store.rs` | 800 | 558 |
+| `crates/pearl-log/src/view.rs` | 343 | 344 |
+| `crates/pearl-log/src/index.rs` | 400 | 400 |
+| `crates/pearl-log/src/reader.rs` | -- | 268 |
+
+The cut is small on the crate total — +1 file, −2 significant lines — because
+the walk and the scan are moved rather than removed; the file that held them
+(`store.rs`) falls by 242 lines.
+
+`make test` reads 1,046 passed / 0 skipped in 13.7 s, `make lint` is 0
+warnings with every perf budget under its ceiling.
