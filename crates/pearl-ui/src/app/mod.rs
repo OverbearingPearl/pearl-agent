@@ -54,7 +54,6 @@ fn group_names(group: &str) -> (&'static str, &'static str) {
         "look" => ("look", "浏览"),
         "work" => ("work", "干活"),
         "record" => ("record", "记录"),
-        "ask" => ("ask", "提问"),
         _ => ("set", "设置"),
     }
 }
@@ -602,7 +601,7 @@ const VERBS: &[Verb] = &[
         zh: "把当前任务复制到系统剪贴板：任务内容、环境提示和答案，不含报告里那些计量，也不含给出下一步动作的那一块",
     },
     Verb {
-        group: "ask",
+        group: "look",
         keys: "T",
         row: Some("T reason"),
         tail: false,
@@ -706,7 +705,7 @@ const VERBS: &[Verb] = &[
 /// are found by scrolling to them, and a reference read in the order it is
 /// written is worth more than one read in the order a hand moves. The words
 /// are the table's in both places, which is the part that has to agree.
-const ROW_GROUPS: [&str; 6] = ["start", "work", "record", "ask", "set", "look"];
+const ROW_GROUPS: [&str; 5] = ["start", "work", "record", "set", "look"];
 
 /// The setting a list is choosing. One rule for all three: lowercase steps,
 /// uppercase chooses.

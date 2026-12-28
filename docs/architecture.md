@@ -497,7 +497,7 @@ the row.
 
 The order is two orders, and the difference is how each is read. Help keeps the
 table's, because there a group is a page and pages are found by scrolling to
-them. The row has its own (`ROW_GROUPS`: start, work, record, ask, set, look),
+them. The row has its own (`ROW_GROUPS`: start, work, record, set, look),
 because the row is fitted from its end -- `fit` drops whole items from the
 right -- so the group that rides last is the group a narrow terminal gives up.
 The table's order put `1|2|3 panes` at the front: a key that decides which
