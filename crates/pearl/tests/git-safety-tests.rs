@@ -2235,3 +2235,70 @@ async fn given_a_submodule_baseline_row_naming_only_itself_when_it_runs_then_it_
         row.notices
     );
 }
+
+#[rstest]
+#[tokio::test]
+async fn given_a_forked_workline_row_that_leaves_work_uncommitted_when_the_commit_row_lands_it_then_the_merge_still_queues()
+ {
+    let dir = repo();
+    let repo_path = dir.path().to_string_lossy().to_string();
+    let planned = Line::planned_worktree(&repo_path, "rust-3");
+    let queue = Queue::new();
+    let fork = queue.add_line(
+        Line::workline("rust-3", &repo_path, &planned, "pearl/rust-3", "main")
+            .owned()
+            .planned(),
+    );
+    let (first, _) = queue
+        .place(
+            Request::task("write forked.txt and do not commit").with_line(fork),
+            Position::Last,
+        )
+        .unwrap();
+    let (second, _) = queue
+        .place(
+            Request::task("next row on the workline").with_line(fork),
+            Position::Last,
+        )
+        .unwrap();
+    let mut runner = runner(
+        &queue,
+        dir.path(),
+        Scripted::doing(vec![
+            ("write", write_args("forked.txt")),
+            ("", String::new()),
+            ("commit", commit_args("Fork work")),
+            ("", String::new()),
+            ("", String::new()),
+        ]),
+    );
+    runner.run().await.unwrap();
+
+    let first_row = queue.get(first).unwrap();
+    assert_eq!(first_row.state, NodeState::Done);
+    let commit_row = queue
+        .view()
+        .into_iter()
+        .find(|node| node.commit_of == Some(first))
+        .expect("no commit row was opened for the workline row's uncommitted path");
+    assert_eq!(commit_row.state, NodeState::Done, "{commit_row:?}");
+    assert!(
+        first_row.uncommitted.is_empty(),
+        "the commit row left the blocker's path uncommitted: {:?}",
+        first_row.uncommitted
+    );
+    let merge = queue
+        .view()
+        .into_iter()
+        .find(|node| node.merge_of == Some(fork))
+        .expect("the workline's commit row did not request a merge back to the baseline");
+    assert_eq!(queue.line_of(merge.id), Some(queue.default_line()));
+    assert_eq!(merge.state, NodeState::Done, "{merge:?}");
+    assert_eq!(queue.get(second).unwrap().state, NodeState::Done);
+    assert_eq!(
+        git(dir.path(), &["log", "-1", "--format=%s"]),
+        "Fork work",
+        "the baseline did not receive the commit the commit row landed"
+    );
+    std::fs::remove_dir_all(&planned).ok();
+}
