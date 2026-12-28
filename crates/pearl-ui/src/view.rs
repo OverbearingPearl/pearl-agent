@@ -294,7 +294,8 @@ fn wrap_words(said: &str, room: usize) -> Vec<String> {
 /// cell cut turns `/Users/ada/Projects/rust/pearl-keys-playground` into
 /// `/Users/ada/Pro`, `jects/rust/pearl-key`, `s-playground`, and a reader
 /// looking for that directory finds three that do not exist. So a path breaks
-/// after its `/`, and only a segment wider than the room is cut in cells.
+/// after its `/`, and a segment wider than the room keeps a row of its own,
+/// its right end marked with `…` rather than cut mid-name.
 fn wrap_paths(said: &str, room: usize) -> Vec<String> {
     let room = room.max(1);
     let mut rows: Vec<String> = Vec::new();
@@ -336,7 +337,10 @@ fn wrap_paths(said: &str, room: usize) -> Vec<String> {
 }
 
 /// One word wider than its room, cut after its `/` so every piece but a
-/// segment wider than the room ends on a separator the reader can follow.
+/// segment wider than the room ends on a separator the reader can follow. A
+/// segment the room cannot hold stands on a row of its own and loses its right
+/// end to `…`, which says the name is longer instead of inventing a shorter
+/// one.
 fn path_pieces(word: &str, room: usize) -> Vec<String> {
     let room = room.max(1);
     let mut out: Vec<String> = Vec::new();
@@ -349,12 +353,11 @@ fn path_pieces(word: &str, room: usize) -> Vec<String> {
             width = 0;
         }
         if cell > room {
-            let joined = format!("{current}{seg}");
-            let mut cells = wrap(&joined, room);
-            let tail = cells.pop().unwrap_or_default();
-            out.extend(cells);
-            width = crate::fit::width_of(&tail);
-            current = tail;
+            if !current.is_empty() {
+                out.push(std::mem::take(&mut current));
+                width = 0;
+            }
+            out.push(crate::fit::head(seg.trim_end_matches('/'), room));
         } else {
             current.push_str(seg);
             width += cell;
@@ -2773,6 +2776,28 @@ mod tests {
             rows.iter()
                 .all(|row| !row.starts_with("jects/") && !row.starts_with("emacs")),
             "a path segment was cut mid-name: {rows:?}"
+        );
+    }
+
+    #[test]
+    fn a_wide_path_segment_keeps_its_row_and_ends_in_an_ellipsis() {
+        let said =
+            "· ⎇ main · ▣ /Users/ada/Projects/rust/pearl-keys-playground · submodule baseline";
+        let rows = wrap_paths(said, 20);
+        for row in &rows {
+            assert!(
+                crate::fit::width_of(row) <= 20,
+                "a wrapped row runs past the room: {row:?}"
+            );
+        }
+        assert!(
+            rows.iter().any(|row| row == "pearl-keys-playgrou…"),
+            "the wide segment was not elided on its own row: {rows:?}"
+        );
+        assert!(
+            rows.iter()
+                .all(|row| !row.contains("playgroun") || row.ends_with('…')),
+            "a wide segment was cut without marking it: {rows:?}"
         );
     }
 
