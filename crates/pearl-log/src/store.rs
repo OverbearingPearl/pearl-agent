@@ -679,6 +679,32 @@ fn ensure_index<'a>(
     Ok(index)
 }
 
+/// Where a record read for a view lands: dropped, kept as a message, or kept
+/// for the report because a fold covered the human's own words, which are
+/// never folded away. One rule for both reads -- the indexed one and the
+/// streaming one -- so a log a little under the index size cannot answer
+/// differently from a log a little over it.
+enum Slot {
+    Skip,
+    Out,
+    Said,
+}
+
+fn slot(entry: &Entry, cross_line: bool, gone: &crate::fold::Covered) -> Slot {
+    // A workspace-change note the old harness wrote as a user turn is never
+    // the human's word, covered or not: a fold must not spare it and a fresh
+    // request must not send a multi-megabyte stale note.
+    if entry.role == Role::User && is_harness_elsewhere(&entry.content) {
+        return Slot::Skip;
+    }
+    let covered = !cross_line && gone.holds(entry.seq);
+    match (covered, entry.role) {
+        (false, _) | (true, Role::System) => Slot::Out,
+        (true, Role::User) => Slot::Said,
+        (true, _) => Slot::Skip,
+    }
+}
+
 /// Read one record at a known byte range into `buf` and decode it.
 fn read_place(file: &mut File, buf: &mut Vec<u8>, place: &LinePlace) -> Result<Entry> {
     buf.resize((place.end - place.offset) as usize, 0);
@@ -800,6 +826,9 @@ fn last_launch_end(path: &Path) -> Result<Option<u64>> {
     Ok(None)
 }
 
+/// The offset just past the last newline before `at`, or zero when none lies
+/// before it. The one backward scan in the crate: the launch search, the tail
+/// repair and `newest` all find their line's start here.
 fn line_start_before(file: &mut File, at: u64) -> Result<u64> {
     let mut pos = at;
     let mut buf = [0u8; 4096];
@@ -813,6 +842,23 @@ fn line_start_before(file: &mut File, at: u64) -> Result<u64> {
         pos -= n as u64;
     }
     Ok(0)
+}
+
+/// The offset just past the last non-whitespace byte before `len`, or `None`
+/// when the file holds nothing but whitespace.
+fn last_content(file: &mut File, len: u64) -> Result<Option<u64>> {
+    let mut buf = [0u8; 4096];
+    let mut end = len;
+    while end > 0 {
+        let n = end.min(buf.len() as u64) as usize;
+        file.seek(SeekFrom::Start(end - n as u64))?;
+        file.read_exact(&mut buf[..n])?;
+        if let Some(i) = buf[..n].iter().rposition(|b| !b.is_ascii_whitespace()) {
+            return Ok(Some(end - n as u64 + i as u64 + 1));
+        }
+        end -= n as u64;
+    }
+    Ok(None)
 }
 
 fn read_line_from(file: &mut File, at: u64) -> Result<Vec<u8>> {
@@ -910,7 +956,7 @@ impl Store {
         if len == 0 {
             return Ok(());
         }
-        let start = Self::last_newline(&mut file, len)?;
+        let start = line_start_before(&mut file, len)?;
         file.seek(SeekFrom::Start(start))?;
         let mut tail = Vec::new();
         file.read_to_end(&mut tail)?;
@@ -928,24 +974,6 @@ impl Store {
             Err(_) => {}
         }
         Ok(())
-    }
-
-    /// The offset just past the last newline of `len` bytes, or zero if the
-    /// file has none.
-    fn last_newline(file: &mut File, len: u64) -> Result<u64> {
-        let mut end = len;
-        let mut buf = vec![0u8; 64 * 1024];
-        while end > 0 {
-            let start = end.saturating_sub(buf.len() as u64);
-            let n = (end - start) as usize;
-            file.seek(SeekFrom::Start(start))?;
-            file.read_exact(&mut buf[..n])?;
-            if let Some(i) = buf[..n].iter().rposition(|&b| b == b'\n') {
-                return Ok(start + i as u64 + 1);
-            }
-            end = start;
-        }
-        Ok(0)
     }
 
     /// Append one entry, returning the sequence number it was written at.
@@ -1463,17 +1491,10 @@ impl Store {
                     (*entry).clone()
                 }
             };
-            // A workspace-change note the old harness wrote as a user turn is
-            // never the human's word, covered or not: a fold must not spare it
-            // and a fresh request must not send a multi-megabyte stale note.
-            if meta.role == Role::User && is_harness_elsewhere(&entry.content) {
-                continue;
-            }
-            let covered = !meta.cross_line && gone.holds(entry.seq);
-            if covered && meta.role == Role::User {
-                said.push(entry);
-            } else {
-                out.push(entry);
+            match slot(&entry, meta.cross_line, &gone) {
+                Slot::Skip => {}
+                Slot::Out => out.push(entry),
+                Slot::Said => said.push(entry),
             }
         }
         if !fresh.is_empty() {
@@ -1532,25 +1553,16 @@ impl Store {
         let mut out = Vec::with_capacity(kept.len());
         let mut said = Vec::new();
         for entry in kept {
-            // Same rule as the indexed read: an old harness workspace note
-            // stored as a user turn is dropped whether or not a fold covers it.
-            if entry.role == Role::User && is_harness_elsewhere(&entry.content) {
-                continue;
-            }
             let cross_line = crate::fold::cross_line(
                 entry.task.as_deref(),
                 entry.topic.as_deref(),
                 topic,
                 owners,
             );
-            let covered = !cross_line && gone.holds(entry.seq);
-            if covered && !matches!(entry.role, Role::User | Role::System) {
-                continue;
-            }
-            if covered && entry.role == Role::User {
-                said.push(entry);
-            } else {
-                out.push(entry);
+            match slot(&entry, cross_line, &gone) {
+                Slot::Skip => {}
+                Slot::Out => out.push(entry),
+                Slot::Said => said.push(entry),
             }
         }
         if let Some((page, _)) = extra {
@@ -1724,42 +1736,22 @@ impl Store {
             return Ok(None);
         }
         let mut file = File::open(&self.path)?;
-        let last = file.metadata()?.len();
-        let mut end = last;
-        let mut tail: Vec<u8> = Vec::new();
-        while end > 0 {
-            let start = end.saturating_sub(64 * 1024);
-            let mut chunk = vec![0u8; (end - start) as usize];
-            file.seek(std::io::SeekFrom::Start(start))?;
-            file.read_exact(&mut chunk)?;
-            tail.splice(0..0, chunk);
-            end = start;
-            let mut at = tail.len();
-            while at > 0 && tail[at - 1].is_ascii_whitespace() {
-                at -= 1;
-            }
-            let Some(nl) = tail[..at].iter().rposition(|b| *b == b'\n') else {
-                if start > 0 {
-                    continue;
-                }
-                return serde_json::from_slice(&tail[..at]).map(Some).map_err(|e| {
-                    StoreError::Malformed {
-                        line: 1,
-                        message: e.to_string(),
-                    }
-                });
-            };
-            if nl + 1 >= at && start > 0 {
-                continue;
-            }
-            return serde_json::from_slice(&tail[nl + 1..at])
-                .map(Some)
-                .map_err(|e| StoreError::Malformed {
-                    line: 1,
-                    message: e.to_string(),
-                });
-        }
-        Ok(None)
+        let len = file.metadata()?.len();
+        let Some(at) = last_content(&mut file, len)? else {
+            return Ok(None);
+        };
+        let start = line_start_before(&mut file, at)?;
+        let line = read_line_from(&mut file, start)?;
+        let end = line
+            .iter()
+            .rposition(|b| !b.is_ascii_whitespace())
+            .map_or(0, |i| i + 1);
+        serde_json::from_slice(&line[..end])
+            .map(Some)
+            .map_err(|e| StoreError::Malformed {
+                line: 1,
+                message: e.to_string(),
+            })
     }
 
     fn read_some(path: &Path, skip: &[Role]) -> Result<Vec<Entry>> {
