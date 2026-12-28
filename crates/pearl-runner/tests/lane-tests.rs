@@ -908,3 +908,90 @@ async fn given_a_served_workline_ahead_of_its_baseline_when_nobody_presses_a_key
     );
     result.unwrap();
 }
+
+#[rstest]
+#[tokio::test]
+async fn given_a_merge_row_waiting_when_the_workline_commits_again_then_the_one_row_brings_both_commits_home()
+ {
+    let dir = repo();
+    let mut runner = runner(&dir, Slow::default());
+    let queue = runner.queue.clone();
+    let repo_text = dir.path().to_string_lossy().to_string();
+    let head = pearl_git::worktree::head_sha(dir.path()).unwrap_or_default();
+    queue.set_default_line(&repo_text, &repo_text, "main", &head);
+    let path_b = worktree(&dir, "line-b");
+    let line_b = queue.add_line(pearl_core::Line::workline(
+        "line-b",
+        &repo_text,
+        path_b.to_string_lossy(),
+        "line-b",
+        &head,
+    ));
+    // Commit A asks for a merge row, which now waits on the baseline.
+    std::fs::write(path_b.join("first.txt"), "A").unwrap();
+    pearl_git::testkit::git(&path_b, &["add", "first.txt"]);
+    pearl_git::testkit::git(&path_b, &["commit", "-qm", "Commit A on the line"]);
+    assert!(
+        queue.request_merge(line_b),
+        "the first commit asked for no merge"
+    );
+    let merge = queue
+        .merge_row_for(line_b)
+        .expect("the merge request created no merge row");
+
+    // Commit B lands on the line while that row is still waiting, and asks
+    // again the way a row's commit does.
+    std::fs::write(path_b.join("second.txt"), "B").unwrap();
+    pearl_git::testkit::git(&path_b, &["add", "second.txt"]);
+    pearl_git::testkit::git(&path_b, &["commit", "-qm", "Commit B on the line"]);
+    assert!(
+        queue.request_merge(line_b),
+        "the second commit lost its merge request"
+    );
+    let rows: Vec<_> = queue
+        .all_nodes()
+        .into_iter()
+        .filter(|node| node.merge_of == Some(line_b))
+        .map(|node| node.id)
+        .collect();
+    assert_eq!(
+        rows,
+        vec![merge],
+        "the second commit queued a second merge row instead of reusing the waiting one"
+    );
+
+    runner.run_lanes(2).await.unwrap();
+
+    assert_eq!(
+        queue.get(merge).map(|node| node.state),
+        Some(NodeState::Done),
+        "the one merge row did not settle as done"
+    );
+    assert_eq!(
+        dir.path().join("first.txt").is_file(),
+        true,
+        "commit A never reached the baseline"
+    );
+    assert_eq!(
+        dir.path().join("second.txt").is_file(),
+        true,
+        "commit B, made while the merge row waited, was lost"
+    );
+    let rows: Vec<_> = queue
+        .all_nodes()
+        .into_iter()
+        .filter(|node| node.merge_of == Some(line_b))
+        .collect();
+    assert_eq!(
+        rows.len(),
+        1,
+        "the line ended with more than one merge row: {:?}",
+        rows.iter().map(|node| node.id).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        queue.merge_row_for(line_b),
+        None,
+        "a merge row was still waiting after both commits were merged"
+    );
+    std::fs::remove_dir_all(&path_b).ok();
+}
