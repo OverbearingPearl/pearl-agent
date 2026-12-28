@@ -407,6 +407,7 @@ pub fn run_with_stop(
 fn surface_moving(app: &App) -> bool {
     app.stopping
         || app.queue.moving()
+        || app.queue.dispatch_pending()
         || app.gauge.seed_pending()
         || app.flash.active().is_some()
         || app.balance_waiting()
@@ -416,7 +417,11 @@ fn surface_moving(app: &App) -> bool {
 /// How far apart the self-driven wakes are. Moving work wants the busy rate;
 /// a lone flash or an unsettled spend needs only one wake after its window.
 fn surface_tick(app: &App) -> Duration {
-    if app.stopping || app.queue.moving() || app.gauge.seed_pending() {
+    if app.stopping
+        || app.queue.moving()
+        || app.queue.dispatch_pending()
+        || app.gauge.seed_pending()
+    {
         pearl_tui::BUSY_TICK
     } else {
         Duration::from_secs(1)
@@ -586,6 +591,39 @@ mod tests {
         stopping.stopping = true;
         assert!(surface_moving(&stopping), "a stopping surface must tick");
         assert_eq!(surface_tick(&stopping), pearl_tui::BUSY_TICK);
+    }
+
+    /// A submodule row that settles leaves the queue with nothing running, so
+    /// an idle screen would park in the terminal reader before the origin
+    /// line's continuation row lands. The settled batch keeps the loop awake
+    /// until the continuation is in the queue.
+    #[test]
+    fn given_a_settled_dispatch_batch_when_the_loop_asks_then_it_wakes_until_the_continuation_lands()
+     {
+        let queue = Queue::new();
+        queue.set_default_line("/repo", "/repo", "main", "abc");
+        let (sub, _) = queue.ensure_baseline_line("tokenizer", "/repo/vendored/tks", "main", true);
+        let default = queue.default_line();
+        let (id, _) = queue.append("fix vendored/tks/src/lib.rs");
+        queue.dispatch_to_line(id, sub, default).unwrap();
+        queue.start(id).unwrap();
+        queue.complete(id, "settled").unwrap();
+        let app = App::new(queue.clone());
+        assert!(
+            !queue.moving(),
+            "the settled member should leave nothing running"
+        );
+        assert!(
+            surface_moving(&app),
+            "a settled batch still owed its continuation must not park"
+        );
+        assert_eq!(surface_tick(&app), pearl_tui::BUSY_TICK);
+
+        assert_eq!(queue.coordinate_dispatches().len(), 1);
+        assert!(
+            surface_moving(&app),
+            "the continuation row itself is queued work and keeps the loop moving"
+        );
     }
 
     /// The bills are read back off the log beside the surface. Until they
