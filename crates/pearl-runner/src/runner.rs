@@ -2578,6 +2578,14 @@ impl<P: Provider + Sync> Runner<P> {
                             let mut sed_nudge: Option<String> = None;
                             let mut shell_read: Option<(String, usize, usize)> = None;
                             let name = call.function.name.as_str();
+                            // The lines a read without a seq covers: the answer
+                            // is looked up and remembered by this same window.
+                            let window = (name == "read" && args.get("seq").is_none())
+                                .then(|| pearl_tools::read_window(args))
+                                .flatten()
+                                .map(|(paths, offset, limit)| {
+                                    (paths, offset, (offset + limit).saturating_sub(1))
+                                });
                             // A shell command may touch anything, so it clears
                             // the memory unless it is plainly read-only.
                             match name {
@@ -2611,15 +2619,11 @@ impl<P: Provider + Sync> Runner<P> {
                                     }
                                 }
                                 "read" if args.get("seq").is_none() => {
-                                    if let Some((paths, offset, limit)) =
-                                        pearl_tools::read_window(args)
-                                    {
-                                        let to = offset.saturating_add(limit).saturating_sub(1);
+                                    if let Some((paths, offset, to)) = &window {
                                         let covered: Vec<Option<u64>> = paths
                                             .iter()
                                             .map(|path| {
-                                                let key = memory.key(path, &[]);
-                                                memory.covers(&key, offset, to)
+                                                memory.covers(&memory.key(path, &[]), *offset, *to)
                                             })
                                             .collect();
                                         if let Some(seq) = covered.iter().copied().flatten().next()
@@ -2667,14 +2671,10 @@ impl<P: Provider + Sync> Runner<P> {
                                 None => {
                                     match name {
                                         "read" if args.get("seq").is_none() => {
-                                            if let Some((paths, offset, limit)) =
-                                                pearl_tools::read_window(args)
-                                            {
-                                                let to =
-                                                    offset.saturating_add(limit).saturating_sub(1);
+                                            if let Some((paths, offset, to)) = &window {
                                                 for path in paths {
-                                                    let key = memory.key(&path, &[]);
-                                                    memory.remember(key, (offset, to, seq));
+                                                    let key = memory.key(path, &[]);
+                                                    memory.remember(key, (*offset, *to, seq));
                                                 }
                                             }
                                         }
