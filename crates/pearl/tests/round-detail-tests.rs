@@ -1,0 +1,105 @@
+//! Story for the key that unfolds every round's readings in the report: a
+//! human who presses `T` on a billed run sees each round's detail laid under
+//! its line, and pressing `T` again folds it away.
+
+use crossterm::event::KeyCode;
+use pearl_core::Queue;
+use pearl_gwt::gwt;
+use pearl_ui::{App, key};
+
+/// A run whose one round billed a million prompt tokens at the card's rate.
+fn billed_run() -> (Queue, pearl_core::NodeId) {
+    let mut cost = pearl_cost::Cost::round(1_000_000, 2_000, 500);
+    cost.cached = 400_000;
+    cost.reasoning = 700;
+    cost.ttft_ms = Some(300);
+    cost.gen_ms = Some(1_000);
+    let bill = pearl_cost::Bill::reading(cost, 600_000, "read the manifest")
+        .at(1_700_000_000_000)
+        .house("deepseek")
+        .model("deepseek-chat");
+    let queue = Queue::new();
+    let (id, _) = queue.append("summarize the project");
+    queue.start(id).unwrap();
+    queue.charge(id, bill);
+    queue.complete(id, "the answer").unwrap();
+    (queue, id)
+}
+
+/// The report's rows as the pane reads them.
+fn report_text(app: &App, width: usize) -> String {
+    pearl_ui::report_lines(app, width)
+        .iter()
+        .map(|line| {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        })
+        .collect::<Vec<String>>()
+        .join("\n")
+}
+
+gwt! {
+    given "a billed run whose round detail is folded away"
+    when "the human presses T and then presses T again"
+    then "the first press lays round 1's readings under its line and the second folds them away" {
+        let (queue, id) = billed_run();
+        queue.focus_on(id).unwrap();
+        let mut app = App::new(queue)
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"));
+
+        let folded = report_text(&app, 100);
+        assert!(
+            folded.contains("round 1"),
+            "the round line is not on the report:\n{folded}"
+        );
+        assert!(
+            !folded.contains("fresh 600"),
+            "the detail was open before it was asked for:\n{folded}"
+        );
+
+        app.handle_key(key(KeyCode::Char('T')));
+        let open = report_text(&app, 100);
+        let line = open
+            .lines()
+            .position(|row| row.starts_with("round 1"))
+            .unwrap_or_else(|| panic!("no round line:\n{open}"));
+        let indent = " ".repeat("round 1  ".len());
+        let detail = open
+            .lines()
+            .skip(line + 1)
+            .take_while(|row| row.starts_with(&indent))
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            !detail.is_empty(),
+            "no detail was laid under the round line:\n{open}"
+        );
+        for reading in [
+            "fresh 600",
+            "cached 400",
+            "thinking 700",
+            "first 0.3s",
+            "decode 2000/s",
+            "deepseek · deepseek-chat",
+        ] {
+            assert!(
+                detail.contains(reading),
+                "the detail was missing {reading}: {detail:?}"
+            );
+        }
+
+        app.handle_key(key(KeyCode::Char('T')));
+        let back = report_text(&app, 100);
+        assert!(
+            !back.contains("fresh 600"),
+            "pressing T again left the detail on the page:\n{back}"
+        );
+        assert!(
+            back.contains("round 1"),
+            "pressing T again took the round line away:\n{back}"
+        );
+    }
+}
