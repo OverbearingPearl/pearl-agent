@@ -1019,10 +1019,21 @@ crate total rises 6 lines for the moved module's `use` block — a cut by file,
 not a cut by call site.
 
 `cargo build -p pearl-runner` is clean, `cargo test -p pearl-runner` passes,
-`make lint` is 0 warnings with every perf budget under its ceiling. `make
-test` does **not** build on this tip: `crates/pearl-ui/src/view.rs` calls
-`cost.describe_time()`, which `crates/pearl-cost/src/lib.rs` no longer offers
-(only `describe_time_seconds` / `describe_seconds`), and the same failure
-reproduces with these two files stashed. It was introduced by
-`792d5353 Remove the unused pub items ahead of the halve pass` and is
-unrelated to this move.
+`make lint` is 0 warnings with every perf budget under its ceiling.
+
+The move landed while `make test` did not build: `crates/pearl-ui/src/view.rs`
+called `cost.describe_time()`, which `792d5353 Remove the unused pub items
+ahead of the halve pass` had dropped from `crates/pearl-cost/src/lib.rs` on the
+assumption nothing called it — the detail line under a round's own row does.
+The prune was driven off `pearl-cost`'s own crate, which never names the
+method, so the one call site two crates up was not in front of it. It is
+restored on `Cost` with the reading it printed before (the tenth-below-a-minute
+`elapsed`, not the whole-second `describe_time_seconds` the live list row
+uses), so the detail still reads `0.5s` under a `0.5s` round line.
+
+| check on the restored tip | reading |
+| --- | --- |
+| `make test` | 1,060 passed / 0 skipped in 13.736 s |
+| `make lint` | 0 warnings, every perf budget under its ceiling |
+| `make size` | 148 files / 62,428 significant lines |
+| `crates/pearl-cost/src/lib.rs` | 538 lines |
