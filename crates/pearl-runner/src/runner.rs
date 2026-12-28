@@ -119,6 +119,13 @@ const RETRY_DELAYS_MS: [u64; 3] = [500, 1_000, 2_000];
 /// should settle well before them.
 const ROUND_SOFT: usize = 16;
 const ROUND_HARD: usize = 32;
+/// How many sandbox refusals one row may collect before the loop warns the
+/// model and fences the direction. A model that keeps probing past the
+/// boundary is paying for the same dead end every round and, in aggressive
+/// flow, would open a row for the next probe as well. At this count the
+/// row gets one harness message to abandon the direction or work inside the
+/// boundary; a further refusal ends the row, and no continuation row opens.
+const SANDBOX_REFUSAL_LIMIT: usize = 3;
 
 /// How many resolve or commit rows a merge back into the current branch gets
 /// before Pearl aborts it and leaves the checkout clean for the human.
@@ -3405,6 +3412,14 @@ impl<P: Provider + Sync> Runner<P> {
         // continuation guard reads them to refuse a move that would run the
         // same dead end again under a different title.
         let mut failed_actions: Vec<String> = Vec::new();
+        // Tool calls the sandbox refused in this row, counted so repeated
+        // probing past the boundary stops instead of buying round after
+        // round and opening new rows for the next attempt. Once the limit
+        // trips, the model is told to change course; a further refusal ends
+        // the row and no next move may open another one.
+        let mut sandbox_refusals = 0usize;
+        let mut counted_refusals = 0usize;
+        let mut sandbox_fused = false;
         loop {
             rounds += 1;
             self.log_bills(id)?;
@@ -3888,6 +3903,14 @@ impl<P: Provider + Sync> Runner<P> {
                             if let Some(notice) = output.notice.clone() {
                                 let _ = self.noticed(id, rounds, notice);
                             }
+                            if output.is_error
+                                && output
+                                    .notice
+                                    .as_deref()
+                                    .is_some_and(|notice| notice.starts_with("sandbox:"))
+                            {
+                                sandbox_refusals += 1;
+                            }
                             if outcome_of(&call.function.name, &output).is_some() {
                                 self.log_round_failure(
                                     id,
@@ -4083,6 +4106,41 @@ impl<P: Provider + Sync> Runner<P> {
                 if self.take_page(id, rounds, &completion.content)? {
                     messages = self.messages()?;
                 }
+                let refused_this_round = sandbox_refusals > counted_refusals;
+                counted_refusals = sandbox_refusals;
+                if refused_this_round && sandbox_fused {
+                    // The model was already told to change course and hit
+                    // the boundary again: the direction is a dead end, so
+                    // end the row before another request or another row.
+                    let _ = self.noticed(
+                        id,
+                        rounds,
+                        format!(
+                            "sandbox refusal repeated after the stop notice ({sandbox_refusals}); the row stopped instead of opening another round or row"
+                        ),
+                    );
+                    let said = format!(
+                        "stopped: the sandbox refused {sandbox_refusals} tool call(s) in this row, including one after the harness asked for another approach; the policy is fixed for this launch, so no further round or row was opened. Report what was blocked and what remains."
+                    );
+                    self.store.append(EntryRole::Assistant, said.clone())?;
+                    self.queue.complete(id, said)?;
+                    return Ok(RowStep::Ran(id));
+                }
+                if !sandbox_fused && sandbox_refusals >= SANDBOX_REFUSAL_LIMIT {
+                    sandbox_fused = true;
+                    let _ = self.noticed(
+                        id,
+                        rounds,
+                        format!(
+                            "sandbox refusal limit reached ({sandbox_refusals}); asked the model to abandon this direction or work inside the boundary"
+                        ),
+                    );
+                    let note = format!(
+                        "[harness] sandbox stop: {sandbox_refusals} tool call(s) in this row were refused by the sandbox. The boundary is fixed for this launch: do not retry the refused path or look for another way around the sandbox. Either abandon this direction or adjust to an approach that stays inside the allowed ground; if no such approach exists, report what was blocked and finish without a next block."
+                    );
+                    self.store.append(EntryRole::User, note)?;
+                    messages = self.messages()?;
+                }
                 continue;
             }
 
@@ -4143,7 +4201,8 @@ impl<P: Provider + Sync> Runner<P> {
                 // a named gap) becomes the next turn's instruction. This is
                 // the one place the loop continues without a human, and it
                 // stays bounded only by the ceilings the human set.
-                let unfinished = !offer.left.trim().is_empty() || !offer.moves.is_empty();
+                let unfinished =
+                    !sandbox_fused && (!offer.left.trim().is_empty() || !offer.moves.is_empty());
                 if unfinished {
                     let mut note = String::from(
                         "[harness] keep going: this is a oneshot row with no human to ask; decide for yourself and finish the task.",
@@ -4181,12 +4240,14 @@ impl<P: Provider + Sync> Runner<P> {
                     .is_some_and(|n| n.dispatch_group.is_some());
             let hit_ceiling = base_rounds.saturating_add(rounds) >= round_hard;
             let aggressive = self.row_oneshot.is_none()
-                && self.settings.flow() == pearl_settings::Flow::Aggressive;
-            let may_continue = if dispatch_continuation {
-                true
-            } else {
-                !batch_member && (aggressive || hit_ceiling)
-            };
+                && self.settings.flow() == pearl_settings::Flow::Aggressive
+                && !sandbox_fused;
+            let may_continue = !sandbox_fused
+                && if dispatch_continuation {
+                    true
+                } else {
+                    !batch_member && (aggressive || hit_ceiling)
+                };
             let next_move = may_continue
                 .then(|| offer.moves.first().map(|mv| (mv.kind, mv.said.clone())))
                 .flatten();

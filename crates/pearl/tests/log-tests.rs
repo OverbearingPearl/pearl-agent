@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use pearl_sandbox::Network;
+use pearl_sandbox::{Network, Policy};
 use rstest::{fixture, rstest};
 use tempfile::TempDir;
 
@@ -510,6 +510,31 @@ fn given_a_launch_that_may_reach_the_network_when_the_log_is_read_then_its_mark_
         marks,
         ["net:on"],
         "the launch that may reach the network left no trace of it"
+    );
+}
+
+#[rstest]
+fn given_a_launch_without_the_sandbox_when_the_log_is_read_then_its_mark_says_so() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("open.jsonl");
+    {
+        let _launch =
+            pearl_agent::log_with_policy(&path, false, Policy::Full, Network::Any).unwrap();
+    }
+
+    let store = pearl_agent::log(&path, true, Network::Loopback).unwrap();
+    let marks: Vec<String> = store
+        .read()
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.role == pearl_log::Role::Launch)
+        .map(|entry| entry.content)
+        .collect();
+
+    assert_eq!(
+        marks,
+        ["sandbox:off net:on"],
+        "the launch without the sandbox left no trace of it"
     );
 }
 

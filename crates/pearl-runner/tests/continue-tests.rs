@@ -1000,6 +1000,23 @@ async fn given_an_aggressive_row_whose_chain_billed_heavily_then_the_status_stil
     );
 }
 
+fn write_round(arguments: &str) -> Completion {
+    Completion {
+        content: String::new(),
+        reasoning: None,
+        model: "mock".into(),
+        tool_calls: vec![ToolCall {
+            id: "call-0".into(),
+            kind: "function".into(),
+            function: Function {
+                name: "write".into(),
+                arguments: arguments.into(),
+            },
+        }],
+        usage: Default::default(),
+    }
+}
+
 fn bash_round(arguments: &str) -> Completion {
     Completion {
         content: String::new(),
@@ -1134,4 +1151,94 @@ async fn given_a_row_that_committed_in_a_shell_when_its_next_move_reruns_the_fai
         rows.iter().any(|row| row.opened_after == Some(id)),
         "the second row did not follow the row that committed"
     );
+}
+
+#[tokio::test]
+async fn given_a_row_whose_tools_the_sandbox_refuses_thrice_then_the_model_is_told_to_change_course()
+ {
+    let dir = TempDir::new().unwrap();
+    let provider = Scripted::new(vec![
+        write_round(r#"{"path":"../a.txt","content":"x"}"#),
+        write_round(r#"{"path":"../b.txt","content":"x"}"#),
+        write_round(r#"{"path":"../c.txt","content":"x"}"#),
+        Completion::text(
+            "stopped: the boundary blocks that path.\n\n```next\nleft: the file outside the tree\nfix: write ../d.txt from a new row\n```",
+            "mock",
+        ),
+    ]);
+    let mut a = runner(&dir, provider, Flow::Aggressive);
+    let (id, _) = a.queue.append("write outside the tree");
+    a.step().await.unwrap();
+
+    let entries = a.log().read().unwrap();
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry.content.contains("[harness] sandbox stop:")),
+        "the model was never told to change course: {:?}",
+        entries
+            .iter()
+            .map(|entry| &entry.content)
+            .collect::<Vec<_>>()
+    );
+    let row = a.queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert!(
+        row.result
+            .as_deref()
+            .unwrap_or_default()
+            .contains("```next"),
+        "the next move was swallowed instead of left as an offer"
+    );
+    assert!(
+        row.notices
+            .iter()
+            .any(|said| said.contains("asked the model to abandon this direction")),
+        "the sandbox stop was not recorded: {:?}",
+        row.notices
+    );
+    let rows = a.queue.all_nodes();
+    assert_eq!(
+        rows.len(),
+        1,
+        "a fused row opened another row: {:?}",
+        rows.iter().map(|row| &row.title).collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
+async fn given_a_row_that_probes_the_boundary_again_after_the_stop_notice_then_the_row_ends_without_another_request()
+ {
+    let dir = TempDir::new().unwrap();
+    let provider = Scripted::new(vec![
+        write_round(r#"{"path":"../a.txt","content":"x"}"#),
+        write_round(r#"{"path":"../b.txt","content":"x"}"#),
+        write_round(r#"{"path":"../c.txt","content":"x"}"#),
+        write_round(r#"{"path":"../d.txt","content":"x"}"#),
+        Completion::text("never reached", "mock"),
+    ]);
+    let mut a = runner(&dir, provider, Flow::Aggressive);
+    let (id, _) = a.queue.append("probe the boundary");
+    a.step().await.unwrap();
+
+    let row = a.queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    let result = row.result.unwrap_or_default();
+    assert!(
+        result.contains("stopped: the sandbox refused 4 tool call(s)"),
+        "the repeated refusal did not end the row: {result}"
+    );
+    assert!(
+        row.notices
+            .iter()
+            .any(|said| said.contains("sandbox refusal repeated after the stop notice")),
+        "the repeated sandbox stop was not recorded: {:?}",
+        row.notices
+    );
+    assert_eq!(
+        a.provider().calls.load(Ordering::SeqCst),
+        4,
+        "another request was sent after the repeated refusal"
+    );
+    assert_eq!(a.queue.all_nodes().len(), 1);
 }

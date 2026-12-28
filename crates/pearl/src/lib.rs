@@ -45,6 +45,10 @@ pub enum Plan {
         /// Where this launch's shell may reach. A launch nobody told keeps
         /// the loopback.
         network: Network,
+        /// What this launch's shell may write. Every human launch keeps the
+        /// workspace boundary; only a developer launch's `--no-sandbox`
+        /// chooses `Full`.
+        policy: Policy,
     },
     /// Print what the log says about key use, then leave. It opens nothing and
     /// changes nothing: a report is read, not acted on.
@@ -91,6 +95,8 @@ pub enum Plan {
         named: bool,
         /// Where this launch's shell may reach.
         network: Network,
+        /// What this launch's tools may write.
+        policy: Policy,
     },
 }
 
@@ -119,6 +125,11 @@ struct Cli {
     /// Allow the confined shell to reach the network for this launch only.
     #[arg(long)]
     allow_network: bool,
+    /// Run every command and write without the sandbox. Developer-only: a
+    /// debug build or `PEARL_DEV=1` must confirm it, and the flag is hidden
+    /// from the public help because it is not a product surface.
+    #[arg(long, hide = true)]
+    no_sandbox: bool,
 }
 
 #[derive(Subcommand)]
@@ -158,6 +169,17 @@ enum Command {
     Price {},
 }
 
+/// Whether a launch may turn the sandbox off.
+///
+/// The switch is a developer's tool for working on PEARL itself, not a
+/// product surface: a debug build carries it for the work, and a release
+/// build honors it only when the process was started with `PEARL_DEV=1` --
+/// an explicit act by the person at the keyboard, so an environment or a
+/// script that merely passes the flag cannot open the boundary by accident.
+pub fn no_sandbox_allowed(debug_build: bool, pearl_dev: Option<&str>) -> bool {
+    debug_build || pearl_dev == Some("1")
+}
+
 /// Read the arguments into the plan they describe. A usage error, `--help` and
 /// `--version` all come back as a `clap::Error`, which the binary prints or
 /// exits on rather than deciding here.
@@ -195,10 +217,40 @@ pub fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan, clap::Error>
             "`--allow-network` opens a process; this report opens none\n",
         ));
     }
+    if cli.no_sandbox
+        && matches!(
+            &cli.command,
+            Some(Command::Usage {})
+                | Some(Command::Price {})
+                | Some(Command::Render { .. })
+                | Some(Command::Compact {})
+        )
+    {
+        return Err(clap::Error::raw(
+            clap::error::ErrorKind::ArgumentConflict,
+            "`--no-sandbox` opens a process; this command opens none\n",
+        ));
+    }
+    if cli.no_sandbox
+        && !no_sandbox_allowed(
+            cfg!(debug_assertions),
+            std::env::var("PEARL_DEV").ok().as_deref(),
+        )
+    {
+        return Err(clap::Error::raw(
+            clap::error::ErrorKind::InvalidValue,
+            "`--no-sandbox` is a developer-only launch: use a debug build or set PEARL_DEV=1\n",
+        ));
+    }
     let network = if cli.allow_network {
         Network::Any
     } else {
         Network::Loopback
+    };
+    let policy = if cli.no_sandbox {
+        Policy::Full
+    } else {
+        RUNNER_POLICY
     };
     let root = cli.root;
     let named = cli.log.is_some();
@@ -212,6 +264,7 @@ pub fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan, clap::Error>
             resumed: !cli.fresh,
             named,
             network,
+            policy,
         },
         Some(Command::Render {
             width,
@@ -233,6 +286,7 @@ pub fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan, clap::Error>
             resumed: !cli.fresh,
             named,
             network,
+            policy,
         },
         None => Plan::Surface {
             log,
@@ -240,6 +294,7 @@ pub fn plan(args: impl IntoIterator<Item = String>) -> Result<Plan, clap::Error>
             resumed: !cli.fresh,
             named,
             network,
+            policy,
         },
     })
 }
@@ -269,6 +324,17 @@ pub fn log(
     resumed: bool,
     network: Network,
 ) -> Result<Store, pearl_log::StoreError> {
+    log_with_policy(path, resumed, RUNNER_POLICY, network)
+}
+
+/// The same, with the sandbox policy this launch runs under, so a launch mark
+/// records a boundary that was turned off.
+pub fn log_with_policy(
+    path: &std::path::Path,
+    resumed: bool,
+    policy: Policy,
+    network: Network,
+) -> Result<Store, pearl_log::StoreError> {
     if resumed
         && std::fs::metadata(path)
             .map(|m| m.len() == 0)
@@ -280,17 +346,22 @@ pub fn log(
     }
     let mut store = Store::open(path)?;
     if !resumed {
-        store.append_launch(launch_note(network))?;
+        store.append_launch(launch_note(policy, network))?;
     }
     Ok(store)
 }
 
-/// What a launch mark says about the network it was given.
-fn launch_note(network: Network) -> &'static str {
-    match network {
-        Network::Any => "net:on",
-        Network::Loopback => "",
+/// What a launch mark says about the boundary it was given. Silence is the
+/// default: an ordinary launch says nothing about the sandbox or the network.
+fn launch_note(policy: Policy, network: Network) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    if policy == Policy::Full {
+        parts.push("sandbox:off");
     }
+    if network == Network::Any {
+        parts.push("net:on");
+    }
+    parts.join(" ")
 }
 
 /// Keep the log a fresh start is about to put out of the view.
@@ -406,6 +477,7 @@ pub fn spawn_runner<P: Provider + Send + Sync + 'static>(
     store: Store,
     settings: pearl_settings::Settings,
     gauge: pearl_gauge::Gauge,
+    policy: Policy,
     network: Network,
 ) -> (
     tokio::sync::watch::Sender<bool>,
@@ -419,6 +491,7 @@ pub fn spawn_runner<P: Provider + Send + Sync + 'static>(
         settings,
         gauge,
         Scope::default(),
+        policy,
         network,
     )
 }
@@ -434,13 +507,14 @@ pub fn spawn_runner_with_scope<P: Provider + Send + Sync + 'static>(
     settings: pearl_settings::Settings,
     gauge: pearl_gauge::Gauge,
     scope: Scope,
+    policy: Policy,
     network: Network,
 ) -> (
     tokio::sync::watch::Sender<bool>,
     tokio::task::JoinHandle<Result<usize, RunnerError>>,
 ) {
     spawn_runner_with(
-        root, queue, provider, store, settings, gauge, scope, network, None,
+        root, queue, provider, store, settings, gauge, scope, policy, network, None,
     )
 }
 
@@ -456,6 +530,7 @@ pub fn spawn_runner_with_surface<P: Provider + Send + Sync + 'static>(
     settings: pearl_settings::Settings,
     gauge: pearl_gauge::Gauge,
     scope: Scope,
+    policy: Policy,
     network: Network,
     surface: pearl_runner::SurfaceRead,
 ) -> (
@@ -470,6 +545,7 @@ pub fn spawn_runner_with_surface<P: Provider + Send + Sync + 'static>(
         settings,
         gauge,
         scope,
+        policy,
         network,
         Some(surface),
     )
@@ -484,6 +560,7 @@ fn spawn_runner_with<P: Provider + Send + Sync + 'static>(
     settings: pearl_settings::Settings,
     gauge: pearl_gauge::Gauge,
     scope: Scope,
+    policy: Policy,
     network: Network,
     surface: Option<pearl_runner::SurfaceRead>,
 ) -> (
@@ -494,7 +571,7 @@ fn spawn_runner_with<P: Provider + Send + Sync + 'static>(
     settings.set_lanes(lanes(&settings));
     let mut runner = Runner::new(queue, std::sync::Arc::new(provider), store, model)
         .with_settings(settings)
-        .with_tools_scoped(root, RUNNER_POLICY, scope)
+        .with_tools_scoped(root, policy, scope)
         .with_net(network)
         .with_gauge(gauge);
     if let Some(surface) = surface {

@@ -36,14 +36,16 @@ async fn main() -> Result<()> {
             resumed,
             named,
             network,
-        } => run(task, model, log, root, resumed, named, network).await,
+            policy,
+        } => run(task, model, log, root, resumed, named, policy, network).await,
         pearl_agent::Plan::Surface {
             log,
             root,
             resumed,
             named,
             network,
-        } => surface(log, root, resumed, named, network),
+            policy,
+        } => surface(log, root, resumed, named, policy, network),
         pearl_agent::Plan::Render {
             log,
             root,
@@ -69,6 +71,17 @@ fn absolute_root(root: PathBuf) -> Result<PathBuf> {
     }
     pearl_git::worktree::require(&path).map_err(anyhow::Error::new)?;
     Ok(path)
+}
+
+/// State, once and loudly, when a developer launch turned the sandbox off.
+/// The surface header says `full-access`, but a launch that runs before the
+/// screen opens (or never opens one) must not be quiet about it either.
+fn announce_no_sandbox(policy: Policy) {
+    if policy == Policy::Full {
+        eprintln!(
+            "WARNING: sandbox disabled by --no-sandbox (developer launch); every command and write runs unconfined as the current user"
+        );
+    }
 }
 
 /// Keep Pearl's own log, state and scratch files out of the human's git.
@@ -249,9 +262,11 @@ fn surface(
     root: PathBuf,
     resumed: bool,
     named: bool,
+    policy: Policy,
     network: Network,
 ) -> Result<()> {
     let root = absolute_root(root)?;
+    announce_no_sandbox(policy);
     check_ignored(&root);
     announce_large_log(&path);
     let queue = Queue::new();
@@ -293,7 +308,7 @@ fn surface(
         .with_gauge(gauge.clone())
         .with_balance_slot(balance_slot)
         .with_balance_signal(balance_signal)
-        .with_place(root.clone(), pearl_agent::RUNNER_POLICY)
+        .with_place(root.clone(), policy)
         .with_net(network);
     if let Some(c) = &cred {
         app = app.with_provider(c.provider.clone());
@@ -311,13 +326,14 @@ fn surface(
     } else {
         pearl_agent::keep_before_fresh(&path).context("keeping the log before a fresh start")?
     };
-    let (store, resumed) = match pearl_agent::log(&path, resumed, network) {
+    let (store, resumed) = match pearl_agent::log_with_policy(&path, resumed, policy, network) {
         Ok(store) => (store, resumed),
         Err(pearl_log::StoreError::Nothing { .. }) if resumed && named => {
             return Err(no_log(&path));
         }
         Err(pearl_log::StoreError::Nothing { .. }) if resumed => (
-            pearl_agent::log(&path, false, network).context("opening a fresh log")?,
+            pearl_agent::log_with_policy(&path, false, policy, network)
+                .context("opening a fresh log")?,
             false,
         ),
         Err(e) => return Err(e).context("opening the log"),
@@ -361,7 +377,7 @@ fn surface(
     if let Some(snapshot) = pearl_price::load_snapshot(&pearl_price::snapshot_path()) {
         app = app.with_cards(snapshot.cards);
     }
-    match pearl_agent::ground(&store, &root, pearl_agent::RUNNER_POLICY, network) {
+    match pearl_agent::ground(&store, &root, policy, network) {
         Ok(_) => {}
         Err(e) => app.notice = Some(format!("the ground could not be written: {e}")),
     }
@@ -409,6 +425,7 @@ fn surface(
         settings.clone(),
         gauge.clone(),
         scope,
+        policy,
         network,
         reading,
     );
@@ -531,9 +548,11 @@ async fn run(
     root: PathBuf,
     resumed: bool,
     named: bool,
+    policy: Policy,
     network: Network,
 ) -> Result<()> {
     let root = absolute_root(root)?;
+    announce_no_sandbox(policy);
     check_ignored(&root);
     announce_large_log(&log);
     let house = pearl_provider::auth::provider_name(&pearl_provider::auth::host_of(&base_url()));
@@ -544,17 +563,18 @@ async fn run(
     } else {
         pearl_agent::keep_before_fresh(&log).context("keeping the log before a fresh start")?
     };
-    let store = match pearl_agent::log(&log, resumed, network) {
+    let store = match pearl_agent::log_with_policy(&log, resumed, policy, network) {
         Ok(store) => store,
         Err(pearl_log::StoreError::Nothing { .. }) if resumed && named => {
             return Err(no_log(&log));
         }
         Err(pearl_log::StoreError::Nothing { .. }) if resumed => {
-            pearl_agent::log(&log, false, network).context("opening a fresh log")?
+            pearl_agent::log_with_policy(&log, false, policy, network)
+                .context("opening a fresh log")?
         }
         Err(e) => return Err(e).context("opening the log"),
     };
-    pearl_agent::ground(&store, &root, Policy::WorkspaceWrite, network).ok();
+    pearl_agent::ground(&store, &root, policy, network).ok();
     if let Some(kept) = kept {
         eprintln!(
             "fresh: the run before this mark is kept at {}; `--log` it to go back",
@@ -565,7 +585,7 @@ async fn run(
     let (id, _) = queue.place(Request::task(task), Position::Last)?;
     let mut runner = Runner::new(queue.clone(), provider, store, model)
         .with_settings(settings.clone())
-        .with_tools(root, Policy::WorkspaceWrite)
+        .with_tools(root, policy)
         .with_net(network);
     runner.run().await.context("running the queue")?;
     if let Some(said) = pearl_agent::spoken(&queue, id) {
