@@ -1537,3 +1537,21 @@ one window, not for the line count. `make test` 1,065 passed / 0 skipped in
 14.059 s with `cargo nextest`; `make lint` 0 warnings with
 `surface_feed_publish` 17,416.0 against 16,553.3 (+5%) over its ceiling on this
 host and every other budget under its own.
+
+### The merge row's duplicated branches folded onto three helpers
+
+`run_merge_row` spelled its give-up path out twice, once per merge outcome —
+abort the merge, start the row, fail it, close it, return the id — and six
+early exits (`no line`, `line is a baseline`, `no baseline to merge into`,
+`repository is missing`, and both outcomes) each repeated the same
+`fail_merge_row(...)?; return Ok(Some(id));` tail. The two outcomes now share
+`merge_gave_up` and `queue_merge_resolve`, the six exits collapse onto one
+`merge_failed` that returns the row, and `complete_merge_row` — whose body was
+`fail_merge_row`'s with `complete` for `fail` — folded away into its single
+call site.
+
+Measured on this tip: `make size` 151 files / 62,181 significant lines (was
+151 / 62,188) with `runner.rs` 3,399 (was 3,406). `make test` 1,067 passed / 0
+skipped in 14.131 s with `cargo nextest`; `make lint` 0 warnings with
+`surface_feed_publish` 17,416.0 against 16,553.3 (+5%) over its ceiling on this
+host and every other budget under its own.

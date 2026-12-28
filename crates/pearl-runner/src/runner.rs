@@ -20,7 +20,7 @@ pub use crate::replay::{replay, replay_owned};
 use crate::tools::ToolRegistry;
 use pearl_context::fold::{Fold, RESULT_STEP, fold_results_at};
 use pearl_context::{CacheWatch, Meter, estimate_text, truncate_output};
-use pearl_core::{Event, NodeId, NodeState, Queue, Scheduler};
+use pearl_core::{Event, Line, NodeId, NodeState, Queue, Scheduler};
 use pearl_gauge::Gauge;
 use pearl_log::{Entry, Role as EntryRole, Store, StoreError};
 #[cfg(test)]
@@ -1292,44 +1292,39 @@ impl<P: Provider + Sync> Runner<P> {
             return Ok(Some(id));
         };
         let Some(line) = self.queue.line(source) else {
-            self.fail_merge_row(id, "git: the line to merge no longer exists".to_string())?;
-            return Ok(Some(id));
+            return self.merge_failed(id, "git: the line to merge no longer exists".to_string());
         };
         if line.repo.is_empty() || line.branch.is_empty() {
-            self.fail_merge_row(
+            return self.merge_failed(
                 id,
                 format!("git: line {} has no repository branch to merge", line.name),
-            )?;
-            return Ok(Some(id));
+            );
         }
         if line.is_baseline() {
-            self.fail_merge_row(
+            return self.merge_failed(
                 id,
                 format!(
                     "git: line {} is a baseline; only a workline branch can be merged",
                     line.name
                 ),
-            )?;
-            return Ok(Some(id));
+            );
         }
         let Some(host) = self.queue.merge_host(source) else {
-            self.fail_merge_row(
+            return self.merge_failed(
                 id,
                 format!("git: line {} has no baseline to merge into", line.name),
-            )?;
-            return Ok(Some(id));
+            );
         };
         let main_root = PathBuf::from(&line.repo);
         if !main_root.is_dir() {
-            self.fail_merge_row(
+            return self.merge_failed(
                 id,
                 format!(
                     "git: cannot merge {}: repository {} is missing",
                     line.branch,
                     pearl_core::paths::display(&line.repo)
                 ),
-            )?;
-            return Ok(Some(id));
+            );
         }
         let attempts = self
             .queue
@@ -1346,9 +1341,6 @@ impl<P: Provider + Sync> Runner<P> {
         let sync_worktree = line.worktree_path().map(PathBuf::from);
         if let Some(worktree) = sync_worktree.as_ref().filter(|path| path.is_dir()) {
             match pearl_git::worktree::sync_from_main(&worktree, &main_root) {
-                Ok(pearl_git::worktree::SyncOutcome::Conflicts(_)) => {
-                    let _ = pearl_git::worktree::abort_merge(&worktree);
-                }
                 Ok(pearl_git::worktree::SyncOutcome::NeedsCommit) => {
                     match self
                         .queue
@@ -1357,18 +1349,17 @@ impl<P: Provider + Sync> Runner<P> {
                         Ok(row) => return Ok(Some(row)),
                         Err(e) => {
                             let _ = pearl_git::worktree::abort_merge(&worktree);
-                            self.fail_merge_row(
+                            return self.merge_failed(
                                 id,
                                 format!("git: could not queue the commit for {}: {e}", line.branch),
-                            )?;
-                            return Ok(Some(id));
+                            );
                         }
                     }
                 }
-                Ok(_) => {}
-                Err(_) => {
+                Ok(pearl_git::worktree::SyncOutcome::Conflicts(_)) | Err(_) => {
                     let _ = pearl_git::worktree::abort_merge(&worktree);
                 }
+                Ok(_) => {}
             }
         }
         // The branch the merge lands in is whatever the repository's main
@@ -1424,7 +1415,9 @@ impl<P: Provider + Sync> Runner<P> {
                     Some(subject) => format!("{said}\nsubject: {subject}"),
                     None => said,
                 };
-                self.complete_merge_row(id, settled)?;
+                self.queue.start(id)?;
+                self.queue.complete(id, settled)?;
+                self.close_the_row(id)?;
                 self.release_line(source);
                 Ok(Some(id))
             }
@@ -1433,110 +1426,113 @@ impl<P: Provider + Sync> Runner<P> {
                 // message has to be written, and checked by the repository's
                 // commit-msg hook, through Pearl's commit tool.
                 if attempts.saturating_add(1) >= MERGE_ATTEMPTS {
-                    let _ = pearl_git::worktree::abort_merge(&main_root);
-                    self.fail_merge_row(
+                    return self.merge_gave_up(
                         id,
-                        format!(
-                            "git: could not merge {}{} after {} tries; no commit message landed",
-                            line.branch, at, MERGE_ATTEMPTS
-                        ),
-                    )?;
-                    return Ok(Some(id));
+                        &main_root,
+                        &line.branch,
+                        &at,
+                        "no commit message landed",
+                    );
                 }
-                let title = format!("Commit the merge of {}", line.branch);
-                let host_in_main =
-                    host.is_baseline() && pearl_core::same_repo(host.checkout(), &line.repo);
-                let opened = if host_in_main {
-                    self.queue.resolve_on_line(host.id, title)
-                } else {
-                    self.queue
-                        .resolve_on_line_in(host.id, title, line.repo.clone())
-                };
-                match opened {
-                    Ok(row) => {
-                        self.queue.retry_merge_row(id, attempts.saturating_add(1));
-                        Ok(Some(row))
-                    }
-                    Err(e) => {
-                        let _ = pearl_git::worktree::abort_merge(&main_root);
-                        self.fail_merge_row(
-                            id,
-                            format!(
-                                "git: could not queue the commit for {}{}: {e}",
-                                line.branch, at
-                            ),
-                        )?;
-                        Ok(Some(id))
-                    }
-                }
+                return self.queue_merge_resolve(
+                    id,
+                    &host,
+                    &line,
+                    attempts,
+                    format!("Commit the merge of {}", line.branch),
+                    "the commit",
+                    &at,
+                );
             }
             Ok(pearl_git::worktree::MergeOutcome::Conflicts(paths)) => {
                 let list = paths.join(", ");
                 if attempts.saturating_add(1) >= MERGE_ATTEMPTS {
-                    let _ = pearl_git::worktree::abort_merge(&main_root);
-                    self.fail_merge_row(
+                    return self.merge_gave_up(
                         id,
-                        format!(
-                            "git: could not merge {}{} after {} tries; conflicts in {list}",
-                            line.branch, at, MERGE_ATTEMPTS
-                        ),
-                    )?;
-                    return Ok(Some(id));
+                        &main_root,
+                        &line.branch,
+                        &at,
+                        &format!("conflicts in {list}"),
+                    );
                 }
-                let title = format!("Resolve merge conflicts: {list}");
-                let host_in_main =
-                    host.is_baseline() && pearl_core::same_repo(host.checkout(), &line.repo);
-                let opened = if host_in_main {
-                    self.queue.resolve_on_line(host.id, title)
-                } else {
-                    self.queue
-                        .resolve_on_line_in(host.id, title, line.repo.clone())
-                };
-                match opened {
-                    Ok(row) => {
-                        self.queue.retry_merge_row(id, attempts.saturating_add(1));
-                        Ok(Some(row))
-                    }
-                    Err(e) => {
-                        let _ = pearl_git::worktree::abort_merge(&main_root);
-                        self.fail_merge_row(
-                            id,
-                            format!(
-                                "git: could not queue a resolve row for {}{}: {e}",
-                                line.branch, at
-                            ),
-                        )?;
-                        Ok(Some(id))
-                    }
-                }
+                return self.queue_merge_resolve(
+                    id,
+                    &host,
+                    &line,
+                    attempts,
+                    format!("Resolve merge conflicts: {list}"),
+                    "a resolve row",
+                    &at,
+                );
             }
             Err(e) => {
                 // Nothing pearl started is in progress here: either the merge
                 // could not begin, or a different merge or rebase was already
                 // in the checkout and must be left to the human.
-                self.fail_merge_row(
+                self.merge_failed(
                     id,
                     format!("git: could not merge {}{}: {e}", line.branch, at),
-                )?;
-                Ok(Some(id))
+                )
             }
         }
     }
 
-    /// Settle a merge row after a successful git merge.
-    fn complete_merge_row(&mut self, id: NodeId, result: String) -> Result<(), RunnerError> {
-        self.queue.start(id)?;
-        self.queue.complete(id, result)?;
-        self.close_the_row(id)?;
-        Ok(())
+    /// Queue the resolve row a stopped merge needs on its host, and retry this
+    /// row once that resolve has landed; `what` names the row in a failure.
+    fn queue_merge_resolve(
+        &mut self,
+        id: NodeId,
+        host: &Line,
+        line: &Line,
+        attempts: u32,
+        title: String,
+        what: &str,
+        at: &str,
+    ) -> Result<Option<NodeId>, RunnerError> {
+        let host_in_main = host.is_baseline() && pearl_core::same_repo(host.checkout(), &line.repo);
+        let opened = if host_in_main {
+            self.queue.resolve_on_line(host.id, title)
+        } else {
+            self.queue
+                .resolve_on_line_in(host.id, title, line.repo.clone())
+        };
+        match opened {
+            Ok(row) => {
+                self.queue.retry_merge_row(id, attempts.saturating_add(1));
+                Ok(Some(row))
+            }
+            Err(e) => {
+                let _ = pearl_git::worktree::abort_merge(Path::new(&line.repo));
+                self.merge_failed(
+                    id,
+                    format!("git: could not queue {what} for {}{at}: {e}", line.branch),
+                )
+            }
+        }
     }
 
-    /// Settle a merge row after Pearl could not complete the merge.
-    fn fail_merge_row(&mut self, id: NodeId, error: String) -> Result<(), RunnerError> {
+    /// Abort the merge in `main_root` and fail the row, out of attempts.
+    fn merge_gave_up(
+        &mut self,
+        id: NodeId,
+        main_root: &Path,
+        branch: &str,
+        at: &str,
+        why: &str,
+    ) -> Result<Option<NodeId>, RunnerError> {
+        let _ = pearl_git::worktree::abort_merge(main_root);
+        self.merge_failed(
+            id,
+            format!("git: could not merge {branch}{at} after {MERGE_ATTEMPTS} tries; {why}"),
+        )
+    }
+
+    /// Fail a merge row and stop the row loop on it.
+    fn merge_failed(&mut self, id: NodeId, error: String) -> Result<Option<NodeId>, RunnerError> {
         self.queue.start(id)?;
         self.queue.fail(id, error)?;
         self.close_the_row(id)?;
-        Ok(())
+        Ok(Some(id))
     }
 
     /// What the harness says when the model calls `kind` on a row with no human
