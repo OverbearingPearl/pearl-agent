@@ -31,6 +31,29 @@ pub(crate) fn key(text: &str) -> String {
     }
 }
 
+/// The real path behind `path`, remembered on this thread. The queue asks
+/// which line a repository belongs to on every frame, comparing each line
+/// with every other: one `realpath` per pair per draw is a filesystem call
+/// the screen pays for a name it has already resolved. A path that cannot be
+/// resolved is not remembered, so a directory that appears later still
+/// resolves.
+pub(crate) fn canonical(path: &str) -> Option<std::path::PathBuf> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        static SEEN: RefCell<HashMap<String, std::path::PathBuf>> =
+            RefCell::new(HashMap::new());
+    }
+    if let Some(found) = SEEN.with(|seen| seen.borrow().get(path).cloned()) {
+        return Some(found);
+    }
+    let resolved = std::fs::canonicalize(path).ok()?;
+    SEEN.with(|seen| {
+        seen.borrow_mut().insert(path.to_owned(), resolved.clone());
+    });
+    Some(resolved)
+}
+
 /// Whether two canonical forms name the same file.
 pub(crate) fn same_canonical(a: &std::path::Path, b: &std::path::Path) -> bool {
     #[cfg(windows)]

@@ -100,8 +100,8 @@ fn same_path(a: &str, b: &str) -> bool {
     if crate::paths::key(a) == crate::paths::key(b) {
         return true;
     }
-    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-        (Ok(x), Ok(y)) => crate::paths::same_canonical(&x, &y),
+    match (crate::paths::canonical(a), crate::paths::canonical(b)) {
+        (Some(x), Some(y)) => crate::paths::same_canonical(&x, &y),
         _ => false,
     }
 }

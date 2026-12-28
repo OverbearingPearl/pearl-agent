@@ -41,8 +41,8 @@ pub fn same_repo(a: &str, b: &str) -> bool {
     if a == b {
         return true;
     }
-    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-        (Ok(a), Ok(b)) => crate::paths::same_canonical(&a, &b),
+    match (crate::paths::canonical(a), crate::paths::canonical(b)) {
+        (Some(a), Some(b)) => crate::paths::same_canonical(&a, &b),
         _ => {
             #[cfg(windows)]
             {
@@ -2406,6 +2406,15 @@ impl Queue {
         })
     }
 
+    /// Whether a settled dispatch batch is still owed its continuation. The
+    /// members have all settled, the origin line still exists and no row
+    /// carries the batch's continuation key yet, so a coordinator pass would
+    /// open a row. The surface keeps waking while this holds so the
+    /// continuation appears without the human touching a key.
+    pub fn dispatch_pending(&self) -> bool {
+        self.tree().dispatch_pending()
+    }
+
     pub fn running(&self) -> bool {
         self.tree()
             .nodes
@@ -2974,6 +2983,48 @@ impl Tree {
     /// the batch, and a long queue on one member line could hold every settled
     /// round indefinitely. The continuation is placed on the origin line's
     /// tail, so it still never cuts in front of the origin's own queued work.
+    /// The read-only twin of `coordinate_dispatches`: whether that pass would
+    /// open at least one continuation right now.
+    fn dispatch_pending(&self) -> bool {
+        let mut groups: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+        for id in &self.order {
+            let Some(node) = self.nodes.get(id) else {
+                continue;
+            };
+            if node.dispatch_continuation || node.dispatch_continued {
+                continue;
+            }
+            let Some(group) = node.dispatch_group else {
+                continue;
+            };
+            groups.entry(group).or_default().push(*id);
+        }
+        groups.iter().any(|(group, members)| {
+            let Some(first) = members.first().and_then(|id| self.nodes.get(id)) else {
+                return false;
+            };
+            let Some(origin) = first.dispatch_origin else {
+                return false;
+            };
+            if !self.lines.iter().any(|line| line.id == origin) {
+                return false;
+            }
+            let settled = members.iter().all(|id| {
+                self.nodes
+                    .get(id)
+                    .is_some_and(|node| node.dispatch_origin == Some(origin) && node.is_settled())
+            });
+            if !settled {
+                return false;
+            }
+            let key = dispatch_continuation_key(*group);
+            !self
+                .nodes
+                .values()
+                .any(|node| node.key.as_deref() == Some(key.as_str()))
+        })
+    }
+
     fn coordinate_dispatches(&mut self) -> Vec<NodeId> {
         let mut groups: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
         for id in &self.order {
@@ -3722,6 +3773,14 @@ impl Tree {
             .and_then(|id| self.lines.iter().position(|line| line.id == id));
         let mut ordered = Vec::with_capacity(self.lines.len());
         let mut placed = vec![false; self.lines.len()];
+        // Each workline's host is worked out once for the pass: asking per
+        // pair resolved the same repository paths again for every line on
+        // every frame, and the list layout runs this on each draw.
+        let hosts: Vec<Option<NodeId>> = self
+            .lines
+            .iter()
+            .map(|line| self.merge_host_line_for(line))
+            .collect();
         let emit = |at: usize, ordered: &mut Vec<NodeId>, placed: &mut Vec<bool>| {
             if placed[at] {
                 return;
@@ -3736,7 +3795,7 @@ impl Tree {
                 if placed[other] || line.is_baseline() {
                     continue;
                 }
-                if self.merge_host_line_for(line) == Some(anchor) {
+                if hosts[other] == Some(anchor) {
                     placed[other] = true;
                     ordered.push(line.id);
                 }
