@@ -841,3 +841,70 @@ fn given_a_workline_ahead_of_its_baseline_without_a_merge_row_when_the_sweep_run
     );
     std::fs::remove_dir_all(&path_b).ok();
 }
+
+#[rstest]
+#[tokio::test]
+async fn given_a_served_workline_ahead_of_its_baseline_when_nobody_presses_a_key_then_the_merge_row_appears_and_drains()
+ {
+    let dir = repo();
+    let mut runner = runner(&dir, Slow::default());
+    let queue = runner.queue.clone();
+    let repo_text = dir.path().to_string_lossy().to_string();
+    let head = pearl_git::worktree::head_sha(dir.path()).unwrap_or_default();
+    queue.set_default_line(&repo_text, &repo_text, "main", &head);
+    let path_b = worktree(&dir, "line-b");
+    let line_b = queue.add_line(pearl_core::Line::new(
+        "line-b",
+        &repo_text,
+        path_b.to_string_lossy(),
+        "line-b",
+        &head,
+        true,
+    ));
+    // A commit that landed outside a runner row: nobody asked for a merge, and
+    // the surface will not be touched while the lines are served.
+    std::fs::write(path_b.join("b.txt"), "line work").unwrap();
+    pearl_git::testkit::git(&path_b, &["add", "b.txt"]);
+    pearl_git::testkit::git(&path_b, &["commit", "-qm", "line work"]);
+    assert!(
+        queue.merge_row_for(line_b).is_none(),
+        "the fixture already had a merge row waiting"
+    );
+
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let serving = tokio::spawn(async move { runner.serve_lanes(rx, 1).await });
+    // Nobody touches the surface here: the merge row has to be asked for and
+    // drained by the serving loop alone. A merged empty line then retires, so
+    // the row is remembered as soon as it appears.
+    let mut seen: Option<pearl_core::NodeId> = None;
+    let merged = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(merge) = seen.or_else(|| queue.merge_row_for(line_b)) {
+                seen = Some(merge);
+                if queue
+                    .get(merge)
+                    .is_some_and(|node| matches!(node.state, NodeState::Done | NodeState::Failed))
+                    && !path_b.exists()
+                {
+                    return merge;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    tx.send(true).unwrap();
+    let result = serving.await.unwrap();
+
+    let merge = merged.expect("no merge row appeared and drained on its own while serving");
+    assert_eq!(
+        queue.get(merge).map(|node| node.state),
+        Some(NodeState::Done),
+        "the merge row the sweep opened did not settle as done"
+    );
+    assert!(
+        dir.path().join("b.txt").exists(),
+        "the workline's commit never reached the baseline"
+    );
+    result.unwrap();
+}
