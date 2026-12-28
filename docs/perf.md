@@ -1675,8 +1675,26 @@ the instruction block 8 KiB instead of 16 KiB. Checks on the change:
 `cargo nextest run -p pearl-context -p pearl-instructions -p pearl-settings
 -p pearl-ui` 368 passed / 0 failed; `make lint` 0 warnings.
 
-Token cost, `ttft`, rounds per row and JSONL size are **not yet re-measured**
-for the halved budgets: no new model row has been run on this tree, so this
-axis is still **missed** against the halved targets and reads above as the
-baseline. `docs/glossary.md` `Settings` already names `ttl` generically and
-needs no edit.
+Token cost was re-taken from the live log of the line that ran the change
+(`python3 scripts/token-cost.py pearl-log.jsonl`, the same meter as the
+baseline), split at the commit that landed the halved constants
+(`8c624a8a`, 01:55:44):
+
+| Reading | Before (23,540 bills / 1,233 rows) | After (468 bills / 24 rows) | Change |
+|---|---:|---:|---:|
+| prompt up per round | 24,381 | 18,099 | −25.8% |
+| prompt up per row | 465,473 | 352,926 | −24.2% |
+| answer down per round | 737 | 417 | −43.4% |
+| rounds per row | 19.1 | 19.5 | +2.1% |
+| `ttft` mean | 3,556 ms | 1,956 ms | −45.0% |
+| cached share | 93.1% | 90.5% | −2.6 pts |
+
+The repeated constants are now a quarter of the uplink per round, so the axis
+moved off the baseline the earlier paragraph read; it is **partly met** against
+the halved target rather than missed. The after-sample is 24 rows on a shared
+host while the change was being written, so the round-level readings carry that
+noise; the prompt-per-round drop matches what the five constants removed. Rounds
+per row is flat, which is the point: the saving is per turn, not in a shorter
+row.
+
+`docs/glossary.md` `Settings` already names `ttl` generically and needs no edit.
