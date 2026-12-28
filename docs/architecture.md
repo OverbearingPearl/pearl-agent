@@ -1314,13 +1314,16 @@ the provider's own usage and the clock around the request. The same ledger is
 read at three scopes, so the readings add up instead of being three opinions:
 
 - a **round** is itemised in the report, and the line names the round's work
-  beside its bill (`round 2  read crates/x.rs  ↑1.2k+0 ↓340 0.4s`): every call it
-  made, each with the argument that says what it was for, or `answer` when it
-  was the last one. A round that asked for two tools said `read, bash`, which
-  is a list of names and not an account of the round -- two reads and one read
-  are different rounds with the same word, and the path is the only thing that
-  says what was looked at. Past two calls the note counts its tail (`+2`)
-  rather than running off the edge of the pane. A bill with no subject says a
+  beside its bill (`round 2  read crates/x.rs  ↑1.2k+0 ↓340 0.4s`): each file
+  call with the path that says what it was for, or `answer` when it was the
+  last one. A round that asked for two tools said `read, bash`, which is a list
+  of names and not an account of the round -- two reads and one read are
+  different rounds with the same word, and the path is the only thing that
+  says what was looked at. A shell command is counted instead (`Ran 1 shell
+  command`, `Ran 2 shell commands`), because its text runs off the edge of the
+  pane and only interests the reader once the round is opened. Past two file
+  calls the note counts its tail (`+2`) rather than running off the edge of
+  the pane. A bill with no subject says a
   round was expensive and not what it bought, so the work comes first and the
   numbers follow it;
 - a **task** carries its total on its queue row: every row pays for its own
