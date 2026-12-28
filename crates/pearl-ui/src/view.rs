@@ -1137,16 +1137,41 @@ fn lay_out(
             } else {
                 format!(" · merge: git merge {}", line.branch)
             };
-            lines.push(Line::from(vec![
-                Span::styled("line", style::key()),
-                Span::styled(
-                    format!(
-                        "  ⑂ {} · worktree ▣ {}{}{}{}",
-                        line.name, path, kind, branch, merge
-                    ),
-                    dim,
-                ),
-            ]));
+            // The line row names the worktree and its branch, and both can run
+            // long: on a narrow pane the row used to be clipped by the panel
+            // and the branch and merge command fell off the glass. It wraps
+            // between its words like a round's note, the rest of the sentence
+            // hung two cells in under the key.
+            let said = format!(
+                "⑂ {} · worktree ▣ {}{}{}{}",
+                line.name, path, kind, branch, merge
+            );
+            let lead = "line";
+            let hang = "  ";
+            let room = width
+                .saturating_sub(crate::fit::width_of(lead) + crate::fit::width_of(hang))
+                .max(1);
+            let mut bodies: Vec<String> = Vec::new();
+            for row in wrap_words(&said, room) {
+                if crate::fit::width_of(&row) <= room {
+                    bodies.push(row);
+                } else {
+                    bodies.extend(wrap(&row, room));
+                }
+            }
+            if bodies.is_empty() {
+                bodies.push(String::new());
+            }
+            for (i, body) in bodies.into_iter().enumerate() {
+                if i == 0 {
+                    lines.push(Line::from(vec![
+                        Span::styled(lead, style::key()),
+                        Span::styled(format!("{hang}{body}"), dim),
+                    ]));
+                } else {
+                    lines.push(Line::styled(format!("{hang}{body}"), dim));
+                }
+            }
         }
         if let Some(plan) = n.plan {
             lines.push(Line::from(vec![
