@@ -1037,3 +1037,21 @@ uses), so the detail still reads `0.5s` under a `0.5s` round line.
 | `make lint` | 0 warnings, every perf budget under its ceiling |
 | `make size` | 148 files / 62,428 significant lines |
 | `crates/pearl-cost/src/lib.rs` | 538 lines |
+
+The row settle path is out of `runner.rs` on `fbacfd7d`: `after_row`,
+`commit_row` and the worktree settle/keep/retry path now live in a private
+`crates/pearl-runner/src/settle.rs`, reached through a `pub(crate)` seam over
+the 11 `Runner` fields those functions touch, so the public surface is
+unchanged.
+
+| reading | `85da56bf` | `fbacfd7d` |
+| --- | --- | --- |
+| `make size` files / significant lines | 148 / 62,428 | 149 / 62,432 |
+| `crates/pearl-runner/src/runner.rs` | 3,942 | 3,574 |
+| `crates/pearl-runner/src/settle.rs` | — | 313 |
+
+Again a move, not a cut: 368 significant lines left `runner.rs` and the crate
+total rose 4 for the new module's header and `use` block.
+
+`make test` 1,060 passed / 0 skipped in 13.662 s, `make lint` 0 warnings with
+every perf budget under its ceiling.
