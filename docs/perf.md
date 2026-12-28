@@ -1317,3 +1317,20 @@ overlay stories' opening. They now call `focused_one()` or
 0 skipped in 0.156 s, `make test` 1,064 passed / 0 skipped in 13.844 s,
 `make lint` 0 warnings with one row reported over its ceiling
 (`surface_feed_publish`) and every other budget under its own.
+
+### One cursor-held assertion in the interaction stories
+
+Counting the "press a key, the row stays put" tails in
+`crates/pearl-ui/tests/queue-interaction-tests.rs` found the four-line
+`assert_eq!(app.queue.focus(), Some(<row>), "…")` written out twenty-three
+times, each with its own failure sentence. They now call
+`still_on(&app, row, "…")`, which keeps every story's own sentence as the
+panic message.
+
+`make size` 150 files / 62,028 significant lines (was 62,117), the test file
+3,900 significant lines (4,626 -> 4,579 raw lines, +58 / -105),
+`cargo nextest run -p pearl-ui --test queue-interaction-tests` 130 passed /
+0 skipped in 0.167 s, `make test` 1,064 passed / 0 skipped in 14.189 s,
+`make lint` 0 warnings with one row reported over its ceiling
+(`surface_feed_publish` 17,416.0 against 16,553.3, +5%) and every other budget
+under its own.

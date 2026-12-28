@@ -143,6 +143,11 @@ fn scrolling_read() -> String {
         .join("\n")
 }
 
+/// Asserts the queue cursor did not move off `row`, with `why` said on failure.
+fn still_on(app: &App, row: pearl_core::NodeId, why: &str) {
+    assert_eq!(app.queue.focus(), Some(row), "{why}");
+}
+
 /// Asserts the notice tells the human the refused words are kept for a retry.
 fn assert_kept_for_retry(app: &App) {
     let notice = app.notice.as_deref().unwrap_or_default();
@@ -161,11 +166,7 @@ fn a_vim_half_chord_is_cancelled_by_an_unrelated_key() {
     app.handle_key(key(KeyCode::Char('g')));
     app.handle_key(key(KeyCode::Char('z')));
     app.handle_key(key(KeyCode::Char('g')));
-    assert_eq!(
-        app.queue.focus(),
-        Some(ids[1]),
-        "stale g chord jumped after an unrelated key"
-    );
+    still_on(&app, ids[1], "stale g chord jumped after an unrelated key");
 
     app.handle_key(key(KeyCode::Char('g')));
     assert_eq!(
@@ -192,11 +193,7 @@ fn an_early_key_cancels_a_half_typed_chord() {
     app.handle_key(key(KeyCode::Esc));
     assert!(!app.help, "Esc did not close the key screen");
     app.handle_key(key(KeyCode::Char('g')));
-    assert_eq!(
-        app.queue.focus(),
-        Some(ids[1]),
-        "a half-typed g survived the key screen"
-    );
+    still_on(&app, ids[1], "a half-typed g survived the key screen");
     app.handle_key(key(KeyCode::Char('g')));
     assert_eq!(
         app.queue.focus(),
@@ -218,11 +215,7 @@ fn an_early_key_cancels_a_half_typed_chord() {
     app.handle_key(key(KeyCode::Esc));
     assert!(!app.telemetry, "Esc did not close telemetry");
     app.handle_key(key(KeyCode::Char('g')));
-    assert_eq!(
-        app.queue.focus(),
-        Some(ids[1]),
-        "a half-typed g survived telemetry"
-    );
+    still_on(&app, ids[1], "a half-typed g survived telemetry");
 
     let (queue, ids) = rows(&["first", "second"]);
     queue.focus_on(ids[1]).unwrap();
@@ -230,10 +223,10 @@ fn an_early_key_cancels_a_half_typed_chord() {
     app.handle_key(key(KeyCode::Char('g')));
     app.handle_key(ctrl_alt('i'));
     app.handle_key(key(KeyCode::Char('g')));
-    assert_eq!(
-        app.queue.focus(),
-        Some(ids[1]),
-        "a half-typed g survived the paste-picture action"
+    still_on(
+        &app,
+        ids[1],
+        "a half-typed g survived the paste-picture action",
     );
 }
 
@@ -252,10 +245,10 @@ fn a_wheel_cancels_a_half_typed_vim_g_chord() {
         modifiers: KeyModifiers::NONE,
     });
     app.handle_key(key(KeyCode::Char('g')));
-    assert_eq!(
-        app.queue.focus(),
-        Some(ids[1]),
-        "a wheel left the g chord armed, so the next g jumped the queue"
+    still_on(
+        &app,
+        ids[1],
+        "a wheel left the g chord armed, so the next g jumped the queue",
     );
 }
 
@@ -280,17 +273,9 @@ fn ctrl_modified_digits_and_arrows_do_not_leak_into_plain_motions() {
     app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::CONTROL));
     assert_eq!(app.panes, Panes::Split, "Ctrl-1 changed the pane layout");
     app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::CONTROL));
-    assert_eq!(
-        app.queue.focus(),
-        Some(ids[0]),
-        "Ctrl-Down moved the queue cursor"
-    );
+    still_on(&app, ids[0], "Ctrl-Down moved the queue cursor");
     app.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::CONTROL));
-    assert_eq!(
-        app.queue.focus(),
-        Some(ids[0]),
-        "Ctrl-Up moved the queue cursor"
-    );
+    still_on(&app, ids[0], "Ctrl-Up moved the queue cursor");
 }
 
 #[rstest]
@@ -300,11 +285,7 @@ fn vim_g_does_not_fall_through_control_to_the_queue_end() {
     let mut app = app_with_keys(Keys::Vim, queue);
 
     app.handle_key(KeyEvent::new(KeyCode::Char('G'), KeyModifiers::CONTROL));
-    assert_eq!(
-        app.queue.focus(),
-        Some(ids[0]),
-        "Ctrl-G fell through to the queue end"
-    );
+    still_on(&app, ids[0], "Ctrl-G fell through to the queue end");
 }
 
 #[rstest]
@@ -317,11 +298,7 @@ fn emacs_alt_n_is_report_motion_not_queue_motion() {
         KeyCode::Char('n'),
         KeyModifiers::CONTROL | KeyModifiers::ALT,
     ));
-    assert_eq!(
-        app.queue.focus(),
-        Some(ids[0]),
-        "C-M-n moved the queue instead of the report"
-    );
+    still_on(&app, ids[0], "C-M-n moved the queue instead of the report");
 }
 
 #[rstest]
@@ -354,11 +331,7 @@ fn an_unbound_emacs_c_x_completion_is_swallowed() {
 
     app.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
     app.handle_key(key(KeyCode::Down));
-    assert_eq!(
-        app.queue.focus(),
-        Some(ids[1]),
-        "C-x Down fell through to the queue motion"
-    );
+    still_on(&app, ids[1], "C-x Down fell through to the queue motion");
 
     app.handle_key(key(KeyCode::Char('2')));
     assert_eq!(
@@ -474,11 +447,7 @@ fn a_question_notice_does_not_promise_s_from_another_row() {
         !notice.contains("(s answers)"),
         "question notice promised s while another row was focused: {notice}"
     );
-    assert_eq!(
-        app.queue.focus(),
-        Some(first),
-        "a question moved the cursor"
-    );
+    still_on(&app, first, "a question moved the cursor");
     assert!(
         matches!(app.mode, Mode::Normal),
         "a question opened a prompt"
@@ -1534,11 +1503,7 @@ fn running_view_steps_only_over_shown_rows() {
     assert_eq!(app.line_view.as_str(), "running lines");
 
     app.handle_key(key(KeyCode::Down));
-    assert_eq!(
-        app.queue.focus(),
-        Some(run),
-        "Down moved onto a hidden idle row (idle={idle})"
-    );
+    still_on(&app, run, "Down moved onto a hidden idle row (idle={idle})");
     app.handle_key(key(KeyCode::Up));
     assert_eq!(
         app.queue.focus(),
@@ -1551,10 +1516,10 @@ fn running_view_steps_only_over_shown_rows() {
         "Up was not limited to the shown lines"
     );
     app.handle_key(key(KeyCode::Down));
-    assert_eq!(
-        app.queue.focus(),
-        Some(run),
-        "Down returned to the hidden idle row instead of the shown running row"
+    still_on(
+        &app,
+        run,
+        "Down returned to the hidden idle row instead of the shown running row",
     );
 }
 
@@ -1573,10 +1538,10 @@ fn running_view_focus_repairs_when_its_line_stops_running() {
 
     app.queue.complete(first, "done").unwrap();
     app.follow();
-    assert_eq!(
-        app.queue.focus(),
-        Some(first),
-        "the cursor row's line is pinned, so its completion does not move the cursor"
+    still_on(
+        &app,
+        first,
+        "the cursor row's line is pinned, so its completion does not move the cursor",
     );
     let drawn = screen(&app, 120, 30);
     assert!(
@@ -1616,11 +1581,7 @@ fn a_task_added_while_watching_running_lines_stays_visible() {
         .into_iter()
         .find(|n| n.title == "fix vendored/tks/src/lib.rs")
         .expect("routed row");
-    assert_eq!(
-        app.queue.focus(),
-        Some(placed.id),
-        "the new row did not take the cursor"
-    );
+    still_on(&app, placed.id, "the new row did not take the cursor");
     assert_eq!(
         app.line_view.as_str(),
         "running lines",
@@ -1863,10 +1824,10 @@ fn cycling_views_keeps_the_pinned_cursor_row_actionable() {
 
     app.handle_key(key(KeyCode::Tab));
     assert_eq!(app.line_view.as_str(), "running lines");
-    assert_eq!(
-        app.queue.focus(),
-        Some(row),
-        "the cursor row's line is pinned so the cursor never hides"
+    still_on(
+        &app,
+        row,
+        "the cursor row's line is pinned so the cursor never hides",
     );
     app.handle_key(key(KeyCode::Char('s')));
     assert_ne!(
@@ -1897,11 +1858,7 @@ fn switching_to_running_keeps_a_focused_row_when_its_line_is_shown() {
     app.handle_key(key(KeyCode::Tab));
     app.handle_key(key(KeyCode::Tab));
     assert_eq!(app.line_view.as_str(), "running lines");
-    assert_eq!(
-        app.queue.focus(),
-        Some(settled),
-        "a visible row on a running line was dropped"
-    );
+    still_on(&app, settled, "a visible row on a running line was dropped");
 }
 
 #[rstest]
@@ -1926,10 +1883,10 @@ fn running_view_counts_only_shown_rows_and_keeps_the_pinned_report() {
         .complete(run, "finished text\n\n```next\nleft: polish\n```")
         .unwrap();
     app.follow();
-    assert_eq!(
-        app.queue.focus(),
-        Some(run),
-        "the cursor row's line is pinned, so settling keeps the cursor"
+    still_on(
+        &app,
+        run,
+        "the cursor row's line is pinned, so settling keeps the cursor",
     );
     let report = pearl_ui::report_lines(&app, 80);
     let text: String = report
@@ -2542,10 +2499,10 @@ fn l_in_the_line_list_forks_the_line_under_the_cursor() {
             .position(|line| line.id == forked.id),
         "the picker did not stay open on the line it just forked"
     );
-    assert_eq!(
-        app.queue.focus(),
-        Some(row),
-        "forking in the picker dropped the focused row that m/c act on"
+    still_on(
+        &app,
+        row,
+        "forking in the picker dropped the focused row that m/c act on",
     );
     app.handle_key(key(KeyCode::Enter));
     assert_eq!(
@@ -3781,10 +3738,10 @@ fn the_cursor_rests_on_the_only_lines_header() {
     );
 
     app.handle_key(key(KeyCode::Down));
-    assert_eq!(
-        app.queue.focus(),
-        Some(row),
-        "Down from the only line header did not return to its row"
+    still_on(
+        &app,
+        row,
+        "Down from the only line header did not return to its row",
     );
 }
 
@@ -3874,11 +3831,7 @@ fn the_big_c_key_lands_on_the_newest_carried_row() {
     // Stand on another row, in a view that would hide the carrier's line.
     app.queue.focus_on(run).unwrap();
     app.handle_key(key(KeyCode::Char('C')));
-    assert_eq!(
-        app.queue.focus(),
-        Some(carried),
-        "C did not land on the carried row"
-    );
+    still_on(&app, carried, "C did not land on the carried row");
     assert_eq!(app.queue.line_of(carried), Some(other));
     assert_ne!(app.queue.focus(), Some(idle), "C went astray");
     let said = app.notice.clone().unwrap_or_default();
@@ -3952,10 +3905,10 @@ fn c_dropping_the_last_row_of_a_line_keeps_the_cursor_on_that_line() {
 
     app.handle_key(key(KeyCode::Char('c')));
 
-    assert_eq!(
-        app.queue.focus(),
-        Some(first),
-        "c jumped to another line instead of staying on the current line"
+    still_on(
+        &app,
+        first,
+        "c jumped to another line instead of staying on the current line",
     );
     assert_eq!(
         app.queue.line_of(first),
@@ -3980,10 +3933,10 @@ fn a_cancelled_row_keeps_the_cursor_so_r_retries_it() {
         pearl_core::NodeState::Cancelled,
         "c did not cancel the running row"
     );
-    assert_eq!(
-        app.queue.focus(),
-        Some(ids[0]),
-        "the cursor ran off the cancelled row, so R could not retry it"
+    still_on(
+        &app,
+        ids[0],
+        "the cursor ran off the cancelled row, so R could not retry it",
     );
 
     app.handle_key(key(KeyCode::Char('R')));
