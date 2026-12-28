@@ -2363,8 +2363,27 @@ impl App {
         }
         self.show_thinking = !self.show_thinking;
         self.show_rounds = !self.show_rounds;
-        self.report_back = 0;
-        self.report_moved = false;
+        // The doors open and close in place: the reader's place in the
+        // report is where they left the screen, not back at the answer.
+        // The held offset already follows the rows it is anchored to as
+        // the report grows and shrinks, so pressing T never moves the page.
+        self.pin_report_place();
+    }
+
+    /// Hold the window on the line it is showing before the report changes
+    /// length, so an open or fold keeps the reader's place instead of letting
+    /// the rows above push the page around. A window still resting at the
+    /// answer stays resting; one the reader walked back stays at its line.
+    fn pin_report_place(&mut self) {
+        if self.report_back == 0 && !self.report_moved {
+            return;
+        }
+        self.report_moved = true;
+        self.report_seen.set(self.report_len.get());
+        if self.report_back == usize::MAX {
+            return;
+        }
+        self.report_back = self.report_held();
     }
 
     /// Take back what the human's editor wrote, as one step of the draft's

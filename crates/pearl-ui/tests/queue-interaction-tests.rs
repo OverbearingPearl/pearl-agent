@@ -2353,7 +2353,7 @@ fn help_and_telemetry_open_over_a_put_down_draft() {
 }
 
 #[rstest]
-fn toggling_thinking_returns_a_scrolled_report_to_its_answer() {
+fn toggling_thinking_keeps_a_scrolled_report_where_the_reader_left_it() {
     let queue = Queue::new();
     let (id, _) = queue.append("task");
     queue.start(id).unwrap();
@@ -2377,13 +2377,34 @@ fn toggling_thinking_returns_a_scrolled_report_to_its_answer() {
         app.report_moved,
         "scroll_report did not leave the resting place"
     );
+    let before = screen(&app, 80, 12);
+    assert!(
+        before.contains("thought 1"),
+        "the reader did not land at the top of the report:\n{before}"
+    );
 
     app.handle_key(key(KeyCode::Char('T')));
     assert!(app.show_thinking, "T did not open the thinking");
     let drawn = screen(&app, 80, 12);
     assert!(
-        drawn.contains("answer line 1"),
-        "toggling thinking left the report at the bottom instead of its answer:\n{drawn}"
+        drawn.contains("thought 1"),
+        "toggling thinking moved the report away from where the reader left it:\n{drawn}"
+    );
+    assert!(
+        !drawn.contains("answer line 1"),
+        "toggling thinking jumped the report to its answer:\n{drawn}"
+    );
+
+    // Folding takes the thinking rows away, so the window holds the distance
+    // from the end it had and the page shifts only by what was folded; what
+    // it must not do is jump back to the answer.
+    app.handle_key(key(KeyCode::Char('T')));
+    let back = screen(&app, 80, 12);
+    assert!(
+        !back.contains("answer line 1")
+            && !back.contains("thought 1")
+            && back.contains("answer line"),
+        "folding the thinking jumped the report back to its answer:\n{back}"
     );
 }
 
