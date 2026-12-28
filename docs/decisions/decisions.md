@@ -195,4 +195,6 @@
 | 0196 | [Leave a row's uncommitted paths to the next row on its line](0196-leave-a-row-s-uncommitted-paths-to-the-next-row-on-its-line.md) | Accepted. Extends [151](0151-trust-a-row-s-own-commit-when-settling.md). |
 | 0197 | [Retry a rejected push on a row after the one that lost the race](0197-retry-a-rejected-push-on-a-row-after-the-one-that-lost-the-race.md) | Accepted. |
 | 0198 | [Weigh a carry page on the wire it will be sent as](0198-weigh-a-carry-page-on-the-wire-it-will-be-sent-as.md) | Accepted. |
+| 0199 | [Let dispatch batches outlive member lines and account for every member](0199-let-dispatch-batches-outlive-member-lines-and-account-for-every-member.md) | Accepted. Amends [189](0189-let-the-coordinator-own-a-dispatch-member-s-next-move.md): |
+| 0200 | [Make an aggressive chain budget-aware and keep it moving](0200-make-an-aggressive-chain-budget-aware-and-keep-it-moving.md) | Accepted. Amends [186](0186-make-aggressive-run-without-a-human-and-let-a-oneshot-row-finish-inside-itself.md) |
 
