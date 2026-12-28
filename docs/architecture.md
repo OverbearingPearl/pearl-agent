@@ -1332,10 +1332,10 @@ read at three scopes, so the readings add up instead of being three opinions:
   about -- two reads are the same word and different rounds, so a round that
   asked for two tools said `read, bash` and told the reader nothing. Past two
   file calls the note counts its tail (`+2`) rather than running off the edge
-  of the pane. A shell command is not named at all: its text is long enough to
-  fill the row it rides on, so the row counts it (`Ran 1 shell command`,
-  `Ran 2 shell commands`) and the `call` block `T` opens carries the command
-  itself. A bill with no subject says a
+  of the pane. A shell command names the start of what it ran, clipped at a
+  glance (`bash cargo nextest run -p pearl-runner…`): its text is long enough
+  to fill the row it rides on, so the row keeps its first words and the `call`
+  block `T` opens carries the command itself. A bill with no subject says a
   numbers follow it. What the bill knows beyond its line is laid under it in
   short rows when `T` opens the rounds -- what it spent, who billed it, then the
   guess the loop made before it went out -- so no reading is cut in the middle

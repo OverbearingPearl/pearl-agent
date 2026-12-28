@@ -284,12 +284,12 @@ async fn given_a_turn_with_two_calls_when_it_is_costed_then_the_note_says_what_e
         "the read call lost its path: {note}"
     );
     assert!(
-        note.contains("Ran 1 shell command"),
-        "the shell call was not counted as a command: {note}"
+        note.contains("bash echo hi"),
+        "the shell call lost the command it ran: {note}"
     );
     assert!(
-        note.ends_with("Ran 1 shell command"),
-        "the counted command did not close the note: {note}"
+        note.ends_with("bash echo hi"),
+        "the shell call did not close the note: {note}"
     );
     assert!(
         bill.turns[1].call.contains("bash echo hi"),
@@ -315,8 +315,8 @@ async fn given_a_command_longer_than_a_glance_when_it_is_billed_then_the_call_ke
     a.run().await.unwrap();
     let bill = &a.queue.get(id).unwrap().bills[0];
     assert_eq!(
-        bill.note, "Ran 1 shell command",
-        "the round's line spelled out the command instead of counting it: {SAID}"
+        bill.note, "bash echo alpha bravo charlie delta echo foxtrot…",
+        "the round's line did not clip the command to a glance: {SAID}"
     );
     assert_eq!(
         bill.turns[0].call,
