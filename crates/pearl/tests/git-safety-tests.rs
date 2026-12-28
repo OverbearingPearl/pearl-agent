@@ -503,6 +503,51 @@ async fn given_a_row_that_leaves_work_uncommitted_when_the_next_row_is_chosen_th
 
 #[rstest]
 #[tokio::test]
+async fn given_a_row_that_leaves_work_uncommitted_on_an_idle_queue_then_a_commit_row_still_runs() {
+    let dir = repo();
+    let queue = Queue::new();
+    let mut runner = runner(
+        &queue,
+        dir.path(),
+        Scripted::doing(vec![
+            ("write", write_args("left.txt")),
+            ("", String::new()),
+            ("commit", commit_args("Commit left work")),
+            ("", String::new()),
+        ]),
+    );
+    let (first, _) = queue.append("leave work uncommitted with nothing queued behind it");
+    runner.run().await.unwrap();
+
+    let first_row = queue.get(first).unwrap();
+    assert_eq!(first_row.state, NodeState::Done);
+    assert!(
+        first_row.notices.iter().any(|notice| {
+            notice.contains("left uncommitted") && notice.contains("queued commit row #")
+        }),
+        "the row did not say it queued a commit row for the uncommitted work: {:?}",
+        first_row.notices
+    );
+    let commit_row = queue
+        .view()
+        .into_iter()
+        .find(|node| node.commit_of == Some(first))
+        .expect("no commit row was opened although the row left work uncommitted");
+    assert_eq!(commit_row.state, NodeState::Done, "{commit_row:?}");
+    assert_eq!(
+        git(dir.path(), &["log", "-1", "--format=%s"]),
+        "Commit left work",
+        "the commit row did not land the uncommitted work"
+    );
+    assert!(
+        first_row.uncommitted.is_empty(),
+        "the blocker's uncommitted paths were not cleared after the commit row ran: {:?}",
+        first_row.uncommitted
+    );
+}
+
+#[rstest]
+#[tokio::test]
 async fn given_unrelated_dirty_work_when_the_commit_tool_is_called_then_only_the_row_paths_commit()
 {
     let dir = repo();

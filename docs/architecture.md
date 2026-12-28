@@ -1930,7 +1930,12 @@ framework is git: a line's checkout holds the changes until the model commits
 them with Pearl's commit tool, and taking anything back is `git reset`,
 `git revert` or `git restore` on the branch the human is reading. A row's end
 does not commit on its own and does not invent a message: uncommitted changes
-stay in the line's checkout and the row says so. Each workline's merge is
+stay in the line's checkout and the row says so. When a row settles with
+uncommitted paths, Pearl queues a commit row right after it on the same line,
+even when nothing else is queued on that line, and the commit row lands those
+paths through Pearl's commit tool. A row cut off at its round ceiling already
+queued its continuation and leaves its half-done work to that continuation; a
+commit, resolve or oneshot row opens no commit row (ADR 196). Each workline's merge is
 requested as a real row on the baseline of the same repository: it is queued
 immediately so that baseline's serial queue schedules it, and it becomes
 runnable once the source line is idle. When it runs, it syncs the source
