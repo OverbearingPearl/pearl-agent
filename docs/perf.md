@@ -1055,3 +1055,23 @@ total rose 4 for the new module's header and `use` block.
 
 `make test` 1,060 passed / 0 skipped in 13.662 s, `make lint` 0 warnings with
 every perf budget under its ceiling.
+
+The lane and sweep seam is out of `runner.rs` on `3ebe5923`:
+`SWEEP_EVERY`, the `drain_lanes` and sweeper impls (`release_line`,
+`spawn_line_sweeper`), `retire_empty_lines` and the fleet-failure mapping into
+`RunnerError` now live in `crates/pearl-runner/src/drive.rs`, reached through a
+`pub(crate)` seam over the `Runner` fields and `fork` they touch. `runner.rs`
+re-exports what the public surface needed and drops its
+`pearl_runtime::WorkerError` import.
+
+| reading | `d881c791` | `3ebe5923` |
+| --- | --- | --- |
+| `make size` files / significant lines | 149 / 62,432 | 150 / 62,439 |
+| `crates/pearl-runner/src/runner.rs` | 3,574 | 3,433 |
+| `crates/pearl-runner/src/drive.rs` | — | 228 lines (of which ~160 significant) |
+| `crates/pearl-runner/src/reads.rs` | 930 | 930 |
+
+A move again, not a cut: the crate total rose 7 lines for the new module's
+header and `use` block. `cargo build -p pearl-runner` is clean, `make test`
+reads 1,060 passed / 0 skipped in 14.618 s, and `make lint` is 0 warnings with
+every perf budget under its ceiling.
