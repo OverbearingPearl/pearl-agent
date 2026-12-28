@@ -38,9 +38,17 @@ skip = ["^//", "^use ", "^#\\["]
 directories = ["crates"]
 
 # Performance budgets, read by `make perf-check` (the nightly gate). The halve
-# pass set each ceiling at half the measured baseline, in nanoseconds.
+# pass set each ceiling at half the measured baseline, in nanoseconds; the rows
+# below that carry their own comment have since been tightened to a median
+# reading plus about 30% head instead.
+#
+# lanes=0, one placement into an empty queue, host=macos cores=10. `Queue::place`
+# and `place_held` now land the row and stamp `by_human` under one tree guard
+# (`772b4b69`), so a keypress pays one lock less; three runs after that read
+# 376.5 / 374.4 / 377.5 ns (median 376.5, the 2,001.5 first run was cold), and
+# this ceiling is that median plus about 30%.
 [perf.queue_place_request]
-max = 580.8
+max = 490.0
 
 [perf.runner_replay_history]
 max = 56093.7

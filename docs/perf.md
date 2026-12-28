@@ -38,7 +38,7 @@ re-taken.
 |---|---|---|---|---|
 | Code volume (`make size`) | 113 files, 40,970 significant lines | 113 files, 41,776 significant lines | −50% | **missed**, +2.0% |
 | Code volume (all `.rs`) | 119 files, 53,007 lines | 119 files, 54,040 lines | −50% | **missed**, +1.9% |
-| `queue_place_request` | 301.5 ns | 303.5 ns | ≤ 580.8 ns | **budget met**, +0.7% |
+| `queue_place_request` | 301.5 ns | 303.5 ns | ≤ 490.0 ns | **budget met**, +0.7% |
 | `runner_replay_history` | 24,633.3 ns | 20,330.6 ns | ≤ 56,093.7 ns | **budget met**, −17.5% |
 | `surface_key_to_screen` | 32,075.7 ns | 32,492.3 ns | ≤ 175,541.7 ns | **budget met**, +1.3% |
 | Startup cold `first_ms` | 93.2 ms | 79.6 ms | ≤ 46.6 ms | **missed**, −14.6% |
@@ -72,7 +72,9 @@ here, which is why the timing loop is the bench's own.
 Each figure is the median of five alternating warm runs of the baseline and
 final builds. One first run taken immediately after rebuilding measured
 973.8 / 60,626.7 / 42,963.2 ns and was excluded as build and page-cache noise.
-All three budgets in `config/ci.toml` pass (580.8 / 56,093.7 / 175,541.7 ns).
+All three budgets in `config/ci.toml` pass (490.0 / 56,093.7 / 175,541.7 ns).
+`queue_place_request` was 580.8 ns for this pass and is now tightened to 490.0 ns
+(see the bullet below); the other two are untouched.
 
 The changes behind the numbers:
 
@@ -87,6 +89,12 @@ The changes behind the numbers:
   (`b5e7153e`), and skips base serialization below the compaction floor
   (`cf2ebdd2`). `queue_place_request` times one placement into an empty queue,
   which none of those scans touch, so the bench stays flat within noise.
+- Placing a human's row and stamping `by_human` on its line used to take two
+  tree guards; `772b4b69` lands both under one, so a keypress pays one lock, one
+  fence and one revision bump less. Three runs after it read
+  376.5 / 374.4 / 377.5 ns (a 2,001.5 ns first run was cold), so
+  `[perf.queue_place_request] max` moved 580.8 → 490.0 ns — the median plus about
+  30% head, the same rule the lane ladder rows use.
 - The surface path was already direct-painted (ADR 146). This round saved a
   little work in idle snapshots and state copying, but a full 140x32 draw is
   still dominated by painting 40 rows; the probe measured idle screens at
@@ -423,7 +431,7 @@ platform gate.
 files / 53,026 after (+4.4%), so the halve target was missed: the pass added
 46 stories and the mechanisms behind the fixes above. `make lint` reports
 `OK: 0 warning(s)`. `make perf-check` passes every configured budget on a warm
-run: `queue_place_request` 275.2 ns (max 580.8), `runner_replay_history`
+run: `queue_place_request` 275.2 ns (then max 580.8, since tightened to 490.0), `runner_replay_history`
 16,689.6 ns (max 56,093.7) and `surface_key_to_screen` 36,688.2 ns (max
 175,541.7). A fresh build reads about twice as high until caches and clocks
 settle; the baseline file at the start of the pass was such a cold read
