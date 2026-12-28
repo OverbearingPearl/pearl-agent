@@ -1437,13 +1437,20 @@ gwt! {
             !detail.is_empty(),
             "no detail was laid under the round line:\n{open:#?}"
         );
-        assert!(
-            detail.contains("fresh 600") && detail.contains("cached 400")
-                && detail.contains("thinking 700") && detail.contains("first 0.3s")
-                && detail.contains("decode 2000/s")
-                && detail.contains("deepseek · deepseek-chat"),
-            "the round's detail was missing a reading: {detail:?}"
-        );
+        for reading in [
+            "fresh 600",
+            "cached 400",
+            "thinking 700",
+            "first 0.3s",
+            "decode 2000/s",
+            "0.5s",
+            "deepseek · deepseek-chat",
+        ] {
+            assert!(
+                detail.contains(reading),
+                "the round's detail was missing {reading}: {detail:?}"
+            );
+        }
         app.show_rounds = false;
         let back = report_rows(&app, 100);
         assert!(

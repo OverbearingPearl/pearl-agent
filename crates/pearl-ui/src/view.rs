@@ -500,7 +500,9 @@ fn round_detail(number: usize, paid: &Bill, width: usize) -> Vec<Line<'static>> 
             cost.down as f64 * 1000.0 / decode_ms as f64
         ));
     }
-    parts.push(pearl_cost::duration_seconds(cost.ms));
+    // The round's own line above prints the wait with a tenth below a minute,
+    // so the detail under it does too: `0s` beneath `0.5s` reads as a claim.
+    parts.push(cost.describe_time());
     let billed = match (&paid.house, &paid.model) {
         (Some(house), Some(model)) => Some(format!("{house} · {model}")),
         (Some(house), None) => Some(house.clone()),
