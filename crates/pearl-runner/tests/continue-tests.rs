@@ -74,6 +74,44 @@ impl Provider for AlwaysReads {
     }
 }
 
+/// A provider that keeps writing a file until the runner stops it: a row that
+/// leaves work on the tree every round, so its chain has progress to read.
+struct AlwaysWrites {
+    calls: AtomicUsize,
+}
+
+impl AlwaysWrites {
+    fn new() -> Self {
+        Self {
+            calls: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl Provider for AlwaysWrites {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(Completion {
+            content: String::new(),
+            reasoning: None,
+            model: "mock".into(),
+            tool_calls: vec![ToolCall {
+                id: format!("call-{n}"),
+                kind: "function".into(),
+                function: Function {
+                    name: "write".into(),
+                    arguments: format!(r#"{{"path":"work.txt","content":"round {n}\n"}}"#),
+                },
+            }],
+            usage: self.usage.clone(),
+        })
+    }
+}
+
 /// A provider that replays a fixed list of answers, repeating the last one
 /// after the list runs out.
 struct Scripted {
