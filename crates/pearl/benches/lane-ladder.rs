@@ -60,7 +60,7 @@ const L8_REPEATS: usize = 9;
 /// Rounds of the typing key class inside one pass, each on a fresh draft. One
 /// round is 200 keystrokes and a p99 read off 200 is already a thin sample;
 /// pooling the rounds puts several of them behind one number.
-const TYPE_ROUNDS: usize = 3;
+const TYPE_ROUNDS: usize = 5;
 
 /// The spread a fleet rung has to come in under before its median is read as
 /// the number a budget can be set against.
@@ -205,6 +205,8 @@ struct Reading {
     key_p99: u64,
     typed_p50: u64,
     typed_p99: u64,
+    /// Per-round typed (p50, p99), in the order the rounds ran.
+    rounds: Vec<(u64, u64)>,
     idle: (u64, u64),
     press: (u64, u64),
     drawn: (u64, u64),
@@ -329,14 +331,20 @@ fn measure(rt: &tokio::runtime::Handle, lanes: usize) -> Reading {
     // grows would fold one long row for the late keystrokes and one short row
     // for the early ones, so the round resets it and the samples are pooled.
     let mut typed = Vec::new();
+    // Each round's own p50/p99, kept beside the pooled numbers: pooling 3 x 200
+    // keystrokes hides whether a wide p99 comes from one bad round or from a
+    // draft that is slow at the same place every round.
+    let mut rounds: Vec<(u64, u64)> = Vec::new();
     for _ in 0..TYPE_ROUNDS {
         app.mode = pearl_ui::Mode::Input(pearl_ui::Input::new(pearl_ui::InputKind::Append, ""));
+        let start = typed.len();
         for _ in 0..TYPED {
             let pressed = Instant::now();
             app.handle_key(key(crossterm::event::KeyCode::Char(WIDE)));
             let _ = screen(&app, 140, 32);
             typed.push(nanos(pressed));
         }
+        rounds.push(percentiles(&typed[start..]));
     }
     let (typed_p50, typed_p99) = percentiles(&typed);
     let ran = rt.block_on(work).map_err(|e| e.to_string()).and_then(|r| r);
@@ -352,6 +360,7 @@ fn measure(rt: &tokio::runtime::Handle, lanes: usize) -> Reading {
         key_p99,
         typed_p50,
         typed_p99,
+        rounds,
         idle: (idle_p50, idle_p99),
         press: percentiles(&press),
         drawn: percentiles(&drawn),
@@ -430,6 +439,16 @@ fn report_lane(lanes: usize, all: &[Reading]) {
         passes(&typed),
         here.iter().map(|r| r.sampled).min().unwrap_or(0),
     );
+    // Per round of the middle pass: a pooled p99 cannot say whether the outlier
+    // is one bad round inside a pass or a draft that folds slowly every round.
+    for (n, r) in middle.rounds.iter().enumerate() {
+        println!(
+            "     round {} type_p50 {:.3} ms  type_p99 {:.3} ms",
+            n + 1,
+            ms(r.0),
+            ms(r.1)
+        );
+    }
     println!(
         "   idle {:.3}/{:.3} ms   press {:.3}/{:.3} ms   draw {:.3}/{:.3} ms",
         ms(middle.idle.0),
