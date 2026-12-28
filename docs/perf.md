@@ -1075,3 +1075,29 @@ A move again, not a cut: the crate total rose 7 lines for the new module's
 header and `use` block. `cargo build -p pearl-runner` is clean, `make test`
 reads 1,060 passed / 0 skipped in 14.618 s, and `make lint` is 0 warnings with
 every perf budget under its ceiling.
+
+### One whole-word search for every reader
+
+`make size`'s shared-runs report named a duplicated 5-line run between
+`crates/pearl-core/src/queue.rs` and `crates/pearl-git/src/worktree.rs`: the
+`match_indices` boundary scan `contains_token` and `mentions_at_boundary` each
+carried. A second pass over the same six files (`carry.rs`, `queue.rs`,
+`worktree.rs`, `pearl-gauge/src/lib.rs`, `node.rs`, `verb.rs`) found no other
+real duplicate run — the remaining hits are three-line braces and the
+`Queued / Running / AwaitingInput / Paused / Done / Failed / Cancelled` list a
+test spells out beside `NodeState`'s own variants, which is a test's
+enumeration rather than a second mechanism.
+
+`pearl_core::mentions(haystack, needle, edge)` is now the one copy: the two
+callers pass their identifier rule (`edge`), so the queue keeps `_` as a word
+character and the git reader keeps `_` and `-` — the rule each one had, with
+one implementation and one set of tests.
+
+| reading | `8cb8b769` (as recorded) | this tip |
+| --- | --- | --- |
+| `make size` files / significant lines | 150 / 62,439 | 150 / 62,514 |
+| `crates/pearl-core/src/queue.rs` | 3,722 | 3,719 |
+| `crates/pearl-git/src/worktree.rs` | 1,469 | 1,460 |
+
+`make test` 1,063 passed / 0 skipped in 17.283 s, `make lint` 0 warnings with
+every measured budget under its ceiling.

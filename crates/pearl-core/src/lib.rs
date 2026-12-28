@@ -10,7 +10,9 @@
 //! gauge in `pearl-gauge`, and the human's knobs in `pearl-settings`.
 //!
 //! `one_line` is the one text helper this crate keeps: the queue's notes are
-//! one line by contract, whichever crate renders them.
+//! one line by contract, whichever crate renders them. `mentions` is the one
+//! whole-word search every reader shares, so a name is read the same way by
+//! the queue, the git reader and the host.
 
 /// One note, on one line. Every run of whitespace becomes one space, which
 /// keeps the words apart without claiming any the text did not have.
@@ -29,6 +31,21 @@ pub fn one_line(text: &str) -> String {
         out.push(c);
     }
     out
+}
+
+/// Whether `needle` appears in `haystack` as a whole word rather than as the
+/// middle of a longer one. `edge` says which characters belong to the word, so
+/// `foo.py` matches inside `scripts/foo.py` but not inside `barfoo.py`, and a
+/// reader that treats `-` as part of a name does not match inside one.
+pub fn mentions(haystack: &str, needle: &str, edge: impl Fn(char) -> bool) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    haystack.match_indices(needle).any(|(at, _)| {
+        let before = haystack[..at].chars().next_back();
+        let after = haystack[at + needle.len()..].chars().next();
+        !before.is_some_and(&edge) && !after.is_some_and(&edge)
+    })
 }
 
 pub mod carry;

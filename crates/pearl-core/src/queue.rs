@@ -104,15 +104,7 @@ fn action_words(normal: &str) -> Vec<String> {
 /// the middle of a longer word. Slashes, dots and colons are boundaries, so
 /// `foo.py` matches inside `scripts/foo.py` but not inside `barfoo.py`.
 fn contains_token(haystack: &str, needle: &str) -> bool {
-    if needle.is_empty() {
-        return false;
-    }
-    haystack.match_indices(needle).any(|(at, _)| {
-        let before = haystack[..at].chars().next_back();
-        let after = haystack[at + needle.len()..].chars().next();
-        !before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-            && !after.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-    })
+    crate::mentions(haystack, needle, |c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// The tokens of a normalised action that name a path.

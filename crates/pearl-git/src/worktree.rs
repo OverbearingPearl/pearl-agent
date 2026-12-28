@@ -1397,14 +1397,7 @@ pub fn path_candidates(root: &Path, path: &Path) -> Vec<String> {
 /// written without spaces around it (`是不是pearl-text/pearl-vim的bug`) is still
 /// named.
 pub fn mentions_at_boundary(haystack: &str, needle: &str) -> bool {
-    if needle.is_empty() {
-        return false;
-    }
-    haystack.match_indices(needle).any(|(at, _)| {
-        let before = haystack[..at].chars().next_back();
-        let after = haystack[at + needle.len()..].chars().next();
-        !before.is_some_and(is_identifier_char) && !after.is_some_and(is_identifier_char)
-    })
+    pearl_core::mentions(haystack, needle, is_identifier_char)
 }
 
 fn is_identifier_char(c: char) -> bool {
