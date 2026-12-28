@@ -340,8 +340,10 @@ has just been written is already held, so on it the same key is the run: nothing
 a human writes begins until they say so.
 
 The other half is the human's answer to work that was stopped, `!`: it resumes
-every paused row and every question left waiting in the queue. It never starts
-a held `⋄` row that has not begun:
+every paused row, every question left waiting in the queue, and every row the
+restore held -- a row that was `◌`, approved and waiting for the runner, when
+the process ended, so the relaunch, not the human, is what holds it. It never
+starts a held `⋄` row that has not begun:
 those are the human's unstarted work and still wait for their own `␠`. It
 starts no round itself; it only says which rows the runner may pick up. A
 paused row returns to line with its frame, and a row left waiting on a
@@ -433,6 +435,9 @@ what came of it.
 
 `⋄` is the badge of the third thing a row can be: neither the runner's `·` nor
 a pause the human asked for, but a row waiting for the human who wrote it.
+A relaunch holds every unfinished row, so a row that was `◌` wears `⋄` too;
+what separated it from one the human never started is kept on the row, which is
+why `!` can let that one go and leave the other waiting for its `␠`.
 
 ### ADE
 

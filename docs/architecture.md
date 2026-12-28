@@ -1025,9 +1025,13 @@ checkpoint plus one small delta per change, compacted when the deltas outgrow
 the base (ADR 134). A launch puts the newest state back -- the newest before its
 launch mark when the log was started fresh -- with every unfinished task held,
 so coming back to a directory shows the work that was left and spends nothing
-until the human says which row goes on (ADR 29). `!` is that saying: it lets
-every paused row and every waiting question go back into line, while the held
-`⋄` rows the human wrote and has not started stay held. A paused row goes back
+until the human says which row goes on (ADR 29). A row that was `◌` -- approved
+and waiting for the runner -- when the process ended is marked as held by the
+restore itself, so the list can tell "the human wrote it and has not said go"
+from "it was going and the restart stopped it". `!` is that saying: it lets
+every paused row, every waiting question and every row the restore held go
+back into line, while the held `⋄` rows the human wrote and has not started
+stay held. A paused row goes back
 with its frame; a row left waiting on a question from the process that ended
 goes back with the answer the human already gave still on it. The surface names
 how many rows it let go, and the runner -- not the key -- starts the round.
@@ -1809,8 +1813,12 @@ what is missing.
 Placing is not starting. Words a human writes land **held**: the row stands
 where they placed it, wears `⋄` rather than the `◌` of a row the runner is
 about to pick up, and nothing is spent until they press `␠` -- which is also how a
-paused row goes on, so one key means "let this row work". `!` resumes the work
-that had already begun -- paused rows and questions left waiting -- without
+paused row goes on, so one key means "let this row work". `⋄` is not always
+that: a relaunch holds every unfinished row, and a row that was already `◌`
+keeps a mark saying the restore -- not the human -- held it, so `!` can let it
+back into line without touching the `⋄` rows the human wrote and never
+started. `!` resumes the work that had already begun -- paused rows, questions
+left waiting, and rows the restore held -- without
 touching held `⋄` rows the human wrote and has not started: work the runner
 writes does not wait, because a follow-up a settled row leaves is work already
 under way.
@@ -1824,7 +1832,8 @@ under way.
   in line (`Queued`, frame kept), or lets go of a row just written and still
   held -- only the runner dispatches, so a row marked `Running` by anyone else
   is one the runner never looks at again. **Resume stopped** (`!`) is the same
-  door for every paused row and waiting question, leaving held `⋄` rows alone.
+  door for every paused row, waiting question and row the restore held,
+  leaving held `⋄` rows the human wrote alone.
 - **Rewrite** retitles a node in place -- a queued node's words are the whole
   objective, a live one is also steered; **cancel** stops one, and on a settled
   one `c drop` forgets the row leaving git untouched; **retry** queues a
