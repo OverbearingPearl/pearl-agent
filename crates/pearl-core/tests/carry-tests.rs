@@ -1,6 +1,6 @@
 //! Stories for reading where an answer says the work belongs: the path-like
 //! words it names, the line whose worktree each one lands in, and the title a
-//! carrier opened there would wear.
+//! carrier opened there wears -- the row's own title.
 
 use pearl_core::carry::{offers, title};
 use pearl_core::{Line, Node, NodeId};
@@ -22,11 +22,11 @@ fn given_an_answer_that_names_two_worktrees_when_offers_are_read_then_both_lines
     let alpha = line("alpha", "/repo");
     let tui = line("tui", "/repo/crates/pearl-tui");
     let keys = line("keys", "/work/keys-playground");
-    let answer = "the plan touches `crates/pearl-tui` and /work/keys-playground, both here.\n\n```next\nleft: wire the picker key\ncheck: run the lane stories\n```";
+    let answer = "the plan touches `crates/pearl-tui` and /work/keys-playground, both here.";
     let found = offers(&row(Some(alpha.id), answer), &[alpha, tui, keys]);
     let names: Vec<&str> = found.iter().map(|offer| offer.name.as_str()).collect();
     assert_eq!(names, vec!["tui", "keys"]);
-    assert_eq!(found[0].title, "wire the picker key");
+    assert_eq!(found[0].title, "the source row");
 }
 
 #[rstest]

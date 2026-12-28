@@ -206,14 +206,11 @@ workline) to one or more baselines records a dispatch batch (`dispatch_group`,
 `dispatch_origin` naming the line that dispatched, and the lineage the work
 has visited). When every member has settled, that origin line opens one
 continuation row that reviews their answers (ADRs 192, 199). The continuation
-is one-shot and never auto-routes by title; if its answer ends with a `next`
-move, that move opens an ordinary row on the origin line with the chain's
-lineage carried forward. A dispatch batch member's own `next` move never opens
-the row: the coordinator owns the next move (ADR 189). Rounds can therefore
-ping-pong while the model keeps offering new work, started by the line that
-dispatched. Nothing stops the chain by counting rounds or tokens: a move that
-repeats work already in the chain, or names a line the chain has already
-visited, stays an offer or a structural no-op (ADR 201). The continuation's
+is one-shot and never auto-routes by title; a dispatch batch member never opens
+a row: the coordinator owns the next move (ADR 189), and a dispatch that names
+a line the chain has already visited is a structural no-op (ADR 201). A
+coordinator row cut off by its ceiling is continued by the same ceiling rule
+as any aggressive row (ADR 207). The continuation's
 view carries each batch member's own row, not the history of the line the
 member stood on, and its title names the boundary: it commits the pointers on
 its own line and does not write inside another line (ADR 194). Merge rows stay
@@ -762,48 +759,24 @@ level heading is weight plus italic; a fence
 becomes a left edge with its language named; `>` becomes an edge too; a line of
 nothing but rule characters is a rule.
 
-### The surface reads an optional next block
+### The round ceiling continues a row
 
-A model that has just read the file, the failing test or the diff may end an
-answer with a fenced block; the surface offers up to three moves on `M-1`..`M-3`.
-The harness does not ask for the block and no correction follows an answer
-without one. `pearl_core::next::split` reads the block as text and the report
-draws the words without it; taking a move puts its sentence in the draft rather
-than sending it. An answer with no block is an ordinary answer.
+An answer is an answer: nothing in it is read as a request for a row, no
+block is asked for, and the report draws the words as written. A row ends
+when the model answers, or when it is cut off by its round ceiling. The cut
+is the one objective sign the work is unfinished: an aggressive row at its
+ceiling opens the next row on the same line by itself
+(`queue::continue_after`), titled `round ceiling N reached; the next row on this line continues the work`; a cautious row stops at the ceiling and hands the line back to
+the human. A oneshot row never opens another row: it ends at its answer or
+at the ceiling the human typed.
 
-The block has to open with `left:` and one sentence naming what the message
-asked for that the answer did not do, before any of its lines count: a row that
-has finished has nothing to write there, so a block padded out to fill its three
-lines is not an offer at all. Its lines stay in the answer as words and no key
-takes them. A `need:` line says whether the work must continue (`need: yes`, the
-default when the line is absent) or the task is delivered and the moves are
-optional polish (`need: no`); a `need:` line is never offered as a move, and a
-word other than `no`, `false` or `optional` still needs the move (ADR 204).
-Each move opens with one of four kinds -- `fix` writes, `check` runs,
-`read` looks, `commit` lands -- and the report draws the kind in a column of its
-own between the key and the sentence, so three offers that differ only in what
-taking one costs say that cost where the human compares them. A move written
-without a kind leaves the column blank rather than guessing one; a word before a
-colon that is not one of the four is part of the sentence. No two moves in a
-block wear the same kind: two `fix:` offers ask the human to choose between two
-lines the surface draws alike, and the reading keeps the first move of each kind
-and drops the repeats, so the block still offers its other keys (ADR 164). The
-rounds' own hard-limit continuation
-opens a row only from a block that named its gap. In cautious an ordinary
-answer keeps the block as an offer and waits; aggressive opens the next row
-from the first move unless it repeats work already in the chain (ADR 201) or
-the block says `need: no` (ADR 204), and it still answers the row's own `ask`
-and `request_image` calls (ADR 186).
-A oneshot row never opens another row:
-when its answer still leaves a gap or names a move, the harness appends a
-keep-going instruction and asks again inside the same row until the answer has
-neither, its typed ceiling is reached, or a provider error fails it. A block
-marked `need: no` completes the row and leaves its moves as offers instead of
-another turn. The
-dispatch continuation takes its named move on the origin line, and a
-dispatch batch member's own move is left to the coordinator (ADR 189). A
-workline row routes like every other row: every baseline is a target and only
-a workline is never one (ADR 201).
+A chain of continuation rows is capped at 64 rounds and 400,000 uplink tokens;
+past that the cut row completes and no further row opens (ADR 188, 207). A
+dispatch batch member never opens a row of its own because the coordinator
+owns the round (ADR 189); a dispatch continuation is continued by the same
+ceiling rule. Aggressive rows still answer their own `ask` and
+`request_image` calls (ADR 186), and their status line keeps the decision in
+the row; they are not asked to name a next move.
 
 ### A row is flat, and a line is a repository, branch and optional worktree
 

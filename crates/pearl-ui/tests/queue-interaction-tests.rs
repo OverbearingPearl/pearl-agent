@@ -1859,9 +1859,7 @@ fn running_view_counts_only_shown_rows_and_keeps_the_pinned_report() {
         "the non-running line's row was drawn in the running view:\n{drawn}"
     );
 
-    app.queue
-        .complete(run, "finished text\n\n```next\nleft: polish\n```")
-        .unwrap();
+    app.queue.complete(run, "finished text").unwrap();
     app.follow();
     still_on(
         &app,

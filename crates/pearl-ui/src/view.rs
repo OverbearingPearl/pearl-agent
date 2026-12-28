@@ -205,54 +205,6 @@ fn named(said: &str, names: &[String], width: usize) -> Vec<String> {
 /// question the names cannot answer.
 const NAMED_PATHS: usize = 5;
 
-/// The column the moves' kinds are drawn in: the longest kind, so the
-/// sentences after them start at one place.
-const KINDS_WIDTH: usize = 6;
-
-/// One move and the key that takes it.
-///
-/// The key is written where the eye looks for a beginning, and the sentence
-/// wraps under itself rather than under the key: a move is read as one thing to
-/// do, and a second line that starts at the margin reads as a second move.
-///
-/// The kind is drawn in a column of its own between the key and the sentence,
-/// one width for all four kinds, because three offers that differ only in what
-/// taking them costs have to say that cost on the line the human compares:
-/// `fix` writes, `check` runs, `read` looks, `commit` lands. A move the model
-/// wrote without a kind leaves the column blank rather than guessing one.
-fn move_rows(
-    number: usize,
-    mv: &pearl_core::next::Move,
-    width: usize,
-    dim: Style,
-    keys: Keys,
-) -> Vec<Line<'static>> {
-    let badge = match mv.kind {
-        Some(kind) => format!("{kind:<width$} ", width = KINDS_WIDTH),
-        None => " ".repeat(KINDS_WIDTH + 1),
-    };
-    let lead = format!("{}{number} {badge}", key_name(keys));
-    let hang = crate::fit::width_of(&lead);
-    // `wrap` counts cells and breaks a word where the room runs out, so a pane
-    // only a column or two wider than the key drew `fix: tighten it` as one
-    // letter per row. The floor is the longest word the sentence carries: a
-    // word is the smallest thing a move can be read as, and a row that has to
-    // leave the pane to keep one whole is the lesser fault.
-    let floor = longest_word(&mv.said).min(width.max(1)).max(1);
-    let room = width.saturating_sub(hang).max(floor);
-    wrap_words(&mv.said, room)
-        .into_iter()
-        .enumerate()
-        .map(|(i, line)| {
-            let pad = match i {
-                0 => lead.clone(),
-                _ => " ".repeat(hang),
-            };
-            Line::styled(format!("{pad}{line}"), dim)
-        })
-        .collect()
-}
-
 /// A sentence wrapped between its words rather than between its cells.
 ///
 /// `wrap` counts cells and knows nothing of words, which is right for prose and
@@ -370,15 +322,6 @@ fn path_pieces(word: &str, room: usize) -> Vec<String> {
         out.push(String::new());
     }
     out
-}
-
-/// The widest word a sentence carries, in cells: what a wrapped move may not
-/// be broken below, so the reader never gets a letter per row.
-fn longest_word(said: &str) -> usize {
-    said.split_whitespace()
-        .map(crate::fit::width_of)
-        .max()
-        .unwrap_or(1)
 }
 
 /// What the surface calls the modifier on the glass: `M-` where the human chose
@@ -1218,13 +1161,7 @@ fn lay_out(
         rounds: node.map_or(0, |n| n.bills.len()),
     };
     let thought = node.and_then(|n| n.reasoning.clone());
-    let (said, left, moves) = match node.and_then(|n| n.result.as_deref()) {
-        Some(result) => {
-            let (said, offer) = pearl_core::next::split(result);
-            (Some(said.to_string()), offer.left, offer.moves)
-        }
-        None => (None, String::new(), Vec::new()),
-    };
+    let said = node.and_then(|n| n.result.clone());
     let answer = said
         .or_else(|| node.and_then(|n| n.error.clone()))
         .or_else(|| node.and_then(|n| n.activity.clone()))
@@ -1440,21 +1377,6 @@ fn lay_out(
     let settled = node.is_some_and(|n| n.is_settled());
     let fitted = crate::tables::fit(&answer, width);
     lines.extend(crate::marks::lines(&fitted, width, ink));
-    if settled && !moves.is_empty() {
-        lines.push(Line::default());
-        lines.push(Line::styled(String::from("next"), style::key()));
-        // The gap the block named comes first and dim: it is what the moves are
-        // for, and a block whose `left:` sentence never reached the glass read
-        // as three offers with nothing they were answering.
-        if !left.is_empty() {
-            for piece in wrap(&left, width) {
-                lines.push(Line::styled(piece, dim));
-            }
-        }
-        for (i, mv) in moves.iter().enumerate() {
-            lines.extend(move_rows(i + 1, mv, width, dim, app.settings.keys()));
-        }
-    }
     if settled {
         lines.push(Line::default());
         lines.push(end_of_report(width.max(1)));

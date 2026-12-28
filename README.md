@@ -85,21 +85,17 @@ pearl-chat "summarize this repo"
   workline) reaches only submodule baselines of its own repository, so a task
   naming submodules is moved or fanned out by the runner onto those baselines,
   sibling submodule baselines never dispatch to each other, and every target is
-  a baseline. When those rows settle the line that dispatched
-  opens a continuation that reviews their answers; if it ends with a `next`
-  move naming submodules, that line dispatches another round, so a task can
-  ping-pong over several rounds on that line (default baseline, submodule
-  baseline or workline) until the chain reaches `DISPATCH_ROUNDS` rounds or
-  its uplink token budget (ADR 194). Cautious flow (the default) keeps the
-  rows it was given: the row's moves stay offers that wait for a human, the
-  round budget halves to 8 soft and 16 hard, and no line is routed or forked
-  on its own. Aggressive flow (`A` switches to it) runs without a human: the
-  row answers its own `ask` and `request_image` calls, asks for a conclusion
-  from round 16, and takes the first `next` move of an ordinary answer into
-  the next row on the same line for as long as the chain it opens has budget
-  left — 32 rounds or 400,000 uplink tokens — past which the move is an offer
-  again (ADR 188); a dispatch batch member's own move is left to the default
-  baseline's continuation (ADR 189). A oneshot row (`o`) instead
+  a baseline. When those rows settle the line that dispatched opens one continuation that
+  reviews their answers; a dispatch batch member never opens a row of its own
+  (ADR 189). Cautious flow (the default) keeps the rows it was given: the
+  round budget halves to 8 soft and 16 hard, a row cut off by its ceiling
+  stops and leaves the line to the human, and no line is routed or forked on
+  its own. Aggressive flow (`A` switches to it) runs without a human: the row
+  answers its own `ask` and `request_image` calls, asks for a conclusion from
+  round 16, and a row cut off by its round ceiling opens the next row on the
+  same line by itself for as long as the chain it stands in has budget left —
+  64 rounds or 400,000 uplink tokens — past which the cut row completes and no
+  further row opens (ADRs 188, 207). A oneshot row (`o`) instead
   settles inside itself, bounded only by its typed round, fresh-token and --
   when a cost unit is known -- spend ceilings, all defaulting to `∞`. `a`
   always lands on the line under the cursor, running or not. Multiple lines

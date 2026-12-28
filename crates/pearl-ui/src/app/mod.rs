@@ -533,8 +533,8 @@ const VERBS: &[Verb] = &[
         keys: "A",
         row: None,
         tail: false,
-        en: "toggle flow mode between cautious (the default: half the round budget, moves stay offers) and aggressive (long autonomous runs)",
-        zh: "在 cautious（默认：轮次预算减半、动作留作提议）与 aggressive（更长自主运行）之间切换",
+        en: "toggle flow mode between cautious (the default: half the round budget) and aggressive (long autonomous runs)",
+        zh: "在 cautious（默认：轮次预算减半）与 aggressive（更长自主运行）之间切换",
     },
     Verb {
         group: "work",
@@ -585,20 +585,12 @@ const VERBS: &[Verb] = &[
         zh: "底行按当前那一行换词：`c cancel` 停掉还在的任务，`c drop` 把已结束的那一行从列表去掉；工作都在 git 里",
     },
     Verb {
-        group: "work",
-        keys: "Alt+1|2|3",
-        row: None,
-        tail: false,
-        en: "take a move the answer ended with: the sentence goes into the line you send from, where enter sends it, the editor's keys change it, and Esc drops it",
-        zh: "取答案结尾给出的下一步动作：这句话进入待发送的行，按 ⏎ 直接发送，按键编辑，按 Esc 放弃",
-    },
-    Verb {
         group: "record",
         keys: "y",
         row: Some("y copy"),
         tail: false,
-        en: "copy the focused task to the system clipboard: its words, what the environment noted about it, and the answer, without the bills the report adds or the block that offered the moves",
-        zh: "把当前任务复制到系统剪贴板：任务内容、环境提示和答案，不含报告里那些计量，也不含给出下一步动作的那一块",
+        en: "copy the focused task to the system clipboard: its words, what the environment noted about it, and the answer, without the bills the report adds",
+        zh: "把当前任务复制到系统剪贴板：任务内容、环境提示和答案，不含报告里那些计量",
     },
     Verb {
         group: "look",
@@ -2872,40 +2864,6 @@ fn shifted(c: char) -> Option<char> {
         '`' => '~',
         _ => return None,
     })
-}
-
-/// The moves' keys: `M-1`, `M-2`, `M-3` -- the same three digits that choose a
-/// pane, wearing the modifier that says "about the answer" rather than "about
-/// the screen". A digit with a control on it is a chord somewhere else.
-fn move_key(key: KeyEvent) -> Option<usize> {
-    if !meta(key.modifiers) || key.modifiers.contains(KeyModifiers::CONTROL) {
-        return None;
-    }
-    match key.code {
-        KeyCode::Char('1') => Some(1),
-        KeyCode::Char('2') => Some(2),
-        KeyCode::Char('3') => Some(3),
-        _ => None,
-    }
-}
-
-/// Whether a line already open is one a move can be appended to.
-///
-/// A line is one of two things: words for the model, or the answer to a
-/// question the surface asked (`: e high` bills a knob, `s` to an endpoint row
-/// bills an address). A move is the first kind, so it goes in a line the model
-/// will read and not in one that is filling in a field -- a sentence about what
-/// to do next pasted into a model id is an answer to nothing.
-fn takes_a_move(kind: &InputKind) -> bool {
-    matches!(
-        kind,
-        InputKind::Append
-            | InputKind::InsertNow
-            | InputKind::Oneshot
-            | InputKind::Steer(_)
-            | InputKind::Answer(_)
-            | InputKind::Redirect(_)
-    )
 }
 
 fn meta(modifiers: KeyModifiers) -> bool {

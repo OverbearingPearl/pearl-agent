@@ -125,6 +125,12 @@ const RETRY_DELAYS_MS: [u64; 3] = [500, 1_000, 2_000];
 /// should settle well before them.
 const ROUND_SOFT: usize = 16;
 const ROUND_HARD: usize = 32;
+/// Rounds and uplink tokens one chain of continuation rows may spend before
+/// it stops opening another row. It is the only fuse on a chain: a row opens
+/// its successor when it is cut off by its round ceiling, and the budget is
+/// what keeps that from running forever.
+const CHAIN_ROUNDS: usize = 64;
+const CHAIN_UP: u64 = 400_000;
 /// The rung a commit row runs at, whatever the launch set: the model has one
 /// tool call to make and nothing to reason about, and at `high` every round
 /// of a hand-off row spent around seven hundred thinking tokens working out
@@ -763,6 +769,27 @@ impl<P: Provider + Sync> Runner<P> {
     /// The thinking rung this row sends. A oneshot row's own word, when it
     /// has one, wins over the status bar; `auto` -- no word on the wire -- is
     /// spelled as the absence of a rung, so `None` here means auto.
+    /// Rounds and uplink tokens the continuation chain `id` stands in already
+    /// spent: the row itself and every row it was opened after.
+    fn chain_spent(&self, id: NodeId) -> (usize, u64) {
+        let mut rounds = 0usize;
+        let mut up = 0u64;
+        let mut seen = std::collections::HashSet::new();
+        let mut at = Some(id);
+        while let Some(node_id) = at {
+            if !seen.insert(node_id) {
+                break;
+            }
+            let Some(node) = self.queue.get(node_id) else {
+                break;
+            };
+            rounds = rounds.saturating_add(node.bills.len());
+            up = up.saturating_add(u64::from(node.cost.up));
+            at = node.opened_after;
+        }
+        (rounds, up)
+    }
+
     fn row_effort(&self, commit_row: bool) -> Option<pearl_settings::Effort> {
         match self.row_oneshot.as_ref().and_then(|o| o.effort.as_deref()) {
             Some(word) => pearl_settings::Effort::parse(word),
@@ -2136,20 +2163,11 @@ impl<P: Provider + Sync> Runner<P> {
 
         let mut rounds = 0;
         let mut taught = false;
-        // How many times this row has already nudged the model to name a
-        // concrete move after a `next` block left one out. Bounded so a model
-        // that keeps answering with prose still hands the row back.
-        let mut no_move_nudges = 0usize;
         let mut memory = RepeatMemory {
             root: row_root,
             ..Default::default()
         };
         let mut overflowed = false;
-        // Concrete actions this row tried and that failed. Recorded on the
-        // node only when the row leaves no tracked work behind; the
-        // continuation guard reads them to refuse a move that would run the
-        // same dead end again under a different title.
-        let mut failed_actions: Vec<String> = Vec::new();
         // Tool calls the sandbox refused in this row, counted so repeated
         // probing past the boundary stops instead of buying round after
         // round and opening new rows for the next attempt. Once the limit
@@ -2234,7 +2252,7 @@ impl<P: Provider + Sync> Runner<P> {
                 && self.settings.flow() == pearl_settings::Flow::Aggressive
             {
                 status.push_str(
-                    " | aggressive: do not hand the decision back to the human; decide from what you have and keep going, and end with a ```next block: a `need:` line says `need: yes` while the work must continue or `need: no` when the task is delivered and the moves are optional polish, then the moves; the chain takes that move only when it is marked `need: yes`",
+                    " | aggressive: do not hand the decision back to the human; decide from what you have and keep going, and answer plainly when the task is delivered -- a row that reaches its round limit is continued on this line by the runner",
                 );
             }
             if self.queue.commit_of(id).is_some() {
@@ -2360,11 +2378,10 @@ impl<P: Provider + Sync> Runner<P> {
             if let Some(fallback) =
                 self.oneshot_ceiling_reached(id, base_rounds.saturating_add(rounds))
             {
-                let (words, _) = pearl_core::next::split(&completion.content);
-                let said = if words.trim().is_empty() {
+                let said = if completion.content.trim().is_empty() {
                     fallback
                 } else {
-                    words.trim().to_string()
+                    completion.content.trim().to_string()
                 };
                 self.queue.complete(id, said)?;
                 return Ok(RowStep::Ran(id));
@@ -2604,10 +2621,6 @@ impl<P: Provider + Sync> Runner<P> {
                                     args,
                                     &output,
                                 );
-                                let fingerprint = act(&call.function.name, args, Some(&root));
-                                if !fingerprint.trim().is_empty() {
-                                    failed_actions.push(fingerprint);
-                                }
                             }
                             let mut notes: Vec<String> = Vec::new();
                             let mut pointer: Option<String> = None;
@@ -2786,7 +2799,7 @@ impl<P: Provider + Sync> Runner<P> {
                         ),
                     );
                     let note = format!(
-                        "[harness] sandbox stop: {sandbox_refusals} tool call(s) in this row were refused by the sandbox. The boundary is fixed for this launch: do not retry the refused path or look for another way around the sandbox. Either abandon this direction or adjust to an approach that stays inside the allowed ground; if no such approach exists, report what was blocked and finish without a next block."
+                        "[harness] sandbox stop: {sandbox_refusals} tool call(s) in this row were refused by the sandbox. The boundary is fixed for this launch: do not retry the refused path or look for another way around the sandbox. Either abandon this direction or adjust to an approach that stays inside the allowed ground; if no such approach exists, report what was blocked and finish."
                     );
                     self.store.append(EntryRole::User, note)?;
                     messages = self.messages()?;
@@ -2798,27 +2811,6 @@ impl<P: Provider + Sync> Runner<P> {
             self.store
                 .append(EntryRole::Assistant, completion.content.clone())?;
             self.keep_facts(id)?;
-            if !failed_actions.is_empty() {
-                // A commit made through the shell is not in `commits` until
-                // `after_row` counts it, so check the branch head here too.
-                // A row that moved the branch made progress and keeps no
-                // failure record.
-                let committed = self
-                    .row_head
-                    .as_deref()
-                    .zip(self.tools.as_ref().map(|tools| tools.root()))
-                    .is_some_and(|(before, root)| {
-                        pearl_git::worktree::head_sha(root)
-                            .is_some_and(|now| now.as_str() != before)
-                    });
-                if !committed {
-                    // The queue keeps these only when the row left no tracked
-                    // work (no commits, no changed path outside scratch), so
-                    // a failure in a row that made progress never fences a
-                    // retry.
-                    self.queue.failed_actions_to(id, failed_actions.clone())?;
-                }
-            }
             let wrote_a_page = facts::carry(&completion.content).is_some();
             if wrote_a_page {
                 self.take_page(id, rounds, &completion.content)?;
@@ -2844,135 +2836,57 @@ impl<P: Provider + Sync> Runner<P> {
                 messages = self.messages()?;
                 continue;
             }
-            let (words, offer) = pearl_core::next::split(&said);
             if oneshot {
-                // A oneshot row has no row it may open and no human to ask,
-                // so it keeps working in this same row: its own next move (or
-                // a named gap) becomes the next turn's instruction. This is
-                // the one place the loop continues without a human, and it
-                // stays bounded only by the ceilings the human set.
-                let unfinished = !sandbox_fused
-                    && offer.needed()
-                    && (!offer.left.trim().is_empty() || !offer.moves.is_empty());
-                if unfinished {
-                    let mut note = String::from(
-                        "[harness] keep going: this is a oneshot row with no human to ask; decide for yourself and finish the task.",
-                    );
-                    if !offer.left.trim().is_empty() {
-                        note.push_str(&format!("\nleft: {}", offer.left.trim()));
-                    }
-                    if let Some(first) = offer.moves.first() {
-                        note.push_str(&format!("\nyou named this next move: {}", first.said));
-                    }
-                    self.store.append(EntryRole::User, note)?;
-                    messages = self.messages()?;
-                    continue;
-                }
-                self.queue.complete(id, words.trim().to_string())?;
+                // A oneshot row has no row it may open and no human to ask;
+                // its answer ends it. The human typed its ceiling, so a row
+                // that reached it stops there.
+                self.queue.complete(id, said.trim().to_string())?;
                 return Ok(RowStep::Ran(id));
             }
-            // ADR 129/186: a row that hit the hard limit turns its first move
-            // into the next row on the same line. An aggressive row keeps
-            // moving the same way -- it never hands the decision back -- and
-            // takes every concrete next move it names. Cautious always offers
-            // unless it hit its hard limit. A dispatch continuation always
-            // carries the batch forward (ADR 167/181); a batch member never
-            // opens a row of its own, because the coordinator owns the round.
-            // There is no chain budget or row-count fuse: duplicate work in
-            // the chain is refused structurally, and lineage stops a cycle.
-            // A block marked `need: no` says the task is delivered and the
-            // moves are optional polish, so even an aggressive row leaves it
-            // as an offer instead of opening a row for it (ADR 204).
-            let dispatch_continuation = self.queue.get(id).is_some_and(|n| n.dispatch_continuation);
-            // A dispatch batch member (a split child or a moved row) is
-            // continued by the origin line's coordinator, which waits for the
-            // whole batch to settle and counts the round (ADR 167/181).
-            let batch_member = !dispatch_continuation
-                && self
-                    .queue
-                    .get(id)
-                    .is_some_and(|n| n.dispatch_group.is_some());
+            // A row cut off by its round ceiling opens the next row on the
+            // same line: the cut is the one objective sign the work is
+            // unfinished, so an aggressive run keeps moving without a human
+            // to push it -- and without the model naming a next move, which
+            // only invited it to invent work or never finish. Cautious runs
+            // stop at the ceiling and hand the line back to the human. A
+            // batch member never opens a row of its own, because the
+            // coordinator owns the round. The chain a row stands in is capped
+            // at CHAIN_ROUNDS rounds and CHAIN_UP uplink tokens; past that
+            // the row answers and the line rests.
             let hit_ceiling = base_rounds.saturating_add(rounds) >= round_hard;
-            let aggressive = self.row_oneshot.is_none()
-                && self.settings.flow() == pearl_settings::Flow::Aggressive
-                && !sandbox_fused;
-            let may_continue = !sandbox_fused
-                && if dispatch_continuation {
-                    true
+            let aggressive =
+                !sandbox_fused && self.settings.flow() == pearl_settings::Flow::Aggressive;
+            let batch_member = self
+                .queue
+                .get(id)
+                .is_some_and(|n| n.dispatch_group.is_some());
+            if hit_ceiling && aggressive && !batch_member {
+                let (chain_rounds, chain_up) = self.chain_spent(id);
+                if chain_rounds < CHAIN_ROUNDS && chain_up < CHAIN_UP {
+                    let title = format!(
+                        "Continue \"{}\" after it reached its round limit",
+                        self.queue
+                            .get(id)
+                            .map(|n| n.title.clone())
+                            .unwrap_or_default()
+                    );
+                    let _ = self.noticed(
+                        id,
+                        rounds,
+                        format!(
+                            "round ceiling {round_hard} reached; the next row on this line continues the work"
+                        ),
+                    );
+                    self.queue.continue_after(id, title)?;
                 } else {
-                    !batch_member && (aggressive || hit_ceiling)
-                };
-            let next_move = may_continue
-                .then(|| offer.moves.first().map(|mv| (mv.kind, mv.said.clone())))
-                .flatten();
-            // An aggressive answer that says work is left but names no next
-            // move used to complete and wait for a human to type "continue".
-            // Nudge it in place, at most twice, to name one concrete move or
-            // finish plainly. It never nudges a batch member or a continuation
-            // (their next move is owned by the coordinator) or at the hard
-            // ceiling.
-            if next_move.is_none()
-                && aggressive
-                && !dispatch_continuation
-                && !batch_member
-                && !hit_ceiling
-                && offer.needed()
-                && !offer.left.trim().is_empty()
-                && offer.moves.is_empty()
-                && no_move_nudges < 2
-            {
-                no_move_nudges += 1;
-                let _ = self.noticed(
-                    id,
-                    rounds,
-                    format!(
-                        "aggressive nudge {}/2: the next block named no move; asked for one concrete move or a plain finish",
-                        no_move_nudges
-                    ),
-                );
-                let mut note = String::from(
-                    "[harness] keep going: this aggressive row still has work left, but your next block named no move. Name one concrete next move in a `next` block (with `need: yes`), or finish the task and end without one (or with `need: no` when the move is optional).",
-                );
-                note.push_str(&format!("\nleft: {}", offer.left.trim()));
-                self.store.append(EntryRole::User, note)?;
-                messages = self.messages()?;
-                continue;
-            }
-            if let Some((kind, the_move)) = next_move {
-                // A block whose `need:` line says no has delivered the task
-                // and only offers polish; opening a row for it is the
-                // improvement treadmill, so the move stays an offer.
-                if !offer.needed() {
                     let _ = self.noticed(
                         id,
                         rounds,
-                        "next block says need: no; the optional move is left as an offer",
+                        format!(
+                            "chain budget spent ({chain_rounds} rounds, {} up tokens); no further row opens",
+                            pearl_cost::tokens(chain_up.min(u64::from(u32::MAX)) as u32)
+                        ),
                     );
-                } else if self.queue.work_in_chain(id, &the_move) {
-                    // A move that repeats work already in this chain would open
-                    // a duplicate row (and in a dispatch chain, another round
-                    // of the same dispatch). Work identity is structural, so
-                    // this stops a loop without a numeric cap: the move stays
-                    // an offer instead.
-                    let _ = self.noticed(
-                        id,
-                        rounds,
-                        "next move repeats work already in this chain; it is left as an offer",
-                    );
-                } else if self.queue.repeats_failed_action(id, kind, &the_move) {
-                    // The row title can be paraphrased while the concrete
-                    // action is the same command or file operation that just
-                    // failed. Running it again would open a fresh row only to
-                    // hit the same dead end, so leave it as an offer.
-                    let _ = self.noticed(
-                        id,
-                        rounds,
-                        "next move repeats an action this chain already failed with no progress; it is left as an offer",
-                    );
-                } else {
-                    let words = words.to_string();
-                    self.queue.continue_after(id, the_move)?;
-                    said = words;
                 }
             }
             self.queue.complete(id, said)?;
@@ -3136,8 +3050,7 @@ impl<P: Provider + Sync> Runner<P> {
 /// The pane knows the width and fits the note to it, so the loop does not cut
 /// the sentence short.
 fn answer_note(content: &str) -> String {
-    let (said, _) = pearl_core::next::split(content);
-    match said.lines().map(str::trim).find(|line| !line.is_empty()) {
+    match content.lines().map(str::trim).find(|line| !line.is_empty()) {
         Some(first) => format!("answer {}", pearl_core::one_line(first)),
         None => String::from("answer"),
     }

@@ -115,8 +115,8 @@ fn given_a_settled_fan_out_when_coordinated_then_one_continuation_lands_on_the_d
         row.title
     );
     assert!(
-        row.title.contains("next block"),
-        "the continuation did not tell the model how another round is asked for: {}",
+        row.title.contains("round limit"),
+        "the continuation did not tell the model how another round happens: {}",
         row.title
     );
     assert!(q.get(a).unwrap().dispatch_continued);
@@ -389,36 +389,6 @@ fn given_a_snapshot_after_continuation_when_restored_then_it_is_not_reopened() {
     assert!(restored.coordinate_dispatches().is_empty());
     assert_eq!(restored.len(), before);
 }
-
-#[test]
-fn given_a_settled_chain_when_the_same_work_is_named_again_then_the_chain_reports_the_repeat() {
-    let (q, default, tokenizer, parser, _parent, a, b) = fanned_out();
-    settle(&q, a);
-    settle(&q, b);
-    let continuation = q.coordinate_dispatches()[0];
-
-    assert!(
-        q.work_in_chain(continuation, "sync tokenizer with parser"),
-        "the chain did not see the work its members already carried"
-    );
-    assert!(
-        q.work_in_chain_on_line(continuation, "sync tokenizer with parser", tokenizer),
-        "the chain did not see the same work already on the tokenizer line"
-    );
-    assert!(
-        q.line_in_lineage(continuation, tokenizer) && q.line_in_lineage(continuation, parser),
-        "the continuation did not remember the lines its chain visited"
-    );
-    assert!(
-        q.line_in_lineage(continuation, default),
-        "the continuation did not remember its origin line"
-    );
-    assert!(
-        !q.work_in_chain(continuation, "write an integration test"),
-        "fresh work was mistaken for a repeat"
-    );
-}
-
 fn at(q: &Queue, id: NodeId) -> usize {
     q.view_ids().iter().position(|i| *i == id).unwrap()
 }
@@ -751,36 +721,6 @@ fn given_a_chain_with_large_cost_when_coordinated_then_the_continuation_still_op
     assert!(row.dispatch_lineage.contains(&tokenizer));
     assert!(row.dispatch_lineage.contains(&parser));
 }
-
-#[test]
-fn given_a_chain_continuation_when_its_next_move_is_new_work_then_it_may_visit_a_line_again() {
-    let (q, _default, tokenizer, _parser, _parent, a, b) = fanned_out();
-    settle(&q, a);
-    settle(&q, b);
-    let continuation = q.coordinate_dispatches()[0];
-    let (next, _) = q
-        .continue_after(continuation, "write an integration test")
-        .unwrap();
-    assert!(
-        q.get(next).unwrap().dispatch_lineage.is_empty(),
-        "a fresh next move inherited the previous work's lineage"
-    );
-    assert!(
-        !q.work_in_chain(continuation, "write an integration test"),
-        "a fresh next move was treated as a repeat"
-    );
-    assert!(
-        !q.work_in_chain_on_line(continuation, "write an integration test", tokenizer),
-        "a fresh next move was treated as already on the tokenizer line"
-    );
-    let child = q.fan_out(next, &[tokenizer], "write an integration test")[0];
-    assert_ne!(
-        child, next,
-        "fresh work was refused a line an earlier round visited"
-    );
-    assert_eq!(q.line_of(child), Some(tokenizer));
-}
-
 #[test]
 fn given_a_continuation_when_its_title_is_read_then_it_names_the_line_s_boundary() {
     let (q, _default, _tokenizer, _parser, _parent, a, b) = fanned_out();
@@ -793,8 +733,8 @@ fn given_a_continuation_when_its_title_is_read_then_it_names_the_line_s_boundary
         "the continuation did not say another line's checkout is read-only: {title}"
     );
     assert!(
-        title.contains("next block"),
-        "the continuation did not say how another round is asked for: {title}"
+        title.contains("round limit"),
+        "the continuation did not say how another round happens: {title}"
     );
 }
 
@@ -885,130 +825,5 @@ fn given_a_member_deleted_before_coordination_when_the_batch_settled_then_the_ga
             .any(|said| said.contains("dispatch batch: 1 done, 1 missing of 2 member(s)")),
         "the deleted member vanished silently: {:?}",
         row.notices
-    );
-}
-
-#[test]
-fn given_a_no_progress_row_that_failed_a_command_when_a_check_paraphrases_it_then_it_is_refused() {
-    let q = Queue::new();
-    let (row, _) = q.append("probe the cursor");
-    let failed = "bash timeout 120 /usr/bin/python3 scripts/pty-cursor-probe.py 2>&1 | tail -40";
-    q.failed_actions_to(row, vec![failed.to_string()]).unwrap();
-
-    assert!(
-        q.repeats_failed_action(
-            row,
-            Some("check"),
-            "在沙箱外主机跑 /usr/bin/python3 scripts/pty-cursor-probe.py，全程不按键",
-        ),
-        "a paraphrased check of the failed command was not recognised"
-    );
-    assert!(
-        !q.repeats_failed_action(
-            row,
-            Some("check"),
-            "在沙箱外主机跑 /usr/bin/python3 scripts/other-probe.py",
-        ),
-        "a different script under the same interpreter was mistaken for the failed command"
-    );
-    assert!(
-        !q.repeats_failed_action(row, Some("fix"), "修 scripts/pty-cursor-probe.py 的退出码",),
-        "a fix naming the failed command's script was mistaken for running it"
-    );
-}
-
-#[test]
-fn given_a_failed_edit_when_a_fix_names_the_same_file_then_only_that_file_is_refused() {
-    let q = Queue::new();
-    let (row, _) = q.append("edit button");
-    q.failed_actions_to(row, vec!["edit /repo/src/lib/button.rs".into()])
-        .unwrap();
-
-    assert!(
-        q.repeats_failed_action(row, Some("fix"), "修 /repo/src/lib/button.rs 的对齐"),
-        "the same file named by full path was not recognised"
-    );
-    assert!(
-        q.repeats_failed_action(row, Some("fix"), "修 src/lib/button.rs 的对齐"),
-        "the same file named by relative path was not recognised"
-    );
-    assert!(
-        !q.repeats_failed_action(row, Some("fix"), "修 /repo/src/lib/input.rs 的对齐"),
-        "a sibling file sharing a directory prefix was mistaken for the failed edit"
-    );
-}
-
-#[test]
-fn given_a_row_with_tracked_progress_when_failures_are_recorded_then_nothing_is_kept() {
-    let q = Queue::new();
-
-    let (scratch, _) = q.append("probe");
-    q.changed_to(scratch, vec![".probe-root/".into()]).unwrap();
-    q.failed_actions_to(scratch, vec!["bash false".into()])
-        .unwrap();
-    assert_eq!(
-        q.get(scratch).unwrap().failed_actions,
-        vec!["bash false"],
-        "a row that left only scratch did not keep its dead end"
-    );
-
-    let (real, _) = q.append("real work");
-    q.changed_to(real, vec!["src/lib.rs".into()]).unwrap();
-    q.failed_actions_to(real, vec!["bash false".into()])
-        .unwrap();
-    assert!(
-        q.get(real).unwrap().failed_actions.is_empty(),
-        "a row that changed tracked work recorded its failures anyway"
-    );
-
-    let (committed, _) = q.append("committed work");
-    q.commits_to(committed, Some(1)).unwrap();
-    q.failed_actions_to(committed, vec!["bash false".into()])
-        .unwrap();
-    assert!(
-        q.get(committed).unwrap().failed_actions.is_empty(),
-        "a row that committed recorded its failures anyway"
-    );
-}
-
-#[test]
-fn given_a_later_chain_row_committed_when_an_older_failure_is_named_then_it_is_stale() {
-    let q = Queue::new();
-    let (failed, _) = q.append("failed probe");
-    let command = "bash /usr/bin/python3 scripts/pty-cursor-probe.py";
-    q.failed_actions_to(failed, vec![command.into()]).unwrap();
-    let (progressed, _) = q.continue_after(failed, "next attempt").unwrap();
-    q.commits_to(progressed, Some(1)).unwrap();
-    let (later, _) = q.continue_after(progressed, "further attempt").unwrap();
-
-    assert!(
-        !q.repeats_failed_action(
-            later,
-            Some("check"),
-            "重跑 /usr/bin/python3 scripts/pty-cursor-probe.py"
-        ),
-        "a failure before a chain row's commit was treated as still fatal"
-    );
-}
-
-#[test]
-fn given_a_later_chain_row_with_only_scratch_uncommitted_when_an_older_failure_is_named_then_it_is_still_refused()
- {
-    let q = Queue::new();
-    let (failed, _) = q.append("failed probe");
-    let command = "bash /usr/bin/python3 scripts/pty-cursor-probe.py";
-    q.failed_actions_to(failed, vec![command.into()]).unwrap();
-    let (scratch, _) = q.continue_after(failed, "next attempt").unwrap();
-    q.uncommitted_to(scratch, vec![".probe-root/".into()])
-        .unwrap();
-    let (later, _) = q.continue_after(scratch, "further attempt").unwrap();
-
-    assert!(
-        q.repeats_failed_action(
-            later,
-            Some("check"),
-            "重跑 /usr/bin/python3 scripts/pty-cursor-probe.py"
-        ),
-        "scratch leftovers made a dead end look like progress"
     );
 }

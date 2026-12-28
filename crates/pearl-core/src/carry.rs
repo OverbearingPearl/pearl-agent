@@ -11,7 +11,6 @@
 //! held until a human presses `␠`, so a wrong guess costs one keystroke rather
 //! than a round.
 
-use crate::next;
 use crate::{Line, Node, NodeId};
 
 /// How much of a title an offer keeps, in characters.
@@ -84,19 +83,10 @@ pub fn offers(node: &Node, lines: &[Line]) -> Vec<Offer> {
         .collect()
 }
 
-/// The title a carrier opened for `answer` carries: the gap the answer named in
-/// its next block, and the row's own title when there is no block. One line,
-/// cut to something a queue row can draw.
-pub fn title(answer: Option<&str>, fallback: &str) -> String {
-    let gap = answer
-        .map(|text| next::split(text).1.left)
-        .map(|left| crate::one_line(&left))
-        .unwrap_or_default();
-    let said = if gap.is_empty() {
-        crate::one_line(fallback)
-    } else {
-        gap
-    };
+/// The title a carrier opened for a row carries: the row's own title, one
+/// line, cut to something a queue row can draw.
+pub fn title(_answer: Option<&str>, fallback: &str) -> String {
+    let said = crate::one_line(fallback);
     let short: String = said.chars().take(ROOM).collect();
     if short.trim().is_empty() {
         String::from("carried by hand")

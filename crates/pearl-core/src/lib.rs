@@ -51,7 +51,6 @@ pub fn mentions(haystack: &str, needle: &str, edge: impl Fn(char) -> bool) -> bo
 pub mod carry;
 pub mod event;
 pub mod id;
-pub mod next;
 pub mod node;
 pub mod paths;
 pub mod plan;

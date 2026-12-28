@@ -1925,16 +1925,10 @@ fn unique_picture_labels(
 /// spent on it, and the human can edit it before `␠`.
 fn carried_title(app: &App, id: NodeId) -> String {
     const ROOM: usize = 160;
-    let (title, answer) = app.queue.with_task(id, |node| {
-        node.map(|n| (n.title.clone(), n.result.clone()))
-            .unwrap_or_default()
-    });
-    let gap = answer
-        .as_deref()
-        .map(|text| pearl_core::next::split(text).1.left)
-        .map(|left| pearl_core::one_line(&left))
-        .unwrap_or_default();
-    let said = if gap.is_empty() { title } else { gap };
+    let title = app
+        .queue
+        .with_task(id, |node| node.map(|n| n.title.clone()).unwrap_or_default());
+    let said = title;
     let short: String = said.chars().take(ROOM).collect();
     if short.trim().is_empty() {
         String::from("carried by hand")

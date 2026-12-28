@@ -53,12 +53,9 @@ Automatic rules remove most manual line work:
     A task naming only its own line leaves the row where it is, and the origin
     checkout's own paths keep the row on its line (ADR 195).
   - When every row dispatched by a line has settled, that origin line opens one
-    continuation row that reviews their answers (ADRs 192, 199). If the
-    continuation's answer ends with a `next` move, the origin line opens an
-    ordinary row for it and the chain can ping-pong. A move that repeats work
-    already in the chain stays an offer, and a dispatch onto a line the chain
-    already visited is a no-op; no round or token cap stops the chain
-    (ADR 201).
+    continuation row that reviews their answers (ADRs 192, 199). A dispatch onto a line the chain
+    already visited is a no-op, and a coordinator row cut off by its ceiling is
+    continued by the same ceiling rule as any aggressive row (ADR 207).
   On a workline forked with `L`, or on a row already dispatched, the text runs
   exactly as written -- naming several baselines never blocks sending. A row
   still never writes into another repository.
@@ -167,12 +164,13 @@ The status bar shows the flow mode beside reasoning effort as `aggr(A)` or
 (`A`) flashes that header item inverted for one second via the shared
 `pearl_tui::Flash` component (the uppercase model picker `M` does not flash).
 `:mode cautious` (default) keeps the rows you gave it: it halves the round
-budgets to 16, leaves every `next` move as an offer, and waits for the human to
-answer questions. `:mode aggressive` runs without a human: it asks the model
-to start concluding from round 16, answers the row's own `ask` and
-`request_image` calls, and tells the model not to hand a decision back. An
-ordinary answer's first `next` move opens the next row on the line; a move
-that repeats work already in the chain stays an offer (ADR 201). Neither mode changes where a task lands: `a` puts the row on
+budgets to 16, stops a row at its ceiling and leaves the line to the human,
+and waits for the human to answer questions. `:mode aggressive` runs without
+a human: it asks the model to start concluding from round 16, answers the
+row's own `ask` and `request_image` calls, and tells the model not to hand a
+decision back. A row cut off by its round ceiling opens the next row on the
+same line by itself, within a chain budget of 64 rounds and 400,000 uplink
+tokens (ADR 207). Neither mode changes where a task lands: `a` puts the row on
 the line under the cursor either way, and `L` and `l` remain available. The
 mode is saved with `S`. `L` flashes the new `line:<name>` badge inverted in the
 queue's top-left for one second.

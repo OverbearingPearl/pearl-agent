@@ -5,7 +5,7 @@
 
 #![cfg(not(windows))]
 
-use pearl_core::{Line, NodeId, NodeState, Position, Queue, Request};
+use pearl_core::{Line, NodeState, Position, Queue, Request};
 use pearl_git::testkit::{git, git_out, repo_with, worktree};
 use pearl_log::Store;
 use pearl_provider::{Completion, CompletionRequest, Function, Provider, ProviderError, ToolCall};
@@ -73,46 +73,6 @@ impl Provider for Scripted {
     }
 }
 
-/// A provider for end-to-end ping-pong tests. Submodule rows just finish; the
-/// first continuation that names the settled submodule rows replies with a
-/// `next` move naming both submodules again, so the default baseline starts a
-/// second round. Later continuations finish without an offer, so the loop
-/// stops after one return.
-struct PingPong {
-    calls: AtomicUsize,
-    offers: AtomicUsize,
-}
-
-impl PingPong {
-    fn new() -> Self {
-        Self {
-            calls: AtomicUsize::new(0),
-            offers: AtomicUsize::new(0),
-        }
-    }
-}
-
-impl Provider for PingPong {
-    async fn stream(
-        &self,
-        request: CompletionRequest,
-        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
-    ) -> Result<Completion, ProviderError> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        let continuation = request.messages.iter().any(|message| {
-            message.content.contains("Continue after the")
-                && message.content.contains("dispatched rows settled")
-        });
-        if continuation && self.offers.fetch_add(1, Ordering::SeqCst) == 0 {
-            return Ok(Completion::text(
-                "round one finished\n```next\nleft: tokenizer and parser still disagree\nfix: sync tokenizer with parser again\n```",
-                "mock",
-            ));
-        }
-        Ok(Completion::text("done", "mock"))
-    }
-}
-
 /// A row stuck on a task it cannot finish: every answer names the same
 /// multi-submodule move again, the shape the ping-pong loop took in the log.
 struct Repeats {
@@ -127,7 +87,7 @@ impl Provider for Repeats {
     ) -> Result<Completion, ProviderError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(Completion::text(
-            "blocked outside the sandbox\n```next\nleft: the parent repo config\nfix: sync tokenizer with parser\n```",
+            "blocked outside the sandbox: the parent repo config still names tokenizer and parser",
             "mock",
         ))
     }
@@ -1003,157 +963,6 @@ async fn given_a_parent_script_naming_one_submodule_when_it_runs_then_the_row_is
         row.notices
     );
 }
-
-#[rstest]
-#[tokio::test]
-async fn given_a_multi_submodule_task_when_its_continuation_offers_a_next_move_then_the_default_line_ping_pongs_another_round()
- {
-    let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
-    let queue = Queue::new();
-    let mut runner = runner(&queue, sup.root.path(), PingPong::new());
-    let (id, _) = queue.append("sync tokenizer with parser");
-    runner.run().await.unwrap();
-
-    let default = queue.default_line();
-    let nodes = queue.all_nodes();
-    for row in &nodes {
-        assert_eq!(row.state, NodeState::Done, "unsettled row: {row:?}");
-    }
-
-    // Round one fanned out from the human's row; the continuation's next move
-    // opened a default-line row that fanned out a second time.
-    let splits: Vec<_> = nodes.iter().filter(|n| n.split_from.is_some()).collect();
-    assert_eq!(
-        splits.len(),
-        4,
-        "expected two submodule rows per round: {nodes:?}"
-    );
-    let continuations: Vec<_> = nodes.iter().filter(|n| n.dispatch_continuation).collect();
-    assert_eq!(
-        continuations.len(),
-        2,
-        "expected one continuation after each round: {nodes:?}"
-    );
-    let moves: Vec<_> = nodes
-        .iter()
-        .filter(|n| {
-            n.title == "sync tokenizer with parser again"
-                && n.split_from.is_none()
-                && !n.dispatch_continuation
-        })
-        .collect();
-    assert_eq!(
-        moves.len(),
-        1,
-        "the next move did not open a default-line row"
-    );
-    let moved = moves[0].id;
-
-    let mut groups: Vec<NodeId> = splits.iter().filter_map(|n| n.dispatch_group).collect();
-    groups.sort_by_key(|group| group.to_string());
-    groups.dedup();
-    assert_eq!(groups.len(), 2, "rounds must be distinct dispatch batches");
-    for group in &groups {
-        let members: Vec<_> = splits
-            .iter()
-            .filter(|n| n.dispatch_group == Some(*group))
-            .collect();
-        assert_eq!(
-            members.len(),
-            2,
-            "each round should hit both submodules: {members:?}"
-        );
-        let cont: Vec<_> = continuations
-            .iter()
-            .filter(|n| n.dispatch_group == Some(*group))
-            .collect();
-        assert_eq!(cont.len(), 1, "each dispatch batch owes one continuation");
-        assert_eq!(cont[0].line, Some(default));
-        assert_eq!(cont[0].dispatch_origin, Some(default));
-        for child in members {
-            let line = queue
-                .line(child.line.unwrap())
-                .expect("split row has no line");
-            assert!(
-                line.is_baseline() && line.submodule,
-                "{} is not a submodule baseline",
-                line.name
-            );
-            assert_eq!(child.dispatch_origin, Some(default));
-            assert_ne!(
-                child.line,
-                Some(default),
-                "a split row stayed on the default line"
-            );
-        }
-    }
-
-    let round_one: Vec<_> = splits.iter().filter(|n| n.split_from == Some(id)).collect();
-    assert_eq!(
-        round_one.len(),
-        2,
-        "round one did not fan out from the human row"
-    );
-    let round_two: Vec<_> = splits
-        .iter()
-        .filter(|n| n.split_from == Some(moved))
-        .collect();
-    assert_eq!(
-        round_two.len(),
-        2,
-        "round two did not fan out from the next move"
-    );
-
-    // Only the default baseline ever originated a dispatch or a continuation.
-    for row in &nodes {
-        if let Some(origin) = row.dispatch_origin {
-            assert_eq!(
-                origin, default,
-                "a non-default line started a round: {row:?}"
-            );
-        }
-        if row.dispatch_continuation {
-            assert_eq!(
-                row.line,
-                Some(default),
-                "a continuation was hosted off default: {row:?}"
-            );
-        }
-    }
-}
-
-#[rstest]
-#[tokio::test]
-async fn given_a_settled_fan_out_without_a_next_offer_then_the_ping_pong_stops_after_one_continuation()
- {
-    let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
-    let queue = Queue::new();
-    let mut runner = runner(&queue, sup.root.path(), Scripted::text());
-    let (id, _) = queue.append("sync tokenizer with parser");
-    runner.run().await.unwrap();
-
-    let nodes = queue.all_nodes();
-    let splits: Vec<_> = nodes.iter().filter(|n| n.split_from == Some(id)).collect();
-    assert_eq!(splits.len(), 2, "the fan-out did not happen");
-    let continuations: Vec<_> = nodes.iter().filter(|n| n.dispatch_continuation).collect();
-    assert_eq!(
-        continuations.len(),
-        1,
-        "a continuation without a next offer must not spawn another round: {nodes:?}"
-    );
-    assert_eq!(continuations[0].state, NodeState::Done);
-    assert_eq!(continuations[0].line, Some(queue.default_line()));
-    assert!(
-        continuations[0].title.contains("next block"),
-        "the continuation must tell the model how to ask for another round: {}",
-        continuations[0].title
-    );
-    assert!(
-        queue.next_queued().is_none(),
-        "the ping-pong left queued work behind"
-    );
-}
-
 #[rstest]
 #[tokio::test]
 async fn given_a_split_child_whose_answer_names_both_submodules_when_it_settles_then_no_row_opens_after_it()
@@ -1200,64 +1009,12 @@ async fn given_a_split_child_whose_answer_names_both_submodules_when_it_settles_
         "a row was opened after a dispatch member"
     );
     assert!(
-        row.result.unwrap_or_default().contains("```next"),
-        "the member's move was taken out of an answer the coordinator still has to read"
+        row.result
+            .as_deref()
+            .is_some_and(|said| said.contains("tokenizer and parser")),
+        "the member's answer was lost while the coordinator still has to read it"
     );
 }
-
-#[rstest]
-#[tokio::test]
-async fn given_a_continuation_that_repeats_the_same_work_when_it_runs_then_the_offer_is_not_dispatched_again()
- {
-    let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
-    let queue = Queue::new();
-    let mut runner = runner(
-        &queue,
-        sup.root.path(),
-        Repeats {
-            calls: AtomicUsize::new(0),
-        },
-    );
-    let (_, _) = queue.append("sync tokenizer with parser");
-    let mut steps = 0;
-    while steps < 200 {
-        steps += 1;
-        if runner.step().await.unwrap().is_none() {
-            break;
-        }
-    }
-    let nodes = queue.all_nodes();
-    assert_eq!(
-        queue.next_queued(),
-        None,
-        "the chain did not drain inside {steps} steps: {} rows",
-        nodes.len()
-    );
-    for row in &nodes {
-        assert_eq!(row.state, NodeState::Done, "unsettled row: {row:?}");
-    }
-    let continuations: Vec<_> = nodes.iter().filter(|n| n.dispatch_continuation).collect();
-    assert_eq!(
-        continuations.len(),
-        1,
-        "the repeated move opened another round: {nodes:?}"
-    );
-    assert!(
-        continuations[0]
-            .notices
-            .iter()
-            .any(|said| said.contains("next move repeats work already in this chain")),
-        "the repeated move was not reported: {:?}",
-        continuations[0].notices
-    );
-    assert!(
-        nodes
-            .iter()
-            .all(|row| row.opened_after != Some(continuations[0].id)),
-        "the repeated move opened a row after the continuation: {nodes:?}"
-    );
-}
-
 #[rstest]
 #[tokio::test]
 async fn given_a_superproject_row_when_a_file_tool_writes_into_a_submodule_then_the_write_is_refused()

@@ -145,11 +145,6 @@ impl App {
             self.close_picture_picker();
             self.abandon_chord();
         }
-        if let Some(n) = move_key(key) {
-            self.abandon_chord();
-            self.take_move(n);
-            return;
-        }
         if key.modifiers.contains(KeyModifiers::CONTROL)
             && key.modifiers.contains(KeyModifiers::ALT)
             && key.code == KeyCode::Char('i')
@@ -960,102 +955,6 @@ impl App {
         }
     }
 
-    /// The moves the focused task's answer ends with, in the order it named
-    /// them: what the report draws on `M-1`..`M-3`.
-    ///
-    /// Read from the answer each time rather than kept in a field beside it: a
-    /// second copy of the same three sentences would go stale the moment the
-    /// task it belongs to changed, and `pearl_core::next::split` is the one
-    /// reading of the block, for the drawing and for the key.
-    /// Whether the focused task has an answer of its own: what a move has to be
-    /// taken from, and what a refusal is worth saying about.
-    pub(super) fn has_answer(&self) -> bool {
-        self.queue.with_focused_task_in(self.focus_scope(), |node| {
-            node.and_then(|n| n.result.as_ref()).is_some()
-        })
-    }
-
-    pub fn next_moves(&self) -> Vec<String> {
-        let answer = self.queue.with_focused_task_in(self.focus_scope(), |node| {
-            node.and_then(|n| n.result.clone())
-        });
-        match answer {
-            Some(answer) => pearl_core::next::split(&answer)
-                .1
-                .moves
-                .into_iter()
-                .map(|mv| mv.said)
-                .collect(),
-            None => Vec::new(),
-        }
-    }
-
-    /// `M-<number>`: take the move the answer offered on that key into the line
-    /// the human sends from.
-    ///
-    /// It is appended rather than sent, because the human decides what to do
-    /// with it: `⏎` sends it as it stands, the keys of the editor edit it, and
-    /// `␛` drops the whole line. Taking a move is the offer accepted, not the
-    /// request made -- a key that sent would take the one decision the human
-    /// asked to keep.
-    pub(super) fn take_move(&mut self, number: usize) {
-        let key = format!("{}{number}", crate::view::key_name(self.settings.keys()));
-        let moves = self.next_moves();
-        let Some(said) = moves.get(number - 1).cloned() else {
-            self.notice = Some(match (moves.is_empty(), self.has_answer()) {
-                (true, false) => {
-                    format!("nothing to take on {key}: the focused task has no answer yet")
-                }
-                (true, true) => {
-                    format!("nothing to take on {key}: this answer ended without naming any moves")
-                }
-                (false, _) => format!(
-                    "nothing on {key}: this answer named {} move{} ({})",
-                    moves.len(),
-                    if moves.len() == 1 { "" } else { "s" },
-                    (1..=moves.len())
-                        .map(|n| format!("{}{n}", crate::view::key_name(self.settings.keys())))
-                        .collect::<Vec<String>>()
-                        .join(" "),
-                ),
-            });
-            return;
-        };
-        let line = self.cursor_line();
-        match &mut self.mode {
-            Mode::Input(input) if takes_a_move(&input.kind) => {
-                let end = input.draft.len_chars();
-                input.draft.set_caret(end);
-                if !input.draft.text().trim().is_empty() {
-                    input.draft.break_line();
-                }
-                input.draft.insert(&said);
-                self.completion = None;
-                self.notice = Some(match input.focused {
-                    true => String::from(
-                        "the move is in the line after your words: ⏎ sends it, ␛ drops the line",
-                    ),
-                    false => String::from("the move is in the draft: ⏎ back to it, ␛ drops it"),
-                });
-            }
-            Mode::Input(_) => {
-                self.notice = Some(format!(
-                    "this line answers the surface, not the model: ␛ drops it, then {key} takes the move"
-                ));
-            }
-            Mode::Normal => {
-                let mut input = Input::new(InputKind::Append, said).on(line);
-                let end = input.draft.len_chars();
-                input.draft.set_caret(end);
-                self.mode = Mode::Input(input);
-                self.recenter = None;
-                self.notice = Some(String::from(
-                    "the move is in the line: ⏎ sends it, Tab takes the keys to the work",
-                ));
-            }
-        }
-    }
-
     /// Copy the focused task as the document a human would paste: its words,
     /// what the environment noted about it, and the answer -- without the round
     /// bills, which measure the work instead of being it, and without any of
@@ -1076,7 +975,7 @@ impl App {
             }
             if let Some(result) = &node.result {
                 doc.push('\n');
-                doc.push_str(pearl_core::next::split(result).0);
+                doc.push_str(result);
                 doc.push('\n');
             }
             Some(doc)

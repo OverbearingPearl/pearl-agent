@@ -203,4 +203,5 @@
 | 0204 | [Let a next block say whether its move is needed](0204-let-a-next-block-say-whether-its-move-is-needed.md) | Accepted. Amends |
 | 0205 | [Keep one spare row below the queue cursor while the list continues](0205-keep-one-spare-row-below-the-queue-cursor-while-the-list-continues.md) | Accepted. Amends [135](0135-why-the-list-window-is-fixed-and-rows-are-cached-one-at-a-time.md)'s |
 | 0206 | [Read the status row from the last minute's worst and default to cautious flow](0206-read-the-status-row-from-the-last-minute-s-worst-and-default-to-cautious-flow.md) | Accepted. Amends [186](0186-make-aggressive-run-without-a-human-and-let-a-oneshot-row-finish-inside-itself.md)'s |
+| 0207 | [Why the ceiling continues a row and an answer does not](0207-why-the-ceiling-continues-a-row-and-an-answer-does-not.md) | Accepted. Supersedes the next-block parts of |
 

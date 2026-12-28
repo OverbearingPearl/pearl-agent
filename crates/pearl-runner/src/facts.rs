@@ -284,23 +284,10 @@ fn established(node: &Node) -> String {
     let Some(result) = node.result.as_deref() else {
         return String::new();
     };
-    let (words, offer) = pearl_core::next::split(result);
     let mut parts = Vec::new();
-    let tail = last_line(words);
+    let tail = last_line(result);
     if !tail.is_empty() {
         parts.push(format!("established: {}", clip_one_line(&tail, 140)));
-    }
-    let left = offer.left.trim();
-    if !left.is_empty() {
-        parts.push(format!("left: {}", clip_one_line(left, 100)));
-    }
-    if let Some(next) = offer
-        .moves
-        .first()
-        .map(|mv| mv.said.trim())
-        .filter(|said| !said.is_empty())
-    {
-        parts.push(format!("next: {}", clip_one_line(next, 100)));
     }
     if parts.is_empty() {
         String::new()
@@ -416,9 +403,7 @@ mod tests {
     fn given_a_finished_row_then_the_handover_names_what_it_changed_and_established() {
         let node = finished(
             "fix the parser",
-            Some(
-                "I traced the read path.\nConclusion: the piped sed range was missed.\n\n```next\nleft: the parser still drops a piped range\nfix: parse the whole pipeline\ncheck: run make test\n```",
-            ),
+            Some("I traced the read path.\nConclusion: the piped sed range was missed."),
         );
         let line = handover(&node, None);
         assert!(
@@ -433,14 +418,6 @@ mod tests {
         assert!(
             line.contains("established: Conclusion: the piped sed range was missed."),
             "the handover did not carry what the row established: {line}"
-        );
-        assert!(
-            line.contains("left: the parser still drops a piped range"),
-            "the handover did not carry the gap the next row must not redo: {line}"
-        );
-        assert!(
-            line.contains("next: parse the whole pipeline"),
-            "the handover did not carry the first move: {line}"
         );
         assert!(!line.contains('\n'), "a handover is one line: {line}");
         assert_eq!(

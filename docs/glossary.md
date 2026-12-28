@@ -180,14 +180,14 @@ before the list paints (ADR 174).
 
 ### Flow mode
 
-`cautious` (default) halves the round budgets to 16, leaves every move as an
-offer, and waits for the human to answer questions. `aggressive` allows up to
-32 rounds per row, asks the model to conclude from round 16, and runs without
-a human: it answers its own `ask` and `request_image` calls, and its status
-line tells the model not to hand a decision back. An ordinary answer's first
-`next` move opens the row after it on the same line, so the loop keeps moving
-without a key; a move that repeats work already in the chain stays an offer
-(ADR 201). Neither
+`cautious` (default) halves the round budgets to 16, stops a row at its
+ceiling and leaves the line to the human, and waits for the human to answer
+questions. `aggressive` allows up to 32 rounds per row, asks the model to
+conclude from round 16, and runs without a human: it answers its own `ask` and
+`request_image` calls, and its status line tells the model not to hand a
+decision back. A row cut off by its round ceiling opens the row after it on
+the same line by itself, within a chain budget of 64 rounds and 400,000
+uplink tokens (ADR 207). Neither
 changes where a task lands: the line under the cursor is the line that takes
 it. Set with `:mode aggressive|cautious`, saved with the other knobs. A oneshot
 row is fixed to the aggressive pace but settles inside itself, opening no rows
@@ -224,13 +224,11 @@ and every other direction is allowed (ADR 201). Every dispatched row carries a
 of lines the work has passed through. When every member of a batch has
 settled, the origin line opens one **continuation** row that reads the member
 answers (ADRs 192, 199). The continuation is keyed by the batch, carries the
-union of the members' lineages, and never auto-routes by title; if its answer
-ends with a `next` move, that move opens an ordinary row on the origin line
-and the cycle repeats -- a **ping-pong**. A dispatch batch member never opens
-a row from its own `next` move: the coordinator owns the next round (ADR 189).
-The chain is guarded by provenance, not by a numeric cap: a move that repeats
-work already in the chain stays an offer, and a dispatch onto a line the chain
-has already visited is a structural no-op (ADR 201). A continuation reads each
+union of the members' lineages, and never auto-routes by title. A dispatch
+batch member never opens a row: the coordinator owns the next round (ADR
+189), and a dispatch onto a line the chain has already visited is a
+structural no-op (ADR 201). A coordinator row cut off by its ceiling is
+continued by the same ceiling rule as any aggressive row (ADR 207). A continuation reads each
 member's own row and not the member line's earlier history, and its title
 commits pointers on its own line and never writes inside another line (ADR
 194). A merge row is a git merge hosted on the target baseline, not a dispatch
@@ -317,16 +315,15 @@ nothing, because there are no words to keep and no row to come back to. A
 question waiting for an answer is the one line that stays: the line is the
 whole of the question, so a draft holding it is a draft with something in it.
 
-### Move
+### Continuation
 
-One of up to three next steps a model offers at the end of its answer, in the
-fenced `next` block the ground asks for: its answer is the words without that
-block, its moves are the block's lines with their markers taken off. `M-1`,
-`M-2`, `M-3` -- a digit under `Alt`; the bare digit is the layout -- puts that
-sentence in the line the human sends from, which is the whole of the offer:
-taking a move is not sending it, and `⏎`, the editor's keys and `Esc` are still
-the human's. An answer with no block is an answer, and a move nobody offers
-costs a notice, not a broken key.
+A row the runner opens after a row was cut off by its round ceiling. An
+aggressive row at its ceiling opens the next row on the same line by itself,
+titled `round ceiling N reached; the next row on this line continues the work`; a cautious row stops
+at the ceiling and leaves the line to the human. A chain of continuation rows
+is capped at 64 rounds and 400,000 uplink tokens across the chain, past which
+the cut row completes and no further row opens (ADR 207). There is no block to
+read in an answer and no move key: an answer is the whole answer.
 
 ### Request
 

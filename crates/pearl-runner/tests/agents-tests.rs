@@ -88,8 +88,8 @@ gwt! {
             "the language rule replaced the answer ending: {words}"
         );
         assert!(
-            words.contains("The fence tag, `left:`, `need:` and the kinds stay as written there"),
-            "the language rule can translate the words a reader matches: {words}"
+            !words.contains("```next"),
+            "the statement still promises a next block that no longer exists: {words}"
         );
         assert!(
             words.contains("Keep that reply to a few sentences"),
@@ -100,18 +100,8 @@ gwt! {
             "the statement cites a standard the model may not know: {words}"
         );
         assert!(
-            words.contains("the last thing in the answer is a ```next block"),
-            "the answer is not told the block comes after the reply: {words}"
-        );
-        assert!(
-            words.contains("Nothing follows the block but blank lines"),
-            "the answer is not told that prose after the block loses its keys: {words}"
-        );
-        let reply = words.find("Write a reply that calls no tool").unwrap();
-        let block = words.find("the last thing in the answer is a ```next block").unwrap();
-        assert!(
-            reply < block,
-            "the reply rule still follows the block rule, so both read as last: {words}"
+            words.contains("A row cut off by its round limit is continued on the same line"),
+            "the answer is not told the runner continues a cut-off row: {words}"
         );
     }
 }
