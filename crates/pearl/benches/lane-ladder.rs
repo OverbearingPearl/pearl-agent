@@ -12,6 +12,14 @@
 //! the reading kept is the middle pass, not the best one, and the two passes on
 //! either side of it are printed. A ladder whose passes disagree by more than
 //! the gap it is judged against has not measured anything yet.
+//!
+//! Each rung walks one pass that is thrown away before its measured ones: the
+//! first walk of a rung builds the repo and the worktrees, starts the runner
+//! and touches that lane count's pages for the first time, and it showed up as
+//! the one-line rung's first pass at 0.053–0.063 ms against 0.037 ms after. A
+//! whole warm-up ladder before the run was tried first and did not remove it:
+//! the cost is per rung, not per process. The discarded passes print with a `#`
+//! so what was dropped stays visible.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,6 +50,15 @@ const SOLO_REPEATS: usize = 3;
 /// The spread a fleet rung has to come in under before its median is read as
 /// the number a budget can be set against.
 const SPREAD_TARGET_PCT: f64 = 15.0;
+
+/// Walk one unmeasured ladder first, unless `LANE_LADDER_WARMUP=0` says the
+/// run is too short to pay for it.
+fn warmup_enabled() -> bool {
+    std::env::var("LANE_LADDER_WARMUP")
+        .ok()
+        .map(|v| v.trim() != "0")
+        .unwrap_or(true)
+}
 
 /// Frames sampled while the lanes are in flight, capped so a stalled run ends.
 const FRAMES: usize = 400;
@@ -79,21 +96,32 @@ fn main() {
         "# lane ladder: host={} cores={cores} frames={FRAMES} repeats={repeats}",
         std::env::consts::OS
     );
-    println!(
-        "{:<6} {:>10} {:>10} {:>10} {:>10} {:>10} {:>8} {:>5}",
-        "lanes", "frame_p50", "frame_p99", "key_p50", "key_p99", "rss_mb", "threads", "ran"
-    );
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(cores)
         .enable_all()
         .build()
         .expect("runtime");
+    println!(
+        "{:<6} {:>10} {:>10} {:>10} {:>10} {:>10} {:>8} {:>5}",
+        "lanes", "frame_p50", "frame_p99", "key_p50", "key_p99", "rss_mb", "threads", "ran"
+    );
     let mut readings = Vec::new();
     for pass in 0..repeats {
         for lanes in LANES {
             let want = passes_for(lanes, repeats);
             if pass >= want {
                 continue;
+            }
+            // The rung's own cold pass: measured, printed and dropped, so the
+            // first pass a budget is compared against is already warm.
+            if pass == 0 && warmup_enabled() {
+                eprintln!("warmup, lanes {lanes}");
+                let r = measure(rt.handle(), lanes);
+                println!(
+                    "# warmup lanes {lanes} frame_p99 {:.3} ms key_p99 {:.3} ms (discarded)",
+                    ms(r.frame_p99),
+                    ms(r.key_p99)
+                );
             }
             eprintln!("pass {}/{want}, lanes {lanes}", pass + 1);
             readings.push(measure(rt.handle(), lanes));
