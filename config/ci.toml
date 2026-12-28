@@ -32,7 +32,11 @@ directories = ["crates"]
 window = 4
 large = 300
 shown = 20
-skip = ["^//", "^use ", "^#\\["]
+# The suite's own table (ci/config.toml) skips block comment lines as well as
+# `//` ones, and this table is deep-merged over it: a list set here replaces the
+# suite's list rather than adding to it, so the two block-comment patterns have
+# to be repeated or `make size` counts every line of a `/* ... */` header.
+skip = ["^//", "^/\\*", "^\\*", "^use ", "^#\\["]
 
 [coverage]
 directories = ["crates"]

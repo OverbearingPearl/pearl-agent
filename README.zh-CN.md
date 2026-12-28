@@ -376,6 +376,7 @@ core 之下。`pearl-instructions` 读取树为其中的工作携带的 `AGENTS.
 | [docs/glossary.md](docs/glossary.md) | 本设计使用的词汇 |
 | [docs/roadmap.md](docs/roadmap.md) | 承诺，以及用来证明承诺的验收 |
 | [docs/perf.md](docs/perf.md) | 度量方法、命令与减半目标 |
+| [docs/ci-upstream.md](docs/ci-upstream.md) | 共享 `ci/` 套件里本仓库绕过的缺陷 |
 | [docs/decisions/decisions.md](docs/decisions/decisions.md) | 已定下的决策 |
 | [AGENTS.md](AGENTS.md) | 项目事实与必须遵守的约束 |
 

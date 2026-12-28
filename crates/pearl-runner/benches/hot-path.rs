@@ -14,6 +14,13 @@ use pearl_log::{Entry, Role};
 /// Iterations per measurement: enough for a stable mean on a quiet machine.
 const ROUNDS: u32 = 200;
 
+/// Passes over each path. One pass of 200 rounds was not enough: the same
+/// `queue_place_request` read 329, 348, 372, 474 and 618.5 ns on one machine,
+/// and 618.5 is what a single pass reported against a 580.8 ceiling. The rungs
+/// of the lane ladder had the same problem and were given the same treatment --
+/// several passes, a discarded first one, and the median reported.
+const PASSES: usize = 5;
+
 fn main() {
     let history = history(400);
     report("runner_replay_history", || {
@@ -58,18 +65,38 @@ fn history(rounds: usize) -> Vec<Entry> {
     entries
 }
 
-/// Time `body` `ROUNDS` times after a warmup, write the mean in nanoseconds
-/// where `ci/run-perf.sh` looks for it, and print the reading.
+/// Time `body` [`PASSES`] times of [`ROUNDS`] iterations, discard the first
+/// pass (the cold one: pages, allocator, the first touch of the plan), write
+/// the median pass where `ci/run-perf.sh` looks for it, and print the reading
+/// with the band the passes spanned.
 fn report(name: &str, mut body: impl FnMut()) {
-    for _ in 0..20 {
-        body();
+    let mut passes: Vec<f64> = Vec::with_capacity(PASSES);
+    for pass in 0..PASSES {
+        for _ in 0..20 {
+            body();
+        }
+        let started = Instant::now();
+        for _ in 0..ROUNDS {
+            body();
+        }
+        let reading = started.elapsed().as_nanos() as f64 / f64::from(ROUNDS);
+        if pass == 0 {
+            eprintln!("# warmup {name:<32} {reading:>12.1} ns (discarded)");
+            continue;
+        }
+        passes.push(reading);
     }
-    let started = Instant::now();
-    for _ in 0..ROUNDS {
-        body();
-    }
-    let mean = started.elapsed().as_nanos() as f64 / f64::from(ROUNDS);
-    println!("{name:<32} {mean:>12.1} ns");
+    let mut sorted = passes.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).expect("timings are finite"));
+    let mean = sorted[sorted.len() / 2];
+    let spread = (sorted[sorted.len() - 1] - sorted[0]) / 2.0 / mean * 100.0;
+    let band = if spread <= 15.0 { "tight" } else { "wide" };
+    let raw = passes
+        .iter()
+        .map(|ns| format!("{ns:.1}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    println!("{name:<32} {mean:>12.1} ns  ±{spread:.0}% {band}  passes [{raw}]");
     let dir = workspace_root()
         .join("target/criterion")
         .join(name)
