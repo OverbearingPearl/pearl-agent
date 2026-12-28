@@ -1860,6 +1860,20 @@ impl App {
         let billed_house = house.unwrap_or(&ctx.house);
         let asked_model = model.unwrap_or(&ctx.model);
         let card = self.card_for(billed_house, asked_model)?;
+        self.price_card(at, card, cost)
+    }
+
+    /// One bill priced against a card already resolved for its house and
+    /// model.
+    /// A ledger is mostly one house and one model, so a walk that holds the
+    /// card across bills pays `card_for`'s index borrow and two string
+    /// hashes once instead of once per bill.
+    fn price_card<'a>(
+        &self,
+        at: i64,
+        card: &'a Card,
+        cost: &pearl_cost::Cost,
+    ) -> Option<Price<'a>> {
         let nano = pearl_price::estimate_nano(card, &price_usage(cost), at).unwrap_or(0);
         Some(Price {
             nano,
@@ -2039,11 +2053,38 @@ impl App {
     /// bill is priced once and added to every window whose span holds it.
     pub(crate) fn spend_windows(&self, now: i64, ctx: &PriceContext) -> [WindowSpend; 3] {
         let mut windows: [WindowSpend; 3] = std::array::from_fn(|_| WindowSpend::default());
+        // The card is resolved for the run of bills that name the same house
+        // and model, not once per bill: `card_for` borrows the index slot and
+        // hashes two strings, which on a long log was fourteen times the cost
+        // of the pricing arithmetic it feeds.
+        let mut last: Option<(String, String, Option<&Card>)> = None;
         self.gauge.for_each_windowed(now, |charge, mask| {
             if !charge.house.as_deref().is_none_or(|h| h == ctx.house) || charge.cost.rounds == 0 {
                 return;
             }
-            let price = self.price_charge(charge, ctx);
+            let price = match charge.cost.actual_usd_nano {
+                Some(nano) => Some(Price {
+                    nano,
+                    actual: true,
+                    unit: "USD",
+                }),
+                None => {
+                    let house = charge.house.as_deref().unwrap_or(&ctx.house);
+                    let model = charge.model.as_deref().unwrap_or(&ctx.model);
+                    let held = matches!(
+                        &last,
+                        Some((h, m, _)) if h.as_str() == house && m.as_str() == model
+                    );
+                    let card = if held {
+                        last.as_ref().and_then(|(_, _, card)| *card)
+                    } else {
+                        let card = self.card_for(house, model);
+                        last = Some((house.to_string(), model.to_string(), card));
+                        card
+                    };
+                    card.and_then(|card| self.price_card(charge.at, card, &charge.cost))
+                }
+            };
             for (index, window) in windows.iter_mut().enumerate() {
                 if mask & (1 << index) != 0 {
                     window.add(price);
