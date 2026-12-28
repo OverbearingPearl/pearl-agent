@@ -367,8 +367,7 @@ whole. Computed, never stored in place of the log it projects (ADR 7).
 ### Round mark
 
 The line the loop adds to a tool answer about the round rather than the tool:
-`[round 12]`, so the model can count what it has spent; one nudge after three
-rounds in a row that each asked for a single call; and
+`[round 12]`, so the model can count what it has spent; and
 `[unchanged since round 9]` for a file read again unaltered while the first copy
 is still whole in the window. It travels on the wire only -- the log keeps the
 answer as the tool gave it, so a replay does not inherit the loop's voice

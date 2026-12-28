@@ -1571,3 +1571,21 @@ Measured on this tip: `make size` 151 files / 62,165 significant lines (was
 skipped in 14.696 s with `cargo nextest`; `make lint` 0 warnings with
 `surface_feed_publish` over its ceiling on this host as before and every other
 budget under its own.
+
+### The single-call nudge mechanism dropped out of `step_task`
+
+`step_task` carried a second bounded counter — `single_calls`, incremented on
+every round that asked for exactly one tool call and reset otherwise — plus a
+`single_reminder` string, a `total_outputs` local and the `index + 1 ==
+total_outputs` check that existed only to append it to the last tool answer.
+Nothing but that nudge read any of them: no test asserts the reminder, no row
+records it, and `docs/glossary.md`'s "Round mark" entry was its only description.
+The counter, the reminder string and the positional tail are gone, the tool
+answer loop loses its `enumerate()`, and the glossary entry keeps the two
+marks that still exist.
+
+Measured on this tip: `make size` 151 files / 62,158 significant lines (was
+151 / 62,179) with `runner.rs` 3,362 (was 3,383). `make test` 1,067 passed / 0
+skipped in 13.851 s with `cargo nextest`; `make lint` 0 warnings with
+`surface_feed_publish` over its ceiling on this host as before and every other
+budget under its own.

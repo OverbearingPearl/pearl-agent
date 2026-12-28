@@ -2073,7 +2073,6 @@ impl<P: Provider + Sync> Runner<P> {
 
         let mut rounds = 0;
         let mut taught = false;
-        let mut single_calls = 0usize;
         // How many times this row has already nudged the model to name a
         // concrete move after a `next` block left one out. Bounded so a model
         // that keeps answering with prose still hands the row back.
@@ -2501,21 +2500,6 @@ impl<P: Provider + Sync> Runner<P> {
                                 ChatMessage::tool_result(call.id.clone(), said).with_images(parts),
                             );
                         }
-                        let single_reminder = if asked.len() == 1 {
-                            single_calls += 1;
-                            if single_calls == 3 {
-                                single_calls = 0;
-                                Some(String::from(
-                                    "three rounds in a row each asked for one call; calls you already know you need belong in one message",
-                                ))
-                            } else {
-                                None
-                            }
-                        } else {
-                            single_calls = 0;
-                            None
-                        };
-                        let total_outputs = outputs.len();
                         if let Some(outcome) =
                             asked
                                 .iter()
@@ -2529,7 +2513,7 @@ impl<P: Provider + Sync> Runner<P> {
                         {
                             self.queue.mark_round(id, outcome);
                         }
-                        for (index, ((at, args), output)) in asked.iter().zip(outputs).enumerate() {
+                        for ((at, args), output) in asked.iter().zip(outputs) {
                             let call = &completion.tool_calls[*at];
                             if let Some(notice) = output.notice.clone() {
                                 let _ = self.noticed(id, rounds, notice);
@@ -2635,11 +2619,6 @@ impl<P: Provider + Sync> Runner<P> {
                                 && let Some(nudge) = sed_nudge
                             {
                                 notes.push(nudge);
-                            }
-                            if index + 1 == total_outputs
-                                && let Some(reminder) = &single_reminder
-                            {
-                                notes.push(reminder.clone());
                             }
                             let seq = self
                                 .store
