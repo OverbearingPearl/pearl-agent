@@ -127,14 +127,20 @@ const RETRY_DELAYS_MS: [u64; 3] = [500, 1_000, 2_000];
 /// longer row (ADR 209).
 const ROUND_SOFT: usize = 8;
 const ROUND_HARD: usize = 16;
-/// Rounds and uplink tokens one chain of continuation rows may spend before
-/// it stops opening another row. It is the only fuse on a chain: a row opens
-/// its successor when it is cut off by its round ceiling, and the budget is
-/// what keeps that from running forever. A 16-round row pays about 30k uplink
-/// tokens a round, so a full two-row chain (32 rounds) fits in 1M; the token
-/// cap catches an unusually fat row sooner.
-const CHAIN_ROUNDS: usize = 32;
-const CHAIN_UP: u64 = 1_000_000;
+/// How many rows of one chain may leave no work behind -- no commit and no
+/// changed path -- before the chain stops opening rows. Progress is the gate
+/// a continuation passes, not a round total: a chain that keeps its hands on
+/// the tree runs on like a yolo loop, and a row that spends its rounds reading
+/// and changing nothing is work the model found for itself, so the chain ends
+/// there instead of spending another row on it.
+const CHAIN_STALLED: usize = 2;
+/// The most rows one chain may open whatever it leaves behind: the last fuse
+/// behind the stall rule and the token cap, so no run is unbounded.
+const CHAIN_ROWS: usize = 12;
+/// Uplink tokens one chain may spend before it stops opening rows. A 16-round
+/// row pays about 30k uplink tokens a round -- 480k a row -- so 4M is about
+/// eight rows of real work; the cap catches a fat row sooner.
+const CHAIN_UP: u64 = 4_000_000;
 /// The rung a commit row runs at, whatever the launch set: the model has one
 /// tool call to make and nothing to reason about, and at `high` every round
 /// of a hand-off row spent around seven hundred thinking tokens working out
@@ -765,14 +771,15 @@ impl<P: Provider + Sync> Runner<P> {
             .unwrap_or_else(|| self.settings.model())
     }
 
-    /// The thinking rung this row sends. A oneshot row's own word, when it
-    /// has one, wins over the status bar; `auto` -- no word on the wire -- is
-    /// spelled as the absence of a rung, so `None` here means auto.
-    /// Rounds and uplink tokens the continuation chain `id` stands in already
-    /// spent: the row itself and every row it was opened after.
-    fn chain_spent(&self, id: NodeId) -> (usize, u64) {
+    /// What the continuation chain `id` stands in already spent: how many rows
+    /// it holds, the rounds and uplink tokens they cost, and how many rows at
+    /// its end left no work behind. The walk runs from the newest row back, so
+    /// the trailing stall run is what the last row's account reads.
+    fn chain_spent(&self, id: NodeId) -> (usize, usize, u64, usize) {
+        let mut rows = 0usize;
         let mut rounds = 0usize;
         let mut up = 0u64;
+        let mut stalled = 0usize;
         let mut seen = std::collections::HashSet::new();
         let mut at = Some(id);
         while let Some(node_id) = at {
@@ -782,13 +789,41 @@ impl<P: Provider + Sync> Runner<P> {
             let Some(node) = self.queue.get(node_id) else {
                 break;
             };
+            rows += 1;
             rounds = rounds.saturating_add(node.bills.len());
             up = up.saturating_add(u64::from(node.cost.up));
+            let progress = if node_id == id {
+                self.row_progress(id)
+            } else {
+                node.commits.unwrap_or(0) > 0 || node.changed.unwrap_or(0) > 0
+            };
+            if progress {
+                stalled = 0;
+            } else {
+                stalled += 1;
+            }
             at = node.opened_after;
         }
-        (rounds, up)
+        (rows, rounds, up, stalled)
     }
 
+    /// Whether a row left work behind: a commit it made or a path it wrote.
+    /// The live tool state answers for the row being settled, before its own
+    /// end has recorded those facts on the node.
+    fn row_progress(&self, id: NodeId) -> bool {
+        let tool = |t: &crate::tools::ToolRegistry| {
+            t.commits_of(&id.to_string()).is_some() || !t.paths_of(&id.to_string()).is_empty()
+        };
+        self.tools.as_ref().is_some_and(tool)
+            || self
+                .queue
+                .get(id)
+                .is_some_and(|n| n.commits.unwrap_or(0) > 0 || n.changed.unwrap_or(0) > 0)
+    }
+
+    /// The thinking rung this row sends. A oneshot row's own word, when it
+    /// has one, wins over the status bar; `auto` -- no word on the wire -- is
+    /// spelled as the absence of a rung, so `None` here means auto.
     fn row_effort(&self, commit_row: bool) -> Option<pearl_settings::Effort> {
         match self.row_oneshot.as_ref().and_then(|o| o.effort.as_deref()) {
             Some(word) => pearl_settings::Effort::parse(word),
@@ -2882,8 +2917,8 @@ impl<P: Provider + Sync> Runner<P> {
             // did not do. The blocked row runs next regardless.
             let commit_row = self.is_commit_handoff(id);
             if hit_ceiling && aggressive && !batch_member && !commit_row {
-                let (chain_rounds, chain_up) = self.chain_spent(id);
-                if chain_rounds < CHAIN_ROUNDS && chain_up < CHAIN_UP {
+                let (chain_rows, chain_rounds, chain_up, stalled) = self.chain_spent(id);
+                if chain_rows < CHAIN_ROWS && chain_up < CHAIN_UP && stalled < CHAIN_STALLED {
                     let title = format!(
                         "Continue \"{}\" after it reached its round limit",
                         self.queue
@@ -2904,7 +2939,7 @@ impl<P: Provider + Sync> Runner<P> {
                         id,
                         rounds,
                         format!(
-                            "chain budget spent ({chain_rounds} rounds, {} up tokens); no further row opens",
+                            "chain budget spent ({chain_rows} rows, {chain_rounds} rounds, {stalled} with no new work, {} up tokens); no further row opens",
                             pearl_cost::tokens(chain_up.min(u64::from(u32::MAX)) as u32)
                         ),
                     );

@@ -621,13 +621,13 @@ async fn given_an_aggressive_row_at_a_realistic_size_when_it_hits_its_ceiling_th
     );
 }
 
-/// The uplink token budget is a second fuse: a fat row (80k tokens a round)
-/// spends the whole token cap in its own 16 rounds, so no continuation opens
-/// and a chain of expensive rows cannot run on and on.
+/// The uplink token budget is a second fuse: a fat row (260k tokens a round)
+/// spends the whole 4M token cap in its own 16 rounds, so no continuation
+/// opens and a chain of expensive rows cannot run on and on.
 #[tokio::test]
 async fn given_a_fat_aggressive_chain_when_its_uplink_budget_is_spent_then_no_further_row_opens() {
     let dir = TempDir::new().unwrap();
-    let provider = AlwaysReads::billing(80_000, 75_000, None);
+    let provider = AlwaysReads::billing(260_000, 250_000, None);
     let mut a = runner(&dir, provider, Flow::Aggressive);
     let _ = a.queue.append("do expensive work forever");
 
