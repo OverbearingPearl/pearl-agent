@@ -66,6 +66,35 @@ pub fn display_path(path: &std::path::Path) -> String {
     display(&path.to_string_lossy()).into_owned()
 }
 
+/// The key two workspace-relative names share, for comparing what git
+/// reported with the name a tool call or an answer wrote: a leading `./`
+/// goes, and on Windows the separators fold to `/` and the case folds with
+/// them. On Unix the text is its own key -- case and backslash are part of
+/// the name. One home for the rule `pearl-runner` and `carry` each wrote.
+pub fn relative(value: &str) -> String {
+    let value = value.trim_start_matches("./");
+    #[cfg(windows)]
+    {
+        plain(value).replace('\\', "/").to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        value.to_string()
+    }
+}
+
+/// The components of a path a mention may name, in the platform's spelling:
+/// `/`-separated, empty parts and `.` dropped, and on Windows the case and
+/// separator folds of `key` applied. On Unix `/` is the only separator and
+/// case stays, so a backslash is part of a name.
+pub fn parts(text: &str) -> Vec<String> {
+    relative(text)
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .map(str::to_string)
+        .collect()
+}
+
 /// Drop trailing directory separators from a git-reported path. On Unix a
 /// trailing backslash is an ordinary character in a filename and stays.
 pub fn trim_separators(path: &str) -> &str {
@@ -186,7 +215,7 @@ pub(crate) fn same_canonical(a: &std::path::Path, b: &std::path::Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{key, plain};
+    use super::{key, parts, plain, relative};
 
     #[test]
     fn a_trailing_separator_is_not_part_of_the_name() {
@@ -205,6 +234,31 @@ mod tests {
         assert_eq!(plain(r"\\?\UNC\server\share\work"), r"\\server\share\work");
         assert_eq!(plain(r"C:\Users\Ada"), r"C:\Users\Ada");
         assert_eq!(plain("/tmp/work"), "/tmp/work");
+    }
+
+    #[test]
+    fn a_relative_name_drops_a_leading_dot_and_keeps_its_parts() {
+        assert_eq!(relative("./a/b"), "a/b");
+        assert_eq!(parts("./a/b"), ["a", "b"]);
+        assert_eq!(parts("/work/repo/"), ["work", "repo"]);
+        assert_eq!(parts("/"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn unix_relative_keys_keep_case_and_backslashes_distinct() {
+        assert_eq!(relative("Crates/a"), "Crates/a");
+        assert_ne!(parts("a\\b"), parts("a/b"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_relative_keys_fold_case_slashes_and_extended_prefixes() {
+        assert_eq!(relative("Vendor\\Sub\\x.rs"), "vendor/sub/x.rs");
+        assert_eq!(relative(r"\\?\C:\Work\Src\Main.rs"), "c:/work/src/main.rs");
+        assert_eq!(
+            parts(r"\?\C:\Work\Src\Main.rs"),
+            ["c:", "work", "src", "main.rs"]
+        );
     }
 
     #[cfg(windows)]

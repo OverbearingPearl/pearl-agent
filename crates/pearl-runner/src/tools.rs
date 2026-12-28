@@ -524,8 +524,12 @@ impl ToolRegistry {
         if path.is_empty() {
             return;
         }
-        let key = relative_key(&path);
-        if !self.touched.iter().any(|seen| relative_key(seen) == key) {
+        let key = pearl_core::paths::relative(&path);
+        if !self
+            .touched
+            .iter()
+            .any(|seen| pearl_core::paths::relative(seen) == key)
+        {
             self.touched.push(path);
         }
     }
@@ -1176,26 +1180,10 @@ fn commit_about(root: &Path) -> String {
     base
 }
 
-/// The spelling two workspace-relative names share: forward slashes, and on
-/// Windows the case the filesystem folds.
-fn relative_key(value: &str) -> String {
-    let value = value.trim_start_matches("./");
-    #[cfg(windows)]
-    {
-        pearl_core::paths::plain(value)
-            .replace('\\', "/")
-            .to_lowercase()
-    }
-    #[cfg(not(windows))]
-    {
-        value.to_string()
-    }
-}
-
 /// Whether `path` names `base` or lies below it, on the platform's spelling.
 fn is_or_under(path: &str, base: &str) -> bool {
-    let path = relative_key(path);
-    let base = relative_key(base);
+    let path = pearl_core::paths::relative(path);
+    let base = pearl_core::paths::relative(base);
     path == base
         || path
             .strip_prefix(&base)
@@ -1205,8 +1193,8 @@ fn is_or_under(path: &str, base: &str) -> bool {
 /// Whether a path a row naming (relative, or absolute under a root) is the
 /// repository-relative path git reported: equal, or a trailing path segment.
 pub(crate) fn path_matches(own: &str, path: &str) -> bool {
-    let own = relative_key(own);
-    let path = relative_key(path);
+    let own = pearl_core::paths::relative(own);
+    let path = pearl_core::paths::relative(path);
     own == path
         || own
             .strip_suffix(&path)
@@ -1361,12 +1349,6 @@ mod tests {
     #[test]
     fn windows_submodule_and_touch_keys_fold_case_and_slashes() {
         assert!(is_or_under("Vendor\\Sub\\src\\lib.rs", "vendor/sub"));
-        assert_eq!(relative_key("Vendor\\Sub\\x.rs"), "vendor/sub/x.rs");
-        assert_eq!(relative_key("./a/b"), "a/b");
-        assert_eq!(
-            relative_key(r"\\?\C:\Work\Src\Main.rs"),
-            "c:/work/src/main.rs"
-        );
         assert!(same_path(
             Path::new(r"\\?\C:\Work\Repo"),
             Path::new(r"c:/work/repo/")
@@ -1381,13 +1363,6 @@ mod tests {
         let script = capture.write_script("echo one\necho two").unwrap();
         let written = std::fs::read_to_string(script).unwrap();
         assert!(written.contains("echo one\r\necho two\r\n"), "{written:?}");
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    #[test]
-    fn unix_keys_keep_case_and_backslashes_distinct() {
-        assert_ne!(relative_key("Crates/A"), relative_key("crates/a"));
-        assert_ne!(relative_key("a\\b"), relative_key("a/b"));
     }
 
     #[cfg(not(target_os = "windows"))]

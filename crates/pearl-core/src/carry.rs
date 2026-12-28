@@ -123,11 +123,11 @@ struct Token<'a> {
 /// do: the whole path, or the shortest suffix of it the token starts with.
 /// Baselines have no worktree and are never carrier targets.
 fn lands(token: &Token<'_>, line: &Line) -> Option<usize> {
-    let path = parts(line.worktree_path()?);
+    let path = crate::paths::parts(line.worktree_path()?);
     if path.is_empty() {
         return None;
     }
-    let parts = parts(token.text);
+    let parts = crate::paths::parts(token.text);
     if parts.is_empty() {
         return None;
     }
@@ -150,37 +150,12 @@ fn lands(token: &Token<'_>, line: &Line) -> Option<usize> {
     None
 }
 
-/// The components of a path a mention may name, with the platform's spelling
-/// rules applied. On Unix `/` is the only separator and case is part of the
-/// name; on Windows both separators count, case folds and `\\?\` is dropped,
-/// because that is how the same place can be written in an answer.
-fn parts(text: &str) -> Vec<String> {
-    #[cfg(windows)]
-    {
-        crate::paths::key(text)
-            .split('\\')
-            .filter(|part| !part.is_empty() && *part != ".")
-            .map(str::to_string)
-            .collect()
-    }
-    #[cfg(not(windows))]
-    {
-        text.trim_start_matches("./")
-            .trim_start_matches('/')
-            .trim_end_matches('/')
-            .split('/')
-            .filter(|part| !part.is_empty())
-            .map(str::to_string)
-            .collect()
-    }
-}
-
 /// Whether `outer` reads as the same path with more of it said.
 fn under(outer: &str, inner: &str) -> bool {
     #[cfg(windows)]
     {
-        let outer = parts(outer);
-        let inner = parts(inner);
+        let outer = crate::paths::parts(outer);
+        let inner = crate::paths::parts(inner);
         !inner.is_empty() && outer.len() > inner.len() && outer.starts_with(&inner)
     }
     #[cfg(not(windows))]

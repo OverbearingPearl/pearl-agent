@@ -897,3 +897,30 @@ platforms.
 
 `make test` reads 1,047 passed / 0 skipped in 13.4 s, `make lint` is 0
 warnings with every perf budget under its ceiling.
+
+### One relative-name key for the runner and carry
+
+`pearl_core::paths` now owns the workspace-relative key as well: `relative`
+(drop a leading `./`; on Windows the `\\?\` prefix, the separators and the
+case fold through `plain`) and `parts` (the path split into its components
+under that same key, with empty parts and `.` dropped). `pearl-runner`'s
+`relative_key` is deleted -- `is_or_under`, `path_matches` and `touch` call
+`pearl_core::paths::relative` directly -- and `pearl-core::carry`'s own
+platform-split `parts` is gone, `lands` and `under` reading
+`pearl_core::paths::parts`. The key tests that lived only in `pearl-runner`
+moved into `pearl-core/src/paths.rs`, so the Unix and Windows halves are
+covered from one file.
+
+| reading | `ca47ef92` | now |
+| --- | --- | --- |
+| `make size` files / significant lines | 144 / 61,686 | 144 / 61,687 |
+| `crates/pearl-core/src/paths.rs` | 220 | 271 |
+| `crates/pearl-core/src/carry.rs` | 280 | 255 |
+| `crates/pearl-runner/src/tools.rs` | 1,406 | 1,381 |
+
+The fold is one rule in one file rather than a net cut: the significant line
+count moved by +1, because `paths.rs` gained the two documented functions and
+their tests while the two callers lost their copies.
+
+`make test` reads 1,046 passed / 0 skipped in 14.4 s, `make lint` is 0
+warnings with every perf budget under its ceiling.
