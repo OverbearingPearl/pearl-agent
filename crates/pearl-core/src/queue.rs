@@ -1013,6 +1013,7 @@ impl Queue {
         tree.lines.retain(|held| held.id != id);
         tree.lines.push(line);
         tree.seat_worklines();
+        tree.resettle_merge_rows();
         tree.mark_list_changed();
         id
     }
@@ -1050,6 +1051,7 @@ impl Queue {
         tree.ensure_default_line();
         tree.lines.push(line);
         tree.seat_worklines();
+        tree.resettle_merge_rows();
         tree.mark_list_changed();
         (id, true)
     }
@@ -3655,6 +3657,38 @@ impl Tree {
         // finishes what it holds before a branch lands on top of it.
         self.place_on_line_tail(id, host);
         Some(id)
+    }
+
+    /// Move every unsettled merge row off the workline that hosted it because
+    /// its repository had no baseline yet, onto the baseline that now exists.
+    /// A merge row whose source is a baseline, or that already stands on a line
+    /// other than its source (a human moved it), is left alone.
+    fn resettle_merge_rows(&mut self) {
+        let candidates: Vec<(NodeId, NodeId)> = self
+            .nodes
+            .values()
+            .filter(|node| !node.is_settled())
+            .filter_map(|node| node.merge_of.map(|source| (node.id, source)))
+            .collect();
+        let mut moved = Vec::new();
+        for (row, source) in candidates {
+            let Some(line) = self.lines.iter().find(|held| held.id == source) else {
+                continue;
+            };
+            if line.is_baseline() || self.line_of_node(row) != Some(source) {
+                continue;
+            }
+            let host = self.merge_host_line_for(line);
+            if let Some(host) = host.filter(|host| *host != source) {
+                moved.push((row, host));
+            }
+        }
+        for (row, host) in moved {
+            if let Some(node) = self.nodes.get_mut(&row) {
+                node.line = Some(host);
+            }
+            self.place_on_line_tail(row, host);
+        }
     }
 
     /// Forget one row and its position without requiring it to be settled.

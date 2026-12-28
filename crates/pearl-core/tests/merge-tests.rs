@@ -434,3 +434,74 @@ fn given_a_workline_whose_merge_settled_done_when_the_view_reads_it_then_the_lin
         );
     });
 }
+
+#[test]
+fn given_a_merge_row_stranded_on_a_workline_when_its_baseline_is_ensured_then_the_row_moves_to_the_baseline()
+ {
+    let q = Queue::new();
+    q.set_default_line("/repo", "/repo", "master", "abc");
+    let work = q.add_line(
+        Line::new(
+            "pearl-agent-2",
+            "/repo/pearl-agent",
+            "/repo/.pearl-line-pearl-agent-2",
+            "pearl/pearl-agent-2",
+            "abc",
+            true,
+        )
+        .owned()
+        .submodule(),
+    );
+    assert!(q.request_merge(work));
+    let merge = q.merge_row_for(work).expect("a merge row was created");
+    assert_eq!(
+        q.line_of(merge),
+        Some(work),
+        "without a baseline the workline itself hosts the merge row"
+    );
+
+    let (shared, added) = q.ensure_baseline_line("pearl-agent", "/repo/pearl-agent", "main", true);
+    assert!(added);
+    assert_eq!(
+        q.line_of(merge),
+        Some(shared),
+        "once the baseline exists the merge row belongs to it"
+    );
+    assert_eq!(
+        q.get(merge).unwrap().title,
+        "Merge pearl/pearl-agent-2 into main",
+        "the merge row is the same row, not a replacement"
+    );
+}
+
+#[test]
+fn given_a_merge_row_stranded_on_a_workline_when_its_baseline_is_added_then_the_row_moves_to_the_baseline()
+ {
+    let q = Queue::new();
+    q.set_default_line("/repo", "/repo", "master", "abc");
+    let work = q.add_line(
+        Line::new(
+            "pearl-agent-2",
+            "/repo/pearl-agent",
+            "/repo/.pearl-line-pearl-agent-2",
+            "pearl/pearl-agent-2",
+            "abc",
+            true,
+        )
+        .owned()
+        .submodule(),
+    );
+    assert!(q.request_merge(work));
+    let merge = q.merge_row_for(work).expect("a merge row was created");
+
+    let shared = q.add_line(
+        Line::new("pearl-agent", "/repo/pearl-agent", "", "main", "abc", false)
+            .owned()
+            .submodule(),
+    );
+    assert_eq!(
+        q.line_of(merge),
+        Some(shared),
+        "a baseline added later takes the stranded merge row"
+    );
+}
