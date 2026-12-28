@@ -107,7 +107,7 @@ impl Provider for AlwaysWrites {
                     arguments: format!(r#"{{"path":"work.txt","content":"round {n}\n"}}"#),
                 },
             }],
-            usage: self.usage.clone(),
+            usage: Usage::default(),
         })
     }
 }
@@ -575,6 +575,41 @@ async fn given_an_aggressive_commit_row_cut_off_by_its_round_ceiling_when_it_sto
         "the commit row did not say why no row followed it: {:?}",
         row.notices
     );
+}
+
+/// A continuation is titled after the chain's root, not after the row cut off
+/// just now: wrapping `Continue "..."` in another pair of quotes grows a
+/// nested title the surface cannot read.
+#[tokio::test]
+async fn given_a_row_that_continues_a_continuation_when_it_is_cut_off_then_the_next_title_names_the_chain_root()
+ {
+    let dir = TempDir::new().unwrap();
+    let mut a = runner(&dir, AlwaysWrites::new(), Flow::Aggressive);
+    let (id, _) = a.queue.append("do the work that takes long");
+
+    for _ in 0..7 {
+        a.step().await.unwrap();
+    }
+
+    let rows = a.queue.all_nodes();
+    assert!(
+        rows.len() >= 3,
+        "the chain did not open past one continuation: {} rows",
+        rows.len()
+    );
+    let expected = "Continue \"do the work that takes long\" after it reached its round limit";
+    for row in rows.iter().filter(|n| n.id != id) {
+        assert_eq!(
+            row.title, expected,
+            "a continuation title nested its parent's Continue title: {}",
+            row.title
+        );
+        assert!(
+            !row.title.contains("Continue \"Continue"),
+            "the continuation title nested a quoted quote: {}",
+            row.title
+        );
+    }
 }
 
 /// A cautious row cut off by its ceiling hands the line back to the human: no
