@@ -187,7 +187,7 @@ pub fn missing(root: &Path) -> Vec<Missing> {
         .map(|n| n.to_string_lossy().to_string())
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| String::from("root"));
-    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let root = crate::paths::real(root);
     if !is_checkout(&root) && discover(&root).is_none() {
         return Vec::new();
     }

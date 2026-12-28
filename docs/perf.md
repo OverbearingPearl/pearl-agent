@@ -856,3 +856,25 @@ gone: its callers use `pearl_core::paths::same` through the crate re-export.
 
 `make test` reads 1,047 passed / 0 skipped in 14.1 s, `make lint` is 0
 warnings with every perf budget under its ceiling.
+
+### The remaining resolve-else-keep spellings onto one rule
+
+The resolve-else-keep rule still had fifteen spellings outside
+`pearl-core`: three in `pearl-log/src/index.rs` (the index key for forget,
+ensure and the decode cache), three in `pearl-runner/src/tools.rs` (the home
+key, the line key and the gitlinks cache key), two in
+`pearl-git/src/worktree.rs`, and one each in `pearl-core/src/node.rs`,
+`pearl-git/src/ignore.rs`, `pearl-git/src/place.rs` and
+`pearl-tools/src/scope.rs`. All now call `pearl_core::paths::real`, and the
+`from_root` pair in `runner.rs` builds its two-name list from the same call.
+`pearl-log` declares `pearl-core` (core sits a layer below log in
+`config/ci.toml`). The `without_own_cd` comparison collapses to
+`std::fs::canonicalize(dir).is_ok_and(|was| was == root)` over the resolved
+root, which is the same answer with one call instead of two.
+
+| reading | `6e6880f8` | now |
+| --- | --- | --- |
+| `make size` files / significant lines | 146 / 61,754 | 146 / 61,745 |
+
+`make test` reads 1,047 passed / 0 skipped in 13.4 s, `make lint` is 0
+warnings with every perf budget under its ceiling.

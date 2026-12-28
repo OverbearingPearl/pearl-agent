@@ -320,7 +320,7 @@ pub(crate) fn refresh_index_inner(path: &Path, index: &mut LogIndex) -> Result<(
 /// loads the saved one from disk again. A test uses this to stand in for a
 /// fresh process; a tool can use it after rewriting a log behind the store.
 pub fn forget_index(path: &Path) {
-    let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let key = pearl_core::paths::real(path);
     log_indexes()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -340,7 +340,7 @@ pub(crate) fn ensure_index<'a>(
     registry: &'a mut HashMap<PathBuf, LogIndex>,
     path: &Path,
 ) -> Result<&'a mut LogIndex> {
-    let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let key = pearl_core::paths::real(path);
     let index = registry.entry(key).or_default();
     if index.scanned == 0 && index.lines.is_empty() {
         if let Ok(meta) = std::fs::metadata(path) {
@@ -370,7 +370,7 @@ pub(crate) fn ensure_index<'a>(
 /// may have been reset or replaced while the file was read, so each entry is
 /// kept only when the same record still sits at the same place.
 pub(crate) fn cache_decoded(path: &Path, fresh: &[(usize, u64, u64, Arc<Entry>)]) {
-    let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let key = pearl_core::paths::real(path);
     let mut registry = log_indexes().lock().unwrap_or_else(|e| e.into_inner());
     let Some(index) = registry.get_mut(&key) else {
         return;

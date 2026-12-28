@@ -5105,11 +5105,8 @@ fn without_own_cd(command: &str, root: Option<&Path>) -> String {
     let dir = dir.trim().trim_matches(['"', '\'']);
     let here = match root {
         Some(root) => {
-            let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-            root == Path::new(dir)
-                || std::fs::canonicalize(dir)
-                    .map(|was| was == root)
-                    .unwrap_or(false)
+            let root = pearl_core::paths::real(root);
+            root == Path::new(dir) || std::fs::canonicalize(dir).is_ok_and(|was| was == root)
         }
         None => false,
     };
@@ -5135,14 +5132,8 @@ fn from_root(path: &str, root: Option<&Path>) -> String {
     if !name.has_root() {
         return path.to_string();
     }
-    let roots = [
-        root.to_path_buf(),
-        std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()),
-    ];
-    let names = [
-        name.to_path_buf(),
-        std::fs::canonicalize(name).unwrap_or_else(|_| name.to_path_buf()),
-    ];
+    let roots = [root.to_path_buf(), pearl_core::paths::real(root)];
+    let names = [name.to_path_buf(), pearl_core::paths::real(name)];
     for under in &roots {
         for it in &names {
             if let Ok(inside) = it.strip_prefix(under) {

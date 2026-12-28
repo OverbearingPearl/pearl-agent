@@ -291,7 +291,7 @@ fn shared_git_dir(gitdir: &Path) -> PathBuf {
             } else {
                 gitdir.join(path)
             };
-            return std::fs::canonicalize(&path).unwrap_or(path);
+            return crate::paths::real(&path);
         }
     }
     gitdir.to_path_buf()
@@ -1516,7 +1516,7 @@ fn common_git_dir(dir: &Path) -> Option<PathBuf> {
     if path.as_os_str().is_empty() {
         return None;
     }
-    Some(std::fs::canonicalize(&path).unwrap_or(path))
+    Some(crate::paths::real(&path))
 }
 
 /// Every registered worktree of `repo`, as `(path, checked-out branch)`.

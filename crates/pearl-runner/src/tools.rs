@@ -232,7 +232,7 @@ impl ToolRegistry {
     pub fn new(root: impl AsRef<std::path::Path>, policy: Policy) -> Self {
         let root = root.as_ref();
         let home_scope = Scope::new(root);
-        let home_key = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let home_key = pearl_core::paths::real(root);
         Self {
             workspace: Workspace::new(root),
             policy,
@@ -265,7 +265,7 @@ impl ToolRegistry {
     /// The workspace and its discovery scope follow the line.
     pub fn for_root(&mut self, root: impl AsRef<Path>) {
         let root = root.as_ref();
-        let key = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let key = pearl_core::paths::real(root);
         // The launch scope is the surface's own object and must survive every
         // trip through a line's worktree. A worktree gets a scope rooted at
         // its own checkout, with the human's exceptions copied in.
@@ -307,7 +307,7 @@ impl ToolRegistry {
 
     /// The gitlinks already read for `root`, without asking git again.
     pub fn cached_gitlinks(&self, root: &Path) -> Option<Arc<Vec<String>>> {
-        let key = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let key = pearl_core::paths::real(root);
         let cache = self
             .gitlinks_cache
             .lock()

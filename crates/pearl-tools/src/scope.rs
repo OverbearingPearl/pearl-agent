@@ -98,7 +98,7 @@ impl Scope {
     /// through `/var` and the same path through `/private/var` are one.
     pub fn new(root: impl AsRef<Path>) -> Self {
         let root = root.as_ref();
-        let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let root = pearl_core::paths::real(root);
         Self {
             root,
             inner: Arc::new(Mutex::new(Inner::default())),

@@ -27,7 +27,7 @@ impl Place {
     /// Read the place. `dirty` asks git, so a caller that refreshes often
     /// should pass `false` and ask for it only now and then.
     pub fn read(root: &Path, policy: Policy, net: Network, ask_git: bool) -> Self {
-        let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let root = crate::paths::real(root);
         let root = root.as_path();
         let branch = branch_of(root);
         let dirty = if ask_git && branch.is_some() {

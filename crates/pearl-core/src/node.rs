@@ -283,7 +283,7 @@ impl Line {
         // `create_worktree` canonicalizes the repository before choosing the
         // sibling directory, so resolve symlinks here too: the planned path
         // the UI shows must be the path the runner later binds.
-        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let path = crate::paths::real(path);
         let parent = path.parent().unwrap_or_else(|| std::path::Path::new(""));
         let name = path
             .file_name()
