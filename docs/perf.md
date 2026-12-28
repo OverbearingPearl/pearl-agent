@@ -1514,3 +1514,24 @@ Measured on this tip: `make size` 151 files / 62,069 significant lines
 in 13.392 s with `cargo nextest`, `make lint` 0 warnings with
 `surface_feed_publish` 17,416.0 against 16,553.3 (+5%) over its ceiling on this
 host and every other budget under its own.
+
+### One repeat memory in `step_task`
+
+`step_task` kept what the task had already read and searched in two loose maps
+declared beside a dozen loop counters, with `read_path_key(path, row_root,
+&[])` spelled out at three sites and `search_key(args)` at two more, and the
+mutation guard written as an `edit|write` arm that hand-removed one key and
+cleared the other map. The two maps, the root and the keying are now one
+`RepeatMemory` struct: `key`, `wrote(Option<&str>)`, `remember`, `covers`,
+`searched` and `searched_at`, with `wrote(None)` standing for a shell command
+that may have touched anything — the single clear path the three call sites
+share.
+
+Measured on this tip: `make size` 151 files / 62,064 significant lines (was
+151 / 62,061) with `runner.rs` 3,408 (was 3,405) — a three-line net growth, the
+struct's doc comments and its own test costing more than the two map
+declarations it replaced; the fold is kept for the single clear path, not for
+the line count. `make test` 1,065 passed / 0 skipped in 13.887 s with
+`cargo nextest`; `make lint` 0 warnings with `surface_feed_publish` 17,416.0
+against 16,553.3 (+5%) over its ceiling on this host and every other budget
+under its own.

@@ -2082,13 +2082,10 @@ impl<P: Provider + Sync> Runner<P> {
         // concrete move after a `next` block left one out. Bounded so a model
         // that keeps answering with prose still hands the row back.
         let mut no_move_nudges = 0usize;
-        // What this task already read or searched, keyed to the log entry
-        // that answered it. A repeat is answered with that seq instead of the
-        // same bytes again; a mutation clears what it made stale.
-        let mut seen_reads: std::collections::HashMap<String, Vec<(usize, usize, u64)>> =
-            std::collections::HashMap::new();
-        let mut seen_searches: std::collections::HashMap<String, u64> =
-            std::collections::HashMap::new();
+        let mut memory = RepeatMemory {
+            root: row_root,
+            ..Default::default()
+        };
         let mut overflowed = false;
         // Concrete actions this row tried and that failed. Recorded on the
         // node only when the row leaves no tracked work behind; the
@@ -2581,30 +2578,17 @@ impl<P: Provider + Sync> Runner<P> {
                             let mut sed_nudge: Option<String> = None;
                             let mut shell_read: Option<(String, usize, usize)> = None;
                             let name = call.function.name.as_str();
-                            // A write makes every earlier read of that path
-                            // and every earlier search stale. A shell command
-                            // may touch anything, so it clears both maps unless
-                            // it is plainly read-only.
+                            // A shell command may touch anything, so it clears
+                            // the memory unless it is plainly read-only.
                             match name {
                                 "edit" | "write" => {
-                                    match args.get("path").and_then(Value::as_str) {
-                                        Some(path) => {
-                                            seen_reads.remove(&read_path_key(
-                                                path,
-                                                row_root.as_deref(),
-                                                &[],
-                                            ));
-                                        }
-                                        None => seen_reads.clear(),
-                                    }
-                                    seen_searches.clear();
+                                    memory.wrote(args.get("path").and_then(Value::as_str));
                                 }
                                 "bash" => {
                                     let command = args.get("command").and_then(Value::as_str);
                                     let looks_only = command.is_some_and(shell_reads_only);
                                     if !looks_only {
-                                        seen_reads.clear();
-                                        seen_searches.clear();
+                                        memory.wrote(None);
                                     }
                                     if looks_only && let Some(command) = command {
                                         sed_nudge = sed_range_nudge(command);
@@ -2614,15 +2598,8 @@ impl<P: Provider + Sync> Runner<P> {
                                         {
                                             let start = spec.start;
                                             let end = start.saturating_add(lines.saturating_sub(1));
-                                            let key = read_path_key(
-                                                &spec.path,
-                                                row_root.as_deref(),
-                                                &spec.walked,
-                                            );
-                                            if let Some(seq) = seen_reads
-                                                .get(&key)
-                                                .and_then(|spans| seen_covering(spans, start, end))
-                                            {
+                                            let key = memory.key(&spec.path, &spec.walked);
+                                            if let Some(seq) = memory.covers(&key, start, end) {
                                                 pointer = Some(format!(
                                                     "{} lines {start}-{end} are already in this conversation at seq {seq}; call read {{\"seq\":{seq}}} if you need them again instead of running the same command",
                                                     spec.path
@@ -2641,11 +2618,8 @@ impl<P: Provider + Sync> Runner<P> {
                                         let covered: Vec<Option<u64>> = paths
                                             .iter()
                                             .map(|path| {
-                                                let key =
-                                                    read_path_key(path, row_root.as_deref(), &[]);
-                                                seen_reads.get(&key).and_then(|spans| {
-                                                    seen_covering(spans, offset, to)
-                                                })
+                                                let key = memory.key(path, &[]);
+                                                memory.covers(&key, offset, to)
                                             })
                                             .collect();
                                         if let Some(seq) = covered.iter().copied().flatten().next()
@@ -2663,9 +2637,7 @@ impl<P: Provider + Sync> Runner<P> {
                                     }
                                 }
                                 "search" => {
-                                    if let Some(key) = search_key(args)
-                                        && let Some(seq) = seen_searches.get(&key)
-                                    {
+                                    if let Some(seq) = memory.searched(args) {
                                         pointer = Some(format!(
                                             "this exact search was already answered at seq {seq}; call read {{\"seq\":{seq}}} if you need the matches again"
                                         ));
@@ -2688,7 +2660,7 @@ impl<P: Provider + Sync> Runner<P> {
                                 .append_answered(call.id.clone(), output.content.clone())?;
                             seqs.insert(call.id.clone(), seq);
                             if let Some((key, start, end)) = shell_read {
-                                seen_reads.entry(key).or_default().push((start, end, seq));
+                                memory.remember(key, (start, end, seq));
                             }
                             let mut said = match pointer {
                                 Some(why) => format!("[the loop: {why}]"),
@@ -2701,23 +2673,12 @@ impl<P: Provider + Sync> Runner<P> {
                                                 let to =
                                                     offset.saturating_add(limit).saturating_sub(1);
                                                 for path in paths {
-                                                    let key = read_path_key(
-                                                        &path,
-                                                        row_root.as_deref(),
-                                                        &[],
-                                                    );
-                                                    seen_reads
-                                                        .entry(key)
-                                                        .or_default()
-                                                        .push((offset, to, seq));
+                                                    let key = memory.key(&path, &[]);
+                                                    memory.remember(key, (offset, to, seq));
                                                 }
                                             }
                                         }
-                                        "search" => {
-                                            if let Some(key) = search_key(args) {
-                                                seen_searches.insert(key, seq);
-                                            }
-                                        }
+                                        "search" => memory.searched_at(args, seq),
                                         _ => {}
                                     }
                                     truncate_output(&output.content)
@@ -3276,16 +3237,56 @@ fn entry_tokens(entry: &Entry, meter: &Meter) -> u32 {
     words.saturating_add(entry.image_tokens())
 }
 
-/// Fold the wire copy of a conversation at the fold point. The log is
-/// untouched: the rule is a pure function of the same bytes, so every replay
-/// produces the same view.
-/// The log entry whose read already covers `from..=to`, if one does.
-fn seen_covering(spans: &[(usize, usize, u64)], from: usize, to: usize) -> Option<u64> {
-    spans
-        .iter()
-        .filter(|(first, last, _)| *first <= from && *last >= to)
-        .min_by_key(|(first, last, _)| last.saturating_sub(*first))
-        .map(|(_, _, seq)| *seq)
+/// What this task already read or searched, keyed to the log entry that
+/// answered it, so a repeat answers with that seq instead of the same bytes.
+#[derive(Default)]
+struct RepeatMemory {
+    root: Option<PathBuf>,
+    reads: HashMap<String, Vec<(usize, usize, u64)>>,
+    searches: HashMap<String, u64>,
+}
+
+impl RepeatMemory {
+    fn key(&self, path: &str, walked: &[String]) -> String {
+        read_path_key(path, self.root.as_deref(), walked)
+    }
+
+    /// A write stales every earlier read of that path, and every search.
+    /// `None` stands for a shell command that may have touched anything.
+    fn wrote(&mut self, path: Option<&str>) {
+        match path {
+            Some(path) => {
+                self.reads.remove(&self.key(path, &[]));
+            }
+            None => self.reads.clear(),
+        }
+        self.searches.clear();
+    }
+
+    /// Records the log entry that answered the lines `from..=to` of `key`.
+    fn remember(&mut self, key: String, (from, to, seq): (usize, usize, u64)) {
+        self.reads.entry(key).or_default().push((from, to, seq));
+    }
+
+    /// The log entry whose read already covers `from..=to`, if one does.
+    fn covers(&self, key: &str, from: usize, to: usize) -> Option<u64> {
+        self.reads
+            .get(key)?
+            .iter()
+            .filter(|(first, last, _)| *first <= from && *last >= to)
+            .min_by_key(|(first, last, _)| last.saturating_sub(*first))
+            .map(|(_, _, seq)| *seq)
+    }
+
+    fn searched(&self, args: &Value) -> Option<u64> {
+        self.searches.get(&search_key(args)?).copied()
+    }
+
+    fn searched_at(&mut self, args: &Value, seq: u64) {
+        if let Some(key) = search_key(args) {
+            self.searches.insert(key, seq);
+        }
+    }
 }
 
 /// The identity of a search call: the same pattern, path, glob and case
@@ -3925,10 +3926,16 @@ mod wire_weight_tests {
 
     #[test]
     fn given_read_spans_when_a_range_is_covered_then_the_original_seq_is_found() {
-        let spans = vec![(1, 100, 11), (40, 60, 12)];
-        assert_eq!(seen_covering(&spans, 10, 40), Some(11));
-        assert_eq!(seen_covering(&spans, 45, 55), Some(12));
-        assert_eq!(seen_covering(&spans, 90, 120), None);
+        let mut memory = RepeatMemory::default();
+        let key = memory.key("a.rs", &[]);
+        for (start, end, seq) in [(1, 100, 11), (40, 60, 12)] {
+            memory.remember(key.clone(), (start, end, seq));
+        }
+        assert_eq!(memory.covers(&key, 10, 40), Some(11));
+        assert_eq!(memory.covers(&key, 45, 55), Some(12));
+        assert_eq!(memory.covers(&key, 90, 120), None);
+        memory.wrote(Some("a.rs"));
+        assert_eq!(memory.covers(&key, 10, 40), None);
     }
 
     #[test]
