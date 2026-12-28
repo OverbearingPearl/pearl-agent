@@ -9,7 +9,10 @@ silent when unpriced; a successful balance refresh restamps the reading.
 Amended again: the meter joins the header, amounts use two significant
 figures with the `≈` tight to the number, the balance counts down to refresh
 instead of showing its age, and each bill is priced at its own stamp, house
-and model.
+and model. Amended again: the header's `↑ ↓ ms` total counts only the rounds
+this launch billed; bills read back off the log still feed the three windows
+and the dashboard, but never the total sitting beside the launch's own token
+and cache readings.
 
 ## Context
 

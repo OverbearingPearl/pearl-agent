@@ -980,9 +980,10 @@ impl App {
     }
 
     /// What this launch has cost so far, in the same spelling a task's row
-    /// uses. `None` until something has been billed.
+    /// uses. `None` until something has been billed in this launch; bills
+    /// read back off the log belong to the ledger, not to this session.
     pub fn money(&self) -> Option<String> {
-        let total = self.gauge.cost();
+        let total = self.gauge.launched();
         (!total.is_empty()).then(|| total.describe())
     }
 

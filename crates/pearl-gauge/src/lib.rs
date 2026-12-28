@@ -26,7 +26,14 @@ struct Reading {
     /// was looking at and never folded, and said nothing about which line
     /// gave its history up.
     folds: HashMap<NodeId, u32>,
+    /// What the whole log has been billed, seeded bills included: the
+    /// dashboard draws a lifetime curve, the status line names this launch.
     cost: Cost,
+    /// What this launch alone has billed. A launch that has spent nothing
+    /// says so, even when the log holds a night of bills: the same row
+    /// shows the launch's token and cache readings, and a total that counted
+    /// yesterday beside them read as this session's spend.
+    launched: Cost,
     /// Cumulative, because a per-request rate jumps with every round and the
     /// figure worth watching is what the log has saved so far.
     prompt_total: u64,
@@ -163,8 +170,10 @@ impl Gauge {
 
     /// Bills written before this launch, read back from the log. Every
     /// stamped bill is kept, however old: the windows filter by time when
-    /// they are read, while the session readings (tokens, rounds, means and
-    /// the by-model price) describe the whole log rather than the last day.
+    /// they are read, while the ledger readings (the dashboard's rounds,
+    /// means and by-model price) describe the whole log rather than the last
+    /// day. Seeded bills never touch `launched`: the status line's total is
+    /// this launch's work.
     pub fn seed_bills(&self, bills: &[Bill], _now: i64) {
         self.seed_bills_chunk(bills.iter().cloned());
         self.finish_seed();
@@ -220,6 +229,7 @@ impl Gauge {
             cost,
         });
         r.cost.add(cost);
+        r.launched.add(cost);
     }
 
     /// The last five minutes, hour and day, each a cost of its own. A window
@@ -291,9 +301,15 @@ impl Gauge {
         }
     }
 
-    /// What the whole directory has cost so far.
+    /// What the whole directory has cost so far, seeded bills included.
     pub fn cost(&self) -> Cost {
         self.reading().cost
+    }
+
+    /// What this launch has cost so far: only the rounds charged since the
+    /// process started. `empty` until the launch's first bill lands.
+    pub fn launched(&self) -> Cost {
+        self.reading().launched
     }
 
     /// Every bill the meter is still holding, oldest to newest as they were

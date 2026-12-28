@@ -298,3 +298,41 @@ fn given_bills_seeded_in_chunks_when_the_last_chunk_lands_then_the_ledger_matche
     assert_eq!(chunked.cost().up, one_shot.cost().up);
     assert_eq!(chunked.cost().down, one_shot.cost().down);
 }
+
+/// A launch that read a night of bills back off the log has spent nothing
+/// yet. The ledger keeps those bills for the windows and the dashboard, while
+/// the launch's own total starts at zero until a round is charged.
+#[rstest]
+fn given_a_seeded_log_when_nothing_is_charged_then_the_launch_total_is_empty() {
+    let gauge = Gauge::new();
+    let now = 2_000_000_000_000i64;
+    gauge.seed_bills(
+        &[pearl_cost::Bill {
+            at: Some(now - 1_000),
+            house: Some(String::from("deepseek")),
+            model: Some(String::from("deepseek-chat")),
+            cost: pearl_cost::Cost::round(10_000, 1_000, 500),
+            ..pearl_cost::Bill::default()
+        }],
+        now,
+    );
+    assert_eq!(gauge.cost().rounds, 1, "the ledger lost the seeded bill");
+    assert!(
+        gauge.launched().is_empty(),
+        "a seeded bill was counted as spend of this launch: {:?}",
+        gauge.launched()
+    );
+
+    gauge.charge_at(pearl_cost::Cost::round(2_000, 200, 300), now);
+    assert_eq!(
+        gauge.launched(),
+        pearl_cost::Cost {
+            up: 2_000,
+            down: 200,
+            ms: 300,
+            rounds: 1,
+            ..pearl_cost::Cost::default()
+        },
+        "the launch total did not count only the round it charged"
+    );
+}

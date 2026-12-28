@@ -1219,3 +1219,40 @@ gwt! {
         );
     }
 }
+
+gwt! {
+    given "a launch that read yesterday's bills off the log and has not run a round"
+    when "the user looks at the header's total"
+    then "the total is silent until this launch bills a round of its own" {
+        let gauge = pearl_gauge::Gauge::new();
+        let now = 2_000_000_000_000i64;
+        gauge.seed_bills(
+            &[pearl_cost::Bill {
+                at: Some(now - 60_000),
+                house: Some(String::from("deepseek")),
+                model: Some(String::from("deepseek-chat")),
+                cost: pearl_cost::Cost::round(10_000, 1_000, 500),
+                ..pearl_cost::Bill::default()
+            }],
+            now,
+        );
+        let app = App::new(Queue::new()).with_gauge(gauge.clone());
+        assert_eq!(
+            app.money(),
+            None,
+            "a seeded bill was shown as this launch's spend"
+        );
+
+        gauge.charge_for_model(
+            pearl_cost::Cost::round(2_000, 200, 300),
+            now,
+            "deepseek",
+            "deepseek-chat",
+        );
+        let money = app.money().expect("this launch's bill was not shown");
+        assert!(
+            money.starts_with("↑2") && money.contains("↓200"),
+            "the total carried the seeded bills instead of this launch's: {money:?}"
+        );
+    }
+}
