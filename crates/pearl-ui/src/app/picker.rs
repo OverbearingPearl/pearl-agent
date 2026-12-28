@@ -39,6 +39,18 @@ fn exact_money(value: &str, unit: &str) -> String {
     }
 }
 
+/// A context window in the unit the oneshot page reads it in: thousands of
+/// tokens, so the ladder is `16k` through `1000k` rather than a column of
+/// zeros.
+fn window_k(window: u32) -> String {
+    let k = window / 1000;
+    if window % 1000 == 0 {
+        format!("{k}k")
+    } else {
+        window.to_string()
+    }
+}
+
 /// The characters a ceiling typed on its row takes: digits, a sign, a
 /// decimal point, a space between amount and unit, the unit's letters and
 /// the `∞` of an unlimited ceiling.
@@ -249,7 +261,7 @@ impl App {
         let mut rows = vec![
             format!("model    {model}"),
             format!("effort   {effort}"),
-            format!("window   {window}"),
+            format!("window   {}", window_k(window)),
             format!("ttl      {ttl}"),
             format!("rounds   {rounds}"),
             format!("tokens   {tokens}"),
@@ -576,6 +588,12 @@ impl App {
         let down = (key.code == KeyCode::Down && bare)
             || (style == Keys::Vim && key.code == KeyCode::Char('j') && bare)
             || (style == Keys::Emacs && key.code == KeyCode::Char('n') && ctrl_only);
+        let back_step = (key.code == KeyCode::Left && bare)
+            || (style == Keys::Vim && key.code == KeyCode::Char('h') && bare)
+            || (style == Keys::Emacs && ctrl_only && key.code == KeyCode::Char('b'));
+        let forward_step = (key.code == KeyCode::Right && bare)
+            || (style == Keys::Vim && key.code == KeyCode::Char('l') && bare)
+            || (style == Keys::Emacs && ctrl_only && key.code == KeyCode::Char('f'));
         let page = (key.code == KeyCode::PageDown && bare)
             || (style != Keys::Plain && ctrl_only && key.code == KeyCode::Char('d'));
         let back = (key.code == KeyCode::PageUp && bare)
@@ -652,10 +670,10 @@ impl App {
             KeyCode::Char('L') if bare && self.pick_kind == Pick::Lines => {
                 self.fork_picked_line(at);
             }
-            KeyCode::Left if bare && self.pick_kind == Pick::Oneshot && at < 4 => {
+            _ if self.pick_kind == Pick::Oneshot && at < 4 && back_step => {
                 self.cycle_oneshot_field(at, false);
             }
-            KeyCode::Right if bare && self.pick_kind == Pick::Oneshot && at < 4 => {
+            _ if self.pick_kind == Pick::Oneshot && at < 4 && forward_step => {
                 self.cycle_oneshot_field(at, true);
             }
             KeyCode::Esc | KeyCode::Char('q') if bare => self.picker = None,
@@ -918,22 +936,25 @@ impl App {
     /// the buffer starts as the value in force, so a correction is a keystroke
     /// away and Enter with no change is no change.
     fn begin_oneshot_edit(&mut self, field: OneshotField) {
+        // A ceiling at ∞ opens on an empty buffer, so the number the human
+        // means goes straight in; Enter on nothing keeps ∞, and Esc leaves the
+        // reading as it stood.
         let buffer = match field {
             OneshotField::Rounds => self
                 .settings
                 .oneshot_rounds()
                 .map(|n| n.to_string())
-                .unwrap_or_else(|| String::from(pearl_settings::INFINITY)),
+                .unwrap_or_default(),
             OneshotField::Tokens => self
                 .settings
                 .oneshot_tokens()
                 .map(|n| n.to_string())
-                .unwrap_or_else(|| String::from(pearl_settings::INFINITY)),
+                .unwrap_or_default(),
             OneshotField::Spend => self
                 .settings
                 .oneshot_spend()
                 .map(format_ceiling_nano)
-                .unwrap_or_else(|| String::from(pearl_settings::INFINITY)),
+                .unwrap_or_default(),
         };
         let caret = buffer.chars().count();
         self.oneshot_edit = Some(OneshotEdit {
@@ -955,9 +976,15 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = meta(key.modifiers);
         let bare = !ctrl && !alt;
+        let ctrl_only = ctrl && !alt;
+        let style = self.settings.keys();
         let len = edit.buffer.chars().count();
         match key.code {
             KeyCode::Esc if bare => {
+                self.notice = None;
+                return;
+            }
+            KeyCode::Char('g') if style == Keys::Emacs && ctrl_only => {
                 self.notice = None;
                 return;
             }
@@ -965,6 +992,8 @@ impl App {
                 self.commit_oneshot_edit(edit);
                 return;
             }
+            KeyCode::Char('a') if style == Keys::Emacs && ctrl_only => edit.caret = 0,
+            KeyCode::Char('e') if style == Keys::Emacs && ctrl_only => edit.caret = len,
             KeyCode::Backspace if bare => {
                 if edit.caret > 0 {
                     let mut chars: Vec<char> = edit.buffer.chars().collect();

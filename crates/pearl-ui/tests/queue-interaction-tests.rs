@@ -4723,8 +4723,8 @@ fn typing_an_infinity_ceiling_keeps_the_oneshot_page_open_under_the_prompt() {
         .expect("Enter on rounds did not open the in-place edit");
     assert_eq!(edit.field, pearl_ui::OneshotField::Rounds);
     assert_eq!(
-        edit.buffer, "∞",
-        "the edit did not start on the value in force"
+        edit.buffer, "",
+        "a ceiling at ∞ did not open on an empty buffer"
     );
     assert!(
         matches!(&app.mode, Mode::Normal),
@@ -4735,10 +4735,7 @@ fn typing_an_infinity_ceiling_keeps_the_oneshot_page_open_under_the_prompt() {
         app.picker.is_some(),
         "typing a ceiling closed the oneshot page"
     );
-    // Clear the buffer and type the ceiling back in on the row itself.
-    for _ in 0..8 {
-        app.handle_key(key(KeyCode::Backspace));
-    }
+    // Type the ceiling in on the row itself.
     app.handle_key(key(KeyCode::Char('∞')));
     assert!(
         matches!(&app.mode, Mode::Normal),
@@ -4777,6 +4774,40 @@ fn typing_an_infinity_ceiling_keeps_the_oneshot_page_open_under_the_prompt() {
     assert!(
         app.oneshot_edit.is_none(),
         "the edit did not close once the ceiling was kept"
+    );
+}
+
+#[rstest]
+fn an_infinite_ceiling_opens_empty_and_enter_on_nothing_keeps_infinity() {
+    let mut app = App::new(Queue::new());
+    open_oneshot_field(&mut app, pearl_ui::OneshotField::Rounds);
+    let edit = app.oneshot_edit.as_ref().expect("the edit did not open");
+    assert_eq!(edit.buffer, "", "∞ did not open on an empty buffer");
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(app.settings.oneshot_rounds(), None, "empty Enter left ∞");
+    assert!(app.oneshot_edit.is_none(), "the edit stayed open");
+
+    open_oneshot_field(&mut app, pearl_ui::OneshotField::Tokens);
+    for c in "250000".chars() {
+        app.handle_key(key(KeyCode::Char(c)));
+    }
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(app.settings.oneshot_tokens(), Some(250_000));
+    open_oneshot_field(&mut app, pearl_ui::OneshotField::Tokens);
+    assert_eq!(
+        app.oneshot_edit.as_ref().map(|e| e.buffer.as_str()),
+        Some("250000"),
+        "a finite ceiling did not open on the value in force"
+    );
+    for c in "9".chars() {
+        app.handle_key(key(KeyCode::Char(c)));
+    }
+    app.handle_key(key(KeyCode::Esc));
+    assert!(app.oneshot_edit.is_none(), "Esc left the edit open");
+    assert_eq!(
+        app.settings.oneshot_tokens(),
+        Some(250_000),
+        "Esc did not restore the value the edit began on"
     );
 }
 

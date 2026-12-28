@@ -1036,6 +1036,17 @@ impl App {
     /// naming them for the same reason it stopped naming the knobs: a key
     /// printed on the window it moves is learned where the eye already is, and
     /// the row's width goes back to the operations that need it.
+    /// How this style spells "step the value under the cursor to its next
+    /// rung", for the line above the oneshot page. The arrows answer in every
+    /// style; the letters are the style's own.
+    pub fn change_motion(&self) -> &'static str {
+        match self.settings.keys() {
+            Keys::Plain => "←→",
+            Keys::Vim => "h|l",
+            Keys::Emacs => "C-b|C-f",
+        }
+    }
+
     /// How this style spells "up and down a list", for the first line of a
     /// screen that is a list. The arrows work in every style; a line that
     /// named only them would teach a hand the keys it does not use.
