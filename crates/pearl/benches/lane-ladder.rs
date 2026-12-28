@@ -169,6 +169,7 @@ struct Reading {
     rss: Option<f64>,
     threads: Option<usize>,
     ran: Result<usize, String>,
+    sampled: usize,
 }
 
 /// Drive `lanes` lines of work and sample the glass while they run: each
@@ -240,6 +241,10 @@ fn measure(rt: &tokio::runtime::Handle, lanes: usize) -> Reading {
         ran.map_err(|e| e.to_string())
     });
 
+    // The sample a p99 is read off: `FRAMES` frames while the fleet is in
+    // flight. A pass that ends early — the runner finished, or the cap hit —
+    // reads its p99 off a handful of frames, so the count is printed beside
+    // the number and a short pass is not mistaken for a tight one.
     let mut frames = Vec::new();
     let mut keys = Vec::new();
     // A key press and the draw it asks for, timed apart: a key that waits on
@@ -286,6 +291,7 @@ fn measure(rt: &tokio::runtime::Handle, lanes: usize) -> Reading {
         rss,
         threads: threads(),
         ran,
+        sampled: frames.len(),
     }
 }
 
@@ -339,9 +345,10 @@ fn report_lane(lanes: usize, all: &[Reading]) {
         band(key_spread),
     );
     println!(
-        "   passes frame_p99 [{}]   key_p99 [{}]",
+        "   passes frame_p99 [{}]   key_p99 [{}]   frames sampled {}",
         passes(&frames),
         passes(&keys),
+        here.iter().map(|r| r.sampled).min().unwrap_or(0),
     );
     println!(
         "   idle {:.3}/{:.3} ms   press {:.3}/{:.3} ms   draw {:.3}/{:.3} ms",

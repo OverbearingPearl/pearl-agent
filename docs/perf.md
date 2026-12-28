@@ -174,14 +174,19 @@ a `#`. Each rung prints the spread of the passes it kept, marked `tight` or
 `wide` at ±15%: a rung whose passes disagree by more than that has not measured
 anything yet.
 
-`host=macos cores=10`, two consecutive runs, medians in ns:
+Each rung also prints `frames sampled`, the smallest pass's frame count: the loop
+breaks when the runner finishes, so a p99 read off fewer than `FRAMES` frames is
+a reading with a shorter tail than it claims, and a pass that ended early prints
+the number that says so.
 
-| lanes | frame p99 (A / B) | spread B | key p99 (A / B) | spread B | budget |
+`host=macos cores=10`, three consecutive runs, medians in ns:
+
+| lanes | frame p99 (A / B / C) | spread C | key p99 (A / B / C) | spread C | budget |
 |---|---|---|---|---|---|
-| 1 | 39,000 / 41,458 | ±4% | 40,000 / 40,250 | ±3% | 53,895 / 52,325 |
-| 2 | 45,000 / 45,750 | ±51% | 46,000 / 46,292 | ±35% | 59,475 / 60,180 |
-| 4 | 61,000 / 57,792 | ±6% | 57,000 / 58,875 | ±3% | 75,130 / 76,538 |
-| 8 | 70,000 / 72,459 | ±8% | 71,000 / 73,292 | ±10% | 94,197 / 95,280 |
+| 1 | 39,000 / 41,458 / 38,916 | ±3% | 40,000 / 40,250 / 39,667 | ±1% | 53,895 / 52,325 |
+| 2 | 45,000 / 45,750 / 46,417 | ±7% | 46,000 / 46,292 / 45,417 | ±15% | 59,475 / 60,180 |
+| 4 | 61,000 / 57,792 / 56,417 | ±6% | 57,000 / 58,875 / 58,084 | ±10% | 75,130 / 76,538 |
+| 8 | 70,000 / 72,459 / 72,583 | ±7% | 71,000 / 73,292 / 72,000 | ±4% | 94,197 / 95,280 |
 
 Each budget is the worse of the two medians plus about 30% head, so the eight
 lane rows pass with room for the spread the bench measures. `lane_frame_time_l8`
@@ -193,9 +198,13 @@ rows, so `render_list` reads the cache instead of asking the queue twice a
 frame. `lane_frame_time_l8` fell 1.67 ms → 0.072 ms; the ratchet is gone because
 there is no longer anything to ratchet against.
 
-The rung that is still wide is lane 2 (±51% on frame p99: one of its five passes
-read 0.091 ms against 0.045). Its two rows keep the same 30% head as the others;
-if they go red first, read the spread line before believing a regression.
+The rung that was wide is lane 2 (±51% on frame p99 in run B: one of its five
+passes read 0.091 ms against 0.045). Run C walked the same five passes without
+it — `[0.046 0.043 0.045 0.050 0.049]`, ±7% tight, and ±15% tight on key — with
+400 frames in every pass, so the outlier was a stray on the machine and not the
+rung's own sample: nothing about lane 2's passes changed between B and C. Its two
+rows keep the same 30% head as the others; if they go red first, read the spread
+line before believing a regression.
 
 ## 3. Startup and resources — `scripts/startup-bench.py`
 
