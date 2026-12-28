@@ -45,3 +45,7 @@ pearl-gwt.workspace = true
 crossterm.workspace = true
 rstest.workspace = true
 tempfile.workspace = true
+
+[[bench]]
+name = "lane-ladder"
+harness = false
