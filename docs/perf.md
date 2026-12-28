@@ -1423,3 +1423,19 @@ guard went with it — `baseline_of` already excludes the baseline line.
 `make test` 1,064 passed / 0 skipped in 15.625 s, `make lint` 0 warnings with
 `surface_feed_publish` 17,416.0 against 16,553.3 (+5%) over its ceiling on this
 host and every other budget under its own.
+
+### One seeded queue fixture across the core test binaries
+
+`crates/pearl-core/tests/` opened twenty stories with the same two-step setup:
+`Queue::new()` and then `set_default_line(path, path, branch, "abc")`. That pair
+now lives in a shared `crates/pearl-core/tests/testkit/mod.rs` as
+`seeded(path, branch)`, and the four story binaries that spelled it out
+(`dispatch-tests.rs`, `merge-tests.rs`, `queue-tests.rs`, `wait-tests.rs`)
+declare `mod testkit;` and call it. `lane-tests.rs` carries none of that shape —
+its rows are `alpha` on `/r` — so it was left alone.
+
+Measured on `e3783bcf`: `make size` 151 files / 62,005 significant lines (was
+150 / 62,016) — eleven significant lines saved, the extra file being the new
+module; `make test` 1,064 passed / 0 skipped in 18.134 s; `make lint` 0 warnings
+with `surface_feed_publish` 17,416.0 against 16,553.3 (+5%) over its ceiling on
+this host and every other budget under its own.
