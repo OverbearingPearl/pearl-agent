@@ -261,7 +261,11 @@ every later context at full price. On the node the thinking accumulates
 across rounds, so `T` shows the whole trail rather than only the last round's
 thought. On screen it is folded away by default — the answer is what the human
 came for — and `T` opens it, dimmer than the answer and labelled, reading
-before it.
+before it. The same key also opens each round's bill underneath its line: the
+fresh and cached split, thinking, images, time to first token, decode rate,
+duration, house and model, the estimate when there is one, and why a round was
+refused. It is one dim line indented under `round N`, wrapped to the width, and
+folded away again on the next press.
 
 ### The log is replayed as the conversation it recorded
 
