@@ -808,10 +808,10 @@ a workline is never one (ADR 201).
 ### A row is flat, and a line is a repository, branch and optional worktree
 
 The list is flat: no key steps into or out of anything. Every shown line
-opens with a selectable group header (`❯ ▾ ⎂ line:name` when the cursor rests
-on it, `  ▾ ⎂ line:name` otherwise), including when the queue holds only the
+opens with a selectable group header (`❯ ▾ ⑂ line:name` when the cursor rests
+on it, `  ▾ ⑂ line:name` otherwise), including when the queue holds only the
 default line, and its task rows hang off it with `↳` in the column the
-header's `⎂` holds (`❯   ↳ ● title`, `    ↳ ● title`). The cursor walks
+header's `⑂` holds (`❯   ↳ ● title`, `    ↳ ● title`). The cursor walks
 headers and rows alike, so there is no separate "active line": the line under
 the cursor -- the line of the row it rests on, or the line whose header it
 rests on -- is the line new tasks join, and `l` only jumps the cursor to a
@@ -820,7 +820,7 @@ work boundary: the runner locks a line while one of its rows runs, so two
 rows on one line stay serial while two lines progress together. The report
 names the line a row stands on (its repository path, branch, and either its
 worktree or `baseline`); the overview strip above the list and every group
-header carry the `⎂ name` mark, so the shape of the list does not change when
+header carry the `⑂ name` mark, so the shape of the list does not change when
 a second line is forked.
 
 A line without a worktree is a baseline: the runner points the row's tools at

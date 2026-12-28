@@ -55,7 +55,7 @@ DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
 `⏎` 把光标移到该线行首，新任务随之归入该线；`m` 把当前行移动到该线；`c` 复制为待发副本；`L` 从该线 fork 编号
 兄弟 workline（`rust-2` / `pearl/rust-2`），不需要输入任何东西；runner
 在第一次运行该线时创建独立 worktree 和分支。多线时 queue 顶部显示每条线的
-`●运行 ▶排队 ○等待` 数量与独立颜色，行首 `❯ ▾ ⎂ line:名字` 同色；选择器不再保留 `*` 列。
+`●运行 ▶排队 ○等待` 数量与独立颜色，行首 `❯ ▾ ⑂ line:名字` 同色；选择器不再保留 `*` 列。
 
 - `a`：在光标所在的工作线添加任务（光标停在任务行上时插在该行之后；停在行首时归入该线）；`i` 插到列表最前；`o` 打开 oneshot 选择器（模型、推理强度、上下文窗口、ttl，以及按真实数值输入的轮数、上行 fresh token（不含 cache）与费用上限——只有知道费用单位时才显示费用上限；默认均为 `∞`，flow 固定为 aggressive，选完再写任务）。
 - `cautious`（默认）保留你给的行：动作留作提议、等人工确认，轮次预算减半（8 轮提示收尾、16 轮硬上限），也不会自动路由或 fork 线；`aggressive`（按 `A` 切换）无需人工：`ask` / `request_image` 由本行自行决定，第 16 轮起提示模型开始收尾，普通回答里的第一个 `next` 动作会自动在同一工作线开出下一行，直到这串链累计花掉 32 轮或 40 万上行 token 才把动作留作提议（ADR 188），dispatch 批次成员自己的 next 动作不新开行，交给 default baseline 的 continuation 进入下一轮（ADR 189）；oneshot 行则始终在本行内完成、不新开行（回 baseline 的 merge 除外），只受用户输入的轮数、fresh token 与费用上限约束。

@@ -272,7 +272,10 @@ line/branch/worktree; grouped rows do not repeat the line tag.
 Line, branch and worktree are separate namespaces: `line:<name>` with `⑂`,
 `branch:<name>` with `⎇`, and `wt:<path>` with `▣`. The default line is named
 after the launch repository directory, so `line:rust` and `branch:main` cannot
-be confused.
+be confused. Baseline and workline are classifications of a line, never
+namespaces: every line wears `⑂ line:<name>` whether it is a baseline or a
+workline, and the header names the classification (`default baseline`,
+`default workline`, `submodule baseline`, ...) in its own tail.
 
 ### Line picker
 

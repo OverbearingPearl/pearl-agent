@@ -19,7 +19,7 @@ DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
 A **line** has two required pieces of metadata -- a git repository root and a
 git branch -- and one optional piece, a git worktree:
 
-- `line:rust` / `⎂ line:rust`: the line's name; the default line is named after
+- `line:rust` / `⑂ line:rust`: the line's name; the default line is named after
   the launch repository directory.
 - `branch ⎇ main` / `branch:pearl/auth`: the Git branch the line is bound to.
 - `wt ▣ /path`: the linked worktree, when the line owns one.
