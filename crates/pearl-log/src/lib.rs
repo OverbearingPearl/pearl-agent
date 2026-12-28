@@ -8,12 +8,14 @@
 //! block, so this crate never asks a model for anything: it reads the page the
 //! log already holds and hangs it over the range it covers.
 
+pub(crate) mod append;
 pub mod entry;
 pub mod fold;
 pub(crate) mod index;
 pub(crate) mod lease;
 pub mod state;
 pub mod store;
+pub(crate) mod view;
 
 pub use entry::{Coverage, Entry, Role};
 pub use fold::{Covered, view, view_in, view_in_owned, view_in_owned_scoped};

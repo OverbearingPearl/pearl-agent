@@ -4,21 +4,17 @@
 //! back in order; nothing is rewritten in place, so a kill and reopen finds the
 //! history exactly where it stopped.
 
-use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
 
 use crate::entry::{Coverage, Entry, Role};
-use crate::index::{
-    LinePlace, ReadSite, cache_decoded, ensure_index, forget_index, index_path,
-    large_enough_to_index, log_indexes, with_index,
-};
+use crate::index::{LinePlace, forget_index, index_path, large_enough_to_index, with_index};
 use crate::lease::Lease;
+use crate::view::{read_lines, read_place};
 
 /// Who spoke, and where it belongs, and nothing else. Deserializing this
 /// scans a line without allocating for its content, which is how a reader
@@ -76,7 +72,7 @@ pub(crate) struct Lines {
 }
 
 impl Lines {
-    fn open(path: &Path) -> Result<Self> {
+    pub(crate) fn open(path: &Path) -> Result<Self> {
         Ok(Self {
             reader: BufReader::with_capacity(WALK_BYTES, File::open(path)?),
             buf: Vec::new(),
@@ -87,7 +83,7 @@ impl Lines {
 
     /// Open a reader at a byte offset reached by an earlier read. Line numbers
     /// count from that offset, which is enough to name a malformed tail line.
-    fn open_at(path: &Path, at: u64) -> Result<Self> {
+    pub(crate) fn open_at(path: &Path, at: u64) -> Result<Self> {
         let mut file = File::open(path)?;
         file.seek(SeekFrom::Start(at))?;
         Ok(Self {
@@ -99,7 +95,7 @@ impl Lines {
     }
 
     /// The next non-blank line, with its 1-based line number.
-    fn next(&mut self) -> Result<Option<(usize, u64, &[u8])>> {
+    pub(crate) fn next(&mut self) -> Result<Option<(usize, u64, &[u8])>> {
         loop {
             self.buf.clear();
             let read = self.reader.read_until(b'\n', &mut self.buf)?;
@@ -150,81 +146,6 @@ fn head_role(line: &[u8], want: &[u8]) -> Option<bool> {
         return None;
     }
     Some(&rest[..end] == want)
-}
-
-/// The wall clock in epoch milliseconds, stamped on every record the writer
-/// appends. Zero when the clock is before the epoch, so a broken clock never
-/// stops the log.
-fn epoch_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
-/// A workspace-change note the harness wrote as a user turn before `Note`
-/// existed. It is not the human's word, so a fold takes it rather than
-/// sparing it, just as a fold takes a `Note` today, and a request drops it
-/// even when no fold covers it: an old multi-megabyte note must not ride the
-/// wire again.
-fn is_harness_elsewhere(content: &str) -> bool {
-    content.starts_with("elsewhere in this workspace, other work changed ")
-}
-
-/// Where a record read for a view lands: dropped, kept as a message, or kept
-/// for the report because a fold covered the human's own words, which are
-/// never folded away. One rule for both reads -- the indexed one and the
-/// streaming one -- so a log a little under the index size cannot answer
-/// differently from a log a little over it.
-enum Slot {
-    Skip,
-    Out,
-    Said,
-}
-
-fn slot(entry: &Entry, cross_line: bool, gone: &crate::fold::Covered) -> Slot {
-    // A workspace-change note the old harness wrote as a user turn is never
-    // the human's word, covered or not: a fold must not spare it and a fresh
-    // request must not send a multi-megabyte stale note.
-    if entry.role == Role::User && is_harness_elsewhere(&entry.content) {
-        return Slot::Skip;
-    }
-    let covered = !cross_line && gone.holds(entry.seq);
-    match (covered, entry.role) {
-        (false, _) | (true, Role::System) => Slot::Out,
-        (true, Role::User) => Slot::Said,
-        (true, _) => Slot::Skip,
-    }
-}
-
-/// Read one record at a known byte range into `buf` and decode it.
-fn read_place(file: &mut File, buf: &mut Vec<u8>, place: &LinePlace) -> Result<Entry> {
-    buf.resize((place.end - place.offset) as usize, 0);
-    file.seek(SeekFrom::Start(place.offset))?;
-    file.read_exact(buf)?;
-    serde_json::from_slice(buf).map_err(|e| Lines::malformed(place.line, e))
-}
-
-/// Materialize the selected records by their byte ranges, in the order given.
-fn read_places<T>(
-    path: &Path,
-    places: &[LinePlace],
-    mut f: impl FnMut(Entry) -> T,
-) -> Result<Vec<T>> {
-    if places.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut file = File::open(path)?;
-    let mut out = Vec::with_capacity(places.len());
-    let mut buf = Vec::new();
-    for place in places {
-        out.push(f(read_place(&mut file, &mut buf, place)?));
-    }
-    Ok(out)
-}
-
-fn read_lines(path: &Path, places: &[LinePlace]) -> Result<Vec<Entry>> {
-    read_places(path, places, |entry| entry)
 }
 
 /// The bytes a serialized launch record carries. A launch is the only record
@@ -340,27 +261,27 @@ pub(crate) type Result<T> = std::result::Result<T, StoreError>;
 /// lock covers both so a record's number and its place in the file cannot
 /// disagree, and the file is opened once rather than on every append.
 #[derive(Debug)]
-struct Journal {
-    next_seq: u64,
-    file: File,
+pub(crate) struct Journal {
+    pub(crate) next_seq: u64,
+    pub(crate) file: File,
 }
 
 /// An append-only JSONL log at a path.
 #[derive(Debug, Clone)]
 pub struct Store {
-    path: PathBuf,
+    pub(crate) path: PathBuf,
     /// Shared by every clone: the runner and the queue's watcher both append,
     /// and two counters started from the same total would write the same
     /// sequence twice.
-    journal: Arc<Mutex<Journal>>,
+    pub(crate) journal: Arc<Mutex<Journal>>,
     /// The topic the next entry belongs to. Set by the runner before it asks a
     /// task for words, so no append call has to carry it: every entry written
     /// while this is set is stamped with it.
-    topic: Option<String>,
+    pub(crate) topic: Option<String>,
     /// The task the next entry is spoken for. Stamped like the topic, and read
     /// by the view: an entry belongs to a task, and the task's place on the
     /// list decides which conversation reads it.
-    task: Option<String>,
+    pub(crate) task: Option<String>,
     /// Held by every clone and released when the last one goes: the log's one
     /// writer, and the reason a default launch may restore the last list.
     _lease: Arc<Lease>,
@@ -431,16 +352,6 @@ impl Store {
         Ok(())
     }
 
-    /// Append one entry, returning the sequence number it was written at.
-    pub fn append(&mut self, role: crate::entry::Role, content: impl Into<String>) -> Result<u64> {
-        self.write(Entry::new(0, role, content))
-    }
-
-    /// Append the queue as it stands, for a resume to restore (ADR 29).
-    pub fn append_queue(&mut self, snapshot: impl Into<String>) -> Result<u64> {
-        self.write(Entry::new(0, crate::entry::Role::Queue, snapshot))
-    }
-
     /// Rewrite the log without legacy list snapshots and with large text
     /// packed, atomically replacing the file. Returns bytes before and after.
     pub fn compact(&mut self) -> Result<(u64, u64)> {
@@ -500,113 +411,6 @@ impl Store {
             .rev()
             .find(|entry| entry.role == crate::entry::Role::Queue)
             .map(|entry| entry.content))
-    }
-
-    /// Append a message that carried pictures. A picture a human attaches to
-    /// a row is evidence for the conversation, not just a mark on the screen:
-    /// the reference goes into the log so the next request can carry the
-    /// pixels and a fold still takes away only words.
-    pub fn append_with_images(
-        &mut self,
-        role: crate::entry::Role,
-        content: impl Into<String>,
-        images: Vec<pearl_image::ImageRef>,
-    ) -> Result<u64> {
-        self.write(Entry::new(0, role, content).with_images(images))
-    }
-
-    /// Append an assistant message that asked for tools, with the calls it
-    /// asked for, so a replay can answer them.
-    pub fn append_asked(
-        &mut self,
-        calls: impl Into<String>,
-        content: impl Into<String>,
-    ) -> Result<u64> {
-        self.write(Entry::asked(0, calls, content))
-    }
-
-    /// Append a tool message, saying which call it answers.
-    pub fn append_answered(
-        &mut self,
-        call: impl Into<String>,
-        content: impl Into<String>,
-    ) -> Result<u64> {
-        self.write(Entry::answered(0, call, content))
-    }
-
-    /// A tool answer that carried a picture. The log keeps the reference, so
-    /// a replay can send the pixels again without a second copy of the file.
-    pub fn append_answered_with_images(
-        &mut self,
-        call: impl Into<String>,
-        content: impl Into<String>,
-        images: Vec<pearl_image::ImageRef>,
-    ) -> Result<u64> {
-        self.write(Entry::answered(0, call, content).with_images(images))
-    }
-
-    /// Append the summary of a folded range, recording the range it covers so
-    /// a resumed run can show the view without paying for it again.
-    pub fn append_fold(
-        &mut self,
-        content: impl Into<String>,
-        covers: crate::entry::Coverage,
-    ) -> Result<u64> {
-        self.write(Entry::fold(0, content, covers))
-    }
-
-    /// Append the mark that a conversation begins here.
-    ///
-    /// A launch writes one before its first request, so the view a model is
-    /// shown starts at this run and not at the oldest thing the file holds.
-    /// `--resume` is the one launch that writes none.
-    ///
-    /// `note` is what this launch was given and the log should remember: an
-    /// empty string for a launch with nothing to say, which is what every
-    /// log written before this parameter existed holds.
-    pub fn append_launch(&mut self, note: impl Into<String>) -> Result<u64> {
-        self.write(Entry::new(0, crate::entry::Role::Launch, note.into()))
-    }
-
-    /// Write one record and advance the sequence.
-    /// Work from now on belongs to `topic`: the id of the topic, or `None`
-    /// for the shared line.
-    pub fn in_topic(&mut self, topic: Option<String>) {
-        self.topic = topic;
-    }
-
-    /// Work from now on is spoken for `task`, the id of the row it is done for.
-    pub fn in_task(&mut self, task: Option<String>) {
-        self.task = task;
-    }
-
-    fn write(&mut self, mut entry: Entry) -> Result<u64> {
-        if entry.topic.is_none()
-            && !matches!(
-                entry.role,
-                crate::entry::Role::Queue | crate::entry::Role::Launch
-            )
-        {
-            entry.topic = self.topic.clone();
-            entry.task = self.task.clone();
-        }
-        let mut journal = self
-            .journal
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let seq = journal.next_seq;
-        entry.seq = seq;
-        if entry.at.is_none() {
-            entry.at = Some(epoch_ms());
-        }
-        let mut line = serde_json::to_vec(&entry).map_err(|e| StoreError::Malformed {
-            line: seq as usize,
-            message: e.to_string(),
-        })?;
-        line.push(b'\n');
-        journal.file.write_all(&line)?;
-        journal.next_seq = seq + 1;
-        Ok(seq)
     }
 
     /// The contents of every record with one role, in order. Streams the log
@@ -764,268 +568,6 @@ impl Store {
             }
             want = (want * 4).min(len);
         }
-    }
-
-    /// Read the log as a view of one topic, holding only what the view shows.
-    ///
-    /// A summary makes the log a projection, and a projection read by
-    /// materializing the whole file first is no projection at all: 31 MiB of
-    /// folded messages cost one question 48 MiB and 418 ms, for entries the
-    /// request never saw. So the file is streamed twice instead. The first
-    /// pass reads nothing but who spoke, where a launch began and which
-    /// ranges the summaries stand in for; the second starts at that launch
-    /// and keeps a line only when the view would show it.
-    ///
-    /// Peak memory is then the conversation, not the log, and a night of
-    /// folded work costs the digest it was folded into.
-    pub fn read_view(
-        &self,
-        topic: Option<&str>,
-        owners: &std::collections::HashMap<String, String>,
-    ) -> Result<Vec<Entry>> {
-        Self::read_view_at(&self.path, topic, owners)
-    }
-
-    /// The view a request carries, and the turns of the human a fold stands in
-    /// for. A fold summarizes rounds; what the human said is the row's own
-    /// text, and a number that answers a list nobody can see any more is not an
-    /// answer -- on the log this was read from, a row spent fifty rounds
-    /// re-deriving a codepoint because the round that asked was folded away and
-    /// all that was left was "the human said 17". The two are returned apart
-    /// because they are inserted apart: the summary measures the view, and the
-    /// human's turns go on the wire after it.
-    pub fn read_view_scoped_spared(
-        &self,
-        topic: Option<&str>,
-        owners: &std::collections::HashMap<String, String>,
-        allowed: Option<&std::collections::HashSet<String>>,
-    ) -> Result<(Vec<Entry>, Vec<Entry>)> {
-        Self::read_view_at_scoped_parts(&self.path, topic, owners, allowed, None)
-    }
-
-    /// The view the next request would carry if `page` were appended now,
-    /// covering `covers`, without writing it. A caller weighing whether a fold
-    /// is worth taking needs the same projection the next read would build:
-    /// covered human turns are spared, cross-line records stay whole, and the
-    /// page itself takes its place in the order. Asking the read instead of
-    /// re-deriving the rule is what keeps the guard and the wire from drifting.
-    pub fn read_view_scoped_spared_after_fold(
-        &self,
-        topic: Option<&str>,
-        owners: &std::collections::HashMap<String, String>,
-        allowed: Option<&std::collections::HashSet<String>>,
-        page: &Entry,
-    ) -> Result<(Vec<Entry>, Vec<Entry>)> {
-        let Some(covers) = page.covers else {
-            return Self::read_view_at_scoped_parts(&self.path, topic, owners, allowed, None);
-        };
-        Self::read_view_at_scoped_parts(
-            &self.path,
-            topic,
-            owners,
-            allowed,
-            Some((page.clone(), covers)),
-        )
-    }
-
-    /// The same read, from a log this store does not own: a child's report is
-    /// read without opening a window on that child.
-    pub fn read_view_at(
-        path: &Path,
-        topic: Option<&str>,
-        owners: &std::collections::HashMap<String, String>,
-    ) -> Result<Vec<Entry>> {
-        Self::read_view_at_scoped(path, topic, owners, None)
-    }
-
-    /// The scoped read, from a log this store does not own.
-    pub fn read_view_at_scoped(
-        path: &Path,
-        topic: Option<&str>,
-        owners: &std::collections::HashMap<String, String>,
-        allowed: Option<&std::collections::HashSet<String>>,
-    ) -> Result<Vec<Entry>> {
-        Ok(Self::read_view_at_scoped_parts(path, topic, owners, allowed, None)?.0)
-    }
-
-    fn read_view_at_scoped_parts(
-        path: &Path,
-        topic: Option<&str>,
-        owners: &HashMap<String, String>,
-        allowed: Option<&HashSet<String>>,
-        extra: Option<(Entry, Coverage)>,
-    ) -> Result<(Vec<Entry>, Vec<Entry>)> {
-        if !path.exists() {
-            return Ok((vec![], vec![]));
-        }
-        // A log too small to index is parsed from the start: its bytes are
-        // cheaper than the memory an index would hold across reads.
-        if !large_enough_to_index(path)? {
-            return Self::read_view_streaming(path, topic, owners, allowed, extra);
-        }
-        // The metadata pass over the large log is cached, so a read walks only
-        // what was appended since the last one and materializes only the
-        // records this view keeps.
-        let (picked, gone) = {
-            let mut registry = log_indexes().lock().unwrap_or_else(|e| e.into_inner());
-            let index = ensure_index(&mut registry, path)?;
-            let mut folds: Vec<(u64, Coverage)> = Vec::new();
-            let mut kept: Vec<ReadSite> = Vec::new();
-            if let Some((page, covers)) = &extra {
-                folds.push((page.seq, *covers));
-            }
-            for (at, meta) in index.lines.iter().enumerate() {
-                let keeps = crate::fold::keeps(
-                    meta.role,
-                    meta.task.as_deref(),
-                    meta.topic.as_deref(),
-                    topic,
-                    owners,
-                    allowed,
-                );
-                if let Some(covers) = meta.covers
-                    && keeps
-                {
-                    folds.push((meta.seq, covers));
-                }
-                if keeps && meta.offset >= index.start {
-                    kept.push(ReadSite {
-                        at,
-                        line: meta.line,
-                        seq: meta.seq,
-                        role: meta.role,
-                        offset: meta.offset,
-                        end: meta.end,
-                        decoded: meta.decoded.clone(),
-                        cross_line: crate::fold::cross_line(
-                            meta.task.as_deref(),
-                            meta.topic.as_deref(),
-                            topic,
-                            owners,
-                        ),
-                    });
-                }
-            }
-            let gone = crate::fold::Covered::of(&folds);
-            let picked: Vec<ReadSite> = kept
-                .into_iter()
-                .filter(|site| {
-                    site.cross_line
-                        || !gone.holds(site.seq)
-                        || matches!(site.role, Role::User | Role::System)
-                })
-                .collect();
-            (picked, gone)
-        };
-        if picked.is_empty() {
-            return Ok((vec![], vec![]));
-        }
-        let mut file: Option<File> = None;
-        let mut buf = Vec::new();
-        let mut fresh: Vec<(usize, u64, u64, Arc<Entry>)> = Vec::new();
-        let mut out = Vec::with_capacity(picked.len());
-        let mut said = Vec::new();
-        for meta in picked {
-            let entry = match meta.decoded {
-                Some(entry) => (*entry).clone(),
-                None => {
-                    let file = match file.as_mut() {
-                        Some(file) => file,
-                        None => {
-                            file = Some(File::open(path)?);
-                            file.as_mut().expect("just opened")
-                        }
-                    };
-                    buf.resize((meta.end - meta.offset) as usize, 0);
-                    file.seek(SeekFrom::Start(meta.offset))?;
-                    file.read_exact(&mut buf)?;
-                    let entry: Entry =
-                        serde_json::from_slice(&buf).map_err(|e| Lines::malformed(meta.line, e))?;
-                    let entry = Arc::new(entry);
-                    fresh.push((meta.at, meta.offset, meta.seq, entry.clone()));
-                    (*entry).clone()
-                }
-            };
-            match slot(&entry, meta.cross_line, &gone) {
-                Slot::Skip => {}
-                Slot::Out => out.push(entry),
-                Slot::Said => said.push(entry),
-            }
-        }
-        if !fresh.is_empty() {
-            cache_decoded(path, &fresh);
-        }
-        if let Some((page, _)) = extra {
-            out.push(page);
-        }
-        out.sort_by_key(Entry::accounts_from);
-        said.sort_by_key(Entry::accounts_from);
-        Ok((out, said))
-    }
-
-    /// The same view read for a log small enough that parsing it from the
-    /// start costs less than the memory an index would keep. The file is
-    /// walked once: a launch resets the records in hand, and the folds met
-    /// along the way are applied when the walk ends.
-    fn read_view_streaming(
-        path: &Path,
-        topic: Option<&str>,
-        owners: &HashMap<String, String>,
-        allowed: Option<&HashSet<String>>,
-        extra: Option<(Entry, Coverage)>,
-    ) -> Result<(Vec<Entry>, Vec<Entry>)> {
-        let mut lines = Lines::open(path)?;
-        let mut folds = Vec::new();
-        let mut kept = Vec::new();
-        while let Some((n, _, line)) = lines.next()? {
-            let malformed = |e| Lines::malformed(n, e);
-            let skimp: Skim = serde_json::from_slice(line).map_err(malformed)?;
-            if skimp.role == Role::Launch {
-                kept.clear();
-                continue;
-            }
-            let keeps = crate::fold::keeps(
-                skimp.role,
-                skimp.task.as_deref(),
-                skimp.topic.as_deref(),
-                topic,
-                owners,
-                allowed,
-            );
-            if !keeps {
-                continue;
-            }
-            if let Some(covers) = skimp.covers {
-                folds.push((skimp.seq, covers));
-            }
-            let entry: Entry = serde_json::from_slice(line).map_err(malformed)?;
-            kept.push(entry);
-        }
-        if let Some((page, covers)) = &extra {
-            folds.push((page.seq, *covers));
-        }
-        let gone = crate::fold::Covered::of(&folds);
-        let mut out = Vec::with_capacity(kept.len());
-        let mut said = Vec::new();
-        for entry in kept {
-            let cross_line = crate::fold::cross_line(
-                entry.task.as_deref(),
-                entry.topic.as_deref(),
-                topic,
-                owners,
-            );
-            match slot(&entry, cross_line, &gone) {
-                Slot::Skip => {}
-                Slot::Out => out.push(entry),
-                Slot::Said => said.push(entry),
-            }
-        }
-        if let Some((page, _)) = extra {
-            out.push(page);
-        }
-        out.sort_by_key(Entry::accounts_from);
-        said.sort_by_key(Entry::accounts_from);
-        Ok((out, said))
     }
 
     /// The records a window needs to come back: the run the last launch
