@@ -2248,6 +2248,29 @@ impl Queue {
         }
     }
 
+    /// What a round's tools answered, written onto the bill the round already
+    /// has. The bill comes when the model answers and the tools run after it,
+    /// so the answers join the turn they belong to: the last one the bill
+    /// carries, or a turn of their own when it carries none.
+    pub fn heard_round(&self, id: NodeId, result: impl Into<String>) {
+        let result = result.into();
+        if result.trim().is_empty() {
+            return;
+        }
+        if let Some(node) = self.tree().report_mut(id)
+            && let Some(bill) = node.bills.last_mut()
+        {
+            match bill.turns.last_mut() {
+                Some(turn) if turn.result.is_empty() => turn.result = result,
+                _ => bill.turns.push(pearl_cost::Turn {
+                    said: String::new(),
+                    call: String::new(),
+                    result,
+                }),
+            }
+        }
+    }
+
     pub fn folded(&self, id: NodeId) {
         if let Some(node) = self.tree().list_mut_ephemeral(id) {
             node.cost.folded = node.cost.folded.saturating_add(1);

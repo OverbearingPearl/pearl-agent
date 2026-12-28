@@ -1037,6 +1037,8 @@ impl<P: Provider + Sync> Runner<P> {
         asked_model: &str,
         images: u32,
         reasoning_tokens: u32,
+        thought: Option<String>,
+        turns: Vec<pearl_cost::Turn>,
     ) {
         let billed = usage.prompt_tokens;
         self.gauge.spent_with_cache(billed, usage.cached_tokens);
@@ -1062,6 +1064,12 @@ impl<P: Provider + Sync> Runner<P> {
         if !house.is_empty() {
             bill = bill.house(house.clone());
         }
+        // What the round was, kept on the round's own bill so the report can
+        // unfold it before any log is read back: the thinking it did and the
+        // call it asked for. The tools answer after the bill, so the result is
+        // filled in beside it.
+        bill.thought = thought;
+        bill.turns = turns;
         self.queue.charge(id, bill);
         if house.is_empty() {
             self.gauge.charge_at(cost, at);
@@ -2346,6 +2354,8 @@ impl<P: Provider + Sync> Runner<P> {
                     .as_deref()
                     .map(estimate_text)
                     .unwrap_or(0),
+                completion.reasoning.clone().or_else(|| title.clone()),
+                round_turns(&completion),
             );
             if let Some(fallback) =
                 self.oneshot_ceiling_reached(id, base_rounds.saturating_add(rounds))
@@ -2731,6 +2741,12 @@ impl<P: Provider + Sync> Runner<P> {
                         seqs.insert(call.id.clone(), seq);
                         *result = Some(ChatMessage::tool_result(call.id.clone(), said));
                     }
+                }
+                // The round's bill came when the model answered; what the
+                // tools said back joins the turn it asked in, so the report
+                // reads the whole round before any log is read back.
+                for result in tool_results.iter().flatten() {
+                    self.queue.heard_round(id, result.content.clone());
                 }
                 messages.extend(tool_results.into_iter().flatten());
                 // A defensive pass: the round has already put its results in
@@ -3521,6 +3537,20 @@ fn thought_title(text: &str) -> Option<String> {
         Some((at, _)) => Some(format!("{}…", line[..at].trim_end())),
         None => Some(line),
     }
+}
+
+/// What a round said and asked for, before its tools answer: the words that
+/// came beside the calls and the calls themselves, as the wire wrote them.
+/// A round that answered without calling anything has no turns.
+fn round_turns(completion: &Completion) -> Vec<pearl_cost::Turn> {
+    if !completion.wants_tools() {
+        return Vec::new();
+    }
+    vec![pearl_cost::Turn {
+        said: completion.content.clone(),
+        call: serde_json::to_string(&completion.tool_calls).unwrap_or_default(),
+        result: String::new(),
+    }]
 }
 
 fn work(completion: &Completion, root: Option<&Path>) -> String {
