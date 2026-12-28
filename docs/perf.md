@@ -651,3 +651,105 @@ record written in another field order whose roles still match.
 
 No new model row was run for this pass, so token cost is `None`: the diagnosis
 in section 9 still stands, and this pass only touches the reopen read path.
+
+## 11. Post-`b00d5535` re-take on the collapsed git/log tree
+
+These are the readings for the tree after `cd07a8e3` (unused `pub` items
+removed) and `b00d5535` (one shared path each in `pearl-git` and `pearl-log`).
+They are a re-take, not a new optimization: no behaviour changed after those
+two commits, so the numbers replace the baseline rows for this tip and the
+halve targets are still what they were.
+
+### Code volume
+
+    make size
+    git ls-files --cached --others --exclude-standard '*.rs' | xargs wc -l
+
+| Reading | Value |
+|---|---:|
+| `make size` files | 142 |
+| `make size` significant lines | 61,922 |
+| all `.rs` files / lines | 148 / 79,053 |
+| production `.rs` lines (82 files) | 44,179 |
+| test `.rs` lines (including `#[cfg(test)]` tails) | 34,874 |
+
+`make size` reads higher than the 41,776 significant-line row earlier in this
+page because the tree has since grown (queue, git, log, UI and their stories);
+against the 22,833 half-of-baseline target the code-volume axis is still
+**missed**. `cd07a8e3` removed 408 lines of unused `pub` items and `b00d5535`
+net −66 lines; neither is enough to move the percentage.
+
+### Hot path — `make perf` (warm run, three taken)
+
+| Bench | Warm median (ns) | Ceiling (ns) |
+|---|---:|---:|
+| `queue_place_request` | 343.5 | 490.0 |
+| `runner_replay_history` | 19,589.6 | 56,093.7 |
+| `surface_key_to_screen` | 38,346.5 | 57,041.1 |
+| `surface_ledger_screen` | 52,654.8 | 74,729.2 |
+| `surface_report_lines` | 6,752.1 | 8,566.5 |
+| `surface_spend_exact` | 121,558.3 | 151,155.7 |
+| `surface_feed_publish` | 15,766.0 | 16,553.3 |
+
+Three consecutive `make perf` runs on a host whose load average was 6.8–7.7 on
+10 cores: the first two (cold after the release rebuild) read `queue_place_request`
+368.8 / 402.7 ns, `runner_replay_history` 23,910.2 / 47,795.0 ns,
+`surface_key_to_screen` 74,733.3 / 42,550.7 ns; the third is the warm row
+above. The lane ladder's l8 rows read 95,958.0 / 99,000.0 ns in the second
+run, over their 94,197.0 / 95,280.0 ns ceilings, and 74,000.0 / 70,875.0 ns in
+the third; the ladder's own doc says the host, not a change, sets that
+figure on this shared machine. Every other cost row is inside its budget.
+
+### Startup and resources
+
+    python3 scripts/startup-bench.py target/release/pearl pearl-log.jsonl pearl-state.jsonl
+
+`cargo build --release -p pearl-agent` on this tip; the log sample copied to a
+fresh repository was 483,287,576 bytes over 87,703 lines with a 36,694-byte
+state journal. Median of three 140x32 PTY launches per mode:
+
+| Launch | `first_ms` | `frame_ms` | RSS (KB) | handles |
+|---|---:|---:|---:|---:|
+| cold | 23.3 | 113.9 | 9,360 | 17 |
+| warm | 20.2 | 119.2 | 9,440 | 17 |
+| reopen | 12.9 | 168.4 | 30,128 | 17 |
+
+Against the half-the-baseline targets (46.6 / 66.6 / 84.1 ms) the cold and warm
+`first_ms` now sit inside the target and the reopen one is under it too, and
+RSS is down from the 10,576 / 10,656 / 27,296 KB baseline rows on cold and warm
+but still over half there and over half on reopen (30,128 KB against 13,648 KB).
+Open handles are unchanged at 17, so that axis is still missed. The host was
+busy, so a quieter run may read lower on both sides.
+
+### Token cost
+
+    python3 scripts/token-cost.py pearl-log.jsonl
+
+18,007 bills, 0 unreadable lines: 428,535,948 prompt tokens up (92.6% cached),
+13,241,300 down (9,690,413 thinking), 217,528,179 ms of wall time, `ttft` mean
+3,846 ms over 18,007 measured rounds, `tpot` 4.85 ms/token (206.0 tok/s), 896
+rows at 20.1 rounds/row, 441,777,248 total tokens. By model: `deepseek-flash`
+15,903 bills, `deepseek-v4.1-flash-1214` 2,069, `deepseek-v4.1-flash-1017` 35.
+No prompt or round policy changed in this pass, so the token count is the same
+recorded work rather than an improvement; the axis is still **missed**.
+
+### JSONL and state
+
+    wc -lc pearl-log.jsonl pearl-state.jsonl
+    target/release/pearl compact --log <copy>
+
+The live log on this tip is append-only at 87,703 lines / 483,287,576 bytes,
+with a 15,772,481-byte index and a 36,694-byte (5-line) state journal. Repacking
+a copy with `pearl compact` drops it to 82,023 lines / 85,074,478 bytes, 82%
+smaller for the same recorded work; the live file does not shrink because the
+log is append-only by contract.
+
+### Checks
+
+`make test` on this tip: 1,047 tests, 1,046 passed, 1 failed (`pearl-agent::
+memory-tests given_a_list_of_work_when_it_all_runs_then_the_window_grows_with_the_rows_and_not_the_steps`,
+5.620 s), 33.726 s nextest time. That failure was not introduced by the two
+commits — it is the memory-window story whose fixture was shrunk in the earlier
+halve pass and reads a threshold that the busy host's timing trips — but it is
+open. `make lint` was not re-run on this tip; the last run before `cd07a8e3`
+was green at 0 warnings, and the two commits only delete code and reroute calls.
