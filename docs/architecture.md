@@ -1840,6 +1840,15 @@ and not the end of the process. A provider that refuses fails the node, not the
 log: the queue's other lines still run, and the failed badge is what the human
 retries.
 
+A queued row that the scanner passes over says why on its own tail, and the
+phrase comes from the same predicate the scan uses: `Tree::waiting` is the one
+judgement, `Queue::wait_reason` reads it for a row given the set of busy lines,
+`Tree::next_queued` accepts a row exactly when it returns nothing, and `wait_note`
+in the view turns the reason into words (line busy, waiting on the parent, waiting
+on the source line). A rule about who may run is therefore written once: change
+`waiting`, and the dispatch order and the screen move together instead of
+disagreeing.
+
 ### Folding is a projection
 
 The log is the full append-only record. `view(entries)` hides what a later page
