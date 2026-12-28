@@ -7,21 +7,25 @@ use pearl_core::Queue;
 use pearl_gwt::gwt;
 use pearl_ui::{App, key};
 
-/// A run whose one round billed a million prompt tokens at the card's rate.
-fn billed_run() -> (Queue, pearl_core::NodeId) {
+/// The one bill a round of a million prompt tokens at the card's rate leaves.
+fn billed_bill() -> pearl_cost::Bill {
     let mut cost = pearl_cost::Cost::round(1_000_000, 2_000, 500);
     cost.cached = 400_000;
     cost.reasoning = 700;
     cost.ttft_ms = Some(300);
     cost.gen_ms = Some(1_000);
-    let bill = pearl_cost::Bill::reading(cost, 600_000, "read the manifest")
+    pearl_cost::Bill::reading(cost, 600_000, "read the manifest")
         .at(1_700_000_000_000)
         .house("deepseek")
-        .model("deepseek-chat");
+        .model("deepseek-chat")
+}
+
+/// A run whose one round billed a million prompt tokens at the card's rate.
+fn billed_run() -> (Queue, pearl_core::NodeId) {
     let queue = Queue::new();
     let (id, _) = queue.append("summarize the project");
     queue.start(id).unwrap();
-    queue.charge(id, bill);
+    queue.charge(id, billed_bill());
     queue.complete(id, "the answer").unwrap();
     (queue, id)
 }
@@ -135,6 +139,37 @@ gwt! {
         assert!(
             back.contains("report (+rounds)"),
             "the rule did not close the rounds door again:\n{back}"
+        );
+    }
+}
+
+gwt! {
+    given "a billed run that thought in a dozen lines, read in a forty-column window"
+    when "the report's rule is drawn"
+    then "the rule elides its name with an ellipsis instead of cutting the name mid-word" {
+        let queue = Queue::new();
+        let (id, _) = queue.append("summarize the project");
+        queue.start(id).unwrap();
+        queue
+            .thought(id, (1..=12).map(|n| format!("thought {n}")).collect::<Vec<_>>().join("\n"))
+            .unwrap();
+        queue.charge(id, billed_bill());
+        queue.complete(id, "the answer").unwrap();
+        queue.focus_on(id).unwrap();
+        let app = App::new(queue).with_settings(pearl_settings::Settings::new("deepseek-chat"));
+
+        let frame = pearl_ui::snapshot(&app, 40, 30).frame;
+        let rule = frame
+            .lines()
+            .find(|row| row.contains("── report"))
+            .unwrap_or_else(|| panic!("no report rule in the frame:\n{frame}"));
+        assert!(
+            rule.ends_with('…'),
+            "the report's rule did not end in an ellipsis: {rule:?}"
+        );
+        assert!(
+            pearl_ui::fit::width_of(&rule) <= 40,
+            "the report's rule ran past the window: {rule:?}"
         );
     }
 }
