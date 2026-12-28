@@ -4559,3 +4559,37 @@ fn oneshot_picker_action_row_opens_the_oneshot_task_prompt() {
         app.mode
     );
 }
+
+/// A fast wheel can split a mouse escape sequence mid-way and leave its tail
+/// to be read as a key. The report pane scrolls on the wheel alone; the `M`
+/// or `m` that tail spells must not open the model picker or step the model.
+#[rstest]
+fn a_wheel_tail_in_the_report_does_not_open_the_model_picker() {
+    let (queue, _ids) = rows(&["first"]);
+    let mut app = App::new(queue);
+    app.set_panes(Panes::Report);
+    let before = app.settings.model();
+
+    let wheel = MouseEvent {
+        kind: MouseEventKind::ScrollUp,
+        column: 0,
+        row: 0,
+        modifiers: KeyModifiers::NONE,
+    };
+    for _ in 0..8 {
+        app.handle_mouse(wheel);
+    }
+    app.handle_key(key(KeyCode::Char('M')));
+    app.handle_key(key(KeyCode::Char('m')));
+
+    assert!(
+        app.picker.is_none(),
+        "the wheel tail opened the model picker: {:?}",
+        app.picker
+    );
+    assert_eq!(
+        app.settings.model(),
+        before,
+        "the wheel tail stepped the model"
+    );
+}
