@@ -20,28 +20,37 @@ fn editor() -> Option<(String, Vec<String>)> {
     Some((program, words.collect()))
 }
 
-/// Editors that open a window of their own unless told to take the terminal:
-/// `emacsclient` asks an Emacs frame to show the file, and that frame cannot
-/// see the draft's row or give the terminal back to PEARL. The flags that keep
-/// it in the terminal are `-t` and `-nw` (`--tty`); without one there is
-/// nothing to hand the draft to, so the key says why instead of starting it.
+/// What to name in the notice when no editor can hold the terminal.
+const ADVICE: &str =
+    "set $EDITOR to `code --wait` or `emacsclient -t` to edit the draft in its row";
+
+/// Editors that take no terminal of their own, or run no interactive session:
+/// `emacs` opens its own window unless told `-nw` (`--no-window-system`),
+/// `emacsclient` asks an Emacs frame to show the file unless told `-t` or `-nw`
+/// (`--tty`), `code` (and its forks) hands the file off and returns before the
+/// human has edited it unless told `--wait` (or `-w`), and `--batch` leaves no
+/// one at the keyboard at all. None of them can see the draft's row or give
+/// the terminal back to PEARL, so the key says why and names a pair that can
+/// instead of starting a program whose edit never comes back.
 fn takes_no_terminal(program: &str, args: &[String]) -> Option<String> {
     let name = std::path::Path::new(program)
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or(program);
-    let name = name.strip_suffix(".exe").unwrap_or(name);
-    if name != "emacsclient" {
-        return None;
-    }
-    let terminal = args
-        .iter()
-        .any(|arg| matches!(arg.as_str(), "-t" | "-nw" | "--tty"));
-    (!terminal).then(|| {
-        String::from(
-            "emacsclient opens no terminal: add -t or -nw to $VISUAL or $EDITOR to edit the draft in its row",
-        )
-    })
+    let name = name.strip_suffix(".exe").unwrap_or(name).to_lowercase();
+    let has = |flags: &[&str]| args.iter().any(|arg| flags.contains(&arg.as_str()));
+    let batch = has(&["--batch", "-batch"]);
+    let why = match name.as_str() {
+        "emacsclient" if batch => "emacsclient runs no editor in batch mode",
+        "emacsclient" if !has(&["-t", "-nw", "--tty"]) => "emacsclient opens no terminal",
+        "emacs" if batch => "emacs runs no editor in batch mode",
+        "emacs" if !has(&["-nw", "--no-window-system"]) => "emacs opens its own window",
+        "code" | "code-insiders" | "codium" | "cursor" if !has(&["--wait", "-w"]) => {
+            "code returns before the file is edited"
+        }
+        _ => return None,
+    };
+    Some(format!("{why}: {ADVICE}"))
 }
 
 /// The file the child edits. Named by process and frame so two surfaces in one

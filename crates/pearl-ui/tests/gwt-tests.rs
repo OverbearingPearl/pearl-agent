@@ -1400,48 +1400,123 @@ gwt! {
 
 #[cfg(unix)]
 gwt! {
-    /// `emacsclient` asks a separate Emacs frame to show the file, and that
-    /// frame has no terminal to give the draft's row back to. Refusing it with
-    /// the reason keeps the draft where the human typed it.
+    /// `emacs` opens a window of its own, `emacsclient` asks a frame to show
+    /// the file, and `code` returns before the human has typed a word: none of
+    /// them can see the draft's row or hand the terminal back to PEARL.
+    /// Refusing each where it is named keeps the draft where the human typed
+    /// it and points at a pair of editors that do hold the terminal.
     effects(env);
-    given "a draft typed into a task, and emacsclient named without a terminal flag"
+    given "a draft typed into a task, and an editor that takes no terminal named in $EDITOR"
     when "the user presses C-g to hand the draft out"
-    then "the notice asks for -t or -nw and the draft is as it was" {
-        story.env("VISUAL", "emacsclient");
+    then "the notice names the editor, says why, and asks for code --wait or emacsclient -t" {
+        for (editor, why) in [
+            ("emacs", "emacs opens its own window"),
+            ("emacs --batch", "emacs runs no editor in batch mode"),
+            ("emacsclient", "emacsclient opens no terminal"),
+            ("emacsclient --batch", "emacsclient runs no editor in batch mode"),
+            ("/usr/local/bin/code", "code returns before the file is edited"),
+            ("code-insiders", "code returns before the file is edited"),
+        ] {
+            story.env("VISUAL", editor);
+            story.env("EDITOR", editor);
 
-        let mut app = App::new(Queue::new());
-        app.handle_key(key(KeyCode::Char('a')));
-        for c in "hello".chars() {
-            app.handle_key(key(KeyCode::Char(c)));
+            let mut app = App::new(Queue::new());
+            app.handle_key(key(KeyCode::Char('a')));
+            for c in "hello".chars() {
+                app.handle_key(key(KeyCode::Char(c)));
+            }
+
+            app.handle_key(crossterm::event::KeyEvent::new(
+                KeyCode::Char('g'),
+                crossterm::event::KeyModifiers::CONTROL,
+            ));
+            assert!(app.pending_edit, "C-g did not ask the host for the editor");
+
+            let handed = match &app.mode {
+                Mode::Input(input) => input.draft.text().to_owned(),
+                Mode::Normal => panic!("the draft was lost on the way to the editor"),
+            };
+            let outcome = pearl_ui::external::edit(&handed);
+            assert!(
+                outcome.is_err(),
+                "{editor:?} was started although it takes no terminal"
+            );
+            app.settle_edit(outcome);
+
+            let Mode::Input(input) = &app.mode else {
+                panic!("the draft did not come back");
+            };
+            assert_eq!(
+                input.draft.text(),
+                "hello",
+                "the draft changed although no editor ran ({editor:?})"
+            );
+            let notice = app.notice.as_deref().unwrap_or_default();
+            assert!(
+                notice.contains(why),
+                "the notice did not say why {editor:?} was refused: {notice:?}"
+            );
+            assert!(
+                notice.contains("code --wait") && notice.contains("emacsclient -t"),
+                "the notice did not name an editor that holds the terminal: {notice:?}"
+            );
         }
+    }
+}
 
-        app.handle_key(crossterm::event::KeyEvent::new(
-            KeyCode::Char('g'),
-            crossterm::event::KeyModifiers::CONTROL,
-        ));
-        assert!(app.pending_edit, "C-g did not ask the host for the editor");
+#[cfg(unix)]
+gwt! {
+    /// The flags that keep an editor in the terminal pass the guard: the
+    /// notice must not refuse `emacsclient -t`, `emacs -nw` or `code --wait`,
+    /// which are the very lines the refusal asks the human to write. `PATH`
+    /// holds no program, so the run fails at spawn rather than opening an
+    /// editor, and the notice blames that instead of the guard.
+    effects(env);
+    given "a draft typed into a task, and emacsclient -t, emacs -nw or code --wait named in $EDITOR"
+    when "the user presses C-g to hand the draft out"
+    then "the notice does not refuse the editor and blames the missing program instead" {
+        let empty = story.file("empty-path");
+        std::fs::create_dir_all(&empty).unwrap();
+        story.env("PATH", &empty);
+        for editor in [
+            "emacsclient -t",
+            "emacsclient -nw",
+            "emacs -nw",
+            "emacs --no-window-system",
+            "code --wait",
+            "code-insiders -w",
+            "vim",
+        ] {
+            story.env("VISUAL", editor);
+            story.env("EDITOR", editor);
 
-        let handed = match &app.mode {
-            Mode::Input(input) => input.draft.text().to_owned(),
-            Mode::Normal => panic!("the draft was lost on the way to the editor"),
-        };
-        let outcome = pearl_ui::external::edit(&handed);
-        assert!(outcome.is_err(), "a windowed emacsclient was started anyway");
-        app.settle_edit(outcome);
+            let mut app = App::new(Queue::new());
+            app.handle_key(key(KeyCode::Char('a')));
+            for c in "hello".chars() {
+                app.handle_key(key(KeyCode::Char(c)));
+            }
 
-        let Mode::Input(input) = &app.mode else {
-            panic!("the draft did not come back");
-        };
-        assert_eq!(
-            input.draft.text(),
-            "hello",
-            "the draft changed although no editor ran"
-        );
-        let notice = app.notice.as_deref().unwrap_or_default();
-        assert!(
-            notice.contains("emacsclient") && notice.contains("-nw"),
-            "the notice did not say why the editor was refused: {notice:?}"
-        );
+            app.handle_key(crossterm::event::KeyEvent::new(
+                KeyCode::Char('g'),
+                crossterm::event::KeyModifiers::CONTROL,
+            ));
+            let handed = match &app.mode {
+                Mode::Input(input) => input.draft.text().to_owned(),
+                Mode::Normal => panic!("the draft was lost on the way to the editor"),
+            };
+            let outcome = pearl_ui::external::edit(&handed);
+            app.settle_edit(outcome);
+
+            let notice = app.notice.as_deref().unwrap_or_default();
+            assert!(
+                !notice.contains("$EDITOR to `code --wait` or `emacsclient -t`"),
+                "{editor:?} was refused although it holds the terminal: {notice:?}"
+            );
+            assert!(
+                notice.contains("would not start"),
+                "the missing program was not what stopped {editor:?}: {notice:?}"
+            );
+        }
     }
 }
 
