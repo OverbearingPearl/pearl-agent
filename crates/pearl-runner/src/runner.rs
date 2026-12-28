@@ -3421,6 +3421,7 @@ impl<P: Provider + Sync> Runner<P> {
             let request = CompletionRequest {
                 model: asked_model.clone(),
                 effort: self.row_effort(),
+                summary: None,
                 dialect: self.settings.dialect(),
                 window: self.row_window(),
                 messages: request_messages,
@@ -4156,7 +4157,13 @@ impl<P: Provider + Sync> Runner<P> {
                 // Repeating the exact same next move is a loop, not progress.
                 // Two rows may carry the same title; a third is refused and
                 // the move stays an offer so the human can redirect the chain.
-                if aggressive && self.chain_title_count(id, &the_move) >= 2 {
+                // Coordinator continuations are excluded: a multi-submodule
+                // round legitimately names the same task again, and the
+                // dispatch round cap owns that ping-pong (ADR 181/189).
+                if aggressive
+                    && !dispatch_continuation
+                    && self.chain_title_count(id, &the_move) >= 2
+                {
                     let _ = self.noticed(
                         id,
                         rounds,

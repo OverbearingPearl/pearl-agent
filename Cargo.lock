@@ -607,7 +607,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1718,8 +1718,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-anthropic-messages"
-version = "0.7.3"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=4933e9fc0fc991ed7b794be77088e38f47b9a768#4933e9fc0fc991ed7b794be77088e38f47b9a768"
+version = "0.8.0"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=a67ffdc3c52ad53d6407d6aca705b3947051f523#a67ffdc3c52ad53d6407d6aca705b3947051f523"
 dependencies = [
  "futures-util",
  "pearl-provider",
@@ -1795,8 +1795,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-gemini-generate-content"
-version = "0.7.3"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=4933e9fc0fc991ed7b794be77088e38f47b9a768#4933e9fc0fc991ed7b794be77088e38f47b9a768"
+version = "0.8.0"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=a67ffdc3c52ad53d6407d6aca705b3947051f523#a67ffdc3c52ad53d6407d6aca705b3947051f523"
 dependencies = [
  "futures-util",
  "pearl-provider",
@@ -1894,8 +1894,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-openai-chat-completions"
-version = "0.7.3"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=4933e9fc0fc991ed7b794be77088e38f47b9a768#4933e9fc0fc991ed7b794be77088e38f47b9a768"
+version = "0.8.0"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=a67ffdc3c52ad53d6407d6aca705b3947051f523#a67ffdc3c52ad53d6407d6aca705b3947051f523"
 dependencies = [
  "futures-util",
  "pearl-provider",
@@ -1906,8 +1906,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-openai-responses"
-version = "0.7.3"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=4933e9fc0fc991ed7b794be77088e38f47b9a768#4933e9fc0fc991ed7b794be77088e38f47b9a768"
+version = "0.8.0"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=a67ffdc3c52ad53d6407d6aca705b3947051f523#a67ffdc3c52ad53d6407d6aca705b3947051f523"
 dependencies = [
  "futures-util",
  "pearl-provider",
@@ -1928,8 +1928,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-protocols"
-version = "0.7.3"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=4933e9fc0fc991ed7b794be77088e38f47b9a768#4933e9fc0fc991ed7b794be77088e38f47b9a768"
+version = "0.8.0"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=a67ffdc3c52ad53d6407d6aca705b3947051f523#a67ffdc3c52ad53d6407d6aca705b3947051f523"
 dependencies = [
  "pearl-anthropic-messages",
  "pearl-gemini-generate-content",
@@ -1940,8 +1940,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-provider"
-version = "0.7.3"
-source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=4933e9fc0fc991ed7b794be77088e38f47b9a768#4933e9fc0fc991ed7b794be77088e38f47b9a768"
+version = "0.8.0"
+source = "git+https://github.com/OverbearingPearl/pearl-provider.git?rev=a67ffdc3c52ad53d6407d6aca705b3947051f523#a67ffdc3c52ad53d6407d6aca705b3947051f523"
 dependencies = [
  "serde",
  "serde_json",
@@ -2356,7 +2356,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2677,7 +2677,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2734,7 +2734,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3096,10 +3096,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3742,7 +3742,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
