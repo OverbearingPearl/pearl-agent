@@ -4433,6 +4433,42 @@ fn sweep_empty_lines_with(queue: &Queue, prune_planned: bool) -> usize {
 fn sweep_serialized(queue: &Queue, releases: &std::sync::Mutex<()>) {
     let _guard = releases.lock().unwrap_or_else(|e| e.into_inner());
     sweep_empty_lines(queue);
+    sweep_merge_requests(queue);
+}
+
+/// Ask for a merge row for every workline whose branch stands ahead of its own
+/// repository's baseline and has no merge row waiting. A row that commits asks
+/// at its own end; this catches the work that landed another way -- a commit
+/// made in a shell, a request lost to a restart, a branch moved while Pearl
+/// was not serving -- so a workline's commits reach its baseline without the
+/// human pressing anything.
+pub fn sweep_merge_requests(queue: &Queue) -> usize {
+    let mut asked = 0;
+    for line in queue.lines() {
+        if !line.is_workline() || !line.has_linked_worktree() || line.branch.is_empty() {
+            continue;
+        }
+        if queue.merge_row_for(line.id).is_some() {
+            continue;
+        }
+        let Some(baseline) = queue.baseline_for_repo(&line.repo) else {
+            continue;
+        };
+        if baseline.id == line.id {
+            continue;
+        }
+        let repo = Path::new(&line.repo);
+        let Some(base) = pearl_git::worktree::branch_head_sha(repo, &baseline.branch) else {
+            continue;
+        };
+        if pearl_git::worktree::branch_commits_ahead(repo, &base, &line.branch) == 0 {
+            continue;
+        }
+        if queue.request_merge(line.id) {
+            asked += 1;
+        }
+    }
+    asked
 }
 
 /// Release one empty line's worktree and branch, then forget the line when git

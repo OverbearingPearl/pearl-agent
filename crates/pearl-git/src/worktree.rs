@@ -549,6 +549,22 @@ pub fn commits_since(dir: &Path, before: &str) -> u32 {
     text(&out).parse().unwrap_or(0)
 }
 
+/// How many commits `branch` holds that `base` does not: the work a
+/// workline still has waiting to merge back into its baseline.
+pub fn branch_commits_ahead(dir: &Path, base: &str, branch: &str) -> u32 {
+    if base.is_empty() || branch.is_empty() {
+        return 0;
+    }
+    let range = format!("{base}..{branch}");
+    let Ok(out) = git(dir, &["rev-list", "--count", &range]) else {
+        return 0;
+    };
+    if !out.status.success() {
+        return 0;
+    }
+    text(&out).parse().unwrap_or(0)
+}
+
 /// Paths a checkout has changed relative to its index and HEAD: staged,
 /// unstaged and untracked, excluding pearl's own scratch files. Read from
 /// git, so nothing private has to remember what a row wrote. Untracked files

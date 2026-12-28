@@ -646,9 +646,16 @@ async fn given_empty_dirty_and_unmerged_lines_when_served_then_only_the_clean_me
         queue.has_line(dirty) && dirty_path.exists(),
         "a dirty merged line was reclaimed while serving"
     );
+    // The unmerged line's work is not reclaimed: the sweep asks for a merge
+    // row for it, its commit lands on the baseline, and only then does the
+    // now-merged empty line retire.
     assert!(
-        queue.has_line(unmerged) && unmerged_path.exists(),
-        "an unmerged line was reclaimed while serving"
+        dir.path().join("unmerged.txt").exists(),
+        "the unmerged line's commit did not reach the baseline before it retired"
+    );
+    assert!(
+        !queue.has_line(unmerged),
+        "the merged empty line was not retired after its work reached the baseline"
     );
     result.unwrap();
 }
@@ -786,4 +793,51 @@ async fn given_a_row_auto_routed_to_a_submodule_when_another_default_row_waits_t
         runner.queue.line_is_default(&waiting_line),
         "the waiting row was moved off the default line"
     );
+}
+
+#[rstest]
+fn given_a_workline_ahead_of_its_baseline_without_a_merge_row_when_the_sweep_runs_then_a_merge_row_is_asked_for()
+ {
+    let dir = repo();
+    let repo_text = dir.path().to_string_lossy().to_string();
+    let head = pearl_git::worktree::head_sha(dir.path()).unwrap_or_default();
+    let queue = Queue::new();
+    queue.set_default_line(&repo_text, &repo_text, "main", &head);
+    let path_b = worktree(&dir, "line-b");
+    let line_b = queue.add_line(pearl_core::Line::workline(
+        "line-b",
+        &repo_text,
+        path_b.to_string_lossy(),
+        "line-b",
+        &head,
+    ));
+    assert!(
+        queue.merge_row_for(line_b).is_none(),
+        "the fixture already had a merge row waiting"
+    );
+    // A commit that landed outside a runner row: nothing called
+    // `request_merge`, so the sweep is what notices the branch is ahead.
+    std::fs::write(path_b.join("b.txt"), "work").unwrap();
+    pearl_git::testkit::git(&path_b, &["add", "b.txt"]);
+    pearl_git::testkit::git(&path_b, &["commit", "-qm", "work on the line"]);
+
+    assert_eq!(
+        pearl_runner::sweep_merge_requests(&queue),
+        1,
+        "the sweep left a workline ahead of its baseline with no merge row"
+    );
+    let merge = queue
+        .merge_row_for(line_b)
+        .expect("no merge row was asked for the line ahead of its baseline");
+    assert_eq!(
+        queue.line_of(merge),
+        Some(queue.default_line()),
+        "the merge row was not seated on the repository's baseline"
+    );
+    assert_eq!(
+        pearl_runner::sweep_merge_requests(&queue),
+        0,
+        "the sweep asked twice for one line"
+    );
+    std::fs::remove_dir_all(&path_b).ok();
 }
