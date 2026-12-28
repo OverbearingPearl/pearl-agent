@@ -206,6 +206,10 @@ pub struct ToolRegistry {
     /// Whether a shell command ran during this row, so the runner knows a
     /// commit count from the tool cannot be the whole story.
     ran_shell: bool,
+    /// The rejection git printed when a shell push did not land during this
+    /// row, kept so `after_row` can queue one retry row. Cleared by a later
+    /// push that lands or when the next row starts.
+    push_rejected: Option<String>,
     /// Commits this row made through the commit tool.
     commits: u32,
     /// The row whose calls these are, when a row is running them. A shell
@@ -258,6 +262,7 @@ impl ToolRegistry {
             dirty_snapshot: None,
             committed: None,
             ran_shell: false,
+            push_rejected: None,
             commits: 0,
             row: None,
             limit: None,
@@ -314,6 +319,7 @@ impl ToolRegistry {
         self.dirty_snapshot = None;
         self.committed = None;
         self.ran_shell = false;
+        self.push_rejected = None;
         self.commits = 0;
     }
 
@@ -353,6 +359,7 @@ impl ToolRegistry {
             dirty_snapshot: None,
             committed: None,
             ran_shell: false,
+            push_rejected: None,
             commits: 0,
             row: None,
             limit: self.limit,
@@ -699,6 +706,7 @@ impl ToolRegistry {
         self.dirty_snapshot = None;
         self.committed = None;
         self.ran_shell = false;
+        self.push_rejected = None;
         self.commits = 0;
     }
 
@@ -812,6 +820,17 @@ impl ToolRegistry {
             .await;
         let bytes = std::fs::read(capture.path()).unwrap_or_default();
         let text = decode_output(&bytes);
+        // A push the remote refused is git's own fact, read off its words
+        // rather than off the command the shell was handed: the row that
+        // pushed and lost the race left its commits here, and `after_row`
+        // queues one retry row for them.
+        if output.is_error {
+            if let Some(said) = push_rejection(&text) {
+                self.push_rejected = Some(said);
+            }
+        } else if push_landed(&text) {
+            self.push_rejected = None;
+        }
         drop(capture);
         self.scope.invalidate();
         self.touch_dirty();
@@ -890,6 +909,16 @@ impl ToolRegistry {
         )
     }
 
+    /// Adopt paths another row left uncommitted as this row's own, so a
+    /// Pearl-opened commit row commits exactly them: the commit tool commits
+    /// the paths its own task touched, and a commit row has touched nothing
+    /// else yet.
+    pub fn adopt_paths(&mut self, paths: impl IntoIterator<Item = String>) {
+        for path in paths {
+            self.touch(path);
+        }
+    }
+
     /// The paths this task wrote, as git reported them. Named by task, so a
     /// report for an older row never picks up a later row's work.
     pub fn paths_of(&self, task: &str) -> Vec<String> {
@@ -908,6 +937,12 @@ impl ToolRegistry {
     /// Whether this row's calls included a shell command.
     pub fn ran_shell(&self) -> bool {
         self.ran_shell
+    }
+
+    /// The rejection git printed when a push in this row was refused, if the
+    /// last push the row attempted did not land.
+    pub fn push_rejected(&self) -> Option<&str> {
+        self.push_rejected.as_deref()
     }
 
     /// `read {"seq": N}`: one log entry by number, formatted like a file.
@@ -1192,6 +1227,35 @@ pub(crate) fn path_matches(own: &str, path: &str) -> bool {
         || own
             .strip_suffix(&path)
             .is_some_and(|prefix| prefix.ends_with('/'))
+}
+
+/// The rejection git printed when a push did not land, if this text is one.
+/// Git's own vocabulary -- a `! [rejected]` ref line, or the closing
+/// "failed to push some refs" -- not a guess from the command line.
+fn push_rejection(text: &str) -> Option<String> {
+    let line = text.lines().map(str::trim).find(|line| {
+        line.contains("[rejected]")
+            || line.contains("failed to push some refs")
+            || line.contains("(fetch first)")
+            || line.contains("(non-fast-forward)")
+            || line.contains("(stale info)")
+    })?;
+    let said: String = line.chars().take(160).collect();
+    Some(if said.is_empty() {
+        String::from("the remote refused the push")
+    } else {
+        said
+    })
+}
+
+/// Whether a shell capture shows a push that landed, so a rejection earlier
+/// in the same row is not carried to `after_row`.
+fn push_landed(text: &str) -> bool {
+    text.contains("Everything up-to-date")
+        || (text
+            .lines()
+            .any(|line| line.trim_start().starts_with("To "))
+            && text.lines().any(|line| line.contains("->")))
 }
 
 /// Decode a shell capture as text.

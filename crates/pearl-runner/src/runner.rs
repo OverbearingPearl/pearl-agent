@@ -1343,11 +1343,45 @@ impl<P: Provider + Sync> Runner<P> {
     /// that is not being sent, and tell the row to fold a conversation it is
     /// not carrying.
     fn view_for_request(&self) -> Result<Vec<pearl_log::Entry>, StoreError> {
+        let (view, said) = self.scoped_view(None)?;
+        Ok(self.assemble_view(view, said))
+    }
+
+    /// The view the next request would carry if `page` were appended, without
+    /// writing it. Used by `take_page` to weigh a fold on the same terms the
+    /// wire will see.
+    fn view_after_fold(
+        &self,
+        page: &pearl_log::Entry,
+    ) -> Result<Vec<pearl_log::Entry>, StoreError> {
+        let (view, said) = self.scoped_view(Some(page))?;
+        Ok(self.assemble_view(view, said))
+    }
+
+    fn scoped_view(
+        &self,
+        extra: Option<&pearl_log::Entry>,
+    ) -> Result<(Vec<Entry>, Vec<Entry>), StoreError> {
         let owners = self.queue.owners();
         let allowed = self.task.map(|id| self.queue.context_tasks(id));
-        let (view, said) =
-            self.store
-                .read_view_scoped_spared(self.topic.as_deref(), &owners, allowed.as_ref())?;
+        match extra {
+            Some(page) => self.store.read_view_scoped_spared_after_fold(
+                self.topic.as_deref(),
+                &owners,
+                allowed.as_ref(),
+                page,
+            ),
+            None => {
+                self.store
+                    .read_view_scoped_spared(self.topic.as_deref(), &owners, allowed.as_ref())
+            }
+        }
+    }
+
+    /// Put a settled row's handovers and the row's own request back into the
+    /// log's projection: the part of the request that does not come from the
+    /// read alone.
+    fn assemble_view(&self, view: Vec<Entry>, said: Vec<Entry>) -> Vec<Entry> {
         let mut view = collapsed(view, &self.queue.handovers());
         let mut asked = false;
         if let Some((task, seq, said)) = &self.request {
@@ -1372,7 +1406,27 @@ impl<P: Provider + Sync> Runner<P> {
             view.insert(at, entry);
             at += 1;
         }
-        Ok(view)
+        view
+    }
+
+    /// What a view weighs on the wire after the loop's stub folding, in the
+    /// meter's own scale. Both sides of the page guard are measured here: one
+    /// raw entry count against a folded request is what let a page pass as a
+    /// saving while the request it produced was heavier than the one before.
+    fn request_weight(&self, view: &[Entry]) -> u32 {
+        let seqs: HashMap<String, u64> = view
+            .iter()
+            .filter_map(|entry| entry.call.as_ref().map(|call| (call.clone(), entry.seq)))
+            .collect();
+        let messages = replay_owned(view.to_vec());
+        fold_request_weighed(
+            &messages,
+            self.fold_at(),
+            self.row_ttl(),
+            &seqs,
+            &self.meter,
+        )
+        .2
     }
 
     /// The conversation as it would go on the wire: the view this request
@@ -1453,21 +1507,31 @@ impl<P: Provider + Sync> Runner<P> {
             );
             return Ok(false);
         }
-        let was = self.read_view;
-        self.store.append_fold(
-            page,
-            pearl_log::Coverage {
-                first: 1,
-                last: boundary,
-            },
-        )?;
+        let covers = pearl_log::Coverage {
+            first: 1,
+            last: boundary,
+        };
+        let before = self.request_weight(&view);
+        let projected = Entry::fold(last.saturating_add(1), page.clone(), covers);
+        let after_view = self.view_after_fold(&projected)?;
+        let after = self.request_weight(&after_view);
+        if after >= before {
+            let _ = self.noticed(
+                id,
+                round,
+                format!(
+                    "history: a page that would not shrink the request was not taken ({} over {} tokens)",
+                    pearl_cost::tokens(after),
+                    pearl_cost::tokens(before),
+                ),
+            );
+            return Ok(false);
+        }
+        self.store.append_fold(page, covers)?;
         self.gauge.folded(id);
         self.queue.folded(id);
         self.cache.entry(id).or_default().after_fold();
-        self.read_view = self
-            .view_for_request()?
-            .iter()
-            .fold(0u32, |n, e| n.saturating_add(entry_tokens(e, &self.meter)));
+        self.read_view = after;
         let tail = match kept {
             0 => String::from("the tail did not fit, so the page covers everything"),
             1 => String::from("kept the last 1 entry readable"),
@@ -1479,8 +1543,8 @@ impl<P: Provider + Sync> Runner<P> {
             format!(
                 "history: folded {} rounds into a page, {tail}, {} -> {}, to fit the window",
                 round.saturating_sub(1),
-                pearl_cost::tokens(was),
-                pearl_cost::tokens(self.read_view),
+                pearl_cost::tokens(before),
+                pearl_cost::tokens(after),
             ),
         );
         Ok(true)
@@ -2088,6 +2152,34 @@ impl<P: Provider + Sync> Runner<P> {
             Some(id) => id,
             None => return Ok(None),
         };
+        // The next row on a line does not run over the previous row's
+        // uncommitted changes. A Pearl-opened commit row takes its place in
+        // this step and the blocked row stays queued behind it; the commit
+        // row is never blocked again, so a model that does not commit cannot
+        // make Pearl open commit rows without end.
+        let id = match self.queue.blocking_uncommitted(id) {
+            Some((blocker, paths)) => {
+                let blocker_serial = self.queue.get(blocker).map(|node| node.serial).unwrap_or(0);
+                let title = format!(
+                    "Commit the {} path(s) row #{blocker_serial} left uncommitted: {}; use the commit tool so the next row on this line can run",
+                    paths.len(),
+                    paths.join(", ")
+                );
+                let commit = self.queue.resolve_before(id, title)?;
+                self.queue.commit_of_to(commit, blocker)?;
+                let commit_serial = self.queue.get(commit).map(|node| node.serial).unwrap_or(0);
+                let _ = self.queue.notice_topic(
+                    id,
+                    0,
+                    format!(
+                        "git: row #{blocker_serial} left {} path(s) uncommitted; queued commit row #{commit_serial} ahead of this one",
+                        paths.len()
+                    ),
+                );
+                commit
+            }
+            None => id,
+        };
         // A merge request is a real row on the default line. It is selected
         // through the same serial queue as every other row; here it runs the
         // git merge directly instead of asking a model.
@@ -2534,15 +2626,34 @@ impl<P: Provider + Sync> Runner<P> {
                     .collect()
             };
             if !dirty.is_empty() {
+                self.queue.uncommitted_to(id, dirty.clone())?;
                 let _ = self.queue.notice_topic(
                     id,
                     0,
                     format!(
-                        "git: {} changed path(s) left uncommitted on {}; the row finished without committing them",
+                        "git: {} changed path(s) left uncommitted on {}; the next row on this line commits them first",
                         dirty.len(),
                         line.branch
                     ),
                 );
+            }
+        }
+        // A row Pearl opened to commit another row's uncommitted paths forgets
+        // them only when git no longer sees any of those paths dirty. Leftover
+        // paths stay recorded on the row that left them; the commit row is
+        // never blocked again, so this settles in one attempt.
+        if let Some(blocker) = self.queue.commit_of(id) {
+            let still = pearl_git::worktree::dirty_paths(&root);
+            let left: Vec<String> = self
+                .queue
+                .uncommitted_of(blocker)
+                .into_iter()
+                .filter(|path| still.iter().any(|dirty| path_matches(path, dirty)))
+                .collect();
+            if left.is_empty() {
+                self.queue.clear_uncommitted(blocker);
+            } else {
+                let _ = self.queue.uncommitted_to(blocker, left);
             }
         }
         // What the branch gained while this row held the line. A row that
@@ -2569,6 +2680,42 @@ impl<P: Provider + Sync> Runner<P> {
             let _ = self
                 .queue
                 .end_head_to(id, pearl_git::worktree::head_sha(&root));
+        }
+        // A push the remote refused because another line moved that branch
+        // first is not a failed row: the commits are already here, and the
+        // fix is fetch, rebase and push again. Queue one retry row after this
+        // one on the same line; a retry row that loses the race again is said
+        // in a notice rather than chained without end.
+        if let Some(reason) = self
+            .tools
+            .as_ref()
+            .and_then(|tools| tools.push_rejected().map(str::to_string))
+        {
+            let settles_itself = self
+                .queue
+                .get(id)
+                .is_some_and(|node| node.resolve || node.oneshot.is_some());
+            let said = if settles_itself {
+                format!(
+                    "git: push was rejected ({reason}); this row already settles itself, so no retry row is opened"
+                )
+            } else {
+                let title = format!(
+                    "Retry the rejected push: the remote moved while this line worked; fetch the remote branch, rebase this branch onto it, and push again ({reason})"
+                );
+                match self.queue.resolve_after(id, title) {
+                    Ok((next, _)) => {
+                        let serial = self.queue.get(next).map(|node| node.serial).unwrap_or(0);
+                        format!(
+                            "git: push was rejected ({reason}); queued retry row #{serial} after this one"
+                        )
+                    }
+                    Err(e) => format!(
+                        "git: push was rejected ({reason}); the retry row was refused ({e})"
+                    ),
+                }
+            };
+            let _ = self.queue.notice_topic(id, 0, said);
         }
         Ok(())
     }
@@ -2806,7 +2953,28 @@ impl<P: Provider + Sync> Runner<P> {
             });
             let repos = pearl_git::worktree::repositories(&route_root);
             let hits = pearl_git::worktree::named_submodules(&repos, &task_text);
-            if hits.len() >= 2 && !is_continuation {
+            // A task that names a path or command in the origin checkout --
+            // a release script at the root, say -- is the origin's own work
+            // even when the words also name submodules: the names are its
+            // arguments, not the repository the work belongs to. This is a
+            // fact about the checkout, not a reading of the sentence, and it
+            // keeps a release row from being fanned out onto the submodules
+            // it releases.
+            let origin_work = (!hits.is_empty() && !is_continuation)
+                .then(|| pearl_git::worktree::names_origin_work(&repos, &task_text))
+                .flatten();
+            if let Some(path) = &origin_work {
+                let names: Vec<&str> = hits.iter().map(|at| repos[*at].0.as_str()).collect();
+                let _ = self.queue.notice_topic(
+                    id,
+                    0,
+                    format!(
+                        "git: task names origin path {path}; the row stays on its line instead of routing to {}",
+                        names.join(", ")
+                    ),
+                );
+            }
+            if hits.len() >= 2 && !is_continuation && origin_work.is_none() {
                 let group = NodeId::new();
                 let mut names = Vec::with_capacity(hits.len());
                 let mut missed: Vec<String> = Vec::new();
@@ -2841,7 +3009,7 @@ impl<P: Provider + Sync> Runner<P> {
                 let _ = self.queue.complete(id, said);
                 return Ok(RowStep::Ran(id));
             }
-            if hits.len() == 1 && !is_continuation {
+            if hits.len() == 1 && !is_continuation && origin_work.is_none() {
                 let (name, path) = (repos[hits[0]].0.clone(), repos[hits[0]].1.clone());
                 let repo = path.to_string_lossy().to_string();
                 let branch = pearl_git::worktree::discover(&path)
@@ -3046,6 +3214,13 @@ impl<P: Provider + Sync> Runner<P> {
                 tools.for_root(root);
             }
             tools.for_task(id.to_string());
+            // A row Pearl opened to commit the previous row's uncommitted
+            // paths owns those paths for its commit call; it has touched
+            // nothing else yet, and the commit tool commits a task's own
+            // paths.
+            if let Some(blocker) = self.queue.commit_of(id) {
+                tools.adopt_paths(self.queue.uncommitted_of(blocker));
+            }
         }
         self.billed = self.queue.get(id).map(|n| n.bills.len()).unwrap_or(0);
         // A runner carries one row's conversation at a time. The fold count

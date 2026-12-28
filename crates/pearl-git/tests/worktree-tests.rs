@@ -1072,6 +1072,50 @@ fn given_overlapping_submodule_names_when_a_task_names_one_then_only_that_one_is
 }
 
 #[rstest]
+fn given_a_release_script_at_the_root_when_a_task_names_it_with_submodules_then_the_origin_work_is_named()
+ {
+    let dir = TempDir::new().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::write(root.join("release_one.sh"), "#!/bin/sh\n").unwrap();
+    std::fs::create_dir_all(root.join("crates")).unwrap();
+    std::fs::write(root.join("crates_versions.py"), "print(1)\n").unwrap();
+    std::fs::create_dir_all(root.join("libs/sub/src")).unwrap();
+    std::fs::write(root.join("libs/sub/src/lib.rs"), "").unwrap();
+    let repos = vec![
+        ("super".to_string(), root.clone()),
+        ("sub".to_string(), root.join("libs/sub")),
+    ];
+    assert_eq!(
+        pearl_git::worktree::names_origin_work(
+            &repos,
+            "run `./release_one.sh sub 0.1.5` from the parent"
+        ),
+        Some("./release_one.sh".to_string()),
+        "the release script at the origin root was not recognised"
+    );
+    assert_eq!(
+        pearl_git::worktree::names_origin_work(&repos, "edit crates_versions.py, then sub"),
+        Some("crates_versions.py".to_string()),
+        "a file at the origin root was not recognised"
+    );
+    assert_eq!(
+        pearl_git::worktree::names_origin_work(&repos, "recreate crates/ for sub"),
+        Some("crates/".to_string()),
+        "a directory written as a path at the origin root was not recognised"
+    );
+    assert_eq!(
+        pearl_git::worktree::names_origin_work(&repos, "fix libs/sub/src/lib.rs"),
+        None,
+        "a path inside the submodule was taken as origin work"
+    );
+    assert_eq!(
+        pearl_git::worktree::names_origin_work(&repos, "fix sub"),
+        None,
+        "a bare submodule name was taken as origin work"
+    );
+}
+
+#[rstest]
 fn given_a_sentence_with_no_spaces_when_a_submodule_is_named_then_it_is_found() {
     let root = std::path::PathBuf::from("/work/super");
     let repos = vec![

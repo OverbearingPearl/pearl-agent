@@ -191,4 +191,8 @@
 | 0192 | [Let the line that dispatched own its continuation](0192-let-the-line-that-dispatched-own-its-continuation.md) | Accepted. Amends [190](0190-dispatch-along-the-repository-hierarchy.md). |
 | 0193 | [Stamp each log entry with the time it was written](0193-stamp-each-log-entry-with-the-time-it-was-written.md) | Accepted |
 | 0194 | [Bound a ping-pong chain by its uplink budget and name the continuation's boundary](0194-bound-a-ping-pong-chain-by-its-uplink-budget-and-name-the-continuation-s-boundary.md) | Accepted |
+| 0195 | [Let the origin checkout's own paths stay on the origin line](0195-let-the-origin-checkout-s-own-paths-stay-on-the-origin-line.md) | Accepted. Amends [190](0190-dispatch-along-the-repository-hierarchy.md). |
+| 0196 | [Leave a row's uncommitted paths to the next row on its line](0196-leave-a-row-s-uncommitted-paths-to-the-next-row-on-its-line.md) | Accepted. Extends [151](0151-trust-a-row-s-own-commit-when-settling.md). |
+| 0197 | [Retry a rejected push on a row after the one that lost the race](0197-retry-a-rejected-push-on-a-row-after-the-one-that-lost-the-race.md) | Accepted. |
+| 0198 | [Weigh a carry page on the wire it will be sent as](0198-weigh-a-carry-page-on-the-wire-it-will-be-sent-as.md) | Accepted. |
 

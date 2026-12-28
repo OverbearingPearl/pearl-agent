@@ -546,6 +546,16 @@ pub struct Node {
     /// A queued task the human has held; the scheduler skips it until resumed.
     #[serde(default)]
     pub held: bool,
+    /// The paths this row changed and left uncommitted when it settled. The
+    /// next row on the same line is blocked until a Pearl-opened commit row
+    /// commits them, so the dirty work is recorded on the row and never
+    /// silently stacked under the next row's own changes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uncommitted: Vec<String>,
+    /// The settled row whose uncommitted paths this Pearl-opened commit row
+    /// exists to commit. Set only on such a commit row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_of: Option<NodeId>,
     /// Set when a human made this row themselves or moved, copied or took it
     /// over by hand. It wins over the markers below: a row PEARL opened is
     /// drawn dim, one the human owns is drawn bright.
@@ -614,6 +624,8 @@ impl Node {
             merge_attempts: 0,
             workspace: None,
             held: false,
+            uncommitted: Vec::new(),
+            commit_of: None,
             by_human: false,
             report_version: 0,
             list_version: 0,

@@ -1351,7 +1351,32 @@ impl Store {
         owners: &std::collections::HashMap<String, String>,
         allowed: Option<&std::collections::HashSet<String>>,
     ) -> Result<(Vec<Entry>, Vec<Entry>)> {
-        Self::read_view_at_scoped_parts(&self.path, topic, owners, allowed)
+        Self::read_view_at_scoped_parts(&self.path, topic, owners, allowed, None)
+    }
+
+    /// The view the next request would carry if `page` were appended now,
+    /// covering `covers`, without writing it. A caller weighing whether a fold
+    /// is worth taking needs the same projection the next read would build:
+    /// covered human turns are spared, cross-line records stay whole, and the
+    /// page itself takes its place in the order. Asking the read instead of
+    /// re-deriving the rule is what keeps the guard and the wire from drifting.
+    pub fn read_view_scoped_spared_after_fold(
+        &self,
+        topic: Option<&str>,
+        owners: &std::collections::HashMap<String, String>,
+        allowed: Option<&std::collections::HashSet<String>>,
+        page: &Entry,
+    ) -> Result<(Vec<Entry>, Vec<Entry>)> {
+        let Some(covers) = page.covers else {
+            return Self::read_view_at_scoped_parts(&self.path, topic, owners, allowed, None);
+        };
+        Self::read_view_at_scoped_parts(
+            &self.path,
+            topic,
+            owners,
+            allowed,
+            Some((page.clone(), covers)),
+        )
     }
 
     /// The same read, from a log this store does not own: a child's report is
@@ -1371,7 +1396,7 @@ impl Store {
         owners: &std::collections::HashMap<String, String>,
         allowed: Option<&std::collections::HashSet<String>>,
     ) -> Result<Vec<Entry>> {
-        Ok(Self::read_view_at_scoped_parts(path, topic, owners, allowed)?.0)
+        Ok(Self::read_view_at_scoped_parts(path, topic, owners, allowed, None)?.0)
     }
 
     fn read_view_at_scoped_parts(
@@ -1379,6 +1404,7 @@ impl Store {
         topic: Option<&str>,
         owners: &HashMap<String, String>,
         allowed: Option<&HashSet<String>>,
+        extra: Option<(Entry, Coverage)>,
     ) -> Result<(Vec<Entry>, Vec<Entry>)> {
         if !path.exists() {
             return Ok((vec![], vec![]));
@@ -1386,7 +1412,7 @@ impl Store {
         // A log too small to index is parsed from the start: its bytes are
         // cheaper than the memory an index would hold across reads.
         if !large_enough_to_index(path)? {
-            return Self::read_view_streaming(path, topic, owners, allowed);
+            return Self::read_view_streaming(path, topic, owners, allowed, extra);
         }
         // The metadata pass over the large log is cached, so a read walks only
         // what was appended since the last one and materializes only the
@@ -1396,6 +1422,9 @@ impl Store {
             let index = ensure_index(&mut registry, path)?;
             let mut folds: Vec<(u64, Coverage)> = Vec::new();
             let mut kept: Vec<ReadSite> = Vec::new();
+            if let Some((page, covers)) = &extra {
+                folds.push((page.seq, *covers));
+            }
             for (at, meta) in index.lines.iter().enumerate() {
                 let keeps = crate::fold::keeps(
                     meta.role,
@@ -1484,6 +1513,9 @@ impl Store {
         if !fresh.is_empty() {
             cache_decoded(path, &fresh);
         }
+        if let Some((page, _)) = extra {
+            out.push(page);
+        }
         out.sort_by_key(Entry::accounts_from);
         said.sort_by_key(Entry::accounts_from);
         Ok((out, said))
@@ -1498,6 +1530,7 @@ impl Store {
         topic: Option<&str>,
         owners: &HashMap<String, String>,
         allowed: Option<&HashSet<String>>,
+        extra: Option<(Entry, Coverage)>,
     ) -> Result<(Vec<Entry>, Vec<Entry>)> {
         let mut lines = Lines::open(path)?;
         let mut folds = Vec::new();
@@ -1526,6 +1559,9 @@ impl Store {
             let entry: Entry = serde_json::from_slice(line).map_err(malformed)?;
             kept.push(entry);
         }
+        if let Some((page, covers)) = &extra {
+            folds.push((page.seq, *covers));
+        }
         let gone = crate::fold::Covered::of(&folds);
         let mut out = Vec::with_capacity(kept.len());
         let mut said = Vec::new();
@@ -1550,6 +1586,9 @@ impl Store {
             } else {
                 out.push(entry);
             }
+        }
+        if let Some((page, _)) = extra {
+            out.push(page);
         }
         out.sort_by_key(Entry::accounts_from);
         said.sort_by_key(Entry::accounts_from);

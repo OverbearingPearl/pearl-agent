@@ -393,6 +393,155 @@ async fn given_a_write_after_a_row_commits_when_it_ends_then_the_late_file_is_re
 
 #[rstest]
 #[tokio::test]
+async fn given_a_push_rejected_by_the_remote_when_the_row_settles_then_a_retry_row_is_queued_after_it()
+ {
+    let dir = repo();
+    let rejected = "echo '! [rejected] main -> main (fetch first)' >&2; echo \"error: failed to push some refs to 'origin'\" >&2; exit 1";
+    let queue = Queue::new();
+    let mut runner = runner(
+        &queue,
+        dir.path(),
+        Scripted::doing(vec![
+            ("bash", bash_args(rejected)),
+            ("", String::new()),
+            ("", String::new()),
+        ]),
+    );
+    let (id, _) = queue.append("push then lose the race");
+    runner.run().await.unwrap();
+
+    let row = queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert!(
+        row.notices.iter().any(|notice| {
+            notice.contains("push was rejected") && notice.contains("queued retry row")
+        }),
+        "the row did not queue a retry for the rejected push: {:?}",
+        row.notices
+    );
+    let retry = queue
+        .view()
+        .into_iter()
+        .find(|node| node.opened_after == Some(id))
+        .expect("no retry row was queued after the rejected push");
+    assert!(retry.resolve, "the retry row is not a Pearl resolve row");
+    assert!(
+        retry.title.contains("Retry the rejected push") && retry.title.contains("fetch first"),
+        "the retry row does not carry the rejection: {}",
+        retry.title
+    );
+    assert_eq!(retry.state, NodeState::Done, "{retry:?}");
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_retry_row_whose_push_is_rejected_again_when_it_settles_then_no_further_retry_is_queued()
+ {
+    let dir = repo();
+    let rejected = "echo '! [rejected] main -> main (fetch first)' >&2; exit 1";
+    let queue = Queue::new();
+    let mut runner = runner(
+        &queue,
+        dir.path(),
+        Scripted::doing(vec![
+            ("bash", bash_args(rejected)),
+            ("", String::new()),
+            ("bash", bash_args(rejected)),
+            ("", String::new()),
+        ]),
+    );
+    let (id, _) = queue.append("push then lose the race twice");
+    runner.run().await.unwrap();
+
+    let retry = queue
+        .view()
+        .into_iter()
+        .find(|node| node.opened_after == Some(id))
+        .expect("no retry row was queued");
+    assert!(
+        retry.notices.iter().any(|notice| {
+            notice.contains("push was rejected") && notice.contains("no retry row is opened")
+        }),
+        "the retry row did not say why it queued no further retry: {:?}",
+        retry.notices
+    );
+    let further = queue
+        .view()
+        .into_iter()
+        .filter(|node| node.opened_after == Some(retry.id))
+        .count();
+    assert_eq!(further, 0, "a retry row chained another retry");
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_row_that_leaves_work_uncommitted_when_the_next_row_is_chosen_then_a_commit_row_runs_first()
+ {
+    let dir = repo();
+    let queue = Queue::new();
+    let mut runner = runner(
+        &queue,
+        dir.path(),
+        Scripted::doing(vec![
+            ("write", write_args("left.txt")),
+            ("", String::new()),
+            ("commit", commit_args("Commit left work")),
+            ("", String::new()),
+            ("", String::new()),
+        ]),
+    );
+    let (first, _) = queue.append("leave work uncommitted");
+    let (second, _) = queue.append("next row on the line");
+    runner.run().await.unwrap();
+
+    let first_row = queue.get(first).unwrap();
+    assert_eq!(first_row.state, NodeState::Done);
+    assert!(
+        first_row.notices.iter().any(|notice| {
+            notice.contains("left uncommitted")
+                && notice.contains("the next row on this line commits them first")
+        }),
+        "the row did not say the uncommitted work is left to the next row: {:?}",
+        first_row.notices
+    );
+    assert!(
+        first_row.uncommitted.is_empty(),
+        "the blocker's uncommitted paths were not cleared after the commit row ran: {:?}",
+        first_row.uncommitted
+    );
+    let commit_row = queue
+        .view()
+        .into_iter()
+        .find(|node| node.commit_of == Some(first))
+        .expect("no commit row was opened for the uncommitted paths");
+    assert!(
+        commit_row.resolve,
+        "the commit row is not a Pearl resolve row"
+    );
+    assert!(
+        commit_row.title.contains("left uncommitted") && commit_row.title.contains("left.txt"),
+        "the commit row does not name what it must commit: {}",
+        commit_row.title
+    );
+    assert_eq!(commit_row.state, NodeState::Done, "{commit_row:?}");
+    assert_eq!(
+        git(dir.path(), &["log", "-1", "--format=%s"]),
+        "Commit left work",
+        "the commit row did not land the uncommitted work"
+    );
+    let second_row = queue.get(second).unwrap();
+    assert_eq!(second_row.state, NodeState::Done);
+    assert!(
+        second_row.notices.iter().any(|notice| {
+            notice.contains("left 1 path(s) uncommitted") && notice.contains("commit row")
+        }),
+        "the next row was not told it waited for a commit row: {:?}",
+        second_row.notices
+    );
+}
+
+#[rstest]
+#[tokio::test]
 async fn given_unrelated_dirty_work_when_the_commit_tool_is_called_then_only_the_row_paths_commit()
 {
     let dir = repo();
@@ -746,6 +895,77 @@ async fn given_a_task_naming_two_submodules_on_the_default_line_when_it_runs_the
     }
     names.sort();
     assert_eq!(names, vec!["parser".to_string(), "tokenizer".to_string()]);
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_parent_release_script_naming_two_submodules_when_it_runs_then_the_row_stays_on_the_parent_line()
+ {
+    let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
+    std::fs::write(sup.root.path().join("release_one.sh"), "#!/bin/sh\n").unwrap();
+    git(sup.root.path(), &["add", "release_one.sh"]);
+    git(sup.root.path(), &["commit", "-qm", "add release script"]);
+    let queue = Queue::new();
+    let mut runner = runner(&queue, sup.root.path(), Scripted::text());
+    let (id, _) = queue.append("在父仓库跑 `./release_one.sh tokenizer 0.1.5`，再发 parser 0.2.0");
+    runner.run().await.unwrap();
+    let row = queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert_eq!(
+        queue.line_of(id),
+        Some(queue.default_line()),
+        "the parent release row left the parent line"
+    );
+    assert!(
+        !row.result
+            .clone()
+            .unwrap_or_default()
+            .contains("submodule lines"),
+        "the parent release row was fanned out: {:?}",
+        row.result
+    );
+    let children = queue
+        .view()
+        .into_iter()
+        .filter(|node| node.split_from == Some(id))
+        .count();
+    assert_eq!(children, 0, "the parent release row opened submodule rows");
+    assert!(
+        row.notices
+            .iter()
+            .any(|notice| notice.contains("origin path ./release_one.sh")
+                && notice.contains("stays on its line")),
+        "the row did not say why it stayed: {:?}",
+        row.notices
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_parent_script_naming_one_submodule_when_it_runs_then_the_row_is_not_moved_off_the_parent_line()
+ {
+    let sup = superproject_with(&[("tokenizer", "vendored/tks")]);
+    std::fs::write(sup.root.path().join("release_one.sh"), "#!/bin/sh\n").unwrap();
+    git(sup.root.path(), &["add", "release_one.sh"]);
+    git(sup.root.path(), &["commit", "-qm", "add release script"]);
+    let queue = Queue::new();
+    let mut runner = runner(&queue, sup.root.path(), Scripted::text());
+    let (id, _) = queue.append("在父仓库跑 `./release_one.sh tokenizer 0.1.5`");
+    runner.run().await.unwrap();
+    let row = queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert_eq!(
+        queue.line_of(id),
+        Some(queue.default_line()),
+        "the parent release row moved to the submodule line"
+    );
+    assert!(
+        !row.notices
+            .iter()
+            .any(|notice| notice.contains("moved row to line")),
+        "the row was moved: {:?}",
+        row.notices
+    );
 }
 
 #[rstest]

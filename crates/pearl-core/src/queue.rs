@@ -1889,6 +1889,89 @@ impl Queue {
         Ok(())
     }
 
+    /// Record the paths a settled row left uncommitted on its line. The next
+    /// row on that line is blocked until a Pearl-opened commit row commits
+    /// them; the list is capped the same way `changed_paths` is, because it
+    /// is the same row's work.
+    pub fn uncommitted_to(&self, id: NodeId, paths: Vec<String>) -> Result<()> {
+        let unique: std::collections::BTreeSet<String> = paths.into_iter().collect();
+        let mut kept: Vec<String> = unique.into_iter().collect();
+        kept.truncate(KEPT_CHANGED_PATHS);
+        let mut tree = self.tree();
+        {
+            let read: &Tree = &tree;
+            if read.node(id)?.uncommitted == kept {
+                return Ok(());
+            }
+        }
+        let node = tree.node_mut(id)?;
+        node.uncommitted = kept;
+        Ok(())
+    }
+
+    /// The uncommitted paths recorded on a row, when it left any.
+    pub fn uncommitted_of(&self, id: NodeId) -> Vec<String> {
+        self.tree()
+            .nodes
+            .get(&id)
+            .map(|node| node.uncommitted.clone())
+            .unwrap_or_default()
+    }
+
+    /// The row whose uncommitted paths a Pearl-opened commit row commits.
+    pub fn commit_of(&self, id: NodeId) -> Option<NodeId> {
+        self.tree().nodes.get(&id).and_then(|node| node.commit_of)
+    }
+
+    /// Mark a Pearl-opened row as the commit row for one settled row's
+    /// uncommitted paths.
+    pub fn commit_of_to(&self, id: NodeId, of: NodeId) -> Result<()> {
+        let mut tree = self.tree();
+        let node = tree.node_mut(id)?;
+        node.commit_of = Some(of);
+        Ok(())
+    }
+
+    /// Forget the uncommitted paths recorded on a row once they are committed.
+    pub fn clear_uncommitted(&self, id: NodeId) {
+        let mut tree = self.tree();
+        let Some(node) = tree.nodes.get(&id) else {
+            return;
+        };
+        if node.uncommitted.is_empty() {
+            return;
+        }
+        if let Some(node) = tree.list_mut(id) {
+            node.uncommitted.clear();
+        }
+    }
+
+    /// The earlier row on `id`'s line whose uncommitted paths block it: the
+    /// next row on a line does not run its own work while the row before it
+    /// left changes in the tree, and Pearl opens a commit row ahead of it
+    /// instead. A row that is already a commit row for the row before it is
+    /// never blocked a second time, so a model that does not commit cannot
+    /// make Pearl open commit rows forever.
+    pub fn blocking_uncommitted(&self, id: NodeId) -> Option<(NodeId, Vec<String>)> {
+        let tree = self.tree();
+        let node = tree.nodes.get(&id)?;
+        if node.commit_of.is_some() {
+            return None;
+        }
+        let line = tree.line_of_node(id)?;
+        let at = tree.order.iter().position(|row| *row == id)?;
+        let before = tree.order[..at]
+            .iter()
+            .rev()
+            .copied()
+            .find(|row| tree.line_of_node(*row) == Some(line))?;
+        let blocker = tree.nodes.get(&before)?;
+        if blocker.commit_of.is_some() || blocker.uncommitted.is_empty() {
+            return None;
+        }
+        Some((before, blocker.uncommitted.clone()))
+    }
+
     /// The commit this row left on its line's branch, or `None` when it
     /// committed nothing. A fork looks at this to stand where the row stopped.
     pub fn end_head_of(&self, id: NodeId) -> Option<String> {

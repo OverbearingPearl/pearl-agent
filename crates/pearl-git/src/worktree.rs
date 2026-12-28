@@ -1206,6 +1206,78 @@ pub fn named_submodules(repos: &[(String, PathBuf)], text: &str) -> Vec<usize> {
     hits
 }
 
+/// The path or command in `text` that names work in the origin repository
+/// itself, if any, as the token the task wrote.
+///
+/// A task that drives the origin repository -- runs a script at its root or
+/// edits a file there -- names submodules as arguments or subjects without
+/// standing inside them. Routing on those names alone would move or fan the
+/// row onto the submodules, and the script would never run where it lives.
+/// So this looks for a token that resolves on disk to an existing file in the
+/// origin checkout, or to an existing path written with a separator, outside
+/// every submodule repository. That is a fact about the checkout, not a guess
+/// about the words: a bare submodule name resolves inside that submodule and
+/// is not origin work, a path inside a submodule stays the submodule's, and a
+/// token that names nothing on disk is left to the ordinary submodule scan.
+pub fn names_origin_work(repos: &[(String, PathBuf)], text: &str) -> Option<String> {
+    let (_, root) = repos.first()?;
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+    let submodules: Vec<PathBuf> = repos
+        .iter()
+        .skip(1)
+        .map(|(_, path)| std::fs::canonicalize(path).unwrap_or_else(|_| path.clone()))
+        .collect();
+    for token in path_tokens(text) {
+        let Ok(resolved) = std::fs::canonicalize(root.join(&token)) else {
+            continue;
+        };
+        if !resolved.starts_with(&root) {
+            continue;
+        }
+        if submodules
+            .iter()
+            .any(|sub| resolved == *sub || resolved.starts_with(sub))
+        {
+            continue;
+        }
+        let written_as_path = token.contains('/') || token.contains('\\');
+        if resolved.is_file() || written_as_path {
+            return Some(token);
+        }
+    }
+    None
+}
+
+/// The runs of path letters a task text can name a file with: ASCII letters,
+/// digits, `_`, `-`, `.`, `/` and `\\`. Written without CJK or shell
+/// punctuation, so a path named inside a sentence written without spaces
+/// around it is still one token and a backtick or comma is never part of it.
+fn path_tokens(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut at = String::new();
+    for c in text.chars() {
+        if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '\\') {
+            at.push(c);
+        } else {
+            push_token(&mut out, &mut at);
+        }
+    }
+    push_token(&mut out, &mut at);
+    out
+}
+
+fn push_token(out: &mut Vec<String>, at: &mut String) {
+    let token = at.trim_end_matches('.').to_string();
+    at.clear();
+    if token.is_empty() || token == "." || token == ".." {
+        return;
+    }
+    if !token.chars().any(|c| c.is_ascii_alphanumeric()) {
+        return;
+    }
+    out.push(token);
+}
+
 /// The path spellings a task may use to name `path`. Inside the superproject
 /// that is the relative path; outside it we also try the relative `../...`
 /// form and interior suffixes such as `libs/tks` so a task never has to write
