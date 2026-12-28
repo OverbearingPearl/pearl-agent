@@ -17,7 +17,7 @@ use crate::replay::{
     collapsed, image_parts, look_image, normalize_tool_pairs, request_images, with_missing,
 };
 pub use crate::replay::{replay, replay_owned};
-use crate::tools::{ToolRegistry, path_matches};
+use crate::tools::ToolRegistry;
 use pearl_context::fold::{Fold, RESULT_STEP, fold_results_at};
 use pearl_context::{CacheWatch, Meter, estimate_text, truncate_output};
 use pearl_core::{Event, NodeId, NodeState, Queue, Scheduler};
@@ -172,13 +172,13 @@ struct StreamTiming {
 pub struct Runner<P: Provider> {
     pub queue: Queue,
     provider: P,
-    store: Store,
+    pub(crate) store: Store,
     settings: Settings,
     gauge: Gauge,
-    tools: Option<ToolRegistry>,
+    pub(crate) tools: Option<ToolRegistry>,
     /// The workspace root the launch was given, before any topic worktree
     /// points its registry somewhere else.
-    root: Option<std::path::PathBuf>,
+    pub(crate) root: Option<std::path::PathBuf>,
     /// The live surface the `surface` tool reads, when a surface is running
     /// with this loop. `None` for a one-shot run: the tool is not offered.
     surface: Option<SurfaceRead>,
@@ -198,7 +198,7 @@ pub struct Runner<P: Provider> {
     /// The commit the row in flight's line stood on when the row began. What
     /// the branch gained by the row's end is the row's commits, whether they
     /// were made through the commit tool or in a shell.
-    row_head: Option<String>,
+    pub(crate) row_head: Option<String>,
     /// The request of the task in flight: the task, its sequence in the log,
     /// and the words the human used. The kept tail of a fold is rounds of
     /// answers, so a summary can stand in for the question too -- and a model
@@ -208,7 +208,7 @@ pub struct Runner<P: Provider> {
     /// How many of the task's rounds the log has been told about. A round's
     /// bill is final only once its tools have run, so it is written after the
     /// round rather than inside it.
-    billed: usize,
+    pub(crate) billed: usize,
     /// What the view weighed when that request went out, in the meter's own
     /// scale. The bill is a floor for the next round's decision only together
     /// with the reading it was taken against: the view has grown since, and
@@ -226,10 +226,10 @@ pub struct Runner<P: Provider> {
     /// How many whole windows each row has been told it paid. The notice is
     /// a fact about the row's spend, said once per window rather than once
     /// per round, so a long row carries the fact without burying its report.
-    spend_told: std::collections::HashMap<NodeId, u32>,
+    pub(crate) spend_told: std::collections::HashMap<NodeId, u32>,
     /// Each row's cache watch: the last cached share and whether the fall
     /// was already named. The rule itself lives in `pearl_context`.
-    cache: std::collections::HashMap<NodeId, CacheWatch>,
+    pub(crate) cache: std::collections::HashMap<NodeId, CacheWatch>,
     /// The question the row in flight is waiting on, while it waits. The human
     /// answers with a number or a name, and a fold can take the round that
     /// offered the list the number counts: on the log this was read from, a row
@@ -242,7 +242,8 @@ pub struct Runner<P: Provider> {
     /// row as marks the human can see; only the first human turn after one is
     /// attached carries the pixels, or the next ten rounds pay to see the
     /// same screenshot again.
-    images_logged: std::collections::HashMap<NodeId, std::collections::HashSet<(String, u128)>>,
+    pub(crate) images_logged:
+        std::collections::HashMap<NodeId, std::collections::HashSet<(String, u128)>>,
     /// How many older outputs the previous request folded; a new fold is
     /// named once in the report rather than every round.
     last_fold: usize,
@@ -250,15 +251,15 @@ pub struct Runner<P: Provider> {
     pending_estimate: Option<pearl_cost::Estimate>,
     /// What the launch root says in the System ground, read once, so a row in
     /// another tree only adds what that tree says beyond it.
-    launch_tree: Option<String>,
-    launch_skills: Option<String>,
+    pub(crate) launch_tree: Option<String>,
+    pub(crate) launch_skills: Option<String>,
     /// Serializes worktree releases across the forked runners and the serving
     /// sweeper, so two hands never ask git to remove the same worktree at once.
     releases: Arc<std::sync::Mutex<()>>,
     /// The readings of the oneshot row in flight, when the human asked for one.
     /// While it is set the row's own model, effort, window, ttl and ceilings
     /// replace the status bar's, and the row opens no lines of its own.
-    row_oneshot: Option<pearl_core::node::Oneshot>,
+    pub(crate) row_oneshot: Option<pearl_core::node::Oneshot>,
     /// The price snapshot loaded for a oneshot spend ceiling, read at most once
     /// per row. `None` means not tried yet; an empty list means no snapshot.
     price_cards: Option<Vec<pearl_price::Card>>,
@@ -1632,388 +1633,6 @@ impl<P: Provider + Sync> Runner<P> {
                 }
             }
         })
-    }
-
-    /// Settle a row in its line's worktree without committing what it wrote.
-    /// Work enters git through Pearl's commit tool (or a commit the model made
-    /// in a shell). The row's end records the paths it changed, says so when
-    /// changes were left uncommitted or a resolved merge was not committed,
-    /// and counts the commits the line's branch gained so a linked line can
-    /// merge back.
-    fn after_row(&mut self, id: NodeId) -> Result<(), RunnerError> {
-        let before = self.row_head.take();
-        let workspace = self.queue.get(id).and_then(|node| node.workspace);
-        let Some(line) = self.queue.line_of(id).and_then(|lid| self.queue.line(lid)) else {
-            return Ok(());
-        };
-        let root = match workspace.as_deref().filter(|root| !root.is_empty()) {
-            Some(workspace) => PathBuf::from(workspace),
-            None if !line.checkout().is_empty() => PathBuf::from(line.checkout()),
-            None => match self.root.as_ref() {
-                Some(root) => root.clone(),
-                None => return Ok(()),
-            },
-        };
-        if !pearl_git::worktree::is_checkout(&root) {
-            // A row's end is not a reason to retire its line: a missing
-            // worktree is repaired before the next dispatch, and releasing
-            // from here could drop a line the human still has work on.
-            return Ok(());
-        }
-        let mut changed = self
-            .tools
-            .as_ref()
-            .map(|t| t.paths_of(&id.to_string()))
-            .unwrap_or_default();
-        for path in self
-            .queue
-            .get(id)
-            .map(|n| n.changed_paths.clone())
-            .unwrap_or_default()
-        {
-            if !changed.contains(&path) {
-                changed.push(path);
-            }
-        }
-        if !changed.is_empty() {
-            let links = self
-                .tools
-                .as_ref()
-                .and_then(|t| t.cached_gitlinks(&root))
-                .unwrap_or_else(|| std::sync::Arc::new(pearl_git::worktree::gitlink_paths(&root)));
-            for link in links.iter() {
-                if changed
-                    .iter()
-                    .any(|p| p == link || p.starts_with(&format!("{link}/")))
-                {
-                    let name = link.rsplit('/').next().unwrap_or(link);
-                    let _ = self.queue.notice_topic(
-                        id,
-                        0,
-                        format!("git: {link} is a submodule; use a line targeting it (L, then `name @ {name}`)"),
-                    );
-                }
-            }
-            let _ = self.queue.changed_to(id, changed.clone());
-        }
-        let merging = pearl_git::worktree::in_merge(&root);
-        if merging {
-            let conflicts = pearl_git::worktree::conflict_paths(&root);
-            if conflicts.is_empty() {
-                // The row resolved the merge but did not commit it. Pearl does
-                // not invent a merge message or bypass the repository's
-                // commit-msg hook: the commit tool is what finishes it.
-                let _ = self.queue.notice_topic(
-                    id,
-                    0,
-                    "git: the merge is resolved but not committed; the commit tool finishes it",
-                );
-            } else {
-                let list = conflicts.join(", ");
-                let resolving = self.queue.get(id).is_some_and(|n| n.resolve);
-                // A oneshot row settles inside itself: a conflict it leaves
-                // behind is said in a notice, not answered by opening a row.
-                let oneshot = self.queue.get(id).is_some_and(|n| n.oneshot.is_some());
-                let opened = if resolving || oneshot {
-                    None
-                } else {
-                    self.queue
-                        .resolve_after(id, format!("Resolve merge conflicts: {list}"))
-                        .map(|(next, _)| next)
-                        .ok()
-                };
-                let label = opened
-                    .and_then(|next| self.queue.get(next).map(|n| (next, n.serial)))
-                    .map(|(next, serial)| {
-                        if serial > 0 {
-                            format!("#{serial}")
-                        } else {
-                            next.to_string()
-                        }
-                    })
-                    .unwrap_or_default();
-                let _ = self.queue.notice_topic(
-                    id,
-                    0,
-                    match opened {
-                        Some(_) => {
-                            format!("git: conflicts in {list}; queued row {label} after this one")
-                        }
-                        None if oneshot => {
-                            format!("git: merge conflicts remain in {list}; a oneshot row opens no resolve row")
-                        }
-                        None => format!("git: merge conflicts remain in {list}"),
-                    },
-                );
-            }
-        } else if !changed.is_empty() {
-            let tools = self.tools.as_ref();
-            // A row whose last write was its own commit already knows every
-            // changed path is clean; do not spend a git status to confirm it.
-            let clean = tools.is_some_and(|t| !t.ran_shell() && t.committed_clean(&changed));
-            let dirty: Vec<String> = if clean {
-                Vec::new()
-            } else {
-                let reported = tools.and_then(|t| t.dirty_snapshot().map(<[String]>::to_vec));
-                let paths = match reported {
-                    Some(paths) => paths,
-                    None => pearl_git::worktree::dirty_paths(&root),
-                };
-                paths
-                    .into_iter()
-                    .filter(|path| changed.iter().any(|own| path_matches(own, path)))
-                    .collect()
-            };
-            if !dirty.is_empty() {
-                self.queue.uncommitted_to(id, dirty.clone())?;
-                let _ = self.queue.notice_topic(
-                    id,
-                    0,
-                    format!(
-                        "git: {} changed path(s) left uncommitted on {}; the next row on this line commits them first",
-                        dirty.len(),
-                        line.branch
-                    ),
-                );
-            }
-        }
-        // A row Pearl opened to commit another row's uncommitted paths forgets
-        // them only when git no longer sees any of those paths dirty. Leftover
-        // paths stay recorded on the row that left them; the commit row is
-        // never blocked again, so this settles in one attempt.
-        if let Some(blocker) = self.queue.commit_of(id) {
-            let still = pearl_git::worktree::dirty_paths(&root);
-            let left: Vec<String> = self
-                .queue
-                .uncommitted_of(blocker)
-                .into_iter()
-                .filter(|path| still.iter().any(|dirty| path_matches(path, dirty)))
-                .collect();
-            if left.is_empty() {
-                self.queue.clear_uncommitted(blocker);
-            } else {
-                let _ = self.queue.uncommitted_to(blocker, left);
-            }
-        }
-        // What the branch gained while this row held the line. A row that
-        // committed through the tool and one that committed in a shell both
-        // show up here: the badge and the merge back read this, not the number
-        // of times a tool was called.
-        let gained = match before.as_deref() {
-            None => 0,
-            Some(head) if pearl_git::worktree::head_sha(&root).as_deref() == Some(head) => 0,
-            Some(head) => {
-                let counted = self.tools.as_ref().and_then(|t| {
-                    (!t.ran_shell())
-                        .then(|| t.commits_of(&id.to_string()))
-                        .flatten()
-                });
-                counted.unwrap_or_else(|| pearl_git::worktree::commits_since(&root, head))
-            }
-        };
-        self.count_row_commits(id, &line, gained);
-        // The commit this row left behind is where a fork made at or below it
-        // stands. A row that committed nothing records none, so a fork looks
-        // past it to the last row that did.
-        if gained > 0 {
-            let _ = self
-                .queue
-                .end_head_to(id, pearl_git::worktree::head_sha(&root));
-        }
-        // A push the remote refused because another line moved that branch
-        // first is not a failed row: the commits are already here, and the
-        // fix is fetch, rebase and push again. Queue one retry row after this
-        // one on the same line; a retry row that loses the race again is said
-        // in a notice rather than chained without end.
-        if let Some(reason) = self
-            .tools
-            .as_ref()
-            .and_then(|tools| tools.push_rejected().map(str::to_string))
-        {
-            let settles_itself = self
-                .queue
-                .get(id)
-                .is_some_and(|node| node.resolve || node.oneshot.is_some());
-            let said = if settles_itself {
-                format!(
-                    "git: push was rejected ({reason}); this row already settles itself, so no retry row is opened"
-                )
-            } else {
-                let title = format!(
-                    "Retry the rejected push: the remote moved while this line worked; fetch the remote branch, rebase this branch onto it, and push again ({reason})"
-                );
-                match self.queue.resolve_after(id, title) {
-                    Ok((next, _)) => {
-                        let serial = self.queue.get(next).map(|node| node.serial).unwrap_or(0);
-                        format!(
-                            "git: push was rejected ({reason}); queued retry row #{serial} after this one"
-                        )
-                    }
-                    Err(e) => format!(
-                        "git: push was rejected ({reason}); the retry row was refused ({e})"
-                    ),
-                }
-            };
-            let _ = self.queue.notice_topic(id, 0, said);
-        }
-        Ok(())
-    }
-
-    /// How many commits this row left on its line's branch, counted in git
-    /// rather than in the tools: a row that commits in a shell makes the same
-    /// commit as one that calls the commit tool, and the line's branch is the
-    /// record of it. A linked worktree is a line of its own whose work is
-    /// merged back; the default line already is the current branch and has
-    /// nothing to merge.
-    fn count_row_commits(&self, id: NodeId, line: &pearl_core::Line, gained: u32) {
-        if gained == 0 {
-            return;
-        }
-        let _ = self.queue.commits_to(id, Some(gained));
-        if line.is_workline() && line.has_linked_worktree() {
-            self.queue.request_merge(line.id);
-        }
-    }
-
-    /// Tell the surface which submodule this row's line is working in, from
-    /// the paths the row has written so far.
-    fn name_topic_work(&self, id: NodeId) {
-        let Some(line) = self.queue.line_of(id).and_then(|lid| self.queue.line(lid)) else {
-            return;
-        };
-        let Some(tools) = self.tools.as_ref() else {
-            return;
-        };
-        let workspace = self.queue.get(id).and_then(|node| node.workspace);
-        let root: &Path = match workspace.as_deref().filter(|root| !root.is_empty()) {
-            Some(root) => Path::new(root),
-            None if !line.checkout().is_empty() => Path::new(line.checkout()),
-            None => Path::new(&line.repo),
-        };
-        if root.as_os_str().is_empty() {
-            return;
-        }
-        let paths = tools.paths_of(&id.to_string());
-        pearl_git::worktree::remember_worktree_label_from_paths(
-            root,
-            Path::new(&line.repo),
-            &paths,
-        );
-    }
-
-    fn keep_facts(&mut self, id: NodeId) -> Result<(), RunnerError> {
-        let changed = self
-            .tools
-            .as_ref()
-            .map(|tools| tools.paths_of(&id.to_string()))
-            .unwrap_or_default();
-        self.queue.changed_to(id, changed)?;
-        let commits = self
-            .tools
-            .as_ref()
-            .and_then(|t| t.commits_of(&id.to_string()));
-        self.queue.commits_to(id, commits)?;
-        Ok(())
-    }
-
-    /// A row that has answered is a question and an answer to whoever reads
-    /// the conversation next; the rounds between them were the working, and
-    /// they say how the answer was reached. Nothing asks again once it has
-    /// been reached, but the window carries them into every request of every
-    /// row after it, and the endpoint charges for them again each time. On
-    /// this repository's own log a ten-row session spent nine tenths of its
-    /// prompt on work that had already been read as a conclusion -- the
-    /// largest single cost the loop has, and the one nothing was watching.
-    ///
-    /// The log keeps every round, so this is a projection and not a rewrite
-    /// (ADR 7): the conversation gets shorter, the record does not. A row still
-    /// in hand is left whole, and so is one the human has held or one that ran
-    /// out of rounds: those are waiting for an answer that is still unwritten,
-    /// and their rounds are what that answer will be made of.
-    fn close_the_row(&mut self, id: NodeId) -> Result<(), RunnerError> {
-        let Some(row) = self.queue.get(id) else {
-            // The human dropped the row while it was the last one this runner
-            // held. Nothing can read its cache watch or picture marks again.
-            self.forget(id);
-            return Ok(());
-        };
-        if !matches!(
-            row.state,
-            NodeState::Done | NodeState::Failed | NodeState::Cancelled
-        ) {
-            return Ok(());
-        }
-        let stopped = match row.state {
-            NodeState::Failed => row.error.clone(),
-            NodeState::Cancelled => Some(String::from("the human stopped it")),
-            _ => None,
-        };
-        self.queue
-            .leave(id, facts::handover(&row, stopped.as_deref()))?;
-        // A settled row's spend notices, cache watch and picture marks belong
-        // to that run. A retry starts a new run and must not inherit them; a
-        // row the human drops must not leave a map entry behind for the life
-        // of the process.
-        self.forget(id);
-        Ok(())
-    }
-
-    /// Drop the per-row runner bookkeeping. Called once a row has settled or
-    /// vanished, so a long-lived runner does not grow with every row ever run.
-    fn forget(&mut self, id: NodeId) {
-        self.row_oneshot = None;
-        self.spend_told.remove(&id);
-        self.cache.remove(&id);
-        self.images_logged.remove(&id);
-    }
-
-    /// Write the rounds this task has been billed for and the log has not
-    /// seen. The bill is the round's own, and the round is over once its
-    /// tools have run: that is why it is written here and not when the model
-    /// answers.
-    fn log_bills(&mut self, id: NodeId) -> Result<(), RunnerError> {
-        for bill in self.queue.bills_since(id, self.billed) {
-            let bill =
-                serde_json::to_string(&bill).map_err(|e| RunnerError::Record(e.to_string()))?;
-            self.store.append(EntryRole::Bill, bill)?;
-            self.billed += 1;
-        }
-        Ok(())
-    }
-
-    /// The contract a row gets when it works in a different tree from the one
-    /// the launch ground described. The launch walk stops at a nested checkout,
-    /// so a submodule row's AGENTS.md is not in System; a worktree row's words
-    /// are the same as the launch tree's and must not be paid for twice.
-    fn row_contract(&mut self, row_root: &Path) -> String {
-        let Some(launch) = self.root.clone() else {
-            return String::new();
-        };
-        if row_root == launch {
-            return String::new();
-        }
-        if self.launch_tree.is_none() {
-            self.launch_tree = Some(pearl_instructions::block_for(None, &launch));
-            self.launch_skills = Some(pearl_skills::names_block_for(None, &launch));
-        }
-        let launch_tree = self.launch_tree.as_deref().unwrap_or("");
-        let launch_skills = self.launch_skills.as_deref().unwrap_or("");
-        let tree = pearl_instructions::block_for(None, row_root);
-        let skills = pearl_skills::names_block_for(None, row_root);
-        if tree == launch_tree && skills == launch_skills {
-            return String::new();
-        }
-        let mut note = format!(
-            "This row works in {}, a different tree from the launch root. The words below are this tree's own and are part of the task.",
-            pearl_core::paths::display_path(row_root)
-        );
-        if tree != launch_tree {
-            note.push_str(&tree);
-        }
-        if skills != launch_skills {
-            note.push_str(&skills);
-        }
-        note
     }
 
     async fn step_task(&mut self, id: NodeId) -> Result<RowStep, RunnerError> {

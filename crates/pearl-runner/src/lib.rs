@@ -9,6 +9,7 @@ pub mod ground;
 pub mod reads;
 pub mod replay;
 pub mod runner;
+mod settle;
 pub mod tools;
 
 /// The line claims a fleet of one launch shares.
