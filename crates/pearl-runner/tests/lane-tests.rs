@@ -995,3 +995,103 @@ async fn given_a_merge_row_waiting_when_the_workline_commits_again_then_the_one_
     );
     std::fs::remove_dir_all(&path_b).ok();
 }
+
+#[rstest]
+#[tokio::test]
+async fn given_a_settled_merge_row_when_the_workline_commits_again_then_the_sweep_opens_a_fresh_row_and_brings_it_home()
+ {
+    let dir = repo();
+    let mut runner = runner(&dir, Slow::default());
+    let queue = runner.queue.clone();
+    let path_b = worktree(&dir, "line-b");
+    // A row holds the line, so it outlives its merge row the way a workline
+    // with its task still attached does.
+    let line_b = queue.add_line(pearl_core::Line::workline(
+        "line-b",
+        dir.path().to_string_lossy(),
+        path_b.to_string_lossy(),
+        "line-b",
+        &pearl_git::worktree::head_sha(dir.path()).unwrap_or_default(),
+    ));
+    queue
+        .place(
+            Request::task("second line work").with_line(line_b),
+            Position::Last,
+        )
+        .unwrap();
+
+    // The row's commit A drains through a merge row, and that row settles.
+    runner.run_lanes(2).await.unwrap();
+    assert!(
+        dir.path().join("b.txt").is_file(),
+        "the row's commit never reached the baseline"
+    );
+    let first = queue
+        .all_nodes()
+        .into_iter()
+        .filter(|node| node.merge_of == Some(line_b))
+        .map(|node| node.id)
+        .next()
+        .expect("the row's commit opened no merge row");
+    assert_eq!(
+        queue.get(first).map(|node| node.state),
+        Some(NodeState::Done),
+        "the merge row for commit A did not settle as done"
+    );
+    assert_eq!(
+        queue.merge_row_for(line_b),
+        None,
+        "the line still had a merge row waiting after commit A merged"
+    );
+    assert!(
+        path_b.exists(),
+        "the line lost its worktree before the second commit"
+    );
+
+    // Commit B lands on the line after the row settled, the way a commit made
+    // in a shell does: nothing asks for a merge, so the sweep has to notice.
+    std::fs::write(path_b.join("second.txt"), "B").unwrap();
+    pearl_git::testkit::git(&path_b, &["add", "second.txt"]);
+    pearl_git::testkit::git(&path_b, &["commit", "-qm", "Commit B on the line"]);
+
+    assert_eq!(
+        pearl_runner::sweep_merge_requests(&queue),
+        1,
+        "the sweep left a workline ahead of its baseline after its merge row settled"
+    );
+    let second = queue
+        .merge_row_for(line_b)
+        .expect("the sweep opened no merge row for the fresh commit");
+    assert_ne!(
+        second, first,
+        "the sweep reused the merge row that had already settled"
+    );
+    assert_eq!(
+        queue.line_of(second),
+        Some(queue.default_line()),
+        "the fresh merge row was not seated on the repository's baseline"
+    );
+    assert_eq!(
+        pearl_runner::sweep_merge_requests(&queue),
+        0,
+        "the sweep asked twice for one line"
+    );
+
+    runner.run_lanes(2).await.unwrap();
+
+    assert_eq!(
+        queue.get(second).map(|node| node.state),
+        Some(NodeState::Done),
+        "the fresh merge row did not settle as done"
+    );
+    assert!(
+        dir.path().join("second.txt").is_file(),
+        "commit B, made after the first merge row settled, never reached the baseline"
+    );
+    assert_eq!(
+        queue.merge_row_for(line_b),
+        None,
+        "a merge row was still waiting after commit B was merged"
+    );
+    std::fs::remove_dir_all(&path_b).ok();
+}
