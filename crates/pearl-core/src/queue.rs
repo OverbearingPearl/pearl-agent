@@ -1908,11 +1908,12 @@ impl Queue {
         }
     }
 
-    /// What a round's tools answered, written onto the bill the round already
-    /// has. The bill comes when the model answers and the tools run after it,
-    /// so the answers join the turn they belong to: the last one the bill
-    /// carries, or a turn of their own when it carries none.
-    pub fn heard_round(&self, id: NodeId, result: impl Into<String>) {
+    /// What the call at position `at` of a round answered, written onto the
+    /// turn the round already has for that call. The bill comes when the
+    /// model answers and the tools run after it, so the answer joins the turn
+    /// of its own call rather than the last one; a round that carries fewer
+    /// turns than the call needs gets turns of its own to hold the answer.
+    pub fn heard_round(&self, id: NodeId, at: usize, result: impl Into<String>) {
         let result = result.into();
         if result.trim().is_empty() {
             return;
@@ -1920,14 +1921,14 @@ impl Queue {
         if let Some(node) = self.tree().report_mut(id)
             && let Some(bill) = node.bills.last_mut()
         {
-            match bill.turns.last_mut() {
-                Some(turn) if turn.result.is_empty() => turn.result = result,
-                _ => bill.turns.push(pearl_cost::Turn {
+            while bill.turns.len() <= at {
+                bill.turns.push(pearl_cost::Turn {
                     said: String::new(),
                     call: String::new(),
-                    result,
-                }),
+                    result: String::new(),
+                });
             }
+            bill.turns[at].result = result;
         }
     }
 
