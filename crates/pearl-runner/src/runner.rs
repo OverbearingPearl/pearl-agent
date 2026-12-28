@@ -1262,16 +1262,21 @@ impl<P: Provider + Sync> Runner<P> {
         self
     }
 
-    /// Keep the thinking beside the answer: in the log for the record, on the
-    /// node for the screen. Neither is sent back to the endpoint.
+    /// Keep the thinking beside the answer: the whole trail in the log for the
+    /// record, its first line on the node for the screen. Neither is sent back
+    /// to the endpoint.
     fn keep_thinking(
         &mut self,
         id: NodeId,
         done: &pearl_provider::Completion,
+        streamed: Option<&str>,
     ) -> Result<(), RunnerError> {
-        if let Some(thought) = &done.reasoning {
-            self.store.append(EntryRole::Reasoning, thought.clone())?;
-            let _ = self.queue.thought(id, thought.clone());
+        if let Some(thought) = done.reasoning.as_deref().or(streamed) {
+            self.store
+                .append(EntryRole::Reasoning, thought.to_string())?;
+            if let Some(title) = thought_title(thought) {
+                let _ = self.queue.thought(id, title);
+            }
         }
         Ok(())
     }
@@ -1760,7 +1765,7 @@ impl<P: Provider + Sync> Runner<P> {
         &self,
         id: NodeId,
         request: &CompletionRequest,
-    ) -> Result<(Completion, Option<StreamTiming>), ProviderError> {
+    ) -> Result<(Completion, Option<StreamTiming>, Option<String>), ProviderError> {
         let mut attempt = 0usize;
         loop {
             let mut first_seen = false;
@@ -1797,21 +1802,27 @@ impl<P: Provider + Sync> Runner<P> {
     }
 
     /// One streaming request: the first delta marks the round's first-token
-    /// time and is handed to `on_first`; the whole completion is still what
-    /// comes back, with the timing when any delta arrived.
+    /// time and is handed to `on_first`; the thinking deltas collect into the
+    /// round's title, so the screen has a line to show while the round runs
+    /// and after it, without a second request for it. The whole completion is
+    /// still what comes back, with the timing when any delta arrived.
     async fn ask_stream(
         &self,
         request: &CompletionRequest,
         mut on_first: impl FnMut(std::time::Instant) + Send,
-    ) -> Result<(Completion, Option<StreamTiming>), ProviderError> {
+    ) -> Result<(Completion, Option<StreamTiming>, Option<String>), ProviderError> {
         let began = std::time::Instant::now();
         let mut first: Option<std::time::Instant> = None;
+        let mut thinking = String::new();
         let answer = {
-            let mut on_delta = |_delta: pearl_provider::Delta| {
+            let mut on_delta = |delta: pearl_provider::Delta| {
                 if first.is_none() {
                     let at = std::time::Instant::now();
                     first = Some(at);
                     on_first(at);
+                }
+                if let pearl_provider::Delta::Reasoning(text) = delta {
+                    thinking.push_str(&text);
                 }
             };
             tokio::time::timeout(
@@ -1832,7 +1843,8 @@ impl<P: Provider + Sync> Runner<P> {
             ttft_ms: at.saturating_duration_since(began).as_millis() as u64,
             gen_ms: ended.saturating_duration_since(at).as_millis() as u64,
         });
-        Ok((completion, timing))
+        let trail = (!thinking.is_empty()).then_some(thinking);
+        Ok((completion, timing, trail))
     }
 
     /// Teach the meter what the request actually cost, so the next estimate is
@@ -3395,7 +3407,7 @@ impl<P: Provider + Sync> Runner<P> {
                 messages: request_messages,
                 tools: specs.clone(),
             };
-            let (mut completion, timing) = match self.ask_with_retry(id, &request).await {
+            let (mut completion, timing, title) = match self.ask_with_retry(id, &request).await {
                 Ok(answer) => answer,
                 Err(ProviderError::Refused { status, kind, .. })
                     if !taught
@@ -3518,7 +3530,7 @@ impl<P: Provider + Sync> Runner<P> {
                 return Ok(RowStep::Ran(id));
             }
             if plan_only {
-                self.keep_thinking(id, &completion)?;
+                self.keep_thinking(id, &completion, title.as_deref())?;
                 self.store
                     .append(EntryRole::Assistant, completion.content.clone())?;
                 messages.push(ChatMessage::new(
@@ -3536,7 +3548,7 @@ impl<P: Provider + Sync> Runner<P> {
                     serde_json::to_string(&completion.tool_calls).unwrap_or_default(),
                     format!("[calling {} tool(s)]", completion.tool_calls.len()),
                 )?;
-                self.keep_thinking(id, &completion)?;
+                self.keep_thinking(id, &completion, title.as_deref())?;
                 // Results are collected by call position so they reach the
                 // wire in the same order as the calls that asked for them.
                 let mut tool_results: Vec<Option<ChatMessage>> =
@@ -3968,7 +3980,7 @@ impl<P: Provider + Sync> Runner<P> {
                 continue;
             }
 
-            self.keep_thinking(id, &completion)?;
+            self.keep_thinking(id, &completion, title.as_deref())?;
             self.store
                 .append(EntryRole::Assistant, completion.content.clone())?;
             self.keep_facts(id)?;
@@ -4672,6 +4684,23 @@ fn trim_to_fold(messages: &mut Vec<ChatMessage>, fold: u32, meter: &Meter) -> us
         dropped += 1;
     }
     dropped
+}
+
+/// The one line a round's thinking is named by on the screen: its first
+/// sentence that carries a word, pressed to one line so no note breaks the
+/// report's rows, and clipped so one thought cannot fill a page.
+fn thought_title(text: &str) -> Option<String> {
+    const TITLE_WORD: usize = 100;
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let bare = line.trim_matches('*').trim();
+    let line = pearl_core::one_line(if bare.is_empty() { line } else { bare });
+    if line.is_empty() {
+        return None;
+    }
+    match line.char_indices().nth(TITLE_WORD) {
+        Some((at, _)) => Some(format!("{}…", line[..at].trim_end())),
+        None => Some(line),
+    }
 }
 
 fn work(completion: &Completion, root: Option<&Path>) -> String {
