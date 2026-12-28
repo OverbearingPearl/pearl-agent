@@ -440,6 +440,18 @@ impl<'a> ViewRows<'a> {
         self.tree.shown_lines_in(scope)
     }
 
+    /// Every fixed work line, default first, cloned under the same lock as the
+    /// rows. A frame that asks the queue for its lines once per frame pays a
+    /// walk of the whole fence for each line on every draw; read under the
+    /// view lock, the same reading comes with the rows it draws.
+    pub fn lines(&self) -> Vec<Line> {
+        self.tree
+            .ordered_lines()
+            .into_iter()
+            .filter_map(|id| self.tree.lines.iter().find(|line| line.id == id).cloned())
+            .collect()
+    }
+
     /// The row ids shown under `scope`, in display order.
     pub fn shown_ids_in(&self, scope: RowsShown) -> Vec<NodeId> {
         self.tree.shown_ids_in(scope)
