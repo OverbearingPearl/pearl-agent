@@ -83,6 +83,29 @@ fn carry_onto(
         .expect("c placed no carried row")
 }
 
+/// Does the notice on screen mention `words`?
+fn said(app: &App, words: &str) -> bool {
+    app.notice.as_deref().is_some_and(|n| n.contains(words))
+}
+
+/// The draft the app is typing into, for the stories that read its words or
+/// pictures back after a key.
+fn draft(app: &App) -> &pearl_ui::Input {
+    let Mode::Input(input) = &app.mode else {
+        panic!("the draft vanished");
+    };
+    input
+}
+
+/// Sixty lines of reader text, long enough for a page of the request reader to
+/// move inside it.
+fn scrolling_read() -> String {
+    (1..=60)
+        .map(|n| format!("line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Asserts the notice tells the human the refused words are kept for a retry.
 fn assert_kept_for_retry(app: &App) {
     let notice = app.notice.as_deref().unwrap_or_default();
@@ -349,11 +372,7 @@ fn ctrl_c_on_a_focused_draft_puts_it_down_then_leaves() {
         "C-c on a focused draft must put it down"
     );
     assert!(!app.quit, "putting a draft down must not quit");
-    assert!(
-        app.notice
-            .as_deref()
-            .is_some_and(|n| n.contains("draft is kept"))
-    );
+    assert!(said(&app, "draft is kept"));
 
     app.handle_key(ctrl('c'));
     assert!(
@@ -595,14 +614,10 @@ fn paste_does_not_fill_a_put_down_draft() {
     let mut app = App::new(Queue::new());
     parked_draft(&mut app);
     app.paste("more words");
-    let Mode::Input(input) = &app.mode else {
-        panic!("the parked draft vanished");
-    };
+    let input = draft(&app);
     assert_eq!(input.draft.text(), "draft", "paste changed a parked draft");
     assert!(
-        app.notice
-            .as_deref()
-            .is_some_and(|n| n.contains("put down")),
+        said(&app, "put down"),
         "paste into a parked draft did not say why it was refused: {:?}",
         app.notice
     );
@@ -619,9 +634,7 @@ fn pasting_a_picture_file_still_stages_it_in_an_aimed_vision_draft() {
 
     app.paste(&picture.to_string_lossy());
 
-    let Mode::Input(input) = &app.mode else {
-        panic!("the draft vanished");
-    };
+    let input = draft(&app);
     assert_eq!(
         input.pictures.len(),
         1,
@@ -642,9 +655,7 @@ fn pasting_an_existing_non_picture_file_inserts_its_path() {
 
     app.paste(&path);
 
-    let Mode::Input(input) = &app.mode else {
-        panic!("the draft vanished");
-    };
+    let input = draft(&app);
     assert_eq!(
         input.draft.text(),
         path,
@@ -668,9 +679,7 @@ fn pasting_a_picture_path_into_a_new_task_still_asks_for_a_row() {
 
     app.paste(&picture.to_string_lossy());
 
-    let Mode::Input(input) = &app.mode else {
-        panic!("the draft vanished");
-    };
+    let input = draft(&app);
     assert!(
         input.draft.text().is_empty(),
         "a picture path was inserted as words into a new-task draft"
@@ -696,17 +705,13 @@ fn picture_keys_do_not_mutate_a_put_down_draft() {
     assert!(matches!(&app.mode, Mode::Input(input) if !input.focused));
 
     app.handle_key(ctrl_alt('i'));
-    let Mode::Input(input) = &app.mode else {
-        panic!("the parked draft vanished");
-    };
+    let input = draft(&app);
     assert!(
         input.pictures.is_empty(),
         "C-M-i attached a clipboard picture to a parked draft"
     );
     assert!(
-        app.notice
-            .as_deref()
-            .is_some_and(|n| n.contains("put down")),
+        said(&app, "put down"),
         "C-M-i on a parked draft did not say why it was refused: {:?}",
         app.notice
     );
@@ -716,16 +721,12 @@ fn picture_keys_do_not_mutate_a_put_down_draft() {
     assert!(matches!(&app.mode, Mode::Input(input) if !input.focused));
     app.handle_key(ctrl_alt('k'));
     assert!(
-        app.notice
-            .as_deref()
-            .is_some_and(|n| n.contains("put down")),
+        said(&app, "put down"),
         "C-M-k on a parked draft did not say why it was refused: {:?}",
         app.notice
     );
     app.handle_key(key(KeyCode::Char('1')));
-    let Mode::Input(input) = &app.mode else {
-        panic!("the parked draft vanished");
-    };
+    let input = draft(&app);
     assert_eq!(
         input.pictures.len(),
         3,
@@ -768,17 +769,13 @@ fn the_picture_picker_closes_when_another_action_is_taken() {
 
     app.handle_key(ctrl_alt('k'));
     assert!(
-        app.notice
-            .as_deref()
-            .is_some_and(|n| n.contains("which picture")),
+        said(&app, "which picture"),
         "C-M-k with three pictures did not open the picker"
     );
 
     app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT));
     app.handle_key(key(KeyCode::Char('1')));
-    let Mode::Input(input) = &app.mode else {
-        panic!("the draft vanished");
-    };
+    let input = draft(&app);
     assert_eq!(
         input.pictures.len(),
         3,
@@ -793,25 +790,19 @@ fn a_bad_picture_label_keeps_the_picker_armed_and_says_the_range() {
     app.handle_key(ctrl_alt('k'));
     app.handle_key(key(KeyCode::Char('0')));
     assert!(
-        app.notice
-            .as_deref()
-            .is_some_and(|n| n.contains("choose 1..3")),
+        said(&app, "choose 1..3"),
         "a zero label did not name the valid range: {:?}",
         app.notice
     );
     app.handle_key(key(KeyCode::Char('9')));
     assert!(
-        app.notice
-            .as_deref()
-            .is_some_and(|n| n.contains("choose 1..3")),
+        said(&app, "choose 1..3"),
         "an out-of-range label did not name the valid range: {:?}",
         app.notice
     );
 
     app.handle_key(key(KeyCode::Char('1')));
-    let Mode::Input(input) = &app.mode else {
-        panic!("the draft vanished");
-    };
+    let input = draft(&app);
     assert_eq!(
         input.pictures.len(),
         2,
@@ -823,9 +814,7 @@ fn a_bad_picture_label_keeps_the_picker_armed_and_says_the_range() {
         "a picture label leaked into the draft"
     );
     assert!(
-        app.notice
-            .as_deref()
-            .is_some_and(|n| n.contains("removed picture 1")),
+        said(&app, "removed picture 1"),
         "a valid label after a typo did not remove a picture: {:?}",
         app.notice
     );
@@ -837,25 +826,19 @@ fn typing_after_the_picture_picker_takes_its_prompt_down() {
 
     app.handle_key(ctrl_alt('k'));
     assert!(
-        app.notice
-            .as_deref()
-            .is_some_and(|n| n.contains("which picture")),
+        said(&app, "which picture"),
         "C-M-k with three pictures did not open the picker"
     );
 
     app.handle_key(key(KeyCode::Char('x')));
     assert!(
-        !app.notice
-            .as_deref()
-            .is_some_and(|n| n.contains("which picture")),
+        !said(&app, "which picture"),
         "the choose-one prompt stayed on screen while typing: {:?}",
         app.notice
     );
     app.handle_key(key(KeyCode::Char('1')));
 
-    let Mode::Input(input) = &app.mode else {
-        panic!("the draft vanished");
-    };
+    let input = draft(&app);
     assert_eq!(input.draft.text(), "draftx1");
     assert_eq!(
         input.pictures.len(),
@@ -871,26 +854,20 @@ fn typing_after_a_bad_picture_label_clears_the_retry_prompt() {
     app.handle_key(ctrl_alt('k'));
     app.handle_key(key(KeyCode::Char('9')));
     assert!(
-        app.notice
-            .as_deref()
-            .is_some_and(|n| n.contains("choose 1..3")),
+        said(&app, "choose 1..3"),
         "an out-of-range label did not ask for a valid choice: {:?}",
         app.notice
     );
 
     app.handle_key(key(KeyCode::Char('x')));
     assert!(
-        !app.notice
-            .as_deref()
-            .is_some_and(|n| n.contains("choose 1..")),
+        !said(&app, "choose 1.."),
         "the retry prompt stayed on screen while typing: {:?}",
         app.notice
     );
     app.handle_key(key(KeyCode::Char('1')));
 
-    let Mode::Input(input) = &app.mode else {
-        panic!("the draft vanished");
-    };
+    let input = draft(&app);
     assert_eq!(input.draft.text(), "draftx1");
     assert_eq!(
         input.pictures.len(),
@@ -1141,9 +1118,7 @@ fn the_wheel_closes_the_picture_picker_before_a_later_digit() {
         app.notice
     );
     app.handle_key(key(KeyCode::Char('1')));
-    let Mode::Input(input) = &app.mode else {
-        panic!("the draft vanished");
-    };
+    let input = draft(&app);
     assert_eq!(
         input.pictures.len(),
         3,
@@ -1208,9 +1183,7 @@ fn blurring_a_draft_cancels_its_picture_picker() {
     assert!(matches!(&app.mode, Mode::Input(input) if !input.focused));
     app.handle_key(key(KeyCode::Enter));
     app.handle_key(key(KeyCode::Char('1')));
-    let Mode::Input(input) = &app.mode else {
-        panic!("the draft vanished");
-    };
+    let input = draft(&app);
     assert_eq!(
         input.pictures.len(),
         3,
@@ -2394,9 +2367,7 @@ fn a_blank_task_does_not_fork_a_busy_line(#[case] command: char, #[case] verb: &
         "a blank {verb} forked the busy line: {lines:?}"
     );
     assert!(
-        app.notice
-            .as_deref()
-            .is_some_and(|n| n.contains("needs a word")),
+        said(&app, "needs a word"),
         "a blank {verb} did not explain itself: {:?}",
         app.notice
     );
@@ -2488,9 +2459,7 @@ fn question_mark_and_d_stay_text_in_a_focused_draft() {
         !app.telemetry,
         "d opened telemetry while the caret was in the draft"
     );
-    let Mode::Input(input) = &app.mode else {
-        panic!("the draft vanished");
-    };
+    let input = draft(&app);
     assert_eq!(input.draft.text(), "?d");
 }
 
@@ -3021,12 +2990,7 @@ fn ending_the_request_reader_leaves_scroll_where_the_glass_can_return() {
     queue.focus_on(ids[0]).unwrap();
     let mut app = App::new(queue);
     app.read = true;
-    app.read_text = Some(
-        (1..=60)
-            .map(|n| format!("line {n}"))
-            .collect::<Vec<_>>()
-            .join("\n"),
-    );
+    app.read_text = Some(scrolling_read());
 
     // The screen's height decides what End means: eight body rows on a ten
     // row glass, with the header and the position line taking the other two.
@@ -3135,12 +3099,7 @@ fn chords_do_not_scroll_the_request_reader() {
     queue.focus_on(ids[0]).unwrap();
     let mut app = app_with_keys(Keys::Emacs, queue);
     app.read = true;
-    app.read_text = Some(
-        (1..=60)
-            .map(|n| format!("line {n}"))
-            .collect::<Vec<_>>()
-            .join("\n"),
-    );
+    app.read_text = Some(scrolling_read());
     let _ = screen(&app, 80, 10);
 
     app.handle_key(ctrl_alt('v'));
@@ -3159,12 +3118,7 @@ fn chords_do_not_scroll_the_request_reader() {
 
     app.read = true;
     app.read_at = 0;
-    app.read_text = Some(
-        (1..=60)
-            .map(|n| format!("line {n}"))
-            .collect::<Vec<_>>()
-            .join("\n"),
-    );
+    app.read_text = Some(scrolling_read());
     app.handle_key(ctrl('n'));
     assert!(
         app.read && app.read_at == 1,
@@ -3190,12 +3144,7 @@ fn chords_do_not_scroll_the_request_reader() {
 
     app.read = true;
     app.read_at = 0;
-    app.read_text = Some(
-        (1..=60)
-            .map(|n| format!("line {n}"))
-            .collect::<Vec<_>>()
-            .join("\n"),
-    );
+    app.read_text = Some(scrolling_read());
     let _ = screen(&app, 80, 10);
     app.handle_key(key(KeyCode::Char('f')));
     assert!(

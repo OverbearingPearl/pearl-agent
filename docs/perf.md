@@ -1272,3 +1272,18 @@ Three more each ended with the same two-line noise assertion
 0 skipped in 0.167 s, `make lint` 0 warnings with one row reported over its
 ceiling (`surface_feed_publish` 17,416.0 against 16,553.3, +5%) and every other
 budget under its own.
+
+### One notice reader, one draft reader and one scrolling page in the interaction stories
+
+Counted rather than taken from the report, three shapes recurred in
+`crates/pearl-ui/tests/queue-interaction-tests.rs`: thirteen
+`app.notice.as_deref().is_some_and(|n| n.contains(…))` assertions became
+`said(&app, "…")`, twenty `let Mode::Input(input) = &app.mode else { panic!(…) }`
+blocks became `draft(&app)` (each story's own panic text was not carried over),
+and four sixty-line reader bodies became `scrolling_read()`.
+
+`make size` 150 files / 62,149 significant lines (was 62,208), the test file
+4,021 significant lines (4,696 → 4,645 raw lines, +53 / −104),
+`make test` 1,064 passed / 0 skipped in 13.589 s, `make lint` 0 warnings with
+one row reported over its ceiling (`surface_feed_publish`, +5%) and every other
+budget under its own.
