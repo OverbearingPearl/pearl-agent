@@ -271,7 +271,7 @@ pub fn spawn_with_scratch(
     }
     #[cfg(target_os = "macos")]
     {
-        let resolved = std::fs::canonicalize(root).unwrap_or_else(|_| root.into());
+        let resolved = paths::real(Path::new(root));
         let profile = seatbelt_profile_with_scratch(policy, network, &resolved, scratch);
         let mut cmd = std::process::Command::new("sandbox-exec");
         cmd.arg("-p")
@@ -553,7 +553,7 @@ pub fn repository_dirs(root: &std::path::Path) -> Vec<std::path::PathBuf> {
         std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Vec<std::path::PathBuf>>>,
     > = std::sync::OnceLock::new();
     let asked = ASKED.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-    let key = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let key = paths::real(root);
     if let Some(found) = asked.lock().ok().and_then(|seen| {
         seen.iter()
             .find(|(known, _)| paths::same(known, &key))
@@ -745,7 +745,7 @@ pub fn seatbelt_profile_with_scratch(
     let mut profile = String::from("(version 1)(deny default)(allow process*)(allow file-read*)");
     if policy == Policy::ScratchOnly {
         if let Some(dir) = scratch {
-            let real = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+            let real = paths::real(dir);
             profile.push_str(&format!(
                 "(allow file-write* (subpath \"{}\"))",
                 real.to_string_lossy()

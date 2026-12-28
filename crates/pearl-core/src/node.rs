@@ -91,19 +91,7 @@ pub struct Line {
 }
 
 fn same_path(a: &str, b: &str) -> bool {
-    if a.is_empty() || b.is_empty() {
-        return false;
-    }
-    if a == b || a.trim_end_matches('/') == b.trim_end_matches('/') {
-        return true;
-    }
-    if crate::paths::key(a) == crate::paths::key(b) {
-        return true;
-    }
-    match (crate::paths::canonical(a), crate::paths::canonical(b)) {
-        (Some(x), Some(y)) => crate::paths::same_canonical(&x, &y),
-        _ => false,
-    }
+    crate::paths::same_text(a, b)
 }
 
 impl Line {

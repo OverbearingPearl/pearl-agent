@@ -835,3 +835,24 @@ Windows-only branch.
 
 `make test` reads 1,047 passed / 0 skipped in 13.3 s, `make lint` is 0
 warnings with every perf budget under its ceiling.
+
+### One resolve rule and one written-path comparison
+
+`pearl-core/src/paths.rs` now owns `real` — the resolve-else-keep rule
+`std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())` that
+`pearl-git/src/worktree.rs` and `pearl-sandbox/src/lib.rs` each spelled out
+seven and three times — and `same_text`, the key-then-cached-canonicalise
+comparison that `pearl-core`'s own `same_repo` and `node.rs`'s `same_path`
+wrote twice with different fallbacks. `pearl-git`'s `same_path` wrapper is
+gone: its callers use `pearl_core::paths::same` through the crate re-export.
+`pearl-runner/src/tools.rs` keeps its own `same_path` name, now one line to
+`pearl_core::paths::same`, with its third key spelling deleted.
+
+| reading | `ed5ed689` | now |
+| --- | --- | --- |
+| `make size` files / significant lines | 146 / 61,787 | 146 / 61,754 |
+| `crates/pearl-core/src/paths.rs` | 155 | 179 |
+| `crates/pearl-git/src/worktree.rs` | 1,854 | 1,849 |
+
+`make test` reads 1,047 passed / 0 skipped in 14.1 s, `make lint` is 0
+warnings with every perf budget under its ceiling.

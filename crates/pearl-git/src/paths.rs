@@ -5,7 +5,7 @@
 //! and a model may write either. The filesystem treats them as one place;
 //! string equality does not.
 
-pub(crate) use pearl_core::paths::{is_under, same, same_rel, trim_separators};
+pub(crate) use pearl_core::paths::{is_under, real, same, same_rel, trim_separators};
 use std::borrow::Cow;
 
 /// Strip the verbatim prefix Windows adds when a path is canonicalized, for

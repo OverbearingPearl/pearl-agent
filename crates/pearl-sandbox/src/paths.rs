@@ -14,6 +14,9 @@ pub(crate) fn same(a: &Path, b: &Path) -> bool {
     pearl_core::paths::same(a, b)
 }
 
+/// The resolved path, or the path itself when it cannot be resolved.
+pub(crate) use pearl_core::paths::real;
+
 /// Whether `path` is `base` itself or lies below it.
 pub(crate) fn is_under(path: &Path, base: &Path) -> bool {
     pearl_core::paths::is_under(path, base)

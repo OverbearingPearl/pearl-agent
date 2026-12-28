@@ -145,8 +145,7 @@ fn failed(what: &str, out: &Output) -> io::Error {
 /// The repository a launch root is, requiring that root to be the
 /// repository's own top level.
 pub fn require(workspace_root: &Path) -> io::Result<Repository> {
-    let workspace =
-        std::fs::canonicalize(workspace_root).unwrap_or_else(|_| workspace_root.to_path_buf());
+    let workspace = crate::paths::real(workspace_root);
     let out = git(
         &workspace,
         &[
@@ -166,8 +165,8 @@ pub fn require(workspace_root: &Path) -> io::Result<Repository> {
     let mut lines = said.lines();
     let root = PathBuf::from(lines.next().unwrap_or_default());
     let common_dir = PathBuf::from(lines.next().unwrap_or_default());
-    let real_root = std::fs::canonicalize(&root).unwrap_or(root.clone());
-    if !same_path(&real_root, &workspace) {
+    let real_root = crate::paths::real(&root);
+    if !crate::paths::same(&real_root, &workspace) {
         return Err(io::Error::other(format!(
             "{} is not a repository root (the repository top is {}); start pearl there",
             workspace.display(),
@@ -203,7 +202,7 @@ pub fn line_checkout_ready(repo: &Path, path: &Path, branch: &str) -> bool {
     let Some(path_common) = common_git_dir(path) else {
         return false;
     };
-    if !same_path(&path_common, &repo_common) {
+    if !crate::paths::same(&path_common, &repo_common) {
         return false;
     }
     let on_branch = discover(path)
@@ -1270,11 +1269,11 @@ pub fn names_repo(root: &Path, name: &str, path: &Path, text: &str) -> bool {
 /// token that names nothing on disk is left to the ordinary submodule scan.
 pub fn names_origin_work(repos: &[(String, PathBuf)], text: &str) -> Option<String> {
     let (_, root) = repos.first()?;
-    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+    let root = crate::paths::real(root);
     let submodules: Vec<PathBuf> = repos
         .iter()
         .skip(1)
-        .map(|(_, path)| std::fs::canonicalize(path).unwrap_or_else(|_| path.clone()))
+        .map(|(_, path)| crate::paths::real(path))
         .collect();
     for token in path_tokens(text) {
         let Ok(resolved) = std::fs::canonicalize(root.join(&token)) else {
@@ -1420,7 +1419,7 @@ fn is_identifier_char(c: char) -> bool {
 /// (a `../libs/tks` path in `.gitmodules`); it is still discovered. Each
 /// repository is visited once, which also breaks any `.gitmodules` cycle.
 pub fn repositories(root: &Path) -> Vec<(String, PathBuf)> {
-    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let root = crate::paths::real(root);
     let root_name = root
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -1550,10 +1549,6 @@ fn registered_worktrees(repo: &Path) -> Option<Vec<(PathBuf, Option<String>)>> {
     Some(entries)
 }
 
-fn same_path(a: &Path, b: &Path) -> bool {
-    crate::paths::same(a, b)
-}
-
 /// Safely release the linked worktree and branch of a reclaimed work line.
 ///
 /// Returns `Ok(true)` only when the worktree and branch are gone (or already
@@ -1562,17 +1557,17 @@ fn same_path(a: &Path, b: &Path) -> bool {
 /// elsewhere, and checkouts that do not belong to `repo`. It never forces a
 /// removal and never deletes an unmerged branch.
 pub fn release_line_worktree(repo: &Path, path: &Path, branch: &str) -> io::Result<bool> {
-    let repo = std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
+    let repo = crate::paths::real(repo);
     if branch.trim().is_empty() {
         return Ok(false);
     }
     let requested_present = !path.as_os_str().is_empty() && path.exists();
     let requested = if requested_present {
-        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+        crate::paths::real(path)
     } else {
         path.to_path_buf()
     };
-    if requested_present && same_path(&repo, &requested) {
+    if requested_present && crate::paths::same(&repo, &requested) {
         return Ok(false);
     }
 
@@ -1600,7 +1595,7 @@ pub fn release_line_worktree(repo: &Path, path: &Path, branch: &str) -> io::Resu
     let worktree = if requested_present {
         let Some((_, checked_out)) = entries
             .iter()
-            .find(|(entry_path, _)| same_path(entry_path, &requested))
+            .find(|(entry_path, _)| crate::paths::same(entry_path, &requested))
         else {
             return Ok(false);
         };
@@ -1615,7 +1610,7 @@ pub fn release_line_worktree(repo: &Path, path: &Path, branch: &str) -> io::Resu
         entries
             .iter()
             .find(|(entry_path, entry_branch)| {
-                entry_branch.as_deref() == Some(branch) && !same_path(entry_path, &repo)
+                entry_branch.as_deref() == Some(branch) && !crate::paths::same(entry_path, &repo)
             })
             .map(|(entry_path, _)| entry_path.clone())
     };
@@ -1633,13 +1628,13 @@ pub fn release_line_worktree(repo: &Path, path: &Path, branch: &str) -> io::Resu
     };
 
     if entries.iter().any(|(entry_path, entry_branch)| {
-        entry_branch.as_deref() == Some(branch) && !same_path(entry_path, &path)
+        entry_branch.as_deref() == Some(branch) && !crate::paths::same(entry_path, &path)
     }) {
         return Ok(false);
     }
     // A linked worktree shares the repository's git directory; an unrelated
     // repository nested at the same path would not.
-    if common_git_dir(&path).is_none_or(|common| !same_path(&common, &repo_common)) {
+    if common_git_dir(&path).is_none_or(|common| !crate::paths::same(&common, &repo_common)) {
         return Ok(false);
     }
     if head_sha(&path).is_none() || in_merge(&path) || !dirty_paths(&path).is_empty() {
@@ -1711,7 +1706,7 @@ pub fn create_worktree(repo: &Path, slug: &str, branch: &str, base: &str) -> io:
     let stale_registration = registered_worktrees(&repo)
         .unwrap_or_default()
         .iter()
-        .any(|(entry, _)| same_path(entry, &path));
+        .any(|(entry, _)| crate::paths::same(entry, &path));
     if stale_registration {
         let pruned = git(&repo, &["worktree", "prune"])?;
         if !pruned.status.success() {

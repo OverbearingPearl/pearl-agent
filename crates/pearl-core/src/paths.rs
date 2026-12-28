@@ -49,13 +49,31 @@ pub fn trim_separators(path: &str) -> &str {
     }
 }
 
+/// Whether two written paths name one directory. Equal keys answer without
+/// touching the disk; otherwise both are resolved and compared in real form,
+/// so a symlink, a trailing separator or an 8.3 short name still finds the
+/// line that already names it. An empty name names nothing.
+pub fn same_text(a: &str, b: &str) -> bool {
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a == b || key(a) == key(b) {
+        return true;
+    }
+    match (canonical(a), canonical(b)) {
+        (Some(x), Some(y)) => same_canonical(&x, &y),
+        _ => false,
+    }
+}
+
 /// The real path behind `path`, remembered on this thread. The queue asks
 /// which line a repository belongs to on every frame, comparing each line
 /// with every other: one `realpath` per pair per draw is a filesystem call
 /// the screen pays for a name it has already resolved. A path that cannot be
 /// resolved is not remembered, so a directory that appears later still
-/// resolves.
-pub(crate) fn canonical(path: &str) -> Option<std::path::PathBuf> {
+/// resolves. Only `same_text` reads this cache; `real` resolves afresh, so a
+/// directory the workspace itself removes is never answered from memory.
+fn canonical(path: &str) -> Option<std::path::PathBuf> {
     use std::cell::RefCell;
     use std::collections::HashMap;
     thread_local! {
@@ -72,11 +90,17 @@ pub(crate) fn canonical(path: &str) -> Option<std::path::PathBuf> {
     Some(resolved)
 }
 
+/// The path's real form, or the path itself when it cannot be resolved.
+/// One home for the resolve-else-keep rule every comparison and profile in
+/// the workspace needs.
+pub fn real(path: &std::path::Path) -> std::path::PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
 /// Whether two paths on disk name the same file. Existing paths are
 /// resolved first so a symlink or an 8.3 short name reaches the same answer
 /// as the long name.
 pub fn same(a: &std::path::Path, b: &std::path::Path) -> bool {
-    let real = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     same_canonical(&real(a), &real(b))
 }
 

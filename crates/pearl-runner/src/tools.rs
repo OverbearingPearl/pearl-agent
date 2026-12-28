@@ -39,25 +39,7 @@ enum Ending {
 type Stamp = (u64, u128);
 
 fn same_path(a: &Path, b: &Path) -> bool {
-    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => {
-            #[cfg(windows)]
-            {
-                let key = |p: &Path| {
-                    crate::paths::plain(&p.to_string_lossy())
-                        .replace('/', "\\")
-                        .trim_end_matches('\\')
-                        .to_lowercase()
-                };
-                key(a) == key(b)
-            }
-            #[cfg(not(windows))]
-            {
-                a == b
-            }
-        }
-    }
+    pearl_core::paths::same(a, b)
 }
 
 fn stamp(path: &Path) -> Stamp {

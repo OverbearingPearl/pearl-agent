@@ -35,25 +35,7 @@ fn reading(node: &Node) -> u64 {
 /// without touching the filesystem; otherwise the real paths are compared, so
 /// a symlink or trailing slash still finds the line that already names it.
 pub fn same_repo(a: &str, b: &str) -> bool {
-    if a.is_empty() || b.is_empty() {
-        return false;
-    }
-    if a == b {
-        return true;
-    }
-    match (crate::paths::canonical(a), crate::paths::canonical(b)) {
-        (Some(a), Some(b)) => crate::paths::same_canonical(&a, &b),
-        _ => {
-            #[cfg(windows)]
-            {
-                crate::paths::key(a) == crate::paths::key(b)
-            }
-            #[cfg(not(windows))]
-            {
-                a.trim_end_matches(['/', '\\']) == b.trim_end_matches(['/', '\\'])
-            }
-        }
-    }
+    crate::paths::same_text(a, b)
 }
 
 /// A stable identity for a piece of work named by a row title: runs of
