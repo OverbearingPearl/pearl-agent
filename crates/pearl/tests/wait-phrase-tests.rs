@@ -2,7 +2,7 @@
 //! yet says why on the surface a human is looking at, in the same words the
 //! list draws and the runner reads, and it says nothing once the wait is over.
 
-use pearl_core::{Position, Queue, Request};
+use pearl_core::{Line, Position, Queue, Request};
 use pearl_gwt::gwt;
 use pearl_ui::{App, key, screen};
 
@@ -63,5 +63,43 @@ gwt! {
             "the row still says its line is busy after the line settled: {ready:?}"
         );
         let _ = behind;
+    }
+}
+
+gwt! {
+    given "a parent row still queued on the default line and its split child on another baseline"
+    when "the human presses a key and the frame is read back"
+    then "the child's row says on the screen it waits on its parent and the parent's says nothing" {
+        let q = Queue::new();
+        let (parent, _) = q.append("sync tokenizer");
+        let alpha = q.add_line(Line::baseline("alpha", "/repo/alpha", "alpha"));
+        let children = q.fan_out(parent, &[alpha], "sync tokenizer with scanner");
+        assert_eq!(children.len(), 1, "the fan-out placed no child on the baseline");
+
+        let mut app = App::new(q.clone());
+        app.handle_key(key(crossterm::event::KeyCode::Down));
+        let drawn = screen(&app, 140, 40);
+        let waiting = drawn_row(&drawn, "sync tokenizer with scanner");
+        assert!(
+            waiting.contains("waiting on its parent"),
+            "the child does not say on the screen what holds it back: {waiting:?}"
+        );
+        let drawn_parent = drawn_row(&drawn, "sync tokenizer");
+        assert!(
+            !drawn_parent.contains("waiting on"),
+            "the parent row wears a wait it does not have: {drawn_parent:?}"
+        );
+
+        // The child's turn comes the moment the parent starts, and the phrase
+        // goes with it: the screen and the dispatch scan read one reason.
+        q.start(parent).unwrap();
+        let mut app = App::new(q.clone());
+        app.handle_key(key(crossterm::event::KeyCode::Down));
+        let after = screen(&app, 140, 40);
+        let ready = drawn_row(&after, "sync tokenizer with scanner");
+        assert!(
+            !ready.contains("waiting on"),
+            "the child still wears a wait after its parent began: {ready:?}"
+        );
     }
 }
