@@ -13,6 +13,11 @@
 //! either side of it are printed. A ladder whose passes disagree by more than
 //! the gap it is judged against has not measured anything yet.
 //!
+//! Two key classes are timed: `j`, which only moves a cursor over rows already
+//! laid out, and a wide glyph typed into the draft, which lays the draft out
+//! again at its caret and wraps it there. The second is what a person actually
+//! presses while the fleet runs.
+//!
 //! Each rung walks one pass that is thrown away before its measured ones: the
 //! first walk of a rung builds the repo and the worktrees, starts the runner
 //! and touches that lane count's pages for the first time, and it showed up as
@@ -67,6 +72,15 @@ const FRAMES: usize = 400;
 /// pays for the lanes alone.
 const IDLE: usize = 50;
 
+/// The glyph the draft key class types: wide enough to take two cells, so the
+/// draft wraps at the caret instead of only appending to its end. A cursor
+/// move has nothing behind it and cannot stand in for typing.
+const WIDE: char = '汉';
+
+/// Keystrokes of the draft class, one per sample: each one lays the draft out
+/// again at the caret, so a row that grows a line every few keys is timed.
+const TYPED: usize = 200;
+
 /// A provider that streams a few thinking deltas slowly enough for the other
 /// lines in the fleet to be in the round at the same time.
 struct Streams;
@@ -102,8 +116,16 @@ fn main() {
         .build()
         .expect("runtime");
     println!(
-        "{:<6} {:>10} {:>10} {:>10} {:>10} {:>10} {:>8} {:>5}",
-        "lanes", "frame_p50", "frame_p99", "key_p50", "key_p99", "rss_mb", "threads", "ran"
+        "{:<6} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10} {:>8} {:>5}",
+        "lanes",
+        "frame_p50",
+        "frame_p99",
+        "key_p50",
+        "key_p99",
+        "type_p99",
+        "rss_mb",
+        "threads",
+        "ran"
     );
     let mut readings = Vec::new();
     for pass in 0..repeats {
@@ -161,6 +183,8 @@ struct Reading {
     frame_p99: u64,
     key_p50: u64,
     key_p99: u64,
+    typed_p50: u64,
+    typed_p99: u64,
     idle: (u64, u64),
     press: (u64, u64),
     drawn: (u64, u64),
@@ -202,6 +226,10 @@ fn measure(rt: &tokio::runtime::Handle, lanes: usize) -> Reading {
         .with_settings(Settings::new("mock"))
         .with_tools(dir.path(), Policy::WorkspaceWrite);
     let mut app = App::new(queue.clone());
+    // What the surface sets on resize: the draft wraps at this width, so a
+    // wide glyph typed at the caret takes a line of its own instead of living
+    // off the end of row one.
+    app.set_draft_width(140 - 2);
     // The same frame with the fleet sitting still: a draw whose cost does not
     // move when the runner starts is a draw paying for the lanes, not for the
     // work, and there is nothing to merge or defer about it.
@@ -272,6 +300,20 @@ fn measure(rt: &tokio::runtime::Handle, lanes: usize) -> Reading {
             break;
         }
     }
+    // The draft key class, measured with the fleet still in flight: a wide
+    // glyph typed at the caret, one clock per keystroke for the key and the
+    // frame it asks for. The draft is opened here rather than with a key so
+    // the number is the typing, not the mode change. `j` moves a cursor and
+    // has nothing behind it; this one lays a draft out again at the caret.
+    app.mode = pearl_ui::Mode::Input(pearl_ui::Input::new(pearl_ui::InputKind::Append, ""));
+    let mut typed = Vec::new();
+    for _ in 0..TYPED {
+        let pressed = Instant::now();
+        app.handle_key(key(crossterm::event::KeyCode::Char(WIDE)));
+        let _ = screen(&app, 140, 32);
+        typed.push(nanos(pressed));
+    }
+    let (typed_p50, typed_p99) = percentiles(&typed);
     let ran = rt.block_on(work).map_err(|e| e.to_string()).and_then(|r| r);
 
     let (frame_p50, frame_p99) = percentiles(&frames);
@@ -283,6 +325,8 @@ fn measure(rt: &tokio::runtime::Handle, lanes: usize) -> Reading {
         frame_p99,
         key_p50,
         key_p99,
+        typed_p50,
+        typed_p99,
         idle: (idle_p50, idle_p99),
         press: percentiles(&press),
         drawn: percentiles(&drawn),
@@ -310,13 +354,17 @@ fn report_lane(lanes: usize, all: &[Reading]) {
     let (key_p99, key_lo, key_hi) = median_spread(&keys);
     let (frame_p50, ..) = median_spread(&here.iter().map(|r| r.frame_p50).collect::<Vec<_>>());
     let (key_p50, ..) = median_spread(&here.iter().map(|r| r.key_p50).collect::<Vec<_>>());
+    let typed: Vec<u64> = here.iter().map(|r| r.typed_p99).collect();
+    let (typed_p99, typed_lo, typed_hi) = median_spread(&typed);
+    let (typed_p50, ..) = median_spread(&here.iter().map(|r| r.typed_p50).collect::<Vec<_>>());
     let middle = here[here.len() / 2];
     println!(
-        "{lanes:<6} {:>10.3} {:>10.3} {:>10.3} {:>10.3} {:>10} {:>8} {:>5}",
+        "{lanes:<6} {:>10.3} {:>10.3} {:>10.3} {:>10.3} {:>10.3} {:>10} {:>8} {:>5}",
         ms(frame_p50),
         ms(frame_p99),
         ms(key_p50),
         ms(key_p99),
+        ms(typed_p99),
         middle
             .rss
             .map(|m| format!("{m:.1}"))
@@ -333,8 +381,9 @@ fn report_lane(lanes: usize, all: &[Reading]) {
     );
     let frame_spread = spread_pct(frame_p99, frame_lo, frame_hi);
     let key_spread = spread_pct(key_p99, key_lo, key_hi);
+    let typed_spread = spread_pct(typed_p99, typed_lo, typed_hi);
     println!(
-        "   spread frame_p99 {:.3}..{:.3} ms (±{:.0}% {})   key_p99 {:.3}..{:.3} ms (±{:.0}% {})",
+        "   spread frame_p99 {:.3}..{:.3} ms (±{:.0}% {})   key_p99 {:.3}..{:.3} ms (±{:.0}% {})   type_p99 {:.3}..{:.3} ms (±{:.0}% {}, p50 {:.3})",
         ms(frame_lo),
         ms(frame_hi),
         frame_spread,
@@ -343,11 +392,17 @@ fn report_lane(lanes: usize, all: &[Reading]) {
         ms(key_hi),
         key_spread,
         band(key_spread),
+        ms(typed_lo),
+        ms(typed_hi),
+        typed_spread,
+        band(typed_spread),
+        ms(typed_p50),
     );
     println!(
-        "   passes frame_p99 [{}]   key_p99 [{}]   frames sampled {}",
+        "   passes frame_p99 [{}]   key_p99 [{}]   type_p99 [{}]   frames sampled {}",
         passes(&frames),
         passes(&keys),
+        passes(&typed),
         here.iter().map(|r| r.sampled).min().unwrap_or(0),
     );
     println!(
@@ -368,6 +423,7 @@ fn report_lane(lanes: usize, all: &[Reading]) {
     );
     report(&format!("lane_frame_time_l{lanes}"), frame_p99);
     report(&format!("lane_key_to_screen_l{lanes}"), key_p99);
+    report(&format!("lane_type_to_screen_l{lanes}"), typed_p99);
 }
 
 /// The middle pass of a rung, with the lowest and the highest pass beside it.
