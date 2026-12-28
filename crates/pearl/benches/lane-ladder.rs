@@ -123,10 +123,23 @@ fn main() {
         .map(|lanes| passes_for(*lanes, repeats))
         .max()
         .unwrap_or(repeats);
+    let load = load_average();
     println!(
-        "# lane ladder: host={} cores={cores} frames={FRAMES} repeats={passes}",
-        std::env::consts::OS
+        "# lane ladder: host={} cores={cores} load={:.2} frames={FRAMES} repeats={passes}",
+        std::env::consts::OS,
+        load.unwrap_or(f64::NAN)
     );
+    // A run on a busy box is not evidence about the code: the 8 lane p99 read
+    // 8.75 ms at load 12 and 0.072 ms at load 1 on the same host. Say so at the
+    // top of the output, where a reader can see it before the numbers.
+    if let Some(load) = load {
+        if load > cores as f64 {
+            println!(
+                "# CONTAMINATED: load {load:.2} > cores {cores} -- this run names itself, \
+                 re-measure when the host is quiet"
+            );
+        }
+    }
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(cores)
         .enable_all()
@@ -535,6 +548,18 @@ fn percentiles(sample: &[u64]) -> (u64, u64) {
         sorted[i.min(sorted.len() - 1)]
     };
     (at(0.50), at(0.99))
+}
+
+/// The host's 1 minute load average, or `None` when the kernel will not say.
+/// `getloadavg` is in libSystem on macOS and glibc on Linux, so this needs no
+/// crate of its own.
+fn load_average() -> Option<f64> {
+    unsafe extern "C" {
+        fn getloadavg(loadavg: *mut f64, nelem: i32) -> i32;
+    }
+    let mut sample = [0f64; 3];
+    let got = unsafe { getloadavg(sample.as_mut_ptr(), 3) };
+    if got >= 1 { Some(sample[0]) } else { None }
 }
 
 /// Threads this process holds now, or `None` where the OS is not asked yet.
