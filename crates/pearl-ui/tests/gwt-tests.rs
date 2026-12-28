@@ -1407,10 +1407,16 @@ gwt! {
         cost.reasoning = 700;
         cost.ttft_ms = Some(300);
         cost.gen_ms = Some(1_000);
-        let bill = pearl_cost::Bill::reading(cost, 600_000, "read the manifest")
+        let mut bill = pearl_cost::Bill::reading(cost, 600_000, "read the manifest")
             .at(1_700_000_000_000)
             .house("deepseek")
             .model("deepseek-chat");
+        bill.estimate = Some(pearl_cost::Estimate {
+            up: 900_000,
+            cached: 300_000,
+            down: 500,
+            ms: 1_200,
+        });
         let (queue, id) = billed_run(bill);
         queue.focus_on(id).unwrap();
         let mut app = App::new(queue)
@@ -1445,6 +1451,7 @@ gwt! {
             "decode 2000/s",
             "0.5s",
             "deepseek · deepseek-chat",
+            "expected ↑900.0k cached 300.0k ↓500 1.2s",
         ] {
             assert!(
                 detail.contains(reading),

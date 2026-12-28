@@ -513,8 +513,15 @@ fn round_detail(number: usize, paid: &Bill, width: usize) -> Vec<Line<'static>> 
         parts.push(billed);
     }
     if let Some(estimate) = &paid.estimate {
+        // The loop's guess and the bill above are read as one: a prompt the
+        // loop thought would be served from cache reads as `cached 400` beside
+        // the up and down counts, so a miss is seen against what was expected.
+        let cached = match estimate.cached {
+            0 => String::new(),
+            cached => format!(" cached {}", pearl_cost::tokens(cached)),
+        };
         parts.push(format!(
-            "expected ↑{} ↓{} {:.1}s",
+            "expected ↑{}{cached} ↓{} {:.1}s",
             pearl_cost::tokens(estimate.up),
             pearl_cost::tokens(estimate.down),
             estimate.ms as f64 / 1000.0
