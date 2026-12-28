@@ -5,7 +5,7 @@
 //! compact status line appended to each request. Everything is rebuilt from
 //! the row and kept short, so it never turns into a second prompt.
 
-use pearl_core::Node;
+use pearl_core::{Node, NodeId, Queue};
 use pearl_cost::tokens;
 
 /// The page a round wrote to stand in for the rounds before it.
@@ -303,6 +303,33 @@ fn last_line(said: &str) -> String {
         .find(|line| !line.is_empty() && !line.starts_with("```"))
         .unwrap_or_default()
         .to_string()
+}
+
+/// The title of the row that continues `id`'s chain: the chain root's own
+/// title, clipped to one line. Reading the root rather than `id` is what keeps
+/// a chain's titles from nesting -- a continuation's own title already says
+/// `Continue "..."`, so re-wrapping it every row grows a quoted-quote stack
+/// the surface cannot read and a title that never stops. Clipping also keeps
+/// the title one line and unescaped.
+pub fn continuation_title(queue: &Queue, id: NodeId) -> String {
+    let mut at = Some(id);
+    let mut seen = std::collections::HashSet::new();
+    let mut root = None;
+    while let Some(row) = at {
+        if !seen.insert(row) {
+            break;
+        }
+        let Some(node) = queue.get(row) else {
+            break;
+        };
+        root = Some(node.title.clone());
+        at = node.opened_after;
+    }
+    let root = root.unwrap_or_default();
+    format!(
+        "Continue \"{}\" after it reached its round limit",
+        clip_one_line(&root, HANDOVER_WORD)
+    )
 }
 
 fn clip_one_line(said: &str, limit: usize) -> String {

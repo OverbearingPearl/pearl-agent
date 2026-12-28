@@ -136,7 +136,7 @@ const ROUND_HARD: usize = 16;
 const CHAIN_STALLED: usize = 2;
 /// The most rows one chain may open whatever it leaves behind: the last fuse
 /// behind the stall rule and the token cap, so no run is unbounded.
-const CHAIN_ROWS: usize = 12;
+const CHAIN_ROWS: usize = 4;
 /// Uplink tokens one chain may spend before it stops opening rows. A 16-round
 /// row pays about 30k uplink tokens a round -- 480k a row -- so 4M is about
 /// eight rows of real work; the cap catches a fat row sooner.
@@ -2919,13 +2919,7 @@ impl<P: Provider + Sync> Runner<P> {
             if hit_ceiling && aggressive && !batch_member && !commit_row {
                 let (chain_rows, chain_rounds, chain_up, stalled) = self.chain_spent(id);
                 if chain_rows < CHAIN_ROWS && chain_up < CHAIN_UP && stalled < CHAIN_STALLED {
-                    let title = format!(
-                        "Continue \"{}\" after it reached its round limit",
-                        self.queue
-                            .get(id)
-                            .map(|n| n.title.clone())
-                            .unwrap_or_default()
-                    );
+                    let title = facts::continuation_title(&self.queue, id);
                     let _ = self.noticed(
                         id,
                         rounds,
@@ -2933,7 +2927,15 @@ impl<P: Provider + Sync> Runner<P> {
                             "round ceiling {round_hard} reached; the next row on this line continues the work"
                         ),
                     );
+                    // The cut row settles before its continuation opens, so
+                    // the continuation reads it as a handover line (request,
+                    // fold, answer) rather than as sixteen raw rounds. The
+                    // handover is rebuilt from the node, so it must exist
+                    // before the next row builds its request.
+                    self.queue.complete(id, said.clone())?;
+                    self.close_the_row(id)?;
                     self.queue.continue_after(id, title)?;
+                    return Ok(RowStep::Ran(id));
                 } else {
                     let _ = self.noticed(
                         id,
