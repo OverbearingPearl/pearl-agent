@@ -621,21 +621,44 @@ fn round_detail(number: usize, paid: &Bill, width: usize) -> Vec<Line<'static>> 
             parts.push(why);
         }
     }
-    if parts.is_empty() {
-        return Vec::new();
-    }
-    let said = parts.join(" · ");
-    wrap_words(&said, room)
-        .into_iter()
-        .flat_map(|row| {
+    let mut rows: Vec<Line<'static>> = Vec::new();
+    if !parts.is_empty() {
+        let said = parts.join(" · ");
+        for row in wrap_words(&said, room).into_iter().flat_map(|row| {
             if crate::fit::width_of(&row) <= room {
                 vec![row]
             } else {
                 wrap(&row, room)
             }
-        })
-        .map(|row| Line::styled(format!("{indent}{row}"), style::dim()))
-        .collect()
+        }) {
+            rows.push(Line::styled(format!("{indent}{row}"), style::dim()));
+        }
+    }
+    // What the round was, under what it cost: the thinking it did, the words
+    // it spoke and the calls it asked for with what the tools answered. Each
+    // block is named by its own row and its body wrapped to the room left by
+    // the pane, so a long command reads whole instead of being cut in the
+    // middle where its arguments are.
+    let deep = " ".repeat(crate::fit::width_of(&indent) + 2);
+    let deep_room = width.saturating_sub(crate::fit::width_of(&deep)).max(1);
+    let block = |rows: &mut Vec<Line<'static>>, name: &str, body: &str| {
+        if body.trim().is_empty() {
+            return;
+        }
+        rows.push(Line::styled(format!("{deep}{name}"), style::key()));
+        for row in wrap(body.trim(), deep_room) {
+            rows.push(Line::styled(format!("{deep}{row}"), style::dim()));
+        }
+    };
+    if let Some(thought) = &paid.thought {
+        block(&mut rows, "thinking", thought);
+    }
+    for turn in &paid.turns {
+        block(&mut rows, "said", &turn.said);
+        block(&mut rows, "call", &turn.call);
+        block(&mut rows, "result", &turn.result);
+    }
+    rows
 }
 
 /// The round in hand, before there is a bill to print. It ends in the same
@@ -970,6 +993,19 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
                     }
                     digest = fold_u64(digest, bill.added.map_or(u64::MAX, u64::from));
                     digest = fold_u64(digest, bill.note.len() as u64);
+                    // What the round thought, asked for and got back is drawn
+                    // under the bill, so a log that joins them moves the pane.
+                    digest = fold_u64(digest, bill.thought.as_deref().map_or(0, str::len) as u64);
+                    if let Some(thought) = &bill.thought {
+                        digest = fold(digest, thought.as_bytes());
+                    }
+                    digest = fold_u64(digest, bill.turns.len() as u64);
+                    for turn in &bill.turns {
+                        for text in [turn.said.as_str(), turn.call.as_str(), turn.result.as_str()] {
+                            digest = fold_u64(digest, text.len() as u64);
+                            digest = fold(digest, text.as_bytes());
+                        }
+                    }
                 }
                 // What the report's oneshot opening is made of: the row's own
                 // readings and the status bar's, since a reading that follows

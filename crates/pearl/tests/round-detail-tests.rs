@@ -144,6 +144,57 @@ gwt! {
 }
 
 gwt! {
+    given "a billed run whose round thought, asked for a call and got an answer back"
+    when "the human presses T"
+    then "the report lays the round's thinking, its call and the tool's answer under the round line, and pressing T again folds them away" {
+        let mut bill = billed_bill();
+        bill.thought = Some("first read the manifest".into());
+        bill.turns.push(pearl_cost::Turn {
+            said: String::new(),
+            call: "read_file(path=\"Cargo.toml\")".into(),
+            result: "dependencies listed".into(),
+        });
+        let queue = Queue::new();
+        let (id, _) = queue.append("summarize the project");
+        queue.start(id).unwrap();
+        queue.charge(id, bill);
+        queue.complete(id, "the answer").unwrap();
+        queue.focus_on(id).unwrap();
+        let mut app = App::new(queue)
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"));
+
+        let folded = report_text(&app, 100);
+        assert!(
+            !folded.contains("first read the manifest"),
+            "the round's thinking was on the page before T:\n{folded}"
+        );
+
+        app.handle_key(key(KeyCode::Char('T')));
+        let open = report_text(&app, 100);
+        for reading in [
+            "thinking",
+            "first read the manifest",
+            "call",
+            "read_file(path=\"Cargo.toml\")",
+            "result",
+            "dependencies listed",
+        ] {
+            assert!(
+                open.contains(reading),
+                "the open report was missing {reading}: {open}"
+            );
+        }
+
+        app.handle_key(key(KeyCode::Char('T')));
+        let back = report_text(&app, 100);
+        assert!(
+            !back.contains("first read the manifest") && !back.contains("dependencies listed"),
+            "pressing T again left the round's words on the page:\n{back}"
+        );
+    }
+}
+
+gwt! {
     given "a billed run that thought in a dozen lines, read in a forty-column window"
     when "the report's rule is drawn"
     then "the rule elides its name with an ellipsis instead of cutting the name mid-word" {
