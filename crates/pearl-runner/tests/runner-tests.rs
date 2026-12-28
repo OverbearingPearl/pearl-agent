@@ -285,7 +285,11 @@ async fn given_a_turn_with_two_calls_when_it_is_costed_then_the_note_says_what_e
     );
     assert!(
         note.contains("Ran 1 shell command"),
-        "the shell call was not counted: {note}"
+        "the shell call was not counted as a command: {note}"
+    );
+    assert!(
+        note.ends_with("Ran 1 shell command"),
+        "the counted command did not close the note: {note}"
     );
     assert!(
         bill.turns[1].call.contains("bash echo hi"),
@@ -312,7 +316,7 @@ async fn given_a_command_longer_than_a_glance_when_it_is_billed_then_the_call_ke
     let bill = &a.queue.get(id).unwrap().bills[0];
     assert_eq!(
         bill.note, "Ran 1 shell command",
-        "a shell round was not counted on its line"
+        "the round's line spelled out the command instead of counting it: {SAID}"
     );
     assert_eq!(
         bill.turns[0].call,

@@ -492,7 +492,13 @@ fn round_detail(number: usize, paid: &Bill, width: usize) -> Vec<Line<'static>> 
     let lead = round_lead(number);
     let indent = " ".repeat(crate::fit::width_of(&lead));
     let room = width.saturating_sub(crate::fit::width_of(&indent)).max(1);
+    // The reading is laid in groups rather than one run of `·`-joined parts:
+    // what the round spent, who billed it and how long it took, and the guess
+    // the loop made before it went out. One long run wrapped mid-word over
+    // three rows and read as a wall; short rows each say one thing.
     let mut parts: Vec<String> = Vec::new();
+    let mut tail: Vec<String> = Vec::new();
+    let mut guess: Vec<String> = Vec::new();
     let fresh = match paid.added {
         Some(added) if added < cost.up => Some(added),
         _ => None,
@@ -536,7 +542,7 @@ fn round_detail(number: usize, paid: &Bill, width: usize) -> Vec<Line<'static>> 
     }
     // The round's own line above prints the wait with a tenth below a minute,
     // so the detail under it does too: `0s` beneath `0.5s` reads as a claim.
-    parts.push(cost.describe_time());
+    tail.push(cost.describe_time());
     let billed = match (&paid.house, &paid.model) {
         (Some(house), Some(model)) => Some(format!("{house} · {model}")),
         (Some(house), None) => Some(house.clone()),
@@ -544,7 +550,7 @@ fn round_detail(number: usize, paid: &Bill, width: usize) -> Vec<Line<'static>> 
         (None, None) => None,
     };
     if let Some(billed) = billed {
-        parts.push(billed);
+        tail.push(billed);
     }
     if let Some(estimate) = &paid.estimate {
         // The loop's guess and the bill above are read as one: a prompt the
@@ -554,7 +560,7 @@ fn round_detail(number: usize, paid: &Bill, width: usize) -> Vec<Line<'static>> 
             0 => String::new(),
             cached => format!(" cached {}", pearl_cost::tokens(cached)),
         };
-        parts.push(format!(
+        guess.push(format!(
             "expected ↑{}{cached} ↓{} {:.1}s",
             pearl_cost::tokens(estimate.up),
             pearl_cost::tokens(estimate.down),
@@ -564,11 +570,14 @@ fn round_detail(number: usize, paid: &Bill, width: usize) -> Vec<Line<'static>> 
     if let Some(pearl_cost::RoundOutcome::Refused(why)) = &paid.outcome {
         let why = pearl_core::one_line(why);
         if !why.is_empty() {
-            parts.push(why);
+            guess.push(why);
         }
     }
     let mut rows: Vec<Line<'static>> = Vec::new();
-    if !parts.is_empty() {
+    for parts in [parts, tail, guess] {
+        if parts.is_empty() {
+            continue;
+        }
         let said = parts.join(" · ");
         for row in wrap_words(&said, room).into_iter().flat_map(|row| {
             if crate::fit::width_of(&row) <= room {
