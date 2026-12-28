@@ -1194,3 +1194,15 @@ net, meter, launch tree, launch skills, releases).
 3,426), `make test` 1,064 passed / 0 skipped in 13.475 s, `make lint` 0 warnings
 with one row over its ceiling on a busy pass (`surface_feed_publish` 17,416.0
 against 16,553.3, +5%) and every other budget under its own.
+
+### Two uncalled queue wrappers dropped
+
+`ViewRows::shown_ids_in` and `Queue::line_has_running` were thin `pub` forwards
+with no caller outside `crates/pearl-core/src/queue.rs` — the tree's own private
+`shown_ids_in` / `line_has_running` do the work. Both wrappers are deleted; the
+private methods stay.
+
+`make size` 150 files / 62,533 significant lines, `queue.rs` 3,713 (was 3,719),
+`make test` 1,064 passed / 0 skipped in 13.937 s, `make lint` 0 warnings with one
+row reported over its ceiling (`surface_feed_publish`, busy pass) and every other
+budget under its own.

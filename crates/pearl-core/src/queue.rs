@@ -723,11 +723,6 @@ impl<'a> ViewRows<'a> {
             .collect()
     }
 
-    /// The row ids shown under `scope`, in display order.
-    pub fn shown_ids_in(&self, scope: RowsShown) -> Vec<NodeId> {
-        self.tree.shown_ids_in(scope)
-    }
-
     /// Whether a merge row that settled Done names `line` as its source: that
     /// line's commit is already in the baseline.
     pub fn merged_line(&self, line: NodeId) -> bool {
@@ -2830,12 +2825,6 @@ impl Queue {
         let tree = self.tree();
         tree.nodes.get(&id)?;
         tree.line_of_node(id)
-    }
-
-    /// Whether a line has a row running right now. A row that names no line
-    /// belongs to the default line, so it counts here too.
-    pub fn line_has_running(&self, line: NodeId) -> bool {
-        self.tree().line_has_running(line)
     }
 
     /// The next runnable row whose line is not in `busy`.
