@@ -1544,17 +1544,26 @@ impl Queue {
     }
 
     pub fn place(&self, request: Request, position: Position) -> Result<(NodeId, Vec<Event>)> {
-        let (id, events) = self.tree().place(request, position, Landing::Free)?;
-        if let Some(node) = self.tree().list_mut(id) {
-            node.by_human = true;
-        }
-        Ok((id, events))
+        self.place_landed(request, position, Landing::Free)
     }
 
     /// Place the words a human typed: the row waits for them to say `␠`.
     pub fn place_held(&self, request: Request, position: Position) -> Result<(NodeId, Vec<Event>)> {
-        let (id, events) = self.tree().place(request, position, Landing::Held)?;
-        if let Some(node) = self.tree().list_mut(id) {
+        self.place_landed(request, position, Landing::Held)
+    }
+
+    /// Place a row and mark it the human's own under one tree lock. Setting
+    /// `by_human` under a second lock paid a lock, a fence and two revision
+    /// bumps for every key the human pressed.
+    fn place_landed(
+        &self,
+        request: Request,
+        position: Position,
+        landing: Landing,
+    ) -> Result<(NodeId, Vec<Event>)> {
+        let mut tree = self.tree();
+        let (id, events) = tree.place(request, position, landing)?;
+        if let Some(node) = tree.list_mut(id) {
             node.by_human = true;
         }
         Ok((id, events))
