@@ -125,6 +125,36 @@ const RETRY_DELAYS_MS: [u64; 3] = [500, 1_000, 2_000];
 /// should settle well before them.
 const ROUND_SOFT: usize = 16;
 const ROUND_HARD: usize = 32;
+/// The rung a commit row runs at, whatever the launch set: the model has one
+/// tool call to make and nothing to reason about, and at `high` every round
+/// of a hand-off row spent around seven hundred thinking tokens working out
+/// what `git status` already said.
+const COMMIT_ROW_EFFORT: pearl_settings::Effort = pearl_settings::Effort::Low;
+
+/// The ladder a rung sits on, so a ceiling can lower a rung without the enum
+/// having to carry an order.
+fn effort_rank(effort: pearl_settings::Effort) -> u8 {
+    use pearl_settings::Effort;
+    match effort {
+        Effort::Off => 0,
+        Effort::Minimal => 1,
+        Effort::Low => 2,
+        Effort::Medium => 3,
+        Effort::High => 4,
+        Effort::XHigh => 5,
+        Effort::Max => 6,
+    }
+}
+
+/// A commit row's effort: the launch's own rung, lowered to `low` when that is
+/// higher. A lower launch rung stands.
+fn commit_row_effort(asked: Option<pearl_settings::Effort>) -> Option<pearl_settings::Effort> {
+    match asked {
+        Some(rung) if effort_rank(rung) > effort_rank(COMMIT_ROW_EFFORT) => Some(COMMIT_ROW_EFFORT),
+        other => other,
+    }
+}
+
 /// A row PEARL opened only to commit another row's uncommitted paths runs
 /// under this short budget instead of a row's own. It has one tool call to
 /// make and nothing to change, and the full budget turned every commit row
@@ -733,9 +763,10 @@ impl<P: Provider + Sync> Runner<P> {
     /// The thinking rung this row sends. A oneshot row's own word, when it
     /// has one, wins over the status bar; `auto` -- no word on the wire -- is
     /// spelled as the absence of a rung, so `None` here means auto.
-    fn row_effort(&self) -> Option<pearl_settings::Effort> {
+    fn row_effort(&self, commit_row: bool) -> Option<pearl_settings::Effort> {
         match self.row_oneshot.as_ref().and_then(|o| o.effort.as_deref()) {
             Some(word) => pearl_settings::Effort::parse(word),
+            None if commit_row => commit_row_effort(self.settings.effort()),
             None => self.settings.effort(),
         }
     }
@@ -2206,7 +2237,7 @@ impl<P: Provider + Sync> Runner<P> {
             request_messages.push(ChatMessage::new(Role::User, status));
             let request = CompletionRequest {
                 model: asked_model.clone(),
-                effort: self.row_effort(),
+                effort: self.row_effort(self.queue.commit_of(id).is_some()),
                 summary: None,
                 dialect: self.settings.dialect(),
                 window: self.row_window(),
@@ -2223,7 +2254,7 @@ impl<P: Provider + Sync> Runner<P> {
                         ) =>
                 {
                     taught = true;
-                    let said = match self.row_effort() {
+                    let said = match self.row_effort(self.queue.commit_of(id).is_some()) {
                         Some(rung) if kind == RefusalKind::ThinkingRung => {
                             let said = self.settings.refuse(rung);
                             self.row_went_auto();
@@ -4321,5 +4352,24 @@ mod round_budget_tests {
             round_budget(Flow::Cautious, Some(None), false),
             (usize::MAX, usize::MAX)
         );
+    }
+}
+
+#[cfg(test)]
+mod commit_row_effort_tests {
+    use super::*;
+    use pearl_settings::Effort;
+
+    #[test]
+    fn given_a_high_launch_when_a_commit_row_asks_for_effort_then_it_is_low() {
+        assert_eq!(commit_row_effort(Some(Effort::High)), Some(Effort::Low));
+        assert_eq!(commit_row_effort(Some(Effort::Max)), Some(Effort::Low));
+    }
+
+    #[test]
+    fn given_a_low_or_off_launch_when_a_commit_row_asks_for_effort_then_it_stands() {
+        assert_eq!(commit_row_effort(Some(Effort::Low)), Some(Effort::Low));
+        assert_eq!(commit_row_effort(Some(Effort::Off)), Some(Effort::Off));
+        assert_eq!(commit_row_effort(None), None);
     }
 }
