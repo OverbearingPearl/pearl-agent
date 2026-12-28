@@ -798,3 +798,19 @@ re-exports it behind its own `paths` module and depends on `pearl-core`
 
 `make test` (whole workspace) passes, `make lint` is 0 warnings with every
 perf budget under its ceiling.
+
+`pearl-sandbox` and `pearl-tools` held the same key a second and a third time
+(`key`, `trimmed`, `key_path`, `win_norm`, `trim_trailing`), each with a
+slightly different Unix rule — `pearl-core`'s drops a trailing `/` on Unix
+and keeps the rest, so both now call `pearl_core::paths::key`, and
+`pearl-tools`'s `strip_root` compares the two keys with a plain
+`starts_with` instead of re-folding case on the prefix by hand.
+
+| reading | `1a637702` | now |
+| --- | --- | --- |
+| `make size` files / significant lines | 146 / 61,897 | 146 / 61,840 |
+| `crates/pearl-sandbox/src/paths.rs` | 120 | 86 |
+| `crates/pearl-tools/src/paths.rs` | 158 | 123 |
+
+Both crates gained a `pearl-core.workspace = true` dependency (adapters after
+core in `config/ci.toml`).

@@ -12,6 +12,7 @@ keywords = ["sandbox", "security", "shell"]
 categories = ["development-tools"]
 
 [dependencies]
+pearl-core.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.101", features = [

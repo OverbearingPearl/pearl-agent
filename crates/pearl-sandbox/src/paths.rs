@@ -8,44 +8,10 @@
 
 use std::path::Path;
 
-/// The key two spellings of one Windows path share: separators unified, the
-/// `\\?\` extended prefix dropped, and the name case-folded. On Unix this
-/// leaves the text alone, because case and backslash are part of the name.
-pub(crate) fn key(text: &str) -> String {
-    #[cfg(windows)]
-    {
-        let mut text = text.trim_start_matches("./").to_string();
-        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-            text = format!(r"\\{rest}");
-        } else if let Some(rest) = text.strip_prefix(r"\\?\") {
-            text = rest.to_string();
-        }
-        text.replace('/', "\\").to_lowercase()
-    }
-    #[cfg(not(windows))]
-    {
-        text.to_string()
-    }
-}
-
-fn trimmed(mut key: String) -> String {
-    #[cfg(windows)]
-    {
-        while key.len() > 3 && key.ends_with('\\') {
-            key.pop();
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        while key.len() > 1 && key.ends_with('/') {
-            key.pop();
-        }
-    }
-    key
-}
-
-pub(crate) fn key_path(path: &Path) -> String {
-    trimmed(key(&path.to_string_lossy()))
+/// The path's key, from the one home for it in `pearl-core`. Trailing
+/// separators go there too, so `C:\work\repo\` and `c:/work/repo` agree.
+fn key_path(path: &Path) -> String {
+    pearl_core::paths::key(&path.to_string_lossy())
 }
 
 /// Whether two paths name one directory. Existing paths are resolved first so

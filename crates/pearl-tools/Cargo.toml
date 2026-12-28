@@ -12,6 +12,7 @@ keywords = ["filesystem", "sandbox", "agent"]
 categories = ["development-tools"]
 
 [dependencies]
+pearl-core.workspace = true
 pearl-git.workspace = true
 serde.workspace = true
 serde_json.workspace = true

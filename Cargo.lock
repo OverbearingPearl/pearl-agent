@@ -1991,6 +1991,7 @@ name = "pearl-sandbox"
 version = "0.18.4"
 dependencies = [
  "landlock",
+ "pearl-core",
  "rstest",
  "tempfile",
  "windows-sys 0.101.0",
@@ -2034,6 +2035,7 @@ source = "git+https://github.com/OverbearingPearl/pearl-text.git?rev=c75ef657af5
 name = "pearl-tools"
 version = "0.18.4"
 dependencies = [
+ "pearl-core",
  "pearl-git",
  "rstest",
  "serde",

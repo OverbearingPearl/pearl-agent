@@ -5,44 +5,11 @@
 //! different case for a directory. The filesystem treats those as one place;
 //! a string comparison would call them different files and hide the work.
 
-#[cfg(windows)]
-fn win_norm(text: &str) -> String {
-    let mut text = text.trim_start_matches("./").to_string();
-    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-        text = format!(r"\\{rest}");
-    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
-        text = rest.to_string();
-    }
-    text.replace('/', "\\")
-}
-
-fn trim_trailing(mut text: String) -> String {
-    #[cfg(windows)]
-    {
-        while text.len() > 3 && text.ends_with('\\') {
-            text.pop();
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        while text.len() > 1 && text.ends_with('/') {
-            text.pop();
-        }
-    }
-    text
-}
-
-/// A key two spellings of one relative path share. Windows folds case and
-/// separates on either slash; Unix leaves both alone.
-pub(crate) fn key(path: &std::path::Path) -> String {
-    #[cfg(windows)]
-    {
-        trim_trailing(win_norm(&path.to_string_lossy()).to_lowercase())
-    }
-    #[cfg(not(windows))]
-    {
-        trim_trailing(path.to_string_lossy().into_owned())
-    }
+/// A key two spellings of one path share, from the one home for it in
+/// `pearl-core`: Windows folds case and separates on either slash, Unix
+/// keeps both and only drops a trailing `/`.
+fn key(path: &std::path::Path) -> String {
+    pearl_core::paths::key(&path.to_string_lossy())
 }
 
 pub(crate) fn same_rel(a: &std::path::Path, b: &std::path::Path) -> bool {
@@ -92,15 +59,12 @@ pub(crate) fn strip_root(
     #[cfg(windows)]
     {
         use std::path::PathBuf;
-        let path = trim_trailing(win_norm(&path.to_string_lossy()));
-        let root = trim_trailing(win_norm(&root.to_string_lossy()));
-        if root.is_empty() || path.len() < root.len() || !path.is_char_boundary(root.len()) {
+        let path = key(path);
+        let root = key(root);
+        if root.is_empty() || !path.starts_with(&root) {
             return None;
         }
-        let (head, tail) = path.split_at(root.len());
-        if head.to_lowercase() != root.to_lowercase() {
-            return None;
-        }
+        let tail = &path[root.len()..];
         if tail.is_empty() {
             return Some(PathBuf::new());
         }
