@@ -782,6 +782,28 @@ impl<'a> ViewRows<'a> {
         self.line_by_id.get(&at).copied()
     }
 
+    /// The lines a lane holds under this view: the line every running row
+    /// stands on. A list that reads the wait of every row in one pass reads
+    /// this once, rather than walking the tree once per row.
+    pub fn busy_lines(&self) -> Vec<Option<NodeId>> {
+        self.tree
+            .nodes
+            .values()
+            .filter(|node| node.state == NodeState::Running)
+            .map(|node| self.tree.line_of_node(node.id))
+            .collect()
+    }
+
+    /// Why the row with `id` is not runnable now, given the lines `busy` holds;
+    /// `None` means the next dispatch may take it.
+    ///
+    /// The criterion is `Tree::wait_reason` -- the dispatch scan's own -- read
+    /// without claiming anything or moving anything, so a phrase a surface
+    /// draws for a human cannot promise a turn the runner will not give.
+    pub fn wait_reason(&self, id: NodeId, busy: &[Option<NodeId>]) -> Option<WaitReason> {
+        self.tree.wait_reason(id, busy)
+    }
+
     /// The default line id, or the first line when no default is recorded.
     pub fn default_line(&self) -> Option<NodeId> {
         self.tree
