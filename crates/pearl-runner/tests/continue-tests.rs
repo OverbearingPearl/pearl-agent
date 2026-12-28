@@ -1,8 +1,9 @@
-//! Stories for round budgets, PEARL-opened rows and oneshot rows: a cautious
+//! Stories for round ceilings, PEARL-opened rows and oneshot rows: a cautious
 //! answer leaves its next move as an offer, only the hard limit, a dispatch
-//! continuation or an aggressive row with chain budget left turns that move
-//! into the next row, and a oneshot row keeps working inside itself until it
-//! finishes or reaches a ceiling the human set.
+//! continuation or an aggressive row turns that move into the next row, and a
+//! oneshot row keeps working inside itself until it finishes or reaches a
+//! ceiling the human set. Duplicate work is refused structurally, not by a
+//! chain budget.
 
 use pearl_core::node::Oneshot;
 use pearl_core::{NodeState, Position, Queue, Request};
@@ -182,7 +183,7 @@ gwt! {
     async
     given "an aggressive row that read a file and is asked again"
     when "the follow-up request is sent"
-    then "its status line promises the chain takes the next move while its budget lasts and does not hand every move to the human" {
+    then "its status line promises the chain takes the next move and does not hand every move to the human" {
         let dir = TempDir::new().unwrap();
         std::fs::write(dir.path().join("a.txt"), "hello\n").unwrap();
         let mut a = runner(
@@ -209,8 +210,12 @@ gwt! {
             .map(|m| m.content.clone())
             .expect("the aggressive row was never given an aggressive status line");
         assert!(
-            status.contains("the chain takes that move while its budget lasts"),
-            "the status line does not say the chain takes the next move while its budget lasts: {status}"
+            status.contains("the chain takes that move"),
+            "the status line does not say the chain takes the next move: {status}"
+        );
+        assert!(
+            !status.contains("budget"),
+            "the status line still talks about a chain budget: {status}"
         );
         assert!(
             !status.contains("so the human can start it"),
@@ -300,7 +305,7 @@ async fn given_a_row_pearl_opened_in_aggressive_mode_when_its_answer_names_a_mov
     assert_eq!(
         a.queue.all_nodes().len(),
         3,
-        "an aggressive answer with chain budget left did not open the next row"
+        "an aggressive answer did not open the next row"
     );
     let nodes = a.queue.all_nodes();
     assert_eq!(
@@ -324,8 +329,8 @@ async fn given_a_row_pearl_opened_in_aggressive_mode_when_its_answer_names_a_mov
 }
 
 /// The human's clue was that thinking effort was raised to max. Effort
-/// changes how long the model thinks, not the chain budget: at max an
-/// aggressive answer with chain budget left still opens the next row.
+/// changes how long the model thinks, not whether an aggressive answer opens
+/// the next row.
 #[tokio::test]
 async fn given_an_aggressive_row_at_max_effort_when_its_answer_names_a_move_then_the_chain_opens_the_next_row()
  {
@@ -357,7 +362,7 @@ async fn given_an_aggressive_row_at_max_effort_when_its_answer_names_a_move_then
     assert_eq!(
         a.queue.all_nodes().len(),
         3,
-        "max effort stopped an aggressive answer from opening the next row inside the chain budget"
+        "max effort stopped an aggressive answer from opening the next row"
     );
     let nodes = a.queue.all_nodes();
     assert_eq!(
@@ -373,9 +378,9 @@ async fn given_an_aggressive_row_at_max_effort_when_its_answer_names_a_move_then
 gwt! {
     #[tokio::test]
     async
-    given "an aggressive chain whose rows already spent the chain budget"
-    when "the last row's answer names a move"
-    then "the move stays an offer and no row is opened after it" {
+    given "an aggressive chain whose rows have billed heavily"
+    when "the last row's answer names a new move"
+    then "the chain still opens the next row" {
         let dir = TempDir::new().unwrap();
         let settings = Settings::new("mock");
         settings.set_flow(Flow::Aggressive);
@@ -411,12 +416,12 @@ gwt! {
         assert_eq!(row.state, NodeState::Done);
         assert_eq!(
             a.queue.all_nodes().len(),
-            before,
-            "the chain spent its budget and still opened another row"
+            before + 1,
+            "cost accounting stopped a genuinely new move from opening a row"
         );
         assert!(
-            row.result.unwrap_or_default().contains("```next"),
-            "the move was taken out of an answer that had to offer it once the budget ran out"
+            !row.result.unwrap_or_default().contains("```next"),
+            "the move was left as an offer even though it was new work"
         );
     }
 }
@@ -716,11 +721,10 @@ async fn given_an_aggressive_row_that_asks_for_a_picture_then_it_proceeds_with_w
     );
 }
 
-/// The chain budget is the only thing bounding aggressive continuation. A row
-/// at its own hard ceiling must not reopen the chain after the budget is spent:
-/// the hard limit is a handover point, not a bypass around the budget.
+/// A row at its own hard ceiling hands its first next move to the next row.
+/// Cost accounting is not a fuse and does not turn that new move into an offer.
 #[tokio::test]
-async fn given_an_aggressive_row_at_the_hard_limit_after_the_chain_spent_its_budget_when_its_answer_names_a_move_then_the_move_stays_an_offer()
+async fn given_an_aggressive_row_at_the_hard_limit_after_heavy_billing_when_its_answer_names_a_move_then_the_move_opens_the_next_row()
  {
     let dir = TempDir::new().unwrap();
     let settings = Settings::new("mock");
@@ -741,7 +745,8 @@ async fn given_an_aggressive_row_at_the_hard_limit_after_the_chain_spent_its_bud
     a.queue.complete(mine, "done").unwrap();
     let (behind, _) = a.queue.continue_after(mine, "the first move").unwrap();
     // The row already ran 31 rounds, so the next answer is the 32nd and hits
-    // the hard ceiling. It also spent the chain budget (32 rounds, 620k up).
+    // the hard ceiling. It has also billed heavily, which must not act as a
+    // fuse.
     for _ in 0..31 {
         a.queue.charge(behind, Cost::round(20_000, 10, 1));
     }
@@ -753,20 +758,20 @@ async fn given_an_aggressive_row_at_the_hard_limit_after_the_chain_spent_its_bud
     assert_eq!(row.state, NodeState::Done);
     assert_eq!(
         a.queue.all_nodes().len(),
-        before,
-        "the chain spent its budget and the hard ceiling still opened another row"
+        before + 1,
+        "heavy billing or the hard ceiling stopped a new move from opening a row"
     );
     assert!(
-        row.result.unwrap_or_default().contains("```next"),
-        "the move was taken out of an answer that had to offer it once the budget ran out"
+        !row.result.unwrap_or_default().contains("```next"),
+        "the move was left as an offer even though it was new work"
     );
 }
 
-/// A split sends work off the aggressive chain's own line. The submodule rows
-/// billed to that batch must count against the chain's budget; otherwise the
-/// budget resets at every split and the chain never stops on its own.
+/// A split sends work off the aggressive chain's own line. Even after the
+/// batch billed heavily, a genuinely new next move still opens the next row:
+/// dispatch collaboration is free and duplicate work, not cost, stops a loop.
 #[tokio::test]
-async fn given_an_aggressive_chain_with_an_off_chain_dispatch_batch_when_its_members_spent_the_budget_then_the_next_move_stays_an_offer()
+async fn given_an_aggressive_chain_with_a_heavily_billed_dispatch_batch_when_its_continuation_names_a_new_move_then_the_next_row_opens()
  {
     let dir = TempDir::new().unwrap();
     let mut a = runner(
@@ -796,9 +801,7 @@ async fn given_an_aggressive_chain_with_an_off_chain_dispatch_batch_when_its_mem
         )
         .unwrap();
     a.queue.start(parent).unwrap();
-    a.queue
-        .complete(parent, "split into 2 submodule lines")
-        .unwrap();
+    a.queue.complete(parent, "split into 2 lines").unwrap();
     let group = pearl_core::NodeId::new();
     let (first, _) = a
         .queue
@@ -812,7 +815,7 @@ async fn given_an_aggressive_chain_with_an_off_chain_dispatch_batch_when_its_mem
         a.queue.start(member).unwrap();
         a.queue.complete(member, "settled").unwrap();
     }
-    // The off-chain rows alone spent past the aggressive chain's uplink budget.
+    // The off-chain rows alone billed heavily.
     a.queue.charge(
         first,
         Cost {
@@ -828,25 +831,33 @@ async fn given_an_aggressive_chain_with_an_off_chain_dispatch_batch_when_its_mem
         },
     );
 
-    // One step opens and runs the batch's continuation. Its chain includes
-    // the off-chain batch and the budget is already gone, so even the
-    // continuation's move must stay an offer and no successor opens.
+    // One step opens and runs the batch's continuation, whose new next move
+    // opens the next row. Heavy billing is accounting, never a fuse.
     let before = a.queue.all_nodes().len();
     a.step().await.unwrap();
     let rows = a.queue.all_nodes();
     assert_eq!(
         rows.len(),
-        before + 1,
-        "the off-chain batch spend was forgotten and the chain opened another row"
+        before + 2,
+        "the continuation's new move did not open the next row"
     );
     let continuation = rows
-        .into_iter()
+        .iter()
         .find(|node| node.dispatch_continuation)
         .expect("the settled batch never opened a continuation");
     assert_eq!(continuation.state, NodeState::Done);
     assert!(
-        continuation.result.unwrap_or_default().contains("```next"),
-        "the move was taken out of an answer that had to offer it once the budget ran out"
+        !continuation
+            .result
+            .clone()
+            .unwrap_or_default()
+            .contains("```next"),
+        "the new move was left as an offer instead of opening the next row"
+    );
+    assert!(
+        rows.iter().any(|node| node.title == "do the thing"),
+        "the next row was not opened with the named move: {:?}",
+        rows.iter().map(|node| &node.title).collect::<Vec<_>>()
     );
 }
 
@@ -908,8 +919,7 @@ async fn given_an_aggressive_row_that_never_names_a_move_then_the_nudge_is_bound
 }
 
 #[tokio::test]
-async fn given_an_aggressive_chain_that_repeats_one_move_then_it_stops_at_two_rows_and_offers_the_third()
- {
+async fn given_an_aggressive_chain_that_repeats_one_move_then_the_repeat_is_left_as_an_offer() {
     let dir = TempDir::new().unwrap();
     let mut a = runner(
         &dir,
@@ -920,17 +930,16 @@ async fn given_an_aggressive_chain_that_repeats_one_move_then_it_stops_at_two_ro
     );
     let (start, _) = a.queue.append("do the work");
 
-    // The first answer names "do the thing", the next two rows carry that
-    // title and keep naming it again. The guard must refuse a third row.
-    a.step().await.unwrap();
+    // The first answer opens a row carrying "do the thing"; that row's answer
+    // names the same work again, which the structural guard refuses.
     a.step().await.unwrap();
     a.step().await.unwrap();
 
     let rows = a.queue.all_nodes();
     assert_eq!(
         rows.len(),
-        3,
-        "a repeated next move kept opening rows instead of stopping at two: {:?}",
+        2,
+        "a repeated next move kept opening rows: {:?}",
         rows.iter().map(|row| &row.title).collect::<Vec<_>>()
     );
     assert!(rows.iter().any(|row| row.id == start));
@@ -943,14 +952,14 @@ async fn given_an_aggressive_chain_that_repeats_one_move_then_it_stops_at_two_ro
     assert!(
         last.notices
             .iter()
-            .any(|said| said.contains("the same next move was named 2 times already")),
+            .any(|said| said.contains("next move repeats work already in this chain")),
         "the repeated-move stop was not recorded: {:?}",
         last.notices
     );
 }
 
 #[tokio::test]
-async fn given_an_aggressive_row_whose_chain_spent_its_budget_then_the_status_says_the_move_will_be_offered()
+async fn given_an_aggressive_row_whose_chain_billed_heavily_then_the_status_still_promises_the_chain_takes_the_next_move()
  {
     let dir = TempDir::new().unwrap();
     std::fs::write(dir.path().join("a.txt"), "hello\n").unwrap();
@@ -963,8 +972,8 @@ async fn given_an_aggressive_row_whose_chain_spent_its_budget_then_the_status_sa
         Flow::Aggressive,
     );
     let (id, _) = a.queue.append("do the work");
-    // The chain has already billed the whole aggressive uplink budget before
-    // this row's first request, so the status must say the move is an offer.
+    // Heavy billing is accounting, not a fuse: the status still says the
+    // chain takes the next move.
     for _ in 0..20 {
         a.queue.charge(id, Cost::round(20_000, 10, 1));
     }
@@ -982,15 +991,11 @@ async fn given_an_aggressive_row_whose_chain_spent_its_budget_then_the_status_sa
         .map(|message| message.content.clone())
         .expect("the aggressive row was never given an aggressive status line");
     assert!(
-        status.contains("the chain has spent its budget"),
-        "the status did not say the budget was spent: {status}"
+        status.contains("the chain takes that move"),
+        "the status did not promise the chain takes the next move: {status}"
     );
     assert!(
-        status.contains("will be offered rather than taken"),
-        "the status did not say the move would be offered: {status}"
-    );
-    assert!(
-        !status.contains("the chain takes that move while its budget lasts"),
-        "the status still promised the chain would take a move with no budget: {status}"
+        !status.contains("budget"),
+        "the status still talks about a chain budget: {status}"
     );
 }

@@ -1206,6 +1206,29 @@ pub fn named_submodules(repos: &[(String, PathBuf)], text: &str) -> Vec<usize> {
     hits
 }
 
+/// Whether `text` names the repository at `path` (known as `name`), using
+/// any spelling a task may write: its declared name, its directory basename,
+/// or a path relative to `root` -- including `../` forms, interior suffixes
+/// and the absolute path. Matching respects identifier boundaries, so
+/// `parser` never matches inside `parser-core` and `libs/sub` never matches
+/// inside `libs/sub2`.
+pub fn names_repo(root: &Path, name: &str, path: &Path, text: &str) -> bool {
+    let lower = text.to_lowercase().replace('\\', "/");
+    let name = name.to_lowercase();
+    if !name.is_empty() && mentions_at_boundary(&lower, &name) {
+        return true;
+    }
+    if let Some(base) = path.file_name() {
+        let base = base.to_string_lossy().to_lowercase();
+        if !base.is_empty() && mentions_at_boundary(&lower, &base) {
+            return true;
+        }
+    }
+    path_candidates(root, path)
+        .iter()
+        .any(|candidate| mentions_at_boundary(&lower, candidate))
+}
+
 /// The path or command in `text` that names work in the origin repository
 /// itself, if any, as the token the task wrote.
 ///
@@ -1282,7 +1305,7 @@ fn push_token(out: &mut Vec<String>, at: &mut String) {
 /// that is the relative path; outside it we also try the relative `../...`
 /// form and interior suffixes such as `libs/tks` so a task never has to write
 /// the whole absolute path.
-fn path_candidates(root: &Path, path: &Path) -> Vec<String> {
+pub fn path_candidates(root: &Path, path: &Path) -> Vec<String> {
     let mut out = Vec::new();
     if let Ok(rel) = path.strip_prefix(root) {
         let rel = rel.to_string_lossy().replace('\\', "/").to_lowercase();
@@ -1348,7 +1371,7 @@ fn path_candidates(root: &Path, path: &Path) -> Vec<String> {
 /// counts as an identifier character, so a submodule named inside a sentence
 /// written without spaces around it (`是不是pearl-text/pearl-vim的bug`) is still
 /// named.
-fn mentions_at_boundary(haystack: &str, needle: &str) -> bool {
+pub fn mentions_at_boundary(haystack: &str, needle: &str) -> bool {
     if needle.is_empty() {
         return false;
     }

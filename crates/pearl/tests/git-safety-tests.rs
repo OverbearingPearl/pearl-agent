@@ -101,7 +101,7 @@ impl Provider for PingPong {
         self.calls.fetch_add(1, Ordering::SeqCst);
         let continuation = request.messages.iter().any(|message| {
             message.content.contains("Continue after the")
-                && message.content.contains("submodule rows settled")
+                && message.content.contains("dispatched rows settled")
         });
         if continuation && self.offers.fetch_add(1, Ordering::SeqCst) == 0 {
             return Ok(Completion::text(
@@ -815,6 +815,42 @@ fn superproject_with(submodules: &[(&str, &str)]) -> Superproject {
     }
 }
 
+/// A superproject whose repository basename is fixed, so its default baseline
+/// line carries a name a task can mention.
+fn superproject_named(
+    name: &str,
+    submodules: &[(&str, &str)],
+) -> (TempDir, std::path::PathBuf, Vec<TempDir>) {
+    let outer = TempDir::new().unwrap();
+    let root = outer.path().join(name);
+    std::fs::create_dir(&root).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    std::fs::write(root.join("base.txt"), "base").unwrap();
+    git(&root, &["add", "base.txt"]);
+    git(&root, &["commit", "-qm", "base"]);
+    let mut sources = Vec::new();
+    for (_name, relpath) in submodules {
+        let source = TempDir::new().unwrap();
+        git(source.path(), &["init", "-q", "-b", "main"]);
+        std::fs::write(source.path().join("inner.txt"), "inner").unwrap();
+        git(source.path(), &["add", "inner.txt"]);
+        git(source.path(), &["commit", "-qm", "inner"]);
+        let source_text = source.path().to_string_lossy().to_string();
+        git(&root, &["submodule", "add", "-q", &source_text, relpath]);
+        sources.push(source);
+    }
+    let mut modules = String::new();
+    for (name, relpath) in submodules {
+        modules.push_str(&format!(
+            "[submodule \"{name}\"]\n\tpath = {relpath}\n\turl = ../{name}\n"
+        ));
+    }
+    std::fs::write(root.join(".gitmodules"), modules).unwrap();
+    git(&root, &["add", ".gitmodules"]);
+    git(&root, &["commit", "-qm", "add submodules"]);
+    (outer, root, sources)
+}
+
 #[rstest]
 #[tokio::test]
 async fn given_a_task_naming_a_submodule_path_when_it_runs_then_the_row_moves_to_that_submodule_line()
@@ -862,7 +898,7 @@ async fn given_a_task_naming_two_submodules_on_the_default_line_when_it_runs_the
     assert_eq!(row.state, NodeState::Done);
     let result = row.result.clone().unwrap_or_default();
     assert!(
-        result.contains("split into 2 submodule lines"),
+        result.contains("split into 2 lines"),
         "the split was not reported: {result}"
     );
     assert_eq!(
@@ -920,7 +956,7 @@ async fn given_a_parent_release_script_naming_two_submodules_when_it_runs_then_t
         !row.result
             .clone()
             .unwrap_or_default()
-            .contains("submodule lines"),
+            .contains("split into"),
         "the parent release row was fanned out: {:?}",
         row.result
     );
@@ -1171,9 +1207,8 @@ async fn given_a_split_child_whose_answer_names_both_submodules_when_it_settles_
 
 #[rstest]
 #[tokio::test]
-async fn given_a_chain_whose_members_keep_naming_both_submodules_when_it_runs_then_the_ping_pong_stops_at_the_round_cap()
+async fn given_a_continuation_that_repeats_the_same_work_when_it_runs_then_the_offer_is_not_dispatched_again()
  {
-    use pearl_core::queue::DISPATCH_ROUNDS;
     let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
     let queue = Queue::new();
     let mut runner = runner(
@@ -1195,7 +1230,7 @@ async fn given_a_chain_whose_members_keep_naming_both_submodules_when_it_runs_th
     assert_eq!(
         queue.next_queued(),
         None,
-        "the ping-pong did not drain inside {steps} steps: {} rows",
+        "the chain did not drain inside {steps} steps: {} rows",
         nodes.len()
     );
     for row in &nodes {
@@ -1204,33 +1239,23 @@ async fn given_a_chain_whose_members_keep_naming_both_submodules_when_it_runs_th
     let continuations: Vec<_> = nodes.iter().filter(|n| n.dispatch_continuation).collect();
     assert_eq!(
         continuations.len(),
-        DISPATCH_ROUNDS as usize,
-        "the chain did not run exactly the capped number of automatic rounds: {} rows",
-        nodes.len()
+        1,
+        "the repeated move opened another round: {nodes:?}"
     );
     assert!(
-        nodes.iter().any(|node| node
+        continuations[0]
             .notices
             .iter()
-            .any(|said| said.contains("ping-pong stopped"))),
-        "the capped chain never said it stopped"
+            .any(|said| said.contains("next move repeats work already in this chain")),
+        "the repeated move was not reported: {:?}",
+        continuations[0].notices
     );
-    for row in &nodes {
-        if let Some(parent) = row.opened_after {
-            let parent = queue.get(parent).expect("opened_after names a missing row");
-            assert!(
-                !(parent.dispatch_group.is_some() && !parent.dispatch_continuation),
-                "a dispatch member opened a row after itself: {row:?}"
-            );
-        }
-        if row.dispatch_group.is_some() {
-            assert_eq!(
-                row.dispatch_round <= DISPATCH_ROUNDS,
-                true,
-                "a member outran the round cap: {row:?}"
-            );
-        }
-    }
+    assert!(
+        nodes
+            .iter()
+            .all(|row| row.opened_after != Some(continuations[0].id)),
+        "the repeated move opened a row after the continuation: {nodes:?}"
+    );
 }
 
 #[rstest]
@@ -1774,7 +1799,7 @@ async fn given_a_row_on_a_submodule_baseline_when_it_commits_then_it_commits_in_
 
 #[rstest]
 #[tokio::test]
-async fn given_multi_submodule_text_pasted_on_a_submodule_line_when_it_runs_then_it_stays_on_that_line()
+async fn given_a_submodule_line_row_naming_a_sibling_when_it_runs_then_it_moves_to_the_sibling_baseline()
  {
     let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
     let sub = std::fs::canonicalize(sup.root.path().join("vendored/tks")).unwrap();
@@ -1796,27 +1821,17 @@ async fn given_multi_submodule_text_pasted_on_a_submodule_line_when_it_runs_then
 
     let row = queue.get(id).unwrap();
     assert_eq!(row.state, NodeState::Done, "{row:?}");
+    let line = queue.line(row.line.unwrap()).expect("row has no line");
     assert_eq!(
-        queue.line_of(id),
-        Some(baseline),
-        "a submodule baseline dispatched onto a sibling submodule baseline"
+        line.name, "parser",
+        "a submodule baseline did not dispatch onto the sibling baseline"
     );
-    assert!(
-        queue.view().iter().all(|node| node.split_from.is_none()),
-        "a submodule baseline fanned out onto sibling submodule lines"
-    );
-    assert!(
-        queue
-            .view()
-            .iter()
-            .all(|node| node.dispatch_group.is_none()),
-        "a submodule baseline started a dispatch batch"
-    );
+    assert!(line.is_baseline() && line.submodule);
     assert!(
         row.notices
             .iter()
-            .all(|n| !n.contains("moved row to line:")),
-        "a submodule baseline routed itself onto a sibling: {:?}",
+            .any(|n| n.contains("moved row to line:parser")),
+        "the move was not announced: {:?}",
         row.notices
     );
 }
@@ -2328,7 +2343,7 @@ async fn given_a_merge_that_cannot_begin_when_it_fails_then_the_row_names_the_co
 
 #[rstest]
 #[tokio::test]
-async fn given_a_submodule_baseline_row_naming_a_sibling_when_it_runs_then_it_stays_on_its_own_baseline()
+async fn given_a_submodule_baseline_row_naming_a_sibling_when_it_runs_then_it_moves_to_the_sibling_baseline()
  {
     let sup = superproject_with(&[("tokenizer", "vendored/tks"), ("parser", "deps/parser")]);
     let queue = Queue::new();
@@ -2346,16 +2361,53 @@ async fn given_a_submodule_baseline_row_naming_a_sibling_when_it_runs_then_it_st
     runner.run().await.unwrap();
     let row = queue.get(source).unwrap();
     assert_eq!(row.state, NodeState::Done);
+    let line = queue.line(row.line.unwrap()).expect("row has no line");
     assert_eq!(
-        queue.line_of(source),
-        Some(tks),
-        "a submodule baseline dispatched onto a sibling submodule baseline"
+        line.name, "parser",
+        "a submodule baseline did not dispatch onto the sibling baseline"
     );
+    assert!(line.is_baseline() && line.submodule);
     assert!(
         row.notices
             .iter()
-            .all(|n| !n.contains("moved row to line:")),
-        "a submodule row naming a sibling was routed to it: {:?}",
+            .any(|n| n.contains("moved row to line:parser")),
+        "the move was not announced: {:?}",
+        row.notices
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_submodule_baseline_row_naming_the_superproject_when_it_runs_then_it_moves_to_the_default_baseline()
+ {
+    let (_outer, root, _sources) =
+        superproject_named("superproject", &[("tokenizer", "vendored/tks")]);
+    let queue = Queue::new();
+    let mut runner = runner(&queue, &root, Scripted::text());
+    let tks_path = std::fs::canonicalize(root.join("vendored/tks"))
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
+    let (tks, _) = queue.ensure_baseline_line("tokenizer", &tks_path, "main", true);
+    let (source, _) = queue.append("update the superproject README");
+    queue.assign_line(source, tks).unwrap();
+    runner.run().await.unwrap();
+    let row = queue.get(source).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert_eq!(
+        queue.line_of(source),
+        Some(queue.default_line()),
+        "a submodule baseline row did not dispatch back to the superproject baseline: {:?}",
+        row.notices
+    );
+    let line = queue.line(row.line.unwrap()).expect("row has no line");
+    assert_eq!(line.name, "superproject");
+    assert!(line.is_baseline() && !line.submodule);
+    assert!(
+        row.notices
+            .iter()
+            .any(|n| n.contains("moved row to line:superproject")),
+        "the move was not announced: {:?}",
         row.notices
     );
 }

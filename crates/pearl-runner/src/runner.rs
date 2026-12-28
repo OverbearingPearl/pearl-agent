@@ -118,14 +118,6 @@ const RETRY_DELAYS_MS: [u64; 3] = [500, 1_000, 2_000];
 /// hard limit. The bounds are safety nets, not a workflow: a healthy task
 /// should settle well before them.
 const ROUND_SOFT: usize = 16;
-/// How much one aggressive chain -- a row and every row that opened it on
-/// the same line -- may spend before the loop stops opening the next row on
-/// its own. YOLO keeps moving inside this budget; past it the ```next move is
-/// an offer the human starts, so a chain cannot run without bound. The
-/// budget is the sum of the chain's rounds and its uplink tokens, so a line
-/// that folds context pays fewer rounds and one that grows it fewer rows.
-const AGGRESSIVE_CHAIN_ROUNDS: usize = 32;
-const AGGRESSIVE_CHAIN_UP: u64 = 400_000;
 const ROUND_HARD: usize = 32;
 
 /// How many resolve or commit rows a merge back into the current branch gets
@@ -2931,52 +2923,124 @@ impl<P: Provider + Sync> Runner<P> {
         };
         // A merge resolve row runs where the merge is in progress, on the line
         // it belongs to: it must not be rerouted, cut a worktree, or sync the
-        // line's worktree underneath itself. A row whose text names submodules
-        // is auto-routed along the repository hierarchy (ADR 190): the row's
-        // line dispatches only to submodule baselines of its *own* repository,
-        // so a superproject baseline or workline reaches its submodule
-        // baselines, a submodule baseline reaches only its own nested
-        // submodules, and sibling submodule baselines never dispatch to each
-        // other. Several names fan out onto each named baseline; one name
-        // moves the row. Targets are baselines, so a baseline never dispatches
-        // to a workline. The default baseline's continuation is one-shot: its
-        // title repeats the task, so it never auto-routes again (ADR 167).
-        if workspace.is_none() && self.row_oneshot.is_none() {
-            let is_continuation = self
-                .queue
-                .get(id)
-                .is_some_and(|node| node.dispatch_continuation);
+        // line's worktree underneath itself. Every other row whose text names
+        // other lines is auto-dispatched to those lines' baselines. Dispatch is
+        // free in every direction -- baseline to baseline, superproject to
+        // submodule and back, workline to baseline -- with one structural
+        // restriction: a dispatch never lands on a workline. A row that was
+        // already dispatched (a materialized child, a moved row, or the
+        // coordinator continuation) does not route again; its provenance stops
+        // the bounce. Several named lines fan out; one named line moves the
+        // row. Targets in this row's dispatch lineage or already carrying the
+        // same work in its chain are skipped, so the same work cannot be sent
+        // round a loop. The origin checkout's own paths still win (ADR 195).
+        let routed_already = self.queue.get(id).is_some_and(|node| {
+            node.dispatch_group.is_some()
+                || node.split_from.is_some()
+                || node.dispatch_continuation
+                || !node.dispatch_lineage.is_empty()
+        });
+        if workspace.is_none() && self.row_oneshot.is_none() && !routed_already {
+            let origin = self.queue.line_of(id);
+            let mut roots: Vec<PathBuf> = Vec::new();
+            if let Some(root) = &self.root {
+                roots.push(root.clone());
+            }
+            if let Some(held) = &line
+                && !held.repo.is_empty()
+            {
+                let repo = PathBuf::from(&held.repo);
+                if !roots
+                    .iter()
+                    .any(|root| pearl_core::same_repo(&root.to_string_lossy(), &held.repo))
+                {
+                    roots.push(repo);
+                }
+            }
+            if roots.is_empty() {
+                roots.push(base.clone());
+            }
+            let mut targets: Vec<(NodeId, String)> = Vec::new();
+            let mut seen: std::collections::HashSet<NodeId> = std::collections::HashSet::new();
+            // Existing baselines are candidates first, whatever repository they
+            // belong to. Worklines are never candidates: nobody dispatches to a
+            // workline.
+            for held in self.queue.lines() {
+                if !held.is_baseline() || Some(held.id) == origin {
+                    continue;
+                }
+                let named = roots.iter().any(|root| {
+                    pearl_git::worktree::names_repo(
+                        root,
+                        &held.name,
+                        Path::new(&held.repo),
+                        &task_text,
+                    )
+                });
+                if named && seen.insert(held.id) {
+                    targets.push((held.id, held.name));
+                }
+            }
+            // Discover submodules and repositories the queue has not seen yet.
+            // A discovered repository becomes a baseline only when the task
+            // names it and no baseline for it exists.
+            for root in &roots {
+                let repos = pearl_git::worktree::repositories(root);
+                for (declared, path) in &repos {
+                    if !pearl_git::worktree::names_repo(root, declared, path, &task_text) {
+                        continue;
+                    }
+                    let repo = path.to_string_lossy().to_string();
+                    if let Some(held) = self.queue.baseline_for_repo(&repo) {
+                        if Some(held.id) != origin && seen.insert(held.id) {
+                            targets.push((held.id, held.name));
+                        }
+                        continue;
+                    }
+                    // The task names the row's own repository and no baseline
+                    // exists for it; keep the row where it is rather than
+                    // inventing a second line for the same repository.
+                    if line.as_ref().is_some_and(|held| {
+                        held.is_baseline() && pearl_core::same_repo(&held.repo, &repo)
+                    }) {
+                        continue;
+                    }
+                    let branch = pearl_git::worktree::discover(path)
+                        .and_then(|found| found.current_branch())
+                        .filter(|branch| !branch.is_empty())
+                        .unwrap_or_else(|| String::from("main"));
+                    let (line_id, _) = self
+                        .queue
+                        .ensure_baseline_line(declared, &repo, &branch, true);
+                    if Some(line_id) != origin && seen.insert(line_id) {
+                        let name = self
+                            .queue
+                            .line(line_id)
+                            .map(|held| held.name)
+                            .unwrap_or_else(|| declared.clone());
+                        targets.push((line_id, name));
+                    }
+                }
+            }
+            // Structural guards: never send the same work round a line it has
+            // already stood on, and never dispatch it to a line that already
+            // holds this work in the same chain.
+            targets.retain(|(line_id, _)| {
+                !self.queue.line_in_lineage(id, *line_id)
+                    && !self.queue.work_in_chain_on_line(id, &task_text, *line_id)
+            });
             let route_root = line
                 .as_ref()
                 .filter(|held| !held.repo.is_empty())
                 .map(|held| PathBuf::from(&held.repo))
                 .or_else(|| self.root.clone())
                 .unwrap_or_else(|| base.clone());
-            // The line the row stands on is the batch's origin, whatever kind
-            // of line it is: the default baseline, a submodule baseline or a
-            // workline that dispatched down to a submodule baseline. The
-            // continuation the settled batch is owed opens on that line
-            // (ADR 190, amended). A row with no line is not recorded as a
-            // batch and simply moves.
-            let origin = self.queue.line_of(id).filter(|lid| {
-                self.queue
-                    .line(*lid)
-                    .is_some_and(|held| held.is_baseline() || held.is_workline())
-            });
-            let repos = pearl_git::worktree::repositories(&route_root);
-            let hits = pearl_git::worktree::named_submodules(&repos, &task_text);
-            // A task that names a path or command in the origin checkout --
-            // a release script at the root, say -- is the origin's own work
-            // even when the words also name submodules: the names are its
-            // arguments, not the repository the work belongs to. This is a
-            // fact about the checkout, not a reading of the sentence, and it
-            // keeps a release row from being fanned out onto the submodules
-            // it releases.
-            let origin_work = (!hits.is_empty() && !is_continuation)
-                .then(|| pearl_git::worktree::names_origin_work(&repos, &task_text))
+            let origin_repos = pearl_git::worktree::repositories(&route_root);
+            let origin_work = (!targets.is_empty())
+                .then(|| pearl_git::worktree::names_origin_work(&origin_repos, &task_text))
                 .flatten();
             if let Some(path) = &origin_work {
-                let names: Vec<&str> = hits.iter().map(|at| repos[*at].0.as_str()).collect();
+                let names: Vec<&str> = targets.iter().map(|(_, name)| name.as_str()).collect();
                 let _ = self.queue.notice_topic(
                     id,
                     0,
@@ -2986,53 +3050,56 @@ impl<P: Provider + Sync> Runner<P> {
                     ),
                 );
             }
-            if hits.len() >= 2 && !is_continuation && origin_work.is_none() {
+            if origin_work.is_none() && targets.len() >= 2 {
                 let group = NodeId::new();
-                let mut names = Vec::with_capacity(hits.len());
+                let total = targets.len();
+                let mut names: Vec<String> = Vec::with_capacity(total);
                 let mut missed: Vec<String> = Vec::new();
-                for at in &hits {
-                    let (name, path) = (repos[*at].0.clone(), repos[*at].1.clone());
-                    let repo = path.to_string_lossy().to_string();
-                    let branch = pearl_git::worktree::discover(&path)
-                        .and_then(|found| found.current_branch())
-                        .filter(|branch| !branch.is_empty())
-                        .unwrap_or_else(|| String::from("main"));
-                    let (line_id, _) = self.queue.ensure_baseline_line(&name, &repo, &branch, true);
+                for (line_id, name) in &targets {
                     // A child that could not be placed is named below rather
-                    // than counted: the split must never claim a submodule row
-                    // it did not put in the queue.
-                    match self
-                        .queue
-                        .place_split_from(group, id, line_id, task_text.clone(), origin)
-                    {
-                        Ok(_) => names.push(name),
+                    // than counted: the split never claims a line row it did
+                    // not put in the queue.
+                    match self.queue.place_split_from(
+                        group,
+                        id,
+                        *line_id,
+                        task_text.clone(),
+                        origin,
+                    ) {
+                        Ok((child, _)) => {
+                            if child == id {
+                                missed.push(format!("{name}: a line earlier in the chain"));
+                            } else {
+                                names.push(name.clone());
+                            }
+                        }
                         Err(e) => missed.push(format!("{name}: {e}")),
                     }
                 }
-                // The batch records how many rows it meant to place, counting
+                // The batch records how many lines it meant to place, counting
                 // one whose placement failed: the continuation can then report
-                // the gap instead of silently dropping that submodule.
-                self.queue.set_dispatch_expected(group, hits.len() as u32);
+                // the gap instead of silently dropping that line.
+                self.queue.set_dispatch_expected(group, total as u32);
                 self.queue.start(id)?;
-                let mut said = format!(
-                    "split into {} submodule lines: {}",
-                    names.len(),
-                    names.join(", ")
-                );
+                let mut said = if names.is_empty() {
+                    format!("could not dispatch to {total} line(s)")
+                } else {
+                    format!("split into {} lines: {}", names.len(), names.join(", "))
+                };
                 if !missed.is_empty() {
                     said.push_str(&format!("; could not place {}", missed.join(", ")));
                 }
                 let _ = self.queue.complete(id, said);
                 return Ok(RowStep::Ran(id));
             }
-            if hits.len() == 1 && !is_continuation && origin_work.is_none() {
-                let (name, path) = (repos[hits[0]].0.clone(), repos[hits[0]].1.clone());
-                let repo = path.to_string_lossy().to_string();
-                let branch = pearl_git::worktree::discover(&path)
-                    .and_then(|found| found.current_branch())
+            if origin_work.is_none() && targets.len() == 1 {
+                let (line_id, name) = targets[0].clone();
+                let branch = self
+                    .queue
+                    .line(line_id)
+                    .map(|held| held.branch)
                     .filter(|branch| !branch.is_empty())
                     .unwrap_or_else(|| String::from("main"));
-                let (line_id, _) = self.queue.ensure_baseline_line(&name, &repo, &branch, true);
                 let moved = match origin {
                     Some(origin) => self.queue.dispatch_to_line(id, line_id, origin).map(|_| ()),
                     None => self.queue.assign_line(id, line_id),
@@ -3041,10 +3108,10 @@ impl<P: Provider + Sync> Runner<P> {
                 // row on its own line, and the row says so.
                 let notice = match &moved {
                     Ok(()) => format!(
-                        "git: task targets submodule {name}; moved row to line:{name} · branch ⎇ {branch}"
+                        "git: task targets line {name}; moved row to line:{name} · branch ⍇ {branch}"
                     ),
                     Err(e) => format!(
-                        "git: task targets submodule {name}; the move to line:{name} was refused ({e}); the task runs on its own line"
+                        "git: task targets line {name}; the move to line:{name} was refused ({e}); the task runs on its own line"
                     ),
                 };
                 let _ = self.queue.notice_topic(id, 0, notice);
@@ -3404,18 +3471,9 @@ impl<P: Provider + Sync> Runner<P> {
             } else if self.row_oneshot.is_none()
                 && self.settings.flow() == pearl_settings::Flow::Aggressive
             {
-                let (chain_rounds, chain_up) = self.chain_spent(id);
-                let chain_open =
-                    chain_rounds < AGGRESSIVE_CHAIN_ROUNDS && chain_up < AGGRESSIVE_CHAIN_UP;
-                if chain_open {
-                    status.push_str(
-                        " | aggressive: do not hand the decision back to the human; decide from what you have and keep going, and end with a ```next block naming the first move; the chain takes that move while its budget lasts and offers it after",
-                    );
-                } else {
-                    status.push_str(
-                        " | aggressive: do not hand the decision back to the human; decide from what you have and keep going, and end with a ```next block naming the first move; the chain has spent its budget, so the next move you name will be offered rather than taken",
-                    );
-                }
+                status.push_str(
+                    " | aggressive: do not hand the decision back to the human; decide from what you have and keep going, and end with a ```next block naming the first move; the chain takes that move",
+                );
             }
             request_messages.push(ChatMessage::new(Role::User, status));
             let request = CompletionRequest {
@@ -4071,26 +4129,17 @@ impl<P: Provider + Sync> Runner<P> {
             }
             // ADR 129/186: a row that hit the hard limit turns its first move
             // into the next row on the same line. An aggressive row keeps
-            // moving the same way -- it never hands the decision back -- but
-            // only while its chain has budget left: once the rows opened one
-            // after another have spent the rounds or the uplink tokens above,
-            // the move is an offer again and the human starts the next row.
-            // The hard ceiling is a handover point, not a way around the
-            // budget, so an aggressive chain that has spent its budget does
-            // not reopen at 32/32. Cautious always offers unless it hit its
-            // hard limit. Cautious dispatch continuations stay unconditional
-            // (ADR 167/181): their answer names the submodule round it wants.
-            // In aggressive mode the chain budget covers the continuation too,
-            // so an off-chain batch cannot spend past it and still open one
-            // more round.
+            // moving the same way -- it never hands the decision back -- and
+            // takes every concrete next move it names. Cautious always offers
+            // unless it hit its hard limit. A dispatch continuation always
+            // carries the batch forward (ADR 167/181); a batch member never
+            // opens a row of its own, because the coordinator owns the round.
+            // There is no chain budget or row-count fuse: duplicate work in
+            // the chain is refused structurally, and lineage stops a cycle.
             let dispatch_continuation = self.queue.get(id).is_some_and(|n| n.dispatch_continuation);
             // A dispatch batch member (a split child or a moved row) is
-            // continued by the default baseline's coordinator, which waits for
-            // the whole batch to settle and counts the round (ADR 167/181).
-            // Opening a row from a member's own `next` move skipped both: the
-            // new row carried no one-shot marker, so on a submodule baseline
-            // it fanned out again at the same round, and the chain budget reset
-            // at every split.
+            // continued by the origin line's coordinator, which waits for the
+            // whole batch to settle and counts the round (ADR 167/181).
             let batch_member = !dispatch_continuation
                 && self
                     .queue
@@ -4099,23 +4148,10 @@ impl<P: Provider + Sync> Runner<P> {
             let hit_ceiling = base_rounds.saturating_add(rounds) >= round_hard;
             let aggressive = self.row_oneshot.is_none()
                 && self.settings.flow() == pearl_settings::Flow::Aggressive;
-            let (chain_rounds, chain_up) = if aggressive {
-                self.chain_spent(id)
-            } else {
-                (0, 0)
-            };
-            let chain_open = aggressive
-                && chain_rounds < AGGRESSIVE_CHAIN_ROUNDS
-                && chain_up < AGGRESSIVE_CHAIN_UP;
-            // Cautious dispatch continuations stay unconditional (ADR 167/181):
-            // the continuation names the next submodule round. In aggressive
-            // mode the chain budget covers the whole chain, off-chain batch
-            // members included, so a continuation whose chain has spent its
-            // budget leaves its next move as an offer like any other row.
             let may_continue = if dispatch_continuation {
-                !aggressive || chain_open
+                true
             } else {
-                !batch_member && if aggressive { chain_open } else { hit_ceiling }
+                !batch_member && (aggressive || hit_ceiling)
             };
             let next_move = may_continue
                 .then(|| offer.moves.first().map(|mv| mv.said.clone()))
@@ -4124,13 +4160,12 @@ impl<P: Provider + Sync> Runner<P> {
             // move used to complete and wait for a human to type "continue".
             // Nudge it in place, at most twice, to name one concrete move or
             // finish plainly. It never nudges a batch member or a continuation
-            // (their next move is owned by the coordinator), at the hard
-            // ceiling, or after the chain budget is gone.
+            // (their next move is owned by the coordinator) or at the hard
+            // ceiling.
             if next_move.is_none()
                 && aggressive
                 && !dispatch_continuation
                 && !batch_member
-                && chain_open
                 && !hit_ceiling
                 && !offer.left.trim().is_empty()
                 && offer.moves.is_empty()
@@ -4154,20 +4189,15 @@ impl<P: Provider + Sync> Runner<P> {
                 continue;
             }
             if let Some(the_move) = next_move {
-                // Repeating the exact same next move is a loop, not progress.
-                // Two rows may carry the same title; a third is refused and
-                // the move stays an offer so the human can redirect the chain.
-                // Coordinator continuations are excluded: a multi-submodule
-                // round legitimately names the same task again, and the
-                // dispatch round cap owns that ping-pong (ADR 181/189).
-                if aggressive
-                    && !dispatch_continuation
-                    && self.chain_title_count(id, &the_move) >= 2
-                {
+                // A move that repeats work already in this chain would open a
+                // duplicate row (and in a dispatch chain, another round of the
+                // same dispatch). Work identity is structural, so this stops a
+                // loop without a numeric cap: the move stays an offer instead.
+                if self.queue.work_in_chain(id, &the_move) {
                     let _ = self.noticed(
                         id,
                         rounds,
-                        "aggressive chain stopped: the same next move was named 2 times already; it is left as an offer",
+                        "next move repeats work already in this chain; it is left as an offer",
                     );
                 } else {
                     let words = words.to_string();
@@ -4178,78 +4208,6 @@ impl<P: Provider + Sync> Runner<P> {
             self.queue.complete(id, said)?;
             return Ok(RowStep::Ran(id));
         }
-    }
-
-    /// The rounds and uplink tokens a row's whole chain has billed: the row
-    /// itself, every row it was opened after, and every member of a dispatch
-    /// batch the chain touched. A fan-out member has a `split_from` link, not
-    /// an `opened_after` one, and stands on another line, so walking only
-    /// `opened_after` would forget what the submodule rows spent and let the
-    /// budget reset every time the chain split. Each touched continuation
-    /// carries its batch token, which brings the off-chain members back in.
-    fn chain_spent(&self, id: NodeId) -> (usize, u64) {
-        let mut rounds = 0usize;
-        let mut up = 0u64;
-        let mut seen: std::collections::HashSet<NodeId> = std::collections::HashSet::new();
-        let mut next = vec![id];
-        let mut walked = 0usize;
-        while let Some(row) = next.pop() {
-            if !seen.insert(row) {
-                continue;
-            }
-            let Some(node) = self.queue.get(row) else {
-                continue;
-            };
-            rounds = rounds.saturating_add(node.bills.len());
-            for bill in &node.bills {
-                up = up.saturating_add(u64::from(bill.cost.up));
-            }
-            if let Some(previous) = node.opened_after {
-                next.push(previous);
-            }
-            if let Some(group) = node.dispatch_group {
-                next.extend(self.queue.dispatch_group_members(group));
-            }
-            walked += 1;
-            if walked > 512 {
-                break;
-            }
-        }
-        (rounds, up)
-    }
-
-    /// How many rows on the `opened_after` chain behind `id` already carry the
-    /// title a new move would give. An aggressive model that keeps naming the
-    /// same move must not open a third row with the same words: the guard
-    /// leaves the move as an offer once two rows already carry it.
-    fn chain_title_count(&self, id: NodeId, title: &str) -> usize {
-        let wanted = title.trim();
-        if wanted.is_empty() {
-            return 0;
-        }
-        let mut seen: std::collections::HashSet<NodeId> = std::collections::HashSet::new();
-        let mut next = vec![id];
-        let mut count = 0usize;
-        let mut walked = 0usize;
-        while let Some(row) = next.pop() {
-            if !seen.insert(row) {
-                continue;
-            }
-            let Some(node) = self.queue.get(row) else {
-                continue;
-            };
-            if node.title.trim() == wanted {
-                count += 1;
-            }
-            if let Some(previous) = node.opened_after {
-                next.push(previous);
-            }
-            walked += 1;
-            if walked >= 64 {
-                break;
-            }
-        }
-        count
     }
 
     /// Whether this row answers its own questions instead of stopping for a
