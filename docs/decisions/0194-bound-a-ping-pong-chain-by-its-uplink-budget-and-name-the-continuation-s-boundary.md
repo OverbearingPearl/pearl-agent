@@ -7,7 +7,10 @@ Date: 2026-12-28
 Accepted. Amended by
 [201](0201-only-a-workline-is-never-a-dispatch-target.md): `DISPATCH_CHAIN_UP`
 is removed. The continuation still reads only each member's own row and names
-its boundary.
+its boundary. Amended by
+[202](0202-let-a-settled-dispatch-wake-its-continuation-and-refuse-a-repeated-failed-action.md):
+the boundary remains, and the chain still stops on a repeated failed action
+rather than on a count.
 
 ## Context
 

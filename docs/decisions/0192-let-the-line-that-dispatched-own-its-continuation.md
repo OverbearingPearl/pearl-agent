@@ -7,7 +7,10 @@ Date: 2026-12-28
 Accepted. Amends [190](0190-dispatch-along-the-repository-hierarchy.md).
 Amended by [201](0201-only-a-workline-is-never-a-dispatch-target.md): the
 continuation's own move is no longer stopped by chain caps; repeats are
-structural no-ops.
+structural no-ops. Amended by
+[202](0202-let-a-settled-dispatch-wake-its-continuation-and-refuse-a-repeated-failed-action.md):
+the continuation wakes the surface without a keypress, and a repeated failed
+concrete action is refused rather than paraphrased past.
 
 ## Context
 

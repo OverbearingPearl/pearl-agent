@@ -11,7 +11,10 @@ Cautious dispatch continuations remain unconditional under
 and [181](0181-cap-the-ping-pong-at-a-fixed-number-of-rounds.md). Amended by
 [201](0201-only-a-workline-is-never-a-dispatch-target.md): the chain budgets
 and repeated-title counter are removed; aggressive chains stop on structural
-repeats instead.
+repeats instead. Amended by
+[202](0202-let-a-settled-dispatch-wake-its-continuation-and-refuse-a-repeated-failed-action.md):
+a continuation now also refuses a move whose concrete action this chain already
+failed with no tracked progress.
 
 ## Context
 

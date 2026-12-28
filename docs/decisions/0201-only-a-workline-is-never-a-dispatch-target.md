@@ -15,7 +15,10 @@ Accepted. Amends
 [199](0199-let-dispatch-batches-outlive-member-lines-and-account-for-every-member.md),
 and [200](0200-make-an-aggressive-chain-budget-aware-and-keep-it-moving.md).
 Dispatch is now free in every direction except onto a workline, and the
-safety comes from structural provenance rather than numeric caps.
+safety comes from structural provenance rather than numeric caps. Amended by
+[202](0202-let-a-settled-dispatch-wake-its-continuation-and-refuse-a-repeated-failed-action.md):
+a no-progress row records its failed concrete actions so a continuation left as
+an offer does not re-run them.
 
 ## Context
 

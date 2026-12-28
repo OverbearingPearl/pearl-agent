@@ -9,7 +9,10 @@ and [188](0188-budget-an-aggressive-chain-instead-of-capping-each-row.md).
 Amended by
 [201](0201-only-a-workline-is-never-a-dispatch-target.md): the coordinator
 still owns a batch member's next move, but no chain budget stops its own
-continuation.
+continuation. Amended by
+[202](0202-let-a-settled-dispatch-wake-its-continuation-and-refuse-a-repeated-failed-action.md):
+a settled batch keeps the surface awake for its continuation, and a next move
+repeating an action this chain already failed is left as an offer.
 
 ## Context
 
