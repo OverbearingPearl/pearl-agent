@@ -1397,6 +1397,30 @@ impl Queue {
         self.place_split_from(group, parent, line, title, origin)
     }
 
+    /// Fan one row out onto `lines` as a single dispatch batch. The batch
+    /// token is minted here, so a caller never assembles a group by hand; a
+    /// line that refuses the child (a workline, a line the work already left)
+    /// is left out of the answer, which holds the children the batch placed.
+    pub fn fan_out(
+        &self,
+        parent: NodeId,
+        lines: &[NodeId],
+        title: impl Into<String>,
+    ) -> Vec<NodeId> {
+        let title = title.into();
+        let group = NodeId::new();
+        let mut placed = Vec::with_capacity(lines.len());
+        for line in lines {
+            if let Ok((child, _)) = self.place_split(group, parent, *line, title.clone())
+                && child != parent
+                && !placed.contains(&child)
+            {
+                placed.push(child);
+            }
+        }
+        placed
+    }
+
     /// The same placement with the batch's origin named by the caller: the
     /// continuation the settled batch is owed lands on that line, so a
     /// workline or another repository's line that dispatched gets its own

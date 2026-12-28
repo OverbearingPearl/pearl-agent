@@ -2,7 +2,7 @@
 //! dispatch scan's own criterion, so a row the scan skips has a reason and a
 //! row it hands out has none.
 
-use pearl_core::{Line, NodeId, Position, Queue, Request, WaitReason};
+use pearl_core::{Line, Position, Queue, Request, WaitReason};
 use pearl_gwt::gwt;
 
 gwt! {
@@ -38,8 +38,7 @@ gwt! {
         let (parent, _) = q.append("sync tokenizer");
         // A split lands on a baseline only; a workline target is refused.
         let alpha = q.add_line(Line::baseline("alpha", "/r", "alpha"));
-        let group = NodeId::new();
-        let (child, _) = q.place_split(group, parent, alpha, "sync tokenizer").unwrap();
+        let child = q.fan_out(parent, &[alpha], "sync tokenizer")[0];
         assert_eq!(
             q.wait_reason(child, &[]),
             Some(WaitReason::ParentQueued(parent)),
