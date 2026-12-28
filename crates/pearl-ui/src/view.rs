@@ -2260,12 +2260,20 @@ fn line_overview(
     Line::from(spans)
 }
 
+/// A line's group header, wrapped between its words on a pane too narrow to
+/// hold the branch and the worktree.
+///
+/// The `▾ ⑂ line:name` head stays one strong span on the first row; the dim
+/// facts that follow wrap like the report's `line` row, the rest of the
+/// sentence hung two cells in under the cursor gutter, so `⎇ branch` and the
+/// worktree path are read on a narrow pane instead of clipped by the panel.
 fn group_header(
     line: &pearl_core::Line,
     rows: usize,
     cursor: bool,
     launch_root: &str,
-) -> Line<'static> {
+    width: usize,
+) -> Vec<Line<'static>> {
     let tail = if rows == 0 {
         String::from(" · empty · a adds a task here")
     } else {
@@ -2281,18 +2289,40 @@ fn group_header(
     let kind = crate::app::line_kind(line, is_default)
         .map(|kind| format!(" · {kind}"))
         .unwrap_or_default();
-    Line::from(vec![
-        Span::styled(
-            // Every header keeps the cursor gutter the rows use, so a header
-            // the cursor rests on wears `❯` without moving its `▾` or `⑂`
-            // column: `❯ ▾ ⑂ line:a` and `  ▾ ⑂ line:b` align with each other,
-            // and their `⑂` stands in the column a task row's `↳` occupies,
-            // so a line's rows read as hanging from its own mark.
-            format!("{}▾ ⑂ line:{}", if cursor { "❯ " } else { "  " }, line.name),
-            style::strong(),
-        ),
-        Span::styled(format!("{branch}{tail} · ▣ {place}{kind}"), style::dim()),
-    ])
+    // Every header keeps the cursor gutter the rows use, so a header the cursor
+    // rests on wears `❯` without moving its `▾` or `⑂` column: `❯ ▾ ⑂ line:a`
+    // and `  ▾ ⑂ line:b` align with each other, and their `⑂` stands in the
+    // column a task row's `↳` occupies, so a line's rows read as hanging from
+    // its own mark.
+    let lead = format!("{}▾ ⑂ line:{}", if cursor { "❯ " } else { "  " }, line.name);
+    let hang = "  ";
+    let room = width
+        .saturating_sub(crate::fit::width_of(&lead) + crate::fit::width_of(hang))
+        .max(1);
+    let said = pearl_core::one_line(&format!("{branch}{tail} · ▣ {place}{kind}"));
+    let mut bodies: Vec<String> = Vec::new();
+    for row in wrap_words(&said, room) {
+        if crate::fit::width_of(&row) <= room {
+            bodies.push(row);
+        } else {
+            bodies.extend(wrap(&row, room));
+        }
+    }
+    if bodies.is_empty() {
+        bodies.push(String::new());
+    }
+    let mut heads: Vec<Line<'static>> = Vec::with_capacity(bodies.len());
+    for (i, body) in bodies.into_iter().enumerate() {
+        if i == 0 {
+            heads.push(Line::from(vec![
+                Span::styled(lead.clone(), style::strong()),
+                Span::styled(format!(" {body}"), style::dim()),
+            ]));
+        } else {
+            heads.push(Line::styled(format!("{hang}{body}"), style::dim()));
+        }
+    }
+    heads
 }
 
 fn render_list(app: &App, frame: &mut Frame, area: Rect) {
@@ -2396,29 +2426,47 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     }
     start = start.min(items.len().saturating_sub(rows));
     app.list_top.set(start);
-    let end = start.saturating_add(rows).min(items.len());
     enum Visible {
-        Header(Line<'static>),
+        Header(Vec<Line<'static>>),
         Row(usize),
     }
-    let mut visible: Vec<Visible> = Vec::with_capacity(end.saturating_sub(start));
+    let mut visible: Vec<Visible> = Vec::with_capacity(rows.min(items.len().saturating_sub(start)));
     let (mut before_rows, mut in_rows) = (0usize, 0usize);
     for item in &items[..start] {
         if matches!(item, Item::Row(_)) {
             before_rows += 1;
         }
     }
-    for item in &items[start..end] {
+    // A group header wraps on a narrow pane, so it may take more than the one
+    // row it was counted as: the page fills with the rows it draws, and the
+    // focused item is never pushed off the bottom by the wrapping above it.
+    let header_width = content.width as usize;
+    let mut used = 0usize;
+    for (i, item) in items.iter().enumerate().skip(start) {
+        let want = match *item {
+            Item::Header(id) => all_lines.iter().find(|line| line.id == id).map(|line| {
+                group_header(
+                    line,
+                    *counts.get(&id).unwrap_or(&0),
+                    laid.focus_line == Some(id),
+                    app.queue.launch_root().as_str(),
+                    header_width,
+                )
+            }),
+            Item::Row(_) => None,
+        };
+        let need = match *item {
+            Item::Header(_) => want.as_ref().map_or(0, Vec::len),
+            Item::Row(_) => 1,
+        };
+        if used + need > rows && i > focus_item {
+            break;
+        }
+        used += need;
         match *item {
-            Item::Header(id) => {
-                if let Some(line) = all_lines.iter().find(|line| line.id == id) {
-                    let rows = *counts.get(&id).unwrap_or(&0);
-                    visible.push(Visible::Header(group_header(
-                        line,
-                        rows,
-                        laid.focus_line == Some(id),
-                        app.queue.launch_root().as_str(),
-                    )));
+            Item::Header(_) => {
+                if let Some(heads) = want {
+                    visible.push(Visible::Header(heads));
                 }
             }
             Item::Row(at) => {
@@ -2550,21 +2598,37 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     }
     frame.render_widget(
         Paint(|_: Rect, buf: &mut ratatui::buffer::Buffer| {
-            for (i, item) in visible.iter().enumerate() {
-                if i as u16 >= content.height {
+            let mut at = 0u16;
+            for item in visible.iter() {
+                if at >= content.height {
                     break;
                 }
-                let rect = Rect {
-                    x: content.x,
-                    y: content.y + i as u16,
-                    width: content.width,
-                    height: 1,
-                };
                 match item {
-                    Visible::Header(line) => paint::line(buf, rect, line),
-                    Visible::Row(at) => {
-                        let row = &laid.rows[*at];
+                    Visible::Header(lines) => {
+                        for line in lines {
+                            if at >= content.height {
+                                break;
+                            }
+                            let rect = Rect {
+                                x: content.x,
+                                y: content.y + at,
+                                width: content.width,
+                                height: 1,
+                            };
+                            paint::line(buf, rect, line);
+                            at += 1;
+                        }
+                    }
+                    Visible::Row(at_row) => {
+                        let rect = Rect {
+                            x: content.x,
+                            y: content.y + at,
+                            width: content.width,
+                            height: 1,
+                        };
+                        let row = &laid.rows[*at_row];
                         paint::row(buf, rect, row.base, &row.spans);
+                        at += 1;
                     }
                 }
             }
