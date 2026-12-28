@@ -1297,3 +1297,73 @@ gwt! {
         assert!(at < answer, "the title sits below the answer it names:\n{rows:#?}");
     }
 }
+
+#[cfg(unix)]
+gwt! {
+    /// The draft widened past one row: a key hands the whole draft to the
+    /// human's own editor, and whatever that program wrote comes back as one
+    /// undo step, so `u`-shaped regret costs a single key, not a retyped
+    /// paragraph.
+    effects(env);
+    given "a draft typed into a task, and an editor that rewrites the file it is given"
+    when "the user presses C-g to hand the draft out and the editor comes back"
+    then "the draft is the editor's words, and one undo puts the typed draft back" {
+        use std::os::unix::fs::PermissionsExt;
+        let script = story.file("editor.sh");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nprintf '%s' 'from the editor' > \"$1\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        story.env("VISUAL", &script);
+
+        let mut app = App::new(Queue::new());
+        app.handle_key(key(KeyCode::Char('a')));
+        for c in "hello".chars() {
+            app.handle_key(key(KeyCode::Char(c)));
+        }
+
+        app.handle_key(crossterm::event::KeyEvent::new(
+            KeyCode::Char('g'),
+            crossterm::event::KeyModifiers::CONTROL,
+        ));
+        assert!(app.pending_edit, "C-g did not ask the host for the editor");
+
+        let handed = match &app.mode {
+            Mode::Input(input) => input.draft.text().to_owned(),
+            Mode::Normal => panic!("the draft was lost on the way to the editor"),
+        };
+        let outcome = pearl_ui::external::edit(&handed);
+        app.settle_edit(outcome);
+
+        let Mode::Input(input) = &app.mode else {
+            panic!("the draft did not come back");
+        };
+        assert_eq!(
+            input.draft.text(),
+            "from the editor",
+            "the draft did not take the editor's words"
+        );
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|n| n.contains("15 characters")),
+            "the notice did not count the editor's words: {:?}",
+            app.notice
+        );
+
+        app.handle_key(crossterm::event::KeyEvent::new(
+            KeyCode::Char('z'),
+            crossterm::event::KeyModifiers::CONTROL,
+        ));
+        let Mode::Input(input) = &app.mode else {
+            panic!("the draft vanished on undo");
+        };
+        assert_eq!(
+            input.draft.text(),
+            "hello",
+            "one undo did not put the typed draft back"
+        );
+    }
+}

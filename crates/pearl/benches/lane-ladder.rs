@@ -24,6 +24,10 @@ const LANES: [usize; 4] = [1, 2, 4, 8];
 /// Frames sampled while the lanes are in flight, capped so a stalled run ends.
 const FRAMES: usize = 400;
 
+/// Frames sampled with every line placed and no runner yet: the floor a draw
+/// pays for the lanes alone.
+const IDLE: usize = 50;
+
 /// A provider that streams a few thinking deltas slowly enough for the other
 /// lines in the fleet to be in the round at the same time.
 struct Streams;
@@ -96,6 +100,16 @@ fn measure(rt: &tokio::runtime::Handle, lanes: usize) {
         .with_settings(Settings::new("mock"))
         .with_tools(dir.path(), Policy::WorkspaceWrite);
     let mut app = App::new(queue.clone());
+    // The same frame with the fleet sitting still: a draw whose cost does not
+    // move when the runner starts is a draw paying for the lanes, not for the
+    // work, and there is nothing to merge or defer about it.
+    let mut idle = Vec::new();
+    for _ in 0..IDLE {
+        let started = Instant::now();
+        let _ = screen(&app, 140, 32);
+        idle.push(nanos(started));
+    }
+    let (idle_p50, idle_p99) = percentiles(&idle);
     let done = Arc::new(AtomicBool::new(false));
     let flag = done.clone();
     let work = rt.spawn(async move {
@@ -106,6 +120,11 @@ fn measure(rt: &tokio::runtime::Handle, lanes: usize) {
 
     let mut frames = Vec::new();
     let mut keys = Vec::new();
+    // A key press and the draw it asks for, timed apart: a key that waits on
+    // anything the fleet holds is a key in `press`, and a key that only pays
+    // for the frame is a key in `drawn`.
+    let mut press = Vec::new();
+    let mut drawn = Vec::new();
     while frames.len() < FRAMES {
         let started = Instant::now();
         let _ = screen(&app, 140, 32);
@@ -113,7 +132,10 @@ fn measure(rt: &tokio::runtime::Handle, lanes: usize) {
 
         let started = Instant::now();
         app.handle_key(key(crossterm::event::KeyCode::Char('j')));
+        press.push(nanos(started));
+        let started = Instant::now();
         let _ = screen(&app, 140, 32);
+        drawn.push(nanos(started));
         keys.push(nanos(started));
 
         if done.load(Ordering::SeqCst) {
@@ -137,6 +159,17 @@ fn measure(rt: &tokio::runtime::Handle, lanes: usize) {
             .map(|n| n.to_string())
             .unwrap_or_else(|| "None".into()),
         ran.map(|n| n.to_string()).unwrap_or_else(|_| "err".into()),
+    );
+    let (press_p50, press_p99) = percentiles(&press);
+    let (drawn_p50, drawn_p99) = percentiles(&drawn);
+    println!(
+        "   idle {:.3}/{:.3} ms   press {:.3}/{:.3} ms   draw {:.3}/{:.3} ms",
+        ms(idle_p50),
+        ms(idle_p99),
+        ms(press_p50),
+        ms(press_p99),
+        ms(drawn_p50),
+        ms(drawn_p99),
     );
     report(&format!("lane_frame_time_l{lanes}"), frame_p99);
     report(&format!("lane_key_to_screen_l{lanes}"), key_p99);
