@@ -5,7 +5,13 @@
 //! bench writes that file itself (`harness = false`, no criterion: the suite
 //! runs offline and the crate is not vendored). The estimate it stores is the
 //! **p99**, because the target the halve pass holds is a p99 and a mean hides
-//! the frames that dropped. The ladder prints the mean and p50 beside it.
+//! the frames that dropped. The ladder prints the median and the spread beside
+//! it.
+//!
+//! Every rung is walked once per pass and the passes are repeated, interleaved:
+//! the reading kept is the middle pass, not the best one, and the two passes on
+//! either side of it are printed. A ladder whose passes disagree by more than
+//! the gap it is judged against has not measured anything yet.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,6 +26,12 @@ use pearl_ui::{App, key, screen};
 
 /// The lane counts the ladder walks: one line, then the fleet.
 const LANES: [usize; 4] = [1, 2, 4, 8];
+
+/// Passes over the whole ladder, unless `LANE_LADDER_REPEATS` says otherwise.
+/// Each pass walks every rung, so a machine that warms up or takes a stray load
+/// moves all rungs together instead of one of them, and the middle pass — not
+/// the best one — is the reading the budget is compared against.
+const REPEATS: usize = 3;
 
 /// Frames sampled while the lanes are in flight, capped so a stalled run ends.
 const FRAMES: usize = 400;
@@ -52,8 +64,9 @@ fn main() {
     let cores = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1);
+    let repeats = repeats();
     println!(
-        "# lane ladder: host={} cores={cores} frames={FRAMES}",
+        "# lane ladder: host={} cores={cores} frames={FRAMES} repeats={repeats}",
         std::env::consts::OS
     );
     println!(
@@ -65,14 +78,50 @@ fn main() {
         .enable_all()
         .build()
         .expect("runtime");
-    for lanes in LANES {
-        measure(rt.handle(), lanes);
+    let mut readings = Vec::new();
+    for pass in 0..repeats {
+        for lanes in LANES {
+            eprintln!("pass {}/{repeats}, lanes {lanes}", pass + 1);
+            readings.push(measure(rt.handle(), lanes));
+        }
     }
+    for lanes in LANES {
+        report_lane(lanes, &readings);
+    }
+}
+
+/// How many passes the ladder walks: `LANE_LADDER_REPEATS`, or [`REPEATS`]; a
+/// number below one is one pass, because a run that keeps nothing measures
+/// nothing.
+fn repeats() -> usize {
+    std::env::var("LANE_LADDER_REPEATS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .map(|n| n.max(1))
+        .unwrap_or(REPEATS)
+}
+
+/// One pass over one rung: the p99s the ladder stores, and the readings the
+/// detail lines print beside them.
+struct Reading {
+    lanes: usize,
+    frame_p50: u64,
+    frame_p99: u64,
+    key_p50: u64,
+    key_p99: u64,
+    idle: (u64, u64),
+    press: (u64, u64),
+    drawn: (u64, u64),
+    lines: (u64, u64),
+    shown: (u64, u64),
+    rss: Option<f64>,
+    threads: Option<usize>,
+    ran: Result<usize, String>,
 }
 
 /// Drive `lanes` lines of work and sample the glass while they run: each
 /// reading is a key press and a full draw of the list the fleet is changing.
-fn measure(rt: &tokio::runtime::Handle, lanes: usize) {
+fn measure(rt: &tokio::runtime::Handle, lanes: usize) -> Reading {
     let dir = pearl_git::testkit::repo();
     let queue = Queue::new();
     let head = pearl_git::worktree::head_sha(dir.path()).unwrap_or_default();
@@ -151,13 +200,16 @@ fn measure(rt: &tokio::runtime::Handle, lanes: usize) {
         let _ = screen(&app, 140, 32);
         frames.push(nanos(started));
 
-        let started = Instant::now();
+        // One clock for the key and the frame it asks for: key-to-screen is
+        // `press` plus `drawn`, and timing the draw alone would report a key
+        // that queued behind a fleet as fast as one that did not.
+        let pressed = Instant::now();
         app.handle_key(key(crossterm::event::KeyCode::Char('j')));
-        press.push(nanos(started));
+        press.push(nanos(pressed));
         let started = Instant::now();
         let _ = screen(&app, 140, 32);
         drawn.push(nanos(started));
-        keys.push(nanos(started));
+        keys.push(nanos(pressed));
 
         if done.load(Ordering::SeqCst) {
             break;
@@ -168,39 +220,126 @@ fn measure(rt: &tokio::runtime::Handle, lanes: usize) {
     let (frame_p50, frame_p99) = percentiles(&frames);
     let (key_p50, key_p99) = percentiles(&keys);
     let rss = pearl_tools::footprint::rss_bytes().map(|b| b as f64 / 1048576.0);
+    Reading {
+        lanes,
+        frame_p50,
+        frame_p99,
+        key_p50,
+        key_p99,
+        idle: (idle_p50, idle_p99),
+        press: percentiles(&press),
+        drawn: percentiles(&drawn),
+        lines: (lines_p50, lines_p99),
+        shown: (shown_p50, shown_p99),
+        rss,
+        threads: threads(),
+        ran,
+    }
+}
+
+/// Print one rung: the middle pass in the table row and the stored estimate,
+/// then the spread and the raw passes beneath it. A reading whose spread is
+/// wider than the gap it is judged against has not measured anything yet, so
+/// the two passes on either side of the median are printed rather than hidden.
+fn report_lane(lanes: usize, all: &[Reading]) {
+    let here: Vec<&Reading> = all.iter().filter(|r| r.lanes == lanes).collect();
+    if here.is_empty() {
+        return;
+    }
+    let frames: Vec<u64> = here.iter().map(|r| r.frame_p99).collect();
+    let keys: Vec<u64> = here.iter().map(|r| r.key_p99).collect();
+    let (frame_p99, frame_lo, frame_hi) = median_spread(&frames);
+    let (key_p99, key_lo, key_hi) = median_spread(&keys);
+    let (frame_p50, ..) = median_spread(&here.iter().map(|r| r.frame_p50).collect::<Vec<_>>());
+    let (key_p50, ..) = median_spread(&here.iter().map(|r| r.key_p50).collect::<Vec<_>>());
+    let middle = here[here.len() / 2];
     println!(
         "{lanes:<6} {:>10.3} {:>10.3} {:>10.3} {:>10.3} {:>10} {:>8} {:>5}",
         ms(frame_p50),
         ms(frame_p99),
         ms(key_p50),
         ms(key_p99),
-        rss.map(|m| format!("{m:.1}"))
+        middle
+            .rss
+            .map(|m| format!("{m:.1}"))
             .unwrap_or_else(|| "None".into()),
-        threads()
+        middle
+            .threads
             .map(|n| n.to_string())
             .unwrap_or_else(|| "None".into()),
-        ran.map(|n| n.to_string()).unwrap_or_else(|_| "err".into()),
+        middle
+            .ran
+            .as_ref()
+            .map(|n| n.to_string())
+            .unwrap_or_else(|_| "err".into()),
     );
-    let (press_p50, press_p99) = percentiles(&press);
-    let (drawn_p50, drawn_p99) = percentiles(&drawn);
+    println!(
+        "   spread frame_p99 {:.3}..{:.3} ms (±{:.0}%)   key_p99 {:.3}..{:.3} ms (±{:.0}%)",
+        ms(frame_lo),
+        ms(frame_hi),
+        spread_pct(frame_p99, frame_lo, frame_hi),
+        ms(key_lo),
+        ms(key_hi),
+        spread_pct(key_p99, key_lo, key_hi),
+    );
+    println!(
+        "   passes frame_p99 [{}]   key_p99 [{}]",
+        passes(&frames),
+        passes(&keys),
+    );
     println!(
         "   idle {:.3}/{:.3} ms   press {:.3}/{:.3} ms   draw {:.3}/{:.3} ms",
-        ms(idle_p50),
-        ms(idle_p99),
-        ms(press_p50),
-        ms(press_p99),
-        ms(drawn_p50),
-        ms(drawn_p99),
+        ms(middle.idle.0),
+        ms(middle.idle.1),
+        ms(middle.press.0),
+        ms(middle.press.1),
+        ms(middle.drawn.0),
+        ms(middle.drawn.1),
     );
     println!(
         "   view.lines {:.3}/{:.3} ms   shown_lines_in {:.3}/{:.3} ms",
-        ms(lines_p50),
-        ms(lines_p99),
-        ms(shown_p50),
-        ms(shown_p99),
+        ms(middle.lines.0),
+        ms(middle.lines.1),
+        ms(middle.shown.0),
+        ms(middle.shown.1),
     );
     report(&format!("lane_frame_time_l{lanes}"), frame_p99);
     report(&format!("lane_key_to_screen_l{lanes}"), key_p99);
+}
+
+/// The middle pass of a rung, with the lowest and the highest pass beside it.
+/// The median of a bare three passes is the middle one: the best pass is the
+/// machine at its emptiest and the worst is a stray scheduler tick, and neither
+/// is the number to compare a budget against.
+fn median_spread(sample: &[u64]) -> (u64, u64, u64) {
+    if sample.is_empty() {
+        return (0, 0, 0);
+    }
+    let mut sorted = sample.to_vec();
+    sorted.sort_unstable();
+    (
+        sorted[(sorted.len() - 1) / 2],
+        sorted[0],
+        sorted[sorted.len() - 1],
+    )
+}
+
+/// Half the range of the passes as a share of the middle one: the band a
+/// reading on this axis has to beat before the code behind it can be named.
+fn spread_pct(median: u64, lo: u64, hi: u64) -> f64 {
+    if median == 0 {
+        return 0.0;
+    }
+    (hi - lo) as f64 / 2.0 / median as f64 * 100.0
+}
+
+/// The raw passes, in the order they ran.
+fn passes(sample: &[u64]) -> String {
+    sample
+        .iter()
+        .map(|ns| format!("{:.3}", ms(*ns)))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn nanos(started: Instant) -> u64 {
@@ -266,7 +405,8 @@ fn threads() -> Option<usize> {
 }
 
 /// Write one reading where `ci/run-perf.sh` looks for it, and print it. The
-/// stored estimate is a p99, which is what a budget on this axis means.
+/// stored estimate is the p99 of the middle pass, which is what a budget on
+/// this axis means: a budget set against this number is set against a repeat.
 fn report(name: &str, ns: u64) {
     println!("{name:<32} {:>12} ns (p99)", ns);
     let dir = workspace_root()
