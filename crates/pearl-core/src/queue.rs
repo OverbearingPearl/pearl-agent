@@ -38,6 +38,23 @@ pub fn same_repo(a: &str, b: &str) -> bool {
     crate::paths::same_text(a, b)
 }
 
+/// The baseline line whose repository `repo` names. A `prefer` id (the default
+/// line) wins when it names `repo` too; `except` skips one line. Every reader
+/// that looks a repository up among the baselines goes through here, so the
+/// three conditions are written once.
+fn baseline_of<'a>(
+    lines: &'a [Line],
+    repo: &str,
+    prefer: Option<NodeId>,
+    except: Option<NodeId>,
+) -> Option<&'a Line> {
+    let named =
+        |line: &&Line| Some(line.id) != except && line.is_baseline() && same_repo(&line.repo, repo);
+    prefer
+        .and_then(|id| lines.iter().find(|line| line.id == id && named(line)))
+        .or_else(|| lines.iter().find(named))
+}
+
 /// A stable identity for a piece of work named by a row title: runs of
 /// whitespace collapse to one space, surrounding space is dropped, and ASCII
 /// letters are lowercased. Structural guards compare this instead of exact
@@ -1033,11 +1050,7 @@ impl Queue {
             branch
         };
         let mut tree = self.tree();
-        if let Some(line) = tree
-            .lines
-            .iter()
-            .find(|line| line.is_baseline() && same_repo(&line.repo, repo))
-        {
+        if let Some(line) = baseline_of(&tree.lines, repo, None, None) {
             return (line.id, false);
         }
         let mut line = Line::baseline(name, repo, branch);
@@ -1058,12 +1071,8 @@ impl Queue {
     /// naming a fresh `pearl/<slug>` branch. New code should prefer
     /// `ensure_baseline_line` with the repository's real branch.
     pub fn ensure_pending_line(&self, name: &str, repo: &str) -> (NodeId, String, bool) {
-        if let Some(line) = self
-            .lines()
-            .into_iter()
-            .find(|line| line.is_baseline() && same_repo(&line.repo, repo))
-        {
-            return (line.id, line.branch, false);
+        if let Some(line) = baseline_of(&self.lines(), repo, None, None) {
+            return (line.id, line.branch.clone(), false);
         }
         let slug: String = name
             .chars()
@@ -1212,17 +1221,7 @@ impl Queue {
     /// The baseline line for `repo`, if one exists.
     pub fn baseline_for_repo(&self, repo: &str) -> Option<Line> {
         let tree = self.tree();
-        if let Some(default) = tree.default_line_in() {
-            if let Some(line) = tree.lines.iter().find(|line| {
-                line.id == default && line.is_baseline() && same_repo(&line.repo, repo)
-            }) {
-                return Some(line.clone());
-            }
-        }
-        tree.lines
-            .iter()
-            .find(|line| line.is_baseline() && same_repo(&line.repo, repo))
-            .cloned()
+        baseline_of(&tree.lines, repo, tree.default_line_in(), None).cloned()
     }
 
     /// The repository root Pearl was launched from. Falls back to the recorded
@@ -3619,20 +3618,13 @@ impl Tree {
         if source.is_baseline() {
             return None;
         }
-        if let Some(default) = self.default_line_in() {
-            if let Some(line) = self.lines.iter().find(|held| held.id == default) {
-                if line.id != source.id && line.is_baseline() && same_repo(&line.repo, &source.repo)
-                {
-                    return Some(line.id);
-                }
-            }
-        }
-        if let Some(base) = self.lines.iter().find(|held| {
-            held.id != source.id && held.is_baseline() && same_repo(&held.repo, &source.repo)
-        }) {
-            return Some(base.id);
-        }
-        Some(source.id)
+        let base = baseline_of(
+            &self.lines,
+            &source.repo,
+            self.default_line_in(),
+            Some(source.id),
+        );
+        Some(base.map_or(source.id, |line| line.id))
     }
 
     /// Add a queued merge row at the end of the line whose repository the
