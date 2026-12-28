@@ -513,6 +513,7 @@ impl App {
                 }
             }
             KeyCode::Char('T') => self.toggle_thinking(),
+            KeyCode::Char('D') => self.toggle_rounds(),
             KeyCode::Char('N') => {
                 self.flash.flash("lanes");
                 self.settings.cycle_lanes();

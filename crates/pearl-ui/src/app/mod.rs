@@ -1340,6 +1340,12 @@ pub struct App {
     /// Whether the model's thinking is unfolded in the report. Folded by
     /// default: the answer is what the human came for.
     pub show_thinking: bool,
+    /// Whether each round's own detail is unfolded under its bill line. Folded
+    /// by default: the bill says what a round spent, and the detail is there
+    /// for the reader who asks what the round was doing. `T` opens the thinking
+    /// and this together: one key for the same question -- what did the run do
+    /// on its way to the answer.
+    pub show_rounds: bool,
     /// What the window holds, shared with the runner.
     pub gauge: Gauge,
     /// A slot the caller fills from a background fetch. The surface only
@@ -1566,6 +1572,7 @@ impl App {
             report_seen: std::cell::Cell::new(0),
             report_of,
             show_thinking: false,
+            show_rounds: false,
             report: std::cell::RefCell::new(None),
             report_slots: std::cell::RefCell::new(Vec::new()),
             list: std::cell::RefCell::new(None),
@@ -2362,6 +2369,26 @@ impl App {
             return;
         }
         self.show_thinking = !self.show_thinking;
+        self.report_back = 0;
+        self.report_moved = false;
+    }
+
+    /// Open or fold the detail of every round the focused task has. A task
+    /// that has run no round says so, rather than leaving the key looking
+    /// broken.
+    pub fn toggle_rounds(&mut self) {
+        let Some(id) = self.focused() else {
+            self.notice = Some(String::from("rounds: nothing is focused"));
+            return;
+        };
+        let has = self
+            .queue
+            .with_task(id, |node| node.is_some_and(|n| !n.bills.is_empty()));
+        if !has {
+            self.notice = Some(String::from("no rounds recorded for this task"));
+            return;
+        }
+        self.show_rounds = !self.show_rounds;
         self.report_back = 0;
         self.report_moved = false;
     }
