@@ -1559,9 +1559,15 @@ impl App {
                 // forked workline standing where the baseline stands. The
                 // baseline is never the line a typed task joins.
                 let target = opened_on.or_else(|| self.target_line());
+                // Blank words never fork anything: the queue refuses an empty
+                // task, and a refusal must not leave a line behind. A baseline
+                // with no repository is the unbound launch line of a queue
+                // that has never been told where it stands -- there is no
+                // branch to fork from, so the row stays where it was typed.
+                let words = !text.trim().is_empty();
                 let on_baseline = target
                     .and_then(|id| self.queue.line(id))
-                    .filter(|line| line.is_baseline());
+                    .filter(|line| words && line.is_baseline() && !line.repo.is_empty());
                 let mut request = Request::task(text);
                 request.line = match on_baseline {
                     Some(line) => {
@@ -1587,7 +1593,6 @@ impl App {
                     && let Some((id, name, branch, base)) = forked
                 {
                     let from = fork_base_note(&base);
-                    self.line_view = LineView::All;
                     self.flash.flash(format!("line:{id}"));
                     self.note_after(&format!(
                         "the baseline keeps PEARL's dispatch rows: created line:{name} · branch ⎇ {branch}{from} · wt pending (first run)"
