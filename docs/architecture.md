@@ -481,12 +481,13 @@ how many times you pressed the last one.
 ### One table of keys, one order for help, the row's own order
 
 `VERBS` is the single table: **start** (a add, i first), **look**
-(`1|2|3` panes, then `v` read, which help names and the row leaves out; the
-style's motions live on the windows themselves), **work** (r rewrite, s steer,
+(`1|2|3` panes, `d` telemetry, `?` this screen, `v` read, `X` scope and
+`T` reason -- everything that reads a line or changes how much of it is drawn;
+the style's motions live on the windows themselves), **work** (r rewrite, s steer,
 ␠ pause, R retry, ! resume, c cancel, and the reading the same key takes on a
 settled row -- `c drop`), **record** (f files,
 which opens a card read from the queue on every frame so a running row's
-paths land as they arrive, and `y copy`), **look** (T reason), **set** (m/M model, e/E effort, w/W
+paths land as they arrive, and `y copy`), **set** (m/M model, e/E effort, w/W
 window, `\\` keyboard, S save, `:`, q quit). The table names the plain key;
 `styled_key()` gives vim its own spelling where a bare letter is already a
 motion, so files is `F` there and `f|b` still page. `key_groups()` and
@@ -608,9 +609,12 @@ carries its sentence in both languages. The row has room for a name; a name with
 nobody presses. The look group is a line per window rather than a line per
 motion kind -- `queue  ⇧⇩ one task⋮ PgUp|PgDn one screen⋮ Home|End the first
 task and the last` -- because the keys are what the eye is scanning for, and a
-hint per motion made a three-fact list nine lines long. The two look keys no
-window owns follow those lines: the panes key, which moves the whole surface,
-and `v`, which reads a request in full. Help is where the hint's short words
+hint per motion made a three-fact list nine lines long. The `look` page is one
+card like any other, so the keys no window owns follow those two lines in the
+table's order: `1|2|3` panes, which moves the whole surface; `d` telemetry and
+`?` this screen, each on a page of its own; `v`, which reads a request in
+full; `X` scope; and `T` reason, which lives in the same group because it too
+only changes what a row shows. Help is where the hint's short words
 get their sentence: the rule says `task`, `screen`, `ends`, and these rows say
 which end is which. Keys that belong to one style only
 (`C-l`) ride at the end of that style's own window line instead of opening a row
