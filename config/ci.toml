@@ -53,8 +53,40 @@ max = 490.0
 [perf.runner_replay_history]
 max = 56093.7
 
+# One key press plus a full 140x32 draw over 40 settled rows
+# (`crates/pearl-ui/benches/key-to-screen.rs`), host=macos cores=10. Three runs
+# read 53,211.8 / 46,410.4 / 42,618.1 ns and three more 43,498.6 / 44,256.9 /
+# 41,622.9 ns (the first run after a rebuild is cold); median of the six is
+# 43,877.8 ns, and this ceiling is that median plus about 30%. It was 175,541.7
+# ns -- half the first pass's baseline -- and the pass that read 32,075.7 ns
+# never tightened it.
 [perf.surface_key_to_screen]
-max = 175541.7
+max = 57041.1
+
+# The rest of the surface pricing bench (`crates/pearl-ui/benches/
+# surface-pricing.rs`), same host: 140x32, 40 rows of 60 bills, a 40 KB report
+# on the focused row, 459 rate cards, 8,869 gauge bills. Before this pass these
+# four were measured and deliberately left unbudgeted, which made them a number
+# in a report and not a ceiling. Each ceiling below is the median of five warm
+# runs plus about 30%, on the same rule as the rows above.
+#
+# `surface_ledger_screen` 57,074.3 / 57,670.1 / 57,921.5 / 57,452.1 / 57,484.0
+# (median 57,484.0); `surface_report_lines` 6,589.6 / 6,555.6 / 6,627.1 /
+# 6,757.6 / 6,462.5 (median 6,589.6); `surface_spend_exact` 271,570.1 /
+# 283,508.3 / 272,627.8 / 270,227.8 / 271,977.1 (median 271,977.1 -- a 366,325.0
+# first run was cold); `surface_feed_publish` 12,565.3 / 12,884.7 / 12,756.2 /
+# 12,733.3 / 12,640.3 (median 12,733.3).
+[perf.surface_ledger_screen]
+max = 74729.2
+
+[perf.surface_report_lines]
+max = 8566.5
+
+[perf.surface_spend_exact]
+max = 353570.2
+
+[perf.surface_feed_publish]
+max = 16553.3
 
 # The lane ladder (`crates/pearl/benches/lane-ladder.rs`): one queue, one log
 # and one host carrying 1, 2, 4 and then 8 lines of work while a human keeps

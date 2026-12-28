@@ -31,8 +31,11 @@ ladder is a ceiling on the p99, not on a mean. Nothing here runs a bench; run
 `make perf` first, and read the host and core count the ladder prints.
 
 A budget with no measurement and a measurement with no budget are printed and
-never fail: no bench has run in a fresh checkout, and the report rows
-(`surface_*`) are watched by eye.
+never fail: no bench has run in a fresh checkout. Every bench that writes an
+estimate now has a row in `[perf]` (the four `surface_*` report rows were
+budgeted at the median of five warm runs plus about 30%), so a measurement with
+no budget is a bench added without a ceiling -- worth the reader's eye, not a
+red mark.
 """
 import json
 import os

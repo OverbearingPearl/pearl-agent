@@ -40,7 +40,7 @@ re-taken.
 | Code volume (all `.rs`) | 119 files, 53,007 lines | 119 files, 54,040 lines | −50% | **missed**, +1.9% |
 | `queue_place_request` | 301.5 ns | 303.5 ns | ≤ 490.0 ns | **budget met**, +0.7% |
 | `runner_replay_history` | 24,633.3 ns | 20,330.6 ns | ≤ 56,093.7 ns | **budget met**, −17.5% |
-| `surface_key_to_screen` | 32,075.7 ns | 32,492.3 ns | ≤ 175,541.7 ns | **budget met**, +1.3% |
+| `surface_key_to_screen` | 32,075.7 ns | 32,492.3 ns | ≤ 57,041.1 ns | **budget met**, +1.3% |
 | Startup cold `first_ms` | 93.2 ms | 79.6 ms | ≤ 46.6 ms | **missed**, −14.6% |
 | Startup warm `first_ms` | 133.1 ms | 121.5 ms | ≤ 66.6 ms | **missed**, −8.7% |
 | Startup reopen `first_ms` | 168.2 ms | 155.5 ms | ≤ 84.1 ms | **missed**, −7.6% |
@@ -72,9 +72,18 @@ here, which is why the timing loop is the bench's own.
 Each figure is the median of five alternating warm runs of the baseline and
 final builds. One first run taken immediately after rebuilding measured
 973.8 / 60,626.7 / 42,963.2 ns and was excluded as build and page-cache noise.
-All three budgets in `config/ci.toml` pass (490.0 / 56,093.7 / 175,541.7 ns).
-`queue_place_request` was 580.8 ns for this pass and is now tightened to 490.0 ns
-(see the bullet below); the other two are untouched.
+The three budgets in `config/ci.toml` pass. `queue_place_request` was 580.8 ns
+for this pass and is now tightened to 490.0 ns, and `surface_key_to_screen` was
+175,541.7 ns and is now tightened to 57,041.1 ns (see the bullet below);
+`runner_replay_history` is untouched.
+
+The rest of the surface pricing bench -- `surface_ledger_screen` 57,484.0 ns,
+`surface_report_lines` 6,589.6 ns, `surface_spend_exact` 271,977.1 ns and
+`surface_feed_publish` 12,733.3 ns, medians of five warm runs on the same host --
+was measured and left unbudgeted in this pass, so it was a number in a report
+rather than a ceiling. All four now carry a `[perf]` ceiling set at that median
+plus about 30% (74,729.2 / 8,566.5 / 353,570.2 / 16,553.3 ns), the same rule the
+lane ladder rows use.
 
 The changes behind the numbers:
 
@@ -432,8 +441,8 @@ files / 53,026 after (+4.4%), so the halve target was missed: the pass added
 46 stories and the mechanisms behind the fixes above. `make lint` reports
 `OK: 0 warning(s)`. `make perf-check` passes every configured budget on a warm
 run: `queue_place_request` 275.2 ns (then max 580.8, since tightened to 490.0), `runner_replay_history`
-16,689.6 ns (max 56,093.7) and `surface_key_to_screen` 36,688.2 ns (max
-175,541.7). A fresh build reads about twice as high until caches and clocks
+16,689.6 ns (max 56,093.7) and `surface_key_to_screen` 36,688.2 ns (then max
+175,541.7, since tightened to 57,041.1). A fresh build reads about twice as high until caches and clocks
 settle; the baseline file at the start of the pass was such a cold read
 (875.2 / 82,168.3 / 142,341.7 ns), so the warm gate is the comparable reading.
 The JSONL format did not change in this pass: the live log stayed append-only
