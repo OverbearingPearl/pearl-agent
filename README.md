@@ -93,8 +93,9 @@ pearl-chat "summarize this repo"
   runs without a human: the row answers its own `ask` and `request_image`
   calls, and a row cut off by its round ceiling opens the next row on the
   same line by itself for as long as the chain it stands in has budget left —
-  32 rounds or 1,000,000 uplink tokens — past which the cut row completes and
-  no further row opens (ADRs 188, 207); a commit row never opens one (ADR 208).
+  titled after the chain root and capped at 4 rows and 4,000,000 uplink tokens
+  — past which the cut row completes and no further row opens (ADRs 188, 207,
+  212); a commit row never opens one (ADR 208).
   Both flows give an ordinary row the same budget: the status line asks it to
   conclude from round 8 and forces an answer at round 16 (ADR 209). A oneshot row (`o`) instead
   settles inside itself, bounded only by its typed round, fresh-token and --
