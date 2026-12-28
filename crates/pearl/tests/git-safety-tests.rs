@@ -458,10 +458,9 @@ async fn given_a_row_that_leaves_work_uncommitted_when_the_next_row_is_chosen_th
     assert_eq!(first_row.state, NodeState::Done);
     assert!(
         first_row.notices.iter().any(|notice| {
-            notice.contains("left uncommitted")
-                && notice.contains("the next row on this line commits them first")
+            notice.contains("left uncommitted") && notice.contains("queued commit row #")
         }),
-        "the row did not say the uncommitted work is left to the next row: {:?}",
+        "the row did not say it queued a commit row for the uncommitted work: {:?}",
         first_row.notices
     );
     assert!(
@@ -491,11 +490,13 @@ async fn given_a_row_that_leaves_work_uncommitted_when_the_next_row_is_chosen_th
     );
     let second_row = queue.get(second).unwrap();
     assert_eq!(second_row.state, NodeState::Done);
+    // The commit row was queued when the first row settled, so the next row
+    // never had to be blocked behind one and carries no notice saying it was.
     assert!(
-        second_row.notices.iter().any(|notice| {
+        !second_row.notices.iter().any(|notice| {
             notice.contains("left 1 path(s) uncommitted") && notice.contains("commit row")
         }),
-        "the next row was not told it waited for a commit row: {:?}",
+        "the next row was blocked behind a commit row opened too late: {:?}",
         second_row.notices
     );
 }
