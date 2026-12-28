@@ -176,6 +176,11 @@ fn on_default_line(app: &App, why: &str) {
     );
 }
 
+/// Asserts the queue panel still shows `view`, saying `why` on failure.
+fn view_still(app: &App, view: &str, why: &str) {
+    assert_eq!(app.line_view.as_str(), view, "{why}");
+}
+
 /// Asserts the notice tells the human the refused words are kept for a retry.
 fn assert_kept_for_retry(app: &App) {
     let notice = app.notice.as_deref().unwrap_or_default();
@@ -1560,10 +1565,10 @@ fn a_task_added_while_watching_running_lines_stays_visible() {
         .find(|n| n.title == "fix vendored/tks/src/lib.rs")
         .expect("routed row");
     still_on(&app, placed.id, "the new row did not take the cursor");
-    assert_eq!(
-        app.line_view.as_str(),
+    view_still(
+        &app,
         "running lines",
-        "adding a row must not silently switch the queue view"
+        "adding a row must not silently switch the queue view",
     );
     let drawn = screen(&app, 140, 30);
     assert!(
@@ -1625,10 +1630,10 @@ fn selecting_an_empty_line_shows_it_in_the_all_lines_view() {
     app.handle_key(key(KeyCode::Down));
     app.handle_key(key(KeyCode::Enter));
     assert_eq!(app.queue.focus_line(), Some(other));
-    assert_eq!(
-        app.line_view.as_str(),
+    view_still(
+        &app,
         "all lines",
-        "choosing an empty line expanded the old focused line instead"
+        "choosing an empty line expanded the old focused line instead",
     );
 
     let drawn = screen(&app, 100, 24);
@@ -1974,11 +1979,7 @@ fn picker_ignores_unrelated_modifiers_and_keeps_notices_until_used() {
     assert_eq!(app.picker, Some(0), "Ctrl-Down moved the picker");
 
     app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
-    assert_eq!(
-        app.line_view.as_str(),
-        "all lines",
-        "Ctrl-a changed the view"
-    );
+    view_still(&app, "all lines", "Ctrl-a changed the view");
     assert_eq!(app.picker, Some(0), "Ctrl-a closed the picker");
 
     app.handle_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::ALT));
@@ -2115,10 +2116,10 @@ fn moving_a_row_off_running_lines_keeps_it_visible() {
     app.handle_key(key(KeyCode::Down));
     app.handle_key(key(KeyCode::Char('m')));
     assert_eq!(app.queue.line_of(settled), Some(other));
-    assert_eq!(
-        app.line_view.as_str(),
+    view_still(
+        &app,
         "running lines",
-        "a move must not silently switch the queue view"
+        "a move must not silently switch the queue view",
     );
     assert_eq!(
         app.queue.focus_in(pearl_core::RowsShown::All),
@@ -3525,10 +3526,10 @@ fn a_parked_draft_leaves_tab_to_the_queue_view_and_enter_to_the_words() {
         matches!(&app.mode, Mode::Input(input) if input.focused && input.draft.text() == "draft"),
         "Enter did not bring the parked draft back"
     );
-    assert_eq!(
-        app.line_view.as_str(),
+    view_still(
+        &app,
         "running lines",
-        "returning to the draft changed the queue view"
+        "returning to the draft changed the queue view",
     );
 }
 

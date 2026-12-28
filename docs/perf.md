@@ -1382,3 +1382,29 @@ It now reads through `typed_enter(&mut app, "text")`.
 `make lint` 0 warnings with one row reported over its ceiling
 (`surface_feed_publish` 17,416.0 against 16,553.3, +5%) and every other budget
 under its own.
+
+### One view assertion in the interaction stories
+
+The three-argument `assert_eq!(app.line_view.as_str(), "…", "…")` was written out
+in five multiline sites across `crates/pearl-ui/tests/queue-interaction-tests.rs`
+(17 more are single-line with no message). Those five now call
+`view_still(&app, "view", "why")`, which keeps each story's own failure sentence.
+The single-line ones were left alone: they have no message to carry and a call
+would be longer than the assert.
+
+Counting the other shape the brief named — `rows(&[…])` plus `focus_on(ids[0])`
+plus the app wrap — found 15 `rows(&[` sites, and all but a handful were already
+folded by `focused_one()`, `focused_one_with_keys()` and `two_row_app()` in the
+commits before this one; the rest are one-off openings that share nothing.
+
+`make size` 150 files / 62,018 significant lines (was 62,019), the test file
+3,890 significant lines (4,541 -> 4,542 raw, +18 / -17),
+`cargo nextest run -p pearl-ui --test queue-interaction-tests` 130 passed /
+0 skipped, `make test` 1,064 passed / 0 skipped in 13.973 s, `make lint`
+0 warnings with one row reported over its ceiling (`surface_feed_publish`) and
+every other budget under its own.
+
+The honest reading: 1 significant line saved. The interaction story file has
+been folded ten times now and the repeated *call sites* are gone; what is left
+in its 3,890 significant lines is distinct per-story setup and distinct
+assertions.
