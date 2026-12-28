@@ -2988,6 +2988,11 @@ impl<P: Provider + Sync> Runner<P> {
             }
             if hits.len() >= 2 && !is_continuation && origin_work.is_none() {
                 let group = NodeId::new();
+                // Start the parent before its children exist: a queued parent
+                // holds its split children back (Tree::ready), so placing them
+                // first would leave them undispatched. Starting first also
+                // keeps the gate open for every child placed below.
+                self.queue.start(id)?;
                 let mut names = Vec::with_capacity(hits.len());
                 let mut missed: Vec<String> = Vec::new();
                 for at in &hits {
@@ -3013,7 +3018,6 @@ impl<P: Provider + Sync> Runner<P> {
                 // one whose placement failed: the continuation can then report
                 // the gap instead of silently dropping that submodule.
                 self.queue.set_dispatch_expected(group, hits.len() as u32);
-                self.queue.start(id)?;
                 let mut said = format!(
                     "split into {} submodule lines: {}",
                     names.len(),

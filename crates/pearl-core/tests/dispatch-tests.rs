@@ -553,6 +553,39 @@ fn given_a_target_line_with_queued_work_when_a_split_child_lands_then_it_queues_
 }
 
 #[test]
+fn given_a_split_child_when_its_parent_is_still_queued_then_the_child_is_not_dispatched() {
+    let (q, default, tokenizer, _parser) = superproject();
+    let (parent, _) = q
+        .place(
+            pearl_core::Request::task("sync tokenizer").with_line(default),
+            pearl_core::Position::Last,
+        )
+        .unwrap();
+    let group = NodeId::new();
+    let (child, _) = q
+        .place_split(group, parent, tokenizer, "sync tokenizer")
+        .unwrap();
+    assert_eq!(q.line_of(child), Some(tokenizer));
+    assert_eq!(
+        q.next_queued(),
+        Some(parent),
+        "a split child was handed out before its parent started"
+    );
+    assert_ne!(
+        q.next_queued_except(&[Some(default)]),
+        Some(child),
+        "the split child reached a lane while its parent was still queued"
+    );
+
+    q.start(parent).unwrap();
+    assert_eq!(
+        q.next_queued(),
+        Some(child),
+        "the split child stayed blocked after its parent started"
+    );
+}
+
+#[test]
 fn given_a_dispatched_row_when_a_dispatch_names_its_own_line_or_the_origin_then_it_is_refused() {
     let (q, default, tokenizer, _parser) = superproject();
     let (row, _) = q.append("sync tokenizer");
