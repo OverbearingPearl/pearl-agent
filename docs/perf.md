@@ -673,6 +673,24 @@ halve targets are still what they were.
 | production `.rs` lines (82 files) | 44,179 |
 | test `.rs` lines (including `#[cfg(test)]` tails) | 34,874 |
 
+Re-taken on `e6520b53` (the index, lease, view and append splits out of
+`crates/pearl-log/src/store.rs`, after `83d2f7d8`'s read-scan fold and
+`247ff6d9`'s first split):
+
+| Reading on `e6520b53` | Value |
+|---|---:|
+| `make size` files | 146 |
+| `make size` significant lines | 61,920 |
+| all `.rs` files / lines | 152 / 79,122 |
+| `crates/pearl-log/src/store.rs` lines | 800 |
+
+The file-level target is met: `store.rs` was 1,836 lines at `83d2f7d8` and is
+800 on `e6520b53`, under the 918 halve line, with the index, lease, view reads
+and appends now in `index.rs`, `lease.rs`, `view.rs` and `append.rs`. The crate
+total is flat — 61,922 → 61,920 significant lines, −2 — because that split
+moved mass instead of cutting it: the two new module headers and the
+`pub(crate)` seams cost back almost exactly what the split freed.
+
 `make size` reads higher than the 41,776 significant-line row earlier in this
 page because the tree has since grown (queue, git, log, UI and their stories);
 against the 22,833 half-of-baseline target the code-volume axis is still
@@ -759,5 +777,6 @@ chunk — a line longer than the chunk still reads whole into the cursor's
 buffer, which keeps its capacity for the walk, so the long-line promise holds
 and a short walk no longer pays for a megabyte it never fills — and the story
 now asserts on bytes `still(before)` held after `run()` instead of the peak.
-All 16 memory stories pass on the change. `make lint` was not re-run on this
-tip; the last run before `cd07a8e3` was green at 0 warnings.
+All 16 memory stories pass on the change. On `e6520b53` `make lint` was re-run
+green at 0 warnings and `make test` read 1,047 passed / 0 skipped in 13.5 s, so
+the fail above is closed on this tip.
