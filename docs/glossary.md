@@ -185,7 +185,7 @@ human, and waits for the human to answer questions. `aggressive` runs without
 a human: it answers its own `ask` and `request_image` calls, and its status
 line tells the model not to hand a decision back. A row cut off by its round
 ceiling opens the row after it on the same line by itself, within a chain
-budget of 32 rounds and 1,000,000 uplink tokens (ADR 207); a commit row never
+budget of 4 rows and 4,000,000 uplink tokens (ADR 207, 212); a commit row never
 opens one (ADR 208). Both flows give an ordinary row the same round budget:
 the status line asks it to conclude from round 8 and forbids tools at round
 16 (ADR 209). Neither
@@ -320,15 +320,19 @@ whole of the question, so a draft holding it is a draft with something in it.
 
 A row the runner opens after a row was cut off by its round ceiling. An
 aggressive row at its ceiling opens the next row on the same line by itself,
-titled `Continue "<row title>" after it reached its round limit` (the cut row
+titled `Continue "<chain root title>" after it reached its round limit`, the
+root title clipped to one line of 160 runes so a chain's titles never nest
+(the cut row
 notes `round ceiling N reached; the next row on this line continues the
 work`); a cautious row stops at the ceiling and leaves the line to the human.
 A commit row never opens a continuation: its short hand-off budget ends it and
 the blocked row runs next (ADR 208). The resolve row that commits a staged
 merge (`Commit the merge of <branch>`) is a commit hand-off too: short budget,
-lowered effort, commit-only prompt, no continuation (ADR 210). A chain of continuation rows is capped at
-32 rounds and 1,000,000 uplink tokens across the chain, past which the cut row
-completes and no further row opens (ADR 207, 209). There is no block to read in an
+lowered effort, commit-only prompt, no continuation (ADR 210). A chain of continuation rows is capped at 4 rows and
+4,000,000 uplink tokens across the chain, past which the cut row completes and
+no further row opens (ADR 207, 209, 212). The row cut off settles before its
+continuation opens, so the continuation reads it as a handover line rather
+than as sixteen raw rounds (ADR 212). There is no block to read in an
 answer and no move key: an answer is the whole answer.
 
 ### Request

@@ -168,8 +168,8 @@ ceiling and leaves the line to the human, and waits for the human to answer
 questions. `:mode aggressive` runs without a human: it answers the row's own
 `ask` and `request_image` calls, and tells the model not to hand a decision
 back. A row cut off by its round ceiling opens the next row on the same line
-by itself, within a chain budget of 32 rounds and 1,000,000 uplink tokens
-(ADR 207); a commit row opens none (ADR 208). Both modes give an ordinary row
+by itself, within a chain budget of 4 rows and 4,000,000 uplink tokens
+(ADR 207, 212); a commit row opens none (ADR 208). Both modes give an ordinary row
 the same budget: the status line asks it to conclude from round 8 and forbids
 tools at round 16 (ADR 209). Neither mode changes where a task lands: `a` puts the row on
 the line under the cursor either way, and `L` and `l` remain available. The

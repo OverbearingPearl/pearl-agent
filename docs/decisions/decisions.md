@@ -208,4 +208,5 @@
 | 0209 | [Why both flows share one round budget](0209-why-both-flows-share-one-round-budget.md) | Accepted. Amends [186](0186-make-aggressive-run-without-a-human-and-let-a-oneshot-row-finish-inside-itself.md), |
 | 0210 | [Let a merge-commit row run the commit hand-off](0210-let-a-merge-commit-row-run-the-commit-hand-off.md) | Accepted. Amends [196](0196-leave-a-row-s-uncommitted-paths-to-the-next-row-on-its-line.md) |
 | 0211 | [Halve the repeated context budgets](0211-halve-the-repeated-context-budgets.md) | Accepted |
+| 0212 | [Name a continuation after its chain root and settle the cut row first](0212-name-a-continuation-after-its-chain-root-and-settle-the-cut-row-first.md) | Accepted |
 
