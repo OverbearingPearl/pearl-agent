@@ -1777,7 +1777,7 @@ dependencies = [
 [[package]]
 name = "pearl-emacs"
 version = "0.2.11"
-source = "git+https://github.com/OverbearingPearl/pearl-emacs.git?rev=04a08e016ca9304ea7ac26e02ddc8cd3a1360717#04a08e016ca9304ea7ac26e02ddc8cd3a1360717"
+source = "git+https://github.com/OverbearingPearl/pearl-emacs.git?rev=a4c95d45e81ac219f583381ebf4e6d4c3b3022a8#a4c95d45e81ac219f583381ebf4e6d4c3b3022a8"
 dependencies = [
  "pearl-text 0.1.8 (git+https://github.com/OverbearingPearl/pearl-text.git?rev=c75ef657af5952db77effef4bada9b2e3a1bf2f4)",
  "unicode-width",
@@ -2082,7 +2082,7 @@ dependencies = [
  "pearl-text 0.1.8 (git+https://github.com/OverbearingPearl/pearl-text.git)",
  "pearl-tools",
  "pearl-tui",
- "pearl-vim 0.2.7 (git+https://github.com/OverbearingPearl/pearl-vim.git?rev=2be79471215af980c92a9330c036d84fe95d255e)",
+ "pearl-vim 0.2.7 (git+https://github.com/OverbearingPearl/pearl-vim.git?rev=e179210a14146488667f8e188de510fb797aeb81)",
  "ratatui",
  "rstest",
  "serde_json",
@@ -2095,18 +2095,18 @@ dependencies = [
 [[package]]
 name = "pearl-vim"
 version = "0.2.7"
-source = "git+https://github.com/OverbearingPearl/pearl-vim.git?rev=2be79471215af980c92a9330c036d84fe95d255e#2be79471215af980c92a9330c036d84fe95d255e"
+source = "git+https://github.com/OverbearingPearl/pearl-vim.git?rev=9532f053084ba654661aaa18977648a990a535b6#9532f053084ba654661aaa18977648a990a535b6"
 dependencies = [
- "pearl-text 0.1.8 (git+https://github.com/OverbearingPearl/pearl-text.git?rev=c75ef657af5952db77effef4bada9b2e3a1bf2f4)",
+ "pearl-text 0.1.8 (git+https://github.com/OverbearingPearl/pearl-text.git)",
  "unicode-width",
 ]
 
 [[package]]
 name = "pearl-vim"
 version = "0.2.7"
-source = "git+https://github.com/OverbearingPearl/pearl-vim.git?rev=9532f053084ba654661aaa18977648a990a535b6#9532f053084ba654661aaa18977648a990a535b6"
+source = "git+https://github.com/OverbearingPearl/pearl-vim.git?rev=e179210a14146488667f8e188de510fb797aeb81#e179210a14146488667f8e188de510fb797aeb81"
 dependencies = [
- "pearl-text 0.1.8 (git+https://github.com/OverbearingPearl/pearl-text.git)",
+ "pearl-text 0.1.8 (git+https://github.com/OverbearingPearl/pearl-text.git?rev=c75ef657af5952db77effef4bada9b2e3a1bf2f4)",
  "unicode-width",
 ]
 
