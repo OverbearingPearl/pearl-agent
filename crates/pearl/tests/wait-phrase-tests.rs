@@ -103,3 +103,54 @@ gwt! {
         );
     }
 }
+
+gwt! {
+    given "a work line whose row is still queued and a merge of it asked for"
+    when "the human presses a key and the frame is read back"
+    then "the merge row says on the screen it waits on the source line and no other row says it" {
+        let q = Queue::new();
+        q.set_default_line("/repo", "/repo", "main", "abc");
+        let (task, _) = q.append("refactor the loop");
+        let line = q.add_line(Line::new(
+            "topic",
+            "/repo",
+            "/wt",
+            "pearl/topic",
+            "abc",
+            true,
+        ));
+        q.assign_line(task, line).unwrap();
+        assert!(q.request_merge(line), "the merge of a live line is refused");
+
+        let mut app = App::new(q.clone());
+        app.handle_key(key(crossterm::event::KeyCode::Down));
+        let drawn = screen(&app, 140, 40);
+        let merge = drawn_row(&drawn, "Merge pearl/topic into main");
+        assert!(
+            merge.contains("waiting on the source line"),
+            "a merge held back by its own source line does not say so on the screen: {merge:?}"
+        );
+        for other in drawn.lines() {
+            if other.trim().is_empty() || other.contains("Merge pearl/topic into main") {
+                continue;
+            }
+            assert!(
+                !other.contains("waiting on the source line"),
+                "a row that owes the source line no wait wears the phrase: {other:?}"
+            );
+        }
+
+        // The phrase goes when the source line settles, because the merge is
+        // then the scan's own next row rather than a row put off by it.
+        q.start(task).unwrap();
+        q.complete(task, "done").unwrap();
+        let mut app = App::new(q.clone());
+        app.handle_key(key(crossterm::event::KeyCode::Down));
+        let after = screen(&app, 140, 40);
+        let merge = drawn_row(&after, "Merge pearl/topic into main");
+        assert!(
+            !merge.contains("waiting on the source line"),
+            "the merge still says it waits after its source line settled: {merge:?}"
+        );
+    }
+}
