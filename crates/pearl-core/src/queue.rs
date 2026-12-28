@@ -3366,30 +3366,53 @@ impl Tree {
         })
     }
 
+    /// A row of dispatch group `group` that has not yet handed its batch on.
+    fn dispatch_member(node: &Node, group: NodeId) -> bool {
+        !node.dispatch_continuation
+            && !node.dispatch_continued
+            && node.dispatch_group == Some(group)
+    }
+
+    /// How many of a batch's members settled in `state`.
+    fn members_in(&self, members: &[NodeId], state: NodeState) -> u32 {
+        members
+            .iter()
+            .filter(|id| self.nodes.get(id).is_some_and(|node| node.state == state))
+            .count() as u32
+    }
+
+    /// Close out a batch: no member may hand its group on a second time. The
+    /// whole list re-lays because a continuation row's dispatch columns moved.
+    fn mark_continued(&mut self, members: &[NodeId]) {
+        for id in members {
+            if let Some(node) = self.nodes.get_mut(id) {
+                node.dispatch_continued = true;
+                Tree::mark_node_changed(node);
+            }
+        }
+        self.mark_list_changed();
+    }
+
     fn coordinate_dispatches(&mut self) -> Vec<NodeId> {
         let mut groups: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
         for id in &self.order {
-            let Some(node) = self.nodes.get(id) else {
-                continue;
-            };
-            if node.dispatch_continuation || node.dispatch_continued {
-                continue;
+            if let Some(node) = self.nodes.get(id)
+                && let Some(group) = node.dispatch_group
+                && Tree::dispatch_member(node, group)
+            {
+                groups.entry(group).or_default().push(*id);
             }
-            let Some(group) = node.dispatch_group else {
-                continue;
-            };
-            groups.entry(group).or_default().push(*id);
         }
 
-        let mut ready: Vec<(u64, NodeId, NodeId)> = groups
-            .iter()
+        let mut ready: Vec<(u64, NodeId, NodeId, Vec<NodeId>)> = groups
+            .into_iter()
             .filter_map(|(group, members)| {
                 let first = self.nodes.get(members.first()?)?;
                 let origin = first.dispatch_origin?;
                 if !self.lines.iter().any(|line| line.id == origin) {
                     return None;
                 }
-                for id in members {
+                for id in &members {
                     let node = self.nodes.get(id)?;
                     if node.dispatch_origin != Some(origin) || !node.is_settled() {
                         return None;
@@ -3400,42 +3423,20 @@ impl Tree {
                     .filter_map(|id| self.nodes.get(id).map(|node| node.serial))
                     .min()
                     .unwrap_or(0);
-                Some((serial, *group, origin))
+                Some((serial, group, origin, members))
             })
             .collect();
-        ready.sort_unstable_by_key(|(serial, _, _)| *serial);
+        ready.sort_unstable_by_key(|(serial, ..)| *serial);
 
         let mut opened = Vec::new();
-        for (_, group, origin) in ready {
-            let members: Vec<NodeId> = self
-                .order
-                .iter()
-                .copied()
-                .filter(|id| {
-                    self.nodes.get(id).is_some_and(|node| {
-                        !node.dispatch_continuation
-                            && !node.dispatch_continued
-                            && node.dispatch_group == Some(group)
-                    })
-                })
-                .collect();
-            if members.is_empty() {
-                continue;
-            }
-
+        for (_, group, origin, members) in ready {
             let key = dispatch_continuation_key(group);
             if self
                 .nodes
                 .values()
                 .any(|node| node.key.as_deref() == Some(key.as_str()))
             {
-                for id in members {
-                    if let Some(node) = self.nodes.get_mut(&id) {
-                        node.dispatch_continued = true;
-                        Tree::mark_node_changed(node);
-                    }
-                }
-                self.mark_list_changed();
+                self.mark_continued(&members);
                 continue;
             }
 
@@ -3482,30 +3483,9 @@ impl Tree {
                 .filter_map(|id| self.nodes.get(id).map(|node| node.dispatch_expected))
                 .max()
                 .unwrap_or(0);
-            let done = members
-                .iter()
-                .filter(|id| {
-                    self.nodes
-                        .get(id)
-                        .is_some_and(|node| node.state == NodeState::Done)
-                })
-                .count();
-            let failed = members
-                .iter()
-                .filter(|id| {
-                    self.nodes
-                        .get(id)
-                        .is_some_and(|node| node.state == NodeState::Failed)
-                })
-                .count();
-            let cancelled = members
-                .iter()
-                .filter(|id| {
-                    self.nodes
-                        .get(id)
-                        .is_some_and(|node| node.state == NodeState::Cancelled)
-                })
-                .count();
+            let done = self.members_in(&members, NodeState::Done);
+            let failed = self.members_in(&members, NodeState::Failed);
+            let cancelled = self.members_in(&members, NodeState::Cancelled);
             let missing = expected.saturating_sub(members.len() as u32);
             let health = (failed > 0 || cancelled > 0 || missing > 0).then(|| {
                 let mut parts = vec![format!("{done} done")];
@@ -3559,13 +3539,7 @@ impl Tree {
             if let Some(health) = health {
                 let _ = self.notice_at(id, "", 0, format!("dispatch batch: {health}"), true);
             }
-            for member in members {
-                if let Some(node) = self.nodes.get_mut(&member) {
-                    node.dispatch_continued = true;
-                    Tree::mark_node_changed(node);
-                }
-            }
-            self.mark_list_changed();
+            self.mark_continued(&members);
             opened.push(id);
         }
         opened

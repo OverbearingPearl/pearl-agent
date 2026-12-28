@@ -1589,3 +1589,21 @@ Measured on this tip: `make size` 151 files / 62,158 significant lines (was
 skipped in 13.851 s with `cargo nextest`; `make lint` 0 warnings with
 `surface_feed_publish` over its ceiling on this host as before and every other
 budget under its own.
+
+### The dispatch continuation's duplicated member passes folded
+
+`Tree::coordinate_dispatches` walked a batch's members again and again to ask
+the same questions: the "member that has not yet handed its batch on" predicate
+stood twice (once when grouping, once re-scanning `self.order` for each ready
+group), and three separate `filter` blocks counted `Done`, `Failed` and
+`Cancelled` members with identical bodies. The grouping pass now keeps the
+member list it already built — a ready group carries its `Vec<NodeId>` into
+the second loop, so the repeated `self.order` scan is gone — and the predicate,
+the count and the "no member hands its group on twice" tail each sit in one
+place (`dispatch_member`, `members_in`, `mark_continued`).
+
+Measured on this tip: `make size` 151 files / 62,126 significant lines (was
+151 / 62,158) with `queue.rs` 3,603 (was 3,635). `make test` 1,067 passed / 0
+skipped in 14.195 s with `cargo nextest`; `make lint` 0 warnings with
+`surface_feed_publish` over its ceiling on this host as before and every other
+budget under its own.
