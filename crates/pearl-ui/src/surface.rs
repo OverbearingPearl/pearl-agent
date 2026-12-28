@@ -410,7 +410,7 @@ fn styled_header(text: &str, flash: &pearl_tui::Flash, over: bool) -> Line<'stat
         // failures.
         let low =
             item.starts_with("bal !") || item.starts_with("bal ~!") || item.starts_with("cache !");
-        let loud = low || over_mem(item) || at_ceiling(item);
+        let loud = low || over_mem(item) || at_ceiling(item) || unbounded(item);
         let base = if i == 0 {
             style::cursor()
         } else if i == 1
@@ -468,6 +468,15 @@ fn over_mem(item: &str) -> bool {
         _ => 0.0,
     };
     number.parse::<f64>().is_ok_and(|n| n * scale > 100.0)
+}
+
+/// A launch that turned the sandbox off: `full-access` says the shell may
+/// write anywhere, so the item carries `alert` the way a ceiling does. A
+/// confined launch reads `write:...`, `read-only` or `scratch-only` and stays
+/// as quiet as the rest of the ground.
+fn unbounded(item: &str) -> bool {
+    let (reading, hint) = pearl_tui::style::split_hint(item);
+    hint.is_none() && reading == "full-access"
 }
 
 /// The window reading once the request has gone past the point the history
@@ -1542,6 +1551,16 @@ mod tests {
                 ("128M".to_string(), style::alert()),
             ]
         );
+    }
+
+    #[test]
+    fn a_full_access_boundary_takes_the_alert_style() {
+        let spans = painted("full-access");
+        assert_eq!(spans, vec![("full-access".to_string(), style::alert())]);
+        assert!(unbounded("full-access"));
+        assert!(!unbounded("write:~/proj"));
+        assert!(!unbounded("read-only"));
+        assert!(!unbounded("scratch-only"));
     }
 
     #[test]

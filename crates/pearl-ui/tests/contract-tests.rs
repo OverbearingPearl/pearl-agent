@@ -698,3 +698,45 @@ mod ceiling {
         }
     }
 }
+
+/// The ground the work stands on: a launch that turned the sandbox off says
+/// `full-access` and must carry `alert`, so the header never names an
+/// unbounded shell as quietly as a confined one.
+mod boundary {
+    use super::*;
+    use pearl_gwt::gwt;
+
+    gwt! {
+        given "a launch whose sandbox is off"
+        when "the user looks at the header"
+        then "the full-access item carries alert and the branch beside it stays quiet" {
+            let mut app = App::new(Queue::new());
+            app.place = Some(String::from("~/proj  full-access  git:main"));
+            let head = header_of(&app);
+            assert!(
+                span_is_loud(&app, &head, "full-access", "full-access"),
+                "full-access is not in alert: {head:?}"
+            );
+            assert!(
+                !span_is_loud(&app, &head, "git:main", "git:main"),
+                "the branch must stay quiet beside full-access: {head:?}"
+            );
+        }
+    }
+
+    gwt! {
+        given "a launch confined to writing inside its workspace"
+        when "the user looks at the header"
+        then "the write boundary stays quiet" {
+            let mut app = App::new(Queue::new());
+            app.place = Some(String::from("write:~/proj  git:main"));
+            let head = header_of(&app);
+            for needle in ["write:~/proj", "git:main"] {
+                assert!(
+                    !span_is_loud(&app, &head, needle, needle),
+                    "{needle:?} must stay quiet: {head:?}"
+                );
+            }
+        }
+    }
+}
