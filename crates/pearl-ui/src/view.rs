@@ -1128,6 +1128,21 @@ fn lay_out(
         answer_at = lines.len();
         lines.push(Line::styled(String::from("answer"), style::strong()));
     }
+    // The one line the thinking is named by, above the answer and whether or
+    // not the thinking is open: a row that thought for a minute and wrote one
+    // sentence left nothing on the page to say what the round was doing, and
+    // the count on the rule (`+thinking, N lines`) told the human a door
+    // existed without saying what was behind it. The title is the last round's
+    // own first line, because that is the round whose words the answer came
+    // from; when the thinking is open the whole text follows and the title is
+    // its own first line again, so it is dropped there.
+    if !app.show_thinking
+        && let Some(title) = thought.as_deref().and_then(thought_title)
+    {
+        for piece in wrap(&format!("◇ {title}"), width) {
+            lines.push(Line::styled(piece, dim));
+        }
+    }
     let failed = node.is_some_and(|n| n.state == NodeState::Failed);
     let ink = if failed {
         style::strong()
@@ -1157,6 +1172,29 @@ fn lay_out(
         lines.push(end_of_report(width.max(1)));
     }
     (lines, settled.then_some(answer_at), thought_lines)
+}
+
+/// The one line the row's thinking is named by: the first line of the last
+/// thought written on it.
+///
+/// A round writes its title as one line, and a row that took several rounds
+/// holds them one per paragraph, so the last paragraph is the round the answer
+/// came from. A log from before titles were written holds the whole thought
+/// there, and its first line is the best name it has. Clipped to a single
+/// row's worth of words so one thought cannot become a paragraph of its own.
+fn thought_title(text: &str) -> Option<String> {
+    const TITLE_WORD: usize = 100;
+    let tail = text.rsplit("\n\n").find(|part| !part.trim().is_empty())?;
+    let line = tail.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let bare = line.trim_matches('*').trim();
+    let line = pearl_core::one_line(if bare.is_empty() { line } else { bare });
+    if line.is_empty() {
+        return None;
+    }
+    Some(match line.char_indices().nth(TITLE_WORD) {
+        Some((at, _)) => format!("{}…", line[..at].trim_end()),
+        None => line,
+    })
 }
 
 /// The mark that closes a settled report: a heavy rule with `END OF REPORT`

@@ -1256,3 +1256,44 @@ gwt! {
         );
     }
 }
+
+gwt! {
+    given "a row that thought across two rounds and then answered, with the thinking closed"
+    when "the report is laid out as a reader leaves it by default"
+    then "the last round's own title is drawn on one dim row above the answer, without opening the thinking" {
+        let queue = Queue::new();
+        let (id, _) = queue.append("bound the chain by its budget");
+        queue.start(id).unwrap();
+        queue.thought(id, "Settled the baseline first").unwrap();
+        queue.thought(id, "Just fmt. Run the linter again").unwrap();
+        queue.complete(id, "the chain is bounded now").unwrap();
+        let app = App::new(queue);
+        assert!(!app.show_thinking, "the thinking starts closed");
+        let rows: Vec<String> = pearl_ui::report_lines(&app, 80)
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect::<String>()
+            })
+            .collect();
+        let at = rows
+            .iter()
+            .position(|row| row.contains("Just fmt. Run the linter again"))
+            .unwrap_or_else(|| panic!("the title row was not drawn:\n{rows:#?}"));
+        assert!(
+            rows[at].starts_with("◇ "),
+            "the title is not marked on its row:\n{rows:#?}"
+        );
+        assert!(
+            !rows.iter().any(|row| row.contains("Settled the baseline first")),
+            "the earlier round's title was drawn instead of the last one:\n{rows:#?}"
+        );
+        let answer = rows
+            .iter()
+            .position(|row| row.contains("the chain is bounded now"))
+            .expect("the answer was not drawn");
+        assert!(at < answer, "the title sits below the answer it names:\n{rows:#?}");
+    }
+}
