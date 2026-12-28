@@ -13,6 +13,13 @@ optimizations. Runs were taken on macOS (Darwin 27.2.0 arm64, Apple M4 10-core,
 medians, not single readings; differences of a few points are within that drift,
 and the budgets in `config/ci.toml` are the gate.
 
+A figure's usual form is the median of three warm runs. When the host is too
+busy for that -- the load average above the core count, or one bench moving by
+more than half between runs -- the alternative is the median of alternating
+old and new runs of the two builds, and the entry gives both ranges. A change
+is believed from such runs only when the two ranges do not overlap; overlapping
+ranges are noise, and a budget is not tightened on them.
+
 ## Commands
 
 | Axis | Command |
