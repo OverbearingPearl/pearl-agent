@@ -18,7 +18,7 @@ HELP_EXTRA = help-extra
 lint: perf-budgets
 
 perf-budgets:
-	@python3 scripts/perf-budgets.py
+	@bash -euc 'source ci/lib/util.sh; ci_tools_bin "$$PWD/ci" >/dev/null; exec python3 scripts/perf-budgets.py'
 
 help-extra:
 	@echo "make perf-budgets      enforce the [perf] budgets on the last bench run (also in lint)"

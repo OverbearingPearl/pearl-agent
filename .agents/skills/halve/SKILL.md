@@ -193,6 +193,17 @@ departure answers a measured failure, not a fear.
 - Cache row layout, update incrementally, run clocks at whole seconds, redraw
   only what changed.
 - A keypress paints before anything else is done.
+- **Input is more than a cursor move.** A `j` through the list is one key of one
+  mode; the stall a person feels while the fleet runs is a keystroke in the
+  draft (edit, wide glyphs, a long word wrapped at the caret), a paste or a
+  burst of keys inside one frame, a scroll and a mouse wheel, and a resize. Read
+  the tail of each: a keystroke that only moves the cursor has no editor, no
+  layout and no draft write behind it, so a key-to-screen number from `j` alone
+  does not stand for typing.
+- **A burst drains in one frame, not one frame each.** Time N keys arriving
+  inside one frame: they coalesce into one redraw and the last key's key-to-
+  screen is the reading. Count the keys still pending and how long the queue
+  took to empty, so a backlog behind the fleet is a number, not a feeling.
 
 ### Concurrency
 
@@ -206,7 +217,10 @@ not throughput alone.
   wrote. Frame time and dropped frames at 8 lanes stay at the 1-lane reading.
 - **The keyboard never queues behind the fleet.** Key-to-screen latency is read
   at 8 lanes and reported as p99: a person typing while eight rows stream is
-  the case the target is for.
+  the case the target is for. Read it for the keys of §2 Smoothness -- a draft
+  keystroke, a paste burst, a scroll -- not for a cursor move alone, and read
+  the dropped frames beside it: a frame that never drew is the stall the p99
+  of a drawn frame hides.
 - **One shared cost, named.** The log append, the index, the git fact cache,
   the queue and the line-claims lock are each taken per row, per round or per
   frame; measure the wait on each at 8 lanes rather than guessing. Selection
