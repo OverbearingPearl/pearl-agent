@@ -7,8 +7,9 @@
 
 use crate::tokens::Meter;
 
-/// How many of the newest tool outputs a request carries whole.
-pub const KEEP_RESULTS: usize = 4;
+/// How many of the newest tool outputs a request carries whole: the default
+/// the knob starts from, so the fold and the settings agree.
+pub const KEEP_RESULTS: usize = 2;
 
 /// How many outputs the fold line takes at a time.
 pub const RESULT_STEP: usize = 8;

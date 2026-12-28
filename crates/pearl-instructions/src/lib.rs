@@ -24,7 +24,7 @@ const SKIP: &[&str] = &["target", "node_modules", "venv", "vendor"];
 /// few paragraphs, and a file larger than this is a document rather than a
 /// contract with the work.
 const MAX_FILES: usize = 8;
-const MAX_BYTES: usize = 8 * 1024;
+const MAX_BYTES: usize = 4 * 1024;
 /// The whole instruction block is capped too: eight files at the per-file cap
 /// would still be a long document on every request. Kept bodies are charged
 /// against this budget in the order they are said.

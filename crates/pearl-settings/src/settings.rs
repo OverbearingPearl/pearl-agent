@@ -22,9 +22,10 @@ pub use pearl_provider::Effort;
 pub const DEFAULT_WINDOW: u32 = 128_000;
 
 /// How many of the newest tool results a request carries whole before the
-/// older ones fold to stubs. Four keeps the work in hand while leaving older
-/// rounds cheap to re-send; a smaller number trades recall for wire weight.
-pub const DEFAULT_TTL: usize = 4;
+/// older ones fold to stubs. Two keeps the work in hand at half the tail a
+/// request re-sends every round; a result the model needs again is asked for
+/// by its handle rather than kept on the wire.
+pub const DEFAULT_TTL: usize = 2;
 
 /// How many work lines one launch drives at once. Two keeps the shared
 /// endpoint's prefix cache warm; more lines multiply the context each round

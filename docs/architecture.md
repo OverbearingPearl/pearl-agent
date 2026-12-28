@@ -434,7 +434,7 @@ end up outside what is on screen.
 
 The first line leads with the name and carries what the log is and where it
 stands: ` 𝗣𝗘𝗔𝗥𝗟⋮ deepseek/deepseek-chat(m|M)⋮ auto(e)⋮
-0k/128k ⅞ (w)⋮ plain(\\)⋮ write:~/proj⋮ ttl 4(t)⋮
+0k/128k ⅞ (w)⋮ plain(\\)⋮ write:~/proj⋮ ttl 2(t)⋮
 lanes 2(N)⋮ mem 14M`. The
 last line carries the keys, actions before motions. Both rows speak one
 punctuation: `⋮ ` (U+22EE, East Asian Neutral, with a trailing space) stands
@@ -1289,7 +1289,7 @@ the row that met it -- `window: the endpoint would not take 105.8k -- folding at
 force, and the difference is theirs to fix.
 
 A page covers from the first entry to a boundary the loop computes, not to the
-watermark: every tool output named by the live `ttl` knob (four by default)
+watermark: every tool output named by the live `ttl` knob (two by default)
 stays readable, backed up so an exchange -- a question and its answer, a call
 and its results -- is whole on one side of the cut. Nothing else is drawn from
 the fold point, and there is no second token budget for the tail: a smaller

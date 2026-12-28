@@ -13,10 +13,11 @@
 /// rewrites it.
 ///
 /// The number is the largest cap that keeps the working tail under the fold
-/// point: four kept results at 8k are 32k against a 48k fold at a 128k window.
-/// A measured night had 99.4% of tool outputs under 8k; at the old 1.5k bound
-/// 28% were cut and the model kept re-reading them.
-pub const OUTPUT_LIMIT: usize = 8_000;
+/// point: two kept results at 4k are 8k against a 48k fold at a 128k window.
+/// Halving the old 8k bound took the worst-case tail from 32k to 8k and the
+/// per-round wire with it; a result the model needs whole is paged by its tool
+/// (a read says which lines it left) rather than carried past this bound.
+pub const OUTPUT_LIMIT: usize = 4_000;
 
 /// Bound one tool result to `OUTPUT_LIMIT` characters, keeping head and tail.
 pub fn truncate_output(content: &str) -> String {

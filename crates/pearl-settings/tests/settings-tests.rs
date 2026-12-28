@@ -132,12 +132,12 @@ fn given_a_settings_when_it_is_described_then_the_line_names_what_is_in_force() 
 }
 
 #[rstest]
-fn given_defaults_when_ttl_is_read_then_four_results_ride_whole() {
+fn given_defaults_when_ttl_is_read_then_two_results_ride_whole() {
     let settings = Settings::new("m");
-    assert_eq!(pearl_settings::DEFAULT_TTL, 4);
-    assert_eq!(settings.ttl(), 4);
+    assert_eq!(pearl_settings::DEFAULT_TTL, 2);
+    assert_eq!(settings.ttl(), 2);
     assert!(
-        settings.describe().contains("ttl 4"),
+        settings.describe().contains("ttl 2"),
         "{}",
         settings.describe()
     );

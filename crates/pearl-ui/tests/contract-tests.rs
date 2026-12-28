@@ -504,7 +504,7 @@ mod ceiling {
         then "every knob reading stays quiet" {
             let app = App::new(Queue::new());
             let head = header_of(&app);
-            for needle in ["auto", "128k", "ttl 4", "lanes 2"] {
+            for needle in ["auto", "128k", "ttl 2", "lanes 2"] {
                 assert!(
                     !span_is_loud(&app, &head, needle, needle),
                     "{needle:?} is not at its ceiling and must stay quiet: {head:?}"
@@ -526,7 +526,7 @@ mod ceiling {
             );
             assert!(
                 !span_is_loud(&app, &head, "128k", "128k")
-                    && !span_is_loud(&app, &head, "ttl 4", "ttl 4")
+                    && !span_is_loud(&app, &head, "ttl 2", "ttl 2")
                     && !span_is_loud(&app, &head, "lanes 2", "lanes 2"),
                 "the other knobs must stay quiet beside a max effort: {head:?}"
             );
@@ -546,7 +546,7 @@ mod ceiling {
             );
             assert!(
                 !span_is_loud(&app, &head, "auto", "auto")
-                    && !span_is_loud(&app, &head, "ttl 4", "ttl 4")
+                    && !span_is_loud(&app, &head, "ttl 2", "ttl 2")
                     && !span_is_loud(&app, &head, "lanes 2", "lanes 2"),
                 "the other knobs must stay quiet beside the largest window: {head:?}"
             );
@@ -596,7 +596,7 @@ mod ceiling {
             assert!(
                 !span_is_loud(&app, &head, "auto", "auto")
                     && !span_is_loud(&app, &head, "128k", "128k")
-                    && !span_is_loud(&app, &head, "ttl 4", "ttl 4"),
+                    && !span_is_loud(&app, &head, "ttl 2", "ttl 2"),
                 "the other knobs must stay quiet beside the largest lane count: {head:?}"
             );
         }
