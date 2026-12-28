@@ -117,10 +117,7 @@ gwt! {
         q.start(parent).unwrap();
         q.complete(parent, "split into 1 submodule line").unwrap();
         q.focus_on(parent).unwrap();
-        let group = NodeId::new();
-        let (child, _) = q
-            .place_split(group, parent, tokenizer, "sync tokenizer with scanner")
-            .unwrap();
+        let child = q.fan_out(parent, &[tokenizer], "sync tokenizer with scanner")[0];
         assert_eq!(q.line_of(child), Some(tokenizer));
         let app = App::new(q);
         assert!(

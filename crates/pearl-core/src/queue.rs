@@ -574,6 +574,29 @@ enum Landing {
     Held,
 }
 
+/// Why a queued row is not being handed to a lane right now: the dispatch
+/// scan's own test, read out one reason at a time.
+///
+/// `Queue::wait_reason` answers with this, and the scan that hands out rows is
+/// that same answer with nothing claimed, so a reason shown to a human cannot
+/// disagree with what the runner does. One reason at a time, in the order the
+/// scan applies them: a row that is not queued is owed no turn, and a row whose
+/// parent has not started is not asked about its line yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitReason {
+    /// The row is not a queued one -- it has begun, settled, or is not in the
+    /// queue at all -- so no turn is owed it.
+    NotQueued,
+    /// The human holds the row: only a press lets it go.
+    Held,
+    /// The row was split off a parent row that has not started yet.
+    ParentQueued(NodeId),
+    /// The row merges a source line that still has a queued or running row.
+    SourceBusy(NodeId),
+    /// A lane holds the row's line; the row's own line is `Queue::line_of`.
+    LineBusy,
+}
+
 /// Where a fork is made from, as the human pointed at it. The three readings
 /// are the three places the cursor can rest: on the line's header, which is
 /// where the line itself started; on one of its rows, which is as far as the
@@ -757,6 +780,28 @@ impl<'a> ViewRows<'a> {
             return self.tree.lines.first().filter(|line| line.id == at);
         }
         self.line_by_id.get(&at).copied()
+    }
+
+    /// The lines a lane holds under this view: the line every running row
+    /// stands on. A list that reads the wait of every row in one pass reads
+    /// this once, rather than walking the tree once per row.
+    pub fn busy_lines(&self) -> Vec<Option<NodeId>> {
+        self.tree
+            .nodes
+            .values()
+            .filter(|node| node.state == NodeState::Running)
+            .map(|node| self.tree.line_of_node(node.id))
+            .collect()
+    }
+
+    /// Why the row with `id` is not runnable now, given the lines `busy` holds;
+    /// `None` means the next dispatch may take it.
+    ///
+    /// The criterion is `Tree::wait_reason` -- the dispatch scan's own -- read
+    /// without claiming anything or moving anything, so a phrase a surface
+    /// draws for a human cannot promise a turn the runner will not give.
+    pub fn wait_reason(&self, id: NodeId, busy: &[Option<NodeId>]) -> Option<WaitReason> {
+        self.tree.wait_reason(id, busy)
     }
 
     /// The default line id, or the first line when no default is recorded.
@@ -1372,6 +1417,30 @@ impl Queue {
     ) -> Result<(NodeId, Vec<Event>)> {
         let origin = self.tree().line_of_node(parent);
         self.place_split_from(group, parent, line, title, origin)
+    }
+
+    /// Fan one row out onto `lines` as a single dispatch batch. The batch
+    /// token is minted here, so a caller never assembles a group by hand; a
+    /// line that refuses the child (a workline, a line the work already left)
+    /// is left out of the answer, which holds the children the batch placed.
+    pub fn fan_out(
+        &self,
+        parent: NodeId,
+        lines: &[NodeId],
+        title: impl Into<String>,
+    ) -> Vec<NodeId> {
+        let title = title.into();
+        let group = NodeId::new();
+        let mut placed = Vec::with_capacity(lines.len());
+        for line in lines {
+            if let Ok((child, _)) = self.place_split(group, parent, *line, title.clone())
+                && child != parent
+                && !placed.contains(&child)
+            {
+                placed.push(child);
+            }
+        }
+        placed
     }
 
     /// The same placement with the batch's origin named by the caller: the
@@ -2876,6 +2945,14 @@ impl Queue {
     pub fn next_queued_except(&self, busy: &[Option<NodeId>]) -> Option<NodeId> {
         self.tree().next_queued_except(busy)
     }
+
+    /// Why the row with `id` is not runnable now, given the lines a lane holds;
+    /// `None` means the next dispatch may take it. Read-only: nothing is
+    /// claimed, nothing moves, and the answer is the criterion the dispatch
+    /// scan applies, so the two cannot drift apart.
+    pub fn wait_reason(&self, id: NodeId, busy: &[Option<NodeId>]) -> Option<WaitReason> {
+        self.tree().wait_reason(id, busy)
+    }
 }
 
 impl LineQueue for Queue {
@@ -3605,9 +3682,13 @@ impl Tree {
         self.place(Request::task(title), Position::Last, Landing::Free)
     }
 
-    fn line_idle(&self, line: NodeId) -> bool {
+    /// Whether a line has no row running and none queued that the human has not
+    /// held, with one row left out so a merge row sitting on its own source
+    /// line is not counted against itself.
+    fn line_idle_except(&self, line: NodeId, ignore: Option<NodeId>) -> bool {
         !self.nodes.values().any(|node| {
-            self.line_of_node(node.id) == Some(line)
+            Some(node.id) != ignore
+                && self.line_of_node(node.id) == Some(line)
                 && match node.state {
                     NodeState::Running => true,
                     NodeState::Queued => !node.held,
@@ -4696,7 +4777,10 @@ impl Tree {
     }
 
     fn next_queued(&self) -> Option<NodeId> {
-        self.order.iter().copied().find(|id| self.ready(*id))
+        self.order
+            .iter()
+            .copied()
+            .find(|id| self.waiting(*id, &|_| false).is_none())
     }
 
     fn next_queued_except(&self, busy: &[Option<NodeId>]) -> Option<NodeId> {
@@ -4707,42 +4791,51 @@ impl Tree {
         self.order
             .iter()
             .copied()
-            .find(|id| self.ready(*id) && !busy(self.line_of_node(*id)))
+            .find(|id| self.waiting(*id, &busy).is_none())
     }
 
-    fn ready(&self, id: NodeId) -> bool {
-        self.nodes.get(&id).is_some_and(|node| {
-            node.state == NodeState::Queued
-                && !node.held
-                // A child fanned out from a parent that has not started yet
-                // waits for the parent's turn: the split is the parent's
-                // answer, so the child must never run before the parent does.
-                // A parent that is running, settled or gone lets the child go.
-                && node.split_from.is_none_or(|parent| {
-                    !self
-                        .nodes
-                        .get(&parent)
-                        .is_some_and(|p| p.state == NodeState::Queued)
-                })
-                && node.merge_of.is_none_or(|source| {
-                    // Normally the merge row lives on the default line and the
-                    // source is another line; wait until that line has no
-                    // queued or running row. When both are the same line (a
-                    // test or a one-line queue), its own row must not count.
-                    if self.line_of_node(id) == Some(source) {
-                        !self.nodes.values().any(|other| {
-                            other.id != id
-                                && self.line_of_node(other.id) == Some(source)
-                                && match other.state {
-                                    NodeState::Running => true,
-                                    NodeState::Queued => !other.held,
-                                    _ => false,
-                                }
-                        })
-                    } else {
-                        self.line_idle(source)
-                    }
-                })
-        })
+    /// Why a row is not runnable now, or `None` when it is. Every reader of the
+    /// dispatch criterion comes through here: the scan that hands a row to a
+    /// lane and the reason a surface shows the human, so the two cannot
+    /// disagree about a row.
+    fn wait_reason(&self, id: NodeId, busy: &[Option<NodeId>]) -> Option<WaitReason> {
+        self.waiting(id, &|line| busy.contains(&line))
+    }
+
+    fn waiting(&self, id: NodeId, busy: &impl Fn(Option<NodeId>) -> bool) -> Option<WaitReason> {
+        let Some(node) = self.nodes.get(&id) else {
+            return Some(WaitReason::NotQueued);
+        };
+        if node.state != NodeState::Queued {
+            return Some(WaitReason::NotQueued);
+        }
+        if node.held {
+            return Some(WaitReason::Held);
+        }
+        // A child fanned out from a parent that has not started yet waits for
+        // the parent's turn: the split is the parent's answer, so the child
+        // must never run before the parent does. A parent that is running,
+        // settled or gone lets the child go.
+        if let Some(parent) = node.split_from
+            && self
+                .nodes
+                .get(&parent)
+                .is_some_and(|p| p.state == NodeState::Queued)
+        {
+            return Some(WaitReason::ParentQueued(parent));
+        }
+        // Normally the merge row lives on the default line and the source is
+        // another line; wait until that line has no queued or running row.
+        // When both are the same line (a test or a one-line queue), its own
+        // row must not count.
+        if let Some(source) = node.merge_of
+            && !self.line_idle_except(source, Some(id))
+        {
+            return Some(WaitReason::SourceBusy(source));
+        }
+        if busy(self.line_of_node(id)) {
+            return Some(WaitReason::LineBusy);
+        }
+        None
     }
 }

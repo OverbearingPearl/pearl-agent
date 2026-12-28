@@ -1318,6 +1318,7 @@ pub fn list_rows(queue: &Queue, width: usize) -> Vec<String> {
 /// clones no node out of the queue.
 fn list_rows_in(view: &ViewRows, width: usize, money: Money<'_>) -> Vec<RowView> {
     let focus = view.focus();
+    let busy = view.busy_lines();
     view.nodes()
         .map(|node| {
             let on_baseline = view.line_of(node).is_some_and(|line| line.is_baseline());
@@ -1331,9 +1332,24 @@ fn list_rows_in(view: &ViewRows, width: usize, money: Money<'_>) -> Vec<RowView>
                 money(node).as_deref(),
                 on_baseline,
                 landed,
+                wait_note(view.wait_reason(node.id, &busy)),
             )
         })
         .collect()
+}
+
+/// The words a row wears when the dispatch scan will not take it yet, or
+/// nothing when it is ready. The reason is `Queue::wait_reason`'s own, so a
+/// phrase drawn here cannot promise a turn the runner will not give; the
+/// wording is this surface's, and the reason decides which sentence it is.
+fn wait_note(reason: Option<pearl_core::WaitReason>) -> &'static str {
+    match reason {
+        None | Some(pearl_core::WaitReason::NotQueued) => "",
+        Some(pearl_core::WaitReason::Held) => "",
+        Some(pearl_core::WaitReason::ParentQueued(_)) => "waiting on its parent",
+        Some(pearl_core::WaitReason::SourceBusy(_)) => "waiting on the source line",
+        Some(pearl_core::WaitReason::LineBusy) => "line is busy",
+    }
 }
 
 /// What the list says about one task's money, or nothing when no card can
@@ -1381,6 +1397,10 @@ pub struct Listed {
     /// Done merge row. A merge landing moves that row and nothing else in the
     /// tree, so the fast path has to compare this itself.
     merged: Vec<bool>,
+    /// Per-row wait phrase: the words the row wears when the dispatch scan
+    /// will not take it yet. A line being held or released moves this row
+    /// without writing the row itself, so the fast path compares it itself.
+    waits: Vec<&'static str>,
     text: std::cell::RefCell<Option<std::sync::Arc<String>>>,
     /// The rate snapshot and the selected house/model fallback the rows were
     /// priced against. A row key folds these, and the fast path checks them,
@@ -1428,6 +1448,7 @@ fn row_key(
     node: &pearl_core::Node,
     width: usize,
     focus: Option<pearl_core::NodeId>,
+    wait: &str,
     price_key: (u64, &str, &str),
 ) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
@@ -1452,6 +1473,7 @@ fn row_key(
         ],
     );
     hash = fold(hash, node.title.as_bytes());
+    hash = fold(hash, wait.as_bytes());
     if let Some(line) = view.line_of(node) {
         hash = fold_id(hash, line.id);
         hash = fold(hash, line.name.as_bytes());
@@ -1542,6 +1564,7 @@ fn shown(app: &App, width: usize) -> Shown {
         versions,
         clocks,
         merged,
+        waits,
         rows,
         focus_row,
         focus_line,
@@ -1551,12 +1574,14 @@ fn shown(app: &App, width: usize) -> Shown {
     ) = queue.with_view_rows(|view| {
         let focus = view.focus_in(scope);
         let focus_line = view.focus_line_in(scope);
+        let busy = view.busy_lines();
         let nodes_len = view.len();
         let mut ids = Vec::with_capacity(nodes_len);
         let mut keys = Vec::with_capacity(nodes_len);
         let mut versions = Vec::with_capacity(nodes_len);
         let mut clocks = Vec::with_capacity(nodes_len);
         let mut merged = Vec::with_capacity(nodes_len);
+        let mut waits: Vec<&'static str> = Vec::with_capacity(nodes_len);
         let mut rows: Vec<std::sync::Arc<DrawnRow>> = Vec::with_capacity(nodes_len);
         let mut line_stats: std::collections::HashMap<
             pearl_core::NodeId,
@@ -1576,6 +1601,7 @@ fn shown(app: &App, width: usize) -> Shown {
             } else {
                 0
             };
+            let note = wait_note(view.wait_reason(node.id, &busy));
             // Fast path: the same row, untouched since its last write, and
             // with the same focus and running second. No hashing, no build.
             let cached = reusable.and_then(|listed| {
@@ -1584,6 +1610,7 @@ fn shown(app: &App, width: usize) -> Shown {
                     && listed.versions.get(at) == Some(&node.list_version)
                     && listed.clocks.get(at) == Some(&worked_secs)
                     && listed.merged.get(at) == Some(&landed)
+                    && listed.waits.get(at) == Some(&note)
                     && old.focused == at_focus)
                     .then(|| (listed.keys[at], std::sync::Arc::clone(old)))
             });
@@ -1599,6 +1626,7 @@ fn shown(app: &App, width: usize) -> Shown {
                         node,
                         width,
                         focus,
+                        note,
                         (cards_epoch, &ctx.house, &ctx.model),
                     );
                     let kept = reusable.and_then(|listed| {
@@ -1620,6 +1648,7 @@ fn shown(app: &App, width: usize) -> Shown {
                                 width,
                                 focus,
                                 money.as_deref(),
+                                note,
                             ))
                         }),
                     )
@@ -1645,6 +1674,7 @@ fn shown(app: &App, width: usize) -> Shown {
             versions.push(node.list_version);
             clocks.push(worked_secs);
             merged.push(landed);
+            waits.push(note);
             rows.push(drawn);
         }
         let lines = view.lines();
@@ -1655,6 +1685,7 @@ fn shown(app: &App, width: usize) -> Shown {
             versions,
             clocks,
             merged,
+            waits,
             rows,
             focus_row,
             focus_line,
@@ -1677,6 +1708,7 @@ fn shown(app: &App, width: usize) -> Shown {
         versions,
         clocks,
         merged,
+        waits,
         rows: std::sync::Arc::clone(&rows),
         text: std::cell::RefCell::new(None),
         cards_epoch,
@@ -1734,12 +1766,13 @@ fn drawn_row(
     width: usize,
     focus: Option<pearl_core::NodeId>,
     money: Option<&str>,
+    wait: &str,
 ) -> DrawnRow {
     let on_baseline = view.line_of(node).is_some_and(|line| line.is_baseline());
     let landed = view
         .line_of(node)
         .is_some_and(|line| view.merged_line(line.id));
-    let row = row_view(node, width, focus, money, on_baseline, landed);
+    let row = row_view(node, width, focus, money, on_baseline, landed, wait);
     let at_focus = Some(node.id) == focus;
     let base = if at_focus {
         crate::style::cursor()
@@ -1809,6 +1842,7 @@ fn row_view(
     money: Option<&str>,
     on_baseline: bool,
     landed: bool,
+    wait: &str,
 ) -> RowView {
     // The cursor cell is the only mark gutter: there is no `*` column, and
     // the cursor keeps column 0 whether it stands on a line header or on a
@@ -1830,6 +1864,9 @@ fn row_view(
     };
     let room = width.saturating_sub(2 + crate::fit::width_of(&head_of_row));
     let mut tail = String::new();
+    if !wait.is_empty() {
+        tail.push_str(wait);
+    }
     if !node.steering.is_empty() {
         tail.push_str(&format!("  {} to read", node.steering.len()));
     }

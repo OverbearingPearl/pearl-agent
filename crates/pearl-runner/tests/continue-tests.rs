@@ -802,15 +802,11 @@ async fn given_an_aggressive_chain_with_a_heavily_billed_dispatch_batch_when_its
         .unwrap();
     a.queue.start(parent).unwrap();
     a.queue.complete(parent, "split into 2 lines").unwrap();
-    let group = pearl_core::NodeId::new();
-    let (first, _) = a
+    let mut children = a
         .queue
-        .place_split(group, parent, tokenizer, "sync tokenizer with parser")
-        .unwrap();
-    let (second, _) = a
-        .queue
-        .place_split(group, parent, parser, "sync tokenizer with parser")
-        .unwrap();
+        .fan_out(parent, &[tokenizer, parser], "sync tokenizer with parser");
+    let second = children.pop().unwrap();
+    let first = children.pop().unwrap();
     for member in [first, second] {
         a.queue.start(member).unwrap();
         a.queue.complete(member, "settled").unwrap();

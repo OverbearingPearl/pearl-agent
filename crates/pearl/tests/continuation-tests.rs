@@ -16,13 +16,9 @@ fn settled_fan_out() -> (Queue, NodeId) {
     let (parent, _) = q.append("sync tokenizer with parser");
     q.start(parent).unwrap();
     q.complete(parent, "split into 2 lines").unwrap();
-    let group = NodeId::new();
-    let (a, _) = q
-        .place_split(group, parent, tokenizer, "sync tokenizer with parser")
-        .unwrap();
-    let (b, _) = q
-        .place_split(group, parent, parser, "sync tokenizer with parser")
-        .unwrap();
+    let mut children = q.fan_out(parent, &[tokenizer, parser], "sync tokenizer with parser");
+    let b = children.pop().unwrap();
+    let a = children.pop().unwrap();
     q.start(a).unwrap();
     q.complete(a, "settled").unwrap();
     q.start(b).unwrap();
