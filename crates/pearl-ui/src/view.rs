@@ -693,9 +693,21 @@ pub struct Laid {
     /// The row the answer begins on, once the task has settled: the window
     /// rests there rather than at the bottom of a long answer.
     answer: Option<usize>,
-    /// How many lines the focused task's thinking has, when it has any. Kept
-    /// here so the report title needs no second lock of the queue.
+    /// What the report title has to say about what is folded away on the
+    /// page: how many lines the thinking has and how many rounds carry a
+    /// bill. Kept here so the report title needs no second lock of the queue.
+    doors: Doors,
+}
+
+/// What `T` has a door on in this task's report: the thinking's lines, when
+/// the node has any, and how many rounds were billed. A task that thought for
+/// nobody and spent nothing has neither, and its title names no door.
+#[derive(Debug, Clone, Copy, Default)]
+struct Doors {
+    /// How many lines the focused task's thinking has, when it has any.
     thought_lines: Option<usize>,
+    /// How many rounds carry a bill, the rows the round detail stands under.
+    rounds: usize,
 }
 
 /// Fold one reading into a digest. FNV-1a: no allocation, and a collision
@@ -931,7 +943,7 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
             if let Some(kept) = kept_laid(app, digest) {
                 return kept;
             }
-            let (lines, answer, thought_lines) = lay_out(
+            let (lines, answer, doors) = lay_out(
                 app,
                 node,
                 focused_line,
@@ -946,7 +958,7 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
                     digest,
                     lines: std::sync::Arc::clone(&lines),
                     answer,
-                    thought_lines,
+                    doors,
                 },
             );
             lines
@@ -1072,10 +1084,13 @@ fn lay_out(
     focused_line_is_default: bool,
     width: usize,
     ctx: &crate::app::PriceContext,
-) -> (Vec<Line<'static>>, Option<usize>, Option<usize>) {
-    let thought_lines = node
-        .and_then(|n| n.reasoning.as_deref())
-        .map(|text| text.lines().count());
+) -> (Vec<Line<'static>>, Option<usize>, Doors) {
+    let doors = Doors {
+        thought_lines: node
+            .and_then(|n| n.reasoning.as_deref())
+            .map(|text| text.lines().count()),
+        rounds: node.map_or(0, |n| n.bills.len()),
+    };
     let thought = node.and_then(|n| n.reasoning.clone());
     let (said, left, moves) = match node.and_then(|n| n.result.as_deref()) {
         Some(result) => {
@@ -1293,7 +1308,35 @@ fn lay_out(
         lines.push(Line::default());
         lines.push(end_of_report(width.max(1)));
     }
-    (lines, settled.then_some(answer_at), thought_lines)
+    (lines, settled.then_some(answer_at), doors)
+}
+
+/// The report's title: the pane's name, then what `T` has open or folded
+/// away on this task. The thinking speaks of its lines only when the node has
+/// any; the round detail speaks only when a round was billed, so a task that
+/// spent nothing never advertises a door that opens on nothing. Both parts
+/// join in one pair of parentheses: `report (thinking open, +rounds)`.
+fn report_title(doors: Doors, show_thinking: bool, show_rounds: bool) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(lines) = doors.thought_lines {
+        parts.push(if show_thinking {
+            String::from("thinking open")
+        } else {
+            format!("+thinking, {lines} lines")
+        });
+    }
+    if doors.rounds > 0 {
+        parts.push(if show_rounds {
+            String::from("rounds open")
+        } else {
+            String::from("+rounds")
+        });
+    }
+    if parts.is_empty() {
+        format!("{RULE_STUB}report ")
+    } else {
+        format!("{RULE_STUB}report ({}) ", parts.join(", "))
+    }
 }
 
 /// The one line the row's thinking is named by: the first line of the last
@@ -1374,25 +1417,18 @@ fn render_report(app: &App, frame: &mut Frame, area: Rect) {
     let pane = Region::new(area).border(Insets::new(0, 0, 1, 0));
     let inner = pane.content();
     let lines = report_lines(app, pane.width());
-    let thought_lines = app
+    let doors = app
         .report
         .borrow()
         .as_ref()
-        .and_then(|laid| laid.thought_lines);
+        .map_or_else(Doors::default, |laid| laid.doors);
     app.report_len.set(lines.len());
     let page = (inner.height as usize).max(1);
     app.report_page.set(page);
     let start = report_offset(app, page, lines.len());
     let end = (start + page).min(lines.len());
     let back = lines.len().saturating_sub(end);
-    let mut title = format!("{RULE_STUB}report ");
-    if let Some(lines) = thought_lines {
-        title = if app.show_thinking {
-            format!("{RULE_STUB}report (thinking open) ")
-        } else {
-            format!("{RULE_STUB}report (+thinking, {lines} lines) ")
-        };
-    }
+    let mut title = report_title(doors, app.show_thinking, app.show_rounds);
     if back > 0 {
         title = format!("{title}(+{back} newer) ");
     }

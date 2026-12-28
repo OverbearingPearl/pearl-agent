@@ -103,3 +103,38 @@ gwt! {
         );
     }
 }
+
+gwt! {
+    given "a billed run that wrote no thinking, whose round detail is folded away"
+    when "the human presses T and then presses T again"
+    then "the report's rule names the rounds door, open while the detail is laid under its line and closed again" {
+        let (queue, id) = billed_run();
+        queue.focus_on(id).unwrap();
+        let mut app = App::new(queue)
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"));
+
+        let folded = pearl_ui::snapshot(&app, 100, 30).frame;
+        assert!(
+            folded.contains("report (+rounds)"),
+            "the rule did not name the closed rounds door:\n{folded}"
+        );
+        assert!(
+            !folded.contains("thinking"),
+            "a run that wrote no thinking named a thinking door:\n{folded}"
+        );
+
+        app.handle_key(key(KeyCode::Char('T')));
+        let open = pearl_ui::snapshot(&app, 100, 30).frame;
+        assert!(
+            open.contains("report (rounds open)"),
+            "the rule did not name the open rounds door:\n{open}"
+        );
+
+        app.handle_key(key(KeyCode::Char('T')));
+        let back = pearl_ui::snapshot(&app, 100, 30).frame;
+        assert!(
+            back.contains("report (+rounds)"),
+            "the rule did not close the rounds door again:\n{back}"
+        );
+    }
+}
