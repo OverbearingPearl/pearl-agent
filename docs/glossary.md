@@ -504,6 +504,18 @@ A worker slot in the fleet. The launch starts enough workers for the ceiling
 at once. A lane claims a free line, so effective parallelism follows ready
 lines rather than a fixed count.
 
+### Wait reason
+
+Why a queued row is not running right now, as one word: its line is claimed by
+another lane, its parent row on a split is still queued, or the source line of a
+merge is not yet idle. One test answers it -- `Tree::waiting` in `pearl-core` is
+the only judge, and `Queue::wait_reason` reads it out for a row against the busy
+lines; the dispatch scan (`Tree::next_queued`) takes a row exactly when that
+same test returns nothing, so the order the runner picks and what the surface is
+told can never disagree. The phrases a row's tail carries are `line is busy`,
+`waiting on its parent` and `waiting on the source line`. Changing the test
+changes both the dispatch order and the screen, in one place.
+
 ### Work line
 
 A first-class line the runner hands out one row at a time: two required pieces
