@@ -56,21 +56,18 @@ pub fn same_repo(a: &str, b: &str) -> bool {
     }
 }
 
-/// How many continuations one ping-pong chain may open. The loop stops on the
-/// model's own judgement (a continuation with no `next` move) long before this;
-/// the cap is the backstop for a chain that keeps asking for another round, so
-/// an unattended ping-pong cannot spend without end. Reaching it leaves the
-/// members tombstoned and says so on the anchor row.
-pub const DISPATCH_ROUNDS: u32 = 8;
-
-/// How many uplink tokens one ping-pong chain may bill before the coordinator
-/// stops opening continuations. Rounds alone do not bound the bill: a
-/// continuation carries its line's history and the batch's member rows under
-/// it, so the same round costs more the deeper the chain runs. The budget is
-/// read off the rows the chain already left -- the `opened_after` walk from
-/// the anchor plus the settled members off that walk -- so it needs no extra
-/// bookkeeping and a reopened queue measures the same chain again.
-pub const DISPATCH_CHAIN_UP: u64 = 2_000_000;
+/// A stable identity for a piece of work named by a row title: runs of
+/// whitespace collapse to one space, surrounding space is dropped, and ASCII
+/// letters are lowercased. Structural guards compare this instead of exact
+/// strings, so a dispatch cannot carry the same work round a loop under a
+/// different case or spacing.
+pub fn canonical_work(title: &str) -> String {
+    title
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
+}
 
 /// The external key that makes one dispatch batch's continuation idempotent.
 fn dispatch_continuation_key(group: NodeId) -> String {
@@ -78,26 +75,25 @@ fn dispatch_continuation_key(group: NodeId) -> String {
 }
 
 /// The user-facing title of an automatic continuation. Its job is to tell the
-/// model what just finished, which submodule lines ran, and how a further
-/// round is asked for, without changing the static ground prefix every request
-/// shares. Naming the lines matters: the continuation is the only place the
-/// model learns which submodules took part, and a `next` move only fans out
-/// again when it names them.
+/// model what just finished, which lines ran, and how a further round is asked
+/// for, without changing the static ground prefix every request shares. Naming
+/// the lines matters: the continuation is the only place the model learns which
+/// lines took part, and a `next` move only fans out again when it names them.
 fn continuation_title(base: &str, lines: &[String]) -> String {
     const ROOM: usize = 140;
     let base = crate::one_line(base);
     let head: String = base.chars().take(ROOM).collect();
     let head = head.trim();
     let ran = if lines.is_empty() {
-        String::from("the submodule rows")
+        String::from("the dispatched rows")
     } else {
-        format!("the {} submodule rows", lines.join(", "))
+        format!("the {} dispatched rows", lines.join(", "))
     };
-    // The boundary is named in the row itself: a continuation stands on the
-    // line that dispatched and the sandbox refuses a write inside a submodule
-    // there. Left to a base title that says "change the submodule", a row
-    // spent rounds on refusals; the continuation says what it may do instead.
-    const ASK: &str = "Review their results and carry the task forward on this line: read the submodule rows and commit the pointers here, do not write inside a submodule, and end with a next block naming any submodule needed for another round.";
+    // The boundary is named in the row itself: the continuation stands on the
+    // line that dispatched and a write into another line's checkout is refused
+    // there. Left to a base title that names another repository, a row spent
+    // rounds on refusals; the continuation says what it may do instead.
+    const ASK: &str = "Review their results and carry the task forward on this line: read the dispatched rows and commit the pointers here, do not write inside another line's checkout, and end with a next block naming any line needed for another round.";
     if head.is_empty() {
         format!("Continue after {ran} settled. {ASK}")
     } else {
@@ -148,8 +144,8 @@ pub enum QueueError {
     SameLine(NodeId),
     #[error("oneshot row {0} settles inside its own row and dispatches nothing")]
     Oneshot(NodeId),
-    #[error("line {0} is a workline; a dispatch lands only on a baseline")]
-    NotBaseline(NodeId),
+    #[error("line {0} is a workline; a dispatch never lands on a workline")]
+    WorklineTarget(NodeId),
 }
 
 type Result<T> = std::result::Result<T, QueueError>;
@@ -1015,17 +1011,19 @@ impl Queue {
         Ok(())
     }
 
-    /// Move one row onto a submodule baseline and remember that the move was
-    /// dispatched from `origin`, the line the row stood on (a baseline or a
-    /// workline). The target must be a baseline: a dispatch never lands on a
-    /// workline (ADR 190). The row is its own dispatch batch, so once it
-    /// settles the origin line can open one continuation after it. A fresh
-    /// batch token is minted each time: a retried route never joins the
-    /// previous batch.
+    /// Move one row onto a baseline and remember that the move was dispatched
+    /// from `origin`, the line the row stood on (a baseline or a workline).
+    /// Only a workline is ever refused as a target: every baseline-to-baseline
+    /// move, a workline's move outward and a cross-repository move are allowed.
+    /// A dispatch onto the line the row already stands on, or back onto a line
+    /// this work has already visited, is a structural no-op: it returns the
+    /// row's current batch token (or a fresh one) without re-tagging,
+    /// reordering or opening a second continuation. The row is its own
+    /// dispatch batch, so
+    /// once it settles the origin line opens one continuation after it.
     pub fn dispatch_to_line(&self, id: NodeId, line: NodeId, origin: NodeId) -> Result<NodeId> {
-        let group = NodeId::new();
         let mut tree = self.tree();
-        {
+        let current = {
             let read: &Tree = &tree;
             if !read.lines.iter().any(|held| held.id == line) {
                 return Err(QueueError::Unknown(line));
@@ -1039,34 +1037,44 @@ impl Queue {
                 .find(|held| held.id == line)
                 .ok_or(QueueError::Unknown(line))?;
             if !target.is_baseline() {
-                return Err(QueueError::NotBaseline(line));
+                return Err(QueueError::WorklineTarget(line));
             }
-            read.node(id)?;
-            // A row never dispatches to the line it already stands on, nor to
-            // the line that dispatches it: that is not a move but a round the
-            // dispatcher would owe itself, so the move is refused rather than
-            // re-tagging the row and waking a ping-pong that changed nothing.
-            if read.line_of_node(id) == Some(line) || line == origin {
-                return Err(QueueError::SameLine(id));
-            }
-            if read.node(id)?.oneshot.is_some() {
+            let node = read.node(id)?;
+            if node.oneshot.is_some() {
                 return Err(QueueError::Oneshot(id));
             }
-        }
+            let current = read.line_of_node(id);
+            // Same line or a line this work already left: nothing to do. A
+            // dispatch is a move, not a round the row owes itself.
+            if current == Some(line) || node.dispatch_lineage.contains(&line) {
+                return Ok(node.dispatch_group.unwrap_or_else(NodeId::new));
+            }
+            current
+        };
+        let group = NodeId::new();
         let node = tree.node_mut(id)?;
+        let mut lineage = node.dispatch_lineage.clone();
+        for at in [current, Some(origin), Some(line)].into_iter().flatten() {
+            if !lineage.contains(&at) {
+                lineage.push(at);
+            }
+        }
         node.line = Some(line);
         node.dispatch_group = Some(group);
         node.dispatch_origin = Some(origin);
         node.dispatch_continuation = false;
         node.dispatch_continued = false;
         node.dispatch_expected = 1;
+        node.dispatch_lineage = lineage;
+        Tree::mark_node_changed(node);
         tree.place_on_line_tail(id, line);
         Ok(group)
     }
 
     /// Place a row fanned out from `parent` on another line, as one member of
-    /// `group`. The target must be a baseline: a dispatch never lands on a
-    /// workline (ADR 190).
+    /// `group`. Only a workline is refused as a target. A batch that already
+    /// placed the same work on this line, or a target the work already visited
+    /// in its chain, is a structural no-op rather than a duplicate row.
     pub fn place_split(
         &self,
         group: NodeId,
@@ -1080,7 +1088,8 @@ impl Queue {
 
     /// The same placement with the batch's origin named by the caller: the
     /// continuation the settled batch is owed lands on that line, so a
-    /// workline or submodule baseline that dispatched gets its own round back.
+    /// workline or another repository's line that dispatched gets its own
+    /// round back.
     pub fn place_split_from(
         &self,
         group: NodeId,
@@ -1089,6 +1098,7 @@ impl Queue {
         title: impl Into<String>,
         origin: Option<NodeId>,
     ) -> Result<(NodeId, Vec<Event>)> {
+        let title = title.into();
         if let Some(node) = self
             .tree()
             .nodes
@@ -1098,24 +1108,54 @@ impl Queue {
             return Err(QueueError::Oneshot(node.id));
         }
         let mut tree = self.tree();
-        {
+        let (parent_line, parent_lineage) = {
             let target = tree
                 .lines
                 .iter()
                 .find(|held| held.id == line)
                 .ok_or(QueueError::Unknown(line))?;
             if !target.is_baseline() {
-                return Err(QueueError::NotBaseline(line));
+                return Err(QueueError::WorklineTarget(line));
             }
-        }
-        let request = Request::task(title).with_line(line);
+            let parent_node = tree.node(parent)?;
+            (
+                tree.line_of_node(parent),
+                parent_node.dispatch_lineage.clone(),
+            )
+        };
         // A child whose origin is the line it lands on never left that line:
         // it carries no dispatch batch and cannot wake a ping-pong round. It
         // keeps `split_from` so the text still never fans out a second time.
-        // The test is on the origin, not the parent's line: a submodule
-        // baseline fanning out names the default baseline as origin, so its
-        // own copy still belongs to the round that hands work back to default.
         let same_line = origin == Some(line);
+        // Structural idempotency: a retried fan-out that already placed this
+        // same work on this line returns the existing child instead of a
+        // duplicate copy.
+        let wanted = canonical_work(&title);
+        if !wanted.is_empty() {
+            let existing = tree.order.iter().copied().find(|id| {
+                tree.nodes.get(id).is_some_and(|node| {
+                    node.id != parent
+                        && (node.split_from == Some(parent) || node.dispatch_group == Some(group))
+                        && node.line == Some(line)
+                        && canonical_work(&node.title) == wanted
+                })
+            });
+            if let Some(id) = existing {
+                return Ok((id, Vec::new()));
+            }
+        }
+        // The same work must not visit a line its chain already left. A new
+        // work title starts with an empty lineage and may go anywhere.
+        if !same_line && parent_lineage.contains(&line) {
+            return Ok((parent, Vec::new()));
+        }
+        let mut lineage = parent_lineage;
+        for at in [parent_line, origin, Some(line)].into_iter().flatten() {
+            if !lineage.contains(&at) {
+                lineage.push(at);
+            }
+        }
+        let request = Request::task(title).with_line(line);
         // Place and tag under one lock: another lane must never observe the
         // child queued before it carries its dispatch batch.
         let (id, events) = tree.place(request, Position::Last, Landing::Free)?;
@@ -1127,6 +1167,7 @@ impl Queue {
             .unwrap_or(0);
         if let Some(node) = tree.nodes.get_mut(&id) {
             node.split_from = Some(parent);
+            node.dispatch_lineage = lineage;
             if !same_line {
                 node.dispatch_group = Some(group);
                 node.dispatch_origin = origin;
@@ -1317,6 +1358,47 @@ impl Queue {
             .collect()
     }
 
+    /// Whether `title` names work this row's dispatch chain already contains.
+    /// The chain walks `opened_after` and `split_from` ancestors and every
+    /// member of a batch any of them touched, with a visited set so a malformed
+    /// chain terminates structurally rather than by a count.
+    pub fn work_in_chain(&self, row: NodeId, title: &str) -> bool {
+        let wanted = canonical_work(title);
+        if wanted.is_empty() {
+            return false;
+        }
+        let tree = self.tree();
+        tree.chain_rows(row).into_iter().any(|id| {
+            tree.nodes
+                .get(&id)
+                .is_some_and(|node| canonical_work(&node.title) == wanted)
+        })
+    }
+
+    /// Whether the same work already has a row on `line` inside this chain.
+    /// The routing guard skips that line instead of dispatching a duplicate.
+    pub fn work_in_chain_on_line(&self, row: NodeId, title: &str, line: NodeId) -> bool {
+        let wanted = canonical_work(title);
+        if wanted.is_empty() {
+            return false;
+        }
+        let tree = self.tree();
+        tree.chain_rows(row).into_iter().any(|id| {
+            tree.nodes.get(&id).is_some_and(|node| {
+                node.line == Some(line) && canonical_work(&node.title) == wanted
+            })
+        })
+    }
+
+    /// Whether this row's work has already stood on `line`. A dispatch back
+    /// there would be a cycle of the same work, so it is not routed.
+    pub fn line_in_lineage(&self, row: NodeId, line: NodeId) -> bool {
+        self.tree()
+            .nodes
+            .get(&row)
+            .is_some_and(|node| node.dispatch_lineage.contains(&line))
+    }
+
     /// Open the one continuation the origin line owes after a dispatch batch
     /// settled. A batch is ready when every member is settled and they all
     /// name the same origin; unrelated work queued or running on a member's
@@ -1502,7 +1584,10 @@ impl Queue {
         }
     }
 
-    /// Open the row after a row, on the same line.
+    /// Open the row after a row, on the same line. The new row is a fresh
+    /// work item: its dispatch lineage starts empty, so a genuinely new next
+    /// move may route to a line an earlier round used. The runner's structural
+    /// duplicate guard keeps the same title from being opened again.
     pub fn continue_after(
         &self,
         row: NodeId,
@@ -1531,9 +1616,11 @@ impl Queue {
         if let Some(node) = self.tree().list_mut(id) {
             node.opened_after = Some(row);
             // The `next` move of a continuation or a hard-limit row stays in
-            // the same ping-pong chain; counting the round here is what lets
-            // the cap see a chain that never stops asking for another round.
+            // the same dispatch chain; counting the round here is bookkeeping
+            // for the surface. The row itself is fresh work, so it carries no
+            // lineage and no batch token.
             node.dispatch_round = round;
+            node.dispatch_lineage.clear();
         }
         Ok((id, events))
     }
@@ -2955,55 +3042,16 @@ impl Tree {
                 continue;
             }
 
-            // One more round than the chain has already run. The loop stops on
-            // the model's own judgement first; the cap is the backstop that
-            // keeps a chain which keeps asking for another round from running
-            // unattended without end.
+            // One more round than the chain has already run, kept for the
+            // surface's round accounting. Structural duplicate prevention in
+            // the runner and the row lineage are what stop a loop; there is no
+            // numeric cap here to trip a healthy collaboration.
             let round = members
                 .iter()
                 .filter_map(|id| self.nodes.get(id).map(|node| node.dispatch_round))
                 .max()
                 .unwrap_or(0)
                 .saturating_add(1);
-            let anchor_id = members
-                .iter()
-                .filter_map(|id| self.nodes.get(id).and_then(|node| node.split_from))
-                .find(|parent| self.nodes.contains_key(parent))
-                .or_else(|| members.first().copied());
-            if round > DISPATCH_ROUNDS {
-                if let Some(at) = anchor_id {
-                    let text = format!(
-                        "ping-pong stopped after {DISPATCH_ROUNDS} rounds; the batch's continuation did not open"
-                    );
-                    let _ = self.notice_at(at, "", 0, text, true);
-                }
-                for id in members {
-                    if let Some(node) = self.nodes.get_mut(&id) {
-                        node.dispatch_continued = true;
-                        Tree::mark_node_changed(node);
-                    }
-                }
-                self.mark_list_changed();
-                continue;
-            }
-            if let Some(at) = anchor_id {
-                let spent = self.dispatch_chain_up(at, &members);
-                if spent >= DISPATCH_CHAIN_UP {
-                    let text = format!(
-                        "ping-pong stopped: the chain has billed {spent} up tokens (budget {DISPATCH_CHAIN_UP}); the batch's continuation did not open"
-                    );
-                    let _ = self.notice_at(at, "", 0, text, true);
-                    for id in members {
-                        if let Some(node) = self.nodes.get_mut(&id) {
-                            node.dispatch_continued = true;
-                            Tree::mark_node_changed(node);
-                        }
-                    }
-                    self.mark_list_changed();
-                    continue;
-                }
-            }
-
             let parent = members
                 .iter()
                 .filter_map(|id| self.nodes.get(id).and_then(|node| node.split_from))
@@ -3095,6 +3143,15 @@ impl Tree {
             node.dispatch_origin = Some(origin);
             node.dispatch_continuation = true;
             node.dispatch_round = round;
+            let mut lineage: Vec<NodeId> = members
+                .iter()
+                .filter_map(|id| self.nodes.get(id))
+                .flat_map(|node| node.dispatch_lineage.iter().copied())
+                .collect();
+            if !lineage.contains(&origin) {
+                lineage.push(origin);
+            }
+            node.dispatch_lineage = lineage;
             let position = anchor_on_origin
                 .map(Position::AfterRow)
                 .unwrap_or(Position::Last);
@@ -3996,33 +4053,39 @@ impl Tree {
     /// forked from a row — the same slice on the line it forked from, each
     /// followed at most `CARRY_HOPS` times. The later line reads the earlier
     /// one; the earlier line never sees what was forked from it.
-    /// What the chain behind `anchor` has billed, in uplink tokens: the rows
-    /// linked through `opened_after` from the anchor, plus the members that
-    /// stand off that walk (a fan-out child is placed fresh, with no
-    /// `opened_after` of its own).
-    fn dispatch_chain_up(&self, anchor: NodeId, members: &[NodeId]) -> u64 {
-        let mut walked: HashSet<NodeId> = HashSet::new();
-        let mut up = 0u64;
-        let mut cursor = Some(anchor);
-        while let Some(id) = cursor {
-            if !walked.insert(id) {
-                break;
-            }
-            let Some(node) = self.nodes.get(&id) else {
-                break;
-            };
-            up = up.saturating_add(u64::from(node.cost.up));
-            cursor = node.opened_after;
-        }
-        for id in members {
-            if walked.contains(id) {
+    /// Every row in the dispatch chain `start` belongs to: `start`, its
+    /// `opened_after` and `split_from` ancestors, and every row sharing a
+    /// dispatch batch with any row reached. A visited set ends the walk, so a
+    /// malformed chain can never loop.
+    fn chain_rows(&self, start: NodeId) -> HashSet<NodeId> {
+        let mut seen = HashSet::new();
+        let mut next = vec![start];
+        while let Some(id) = next.pop() {
+            if !seen.insert(id) {
                 continue;
             }
-            if let Some(node) = self.nodes.get(id) {
-                up = up.saturating_add(u64::from(node.cost.up));
+            let Some(node) = self.nodes.get(&id) else {
+                continue;
+            };
+            if let Some(previous) = node.opened_after {
+                next.push(previous);
+            }
+            if let Some(parent) = node.split_from {
+                next.push(parent);
+            }
+            if let Some(group) = node.dispatch_group {
+                for other in &self.order {
+                    if self
+                        .nodes
+                        .get(other)
+                        .is_some_and(|held| held.dispatch_group == Some(group))
+                    {
+                        next.push(*other);
+                    }
+                }
             }
         }
-        up
+        seen
     }
 
     fn context_tasks(&self, id: NodeId) -> std::collections::HashSet<String> {
@@ -4030,8 +4093,8 @@ impl Tree {
         let mut out = std::collections::HashSet::new();
         let mut seen: std::collections::HashSet<NodeId> = std::collections::HashSet::new();
         let mut next = vec![(id, CARRY_HOPS)];
-        // A dispatch continuation reads the submodule rows whose completion
-        // opened it as well as its own default-line history. The group token
+        // A dispatch continuation reads the dispatched rows whose completion
+        // opened it as well as its own origin-line history. The group token
         // names exactly those rows; ordinary rows never take this path. A
         // member comes in alone (`hops` 0): its own row -- request, handover
         // and answer -- and not the history of the line it stood on, which is

@@ -27,7 +27,7 @@ fn fanned_out() -> (Queue, NodeId, NodeId, NodeId, NodeId, NodeId, NodeId) {
     let (q, default, tokenizer, parser) = superproject();
     let (parent, _) = q.append("sync tokenizer with parser");
     q.start(parent).unwrap();
-    q.complete(parent, "split into 2 submodule lines").unwrap();
+    q.complete(parent, "split into 2 lines").unwrap();
     let group = NodeId::new();
     let (a, _) = q
         .place_split(group, parent, tokenizer, "sync tokenizer with parser")
@@ -399,60 +399,31 @@ fn given_a_snapshot_after_continuation_when_restored_then_it_is_not_reopened() {
 }
 
 #[test]
-fn given_a_chain_that_keeps_asking_when_the_cap_is_reached_then_the_default_baseline_stops() {
-    use pearl_core::queue::DISPATCH_ROUNDS;
-    let (q, _default, tokenizer, parser, _parent, a, b) = fanned_out();
+fn given_a_settled_chain_when_the_same_work_is_named_again_then_the_chain_reports_the_repeat() {
+    let (q, default, tokenizer, parser, _parent, a, b) = fanned_out();
     settle(&q, a);
     settle(&q, b);
+    let continuation = q.coordinate_dispatches()[0];
 
-    let mut opened = q.coordinate_dispatches();
-    let mut first = None;
-    for round in 1..=DISPATCH_ROUNDS {
-        assert_eq!(opened.len(), 1, "round {round} owed one continuation");
-        let continuation = opened[0];
-        assert_eq!(
-            q.get(continuation).unwrap().dispatch_round,
-            round,
-            "the continuation is not counted at its depth"
-        );
-        first.get_or_insert(continuation);
-        // The continuation answers with a next move naming both submodules.
-        let (next, _) = q
-            .continue_after(continuation, "sync tokenizer with parser")
-            .unwrap();
-        assert_eq!(
-            q.get(next).unwrap().dispatch_round,
-            round,
-            "the next move left the chain"
-        );
-        q.start(next).unwrap();
-        q.complete(next, "split").unwrap();
-        let group = NodeId::new();
-        let (x, _) = q
-            .place_split(group, next, tokenizer, "sync tokenizer with parser")
-            .unwrap();
-        let (y, _) = q
-            .place_split(group, next, parser, "sync tokenizer with parser")
-            .unwrap();
-        settle(&q, x);
-        settle(&q, y);
-        opened = q.coordinate_dispatches();
-    }
     assert!(
-        opened.is_empty(),
-        "the chain kept opening continuations past {DISPATCH_ROUNDS} rounds"
-    );
-    assert!(first.is_some(), "no continuation opened");
-    assert!(
-        q.all_nodes().iter().any(|node| node
-            .notices
-            .iter()
-            .any(|said| said.contains("ping-pong stopped"))),
-        "the capped chain never said it stopped"
+        q.work_in_chain(continuation, "sync tokenizer with parser"),
+        "the chain did not see the work its members already carried"
     );
     assert!(
-        q.coordinate_dispatches().is_empty(),
-        "a second pass reopened the capped chain"
+        q.work_in_chain_on_line(continuation, "sync tokenizer with parser", tokenizer),
+        "the chain did not see the same work already on the tokenizer line"
+    );
+    assert!(
+        q.line_in_lineage(continuation, tokenizer) && q.line_in_lineage(continuation, parser),
+        "the continuation did not remember the lines its chain visited"
+    );
+    assert!(
+        q.line_in_lineage(continuation, default),
+        "the continuation did not remember its origin line"
+    );
+    assert!(
+        !q.work_in_chain(continuation, "write an integration test"),
+        "fresh work was mistaken for a repeat"
     );
 }
 
@@ -553,20 +524,60 @@ fn given_a_target_line_with_queued_work_when_a_split_child_lands_then_it_queues_
 }
 
 #[test]
-fn given_a_dispatched_row_when_a_dispatch_names_its_own_line_or_the_origin_then_it_is_refused() {
-    let (q, default, tokenizer, _parser) = superproject();
+fn given_a_dispatch_to_the_row_s_own_or_visited_line_then_it_is_a_structural_no_op() {
+    let (q, default, tokenizer, parser) = superproject();
     let (row, _) = q.append("sync tokenizer");
-    let refused = q.dispatch_to_line(row, tokenizer, default);
-    assert!(refused.is_ok(), "a genuine move was refused");
-    let again = q.dispatch_to_line(row, tokenizer, default);
-    assert!(
-        again.is_err(),
-        "a row dispatched onto the line it already stands on"
-    );
+    let group = q.dispatch_to_line(row, tokenizer, default).unwrap();
+    let before = q.get(row).unwrap().clone();
+    let again = q.dispatch_to_line(row, tokenizer, default).unwrap();
+    assert_eq!(again, group, "a repeated dispatch invented a second batch");
+    assert_eq!(q.get(row).unwrap().line, Some(tokenizer));
+    assert_eq!(q.get(row).unwrap().dispatch_group, before.dispatch_group);
+
+    // A row may move freely from one baseline to another, including one that
+    // was its origin. Going back to a line its chain already left is a no-op:
+    // the same work never bounces around a loop.
     let (other, _) = q.append("another row");
+    q.dispatch_to_line(other, parser, default).unwrap();
+    q.dispatch_to_line(other, tokenizer, parser).unwrap();
+    assert_eq!(q.get(other).unwrap().line, Some(tokenizer));
+    let before_bounce = q.get(other).unwrap().clone();
+    let bounce = q.dispatch_to_line(other, parser, tokenizer).unwrap();
+    assert_eq!(
+        bounce,
+        before_bounce.dispatch_group.unwrap(),
+        "a dispatch back to a visited line opened a new batch"
+    );
+    assert_eq!(q.get(other).unwrap().line, Some(tokenizer));
+    assert!(q.get(other).unwrap().dispatch_lineage.contains(&parser));
+}
+
+#[test]
+fn given_the_same_split_placement_retried_with_a_new_batch_then_no_duplicate_child_is_queued() {
+    let (q, _default, tokenizer, _parser) = superproject();
+    let (parent, _) = q.append("sync tokenizer");
+    let (first, events) = q
+        .place_split(NodeId::new(), parent, tokenizer, "sync tokenizer")
+        .unwrap();
     assert!(
-        q.dispatch_to_line(other, tokenizer, tokenizer).is_err(),
-        "a dispatch named its own target the origin"
+        !events.is_empty(),
+        "the first placement did not queue a child"
+    );
+    let before = q.view_ids().len();
+    // A retried fan-out can carry a fresh batch id and whitespace-different
+    // text; the same work on the same line is still the same child.
+    let (second, events) = q
+        .place_split(NodeId::new(), parent, tokenizer, "  sync   tokenizer ")
+        .unwrap();
+    assert_eq!(
+        second, first,
+        "a retried placement invented a duplicate child"
+    );
+    assert!(events.is_empty(), "a structural no-op emitted events");
+    assert_eq!(
+        q.view_ids().len(),
+        before,
+        "a retried placement queued a second copy of the work"
     );
 }
 
@@ -623,7 +634,7 @@ fn given_a_workline_target_when_a_row_is_dispatched_or_fanned_out_then_the_targe
     let (q, default, tokenizer, _parser) = superproject();
     let (row, _) = q.append("sync tokenizer with parser");
     q.start(row).unwrap();
-    q.complete(row, "split into 2 submodule lines").unwrap();
+    q.complete(row, "split into 2 lines").unwrap();
     let work = q.add_line(
         Line::workline(
             "tks-2",
@@ -636,7 +647,7 @@ fn given_a_workline_target_when_a_row_is_dispatched_or_fanned_out_then_the_targe
     );
 
     let moved = q.dispatch_to_line(row, work, default);
-    assert_eq!(moved, Err(QueueError::NotBaseline(work)));
+    assert_eq!(moved, Err(QueueError::WorklineTarget(work)));
     assert_eq!(
         q.get(row).unwrap().line,
         Some(default),
@@ -646,7 +657,7 @@ fn given_a_workline_target_when_a_row_is_dispatched_or_fanned_out_then_the_targe
     let group = NodeId::new();
     let split = q.place_split(group, row, work, "sync tokenizer with parser");
     assert!(
-        matches!(split, Err(QueueError::NotBaseline(target)) if target == work),
+        matches!(split, Err(QueueError::WorklineTarget(target)) if target == work),
         "a fan-out placed a child on a workline: {split:?}"
     );
     let _ = tokenizer;
@@ -673,7 +684,7 @@ fn given_a_continuation_when_its_context_is_read_then_a_member_line_s_earlier_ro
     settle(&q, old_parser);
     let (parent, _) = q.append("sync tokenizer with parser");
     q.start(parent).unwrap();
-    q.complete(parent, "split into 2 submodule lines").unwrap();
+    q.complete(parent, "split into 2 lines").unwrap();
     let group = NodeId::new();
     let (a, _) = q
         .place_split(group, parent, tokenizer, "sync tokenizer with parser")
@@ -705,58 +716,58 @@ fn given_a_continuation_when_its_context_is_read_then_a_member_line_s_earlier_ro
 }
 
 #[test]
-fn given_a_chain_over_its_token_budget_when_coordinated_then_the_continuation_does_not_open() {
-    use pearl_core::queue::DISPATCH_CHAIN_UP;
-    let (q, _default, _tokenizer, _parser, _parent, a, b) = fanned_out();
+fn given_a_chain_with_large_cost_when_coordinated_then_the_continuation_still_opens() {
+    let (q, default, tokenizer, parser, _parent, a, b) = fanned_out();
     settle(&q, a);
     settle(&q, b);
-    // A settled member's bill is what the chain already spent.
+    // Cost is accounting, not a fuse: a healthy batch still gets its one
+    // continuation and carries the lines its members visited.
     q.charge(
         a,
         pearl_cost::Cost {
-            up: DISPATCH_CHAIN_UP as u32,
+            up: u32::MAX,
             ..Default::default()
         },
     );
 
-    assert!(
-        q.coordinate_dispatches().is_empty(),
-        "a chain over its uplink budget opened one more round"
-    );
-    assert!(
-        q.all_nodes().iter().any(|node| node
-            .notices
-            .iter()
-            .any(|said| said.contains("ping-pong stopped") && said.contains("up tokens"))),
-        "the stopped chain never said it hit its budget"
-    );
-    assert!(q.get(a).unwrap().dispatch_continued);
-    assert!(q.get(b).unwrap().dispatch_continued);
-    assert!(
-        q.coordinate_dispatches().is_empty(),
-        "a second pass reopened the over-budget chain"
-    );
+    let opened = q.coordinate_dispatches();
+    assert_eq!(opened.len(), 1, "cost stopped a healthy continuation");
+    let row = q.get(opened[0]).unwrap();
+    assert!(row.dispatch_lineage.contains(&default));
+    assert!(row.dispatch_lineage.contains(&tokenizer));
+    assert!(row.dispatch_lineage.contains(&parser));
 }
 
 #[test]
-fn given_a_chain_within_its_token_budget_when_coordinated_then_the_continuation_still_opens() {
-    use pearl_core::queue::DISPATCH_CHAIN_UP;
-    let (q, _default, _tokenizer, _parser, _parent, a, b) = fanned_out();
+fn given_a_chain_continuation_when_its_next_move_is_new_work_then_it_may_visit_a_line_again() {
+    let (q, _default, tokenizer, _parser, _parent, a, b) = fanned_out();
     settle(&q, a);
     settle(&q, b);
-    q.charge(
-        a,
-        pearl_cost::Cost {
-            up: (DISPATCH_CHAIN_UP - 1) as u32,
-            ..Default::default()
-        },
+    let continuation = q.coordinate_dispatches()[0];
+    let (next, _) = q
+        .continue_after(continuation, "write an integration test")
+        .unwrap();
+    assert!(
+        q.get(next).unwrap().dispatch_lineage.is_empty(),
+        "a fresh next move inherited the previous work's lineage"
     );
-
-    assert_eq!(
-        q.coordinate_dispatches().len(),
-        1,
-        "a chain under its budget stopped early"
+    assert!(
+        !q.work_in_chain(continuation, "write an integration test"),
+        "a fresh next move was treated as a repeat"
     );
+    assert!(
+        !q.work_in_chain_on_line(continuation, "write an integration test", tokenizer),
+        "a fresh next move was treated as already on the tokenizer line"
+    );
+    let group = NodeId::new();
+    let (child, _) = q
+        .place_split(group, next, tokenizer, "write an integration test")
+        .unwrap();
+    assert_ne!(
+        child, next,
+        "fresh work was refused a line an earlier round visited"
+    );
+    assert_eq!(q.line_of(child), Some(tokenizer));
 }
 
 #[test]
@@ -767,8 +778,8 @@ fn given_a_continuation_when_its_title_is_read_then_it_names_the_line_s_boundary
     let continuation = q.coordinate_dispatches()[0];
     let title = &q.get(continuation).unwrap().title;
     assert!(
-        title.contains("do not write inside a submodule"),
-        "the continuation did not say a submodule is read-only from its line: {title}"
+        title.contains("do not write inside another line"),
+        "the continuation did not say another line's checkout is read-only: {title}"
     );
     assert!(
         title.contains("next block"),

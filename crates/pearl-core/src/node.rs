@@ -480,36 +480,34 @@ pub struct Node {
     pub handover: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opened_after: Option<NodeId>,
-    /// If this row was fanned out from a row that named several submodules at
-    /// once, that parent row's id. The coordinator anchors the batch's
-    /// continuation after it and the continuation's context reads the batch
-    /// through it; routing no longer needs it as a one-shot marker because a
-    /// submodule baseline only reaches its own nested submodules (ADR 190).
+    /// If this row was fanned out from a row, that parent row's id. The
+    /// coordinator anchors the batch's continuation after it and the
+    /// continuation's context reads the batch through it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split_from: Option<NodeId>,
-    /// One dispatch batch: every row placed on a submodule baseline by one
-    /// default-baseline task carries the same token. It is not a row id: a
-    /// retried task starts a fresh batch rather than joining the old one.
+    /// One dispatch batch: every row placed on a baseline by one task carries
+    /// the same token. It is not a row id: a retried task starts a fresh batch
+    /// rather than joining the old one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dispatch_group: Option<NodeId>,
-    /// The default baseline line that dispatched this row. Persisted separately
-    /// from `line` because a one-submodule move carries the row off the default
-    /// baseline while its continuation still belongs there.
+    /// The line that dispatched this row. Persisted separately from `line`
+    /// because a one-line move carries the row off the origin while its
+    /// continuation still belongs there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dispatch_origin: Option<NodeId>,
-    /// A row PEARL opened on the default baseline after a dispatch batch
-    /// settled. One-shot: its own title never auto-routes, so the next round
-    /// starts only from the `next` move its answer names.
+    /// A row PEARL opened on the origin line after a dispatch batch settled.
+    /// One-shot: its own title never auto-routes, so the next round starts only
+    /// from the `next` move its answer names.
     #[serde(default, skip_serializing_if = "is_false")]
     pub dispatch_continuation: bool,
     /// Set on every member of a dispatch batch once its continuation has been
     /// opened, so a human deleting that row cannot make PEARL open it again.
     #[serde(default, skip_serializing_if = "is_false")]
     pub dispatch_continued: bool,
-    /// How many ping-pong rounds deep this row is: 0 for a row no dispatch
+    /// How many dispatch rounds deep this row is: 0 for a row no dispatch
     /// batch carried, 1 for the first continuation, and one more for each
-    /// round its `next` move led to. A row placed by a row that carries a
-    /// number inherits it, so one chain can be capped.
+    /// round its `next` move led to. This is bookkeeping for the surface and
+    /// the tests; structural dedup and lineage are what stop a loop.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub dispatch_round: u32,
     /// How many rows this dispatch batch intended to place. A member that
@@ -518,6 +516,13 @@ pub struct Node {
     /// means unknown, as on batches built before the count existed.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub dispatch_expected: u32,
+    /// The lines this work item has already stood on in its dispatch chain.
+    /// Moving or splitting the same work onto a line named here would be a
+    /// cycle, so the dispatch is a structural no-op instead. A fresh `next`
+    /// move is new work and starts with an empty lineage, which is how new
+    /// work may revisit a line an earlier round used.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dispatch_lineage: Vec<NodeId>,
     /// The row on another line whose answer this row was opened to carry: a
     /// pointer, not a copy. The source row keeps its own line, its answer and
     /// its worktree, and `context_tasks` follows this link so the carrier can
@@ -623,6 +628,7 @@ impl Node {
             dispatch_continued: false,
             dispatch_round: 0,
             dispatch_expected: 0,
+            dispatch_lineage: Vec::new(),
             oneshot: None,
             carried_from: None,
             carried_rev: None,

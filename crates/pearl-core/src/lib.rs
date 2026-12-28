@@ -55,6 +55,8 @@ pub use event::Event;
 pub use id::NodeId;
 pub use node::{Frame, Line, Node, NodeState, Position, Report, Request, Steering};
 pub use plan::Plan;
-pub use queue::{ForkAt, Queue, QueueError, Resumed, RowsShown, ViewRows, same_repo};
+pub use queue::{
+    ForkAt, Queue, QueueError, Resumed, RowsShown, ViewRows, canonical_work, same_repo,
+};
 pub use scheduler::Scheduler;
 pub use verb::Verb;
