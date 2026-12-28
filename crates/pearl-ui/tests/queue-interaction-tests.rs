@@ -55,6 +55,43 @@ fn rows(names: &[&str]) -> (Queue, Vec<pearl_core::NodeId>) {
     (queue, ids)
 }
 
+/// Carries `source` onto the line `other` through the line picker, giving back
+/// the carried row as `(id, held, line)`.
+fn carry_onto(
+    app: &mut App,
+    source: pearl_core::NodeId,
+    other: pearl_core::NodeId,
+) -> (pearl_core::NodeId, bool, Option<pearl_core::NodeId>) {
+    app.queue.focus_on(source).unwrap();
+    app.handle_key(key(KeyCode::Char('l')));
+    let wanted = app
+        .queue
+        .lines()
+        .iter()
+        .position(|l| l.id == other)
+        .expect("the other line is listed");
+    while app.picker.unwrap_or(0) < wanted {
+        app.handle_key(key(KeyCode::Down));
+    }
+    app.handle_key(key(KeyCode::Char('c')));
+    app.queue
+        .with_view_rows(|view| {
+            view.nodes()
+                .find(|n| n.carried_from == Some(source))
+                .map(|n| (n.id, n.held, n.line))
+        })
+        .expect("c placed no carried row")
+}
+
+/// Asserts the notice tells the human the refused words are kept for a retry.
+fn assert_kept_for_retry(app: &App) {
+    let notice = app.notice.as_deref().unwrap_or_default();
+    assert!(
+        notice.contains("words are kept") && notice.contains("⏎ back"),
+        "the notice did not say how to retry: {notice}"
+    );
+}
+
 #[rstest]
 fn a_vim_half_chord_is_cancelled_by_an_unrelated_key() {
     let (queue, ids) = rows(&["first", "second"]);
@@ -1011,10 +1048,7 @@ fn a_refused_config_line_keeps_its_words_for_a_retry() {
         notice.contains("model needs a value"),
         "the settings refusal vanished: {notice}"
     );
-    assert!(
-        notice.contains("words are kept") && notice.contains("⏎ back"),
-        "the notice did not say how to retry: {notice}"
-    );
+    assert_kept_for_retry(&app);
 
     app.handle_key(key(KeyCode::Enter));
     assert!(
@@ -1044,10 +1078,7 @@ fn a_refused_scope_path_keeps_its_words_for_a_retry() {
         notice.contains("inside the workspace"),
         "the scope refusal vanished: {notice}"
     );
-    assert!(
-        notice.contains("words are kept") && notice.contains("⏎ back"),
-        "the notice did not say how to retry: {notice}"
-    );
+    assert_kept_for_retry(&app);
 }
 
 #[rstest]
@@ -1078,10 +1109,7 @@ fn a_refused_model_id_keeps_its_words_for_a_retry() {
         notice.contains("add takes a model id"),
         "the model id refusal vanished: {notice}"
     );
-    assert!(
-        notice.contains("words are kept") && notice.contains("⏎ back"),
-        "the notice did not say how to retry: {notice}"
-    );
+    assert_kept_for_retry(&app);
 }
 
 #[rstest]
@@ -3895,28 +3923,7 @@ fn c_in_the_line_picker_carries_a_held_copy_onto_the_chosen_line() {
             pearl_core::Position::Last,
         )
         .unwrap();
-    app.queue.focus_on(source).unwrap();
-    app.handle_key(key(KeyCode::Char('l')));
-    // The picker lists only lines; step until the cursor stands on the other
-    // line.
-    let wanted = app
-        .queue
-        .lines()
-        .iter()
-        .position(|l| l.id == other)
-        .expect("the other line is listed");
-    while app.picker.unwrap_or(0) < wanted {
-        app.handle_key(key(KeyCode::Down));
-    }
-    app.handle_key(key(KeyCode::Char('c')));
-    let carried = app
-        .queue
-        .with_view_rows(|view| {
-            view.nodes()
-                .find(|n| n.carried_from == Some(source))
-                .map(|n| (n.id, n.held, n.line))
-        })
-        .expect("c placed no carried row");
+    let carried = carry_onto(&mut app, source, other);
     assert_eq!(carried.2, Some(other), "the copy landed on the wrong line");
     assert!(carried.1, "the carried row must wait for ␠");
     assert_eq!(app.queue.line_of(source), Some(main), "the source moved");
@@ -3932,26 +3939,7 @@ fn the_big_c_key_lands_on_the_newest_carried_row() {
             pearl_core::Position::Last,
         )
         .unwrap();
-    app.queue.focus_on(source).unwrap();
-    app.handle_key(key(KeyCode::Char('l')));
-    let wanted = app
-        .queue
-        .lines()
-        .iter()
-        .position(|l| l.id == other)
-        .expect("the other line is listed");
-    while app.picker.unwrap_or(0) < wanted {
-        app.handle_key(key(KeyCode::Down));
-    }
-    app.handle_key(key(KeyCode::Char('c')));
-    let carried = app
-        .queue
-        .with_view_rows(|view| {
-            view.nodes()
-                .find(|n| n.carried_from == Some(source))
-                .map(|n| n.id)
-        })
-        .expect("no carried row was opened");
+    let carried = carry_onto(&mut app, source, other).0;
     // Stand on another row, in a view that would hide the carrier's line.
     app.queue.focus_on(run).unwrap();
     app.handle_key(key(KeyCode::Char('C')));
@@ -3979,26 +3967,7 @@ fn the_big_c_key_flashes_the_carried_row_on_its_line() {
             pearl_core::Position::Last,
         )
         .unwrap();
-    app.queue.focus_on(source).unwrap();
-    app.handle_key(key(KeyCode::Char('l')));
-    let wanted = app
-        .queue
-        .lines()
-        .iter()
-        .position(|l| l.id == other)
-        .expect("the other line is listed");
-    while app.picker.unwrap_or(0) < wanted {
-        app.handle_key(key(KeyCode::Down));
-    }
-    app.handle_key(key(KeyCode::Char('c')));
-    let carried = app
-        .queue
-        .with_view_rows(|view| {
-            view.nodes()
-                .find(|n| n.carried_from == Some(source))
-                .map(|n| n.id)
-        })
-        .expect("no carried row was opened");
+    let carried = carry_onto(&mut app, source, other).0;
     app.queue.focus_on(run).unwrap();
     app.handle_key(key(KeyCode::Char('C')));
     assert_eq!(app.flashing_carrier(), Some(carried));

@@ -1255,3 +1255,20 @@ then `.unwrap().0`, and nineteen of them followed it with
 0 skipped in 0.159 s, `make lint` 0 warnings with one row reported over its
 ceiling (`surface_feed_publish` 17,416.0 against 16,553.3, +5%) and every other
 budget under its own.
+
+### One carry and one retry sentence in the interaction stories
+
+Four stories in `crates/pearl-ui/tests/queue-interaction-tests.rs` each walked
+the line picker by hand — `focus_on(source)`, `l`, step `Down` to the other
+line, `c` — and then read the carried row through `with_view_rows`. They now
+call one `carry_onto(&mut app, source, other)` returning `(id, held, line)`.
+Three more each ended with the same two-line noise assertion
+(`notice.contains("words are kept") && notice.contains("⏎ back")`), now one
+`assert_kept_for_retry(&app)`.
+
+`make size` 150 files / 62,208 significant lines (was 62,242), the test file
+4,080 significant lines (4,727 → 4,696 raw lines, +43 / −74),
+`cargo nextest run -p pearl-ui --test queue-interaction-tests` 130 passed /
+0 skipped in 0.167 s, `make lint` 0 warnings with one row reported over its
+ceiling (`surface_feed_publish` 17,416.0 against 16,553.3, +5%) and every other
+budget under its own.
