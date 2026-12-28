@@ -47,3 +47,48 @@ max = 56093.7
 
 [perf.surface_key_to_screen]
 max = 175541.7
+
+# The lane ladder (`crates/pearl/benches/lane-ladder.rs`): one queue, one log
+# and one host carrying 1, 2, 4 and then 8 lines of work while a human keeps
+# typing. That bench has no criterion, it writes the **p99** of each sample into
+# estimates.json itself, so every `max` below is a p99, not a mean.
+#
+# Measured on host=macos cores=10 (the bench prints both, and a machine with
+# fewer cores reads higher on the 8 lane rows). Re-measure on the runner before
+# believing a failure here.
+#
+# lanes 1, 2 and 4 are ceilings at the measured p99: no regression. lanes 8 is
+# the ratchet, half of the measured p99: that is the target, and these two rows
+# keep the gate red until the fleet stops redrawing per line.
+
+# lanes=1 cores=10
+[perf.lane_frame_time_l1]
+max = 68541.0
+
+# lanes=2 cores=10
+[perf.lane_frame_time_l2]
+max = 221625.0
+
+# lanes=4 cores=10
+[perf.lane_frame_time_l4]
+max = 621834.0
+
+# lanes=8 cores=10 (ratchet: half of the measured 1673833)
+[perf.lane_frame_time_l8]
+max = 836916.5
+
+# lanes=1 cores=10
+[perf.lane_key_to_screen_l1]
+max = 77583.0
+
+# lanes=2 cores=10
+[perf.lane_key_to_screen_l2]
+max = 257583.0
+
+# lanes=4 cores=10
+[perf.lane_key_to_screen_l4]
+max = 478625.0
+
+# lanes=8 cores=10 (ratchet: half of the measured 1441042)
+[perf.lane_key_to_screen_l8]
+max = 720521.0

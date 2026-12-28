@@ -1198,6 +1198,10 @@ pub struct App {
     /// Text the surface has copied but not yet handed to the terminal: the
     /// loop owns stdout, and the surface only says what it decided.
     pub pending_copy: Option<String>,
+    /// The draft asked to be edited in the human's own editor at the next
+    /// gap between frames, when the loop owns the terminal and can drop raw
+    /// mode for the child. The surface only says it wants out.
+    pub pending_edit: bool,
     /// Questions the human has already put down. A task that asks again on the
     /// next frame would take the line back from someone who refused it once.
     declined: Vec<pearl_core::NodeId>,
@@ -1530,6 +1534,7 @@ impl App {
             draft_width: std::cell::Cell::new(80),
             recenter: None,
             pending_copy: None,
+            pending_edit: false,
             declined: Vec::new(),
             queue_page: std::cell::Cell::new(10),
             list_top: std::cell::Cell::new(0),
