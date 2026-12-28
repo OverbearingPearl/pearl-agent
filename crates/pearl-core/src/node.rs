@@ -471,6 +471,13 @@ pub struct Node {
     pub changed_paths: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commits: Option<u32>,
+    /// Concrete actions this row tried and that failed, as the runner names
+    /// them (`bash <command>`, `edit <path>`). Recorded only when the row
+    /// left no committed or uncommitted tracked work behind, so a later
+    /// continuation can tell that a move names an action this chain already
+    /// found useless even when the row titles are paraphrased.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed_actions: Vec<String>,
     /// The commit this row's work stood on when the row ended: the line's
     /// branch head the row left behind. `None` for a row that committed
     /// nothing, so a fork looks past it to the last row that did.
@@ -618,6 +625,7 @@ impl Node {
             changed: None,
             changed_paths: Vec::new(),
             commits: None,
+            failed_actions: Vec::new(),
             end_head: None,
             handover: None,
             opened_after: None,

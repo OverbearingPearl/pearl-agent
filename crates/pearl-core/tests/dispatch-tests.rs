@@ -909,3 +909,128 @@ fn given_a_member_deleted_before_coordination_when_the_batch_settled_then_the_ga
         row.notices
     );
 }
+
+#[test]
+fn given_a_no_progress_row_that_failed_a_command_when_a_check_paraphrases_it_then_it_is_refused() {
+    let q = Queue::new();
+    let (row, _) = q.append("probe the cursor");
+    let failed = "bash timeout 120 /usr/bin/python3 scripts/pty-cursor-probe.py 2>&1 | tail -40";
+    q.failed_actions_to(row, vec![failed.to_string()]).unwrap();
+
+    assert!(
+        q.repeats_failed_action(
+            row,
+            Some("check"),
+            "在沙箱外主机跑 /usr/bin/python3 scripts/pty-cursor-probe.py，全程不按键",
+        ),
+        "a paraphrased check of the failed command was not recognised"
+    );
+    assert!(
+        !q.repeats_failed_action(
+            row,
+            Some("check"),
+            "在沙箱外主机跑 /usr/bin/python3 scripts/other-probe.py",
+        ),
+        "a different script under the same interpreter was mistaken for the failed command"
+    );
+    assert!(
+        !q.repeats_failed_action(row, Some("fix"), "修 scripts/pty-cursor-probe.py 的退出码",),
+        "a fix naming the failed command's script was mistaken for running it"
+    );
+}
+
+#[test]
+fn given_a_failed_edit_when_a_fix_names_the_same_file_then_only_that_file_is_refused() {
+    let q = Queue::new();
+    let (row, _) = q.append("edit button");
+    q.failed_actions_to(row, vec!["edit /repo/src/lib/button.rs".into()])
+        .unwrap();
+
+    assert!(
+        q.repeats_failed_action(row, Some("fix"), "修 /repo/src/lib/button.rs 的对齐"),
+        "the same file named by full path was not recognised"
+    );
+    assert!(
+        q.repeats_failed_action(row, Some("fix"), "修 src/lib/button.rs 的对齐"),
+        "the same file named by relative path was not recognised"
+    );
+    assert!(
+        !q.repeats_failed_action(row, Some("fix"), "修 /repo/src/lib/input.rs 的对齐"),
+        "a sibling file sharing a directory prefix was mistaken for the failed edit"
+    );
+}
+
+#[test]
+fn given_a_row_with_tracked_progress_when_failures_are_recorded_then_nothing_is_kept() {
+    let q = Queue::new();
+
+    let (scratch, _) = q.append("probe");
+    q.changed_to(scratch, vec![".probe-root/".into()]).unwrap();
+    q.failed_actions_to(scratch, vec!["bash false".into()])
+        .unwrap();
+    assert_eq!(
+        q.get(scratch).unwrap().failed_actions,
+        vec!["bash false"],
+        "a row that left only scratch did not keep its dead end"
+    );
+
+    let (real, _) = q.append("real work");
+    q.changed_to(real, vec!["src/lib.rs".into()]).unwrap();
+    q.failed_actions_to(real, vec!["bash false".into()])
+        .unwrap();
+    assert!(
+        q.get(real).unwrap().failed_actions.is_empty(),
+        "a row that changed tracked work recorded its failures anyway"
+    );
+
+    let (committed, _) = q.append("committed work");
+    q.commits_to(committed, Some(1)).unwrap();
+    q.failed_actions_to(committed, vec!["bash false".into()])
+        .unwrap();
+    assert!(
+        q.get(committed).unwrap().failed_actions.is_empty(),
+        "a row that committed recorded its failures anyway"
+    );
+}
+
+#[test]
+fn given_a_later_chain_row_committed_when_an_older_failure_is_named_then_it_is_stale() {
+    let q = Queue::new();
+    let (failed, _) = q.append("failed probe");
+    let command = "bash /usr/bin/python3 scripts/pty-cursor-probe.py";
+    q.failed_actions_to(failed, vec![command.into()]).unwrap();
+    let (progressed, _) = q.continue_after(failed, "next attempt").unwrap();
+    q.commits_to(progressed, Some(1)).unwrap();
+    let (later, _) = q.continue_after(progressed, "further attempt").unwrap();
+
+    assert!(
+        !q.repeats_failed_action(
+            later,
+            Some("check"),
+            "重跑 /usr/bin/python3 scripts/pty-cursor-probe.py"
+        ),
+        "a failure before a chain row's commit was treated as still fatal"
+    );
+}
+
+#[test]
+fn given_a_later_chain_row_with_only_scratch_uncommitted_when_an_older_failure_is_named_then_it_is_still_refused()
+ {
+    let q = Queue::new();
+    let (failed, _) = q.append("failed probe");
+    let command = "bash /usr/bin/python3 scripts/pty-cursor-probe.py";
+    q.failed_actions_to(failed, vec![command.into()]).unwrap();
+    let (scratch, _) = q.continue_after(failed, "next attempt").unwrap();
+    q.uncommitted_to(scratch, vec![".probe-root/".into()])
+        .unwrap();
+    let (later, _) = q.continue_after(scratch, "further attempt").unwrap();
+
+    assert!(
+        q.repeats_failed_action(
+            later,
+            Some("check"),
+            "重跑 /usr/bin/python3 scripts/pty-cursor-probe.py"
+        ),
+        "scratch leftovers made a dead end look like progress"
+    );
+}

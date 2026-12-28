@@ -3400,6 +3400,11 @@ impl<P: Provider + Sync> Runner<P> {
         let mut seen_searches: std::collections::HashMap<String, u64> =
             std::collections::HashMap::new();
         let mut overflowed = false;
+        // Concrete actions this row tried and that failed. Recorded on the
+        // node only when the row leaves no tracked work behind; the
+        // continuation guard reads them to refuse a move that would run the
+        // same dead end again under a different title.
+        let mut failed_actions: Vec<String> = Vec::new();
         loop {
             rounds += 1;
             self.log_bills(id)?;
@@ -3891,6 +3896,10 @@ impl<P: Provider + Sync> Runner<P> {
                                     args,
                                     &output,
                                 );
+                                let fingerprint = act(&call.function.name, args, Some(&root));
+                                if !fingerprint.trim().is_empty() {
+                                    failed_actions.push(fingerprint);
+                                }
                             }
                             let mut notes: Vec<String> = Vec::new();
                             let mut pointer: Option<String> = None;
@@ -4081,6 +4090,27 @@ impl<P: Provider + Sync> Runner<P> {
             self.store
                 .append(EntryRole::Assistant, completion.content.clone())?;
             self.keep_facts(id)?;
+            if !failed_actions.is_empty() {
+                // A commit made through the shell is not in `commits` until
+                // `after_row` counts it, so check the branch head here too.
+                // A row that moved the branch made progress and keeps no
+                // failure record.
+                let committed = self
+                    .row_head
+                    .as_deref()
+                    .zip(self.tools.as_ref().map(|tools| tools.root()))
+                    .is_some_and(|(before, root)| {
+                        pearl_git::worktree::head_sha(root)
+                            .is_some_and(|now| now.as_str() != before)
+                    });
+                if !committed {
+                    // The queue keeps these only when the row left no tracked
+                    // work (no commits, no changed path outside scratch), so
+                    // a failure in a row that made progress never fences a
+                    // retry.
+                    self.queue.failed_actions_to(id, failed_actions.clone())?;
+                }
+            }
             let wrote_a_page = facts::carry(&completion.content).is_some();
             if wrote_a_page {
                 self.take_page(id, rounds, &completion.content)?;
@@ -4158,7 +4188,7 @@ impl<P: Provider + Sync> Runner<P> {
                 !batch_member && (aggressive || hit_ceiling)
             };
             let next_move = may_continue
-                .then(|| offer.moves.first().map(|mv| mv.said.clone()))
+                .then(|| offer.moves.first().map(|mv| (mv.kind, mv.said.clone())))
                 .flatten();
             // An aggressive answer that says work is left but names no next
             // move used to complete and wait for a human to type "continue".
@@ -4192,7 +4222,7 @@ impl<P: Provider + Sync> Runner<P> {
                 messages = self.messages()?;
                 continue;
             }
-            if let Some(the_move) = next_move {
+            if let Some((kind, the_move)) = next_move {
                 // A move that repeats work already in this chain would open a
                 // duplicate row (and in a dispatch chain, another round of the
                 // same dispatch). Work identity is structural, so this stops a
@@ -4202,6 +4232,16 @@ impl<P: Provider + Sync> Runner<P> {
                         id,
                         rounds,
                         "next move repeats work already in this chain; it is left as an offer",
+                    );
+                } else if self.queue.repeats_failed_action(id, kind, &the_move) {
+                    // The row title can be paraphrased while the concrete
+                    // action is the same command or file operation that just
+                    // failed. Running it again would open a fresh row only to
+                    // hit the same dead end, so leave it as an offer.
+                    let _ = self.noticed(
+                        id,
+                        rounds,
+                        "next move repeats an action this chain already failed with no progress; it is left as an offer",
                     );
                 } else {
                     let words = words.to_string();

@@ -198,4 +198,5 @@
 | 0199 | [Let dispatch batches outlive member lines and account for every member](0199-let-dispatch-batches-outlive-member-lines-and-account-for-every-member.md) | Accepted. Amends [189](0189-let-the-coordinator-own-a-dispatch-member-s-next-move.md): |
 | 0200 | [Make an aggressive chain budget-aware and keep it moving](0200-make-an-aggressive-chain-budget-aware-and-keep-it-moving.md) | Accepted. Amends [186](0186-make-aggressive-run-without-a-human-and-let-a-oneshot-row-finish-inside-itself.md) |
 | 0201 | [Only a workline is never a dispatch target](0201-only-a-workline-is-never-a-dispatch-target.md) | Accepted. Amends |
+| 0202 | [Let a settled dispatch wake its continuation and refuse a repeated failed action](0202-let-a-settled-dispatch-wake-its-continuation-and-refuse-a-repeated-failed-action.md) | Accepted. Amends |
 

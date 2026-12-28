@@ -69,6 +69,280 @@ pub fn canonical_work(title: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// Whether a changed path is scratch rather than tracked work: a hidden
+/// path, whose first component starts with a dot. A row whose only changes
+/// are scratch left the repository as it found it, so an action that failed
+/// there is still a dead end.
+fn scratch_path(path: &str) -> bool {
+    let path = path.trim();
+    let path = path.strip_prefix("./").unwrap_or(path);
+    path.starts_with('.')
+}
+
+/// Whether a row left no tracked work behind: no commits and no changed
+/// path outside scratch. That is the condition under which a failed action
+/// is recorded as a dead end for the chain.
+fn leaves_no_tracked_work(node: &Node) -> bool {
+    node.commits.unwrap_or(0) == 0 && node.changed_paths.iter().all(|path| scratch_path(path))
+}
+
+/// Lowercase an action or a move and keep only the characters a command or
+/// a path is made of. Everything else -- markdown dressing, quotes, prose
+/// and wide punctuation -- becomes a space, so a command copied into a
+/// sentence still reads as the same sequence of tokens.
+fn action_normal(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        let low = ch.to_ascii_lowercase();
+        if low.is_ascii_alphanumeric()
+            || matches!(
+                low,
+                '/' | '\\' | '.' | '_' | '-' | ':' | '=' | '@' | '+' | '~'
+            )
+        {
+            out.push(low);
+        } else {
+            out.push(' ');
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The alphanumeric words of a normalised action. Paths split on their
+/// punctuation, so `/usr/bin/python3` and `/opt/python3` share `python3`.
+fn action_words(normal: &str) -> Vec<String> {
+    normal
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Whether `needle` appears in `haystack` as a whole token rather than as
+/// the middle of a longer word. Slashes, dots and colons are boundaries, so
+/// `foo.py` matches inside `scripts/foo.py` but not inside `barfoo.py`.
+fn contains_token(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    haystack.match_indices(needle).any(|(at, _)| {
+        let before = haystack[..at].chars().next_back();
+        let after = haystack[at + needle.len()..].chars().next();
+        !before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+            && !after.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// The tokens of a normalised action that name a path.
+fn action_paths(normal: &str) -> Vec<String> {
+    normal
+        .split_whitespace()
+        .filter(|token| {
+            token.len() >= 4
+                && token.chars().any(|c| c.is_ascii_alphanumeric())
+                && (token.contains('/') || token.contains('\\') || token.contains('.'))
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// The longest run of words two normalised actions share in the same order,
+/// returned as `(words, characters, first matched word)`.
+fn longest_common_run(fp: &[String], mv: &[String]) -> (usize, usize, String) {
+    let mut best = (0usize, 0usize, String::new());
+    for i in 0..fp.len() {
+        for j in 0..mv.len() {
+            let mut k = 0;
+            let mut chars = 0;
+            while i + k < fp.len() && j + k < mv.len() && fp[i + k] == mv[j + k] {
+                chars += fp[i + k].len();
+                k += 1;
+            }
+            if k > best.0 || (k == best.0 && chars > best.1) {
+                best = (k, chars, if k > 0 { fp[i].clone() } else { String::new() });
+            }
+        }
+    }
+    best
+}
+
+/// The words of a shell command after the wrappers that only launch it.
+/// `timeout 120 /usr/bin/python3 probe.py` starts at `/usr/bin/python3`, and
+/// `sh -c 'exit 1'` starts at `exit`.
+fn command_tokens(normal: &str) -> Vec<String> {
+    let tokens: Vec<&str> = normal.split_whitespace().collect();
+    let mut at = 0;
+    while at < tokens.len() {
+        match tokens[at] {
+            "bash" | "sh" | "zsh" | "dash" | "env" | "command" | "nohup" => {
+                at += 1;
+                if tokens.get(at) == Some(&"-c") {
+                    at += 1;
+                }
+                while tokens
+                    .get(at)
+                    .is_some_and(|token| token.contains('=') && !token.starts_with('='))
+                {
+                    at += 1;
+                }
+            }
+            "timeout" => {
+                at += 1;
+                if tokens.get(at).is_some_and(|token| {
+                    token
+                        .chars()
+                        .all(|c| c.is_ascii_digit() || matches!(c, '.' | 's' | 'm' | 'h'))
+                }) {
+                    at += 1;
+                }
+            }
+            _ => break,
+        }
+    }
+    tokens[at..]
+        .iter()
+        .map(|token| (*token).to_string())
+        .collect()
+}
+
+/// Whether the command's program is named in the move. A path program is
+/// recognised by its leaf as well, so `/usr/bin/python3` matches both
+/// `/usr/bin/python3` and `python3`.
+fn program_mentioned(program: &str, move_norm: &str) -> bool {
+    if program.contains('/') || program.contains('\\') {
+        let leaf = program
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(program)
+            .trim_start_matches('.');
+        if !leaf.is_empty() && contains_token(move_norm, leaf) {
+            return true;
+        }
+    }
+    contains_token(move_norm, program)
+}
+
+/// The leaf of a path: everything after its last slash. `scripts/probe.py`
+/// and `/repo/scripts/probe.py` share `probe.py`.
+fn path_leaf(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// Whether a move names a path by its leaf as a whole token. Short leaves are
+/// not trusted on their own: `a.rs` can appear in prose by accident.
+fn leaf_mentioned(path: &str, haystack: &str) -> bool {
+    let leaf = path_leaf(path);
+    leaf.len() >= 5
+        && leaf.chars().any(|c| c.is_ascii_alphanumeric())
+        && contains_token(haystack, leaf)
+}
+
+/// A `next` move only repeats a command when it names the same program and
+/// at least one concrete part of the command: a path, another word, or the
+/// whole command when it has no argument. Naming a file the command used is
+/// not enough: `fix scripts/probe.py` edits it, it does not run it. Once the
+/// command names a path, only that path or its leaf counts, so sharing an
+/// interpreter with a different script is new work rather than a repeat.
+fn bash_mentions_action(fp_norm: &str, mv_norm: &str) -> bool {
+    let command = command_tokens(fp_norm);
+    let Some(program) = command.first() else {
+        return false;
+    };
+    if !program_mentioned(program, mv_norm) {
+        return false;
+    }
+    let args = &command[1..];
+    if args.is_empty() {
+        return true;
+    }
+    let paths: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|token| {
+            !token.starts_with('-')
+                && token.len() >= 3
+                && token.chars().any(|c| c.is_ascii_alphanumeric())
+                && (token.contains('/') || token.contains('\\') || token.contains('.'))
+        })
+        .collect();
+    if !paths.is_empty() {
+        return paths
+            .iter()
+            .any(|path| contains_token(mv_norm, path) || leaf_mentioned(path, mv_norm));
+    }
+    let words: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|token| {
+            !token.starts_with('-')
+                && token.len() >= 2
+                && token.chars().all(|c| c.is_ascii_alphanumeric())
+        })
+        .collect();
+    if words.is_empty() {
+        return true;
+    }
+    words.iter().any(|word| contains_token(mv_norm, word))
+}
+
+fn generic_mentions_action(fp_norm: &str, mv_norm: &str) -> bool {
+    if contains_token(mv_norm, fp_norm) || contains_token(fp_norm, mv_norm) {
+        return true;
+    }
+    let fp_paths = action_paths(fp_norm);
+    let mv_paths = action_paths(mv_norm);
+    if !fp_paths.is_empty() || !mv_paths.is_empty() {
+        return fp_paths
+            .iter()
+            .any(|path| contains_token(mv_norm, path) || leaf_mentioned(path, mv_norm))
+            || mv_paths
+                .iter()
+                .any(|path| contains_token(fp_norm, path) || leaf_mentioned(path, fp_norm));
+    }
+    let (run, chars, _) = longest_common_run(&action_words(fp_norm), &action_words(mv_norm));
+    run >= 2 && chars >= 5
+}
+
+/// Whether a failed action was the same one a `next` move named. The move's
+/// kind is part of the identity: a `fix` that touches the file a failed
+/// `bash` command used is new work, while a `check` that runs that command
+/// again is the loop this guard exists to stop.
+fn mentions_same_action(kind: Option<&str>, move_text: &str, fingerprint: &str) -> bool {
+    let tool = fingerprint.split_whitespace().next().unwrap_or_default();
+    let allowed = match kind {
+        None => true,
+        Some("check") => tool == "bash",
+        Some("read") => matches!(tool, "read" | "search"),
+        Some("fix") => matches!(tool, "edit" | "write"),
+        Some("commit") => tool == "commit",
+        Some(_) => true,
+    };
+    if tool.is_empty() || !allowed {
+        return false;
+    }
+    let body = fingerprint
+        .trim_start()
+        .split_once(|c: char| c.is_whitespace())
+        .map(|(_, body)| body)
+        .unwrap_or_default();
+    // `commit` carries no telling argument in its fingerprint. A failed
+    // commit with nothing else to show is still the same move as another
+    // commit, while a pathless read or search is too general to match.
+    if body.trim().is_empty() {
+        return tool == "commit" && kind == Some("commit");
+    }
+    let fp_norm = action_normal(body);
+    let mv_norm = action_normal(move_text);
+    if fp_norm.is_empty() || mv_norm.is_empty() {
+        return false;
+    }
+    if tool == "bash" {
+        bash_mentions_action(&fp_norm, &mv_norm)
+    } else {
+        generic_mentions_action(&fp_norm, &mv_norm)
+    }
+}
+
 /// The external key that makes one dispatch batch's continuation idempotent.
 fn dispatch_continuation_key(group: NodeId) -> String {
     format!("dispatch:{group}")
@@ -1384,6 +1658,63 @@ impl Queue {
             tree.nodes
                 .get(&id)
                 .is_some_and(|node| canonical_work(&node.title) == wanted)
+        })
+    }
+
+    /// Record the concrete actions this row tried and that failed. The list
+    /// is only kept when the row left no committed or tracked work behind
+    /// (an empty change set, or one made only of scratch paths), so it is
+    /// the chain's record of dead ends rather than every failed command in a
+    /// row that made progress. A runner that made progress records nothing
+    /// here, and a later repeat is free to try its action again.
+    pub fn failed_actions_to(&self, id: NodeId, actions: Vec<String>) -> Result<()> {
+        let mut seen = std::collections::HashSet::new();
+        let kept: Vec<String> = actions
+            .into_iter()
+            .map(|action| action.trim().to_string())
+            .filter(|action| !action.is_empty())
+            .filter(|action| seen.insert(action.clone()))
+            .collect();
+        let mut tree = self.tree();
+        {
+            let read: &Tree = &tree;
+            let node = read.node(id)?;
+            if !leaves_no_tracked_work(node) || node.failed_actions == kept {
+                return Ok(());
+            }
+        }
+        tree.node_mut(id)?.failed_actions = kept;
+        Ok(())
+    }
+
+    /// Whether `title`, taken as a `next` move of `kind`, names an action
+    /// that a row in this chain already failed and left no work after. That
+    /// action's row title may be worded differently -- the command or path
+    /// is the identity here -- so it catches paraphrase loops the title
+    /// guard cannot see. A chain row that left committed or uncommitted work
+    /// makes earlier failures stale: the state they failed against changed.
+    pub fn repeats_failed_action(&self, row: NodeId, kind: Option<&str>, title: &str) -> bool {
+        let tree = self.tree();
+        let chain = tree.chain_rows(row);
+        let since = chain
+            .iter()
+            .filter(|id| **id != row)
+            .filter_map(|id| tree.nodes.get(id))
+            .filter(|node| {
+                node.commits.unwrap_or(0) > 0
+                    || node.uncommitted.iter().any(|path| !scratch_path(path))
+            })
+            .map(|node| node.serial)
+            .max()
+            .unwrap_or(0);
+        chain.into_iter().any(|id| {
+            tree.nodes.get(&id).is_some_and(|node| {
+                (since == 0 || node.serial > since)
+                    && node
+                        .failed_actions
+                        .iter()
+                        .any(|failed| mentions_same_action(kind, title, failed))
+            })
         })
     }
 

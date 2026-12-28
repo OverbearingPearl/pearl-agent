@@ -999,3 +999,139 @@ async fn given_an_aggressive_row_whose_chain_billed_heavily_then_the_status_stil
         "the status still talks about a chain budget: {status}"
     );
 }
+
+fn bash_round(arguments: &str) -> Completion {
+    Completion {
+        content: String::new(),
+        reasoning: None,
+        model: "mock".into(),
+        tool_calls: vec![ToolCall {
+            id: "call-0".into(),
+            kind: "function".into(),
+            function: Function {
+                name: "bash".into(),
+                arguments: arguments.into(),
+            },
+        }],
+        usage: Default::default(),
+    }
+}
+
+#[tokio::test]
+async fn given_a_row_whose_command_failed_when_its_next_move_reruns_it_then_the_move_is_left_as_an_offer()
+ {
+    let dir = TempDir::new().unwrap();
+    let provider = Scripted::new(vec![
+        bash_round(r#"{"command":"sh -c 'exit 1'"}"#),
+        Completion::text(
+            "the command failed.\n\n```next\nleft: the environment\ncheck: 再跑一遍 `sh -c 'exit 1'` 确认环境\n```",
+            "mock",
+        ),
+    ]);
+    let mut a = runner(&dir, provider, Flow::Aggressive);
+    let (id, _) = a.queue.append("probe the environment");
+    a.step().await.unwrap();
+
+    let rows = a.queue.all_nodes();
+    assert_eq!(
+        rows.len(),
+        1,
+        "the failed command was rerun as a new row: {:?}",
+        rows.iter().map(|row| &row.title).collect::<Vec<_>>()
+    );
+    let row = a.queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert!(
+        row.result
+            .as_deref()
+            .unwrap_or_default()
+            .contains("```next"),
+        "the repeated move was swallowed instead of left as an offer"
+    );
+    assert!(
+        row.notices.iter().any(|said| said
+            .contains("next move repeats an action this chain already failed with no progress")),
+        "the failed-action stop was not recorded: {:?}",
+        row.notices
+    );
+}
+
+#[tokio::test]
+async fn given_a_row_whose_command_failed_when_its_next_move_is_different_work_then_a_second_row_opens()
+ {
+    let dir = TempDir::new().unwrap();
+    let provider = Scripted::new(vec![
+        bash_round(r#"{"command":"sh -c 'exit 1'"}"#),
+        Completion::text(
+            "the command failed.\n\n```next\nleft: the environment\ncheck: 运行 /bin/echo done 确认环境\n```",
+            "mock",
+        ),
+    ]);
+    let mut a = runner(&dir, provider, Flow::Aggressive);
+    let (id, _) = a.queue.append("probe the environment");
+    a.step().await.unwrap();
+
+    let rows = a.queue.all_nodes();
+    assert_eq!(
+        rows.len(),
+        2,
+        "a genuinely different next move was refused: {:?}",
+        rows.iter().map(|row| &row.title).collect::<Vec<_>>()
+    );
+    assert!(
+        rows.iter().any(|row| row.opened_after == Some(id)),
+        "the second row did not follow the finished row"
+    );
+    assert!(
+        !a.queue
+            .get(id)
+            .unwrap()
+            .notices
+            .iter()
+            .any(|said| said.contains("already failed with no progress")),
+        "a fresh move was misread as a failed-action repeat"
+    );
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?} failed");
+}
+
+#[tokio::test]
+async fn given_a_row_that_committed_in_a_shell_when_its_next_move_reruns_the_failed_command_then_it_is_allowed()
+ {
+    let dir = TempDir::new().unwrap();
+    git(dir.path(), &["init", "-q"]);
+    git(dir.path(), &["config", "user.email", "test@example.com"]);
+    git(dir.path(), &["config", "user.name", "test"]);
+    git(dir.path(), &["commit", "--allow-empty", "-q", "-m", "init"]);
+
+    let command = "git commit --allow-empty -q -m progress; exit 1";
+    let provider = Scripted::new(vec![
+        bash_round(&format!(r#"{{"command":"{command}"}}"#)),
+        Completion::text(
+            "committed the work; the command still failed.\n\n```next\nleft: the check\ncheck: 再跑一遍 `git commit --allow-empty -q -m progress; exit 1`\n```",
+            "mock",
+        ),
+    ]);
+    let mut a = runner(&dir, provider, Flow::Aggressive);
+    let (id, _) = a.queue.append("commit then verify");
+    a.step().await.unwrap();
+
+    let rows = a.queue.all_nodes();
+    assert_eq!(
+        rows.len(),
+        2,
+        "a row that committed in the shell had its retry refused: {:?}",
+        rows.iter().map(|row| &row.title).collect::<Vec<_>>()
+    );
+    assert!(
+        rows.iter().any(|row| row.opened_after == Some(id)),
+        "the second row did not follow the row that committed"
+    );
+}
