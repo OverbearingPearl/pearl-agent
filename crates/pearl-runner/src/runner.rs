@@ -1167,37 +1167,24 @@ impl<P: Provider + Sync> Runner<P> {
     where
         P: Clone,
     {
-        Self {
-            queue: self.queue.clone(),
-            provider: self.provider.clone(),
-            store: self.store.clone(),
-            settings: self.settings.clone(),
-            gauge: self.gauge.clone(),
-            tools: self.tools.as_ref().map(|tools| tools.fork()),
-            root: self.root.clone(),
-            surface: self.surface.clone(),
-            claims: self.claims.clone(),
-            net: self.net,
-            meter: self.meter,
-            topic: None,
-            task: None,
-            row_head: None,
-            request: None,
-            billed: 0,
-            read_view: 0,
-            ceiling: None,
-            spend_told: std::collections::HashMap::new(),
-            cache: std::collections::HashMap::new(),
-            asking: None,
-            images_logged: std::collections::HashMap::new(),
-            last_fold: 0,
-            pending_estimate: None,
-            launch_tree: self.launch_tree.clone(),
-            launch_skills: self.launch_skills.clone(),
-            releases: Arc::clone(&self.releases),
-            row_oneshot: None,
-            price_cards: None,
-        }
+        let mut runner = Self::new(
+            self.queue.clone(),
+            self.provider.clone(),
+            self.store.clone(),
+            String::new(),
+        );
+        runner.settings = self.settings.clone();
+        runner.gauge = self.gauge.clone();
+        runner.tools = self.tools.as_ref().map(|tools| tools.fork());
+        runner.root = self.root.clone();
+        runner.surface = self.surface.clone();
+        runner.claims = self.claims.clone();
+        runner.net = self.net;
+        runner.meter = self.meter;
+        runner.launch_tree = self.launch_tree.clone();
+        runner.launch_skills = self.launch_skills.clone();
+        runner.releases = Arc::clone(&self.releases);
+        runner
     }
 
     /// Set the line claims a fleet of runners shares. A runner with claims

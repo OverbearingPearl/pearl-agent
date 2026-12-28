@@ -1181,3 +1181,16 @@ were reached by no caller and no test:
 `make test` 1,064 passed / 0 skipped in 13.609 s, `make lint` 0 warnings with one
 row reported over its ceiling on a busy pass (`surface_feed_publish` 17,416.0
 against 16,553.3, +5%) and every other budget under its own.
+
+### Fork built from the default runner
+
+`Runner::fork` spelled out all thirty-one fields of a fresh runner by hand,
+twenty-two of them at the same `None` / `0` / empty-map value `Runner::new`
+already sets. It now starts from `Self::new(...)` and assigns only the fields
+that carry the parent's state (settings, gauge, tools, root, surface, claims,
+net, meter, launch tree, launch skills, releases).
+
+`make size` 150 files / 62,539 significant lines, `runner.rs` 3,413 (was
+3,426), `make test` 1,064 passed / 0 skipped in 13.475 s, `make lint` 0 warnings
+with one row over its ceiling on a busy pass (`surface_feed_publish` 17,416.0
+against 16,553.3, +5%) and every other budget under its own.
