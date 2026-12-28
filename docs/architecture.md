@@ -774,8 +774,14 @@ ends at its answer or at the ceiling the human typed. A commit row never opens
 another row either: its short hand-off budget ends it and the blocked row runs
 next (ADR 208).
 
-A chain of continuation rows is capped at 64 rounds and 400,000 uplink tokens;
-past that the cut row completes and no further row opens (ADR 188, 207). A
+An ordinary row runs the one shared budget in either flow: the status line
+asks it to conclude from round 8 and forbids tools at round 16. Aggressive
+gets its reach from the continuation and the chain budget, not from a longer
+row (ADR 209).
+
+A chain of continuation rows is capped at 32 rounds and 1,000,000 uplink
+tokens; past that the cut row completes and no further row opens (ADR 188,
+207, 209). A
 dispatch batch member never opens a row of its own because the coordinator
 owns the round (ADR 189); a dispatch continuation is continued by the same
 ceiling rule. `Queue::continue_after` refuses a oneshot row and a commit row,

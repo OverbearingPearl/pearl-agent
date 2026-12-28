@@ -163,14 +163,15 @@ The status bar shows the flow mode beside reasoning effort as `aggr(A)` or
 `caut(A)`; `A` toggles it directly. Changing model (`m`), effort (`e`) or flow
 (`A`) flashes that header item inverted for one second via the shared
 `pearl_tui::Flash` component (the uppercase model picker `M` does not flash).
-`:mode cautious` (default) keeps the rows you gave it: it halves the round
-budgets to 16, stops a row at its ceiling and leaves the line to the human,
-and waits for the human to answer questions. `:mode aggressive` runs without
-a human: it asks the model to start concluding from round 16, answers the
-row's own `ask` and `request_image` calls, and tells the model not to hand a
-decision back. A row cut off by its round ceiling opens the next row on the
-same line by itself, within a chain budget of 64 rounds and 400,000 uplink
-tokens (ADR 207). Neither mode changes where a task lands: `a` puts the row on
+`:mode cautious` (default) keeps the rows you gave it: it stops a row at its
+ceiling and leaves the line to the human, and waits for the human to answer
+questions. `:mode aggressive` runs without a human: it answers the row's own
+`ask` and `request_image` calls, and tells the model not to hand a decision
+back. A row cut off by its round ceiling opens the next row on the same line
+by itself, within a chain budget of 32 rounds and 1,000,000 uplink tokens
+(ADR 207); a commit row opens none (ADR 208). Both modes give an ordinary row
+the same budget: the status line asks it to conclude from round 8 and forbids
+tools at round 16 (ADR 209). Neither mode changes where a task lands: `a` puts the row on
 the line under the cursor either way, and `L` and `l` remain available. The
 mode is saved with `S`. `L` flashes the new `line:<name>` badge inverted in the
 queue's top-left for one second.

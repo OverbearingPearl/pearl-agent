@@ -87,15 +87,16 @@ pearl-chat "summarize this repo"
   sibling submodule baselines never dispatch to each other, and every target is
   a baseline. When those rows settle the line that dispatched opens one continuation that
   reviews their answers; a dispatch batch member never opens a row of its own
-  (ADR 189). Cautious flow (the default) keeps the rows it was given: the
-  round budget halves to 8 soft and 16 hard, a row cut off by its ceiling
-  stops and leaves the line to the human, and no line is routed or forked on
-  its own. Aggressive flow (`A` switches to it) runs without a human: the row
-  answers its own `ask` and `request_image` calls, asks for a conclusion from
-  round 16, and a row cut off by its round ceiling opens the next row on the
+  (ADR 189). Cautious flow (the default) keeps the rows it was given: a
+  row cut off by its ceiling stops and leaves the line to the human, and no
+  line is routed or forked on its own. Aggressive flow (`A` switches to it)
+  runs without a human: the row answers its own `ask` and `request_image`
+  calls, and a row cut off by its round ceiling opens the next row on the
   same line by itself for as long as the chain it stands in has budget left —
-  64 rounds or 400,000 uplink tokens — past which the cut row completes and no
-  further row opens (ADRs 188, 207). A oneshot row (`o`) instead
+  32 rounds or 1,000,000 uplink tokens — past which the cut row completes and
+  no further row opens (ADRs 188, 207); a commit row never opens one (ADR 208).
+  Both flows give an ordinary row the same budget: the status line asks it to
+  conclude from round 8 and forces an answer at round 16 (ADR 209). A oneshot row (`o`) instead
   settles inside itself, bounded only by its typed round, fresh-token and --
   when a cost unit is known -- spend ceilings, all defaulting to `∞`. `a`
   always lands on the line under the cursor, running or not. Multiple lines

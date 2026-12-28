@@ -122,15 +122,19 @@ const REQUEST_TIMEOUT_SECS: u64 = 300;
 const RETRY_DELAYS_MS: [u64; 3] = [500, 1_000, 2_000];
 /// A row is warned to conclude at the soft limit and forced to answer at the
 /// hard limit. The bounds are safety nets, not a workflow: a healthy task
-/// should settle well before them.
-const ROUND_SOFT: usize = 16;
-const ROUND_HARD: usize = 32;
+/// should settle well before them. Both flows share them: aggressive gets its
+/// reach from the ceiling continuation and the chain budget, not from a
+/// longer row (ADR 209).
+const ROUND_SOFT: usize = 8;
+const ROUND_HARD: usize = 16;
 /// Rounds and uplink tokens one chain of continuation rows may spend before
 /// it stops opening another row. It is the only fuse on a chain: a row opens
 /// its successor when it is cut off by its round ceiling, and the budget is
-/// what keeps that from running forever.
-const CHAIN_ROUNDS: usize = 64;
-const CHAIN_UP: u64 = 400_000;
+/// what keeps that from running forever. A 16-round row pays about 30k uplink
+/// tokens a round, so a full two-row chain (32 rounds) fits in 1M; the token
+/// cap catches an unusually fat row sooner.
+const CHAIN_ROUNDS: usize = 32;
+const CHAIN_UP: u64 = 1_000_000;
 /// The rung a commit row runs at, whatever the launch set: the model has one
 /// tool call to make and nothing to reason about, and at `high` every round
 /// of a hand-off row spent around seven hundred thinking tokens working out
@@ -170,22 +174,17 @@ const COMMIT_HARD: usize = 4;
 
 /// The (soft, hard) round ceilings one row runs under: a oneshot row's own
 /// typed ceiling (no soft nudge, no hard limit unless the human typed one), a
-/// commit row's short hand, or the flow's budget -- halved in cautious.
-fn round_budget(
-    flow: pearl_settings::Flow,
-    oneshot: Option<Option<usize>>,
-    commit_row: bool,
-) -> (usize, usize) {
+/// commit row's short hand, or the one budget every ordinary row shares in
+/// either flow (ADR 209). Aggressive differs by continuing a cut-off row and
+/// answering its own questions, not by a longer row.
+fn round_budget(oneshot: Option<Option<usize>>, commit_row: bool) -> (usize, usize) {
     if let Some(rounds) = oneshot {
         return (usize::MAX, rounds.unwrap_or(usize::MAX));
     }
     if commit_row {
         return (COMMIT_SOFT, COMMIT_HARD);
     }
-    match flow {
-        pearl_settings::Flow::Aggressive => (ROUND_SOFT, ROUND_HARD),
-        pearl_settings::Flow::Cautious => (ROUND_SOFT / 2, ROUND_HARD / 2),
-    }
+    (ROUND_SOFT, ROUND_HARD)
 }
 /// How many sandbox refusals one row may collect before the loop warns the
 /// model and fences the direction. A model that keeps probing past the
@@ -2104,12 +2103,10 @@ impl<P: Provider + Sync> Runner<P> {
         self.store.in_task(Some(id.to_string()));
         // A oneshot row settles inside itself at its own pace: no soft nudge
         // to conclude and no hard limit unless the human set one. An ordinary
-        // aggressive row keeps the soft "start concluding" nudge and the
-        // 32-round handover: without the nudge the row spends its last rounds
-        // unbidden, and the handover is what turns the ceiling's move into the
-        // next row. Cautious keeps the half budgets and the offered move.
+        // row runs the one shared budget (8 soft, 16 hard) in either flow;
+        // aggressive turns its hard ceiling into the next row, cautious hands
+        // the line back to the human (ADR 209).
         let (round_soft, round_hard) = round_budget(
-            self.settings.flow(),
             self.row_oneshot.as_ref().map(|oneshot| oneshot.rounds),
             self.queue.commit_of(id).is_some(),
         );
@@ -4319,44 +4316,26 @@ mod wire_weight_tests {
 #[cfg(test)]
 mod round_budget_tests {
     use super::*;
-    use pearl_settings::Flow;
 
     /// A commit row is a hand-off, not a task: it gets a few rounds, not a
     /// row's full budget, whatever flow is running.
     #[test]
     fn given_a_commit_row_when_its_budget_is_read_then_it_is_short() {
-        assert_eq!(
-            round_budget(Flow::Cautious, None, true),
-            (COMMIT_SOFT, COMMIT_HARD)
-        );
-        assert_eq!(
-            round_budget(Flow::Aggressive, None, true),
-            (COMMIT_SOFT, COMMIT_HARD)
-        );
+        assert_eq!(round_budget(None, true), (COMMIT_SOFT, COMMIT_HARD));
     }
 
+    /// Every ordinary row runs the one shared budget; aggressive's reach is
+    /// the ceiling continuation, not a longer row (ADR 209).
     #[test]
-    fn given_an_ordinary_row_when_its_budget_is_read_then_the_flow_decides() {
-        assert_eq!(
-            round_budget(Flow::Cautious, None, false),
-            (ROUND_SOFT / 2, ROUND_HARD / 2)
-        );
-        assert_eq!(
-            round_budget(Flow::Aggressive, None, false),
-            (ROUND_SOFT, ROUND_HARD)
-        );
+    fn given_an_ordinary_row_when_its_budget_is_read_then_it_is_the_one_budget() {
+        assert_eq!(round_budget(None, false), (ROUND_SOFT, ROUND_HARD));
+        assert_eq!((ROUND_SOFT, ROUND_HARD), (8, 16));
     }
 
     #[test]
     fn given_a_oneshot_row_when_its_budget_is_read_then_its_own_ceiling_decides() {
-        assert_eq!(
-            round_budget(Flow::Aggressive, Some(Some(7)), true),
-            (usize::MAX, 7)
-        );
-        assert_eq!(
-            round_budget(Flow::Cautious, Some(None), false),
-            (usize::MAX, usize::MAX)
-        );
+        assert_eq!(round_budget(Some(Some(7)), true), (usize::MAX, 7));
+        assert_eq!(round_budget(Some(None), false), (usize::MAX, usize::MAX));
     }
 }
 

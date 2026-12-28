@@ -5,7 +5,8 @@ Date: 2026-12-28
 ## Status
 
 Accepted. Amends [186](0186-make-aggressive-run-without-a-human-and-let-a-oneshot-row-finish-inside-itself.md)'s
-default flow.
+default flow. Amended by [209](0209-why-both-flows-share-one-round-budget.md):
+the two flows share one round budget.
 
 ## Context
 

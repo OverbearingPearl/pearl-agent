@@ -11,7 +11,8 @@ Accepted. Supersedes the next-block parts of
 [204](0204-let-a-next-block-say-whether-its-move-is-needed.md); amends
 [188](0188-budget-an-aggressive-chain-instead-of-capping-each-row.md): the
 cap is across the chain. Amended by
-[208](0208-why-a-commit-row-opens-no-continuation.md).
+[208](0208-why-a-commit-row-opens-no-continuation.md) and
+[209](0209-why-both-flows-share-one-round-budget.md).
 
 ## Context
 

@@ -558,19 +558,19 @@ async fn given_a_cautious_row_cut_off_by_its_round_ceiling_when_it_stops_then_no
     );
 }
 
-/// A chain of cut-off aggressive rows is bounded: 64 rounds (two rows) and
-/// then the row answers and the line rests.
+/// A chain of cut-off aggressive rows is bounded: two 16-round rows (32
+/// rounds) and then the row answers and the line rests.
 #[tokio::test]
 async fn given_an_aggressive_chain_when_its_round_budget_is_spent_then_no_further_row_opens() {
     let dir = TempDir::new().unwrap();
     let mut a = runner(&dir, AlwaysReads::new(), Flow::Aggressive);
     let (first, _) = a.queue.append("do the work that takes forever");
 
-    for _ in 0..4 {
+    for _ in 0..6 {
         a.step().await.unwrap();
     }
 
-    let rows = a.queue.all_nodes();
+    let mut rows = a.queue.all_nodes();
     assert_eq!(
         rows.len(),
         2,
@@ -582,14 +582,70 @@ async fn given_an_aggressive_chain_when_its_round_budget_is_spent_then_no_furthe
             .any(|row| row.notices.iter().any(|n| n.contains("chain budget spent"))),
         "no row said the chain budget ran out"
     );
-    let last = rows
-        .into_iter()
-        .find(|row| row.id != first)
-        .expect("the first continuation never opened");
+    rows.sort_by_key(|row| row.serial);
+    let last = rows.pop().expect("no row settled");
+    assert_ne!(last.id, first, "the first row was the last one");
     assert_eq!(
         last.bills.len(),
-        32,
-        "the continuation row did not run its own rounds"
+        16,
+        "the last continuation row did not run its own rounds"
+    );
+}
+
+/// An ordinary aggressive work row at a realistic size (30k uplink tokens a
+/// round) still reaches its 16-round ceiling and opens the next row: the
+/// chain token budget does not stop the first handover.
+#[tokio::test]
+async fn given_an_aggressive_row_at_a_realistic_size_when_it_hits_its_ceiling_then_it_still_auto_advances()
+ {
+    let dir = TempDir::new().unwrap();
+    let provider = AlwaysReads::billing(30_000, 28_500, None);
+    let mut a = runner(&dir, provider, Flow::Aggressive);
+    let (id, _) = a.queue.append("do a normal day's work");
+
+    a.step().await.unwrap();
+
+    let row = a.queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    let next = a
+        .queue
+        .all_nodes()
+        .into_iter()
+        .find(|n| n.id != id)
+        .expect("a realistic aggressive row did not auto-advance at its ceiling");
+    assert_eq!(next.opened_after, Some(id), "the next row was not chained");
+    assert!(
+        next.title.contains("round limit"),
+        "the continuation title does not say it continues a cut-off row: {}",
+        next.title
+    );
+}
+
+/// The uplink token budget is a second fuse: a fat row (80k tokens a round)
+/// spends the whole token cap in its own 16 rounds, so no continuation opens
+/// and a chain of expensive rows cannot run on and on.
+#[tokio::test]
+async fn given_a_fat_aggressive_chain_when_its_uplink_budget_is_spent_then_no_further_row_opens() {
+    let dir = TempDir::new().unwrap();
+    let provider = AlwaysReads::billing(80_000, 75_000, None);
+    let mut a = runner(&dir, provider, Flow::Aggressive);
+    let _ = a.queue.append("do expensive work forever");
+
+    for _ in 0..5 {
+        a.step().await.unwrap();
+    }
+
+    let rows = a.queue.all_nodes();
+    assert_eq!(
+        rows.len(),
+        1,
+        "the token budget did not stop the chain at the one fat row: {} rows",
+        rows.len()
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row.notices.iter().any(|n| n.contains("chain budget spent"))),
+        "no row said the chain budget ran out"
     );
 }
 

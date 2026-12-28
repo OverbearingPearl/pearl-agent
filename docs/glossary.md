@@ -180,14 +180,15 @@ before the list paints (ADR 174).
 
 ### Flow mode
 
-`cautious` (default) halves the round budgets to 16, stops a row at its
-ceiling and leaves the line to the human, and waits for the human to answer
-questions. `aggressive` allows up to 32 rounds per row, asks the model to
-conclude from round 16, and runs without a human: it answers its own `ask` and
-`request_image` calls, and its status line tells the model not to hand a
-decision back. A row cut off by its round ceiling opens the row after it on
-the same line by itself, within a chain budget of 64 rounds and 400,000
-uplink tokens (ADR 207); a commit row never opens one (ADR 208). Neither
+`cautious` (default) stops a row at its ceiling and leaves the line to the
+human, and waits for the human to answer questions. `aggressive` runs without
+a human: it answers its own `ask` and `request_image` calls, and its status
+line tells the model not to hand a decision back. A row cut off by its round
+ceiling opens the row after it on the same line by itself, within a chain
+budget of 32 rounds and 1,000,000 uplink tokens (ADR 207); a commit row never
+opens one (ADR 208). Both flows give an ordinary row the same round budget:
+the status line asks it to conclude from round 8 and forbids tools at round
+16 (ADR 209). Neither
 changes where a task lands: the line under the cursor is the line that takes
 it. Set with `:mode aggressive|cautious`, saved with the other knobs. A oneshot
 row is fixed to the aggressive pace but settles inside itself, opening no rows
@@ -324,8 +325,8 @@ notes `round ceiling N reached; the next row on this line continues the
 work`); a cautious row stops at the ceiling and leaves the line to the human.
 A commit row never opens a continuation: its short hand-off budget ends it and
 the blocked row runs next (ADR 208). A chain of continuation rows is capped at
-64 rounds and 400,000 uplink tokens across the chain, past which the cut row
-completes and no further row opens (ADR 207). There is no block to read in an
+32 rounds and 1,000,000 uplink tokens across the chain, past which the cut row
+completes and no further row opens (ADR 207, 209). There is no block to read in an
 answer and no move key: an answer is the whole answer.
 
 ### Request

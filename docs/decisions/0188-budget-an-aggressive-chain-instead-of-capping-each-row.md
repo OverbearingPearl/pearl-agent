@@ -6,6 +6,8 @@ Date: 2026-12-27
 
 Accepted. Amends [187](0187-keep-the-soft-nudge-and-hand-the-row-back-at-the-hard-limit.md).
 Amended by [189](0189-let-the-coordinator-own-a-dispatch-member-s-next-move.md).
+Amended by [209](0209-why-both-flows-share-one-round-budget.md): the chain
+uplink cap is 1,000,000.
 
 ## Context
 
