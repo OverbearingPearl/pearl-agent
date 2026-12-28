@@ -1637,13 +1637,11 @@ impl Queue {
     pub fn set_dispatch_expected(&self, group: NodeId, count: u32) {
         let mut tree = self.tree();
         let members: Vec<NodeId> = tree
-            .order
-            .iter()
-            .copied()
+            .group_members(group)
             .filter(|id| {
-                tree.nodes.get(id).is_some_and(|node| {
-                    !node.dispatch_continuation && node.dispatch_group == Some(group)
-                })
+                tree.nodes
+                    .get(id)
+                    .is_some_and(|node| !node.dispatch_continuation)
             })
             .collect();
         if members.is_empty() {
@@ -3212,6 +3210,15 @@ impl Tree {
         })
     }
 
+    /// Every row of dispatch group `group`, in placement order.
+    fn group_members(&self, group: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        self.order.iter().copied().filter(move |id| {
+            self.nodes
+                .get(id)
+                .is_some_and(|node| node.dispatch_group == Some(group))
+        })
+    }
+
     fn set_state(&mut self, id: NodeId, to: NodeState) -> Result<Event> {
         let n = self.node_mut(id)?;
         let from = n.state;
@@ -4193,9 +4200,8 @@ impl Tree {
 
     /// Whether a line holds a row the `wanted` predicate accepts.
     fn line_has(&self, line: NodeId, wanted: impl Fn(&Node) -> bool) -> bool {
-        self.nodes
-            .values()
-            .any(|node| wanted(node) && node.line.or(self.default_line) == Some(line))
+        self.placed_rows()
+            .any(|(id, held)| held == line && self.nodes.get(&id).is_some_and(&wanted))
     }
 
     /// The default line, when it still exists.
@@ -4242,15 +4248,16 @@ impl Tree {
         let ordered = LineOrder::new(self.ordered_lines());
         let mut has_rows = vec![false; ordered.len()];
         let mut running = vec![false; ordered.len()];
-        for node in self.nodes.values() {
-            let Some(line) = node.line.or(self.default_line) else {
-                continue;
-            };
+        for (id, line) in self.placed_rows() {
             let Some(at) = ordered.position(line) else {
                 continue;
             };
             has_rows[at] = true;
-            if node.state == NodeState::Running {
+            if self
+                .nodes
+                .get(&id)
+                .is_some_and(|node| node.state == NodeState::Running)
+            {
                 running[at] = true;
             }
         }
@@ -4391,15 +4398,7 @@ impl Tree {
                 next.push(parent);
             }
             if let Some(group) = node.dispatch_group {
-                for other in &self.order {
-                    if self
-                        .nodes
-                        .get(other)
-                        .is_some_and(|held| held.dispatch_group == Some(group))
-                    {
-                        next.push(*other);
-                    }
-                }
+                next.extend(self.group_members(group));
             }
         }
         seen
@@ -4422,12 +4421,13 @@ impl Tree {
             .filter(|node| node.dispatch_continuation)
             .and_then(|node| node.dispatch_group)
         {
-            for held in &self.order {
-                if let Some(node) = self.nodes.get(held)
-                    && node.dispatch_group == Some(group)
-                    && !node.dispatch_continuation
+            for held in self.group_members(group) {
+                if self
+                    .nodes
+                    .get(&held)
+                    .is_some_and(|node| !node.dispatch_continuation)
                 {
-                    next.push((*held, 0));
+                    next.push((held, 0));
                 }
             }
         }
@@ -4493,24 +4493,17 @@ impl Tree {
         // Walk the displayed order without building `visible_ids`, which runs
         // every frame: the default line first, then the declared line order
         // with each workline beside its baseline.
-        let in_line = |line: NodeId| {
-            self.order.iter().find_map(|id| {
-                let node = self.nodes.get(id)?;
-                if node.line.or(self.default_line) != Some(line)
-                    || node.state != NodeState::AwaitingInput
-                    || declined.contains(id)
-                {
-                    return None;
-                }
-                Some((*id, node.question.clone().unwrap_or_default()))
-            })
-        };
-        for line in self.ordered_lines() {
-            if let Some(found) = in_line(line) {
-                return Some(found);
-            }
-        }
-        None
+        self.ordered_lines().into_iter().find_map(|line| {
+            self.placed_rows()
+                .filter(|(_, held)| *held == line)
+                .find_map(|(id, _)| {
+                    let node = self.nodes.get(&id)?;
+                    if node.state != NodeState::AwaitingInput || declined.contains(&id) {
+                        return None;
+                    }
+                    Some((id, node.question.clone().unwrap_or_default()))
+                })
+        })
     }
 
     fn digest(&self, before: Option<NodeId>) -> String {

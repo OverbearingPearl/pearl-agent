@@ -1627,3 +1627,21 @@ Measured on this tip: `make size` 151 files / 62,077 significant lines (was
 skipped in 14.638 s with `cargo nextest`; `make lint` 0 warnings with
 `surface_feed_publish` over its ceiling on this host as before and every other
 budget under its own.
+
+### One `placed_rows` walk and one dispatch-group scan
+
+Three more readers asked the placement question by hand. `line_has` walked
+`self.nodes.values()` with `node.line.or(self.default_line) == Some(line)`,
+`shown_lines_in`'s narrow filter walked the same map for the same pair, and
+`awaiting_question` walked `self.order` inside `ordered_lines()` once per line
+— all three now go through `placed_rows()`, which owns the "own line else the
+default line" rule. The dispatch group was spelled out four times as a
+`for … in &self.order` plus a `dispatch_group == Some(group)` test
+(`chain_rows`, `context_tasks`, `set_dispatch_expected`, and the continuation
+collector), so one `group_members(group)` iterator answers each.
+
+Measured on this tip: `make size` 151 files / 62,068 significant lines (was
+151 / 62,077) with `queue.rs` 3,545 (was 3,554). `make test` 1,067 passed / 0
+skipped in 14.663 s with `cargo nextest`; `make lint` 0 warnings with
+`surface_feed_publish` over its ceiling on this host as before and every other
+budget under its own.
