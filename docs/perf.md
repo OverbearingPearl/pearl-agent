@@ -995,3 +995,34 @@ figure; the earlier row is left as it was written.
 
 `make test` reads 1,053 passed / 0 skipped in 22.971 s, `make lint` is 0
 warnings with every perf budget under its ceiling.
+
+### The shell read-spec readers move alongside the predicates
+
+`crates/pearl-runner/src/reads.rs` now also holds the shell read-spec
+readers: `ShellReadSpec`, `split_walk_in`, `clean_path`, `read_path_key`,
+`positive_number`, `sed_range_script`, `sed_source_range`, `head_args`,
+`cat_args`, `nl_args`, `file_source`, `plain_shell_path`, `pass_through_stage`,
+`tail_args`, `wc_stdin_only`, `viewing_stage`, `shell_read_spec`,
+`sed_range_nudge` and `shell_output_lines`, with `shell_read_tests` moved
+alongside them. `runner.rs` imports the four it calls (`read_path_key`,
+`sed_range_nudge`, `shell_output_lines`, `shell_read_spec`) through a
+`pub(crate)` seam and keeps only the loop itself.
+
+| reading | `d59d9c97` | now |
+| --- | --- | --- |
+| `make size` files / significant lines | 148 / 62,419 | 148 / 62,425 |
+| `crates/pearl-runner/src/runner.rs` | 4,322 | 3,875 |
+| `crates/pearl-runner/src/reads.rs` | 472 | 926 |
+
+The move is 447 significant lines out of `runner.rs` into `reads.rs`, so the
+crate total rises 6 lines for the moved module's `use` block — a cut by file,
+not a cut by call site.
+
+`cargo build -p pearl-runner` is clean, `cargo test -p pearl-runner` passes,
+`make lint` is 0 warnings with every perf budget under its ceiling. `make
+test` does **not** build on this tip: `crates/pearl-ui/src/view.rs` calls
+`cost.describe_time()`, which `crates/pearl-cost/src/lib.rs` no longer offers
+(only `describe_time_seconds` / `describe_seconds`), and the same failure
+reproduces with these two files stashed. It was introduced by
+`792d5353 Remove the unused pub items ahead of the halve pass` and is
+unrelated to this move.
