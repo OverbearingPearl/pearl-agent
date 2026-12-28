@@ -1239,3 +1239,19 @@ call one `lined_queue()` helper that returns the queue and that id.
 0 skipped in 0.168 s, `make lint` 0 warnings with one row reported over its
 ceiling (`surface_feed_publish` 17,416.0 against 16,553.3, +5%) and every other
 budget under its own.
+
+### One place and focus preamble in the interaction stories
+
+Thirty stories in `crates/pearl-ui/tests/queue-interaction-tests.rs` each spelled
+out the same six-line `queue.place(Request::task(…).with_line(…), Position::Last)`
+then `.unwrap().0`, and nineteen of them followed it with
+`queue.focus_on(row).unwrap(); let mut app = App::new(queue);`. They now call one
+`place_task(&queue, title, line)` returning the row id, and one
+`app_on(queue, row)` returning the focused app.
+
+`make size` 150 files / 62,242 significant lines (was 62,398), the test file
+4,114 significant lines (4,879 → 4,727 raw lines, +28 / −180),
+`cargo nextest run -p pearl-ui --test queue-interaction-tests` 130 passed /
+0 skipped in 0.159 s, `make lint` 0 warnings with one row reported over its
+ceiling (`surface_feed_publish` 17,416.0 against 16,553.3, +5%) and every other
+budget under its own.

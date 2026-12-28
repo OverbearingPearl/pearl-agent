@@ -32,6 +32,23 @@ fn lined_queue() -> (Queue, pearl_core::NodeId) {
     (queue, other)
 }
 
+/// Places one task at the tail of `line` and returns the row it landed on.
+fn place_task(queue: &Queue, title: &str, line: pearl_core::NodeId) -> pearl_core::NodeId {
+    queue
+        .place(
+            pearl_core::Request::task(title).with_line(line),
+            pearl_core::Position::Last,
+        )
+        .unwrap()
+        .0
+}
+
+/// An app focused on `row`, the way every key-sequence story starts.
+fn app_on(queue: Queue, row: pearl_core::NodeId) -> App {
+    queue.focus_on(row).unwrap();
+    App::new(queue)
+}
+
 fn rows(names: &[&str]) -> (Queue, Vec<pearl_core::NodeId>) {
     let queue = Queue::new();
     let ids = names.iter().map(|name| queue.append(*name).0).collect();
@@ -352,8 +369,7 @@ fn a_question_notice_does_not_promise_s_from_another_row() {
     let (asker, _) = queue.append("asker");
     queue.start(asker).unwrap();
     queue.ask(asker, "which file?").unwrap();
-    queue.focus_on(first).unwrap();
-    let mut app = App::new(queue);
+    let mut app = app_on(queue, first);
 
     app.offer_question();
     let notice = app.notice.clone().unwrap_or_default();
@@ -946,12 +962,7 @@ fn a_branchless_line_does_not_show_a_dangling_branch_token() {
         "abc",
         false,
     ));
-    let (row, _) = queue
-        .place(
-            pearl_core::Request::task("row on custom").with_line(custom),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
+    let row = place_task(&queue, "row on custom", custom);
     queue.focus_on(row).unwrap();
     let app = App::new(queue);
 
@@ -1472,18 +1483,8 @@ fn two_line_app() -> (
     pearl_core::NodeId,
 ) {
     let (queue, other) = lined_queue();
-    let (run, _) = queue
-        .place(
-            pearl_core::Request::task("running work").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
-    let (idle, _) = queue
-        .place(
-            pearl_core::Request::task("idle work").with_line(other),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
+    let run = place_task(&queue, "running work", queue.default_line());
+    let idle = place_task(&queue, "idle work", other);
     queue.start(run).unwrap();
     queue.focus_on(run).unwrap();
     let app = App::new(queue);
@@ -1525,22 +1526,11 @@ fn running_view_steps_only_over_shown_rows() {
 #[rstest]
 fn running_view_focus_repairs_when_its_line_stops_running() {
     let (queue, other) = lined_queue();
-    let (first, _) = queue
-        .place(
-            pearl_core::Request::task("default work").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
-    let (second, _) = queue
-        .place(
-            pearl_core::Request::task("tokenizer work").with_line(other),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
+    let first = place_task(&queue, "default work", queue.default_line());
+    let second = place_task(&queue, "tokenizer work", other);
     queue.start(first).unwrap();
     queue.start(second).unwrap();
-    queue.focus_on(first).unwrap();
-    let mut app = App::new(queue);
+    let mut app = app_on(queue, first);
     app.handle_key(key(KeyCode::Tab));
     app.handle_key(key(KeyCode::Tab));
     assert_eq!(app.line_view.as_str(), "running lines");
@@ -1573,12 +1563,7 @@ fn running_view_focus_repairs_when_its_line_stops_running() {
 fn a_task_added_while_watching_running_lines_stays_visible() {
     let queue = Queue::new();
     queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let (run, _) = queue
-        .place(
-            pearl_core::Request::task("running work").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
+    let run = place_task(&queue, "running work", queue.default_line());
     queue.start(run).unwrap();
     queue.focus_on(run).unwrap();
     let mut app = App::new(queue).with_line_repos(vec![
@@ -1619,14 +1604,8 @@ fn a_task_added_while_watching_running_lines_stays_visible() {
 #[rstest]
 fn selecting_an_empty_line_aims_new_tasks_and_new_forks_at_it() {
     let (queue, other) = lined_queue();
-    let (row, _) = queue
-        .place(
-            pearl_core::Request::task("default work").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
-    queue.focus_on(row).unwrap();
-    let mut app = App::new(queue);
+    let row = place_task(&queue, "default work", queue.default_line());
+    let mut app = app_on(queue, row);
 
     app.handle_key(key(KeyCode::Char('l')));
     app.handle_key(key(KeyCode::Down));
@@ -1669,14 +1648,8 @@ fn selecting_an_empty_line_aims_new_tasks_and_new_forks_at_it() {
 #[rstest]
 fn selecting_an_empty_line_shows_it_in_the_all_lines_view() {
     let (queue, other) = lined_queue();
-    let (row, _) = queue
-        .place(
-            pearl_core::Request::task("default work").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
-    queue.focus_on(row).unwrap();
-    let mut app = App::new(queue);
+    let row = place_task(&queue, "default work", queue.default_line());
+    let mut app = app_on(queue, row);
 
     app.handle_key(key(KeyCode::Char('l')));
     app.handle_key(key(KeyCode::Down));
@@ -1733,14 +1706,8 @@ fn all_lines_shows_a_group_header_for_every_empty_line() {
         "abc",
         true,
     ));
-    let (row, _) = queue
-        .place(
-            pearl_core::Request::task("default work").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
-    queue.focus_on(row).unwrap();
-    let mut app = App::new(queue);
+    let row = place_task(&queue, "default work", queue.default_line());
+    let mut app = app_on(queue, row);
 
     app.handle_key(key(KeyCode::Char('l')));
     app.handle_key(key(KeyCode::Home));
@@ -1787,8 +1754,7 @@ fn task_rows_align_under_their_line_header() {
     }
     let first = queue.lines()[0].id;
     let focus = queue.first_row_of_line(first).expect("a shown row");
-    queue.focus_on(focus).unwrap();
-    let mut app = App::new(queue);
+    let mut app = app_on(queue, focus);
     app.set_panes(Panes::Queue);
     assert_eq!(app.line_view.as_str(), "all lines");
 
@@ -1859,14 +1825,8 @@ fn s_steers_a_paused_row_instead_of_refusing_it() {
 fn cycling_views_keeps_the_pinned_cursor_row_actionable() {
     let queue = Queue::new();
     queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let (row, _) = queue
-        .place(
-            pearl_core::Request::task("idle work").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
-    queue.focus_on(row).unwrap();
-    let mut app = App::new(queue);
+    let row = place_task(&queue, "idle work", queue.default_line());
+    let mut app = app_on(queue, row);
 
     app.handle_key(key(KeyCode::Tab));
     assert_eq!(app.line_view.as_str(), "non-empty lines");
@@ -1896,31 +1856,15 @@ fn cycling_views_keeps_the_pinned_cursor_row_actionable() {
 fn switching_to_running_keeps_a_focused_row_when_its_line_is_shown() {
     let queue = Queue::new();
     queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let (first, _) = queue
-        .place(
-            pearl_core::Request::task("first work").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
-    let (settled, _) = queue
-        .place(
-            pearl_core::Request::task("settled work").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
-    let (run, _) = queue
-        .place(
-            pearl_core::Request::task("running work").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
+    let first = place_task(&queue, "first work", queue.default_line());
+    let settled = place_task(&queue, "settled work", queue.default_line());
+    let run = place_task(&queue, "running work", queue.default_line());
     queue.start(first).unwrap();
     queue.complete(first, "done").unwrap();
     queue.start(settled).unwrap();
     queue.complete(settled, "done").unwrap();
     queue.start(run).unwrap();
-    queue.focus_on(settled).unwrap();
-    let mut app = App::new(queue);
+    let mut app = app_on(queue, settled);
 
     app.handle_key(key(KeyCode::Tab));
     app.handle_key(key(KeyCode::Tab));
@@ -2002,20 +1946,9 @@ fn line_overview_counts_rows_on_the_default_line() {
 #[rstest]
 fn the_line_overview_and_picker_mark_the_line_new_tasks_really_land_on() {
     let (queue, tokenizer) = lined_queue();
-    let (default_row, _) = queue
-        .place(
-            pearl_core::Request::task("default row").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
-    let (token_row, _) = queue
-        .place(
-            pearl_core::Request::task("tokenizer row").with_line(tokenizer),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
-    queue.focus_on(token_row).unwrap();
-    let mut app = App::new(queue);
+    let default_row = place_task(&queue, "default row", queue.default_line());
+    let token_row = place_task(&queue, "tokenizer row", tokenizer);
+    let mut app = app_on(queue, token_row);
 
     let drawn = screen(&app, 160, 30);
     let overview = drawn
@@ -2175,14 +2108,8 @@ fn model_picker_modifiers_do_not_drop_candidates() {
 #[rstest]
 fn line_picker_same_line_move_is_a_noop_and_a_real_move_still_works() {
     let (queue, other) = lined_queue();
-    let (row, _) = queue
-        .place(
-            pearl_core::Request::task("settled work").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
-    queue.focus_on(row).unwrap();
-    let mut app = App::new(queue);
+    let row = place_task(&queue, "settled work", queue.default_line());
+    let mut app = app_on(queue, row);
 
     app.handle_key(key(KeyCode::Char('l')));
     app.handle_key(key(KeyCode::Char('m')));
@@ -2215,21 +2142,10 @@ fn line_picker_same_line_move_is_a_noop_and_a_real_move_still_works() {
 #[rstest]
 fn moving_a_row_off_running_lines_keeps_it_visible() {
     let (queue, other) = lined_queue();
-    let (running, _) = queue
-        .place(
-            pearl_core::Request::task("running work").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
-    let (settled, _) = queue
-        .place(
-            pearl_core::Request::task("settled work").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
+    let running = place_task(&queue, "running work", queue.default_line());
+    let settled = place_task(&queue, "settled work", queue.default_line());
     queue.start(running).unwrap();
-    queue.focus_on(settled).unwrap();
-    let mut app = App::new(queue);
+    let mut app = app_on(queue, settled);
 
     app.handle_key(key(KeyCode::Tab));
     app.handle_key(key(KeyCode::Tab));
@@ -2349,12 +2265,7 @@ fn vim_control_d_still_pages_the_picker() {
 fn a_running_row_without_an_explicit_line_still_takes_the_new_task() {
     let queue = Queue::new();
     queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let (run, _) = queue
-        .place(
-            pearl_core::Request::task("running work").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
+    let run = place_task(&queue, "running work", queue.default_line());
     queue.start(run).unwrap();
     let mut snapshot: serde_json::Value = serde_json::from_str(&queue.snapshot()).unwrap();
     snapshot["nodes"][run.to_string()]["line"] = serde_json::Value::Null;
@@ -2439,12 +2350,7 @@ fn a_legacy_completions_address_keeps_its_protocol_refusal_in_the_list() {
 fn a_blank_task_does_not_fork_a_busy_line(#[case] command: char, #[case] verb: &str) {
     let queue = Queue::new();
     queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let (run, _) = queue
-        .place(
-            pearl_core::Request::task("running work").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
+    let run = place_task(&queue, "running work", queue.default_line());
     queue.start(run).unwrap();
     let before = queue.lines().len();
     let mut app = App::new(queue);
@@ -2563,14 +2469,8 @@ fn question_mark_and_d_stay_text_in_a_focused_draft() {
 #[rstest]
 fn l_forks_the_chosen_active_line_while_the_cursor_stays_on_another() {
     let (queue, other) = lined_queue();
-    let (row, _) = queue
-        .place(
-            pearl_core::Request::task("default work").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
-    queue.focus_on(row).unwrap();
-    let mut app = App::new(queue);
+    let row = place_task(&queue, "default work", queue.default_line());
+    let mut app = app_on(queue, row);
 
     app.handle_key(key(KeyCode::Char('l')));
     app.handle_key(key(KeyCode::Down));
@@ -2598,14 +2498,8 @@ fn l_forks_the_chosen_active_line_while_the_cursor_stays_on_another() {
 #[rstest]
 fn l_in_the_line_list_forks_the_line_under_the_cursor() {
     let (queue, _) = lined_queue();
-    let (row, _) = queue
-        .place(
-            pearl_core::Request::task("default work").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
-    queue.focus_on(row).unwrap();
-    let mut app = App::new(queue);
+    let row = place_task(&queue, "default work", queue.default_line());
+    let mut app = app_on(queue, row);
 
     app.handle_key(key(KeyCode::Char('l')));
     app.handle_key(key(KeyCode::Down));
@@ -2649,14 +2543,8 @@ fn l_in_the_line_list_forks_the_line_under_the_cursor() {
 fn fork_in_the_line_picker_then_m_moves_the_focused_row_onto_the_new_line() {
     let queue = Queue::new();
     queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let (row, _) = queue
-        .place(
-            pearl_core::Request::task("old work").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
-    queue.focus_on(row).unwrap();
-    let mut app = App::new(queue);
+    let row = place_task(&queue, "old work", queue.default_line());
+    let mut app = app_on(queue, row);
 
     // The human wants a new empty line to hold a row that already exists:
     // open the line list, fork from the pointed line, move the focused row.
@@ -2702,12 +2590,7 @@ fn fork_in_the_line_picker_then_m_moves_the_focused_row_onto_the_new_line() {
 fn fork_in_the_line_picker_then_c_carries_the_focused_row_onto_the_new_line() {
     let queue = Queue::new();
     queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let (row, _) = queue
-        .place(
-            pearl_core::Request::task("old work").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
+    let row = place_task(&queue, "old work", queue.default_line());
     queue.focus_on(row).unwrap();
     let main = queue.default_line();
     let mut app = App::new(queue);
@@ -2780,14 +2663,8 @@ fn fork_in_the_line_picker_with_no_focused_row_leaves_the_new_line_selected() {
 fn pressing_l_twice_makes_numbered_siblings_not_nested_lines() {
     let queue = Queue::new();
     queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let (row, _) = queue
-        .place(
-            pearl_core::Request::task("default work").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
-    queue.focus_on(row).unwrap();
-    let mut app = App::new(queue);
+    let row = place_task(&queue, "default work", queue.default_line());
+    let mut app = app_on(queue, row);
 
     app.handle_key(key(KeyCode::Char('L')));
     // `L` leaves the caret in the new line's draft; `Esc` drops the empty
@@ -2904,12 +2781,7 @@ fn a_submodule_repo_spelled_differently_does_not_create_or_route_to_a_duplicate_
 #[rstest]
 fn moving_an_automatically_placed_row_aims_new_tasks_at_its_new_line() {
     let (queue, other) = lined_queue();
-    let (row, _) = queue
-        .place(
-            pearl_core::Request::task("default work").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
+    let row = place_task(&queue, "default work", queue.default_line());
     queue.focus_on(row).unwrap();
     let mut app = App::new(queue).with_line_repos(vec![
         ("rust".into(), "/work/rust".into()),
@@ -2973,12 +2845,7 @@ fn moving_an_automatically_placed_row_aims_new_tasks_at_its_new_line() {
 fn confirming_the_same_line_by_hand_clears_an_automatic_target() {
     let queue = Queue::new();
     queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let (row, _) = queue
-        .place(
-            pearl_core::Request::task("default work").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
+    let row = place_task(&queue, "default work", queue.default_line());
     queue.focus_on(row).unwrap();
     let mut app = App::new(queue).with_line_repos(vec![
         ("rust".into(), "/work/rust".into()),
@@ -3882,8 +3749,7 @@ fn the_cursor_rests_on_line_headers_and_steps_between_them() {
     let first_row = queue
         .first_row_of_line(first)
         .expect("a shown row on the first line");
-    queue.focus_on(first_row).unwrap();
-    let mut app = App::new(queue);
+    let mut app = app_on(queue, first_row);
     app.set_panes(Panes::Queue);
     assert_eq!(app.line_view.as_str(), "all lines");
 
@@ -3931,8 +3797,7 @@ fn the_cursor_rests_on_the_only_lines_header() {
     let queue = Queue::new();
     queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
     let (row, _) = queue.append("only task");
-    queue.focus_on(row).unwrap();
-    let mut app = App::new(queue);
+    let mut app = app_on(queue, row);
     app.set_panes(Panes::Queue);
     let line = app.queue.default_line();
 
@@ -4002,8 +3867,7 @@ fn a_far_down_row_does_not_pull_its_offscreen_header_into_view() {
                 && queue.with_task(*id, |n| n.is_some_and(|n| n.title == "work on four 1"))
         })
         .expect("the second row on line four");
-    queue.focus_on(row).unwrap();
-    let mut app = App::new(queue);
+    let mut app = app_on(queue, row);
     app.set_panes(Panes::Queue);
 
     // At five rows tall the queue panel has room for two list items. The
@@ -4177,30 +4041,14 @@ fn the_big_c_key_says_so_when_nothing_waits() {
 #[rstest]
 fn c_dropping_the_last_row_of_a_line_keeps_the_cursor_on_that_line() {
     let (queue, other) = lined_queue();
-    let (first, _) = queue
-        .place(
-            pearl_core::Request::task("first").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
-    let (last, _) = queue
-        .place(
-            pearl_core::Request::task("last").with_line(queue.default_line()),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
-    let (other_row, _) = queue
-        .place(
-            pearl_core::Request::task("other").with_line(other),
-            pearl_core::Position::Last,
-        )
-        .unwrap();
+    let first = place_task(&queue, "first", queue.default_line());
+    let last = place_task(&queue, "last", queue.default_line());
+    let other_row = place_task(&queue, "other", other);
     for row in [first, last, other_row] {
         queue.start(row).unwrap();
         queue.complete(row, "done").unwrap();
     }
-    queue.focus_on(last).unwrap();
-    let mut app = App::new(queue);
+    let mut app = app_on(queue, last);
 
     app.handle_key(key(KeyCode::Char('c')));
 
