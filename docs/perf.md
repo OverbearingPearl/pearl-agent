@@ -1287,3 +1287,19 @@ and four sixty-line reader bodies became `scrolling_read()`.
 `make test` 1,064 passed / 0 skipped in 13.589 s, `make lint` 0 warnings with
 one row reported over its ceiling (`surface_feed_publish`, +5%) and every other
 budget under its own.
+
+### One seeded queue helper in the interaction stories
+
+Counting the per-story openings in `crates/pearl-ui/tests/queue-interaction-tests.rs`
+found the `Queue::new()` plus `set_default_line("/work/rust", …)` pair written
+out twenty-two times, and the follow-on `place_task(…, "running work", …)` plus
+`queue.start(run)` trio three more. They now call `default_queue()`,
+`queued_row(title)` and `running_queue()`.
+
+`make size` 150 files / 62,131 significant lines (was 62,149), the test file
+4,003 significant lines (4,645 → 4,635 raw lines, +45 / −55),
+`cargo nextest run -p pearl-ui --test queue-interaction-tests` 130 passed /
+0 skipped in 0.159 s, `make test` 1,064 passed / 0 skipped in 13.449 s,
+`make lint` 0 warnings with one row reported over its ceiling
+(`surface_feed_publish` 17,416.0 against 16,553.3, +5%) and every other budget
+under its own.

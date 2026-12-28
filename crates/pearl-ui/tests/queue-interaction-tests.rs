@@ -16,11 +16,17 @@ fn app_with_keys(keys: Keys, queue: Queue) -> App {
     App::new(queue).with_settings(settings)
 }
 
+/// The queue a story starts from: one default line at `/work/rust`.
+fn default_queue() -> Queue {
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    queue
+}
+
 /// The queue a line-view story starts from: the default line at `/work/rust`
 /// and a second line `tokenizer` under `vendored/tks`.
 fn lined_queue() -> (Queue, pearl_core::NodeId) {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let queue = default_queue();
     let other = queue.add_line(pearl_core::Line::new(
         "tokenizer",
         "/work/rust/vendored/tks",
@@ -41,6 +47,22 @@ fn place_task(queue: &Queue, title: &str, line: pearl_core::NodeId) -> pearl_cor
         )
         .unwrap()
         .0
+}
+
+/// The default queue with one task named `title` placed on its line, giving
+/// back the queue and that row.
+fn queued_row(title: &str) -> (Queue, pearl_core::NodeId) {
+    let queue = default_queue();
+    let row = place_task(&queue, title, queue.default_line());
+    (queue, row)
+}
+
+/// The default queue with one task started, giving back the queue and the
+/// running row.
+fn running_queue() -> (Queue, pearl_core::NodeId) {
+    let (queue, run) = queued_row("running work");
+    queue.start(run).unwrap();
+    (queue, run)
 }
 
 /// An app focused on `row`, the way every key-sequence story starts.
@@ -878,8 +900,7 @@ fn typing_after_a_bad_picture_label_clears_the_retry_prompt() {
 
 #[rstest]
 fn a_new_line_flash_uses_the_line_marker_glyph() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let queue = default_queue();
     let mut app = App::new(queue);
 
     app.handle_key(key(KeyCode::Char('L')));
@@ -902,8 +923,7 @@ fn a_new_line_flash_uses_the_line_marker_glyph() {
 
 #[rstest]
 fn a_wide_flash_glyph_clears_the_cell_it_covers() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let queue = default_queue();
     let mut app = App::new(queue);
 
     app.handle_key(key(KeyCode::Char('L')));
@@ -966,8 +986,7 @@ fn an_unbound_default_line_does_not_show_an_empty_branch_or_pending_worktree() {
 
 #[rstest]
 fn a_branchless_line_does_not_show_a_dangling_branch_token() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let queue = default_queue();
     let custom = queue.add_line(pearl_core::Line::new(
         "custom",
         "/work/rust",
@@ -1562,10 +1581,7 @@ fn running_view_focus_repairs_when_its_line_stops_running() {
 
 #[rstest]
 fn a_task_added_while_watching_running_lines_stays_visible() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let run = place_task(&queue, "running work", queue.default_line());
-    queue.start(run).unwrap();
+    let (queue, run) = running_queue();
     queue.focus_on(run).unwrap();
     let mut app = App::new(queue).with_line_repos(vec![
         ("rust".into(), "/work/rust".into()),
@@ -1689,8 +1705,7 @@ fn selecting_an_empty_line_shows_it_in_the_all_lines_view() {
 
 #[rstest]
 fn all_lines_shows_a_group_header_for_every_empty_line() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let queue = default_queue();
     let first_empty = queue.add_line(pearl_core::Line::new(
         "empty-one",
         "/work/rust/one",
@@ -1824,9 +1839,7 @@ fn s_steers_a_paused_row_instead_of_refusing_it() {
 
 #[rstest]
 fn cycling_views_keeps_the_pinned_cursor_row_actionable() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let row = place_task(&queue, "idle work", queue.default_line());
+    let (queue, row) = queued_row("idle work");
     let mut app = app_on(queue, row);
 
     app.handle_key(key(KeyCode::Tab));
@@ -1855,8 +1868,7 @@ fn cycling_views_keeps_the_pinned_cursor_row_actionable() {
 
 #[rstest]
 fn switching_to_running_keeps_a_focused_row_when_its_line_is_shown() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let queue = default_queue();
     let first = place_task(&queue, "first work", queue.default_line());
     let settled = place_task(&queue, "settled work", queue.default_line());
     let run = place_task(&queue, "running work", queue.default_line());
@@ -2216,8 +2228,7 @@ fn a_stale_picker_index_is_clamped_before_navigation_and_choice() {
 
 #[rstest]
 fn a_line_without_a_branch_does_not_print_an_empty_merge_hint() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let queue = default_queue();
     queue.add_line(pearl_core::Line::new(
         "custom",
         "/work/rust",
@@ -2242,8 +2253,7 @@ fn a_line_without_a_branch_does_not_print_an_empty_merge_hint() {
 
 #[rstest]
 fn vim_control_d_still_pages_the_picker() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let queue = default_queue();
     for i in 0..15 {
         queue.add_line(pearl_core::Line::new(
             format!("line-{i}"),
@@ -2264,10 +2274,7 @@ fn vim_control_d_still_pages_the_picker() {
 
 #[rstest]
 fn a_running_row_without_an_explicit_line_still_takes_the_new_task() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let run = place_task(&queue, "running work", queue.default_line());
-    queue.start(run).unwrap();
+    let (queue, run) = running_queue();
     let mut snapshot: serde_json::Value = serde_json::from_str(&queue.snapshot()).unwrap();
     snapshot["nodes"][run.to_string()]["line"] = serde_json::Value::Null;
     let queue: Queue = serde_json::from_str(&snapshot.to_string()).unwrap();
@@ -2349,10 +2356,7 @@ fn a_legacy_completions_address_keeps_its_protocol_refusal_in_the_list() {
 #[case('a', "append")]
 #[case('i', "insert")]
 fn a_blank_task_does_not_fork_a_busy_line(#[case] command: char, #[case] verb: &str) {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let run = place_task(&queue, "running work", queue.default_line());
-    queue.start(run).unwrap();
+    let (queue, run) = running_queue();
     let before = queue.lines().len();
     let mut app = App::new(queue);
 
@@ -2538,9 +2542,7 @@ fn l_in_the_line_list_forks_the_line_under_the_cursor() {
 
 #[rstest]
 fn fork_in_the_line_picker_then_m_moves_the_focused_row_onto_the_new_line() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let row = place_task(&queue, "old work", queue.default_line());
+    let (queue, row) = queued_row("old work");
     let mut app = app_on(queue, row);
 
     // The human wants a new empty line to hold a row that already exists:
@@ -2585,9 +2587,7 @@ fn fork_in_the_line_picker_then_m_moves_the_focused_row_onto_the_new_line() {
 
 #[rstest]
 fn fork_in_the_line_picker_then_c_carries_the_focused_row_onto_the_new_line() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let row = place_task(&queue, "old work", queue.default_line());
+    let (queue, row) = queued_row("old work");
     queue.focus_on(row).unwrap();
     let main = queue.default_line();
     let mut app = App::new(queue);
@@ -2623,8 +2623,7 @@ fn fork_in_the_line_picker_then_c_carries_the_focused_row_onto_the_new_line() {
 
 #[rstest]
 fn fork_in_the_line_picker_with_no_focused_row_leaves_the_new_line_selected() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let queue = default_queue();
     let mut app = App::new(queue);
 
     app.handle_key(key(KeyCode::Char('l')));
@@ -2658,9 +2657,7 @@ fn fork_in_the_line_picker_with_no_focused_row_leaves_the_new_line_selected() {
 
 #[rstest]
 fn pressing_l_twice_makes_numbered_siblings_not_nested_lines() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let row = place_task(&queue, "default work", queue.default_line());
+    let (queue, row) = queued_row("default work");
     let mut app = app_on(queue, row);
 
     app.handle_key(key(KeyCode::Char('L')));
@@ -2840,9 +2837,7 @@ fn moving_an_automatically_placed_row_aims_new_tasks_at_its_new_line() {
 
 #[rstest]
 fn confirming_the_same_line_by_hand_clears_an_automatic_target() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
-    let row = place_task(&queue, "default work", queue.default_line());
+    let (queue, row) = queued_row("default work");
     queue.focus_on(row).unwrap();
     let mut app = App::new(queue).with_line_repos(vec![
         ("rust".into(), "/work/rust".into()),
@@ -3407,8 +3402,7 @@ fn opening_the_line_picker_or_forking_an_empty_queue_does_not_create_a_line() {
 
 #[rstest]
 fn an_empty_queue_shows_its_default_line_without_creating_a_row() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let queue = default_queue();
     let before = queue.revision();
     let app = App::new(queue);
 
@@ -3698,8 +3692,7 @@ fn the_line_picker_reserves_no_star_column() {
 
 #[rstest]
 fn the_cursor_rests_on_line_headers_and_steps_between_them() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let queue = default_queue();
     for name in ["one", "two", "three", "four"] {
         queue.add_line(pearl_core::Line::new(
             name,
@@ -3771,8 +3764,7 @@ fn the_cursor_rests_on_line_headers_and_steps_between_them() {
 
 #[rstest]
 fn the_cursor_rests_on_the_only_lines_header() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let queue = default_queue();
     let (row, _) = queue.append("only task");
     let mut app = app_on(queue, row);
     app.set_panes(Panes::Queue);
@@ -3807,8 +3799,7 @@ fn the_cursor_rests_on_the_only_lines_header() {
 
 #[rstest]
 fn a_far_down_row_does_not_pull_its_offscreen_header_into_view() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let queue = default_queue();
     for name in ["one", "two", "three", "four", "five"] {
         queue.add_line(pearl_core::Line::new(
             name,
@@ -4187,8 +4178,7 @@ fn the_key_screen_names_the_key_that_opens_it() {
 
 #[rstest]
 fn the_line_picker_marks_the_human_lines_apart_from_the_pearl_ones() {
-    let queue = Queue::new();
-    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let queue = default_queue();
     queue.add_line(pearl_core::Line::new(
         "tokenizer",
         "/work/rust/vendored/tks",
