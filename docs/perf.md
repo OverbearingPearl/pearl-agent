@@ -1350,3 +1350,21 @@ app and the two row ids back.
 `make lint` 0 warnings with one row reported over its ceiling
 (`surface_feed_publish` 17,416.0 against 16,553.3, +5%) and every other budget
 under its own.
+
+### One notice assertion in the interaction stories
+
+The `let notice = app.notice.as_deref().unwrap_or_default();` followed by
+`assert!(notice.contains(…), "…: {notice}")` pair was written out across
+`crates/pearl-ui/tests/queue-interaction-tests.rs`. It now reads through
+`says(&app, "words", "why")`; the sites that still inspect the notice text for a
+second, negative check read it with `said(&app, "words")` so no `let notice`
+binding is dropped. A first attempt at that rewrite left twelve `notice`
+bindings dangling and did not compile (E0425); the tip here is the repaired one.
+
+`make size` 150 files / 62,033 significant lines (was 62,050), the test file
+3,905 significant lines (4,567 -> 4,552 raw lines, +56 / -71),
+`cargo nextest run -p pearl-ui --test queue-interaction-tests` 130 passed /
+0 skipped in 0.154 s, `make test` 1,064 passed / 0 skipped in 12.960 s,
+`make lint` 0 warnings with one row reported over its ceiling
+(`surface_feed_publish` 17,416.0 against 16,553.3, +5%) and every other budget
+under its own.

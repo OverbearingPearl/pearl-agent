@@ -133,6 +133,12 @@ fn carry_onto(
         .expect("c placed no carried row")
 }
 
+/// Asserts the notice on screen mentions `words`, with `why` said on failure.
+fn says(app: &App, words: &str, why: &str) {
+    let notice = app.notice.as_deref().unwrap_or_default();
+    assert!(notice.contains(words), "{why}: {notice}");
+}
+
 /// Does the notice on screen mention `words`?
 fn said(app: &App, words: &str) -> bool {
     app.notice.as_deref().is_some_and(|n| n.contains(words))
@@ -434,14 +440,15 @@ fn a_question_notice_does_not_promise_s_from_another_row() {
     let mut app = app_on(queue, first);
 
     app.offer_question();
-    let notice = app.notice.clone().unwrap_or_default();
-    assert!(
-        notice.contains("asker asks: which file?"),
-        "question notice did not name the asking row: {notice}"
+    says(
+        &app,
+        "asker asks: which file?",
+        "question notice did not name the asking row",
     );
     assert!(
-        !notice.contains("(s answers)"),
-        "question notice promised s while another row was focused: {notice}"
+        !said(&app, "(s answers)"),
+        "question notice promised s while another row was focused: {:?}",
+        app.notice
     );
     still_on(&app, first, "a question moved the cursor");
     assert!(
@@ -742,14 +749,15 @@ fn an_empty_clipboard_notice_mentions_both_no_picture_and_no_tool() {
     let mut app = App::new(queue).with_rate(vision_card());
     app.mode = Mode::Input(Input::new(InputKind::Steer(ids[0]), "draft"));
     app.paste_picture();
-    let notice = app.notice.clone().unwrap_or_default();
-    assert!(
-        notice.contains("no picture on the clipboard"),
-        "the notice did not say the clipboard held no picture: {notice}"
+    says(
+        &app,
+        "no picture on the clipboard",
+        "the notice did not say the clipboard held no picture",
     );
     assert!(
-        notice.contains("no clipboard tool"),
-        "the notice hid a missing clipboard tool: {notice}"
+        said(&app, "no clipboard tool"),
+        "the notice hid a missing clipboard tool: {:?}",
+        app.notice
     );
 
     let (queue, ids) = rows(&["first"]);
@@ -758,10 +766,10 @@ fn an_empty_clipboard_notice_mentions_both_no_picture_and_no_tool() {
         .with_picture_probe(|| None);
     app.mode = Mode::Input(Input::new(InputKind::Steer(ids[0]), "draft"));
     app.paste_picture();
-    let notice = app.notice.clone().unwrap_or_default();
-    assert!(
-        notice.contains("no clipboard tool"),
-        "a clipboard probe returning None hid the missing-tool case: {notice}"
+    says(
+        &app,
+        "no clipboard tool",
+        "a clipboard probe returning None hid the missing-tool case",
     );
 }
 
@@ -1019,11 +1027,7 @@ fn a_refused_config_line_keeps_its_words_for_a_retry() {
     };
     assert_eq!(input.draft.text(), "model", "the refused words were lost");
     assert!(!input.focused, "a refused draft must be kept behind Enter");
-    let notice = app.notice.as_deref().unwrap_or_default();
-    assert!(
-        notice.contains("model needs a value"),
-        "the settings refusal vanished: {notice}"
-    );
+    says(&app, "model needs a value", "the settings refusal vanished");
     assert_kept_for_retry(&app);
 
     app.handle_key(key(KeyCode::Enter));
@@ -1049,11 +1053,7 @@ fn a_refused_scope_path_keeps_its_words_for_a_retry() {
     };
     assert_eq!(input.draft.text(), "../outside");
     assert!(!input.focused);
-    let notice = app.notice.as_deref().unwrap_or_default();
-    assert!(
-        notice.contains("inside the workspace"),
-        "the scope refusal vanished: {notice}"
-    );
+    says(&app, "inside the workspace", "the scope refusal vanished");
     assert_kept_for_retry(&app);
 }
 
@@ -1080,10 +1080,10 @@ fn a_refused_model_id_keeps_its_words_for_a_retry() {
         matches!(&input.kind, InputKind::ModelOf { row: None, endpoint } if endpoint.is_empty()),
         "the model stage lost the endpoint it was typing against"
     );
-    let notice = app.notice.as_deref().unwrap_or_default();
-    assert!(
-        notice.contains("add takes a model id"),
-        "the model id refusal vanished: {notice}"
+    says(
+        &app,
+        "add takes a model id",
+        "the model id refusal vanished",
     );
     assert_kept_for_retry(&app);
 }
@@ -1231,12 +1231,8 @@ fn refusing_a_steer_keeps_the_words_and_picture_as_a_new_task() {
     );
     assert_eq!(input.pictures.len(), 1, "the staged picture was lost");
     assert!(!input.focused, "the kept draft must be put down");
-    let notice = app.notice.clone().unwrap_or_default();
-    assert!(notice.contains("steer:"), "refusal missing: {notice}");
-    assert!(
-        notice.contains("kept as a new task"),
-        "kept message missing: {notice}"
-    );
+    says(&app, "steer:", "refusal missing");
+    says(&app, "kept as a new task", "kept message missing");
 
     // The kept new task carries its picture once it lands.
     app.handle_key(key(KeyCode::Enter));
@@ -1294,12 +1290,8 @@ fn refusing_an_answer_keeps_the_words_and_picture_as_a_new_task() {
     assert_eq!(input.draft.text(), "the config one", "the words were lost");
     assert_eq!(input.pictures.len(), 1, "the answer's picture was lost");
     assert!(!input.focused, "the kept draft must be put down");
-    let notice = app.notice.clone().unwrap_or_default();
-    assert!(notice.contains("answer:"), "refusal missing: {notice}");
-    assert!(
-        notice.contains("kept as a new task"),
-        "kept message missing: {notice}"
-    );
+    says(&app, "answer:", "refusal missing");
+    says(&app, "kept as a new task", "kept message missing");
 }
 
 #[rstest]
@@ -1315,8 +1307,7 @@ fn a_refused_picture_only_steer_keeps_its_picture() {
     };
     assert_eq!(input.pictures.len(), 1, "the staged picture was lost");
     assert!(!input.focused, "the kept draft must be put down");
-    let notice = app.notice.clone().unwrap_or_default();
-    assert!(notice.contains("kept"), "kept message missing: {notice}");
+    says(&app, "kept", "kept message missing");
 }
 
 #[rstest]
@@ -1349,19 +1340,9 @@ fn a_repeated_picture_warning_does_not_hide_a_refused_draft() {
     app.queue.cancel(ids[1]).unwrap();
     app.handle_key(key(KeyCode::Enter));
 
-    let notice = app.notice.clone().unwrap_or_default();
-    assert!(
-        notice.contains("steer:"),
-        "the refusal was hidden: {notice}"
-    );
-    assert!(
-        notice.contains("kept as a new task"),
-        "the kept message was hidden: {notice}"
-    );
-    assert!(
-        notice.contains("earlier row"),
-        "the repeated-picture warning was lost: {notice}"
-    );
+    says(&app, "steer:", "the refusal was hidden");
+    says(&app, "kept as a new task", "the kept message was hidden");
+    says(&app, "earlier row", "the repeated-picture warning was lost");
     for image in app.queue.images(ids[0]) {
         let _ = std::fs::remove_file(image.path);
     }
@@ -1499,7 +1480,11 @@ fn running_view_steps_only_over_shown_rows() {
     assert_eq!(app.line_view.as_str(), "running lines");
 
     app.handle_key(key(KeyCode::Down));
-    still_on(&app, run, "Down moved onto a hidden idle row (idle={idle})");
+    still_on(
+        &app,
+        run,
+        &format!("Down moved onto a hidden idle row (idle={idle})"),
+    );
     app.handle_key(key(KeyCode::Up));
     assert_eq!(
         app.queue.focus(),
@@ -2289,10 +2274,10 @@ fn an_unreadable_address_keeps_its_refusal_in_the_reopened_list() {
         matches!(app.mode, Mode::Normal),
         "the address stage stayed open after its refusal"
     );
-    let notice = app.notice.clone().unwrap_or_default();
-    assert!(
-        notice.contains("is not a host"),
-        "the refusal vanished from the reopened list: {notice:?}"
+    says(
+        &app,
+        "is not a host",
+        "the refusal vanished from the reopened list",
     );
 }
 
@@ -2309,10 +2294,10 @@ fn a_legacy_completions_address_keeps_its_protocol_refusal_in_the_list() {
         app.picker.is_some(),
         "a protocol complaint did not return to the address list"
     );
-    let notice = app.notice.clone().unwrap_or_default();
-    assert!(
-        notice.contains("legacy completions API"),
-        "the protocol refusal vanished from the reopened list: {notice:?}"
+    says(
+        &app,
+        "legacy completions API",
+        "the protocol refusal vanished from the reopened list",
     );
 }
 
@@ -2320,7 +2305,7 @@ fn a_legacy_completions_address_keeps_its_protocol_refusal_in_the_list() {
 #[case('a', "append")]
 #[case('i', "insert")]
 fn a_blank_task_does_not_fork_a_busy_line(#[case] command: char, #[case] verb: &str) {
-    let (queue, run) = running_queue();
+    let (queue, _run) = running_queue();
     let before = queue.lines().len();
     let mut app = App::new(queue);
 
@@ -3975,10 +3960,10 @@ fn x_takes_a_path_back_out_with_a_leading_minus() {
         app.scope_items().is_empty(),
         "the header still showed a scope exception after it was taken back"
     );
-    let notice = app.notice.as_deref().unwrap_or_default();
-    assert!(
-        notice.contains("out of scope"),
-        "the notice did not confirm the exclusion: {notice}"
+    says(
+        &app,
+        "out of scope",
+        "the notice did not confirm the exclusion",
     );
 }
 
