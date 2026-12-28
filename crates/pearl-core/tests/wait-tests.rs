@@ -2,6 +2,8 @@
 //! dispatch scan's own criterion, so a row the scan skips has a reason and a
 //! row it hands out has none.
 
+mod testkit;
+
 use pearl_core::{Line, Position, Queue, Request, WaitReason};
 use pearl_gwt::gwt;
 
@@ -58,8 +60,7 @@ gwt! {
     given "a merge row whose source line still holds a queued row"
     when "its wait is read"
     then "the answer names the source line until that line settles" {
-        let q = Queue::new();
-        q.set_default_line("/repo", "/repo", "main", "abc");
+        let q = testkit::seeded("/repo", "main");
         let (row, _) = q.append("refactor the loop");
         let line = q.add_line(Line::new("topic", "/repo", "/wt", "pearl/topic", "abc", true));
         q.assign_line(row, line).unwrap();

@@ -6,11 +6,12 @@
 //! unless it dispatched from that line, and a batch whose members disagree on
 //! their origin never continues.
 
+mod testkit;
+
 use pearl_core::{Line, NodeId, NodeState, Queue, QueueError};
 
 fn superproject() -> (Queue, NodeId, NodeId, NodeId) {
-    let q = Queue::new();
-    q.set_default_line("/repo", "/repo", "main", "abc");
+    let q = testkit::seeded("/repo", "main");
     let (tokenizer, _) = q.ensure_baseline_line("tokenizer", "/repo/vendored/tks", "main", true);
     let (parser, _) = q.ensure_baseline_line("parser", "/repo/deps/parser", "main", true);
     let default = q.default_line();

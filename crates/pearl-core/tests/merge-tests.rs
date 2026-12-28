@@ -4,12 +4,13 @@
 //! own line; a merge conflict puts it at the head of the default line's waiting
 //! rows and never in front of another line's.
 
+mod testkit;
+
 use pearl_core::{Line, NodeState, Queue};
 
 /// Given a queue with a linked work line holding one queued row.
 fn with_linked_line() -> (Queue, pearl_core::NodeId, pearl_core::NodeId) {
-    let q = Queue::new();
-    q.set_default_line("/repo", "/repo", "main", "abc");
+    let q = testkit::seeded("/repo", "main");
     let (row, _) = q.append("refactor the loop");
     let line = q.add_line(Line::new(
         "topic",
@@ -30,8 +31,7 @@ fn at(q: &Queue, id: pearl_core::NodeId) -> usize {
 /// Given a superproject queue with a submodule's own main line holding no row,
 /// and a numbered work line inside that same submodule repository.
 fn with_submodule_lines() -> (Queue, pearl_core::NodeId, pearl_core::NodeId) {
-    let q = Queue::new();
-    q.set_default_line("/repo", "/repo", "master", "abc");
+    let q = testkit::seeded("/repo", "master");
     let shared = q.add_line(
         Line::new("pearl-agent", "/repo/pearl-agent", "", "main", "abc", false)
             .owned()
@@ -301,8 +301,7 @@ fn given_a_merge_in_another_checkout_when_a_resolve_opens_then_the_row_names_tha
 
 #[test]
 fn given_a_baseline_when_a_merge_is_requested_then_it_is_refused() {
-    let q = Queue::new();
-    q.set_default_line("/repo", "/repo", "main", "abc");
+    let q = testkit::seeded("/repo", "main");
     let baseline = q.add_line(
         Line::baseline("tokenizer", "/repo/libs/tokenizer", "main")
             .owned()
@@ -318,8 +317,7 @@ fn given_a_baseline_when_a_merge_is_requested_then_it_is_refused() {
 
 #[test]
 fn given_a_default_workline_when_it_requests_a_merge_then_the_default_baseline_hosts_it() {
-    let q = Queue::new();
-    q.set_default_line("/repo", "/repo", "main", "abc");
+    let q = testkit::seeded("/repo", "main");
     let work =
         q.add_line(Line::workline("rust-2", "/repo", "/wt-rust-2", "pearl/rust-2", "abc").owned());
     assert!(q.request_merge(work));
@@ -335,8 +333,7 @@ fn given_a_default_workline_when_it_requests_a_merge_then_the_default_baseline_h
 #[test]
 fn given_worklines_in_two_repositories_when_merges_are_requested_then_each_is_hosted_in_its_own_repository()
  {
-    let q = Queue::new();
-    q.set_default_line("/repo", "/repo", "main", "abc");
+    let q = testkit::seeded("/repo", "main");
     let sub_baseline = q.add_line(
         Line::baseline("tokenizer", "/repo/libs/tokenizer", "main")
             .owned()
@@ -378,8 +375,7 @@ fn given_worklines_in_two_repositories_when_merges_are_requested_then_each_is_ho
 #[test]
 fn given_multiple_names_for_one_submodule_repository_when_a_baseline_is_ensured_then_one_baseline_is_reused()
  {
-    let q = Queue::new();
-    q.set_default_line("/repo", "/repo", "main", "abc");
+    let q = testkit::seeded("/repo", "main");
     let (first, added) = q.ensure_baseline_line("tokenizer", "/repo/libs/tokenizer", "main", true);
     assert!(added);
     let (again, added_again) = q.ensure_baseline_line("tks", "/repo/libs/tokenizer/", "dev", true);
@@ -438,8 +434,7 @@ fn given_a_workline_whose_merge_settled_done_when_the_view_reads_it_then_the_lin
 #[test]
 fn given_a_merge_row_stranded_on_a_workline_when_its_baseline_is_ensured_then_the_row_moves_to_the_baseline()
  {
-    let q = Queue::new();
-    q.set_default_line("/repo", "/repo", "master", "abc");
+    let q = testkit::seeded("/repo", "master");
     let work = q.add_line(
         Line::new(
             "pearl-agent-2",
@@ -477,8 +472,7 @@ fn given_a_merge_row_stranded_on_a_workline_when_its_baseline_is_ensured_then_th
 #[test]
 fn given_a_merge_row_stranded_on_a_workline_when_its_baseline_is_added_then_the_row_moves_to_the_baseline()
  {
-    let q = Queue::new();
-    q.set_default_line("/repo", "/repo", "master", "abc");
+    let q = testkit::seeded("/repo", "master");
     let work = q.add_line(
         Line::new(
             "pearl-agent-2",

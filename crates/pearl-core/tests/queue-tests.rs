@@ -2,6 +2,8 @@
 //! given, one action is the when, and the assertions are the then. The story is
 //! the specification; it has to fail without the feature it names.
 
+mod testkit;
+
 use pearl_core::{
     Event, Line, NodeState, Position, Queue, QueueError, Request, RowsShown, Scheduler,
 };
@@ -738,8 +740,7 @@ fn given_a_focused_settled_row_when_withdrawn_then_focus_stays_on_the_same_line(
 
 #[rstest]
 fn given_an_established_default_line_when_it_is_read_then_the_revision_does_not_move() {
-    let q = Queue::new();
-    q.set_default_line("/r", "/r", "main", "abc");
+    let q = testkit::seeded("/r", "main");
     let before = q.revision();
     for _ in 0..3 {
         let _ = q.default_line();
@@ -830,8 +831,7 @@ fn given_a_row_already_on_a_line_when_it_is_assigned_there_again_then_the_revisi
 
 #[rstest]
 fn given_the_same_default_line_values_when_they_are_set_again_then_the_revision_does_not_move() {
-    let q = Queue::new();
-    q.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let q = testkit::seeded("/work/rust", "main");
     let before = q.revision();
     q.set_default_line("/work/rust", "/work/rust", "main", "abc");
     assert_eq!(
@@ -844,8 +844,7 @@ fn given_the_same_default_line_values_when_they_are_set_again_then_the_revision_
 
 #[rstest]
 fn given_a_bound_line_when_the_same_worktree_is_bound_again_then_the_revision_does_not_move() {
-    let q = Queue::new();
-    q.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let q = testkit::seeded("/work/rust", "main");
     let (id, _, created) = q.ensure_pending_line("tokenizer", "/work/rust/vendored/tks");
     assert!(created);
     q.bind_line(
@@ -876,8 +875,7 @@ fn given_a_bound_line_when_the_same_worktree_is_bound_again_then_the_revision_do
 
 #[rstest]
 fn given_a_planned_line_when_it_is_bound_or_materialized_then_the_plan_flag_clears() {
-    let q = Queue::new();
-    q.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let q = testkit::seeded("/work/rust", "main");
     let planned = q.add_line(
         Line::workline(
             "rust-2",
@@ -1062,8 +1060,7 @@ fn given_a_pending_line_for_a_repo_spelled_with_a_trailing_slash_when_it_is_ensu
  {
     let tmp = tempfile::tempdir().unwrap();
     let repo = std::fs::canonicalize(tmp.path()).unwrap();
-    let q = Queue::new();
-    q.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let q = testkit::seeded("/work/rust", "main");
     let (id, _, created) = q.ensure_pending_line("tokenizer", &format!("{}/", repo.display()));
     assert!(created);
     let lines_before = q.lines().len();
@@ -1205,8 +1202,7 @@ fn given_an_owned_line_with_no_row_when_reclaimed_then_history_moves_to_default(
 
 #[rstest]
 fn given_an_empty_submodule_baseline_when_reclaimed_or_pruned_then_it_stays() {
-    let q = Queue::new();
-    q.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let q = testkit::seeded("/work/rust", "main");
     let baseline = q.ensure_pending_line("sub", "/work/rust/sub").0;
     assert!(
         q.prune_pending_line(baseline).is_none(),
@@ -1238,8 +1234,7 @@ fn given_an_empty_submodule_baseline_when_reclaimed_or_pruned_then_it_stays() {
 
 #[rstest]
 fn reclamation_refuses_manual_busy_unbound_and_merging_lines() {
-    let q = Queue::new();
-    q.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let q = testkit::seeded("/work/rust", "main");
 
     let manual = q.add_line(Line::new(
         "manual",
@@ -1359,8 +1354,7 @@ fn line_ownership_survives_serialization_and_old_snapshots_stay_manual() {
 
 #[rstest]
 fn pending_auto_lines_are_pruned_only_when_unused_and_unbound() {
-    let q = Queue::new();
-    q.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let q = testkit::seeded("/work/rust", "main");
 
     // An owned workline that was planned but never materialized on disk can
     // be forgotten safely.
@@ -2114,8 +2108,7 @@ fn given_a_submodule_sibling_when_empty_lines_are_listed_then_only_the_main_line
 #[rstest]
 fn given_a_workline_declared_after_another_line_when_lines_are_shown_then_it_sits_beside_its_baseline()
  {
-    let q = Queue::new();
-    q.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let q = testkit::seeded("/work/rust", "main");
     let base = q.default_line();
     let other = q.add_line(Line::baseline("other", "/work/other", "main"));
     let fork = q.add_line(Line::workline(
@@ -2143,8 +2136,7 @@ fn given_a_workline_declared_after_another_line_when_lines_are_shown_then_it_sit
 
 #[rstest]
 fn given_a_workline_created_when_it_is_stored_then_it_already_sits_beside_its_baseline() {
-    let q = Queue::new();
-    q.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let q = testkit::seeded("/work/rust", "main");
     let base = q.default_line();
     let other = q.add_line(Line::baseline("other", "/work/other", "main"));
     let fork = q.add_line(Line::workline(
