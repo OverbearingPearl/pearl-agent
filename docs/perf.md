@@ -1101,3 +1101,68 @@ one implementation and one set of tests.
 
 `make test` 1,063 passed / 0 skipped in 17.283 s, `make lint` 0 warnings with
 every measured budget under its ceiling.
+
+### Re-taken on `a3833920`: hot path, startup, resources and token cost
+
+The rows above in this section were taken on `b00d5535`. Re-taken on
+`a3833920` (after the path, log-reader, runner-split and word-search folds):
+no behaviour changed on these paths, so the movement below is the host and the
+growing live log, not a tuned path.
+
+#### Hot path — `make perf` (three warm runs, median)
+
+Host load average 4.7–7.1 on 10 cores. A first run straight after the release
+rebuild read every row high (`surface_spend_exact` 241,712.5 ns,
+`surface_key_to_screen` 102,182.6 ns) and is left out as cold.
+
+| Bench | Warm median (ns) | Ceiling (ns) |
+|---|---:|---:|
+| `queue_place_request` | 311.0 | 490.0 |
+| `runner_replay_history` | 19,341.0 | 56,093.7 |
+| `surface_key_to_screen` | 39,672.9 | 57,041.1 |
+| `surface_ledger_screen` | 54,241.7 | 74,729.2 |
+| `surface_report_lines` | 8,325.0 | 8,566.5 |
+| `surface_spend_exact` | 109,464.6 | 151,155.7 |
+| `surface_feed_publish` | 14,997.9 | 16,553.3 |
+
+Every row is inside its ceiling, and the lane ladder's l1–l8 rows read
+35,333.0–71,208.0 ns across the three runs, under all twelve of theirs.
+
+#### Startup and resources
+
+`cargo build --release -p pearl-agent` on `a3833920`; the log sample copied to
+a fresh repository was the live one, 96,687 lines / 492,284,746 bytes with a
+248-line state journal. Median of three 140x32 PTY launches per mode:
+
+| Launch | `first_ms` | `frame_ms` | RSS (KB) | handles |
+|---|---:|---:|---:|---:|
+| cold | 18.9 | 119.1 | 9,264 | 17 |
+| warm | 21.0 | 118.6 | 9,328 | 17 |
+| reopen | 25.0 | 262.3 | 36,016 | 17 |
+
+The bench reports `exited=3/3` in every mode — each launch leaves before the
+quiet window closes — so the `first_ms` rows are read with that caveat. RSS
+came down on cold and warm against the `b00d5535` rows (9,360 / 9,440 KB) and
+rose on reopen (30,128 → 36,016 KB) with the live log 9 MB larger; handles are
+unchanged at 17.
+
+#### Token cost
+
+    python3 scripts/token-cost.py ../pearl-log.jsonl
+
+20,011 bills, 0 unreadable lines: 478,649,404 prompt tokens up (92.8% cached),
+14,687,763 down (10,704,290 thinking), 232,538,640 ms of wall time, `ttft`
+mean 3,576 ms over 20,011 measured rounds, `tpot` 4.93 ms/token (202.9
+tok/s), 1,014 rows at 19.7 rounds/row, 493,337,167 total tokens. By model:
+`deepseek-flash` 15,903 bills, `deepseek-v4.1-flash-1214` 4,073,
+`deepseek-v4.1-flash-1017` 35.
+
+The live log has grown since `b00d5535` (87,703 → 96,687 lines, 483,287,576 →
+492,284,746 bytes, index 17,415,940 bytes, state journal 248 lines /
+426,144 bytes), which is why the bill count moved and not the per-bill policy.
+
+#### Checks on this tip
+
+`make test` 1,063 passed / 0 skipped in 15.724 s, `make lint` 0 warnings with
+every measured budget under its ceiling, `make size` 150 files / 62,514
+significant lines.
