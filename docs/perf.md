@@ -38,8 +38,8 @@ re-taken.
 |---|---|---|---|---|
 | Code volume (`make size`) | 113 files, 40,970 significant lines | 113 files, 41,776 significant lines | −50% | **missed**, +2.0% |
 | Code volume (all `.rs`) | 119 files, 53,007 lines | 119 files, 54,040 lines | −50% | **missed**, +1.9% |
-| `queue_place_request` | 301.5 ns | 303.5 ns | ≤ 490.0 ns | **budget met**, +0.7% |
-| `runner_replay_history` | 24,633.3 ns | 20,330.6 ns | ≤ 56,093.7 ns | **budget met**, −17.5% |
+| `queue_place_request` | 301.5 ns | 322.1 ns | ≤ 490.0 ns | **budget met**, +6.8% |
+| `runner_replay_history` | 24,633.3 ns | 19,489.8 ns | ≤ 56,093.7 ns | **budget met**, −20.9% |
 | `surface_key_to_screen` | 32,075.7 ns | 32,492.3 ns | ≤ 175,541.7 ns | **budget met**, +1.3% |
 | Startup cold `first_ms` | 93.2 ms | 79.6 ms | ≤ 46.6 ms | **missed**, −14.6% |
 | Startup warm `first_ms` | 133.1 ms | 121.5 ms | ≤ 66.6 ms | **missed**, −8.7% |
@@ -65,8 +65,8 @@ here, which is why the timing loop is the bench's own.
 
 | Bench | What it times | Baseline | After | Change |
 |---|---|---|---|---|
-| `queue_place_request` | placing one request in an empty queue | 301.5 ns | 303.5 ns | +0.7% |
-| `runner_replay_history` | a 400-round task history rebuilt into wire messages | 24,633.3 ns | 20,330.6 ns | −17.5% |
+| `queue_place_request` | placing one request in an empty queue | 301.5 ns | 322.1 ns | +6.8% |
+| `runner_replay_history` | a 400-round task history rebuilt into wire messages | 24,633.3 ns | 19,489.8 ns | −20.9% |
 | `surface_key_to_screen` | one key press plus a full 140x32 draw over 40 settled rows | 32,075.7 ns | 32,492.3 ns | +1.3% |
 
 Each figure is the median of five alternating warm runs of the baseline and
@@ -75,6 +75,16 @@ final builds. One first run taken immediately after rebuilding measured
 All three budgets in `config/ci.toml` pass (490.0 / 56,093.7 / 175,541.7 ns).
 `queue_place_request` was 580.8 ns for this pass and is now tightened to 490.0 ns
 (see the bullet below); the other two are untouched.
+
+`crates/pearl-runner/benches/hot-path.rs` now takes five passes of 200 rounds
+per path, throws away the cold first pass, and writes the median of the four
+kept passes into `estimates.json` (`44d967fc`). It prints the band those passes
+spanned, marked `tight` at ±15%: a path whose passes disagree by more than that
+has not measured anything yet. The first reading after that change was 480.6 /
+28,201.2 ns, and three warm runs on the same host then read 304.6 / 322.1 /
+328.8 ns and 20,003.3 / 19,390.0 / 19,489.8 ns, each ±1–5% (tight). The table
+above keeps the median of those three, 322.1 / 19,489.8 ns — the earlier 303.5 /
+20,330.6 ns were single-pass readings and are no longer what the bench reports.
 
 The changes behind the numbers:
 
