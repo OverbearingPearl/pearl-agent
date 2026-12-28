@@ -16,10 +16,12 @@ and on every frame ratatui calls `show_cursor` + `set_cursor_position` and the
 loop re-issues `SetCursorStyle`. A terminal resets its blink timer on each of
 those, so the caret flickers instead of holding still.
 """
+import json
 import os
 import pty
 import re
 import select
+import subprocess
 import sys
 import threading
 import time
@@ -72,9 +74,62 @@ def count(buf):
     }
 
 
+LOG = "probe-log.jsonl"
+
+# The lines `pearl` asks to have in `.gitignore` before it opens the surface.
+# A launch on a terminal runs that check and asks on stdin/stdout, so a repo
+# without them would answer the probe's first keystroke with a yes/no prompt.
+IGNORE = [
+    ".pearl-*",
+    "pearl-log.jsonl",
+    "pearl-log.before-fresh.*.jsonl",
+    "pearl-log.lock",
+    "pearl-state.jsonl",
+    "pearl-*.jsonl.idx",
+    "pearl-*.jsonl.state",
+    "pearl-round-failures.jsonl",
+]
+
+
+def prepare(root):
+    """Make `root` a workspace `pearl` will start in, and seed a readable log.
+
+    `pearl` insists `--root` is a repository's own top level (it runs tools in
+    the tree and binds a line to its branch), so the probe's scratch directory
+    has to be a git repository rather than a bare folder. The root is
+    canonicalized because git reports the resolved path and a symlinked `/tmp`
+    would otherwise compare unequal to what was asked for. The log is written
+    with one launch record: the launch resumes a named log, and a file holding
+    nothing is a typo it refuses (`no log at ...`).
+    """
+    root = os.path.realpath(root)
+    os.makedirs(root, exist_ok=True)
+    if not os.path.exists(os.path.join(root, ".git")):
+        subprocess.run(
+            ["git", "init", "-q", root],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    gitignore = os.path.join(root, ".gitignore")
+    present = set()
+    if os.path.exists(gitignore):
+        with open(gitignore, encoding="utf-8") as f:
+            present = {line.strip() for line in f}
+    missing = [line for line in IGNORE if line not in present]
+    if missing:
+        with open(gitignore, "a", encoding="utf-8") as f:
+            f.write("# Pearl runtime state and scratch output\n" + "\n".join(missing) + "\n")
+    log = os.path.join(root, LOG)
+    if not os.path.exists(log) or os.path.getsize(log) == 0:
+        with open(log, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"seq": 0, "role": "launch", "content": ""}) + "\n")
+    return root
+
+
 def main():
     pearl = os.environ.get("PROBE_BIN", "target/debug/pearl")
-    root = os.environ.get("PROBE_ROOT", ".")
+    root = prepare(os.environ.get("PROBE_ROOT", ".probe-root"))
     server = ThreadingHTTPServer(("127.0.0.1", 0), Stub)
     port = server.server_address[1]
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -85,10 +140,15 @@ def main():
     env["TERM"] = env.get("TERM", "xterm-256color")
     env["PEARL_CONFIG"] = env.get("PROBE_CONFIG", os.path.join(root, ".probe-config"))
 
+    # `--root` and `--log` are global and land either side of the subcommand;
+    # `--fresh` is not, so it goes before `queue` or clap refuses it. The seed
+    # log is resumed on purpose: a fresh mark is what the launch writes today,
+    # and the probe measures the surface, not that door.
+    args = [pearl, "queue", "--root", root, "--log", LOG]
     pid, fd = pty.fork()
     if pid == 0:
         os.chdir(root)
-        os.execvpe(pearl, [pearl, "queue", "--root", root, "--log", "probe-log.jsonl", "--fresh"], env)
+        os.execvpe(pearl, args, env)
 
     def drain(seconds):
         out = b""
