@@ -314,6 +314,28 @@ impl RoundOutcome {
     }
 }
 
+/// What a round said and did inside the one request it is billed for: the
+/// words the model spoke beside its calls, the calls it asked for, and what
+/// the tools answered.
+///
+/// The bill says what the round cost; this says what the round was. A row
+/// restored from the log can then be read the way it ran: what was thought,
+/// what was asked of the machine, what came back. A round that answered
+/// without calling anything has no turns, and an old bill has none either:
+/// `#[serde(default)]` leaves it empty rather than refusing the record.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Turn {
+    /// What the model said beside its calls, when it said anything.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub said: String,
+    /// The calls this round asked for, as the wire wrote them.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub call: String,
+    /// What the tools answered, the rounds' results in the order they came.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub result: String,
+}
+
 /// One request: the bill it took and, in a few words, what it was doing.
 ///
 /// A bill on its own is a number that no round owns -- `round 3  ↑12.4k` says a
@@ -372,6 +394,15 @@ pub struct Bill {
     /// went wrong reads both off the same line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<RoundOutcome>,
+    /// What the model worked out in this round, read back from the log's own
+    /// thinking entries. A round's thinking is the round's, not the row's: an
+    /// old bill, or one read before the thinking was joined, keeps `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thought: Option<String>,
+    /// What this round said and did: the calls it asked for and what came
+    /// back. Empty for a round that answered without calling a tool.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turns: Vec<Turn>,
 }
 
 impl Bill {
@@ -386,6 +417,8 @@ impl Bill {
             model: None,
             estimate: None,
             outcome: None,
+            thought: None,
+            turns: Vec::new(),
         }
     }
 
@@ -422,6 +455,8 @@ impl Bill {
             model: None,
             estimate: None,
             outcome: None,
+            thought: None,
+            turns: Vec::new(),
         }
     }
 
@@ -476,6 +511,8 @@ impl From<Cost> for Bill {
             model: None,
             estimate: None,
             outcome: None,
+            thought: None,
+            turns: Vec::new(),
         }
     }
 }

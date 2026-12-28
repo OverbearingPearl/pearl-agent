@@ -258,7 +258,19 @@ fn restore_from(
 #[derive(Default)]
 struct Reports {
     reports: std::collections::HashMap<String, pearl_core::Report>,
+    /// What a row's current round has said so far, waiting for the bill that
+    /// ends it: the round's thinking and the turns it took. A round is billed
+    /// after its tools run, so the words arrive first and the bill attaches
+    /// them to itself when it comes.
+    pending: std::collections::HashMap<String, Round>,
     queue_snapshot: Option<String>,
+}
+
+/// One round being read, from its thinking to its bill.
+#[derive(Default)]
+struct Round {
+    thought: Option<String>,
+    turns: Vec<pearl_cost::Turn>,
 }
 
 impl Reports {
@@ -277,18 +289,51 @@ impl Reports {
         let Some(task) = task else {
             return;
         };
-        let report = self.reports.entry(task).or_default();
+        let report = self.reports.entry(task.clone()).or_default();
         match role {
             Role::Assistant if calls.is_none() => report.result = Some(content),
-            Role::Reasoning => match &mut report.reasoning {
-                Some(earlier) if !earlier.is_empty() => {
-                    earlier.push_str("\n\n");
-                    earlier.push_str(&content);
+            Role::Reasoning => {
+                match &mut report.reasoning {
+                    Some(earlier) if !earlier.is_empty() => {
+                        earlier.push_str("\n\n");
+                        earlier.push_str(&content);
+                    }
+                    _ => report.reasoning = Some(content.clone()),
                 }
-                _ => report.reasoning = Some(content),
-            },
+                let round = self.pending.entry(task.clone()).or_default();
+                match &mut round.thought {
+                    Some(earlier) if !earlier.is_empty() => {
+                        earlier.push_str("\n\n");
+                        earlier.push_str(&content);
+                    }
+                    _ => round.thought = Some(content),
+                }
+            }
+            Role::Assistant => {
+                let round = self.pending.entry(task.clone()).or_default();
+                round.turns.push(pearl_cost::Turn {
+                    said: content,
+                    call: calls.unwrap_or_default(),
+                    result: String::new(),
+                });
+            }
+            Role::Tool => {
+                let round = self.pending.entry(task.clone()).or_default();
+                match round.turns.last_mut() {
+                    Some(turn) if turn.result.is_empty() => turn.result = content,
+                    _ => round.turns.push(pearl_cost::Turn {
+                        said: String::new(),
+                        call: String::new(),
+                        result: content,
+                    }),
+                }
+            }
             Role::Bill => {
-                if let Ok(bill) = serde_json::from_str::<pearl_cost::Bill>(&content) {
+                if let Ok(mut bill) = serde_json::from_str::<pearl_cost::Bill>(&content) {
+                    if let Some(round) = self.pending.remove(&task) {
+                        bill.thought = round.thought;
+                        bill.turns = round.turns;
+                    }
                     report.bills.push(bill);
                 }
             }
