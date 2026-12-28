@@ -1434,7 +1434,7 @@ async fn given_two_rows_that_each_fold_when_run_then_both_rows_report_their_own_
         let folds = node
             .notices
             .iter()
-            .filter(|notice| notice.contains("folded 1 older tool outputs"))
+            .filter(|notice| notice.contains("older tool outputs to stubs"))
             .count();
         assert_eq!(
             folds, 1,

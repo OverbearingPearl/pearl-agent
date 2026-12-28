@@ -4212,20 +4212,6 @@ mod wire_weight_tests {
                 format!("result {n}: {}", "y".repeat(1_000)),
             ));
         }
-        let plain_carried: u32 = messages
-            .iter()
-            .rev()
-            .filter(|m| m.role == Role::Tool)
-            .take(pearl_context::KEEP_RESULTS)
-            .map(|m| plain.tokens(&m.content))
-            .sum();
-        let meter_carried: u32 = messages
-            .iter()
-            .rev()
-            .filter(|m| m.role == Role::Tool)
-            .take(pearl_context::KEEP_RESULTS)
-            .map(|m| meter.tokens(&m.content))
-            .sum();
         let point = wire_total(&messages, &meter) / 2;
 
         let (_, folded) = fold_request(
@@ -4235,6 +4221,23 @@ mod wire_weight_tests {
             &HashMap::new(),
             &meter,
         );
+
+        // The kept tail is `whole`, not `keep`: the seam moves in whole steps
+        // of RESULT_STEP, so some kept outputs sit above the fold line.
+        let plain_carried: u32 = messages
+            .iter()
+            .rev()
+            .filter(|m| m.role == Role::Tool)
+            .take(folded.whole)
+            .map(|m| plain.tokens(&m.content))
+            .sum();
+        let meter_carried: u32 = messages
+            .iter()
+            .rev()
+            .filter(|m| m.role == Role::Tool)
+            .take(folded.whole)
+            .map(|m| meter.tokens(&m.content))
+            .sum();
 
         assert_eq!(folded.folded, 8);
         assert_eq!(folded.whole, 4);
