@@ -1324,6 +1324,11 @@ pub struct App {
     /// The document's length when the human last walked back, so the distance
     /// they chose is carried across the rounds that landed since.
     pub report_seen: std::cell::Cell<usize>,
+    /// When the last mouse event arrived. A fast wheel split mid-sequence
+    /// leaves its tail (`M`, `m`, `d`, `?`, `;`) to be read as a key, so a
+    /// bare character arriving in the same breath as a mouse event is treated
+    /// as part of the mouse sequence rather than as a keypress.
+    last_mouse: std::cell::Cell<Option<std::time::Instant>>,
     /// The task the page was chosen in. A page belongs to a task, not to the
     /// window: a distance carried across a change of task is a distance nobody
     /// asked for in the report that arrives.
@@ -1561,6 +1566,7 @@ impl App {
             queue_rect: std::cell::Cell::new(Rect::default()),
             report_rect: std::cell::Cell::new(Rect::default()),
             report_seen: std::cell::Cell::new(0),
+            last_mouse: std::cell::Cell::new(None),
             report_of,
             show_thinking: false,
             show_rounds: false,
