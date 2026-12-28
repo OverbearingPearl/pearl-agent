@@ -15,9 +15,9 @@ Windows user must not pay for a Unix win.
 Measure the tree as it stands now; do not trust an older report or a remembered
 number. Record the command and number for each axis:
 
-- **Code volume**: tracked lines, files and per-crate lines; `make size` for
-  what each module costs and repeats, plus `git ls-files '*.rs' | xargs wc -l`
-  grouped by crate.
+- **Code volume**: tracked lines, files and per-crate lines, **production and
+  test lines apart** (§4); `make size` for what each module costs and repeats,
+  plus `git ls-files '*.rs' | xargs wc -l` grouped by crate.
 - **Speed**: `ttft`, `tpot` (`gen_ms / down`), whole-answer time and rounds per
   row, from `Cost` in the log and the telemetry the surface reads; state the
   sample rows. `make perf` prints the hot path means.
@@ -49,15 +49,16 @@ every later number against it.
 
 ## 2. Targets, all at once
 
-Halve code volume, test time, startup and resource use; raise speed, smoothness
-and token cost by half (`ttft`, `tpot`, whole-answer time, key-to-screen
-latency, frame time); shrink the JSONL log for the same work. Story count stays
-at or above baseline, the gate stays green, no leaks or short-lived spikes, no
-jank tolerated.
+Halve production code volume (§4 -- test lines move the other way), test time,
+startup and resource use; raise speed, smoothness and token cost by half
+(`ttft`, `tpot`, whole-answer time, key-to-screen latency, frame time); shrink
+the JSONL log for the same work. Story count stays at or above baseline, the
+gate stays green, no leaks or short-lived spikes, no jank tolerated.
 
 One axis moving at the expense of another does not count, and a number won on
 macOS or Linux by making Windows slower, later or smaller is not a win.
-Re-measure after each round against the baseline.
+Re-measure after each round against the baseline, and close the ratchet (§3)
+on the numbers the round reached.
 
 ### Code volume
 
@@ -231,7 +232,80 @@ targets there.
   hidden behind `cfg(not(windows))` for a code-volume or test-time target; a
   Windows failure is a failure, not a quirk.
 
-## 3. Docs, glossary and tests in the same change
+## 3. Close the ratchet
+
+A number reached in one pass is a report until something holds it. Every axis
+that moved lands a budget in `config/ci.toml` in the same commit, and
+a check that reads it runs in `make lint` (wire it through `config/targets.mk`;
+`ci/` is a replaced subtree, so the project's own checks live beside
+`scripts/`). A budget with no check is a comment.
+
+- **Budget the number reached, never the aspiration.** The ratchet sits at or
+  just above the after reading on that host, so it holds and only tightens. A
+  target that was missed gets no budget; say why it was missed instead.
+- **Relax only with a reason in the same commit.** A quote in the commit
+  message and a line in `docs/perf.md` saying what moved and by how much;
+  otherwise a slow pass quietly raises the ceiling it was supposed to pass.
+- **A nightly-only gate is not a ratchet.** `make perf-check` runs at night on
+  one platform, so an axis budgeted only there is unguarded on the others and
+  on every pull request. The lint-time check must run on every platform;
+  timing taken on a shared runner carries its own ceiling, and a reading that
+  only exists on one platform (see §5) is a gap, not a pass.
+- **Keep the meter honest.** Each budget names the command, the platform and
+  the workload (log bytes, lines, lanes) it was taken with, in
+  `docs/perf.md`, so the next pass compares like with like.
+
+## 4. Code volume: production lines down, tests up
+
+One number for the tree makes the two halves fight: `make size` counts
+significant lines across `crates/` with the tests in, so halving it means
+deleting the stories §1 requires. Count the two apart and give them opposite
+directions:
+
+- **Production lines** (code outside `tests/` and outside any `#[cfg(test)]
+  mod tests`): fall by half. This is the number the budget in
+  `config/ci.toml` and the halve target are about, and the only one an
+  abstraction has to earn.
+- **Test lines**: no ceiling, no budget. They may rise as far as the stories
+  need; a pass that shrinks them to win the total has bought a line count with
+  coverage. Story count stays at or above baseline either way.
+- **Print both** in `make size`'s reading (project-owned count if the shared
+  report cannot split it) and in `docs/perf.md`'s table: baseline and after,
+  two rows, two directions. A single combined figure in the report is
+  incomplete.
+
+## 5. One meter per axis and platform
+
+Every axis is read on every platform it ships on. `None` is unmeasured, and a
+platform row that is `None` means the target was not reached, not that it was
+met on the three that ran.
+
+| Axis | Linux | macOS | Windows |
+|---|---|---|---|
+| Code volume | `make size` split (§4) | same | same |
+| Hot path, smoothness | `make perf` / `make perf-check` | same | same, `cargo bench` on Windows |
+| Startup, resources | `scripts/startup-bench.py` | same | **`None`** (see below) |
+| Token cost | `scripts/token-cost.py <log>` | same | same |
+| JSONL size | `wc -lc` over the same recorded work | same | same |
+| Test time | `time make test` | same | same, medians of warm runs |
+| Checks | `make lint` | same | same |
+
+`scripts/startup-bench.py` is POSIX only: it drives the terminal through
+`pty.openpty`, sizes it with `termios` and counts handles with `lsof`. A
+Windows reading needs its own meter -- a ConPTY launch timed to the first frame
+the person can act on, and a job object for RSS and open handles -- and until
+that exists Windows startup and resource use are unmeasured.
+
+- **Build the missing meter first**, then record it as the baseline: an axis
+  marked `None` in §1 is the first thing the pass builds.
+- **Fix the workload before comparing.** Reopen and RSS grow with the log, so
+  a startup, resource or JSONL number carries the log bytes, entry count and
+  lane count it was taken with.
+- **Repeat, alternate, take the median.** At least three runs, alternating
+  baseline and after builds where both exist, and report the spread; one
+  reading with the first run quietly dropped is not a measurement.
+
+## 6. Docs, glossary and tests in the same change
 
 - Update every claim the change moves per `AGENTS.md`, including
   `docs/architecture.md`, `docs/roadmap.md`, and `docs/perf.md` with the before
@@ -249,7 +323,7 @@ targets there.
   smaller run.
 - `make lint` and `make test` are green before the row settles.
 
-## 4. Report the comparison
+## 7. Report the comparison
 
 Give the baseline and the after number for every axis, with the command that
 produced each; for test time state the sample, the passed count and whether
