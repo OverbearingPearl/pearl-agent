@@ -475,6 +475,26 @@ fn given_a_row_that_changed_many_paths_when_it_is_snapshotted_then_the_path_list
 }
 
 #[rstest]
+fn given_a_row_that_is_not_there_when_a_row_continues_it_then_it_is_refused_and_the_list_is_untouched(
+    empty: Queue,
+) {
+    let (kept, _) = empty.append("kept");
+    let before = empty.view_ids();
+    let missing = pearl_core::NodeId::new();
+    let refused = empty.continue_after(missing, "continuation");
+    assert!(
+        matches!(refused, Err(QueueError::Unknown(id)) if id == missing),
+        "continuing after an unknown row was accepted: {refused:?}"
+    );
+    assert_eq!(
+        empty.view_ids(),
+        before,
+        "a refused continuation changed the list"
+    );
+    assert_eq!(empty.view_ids(), vec![kept]);
+}
+
+#[rstest]
 fn given_focus_elsewhere_when_a_row_continues_another_then_it_lands_directly_after_that_row() {
     let q = Queue::new();
     let (first, _) = q.append("first");

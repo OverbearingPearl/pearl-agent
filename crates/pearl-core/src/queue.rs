@@ -1593,26 +1593,19 @@ impl Queue {
         row: NodeId,
         title: impl Into<String>,
     ) -> Result<(NodeId, Vec<Event>)> {
-        if self
-            .tree()
-            .nodes
-            .get(&row)
-            .is_some_and(|n| n.oneshot.is_some())
-        {
-            return Err(QueueError::Oneshot(row));
-        }
-        let line = self.tree().line_of_node(row);
+        let (line, round) = {
+            let read = self.tree();
+            let node = read.nodes.get(&row).ok_or(QueueError::Unknown(row))?;
+            if node.oneshot.is_some() {
+                return Err(QueueError::Oneshot(row));
+            }
+            (read.line_of_node(row), node.dispatch_round)
+        };
         let mut request = Request::task(title);
         request.line = line;
         let (id, events) = self
             .tree()
             .place(request, Position::AfterRow(row), Landing::Free)?;
-        let round = self
-            .tree()
-            .nodes
-            .get(&row)
-            .map(|node| node.dispatch_round)
-            .unwrap_or(0);
         if let Some(node) = self.tree().list_mut(id) {
             node.opened_after = Some(row);
             // The `next` move of a continuation or a hard-limit row stays in
