@@ -8,51 +8,15 @@
 
 use std::path::Path;
 
-/// The path's key, from the one home for it in `pearl-core`. Trailing
-/// separators go there too, so `C:\work\repo\` and `c:/work/repo` agree.
-fn key_path(path: &Path) -> String {
-    pearl_core::paths::key(&path.to_string_lossy())
-}
-
-/// Whether two paths name one directory. Existing paths are resolved first so
-/// a symlink or an 8.3 short name reaches the same answer as the long name.
+/// Whether two paths name one directory, from the one home for the
+/// comparison in `pearl-core`.
 pub(crate) fn same(a: &Path, b: &Path) -> bool {
-    if a == b {
-        return true;
-    }
-    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    let a = real(a);
-    let b = real(b);
-    #[cfg(windows)]
-    {
-        key_path(&a) == key_path(&b)
-    }
-    #[cfg(not(windows))]
-    {
-        a == b
-    }
+    pearl_core::paths::same(a, b)
 }
 
 /// Whether `path` is `base` itself or lies below it.
 pub(crate) fn is_under(path: &Path, base: &Path) -> bool {
-    let path = key_path(path);
-    let base = key_path(base);
-    if base.is_empty() {
-        return false;
-    }
-    if path == base {
-        return true;
-    }
-    path.strip_prefix(&base).is_some_and(|rest| {
-        #[cfg(windows)]
-        {
-            rest.starts_with('\\')
-        }
-        #[cfg(not(windows))]
-        {
-            rest.starts_with('/')
-        }
-    })
+    pearl_core::paths::is_under(path, base)
 }
 
 #[cfg(test)]

@@ -814,3 +814,24 @@ and keeps the rest, so both now call `pearl_core::paths::key`, and
 
 Both crates gained a `pearl-core.workspace = true` dependency (adapters after
 core in `config/ci.toml`).
+
+### One comparison pair, `pearl-core`'s
+
+`pearl-git`, `pearl-sandbox` and `pearl-tools` each wrote their own
+`same`/`same_rel`/`is_under`/`under` over the shared key — four copies of the
+same strip-prefix-then-check-the-separator test, and three of the same
+canonicalise-then-key `same`. `pearl_core::paths` now owns `same`,
+`same_rel`, `is_under` and `related` over `AsRef<Path>`, and the three crates
+re-export or delegate to it; `pearl-tools`'s `strip_root` keeps only its
+Windows-only branch.
+
+| reading | `7be30453` | now |
+| --- | --- | --- |
+| `make size` files / significant lines | 146 / 61,840 | 146 / 61,787 |
+| `crates/pearl-core/src/paths.rs` | 109 | 155 |
+| `crates/pearl-git/src/paths.rs` | 130 | 78 |
+| `crates/pearl-sandbox/src/paths.rs` | 86 | 50 |
+| `crates/pearl-tools/src/paths.rs` | 123 | 99 |
+
+`make test` reads 1,047 passed / 0 skipped in 13.3 s, `make lint` is 0
+warnings with every perf budget under its ceiling.

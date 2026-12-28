@@ -5,10 +5,8 @@
 //! and a model may write either. The filesystem treats them as one place;
 //! string equality does not.
 
+pub(crate) use pearl_core::paths::{is_under, same, same_rel, trim_separators};
 use std::borrow::Cow;
-use std::path::Path;
-
-pub(crate) use pearl_core::paths::{key, trim_separators};
 
 /// Strip the verbatim prefix Windows adds when a path is canonicalized, for
 /// text a person reads. Backslashes and case stay; every other platform comes
@@ -29,56 +27,6 @@ fn plain(text: &str) -> Cow<'_, str> {
     } else {
         Cow::Borrowed(text)
     }
-}
-
-/// Whether two paths on disk name the same file.
-pub(crate) fn same(a: &Path, b: &Path) -> bool {
-    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    let a = real(a);
-    let b = real(b);
-    #[cfg(windows)]
-    {
-        key(&a.to_string_lossy()) == key(&b.to_string_lossy())
-    }
-    #[cfg(not(windows))]
-    {
-        a == b
-    }
-}
-
-/// Whether two repository-relative names are the same entry.
-pub(crate) fn same_rel(a: &str, b: &str) -> bool {
-    #[cfg(windows)]
-    {
-        key(a) == key(b)
-    }
-    #[cfg(not(windows))]
-    {
-        a == b
-    }
-}
-
-/// Whether `path` is `prefix` itself or lies below it. On Windows the
-/// separator and the spelling of the letters do not decide the answer.
-pub(crate) fn is_under(path: &str, prefix: &str) -> bool {
-    let path = crate::paths::key(path);
-    let prefix = crate::paths::key(prefix);
-    if prefix.is_empty() {
-        return false;
-    }
-    if path == prefix {
-        return true;
-    }
-    path.strip_prefix(&prefix).is_some_and(|rest| {
-        #[cfg(windows)]
-        {
-            rest.starts_with('\\')
-        }
-        #[cfg(not(windows))]
-        {
-            rest.starts_with('/')
-        }
-    })
 }
 
 #[cfg(test)]

@@ -72,6 +72,52 @@ pub(crate) fn canonical(path: &str) -> Option<std::path::PathBuf> {
     Some(resolved)
 }
 
+/// Whether two paths on disk name the same file. Existing paths are
+/// resolved first so a symlink or an 8.3 short name reaches the same answer
+/// as the long name.
+pub fn same(a: &std::path::Path, b: &std::path::Path) -> bool {
+    let real = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    same_canonical(&real(a), &real(b))
+}
+
+/// Whether two names are the same path, without touching the disk.
+pub fn same_rel(a: impl AsRef<std::path::Path>, b: impl AsRef<std::path::Path>) -> bool {
+    let (a, b) = (a.as_ref(), b.as_ref());
+    #[cfg(windows)]
+    {
+        key(&a.to_string_lossy()) == key(&b.to_string_lossy())
+    }
+    #[cfg(not(windows))]
+    {
+        a == b
+    }
+}
+
+/// Whether `path` is `prefix` itself or lies below it. On Windows the
+/// separator and the spelling of the letters do not decide the answer.
+pub fn is_under(path: impl AsRef<std::path::Path>, prefix: impl AsRef<std::path::Path>) -> bool {
+    let (path, prefix) = (path.as_ref(), prefix.as_ref());
+    if prefix.as_os_str().is_empty() || path == prefix {
+        return !prefix.as_os_str().is_empty();
+    }
+    #[cfg(windows)]
+    {
+        let (path, prefix) = (key(&path.to_string_lossy()), key(&prefix.to_string_lossy()));
+        path.strip_prefix(&prefix)
+            .is_some_and(|rest| rest.starts_with('\\'))
+    }
+    #[cfg(not(windows))]
+    {
+        path.starts_with(prefix)
+    }
+}
+
+/// Whether two paths on one line of discovery hold one another.
+pub fn related(a: impl AsRef<std::path::Path>, b: impl AsRef<std::path::Path>) -> bool {
+    let (a, b) = (a.as_ref(), b.as_ref());
+    same_rel(a, b) || is_under(a, b) || is_under(b, a)
+}
+
 /// Whether two canonical forms name the same file.
 pub(crate) fn same_canonical(a: &std::path::Path, b: &std::path::Path) -> bool {
     #[cfg(windows)]

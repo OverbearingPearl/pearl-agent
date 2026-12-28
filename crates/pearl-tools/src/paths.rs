@@ -5,43 +5,19 @@
 //! different case for a directory. The filesystem treats those as one place;
 //! a string comparison would call them different files and hide the work.
 
-/// A key two spellings of one path share, from the one home for it in
-/// `pearl-core`: Windows folds case and separates on either slash, Unix
-/// keeps both and only drops a trailing `/`.
-fn key(path: &std::path::Path) -> String {
-    pearl_core::paths::key(&path.to_string_lossy())
-}
-
 pub(crate) fn same_rel(a: &std::path::Path, b: &std::path::Path) -> bool {
-    key(a) == key(b)
+    pearl_core::paths::same_rel(a, b)
 }
 
 /// Whether `path` is `base` itself or lies below it.
 pub(crate) fn under(path: &std::path::Path, base: &std::path::Path) -> bool {
-    let path = key(path);
-    let base = key(base);
-    if base.is_empty() {
-        return false;
-    }
-    if path == base {
-        return true;
-    }
-    path.strip_prefix(&base).is_some_and(|rest| {
-        #[cfg(windows)]
-        {
-            rest.starts_with('\\')
-        }
-        #[cfg(not(windows))]
-        {
-            rest.starts_with('/')
-        }
-    })
+    pearl_core::paths::is_under(path, base)
 }
 
 /// Whether two relative paths are on the same line of discovery: one holds
 /// the other.
 pub(crate) fn related(a: &std::path::Path, b: &std::path::Path) -> bool {
-    same_rel(a, b) || under(a, b) || under(b, a)
+    pearl_core::paths::related(a, b)
 }
 
 /// Strip `root` from an absolute `path` using the platform's spelling rules.
@@ -59,8 +35,8 @@ pub(crate) fn strip_root(
     #[cfg(windows)]
     {
         use std::path::PathBuf;
-        let path = key(path);
-        let root = key(root);
+        let path = pearl_core::paths::key(&path.to_string_lossy());
+        let root = pearl_core::paths::key(&root.to_string_lossy());
         if root.is_empty() || !path.starts_with(&root) {
             return None;
         }
