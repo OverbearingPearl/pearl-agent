@@ -1421,13 +1421,15 @@ fn lay_out(
     // With a door open the window rests at the head of the earliest one:
     // both doors stand above the answer, so a window left at the answer
     // shows the title say `thinking open` over the very rows it unfolded
-    // and not one row of them. Folded again, the answer is the rest.
-    let rest_at = if app.show_thinking
-        && let Some(at) = thought_at
+    // and not one row of them. The rounds section is laid out above the
+    // thinking, so when `T` opens both, rounds come first. Folded again,
+    // the answer is the rest.
+    let rest_at = if app.show_rounds
+        && let Some(at) = rounds_at
     {
         at
-    } else if app.show_rounds
-        && let Some(at) = rounds_at
+    } else if app.show_thinking
+        && let Some(at) = thought_at
     {
         at
     } else {

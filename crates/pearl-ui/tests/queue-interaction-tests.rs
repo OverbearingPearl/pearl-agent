@@ -4664,3 +4664,41 @@ fn opening_thinking_rests_the_report_at_the_thinking_head() {
         "the folded thinking is still on the page:\n{folded}"
     );
 }
+
+#[rstest]
+fn opening_rounds_and_thinking_rests_the_report_at_the_rounds_head() {
+    let queue = Queue::new();
+    let (id, _) = queue.append("task");
+    queue.start(id).unwrap();
+    let thought = (1..=20)
+        .map(|n| format!("thought {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    queue.thought(id, thought).unwrap();
+    let bill = pearl_cost::Bill::reading(
+        pearl_cost::Cost::round(1_000_000, 0, 500),
+        1_000_000,
+        "read the manifest",
+    )
+    .at(1_700_000_000_000)
+    .house("deepseek")
+    .model("deepseek-chat");
+    queue.charge(id, bill);
+    let answer = (1..=30)
+        .map(|n| format!("answer line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    queue.complete(id, answer).unwrap();
+    queue.focus_on(id).unwrap();
+
+    let mut app = app_with_keys(Keys::Vim, queue);
+    app.set_panes(Panes::Report);
+    let _ = screen(&app, 100, 16);
+
+    app.handle_key(key(KeyCode::Char('T')));
+    let drawn = screen(&app, 100, 16);
+    assert!(
+        drawn.contains("round 1") && drawn.contains("deepseek · deepseek-chat"),
+        "opening rounds and thinking left the round detail above the window:\n{drawn}"
+    );
+}
