@@ -330,6 +330,14 @@ fn surface(
     } else {
         pearl_agent::keep_before_fresh(&path).context("keeping the log before a fresh start")?
     };
+    // The fresh launch replaces the queue, so the launch cleanup below runs
+    // over an empty list. Reclaim the old run's empty merged worklines before
+    // its list is dropped.
+    let retired_before = if resumed {
+        0
+    } else {
+        pearl_agent::cleanup_before_fresh(&path)
+    };
     let (store, resumed) = match pearl_agent::log_with_policy(&path, resumed, policy, network) {
         Ok(store) => (store, resumed),
         Err(pearl_log::StoreError::Nothing { .. }) if resumed && named => {
@@ -392,6 +400,13 @@ fn surface(
         );
         app.notice = Some(match app.notice.take() {
             Some(problem) => format!("{problem}; {said}"),
+            None => said,
+        });
+    }
+    if retired_before > 0 {
+        let said = format!("cleaned up {retired_before} empty merged line(s) from the run before");
+        app.notice = Some(match app.notice.take() {
+            Some(prev) => format!("{prev}; {said}"),
             None => said,
         });
     }
@@ -567,6 +582,11 @@ async fn run(
     } else {
         pearl_agent::keep_before_fresh(&log).context("keeping the log before a fresh start")?
     };
+    let retired_before = if resumed {
+        0
+    } else {
+        pearl_agent::cleanup_before_fresh(&log)
+    };
     let store = match pearl_agent::log_with_policy(&log, resumed, policy, network) {
         Ok(store) => store,
         Err(pearl_log::StoreError::Nothing { .. }) if resumed && named => {
@@ -584,6 +604,9 @@ async fn run(
             "fresh: the run before this mark is kept at {}; `--log` it to go back",
             kept.display()
         );
+    }
+    if retired_before > 0 {
+        eprintln!("cleaned up {retired_before} empty merged line(s) from the run before");
     }
     let queue = Queue::new();
     let (id, _) = queue.place(Request::task(task), Position::Last)?;

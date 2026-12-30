@@ -655,6 +655,21 @@ pub fn cleanup_empty_lines(queue: &Queue) -> usize {
     pearl_runner::cleanup_empty_lines(queue)
 }
 
+/// Reclaim empty merged worklines left by the run before a fresh start.
+///
+/// `--fresh` drops the old queue, so its line list is never restored and the
+/// launch cleanup on the new queue cannot see its lines. Read the old list
+/// first and run the same git-judged sweep over it before the fresh launch
+/// mark is written; a line holding a row, an unmerged branch or a dirty
+/// checkout stays. Returns how many worklines were retired.
+pub fn cleanup_before_fresh(path: &std::path::Path) -> usize {
+    let previous = Queue::new();
+    match restore_queue_at(path, &previous) {
+        Ok(_) => cleanup_empty_lines(&previous),
+        Err(_) => 0,
+    }
+}
+
 /// The queue the last run left, put back on a fresh handle with everything
 /// unfinished held: a restore is a reading of the list, never a spending of the
 /// human's money (ADR 29). Returns how many tasks came back held.

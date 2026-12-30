@@ -78,6 +78,90 @@ fn given_a_log_file_from_an_earlier_run_when_a_launch_opens_it_then_the_file_kee
 }
 
 #[rstest]
+fn given_a_fresh_start_after_an_empty_merged_workline_when_it_cleans_then_the_line_and_worktree_are_gone()
+ {
+    use pearl_core::{Position, Queue, Request};
+
+    let dir = pearl_git::testkit::repo();
+    let path = dir.path().join("pearl-log.jsonl");
+    let line_worktree = pearl_git::testkit::worktree(&dir, "line-b");
+    let queue = Queue::new();
+    let repo_text = dir.path().to_string_lossy().to_string();
+    queue.set_default_line(
+        &repo_text,
+        &repo_text,
+        "main",
+        &pearl_git::worktree::head_sha(dir.path()).unwrap_or_default(),
+    );
+    queue.add_line(pearl_core::Line::new(
+        "line-b",
+        repo_text.clone(),
+        line_worktree.to_string_lossy(),
+        "line-b",
+        "",
+        true,
+    ));
+    {
+        let store = pearl_agent::log(&path, false, Network::Loopback).unwrap();
+        pearl_agent::keep(&queue, store);
+    }
+
+    assert_eq!(
+        pearl_agent::cleanup_before_fresh(&path),
+        1,
+        "the fresh start kept the old run's empty merged workline"
+    );
+    assert!(
+        !line_worktree.exists(),
+        "the old line's worktree stayed after a fresh start"
+    );
+    assert!(
+        !pearl_git::worktree::branch_exists(dir.path(), "line-b"),
+        "the old line's branch stayed after a fresh start"
+    );
+
+    // A workline with a row stays: `--fresh` drops the row, not the checkout
+    // the human may still have work in.
+    let used_worktree = pearl_git::testkit::worktree(&dir, "line-used");
+    let used_queue = Queue::new();
+    used_queue.set_default_line(
+        &repo_text,
+        &repo_text,
+        "main",
+        &pearl_git::worktree::head_sha(dir.path()).unwrap_or_default(),
+    );
+    let used = used_queue.add_line(pearl_core::Line::new(
+        "line-used",
+        repo_text,
+        used_worktree.to_string_lossy(),
+        "line-used",
+        "",
+        true,
+    ));
+    used_queue
+        .place(Request::task("still here").with_line(used), Position::Last)
+        .unwrap();
+    let second = dir.path().join("second.jsonl");
+    {
+        let store = pearl_agent::log(&second, false, Network::Loopback).unwrap();
+        pearl_agent::keep(&used_queue, store);
+    }
+    assert_eq!(
+        pearl_agent::cleanup_before_fresh(&second),
+        0,
+        "the fresh start retired a workline that still held a row"
+    );
+    assert!(
+        used_worktree.exists(),
+        "the fresh start removed a worktree that still held a row"
+    );
+    for other in [&used_worktree] {
+        let text = other.to_string_lossy().to_string();
+        let _ = pearl_git::testkit::git_out(dir.path(), &["worktree", "remove", "--force", &text]);
+    }
+}
+
+#[rstest]
 fn given_a_path_nothing_was_ever_written_to_when_it_is_resumed_then_it_says_so() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("nothing.jsonl");

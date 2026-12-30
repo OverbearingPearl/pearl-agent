@@ -316,7 +316,11 @@ to a directory carries on with it, so the default launch writes no mark: the
 model reads the messages the last run left off and the human gets their list back.
 `--fresh` is the launch that appends the mark, and the view starts after it —
 starting over is a thing a person says on purpose, not the shape of a new
-window. The file before the mark is kept beside it and named by its absolute
+window. The old queue is dropped with it, so before the mark is written `--fresh`
+reads the old list and runs the same git-judged empty-line cleanup over it: a
+workline left with no row and whose branch has landed is reclaimed instead of
+being orphaned by the new queue, while a line holding a row, an unmerged branch
+or a dirty checkout stays. The file before the mark is kept beside it and named by its absolute
 path, so `--log` that file reads the run the fresh launch left behind. A file
 named with `--log` is a conversation to carry on; a launch that finds nothing
 there says so and points at `--fresh`, because a typo in a path is not a
