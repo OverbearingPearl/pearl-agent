@@ -1099,9 +1099,10 @@ model for a structured summary. Older history becomes one summary message while
 the newest tail stays native; if the summary fails or does not shrink the
 request the original history is kept and the notice says so. The log keeps every
 original entry and bill. The provider's own prompt tokens calibrate
-`pearl_context::Meter` so the next estimate tracks the endpoint's count. A cache
-share that falls from a warm prefix to a cold one is noted once, so a rewritten
-prefix or an evicted cache is visible.
+`pearl_context::Meter` so the next estimate tracks the endpoint's count. A real
+drop in previously cached tokens on a growing conversation is noted once, so a
+rewritten prefix or an evicted cache is visible; a larger fresh tail that only
+lowers the cached share is not mistaken for a loss.
 
 ### A row says what it changed
 

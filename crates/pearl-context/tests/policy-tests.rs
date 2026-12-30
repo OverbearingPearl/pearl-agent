@@ -7,11 +7,22 @@ use rstest::rstest;
 #[rstest]
 fn given_a_row_riding_its_cache_when_a_round_falls_off_the_cliff_then_it_is_told_once() {
     let mut watch = CacheWatch::default();
-    assert_eq!(watch.observe(false, 600, 600), None);
-    assert_eq!(watch.observe(true, 600, 600), None);
-    assert_eq!(watch.observe(true, 5_000, 500), Some(10));
-    assert_eq!(watch.observe(true, 5_000, 500), None);
+    assert_eq!(watch.observe(false, 5_000, 4_500), None);
+    assert_eq!(watch.observe(true, 5_600, 4_500), None);
+    assert_eq!(watch.observe(true, 20_000, 1_000), Some(5));
+    assert_eq!(watch.observe(true, 20_000, 1_000), None);
     assert!(watch.told());
+}
+
+/// A big new tool output makes the cached share fall even though the old
+/// prefix is still cached. That is not a cache cliff.
+#[rstest]
+fn given_a_growing_tail_when_the_cached_tokens_also_grow_then_no_fall_is_named() {
+    let mut watch = CacheWatch::default();
+    assert_eq!(watch.observe(false, 2_888, 1_280), None);
+    assert_eq!(watch.observe(true, 4_241, 3_072), None);
+    assert_eq!(watch.observe(true, 9_842, 4_480), None);
+    assert!(!watch.told(), "a larger fresh tail was named a cache fall");
 }
 
 #[rstest]

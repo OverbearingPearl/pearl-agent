@@ -839,15 +839,14 @@ impl<P: Provider + Sync> Runner<P> {
     /// Tell the human when a row's cache let go.
     ///
     /// A conversation that grows round by round rides the endpoint's cache:
-    /// only the new tail is billed fresh, and the bills show it -- the share
-    /// served from cache sits near the top. A round whose share falls off a
-    /// cliff, on a conversation that only grew, means the prefix was
-    /// rewritten or the endpoint's cache let it go -- a pause long enough to
-    /// outlive the cache, a knob changed mid-row, a cache evicted under
-    /// load. The bill already carries the price; what it does not carry is
-    /// the fall, which is the part a person can act on. Said once per row,
-    /// and never on a round that had no cache to lose: a task's first
-    /// request and the first after a compaction are billed whole by design.
+    /// only the new tail is billed fresh, and the cached part should grow or
+    /// stay put. A round whose absolute cached tokens fall while the
+    /// conversation only grew means the prefix was rewritten or the
+    /// endpoint's cache let it go -- a pause long enough to outlive the
+    /// cache, a knob changed mid-row, a cache evicted under load. A larger
+    /// fresh tail alone lowers the cached share without losing the prefix,
+    /// so the share is not the test. Said once per row, and never on a round
+    /// that had no cache to lose.
     pub(crate) fn tell_the_cache(&mut self, id: NodeId, grew: bool, up: u32, cached: u32) {
         let fell = self.cache.entry(id).or_default().observe(grew, up, cached);
         let Some(pct) = fell else {
@@ -858,8 +857,8 @@ impl<P: Provider + Sync> Runner<P> {
             id,
             rounds as usize,
             format!(
-                "cache: {pct}% of {} was served from cache -- the rest was full \
-                 price; the prefix was rewritten or the endpoint's cache let it go",
+                "cache: only {pct}% of {} was served from cache and the cached \
+                 prefix shrank -- the prefix was rewritten or the endpoint's cache let it go",
                 pearl_cost::tokens(up),
             ),
         );
