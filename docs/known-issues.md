@@ -4,12 +4,13 @@ This page records the verified results of the read-only audits carried on
 line `pearl-agent-10`: why a row typed on a workline is auto-dispatched back
 to the same repository's baseline, and what breaks on Windows. It is a pointer
 index — every item names where the behaviour lives and what remains open.
-Line numbers are as of `727db96e`; none of these items is fixed yet.
+Line numbers are as of `727db96e`; the auto-dispatch item below is fixed, the
+Windows items remain open.
 
-## Auto-dispatch moves a workline row to its own repository's baseline
+## Auto-dispatch moved a workline row to its own repository's baseline (fixed)
 
-A task started on a workline whose text contains the repository's own basename
-is moved to the baseline of that same repository.
+A task started on a workline whose text contained the repository's own basename
+was moved to the baseline of that same repository.
 
 - The UI rule is that a human task on a baseline forks a workline and places
   the row there: `crates/pearl-ui/src/app/picker.rs:1336`, `:1527-1542`, `:1568`.
@@ -32,10 +33,15 @@ is moved to the baseline of that same repository.
   (`crates/pearl-runner/src/runner.rs:1532-1540`), so the notice can claim a
   move that did not happen.
 
-Remaining: skip a baseline whose repository is the origin line's repository
-when the origin is a workline (or route only to baselines of other
-repositories), make the notice distinguish a structural no-op, and pin both
-with a story on the workline -> own-baseline case.
+Fixed in `crates/pearl-runner/src/runner.rs`: both the existing-baseline scan
+and the repository discovery now skip a baseline whose repository is the origin
+line's repository, so naming the workline's own repository keeps the row on
+that workline. The single-target dispatch now reads the row's line after the
+move before announcing it, so a structural no-op no longer writes "moved row
+to line..." and no longer switches the checkout to a line the row never
+reached. `crates/pearl/tests/git-safety-tests.rs` pins the workline ->
+own-baseline case in
+`given_a_workline_row_naming_its_own_repository_when_it_runs_then_it_stays_on_the_workline`.
 
 ## Windows support gaps
 

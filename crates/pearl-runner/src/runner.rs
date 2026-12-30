@@ -1378,13 +1378,29 @@ impl<P: Provider + Sync> Runner<P> {
             if roots.is_empty() {
                 roots.push(base.clone());
             }
+            // The repository the row already stands in. Naming it is naming
+            // the line the row is on, not another line: a workline row that
+            // names its own repository must stay on that workline rather than
+            // be sent back to its baseline.
+            let origin_repo = line
+                .as_ref()
+                .map(|held| held.repo.clone())
+                .filter(|repo| !repo.is_empty());
             let mut targets: Vec<(NodeId, String)> = Vec::new();
             let mut seen: std::collections::HashSet<NodeId> = std::collections::HashSet::new();
             // Existing baselines are candidates first, whatever repository they
             // belong to. Worklines are never candidates: nobody dispatches to a
-            // workline.
+            // workline. A baseline of the origin line's own repository is not a
+            // candidate either: that baseline is the line the workline belongs
+            // to, so a mention of the repository is the row's own line.
             for held in self.queue.lines() {
                 if !held.is_baseline() || Some(held.id) == origin {
+                    continue;
+                }
+                if origin_repo
+                    .as_deref()
+                    .is_some_and(|repo| pearl_core::same_repo(&held.repo, repo))
+                {
                     continue;
                 }
                 let named = roots.iter().any(|root| {
@@ -1409,8 +1425,11 @@ impl<P: Provider + Sync> Runner<P> {
                         continue;
                     }
                     let repo = path.to_string_lossy().to_string();
+                    let own_repo = line
+                        .as_ref()
+                        .is_some_and(|held| pearl_core::same_repo(&held.repo, &repo));
                     if let Some(held) = self.queue.baseline_for_repo(&repo) {
-                        if Some(held.id) != origin && seen.insert(held.id) {
+                        if !own_repo && Some(held.id) != origin && seen.insert(held.id) {
                             targets.push((held.id, held.name));
                         }
                         continue;
@@ -1418,9 +1437,7 @@ impl<P: Provider + Sync> Runner<P> {
                     // The task names the row's own repository and no baseline
                     // exists for it; keep the row where it is rather than
                     // inventing a second line for the same repository.
-                    if line.as_ref().is_some_and(|held| {
-                        held.is_baseline() && pearl_core::same_repo(&held.repo, &repo)
-                    }) {
+                    if own_repo {
                         continue;
                     }
                     let branch = pearl_git::worktree::discover(path)
@@ -1522,15 +1539,25 @@ impl<P: Provider + Sync> Runner<P> {
                     .map(|held| held.branch)
                     .filter(|branch| !branch.is_empty())
                     .unwrap_or_else(|| String::from("main"));
+                let before = self.queue.line_of(id);
                 let moved = match origin {
                     Some(origin) => self.queue.dispatch_to_line(id, line_id, origin).map(|_| ()),
                     None => self.queue.assign_line(id, line_id),
                 };
-                // The notice reports what happened: a refused move leaves the
-                // row on its own line, and the row says so.
+                // A dispatch already standing on the target, or past it in
+                // its lineage, is a structural no-op: the row did not move.
+                // The notice and the checkout to run in follow the row, not
+                // the request.
+                let landed = moved.is_ok() && self.queue.line_of(id) == Some(line_id);
                 let notice = match &moved {
-                    Ok(()) => format!(
+                    Ok(()) if landed => format!(
                         "git: task targets line {name}; moved row to line:{name} · branch ⍇ {branch}"
+                    ),
+                    Ok(()) if before == Some(line_id) => {
+                        format!("git: task targets line {name}; the row is already on line:{name}")
+                    }
+                    Ok(()) => format!(
+                        "git: task targets line {name}; the row stays on its own line: line:{name} is already in its dispatch chain"
                     ),
                     Err(e) => format!(
                         "git: task targets line {name}; the move to line:{name} was refused ({e}); the task runs on its own line"
@@ -1548,7 +1575,7 @@ impl<P: Provider + Sync> Runner<P> {
                 {
                     return Ok(RowStep::Deferred(id));
                 }
-                if moved.is_ok() {
+                if landed {
                     line = self.queue.line(line_id);
                 }
             }

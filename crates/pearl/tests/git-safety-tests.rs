@@ -1867,6 +1867,57 @@ async fn given_an_out_of_tree_submodule_baseline_when_a_row_writes_and_commits_t
 
 #[rstest]
 #[tokio::test]
+async fn given_a_workline_row_naming_its_own_repository_when_it_runs_then_it_stays_on_the_workline()
+{
+    let (_outer, root, _sources) = superproject_named("pearl-agent", &[]);
+    let repo_path = root.to_string_lossy().to_string();
+    let planned = Line::planned_worktree(&repo_path, "pearl-agent-9");
+    let queue = Queue::new();
+    queue.set_default_line(&repo_path, &repo_path, "main", "");
+    let work = queue.add_line(
+        Line::workline(
+            "pearl-agent-9",
+            &repo_path,
+            &planned,
+            "pearl/pearl-agent-9",
+            "main",
+        )
+        .owned()
+        .planned(),
+    );
+    let (id, _) = queue
+        .place(
+            Request::task("windows环境下使用pearl-agent会有哪些问题").with_line(work),
+            Position::Last,
+        )
+        .unwrap();
+    let mut runner = runner(&queue, &root, Scripted::text());
+    runner.run().await.unwrap();
+
+    let row = queue.get(id).unwrap();
+    assert_eq!(row.state, NodeState::Done);
+    assert_eq!(
+        queue.line_of(id),
+        Some(work),
+        "a workline row naming its own repository left its workline"
+    );
+    assert!(
+        row.dispatch_lineage.is_empty() && row.dispatch_group.is_none(),
+        "the row was auto-dispatched back to its own baseline: {:?}",
+        row.dispatch_lineage
+    );
+    assert!(
+        !row.notices
+            .iter()
+            .any(|notice| notice.contains("moved row to line")),
+        "the row claimed a move it did not make: {:?}",
+        row.notices
+    );
+    std::fs::remove_dir_all(&planned).ok();
+}
+
+#[rstest]
+#[tokio::test]
 async fn given_a_forked_default_workline_when_its_row_names_one_submodule_then_the_row_moves_to_that_submodule_baseline()
  {
     let sup = superproject_with(&[("tokenizer", "vendored/tks")]);
