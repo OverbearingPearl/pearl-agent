@@ -2066,28 +2066,57 @@ pub(crate) fn outcome_of(
     if !output.is_error {
         return None;
     }
-    if tool == "bash"
-        && let Some(code) = exit_code_of(&output.content)
-    {
-        return Some(pearl_cost::RoundOutcome::Exit(code));
+    if tool == "bash" {
+        if let Some(code) = exit_code_of(&output.content) {
+            return Some(pearl_cost::RoundOutcome::Exit(code));
+        }
+        // A timeout carries no exit code, but the tail already says why. Do
+        // not copy the whole captured output into a Refused reason.
+        if let Some(tail) = output
+            .content
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|line| line.starts_with("[killed after "))
+        {
+            let why = tail.trim_start_matches('[').trim_end_matches(']');
+            return Some(pearl_cost::RoundOutcome::Refused(why.to_string()));
+        }
     }
     Some(pearl_cost::RoundOutcome::Refused(output.content.clone()))
 }
 
-/// The number the shell printed as its own answer: `exit 101`, or `exit 127:
-/// the loader could not start it`.
+/// The number the shell printed as its own answer.
+///
+/// Normal FreeHand-shaped bash output appends `[exit 101, 1.2s]` after the
+/// body, while older records wrote `exit 101` at the head (sometimes after an
+/// `[op ...]` prefix). Scan for a line naming the code, newest first, so a
+/// command that echoed the word `exit` in its own output cannot beat the
+/// harness tail.
 pub(crate) fn exit_code_of(content: &str) -> Option<i32> {
-    let head = content.lines().next().unwrap_or_default();
-    let head = match head.strip_prefix("[op ") {
-        Some(tail) => tail.split_once("] ").map_or(head, |(_, rest)| rest),
-        None => head,
-    };
-    let rest = head.strip_prefix("exit ")?;
-    let digits: String = rest
-        .chars()
-        .take_while(|c| c.is_ascii_digit() || *c == '-')
-        .collect();
-    digits.parse().ok()
+    for raw in content.lines().rev() {
+        let line = raw.trim();
+        let rest = if let Some(rest) = line.strip_prefix("[exit ") {
+            Some(rest)
+        } else if let Some(rest) = line.strip_prefix("exit ") {
+            Some(rest)
+        } else if let Some(rest) = line.strip_prefix("[op ") {
+            rest.split_once("] ")
+                .and_then(|(_, rest)| rest.strip_prefix("exit "))
+        } else {
+            None
+        };
+        if let Some(rest) = rest {
+            let digits: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '-')
+                .collect();
+            if let Ok(code) = digits.parse::<i32>() {
+                return Some(code);
+            }
+        }
+    }
+    None
 }
 
 /// One call as the row has room for it: its first line, cut at `limit`
@@ -2295,5 +2324,38 @@ mod commit_row_effort_tests {
         assert_eq!(commit_row_effort(Some(Effort::Low)), Some(Effort::Low));
         assert_eq!(commit_row_effort(Some(Effort::Off)), Some(Effort::Off));
         assert_eq!(commit_row_effort(None), None);
+    }
+}
+
+#[cfg(test)]
+mod round_outcome_tests {
+    use super::{exit_code_of, outcome_of};
+    use pearl_cost::RoundOutcome;
+
+    #[test]
+    fn a_normal_bash_tail_names_the_exit_code() {
+        assert_eq!(exit_code_of("output\n[exit 101, 1.2s]"), Some(101));
+        assert_eq!(exit_code_of("[exit 0, 0.0s]"), Some(0));
+        assert_eq!(exit_code_of("print exit 7\nmore\n[exit 0, 0.1s]"), Some(0));
+        assert_eq!(exit_code_of("[killed after 30s timeout]"), None);
+    }
+
+    #[test]
+    fn an_old_op_prefix_still_names_the_exit_code() {
+        assert_eq!(exit_code_of("[op 01] exit 127: no such file"), Some(127));
+        assert_eq!(exit_code_of("exit 2\nbody"), Some(2));
+    }
+
+    #[test]
+    fn a_failed_bash_is_an_exit_not_a_refused_dump() {
+        let out = pearl_tools::ToolOutput::err("body\n[exit 101, 0.2s]");
+        assert_eq!(outcome_of("bash", &out), Some(RoundOutcome::Exit(101)));
+        let timed = pearl_tools::ToolOutput::err("body\n[killed after 30s timeout]");
+        assert_eq!(
+            outcome_of("bash", &timed),
+            Some(RoundOutcome::Refused(String::from(
+                "killed after 30s timeout"
+            )))
+        );
     }
 }
