@@ -9,6 +9,8 @@ Accepted.
 Extends
 [118](0118-the-terminal-lease-is-shared-and-the-loop-waits-on-events.md) and
 [175](0175-price-each-bill-once-and-hold-the-spend-line-for-a-second.md).
+Amended by [222](0222-blink-a-flash-three-times-and-wake-on-each-edge.md)'s
+rule for the flash wake.
 
 ## Context
 

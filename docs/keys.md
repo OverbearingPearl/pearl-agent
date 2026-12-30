@@ -176,7 +176,12 @@ explicit message still overrides it. Worktree removal stays conservative.
   Line/branch/worktree facts live in line group headers
   (`❯ ▾ ⑂ line:rust · branch ⎇ main · wt ▣ ...`) and the report.
 
-
+- Changing model (`m`), effort (`e`), lanes (`N`) or key style (`\`) flashes
+  that header item inverted via the shared `pearl_tui::Flash` component,
+  blinking it three times: each lit beat lasts one second with half a second of
+  darkness between beats, so the whole flash lives four seconds (the uppercase
+  model picker `M` does not flash). `L` flashes the new `line:<name>` badge
+  inverted in the queue's top-left the same way.
 - One line belongs to exactly one git repository. A baseline line runs in that
   repository's checkout; a workline cuts its worktree from the same
   repository's HEAD and merges back into its baseline. A superproject line

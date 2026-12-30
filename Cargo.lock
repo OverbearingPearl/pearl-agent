@@ -1776,8 +1776,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-emacs"
-version = "0.2.11"
-source = "git+https://github.com/OverbearingPearl/pearl-emacs.git?rev=a4c95d45e81ac219f583381ebf4e6d4c3b3022a8#a4c95d45e81ac219f583381ebf4e6d4c3b3022a8"
+version = "0.2.12"
+source = "git+https://github.com/OverbearingPearl/pearl-emacs.git?rev=f6d14cea292c16c17a45195846fb090d4d5ef6f7#f6d14cea292c16c17a45195846fb090d4d5ef6f7"
 dependencies = [
  "pearl-text",
  "unicode-width",
@@ -1858,8 +1858,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-input"
-version = "0.14.5"
-source = "git+https://github.com/OverbearingPearl/pearl-tui.git?rev=fd99fa8903f6edf1c69666c87492820cf26fae77#fd99fa8903f6edf1c69666c87492820cf26fae77"
+version = "0.14.6"
+source = "git+https://github.com/OverbearingPearl/pearl-tui.git?rev=cd29e5f636bd46862ce56a083fcd1534d056dc87#cd29e5f636bd46862ce56a083fcd1534d056dc87"
 dependencies = [
  "pearl-text",
  "pearl-tui",
@@ -2019,8 +2019,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-terminal"
-version = "0.1.5"
-source = "git+https://github.com/OverbearingPearl/pearl-terminal.git?rev=148257215c14d99cfb2461ee1143a6d177d2d3de#148257215c14d99cfb2461ee1143a6d177d2d3de"
+version = "0.1.6"
+source = "git+https://github.com/OverbearingPearl/pearl-terminal.git?rev=55ff348a99b7e630ea2b4708529334ae2af7611a#55ff348a99b7e630ea2b4708529334ae2af7611a"
 dependencies = [
  "crossterm",
  "futures",
@@ -2029,8 +2029,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-text"
-version = "0.1.8"
-source = "git+https://github.com/OverbearingPearl/pearl-text.git?rev=c75ef657af5952db77effef4bada9b2e3a1bf2f4#c75ef657af5952db77effef4bada9b2e3a1bf2f4"
+version = "0.1.9"
+source = "git+https://github.com/OverbearingPearl/pearl-text.git?rev=2caefa8c95c5af1677187416fb6285190023f8ed#2caefa8c95c5af1677187416fb6285190023f8ed"
 
 [[package]]
 name = "pearl-tools"
@@ -2049,8 +2049,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-tui"
-version = "0.14.5"
-source = "git+https://github.com/OverbearingPearl/pearl-tui.git?rev=fd99fa8903f6edf1c69666c87492820cf26fae77#fd99fa8903f6edf1c69666c87492820cf26fae77"
+version = "0.14.6"
+source = "git+https://github.com/OverbearingPearl/pearl-tui.git?rev=cd29e5f636bd46862ce56a083fcd1534d056dc87#cd29e5f636bd46862ce56a083fcd1534d056dc87"
 dependencies = [
  "crossterm",
  "pearl-terminal",
@@ -2092,8 +2092,8 @@ dependencies = [
 
 [[package]]
 name = "pearl-vim"
-version = "0.2.7"
-source = "git+https://github.com/OverbearingPearl/pearl-vim.git?rev=e179210a14146488667f8e188de510fb797aeb81#e179210a14146488667f8e188de510fb797aeb81"
+version = "0.2.8"
+source = "git+https://github.com/OverbearingPearl/pearl-vim.git?rev=507a8229d2e9a3eca0611f994936b7e16da36415#507a8229d2e9a3eca0611f994936b7e16da36415"
 dependencies = [
  "pearl-text",
  "unicode-width",
@@ -3099,7 +3099,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

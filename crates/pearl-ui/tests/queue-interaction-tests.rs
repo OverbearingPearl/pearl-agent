@@ -4390,6 +4390,52 @@ fn pressing_t_does_nothing_because_the_tool_result_ttl_is_gone() {
     assert_eq!(before, after, "t still changed a removed setting");
 }
 
+/// A changed header item blinks rather than sitting inverted for the whole
+/// flash: it lights and dims three times, each lit beat as long as the old
+/// single flash, and is clear after the last beat.
+#[rstest]
+fn a_changed_header_item_blinks_three_times_before_it_clears() {
+    use std::time::{Duration, Instant};
+
+    let mut app = App::new(Queue::new());
+    app.flash =
+        pearl_tui::Flash::with_beats(Duration::from_millis(120), Duration::from_millis(60), 3);
+    app.handle_key(key(KeyCode::Char('m')));
+    assert!(
+        app.flash.is_active("model"),
+        "the model reading did not start lit"
+    );
+
+    let head = screen(&app, 160, 24)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    let at = head
+        .find("(m|M)")
+        .unwrap_or_else(|| panic!("the header did not name the model item: {head:?}"));
+    let column = unicode_width::UnicodeWidthStr::width(&head[..at]) as u16;
+
+    let started = Instant::now();
+    let mut beats = 0;
+    let mut was_lit = false;
+    while started.elapsed() < Duration::from_millis(600) {
+        let (_, modifier) = pearl_ui::cell_style(&app, 160, 24, (column, 0));
+        let lit = modifier.contains(ratatui::style::Modifier::REVERSED);
+        if lit && !was_lit {
+            beats += 1;
+        }
+        was_lit = lit;
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(beats, 3, "the header item did not blink three times");
+    let (_, modifier) = pearl_ui::cell_style(&app, 160, 24, (column, 0));
+    assert!(
+        !modifier.contains(ratatui::style::Modifier::REVERSED),
+        "the flash did not clear after its span"
+    );
+}
+
 /// Put the cursor on a ceiling's own row on the oneshot page and press Enter,
 /// opening the in-place edit.
 fn open_oneshot_field(app: &mut App, field: pearl_ui::OneshotField) {

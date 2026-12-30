@@ -937,7 +937,8 @@ both `snapshot_text` and the feed (ADR 176).
 The loop parks in the terminal reader whenever nothing can change without a
 key: `HostAdapter::moving` is a stop, a moving queue, a live flash, an
 unsettled bill or an unanswered balance ask. A running row keeps the 33 ms
-busy tick, while a flash or a balance answer keeps a single one-second wake.
+busy tick, while a flash wakes at each blink edge (five over its four
+seconds) and a balance answer keeps a one-second wake.
 A balance ask records the slot contents and a three-second deadline, so an
 answer that lands while idle is painted without a key and a stalled fetch
 parks again. The place read still runs off the loop; its result is taken on

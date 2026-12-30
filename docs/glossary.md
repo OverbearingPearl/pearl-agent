@@ -278,10 +278,11 @@ cursor to a header, and `a`/`i` place into whichever line the cursor names.
 
 ### Flash
 
-A one-second inverted marker for a value that just changed. `pearl_tui::Flash`
-owns the timing and key; screens use it for a newly created line badge and for
-the header model / effort items cycled with `m` / `e`. Opening a picker with
-uppercase `M` / `E` does not flash.
+A four-second inverted marker for a value that just changed: three blinks of
+one second lit and half a second dark each. `pearl_tui::Flash` owns the timing
+and key; screens use it for a newly created line badge and for the header
+model / effort items cycled with `m` / `e`. Opening a picker with uppercase
+`M` / `E` does not flash.
 
 ### Queue view
 
