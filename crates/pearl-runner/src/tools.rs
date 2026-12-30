@@ -58,7 +58,7 @@ fn stamp(path: &Path) -> Stamp {
 
 /// The normal-row shell output bound. The full output remains on disk, so this
 /// keeps one result from filling a large share of the context window.
-const TOOL_OUTPUT_MAX_CHARS: usize = 20_000;
+const TOOL_OUTPUT_MAX_CHARS: usize = 10_000;
 /// The normal-row shell reads at most this much of an output file: all of it
 /// is no larger, otherwise the first and last 2 MB around an omission marker.
 const OUTPUT_HEAD_TAIL_BYTES: u64 = 4_000_000;
@@ -1548,8 +1548,8 @@ mod tests {
             "the large output was not truncated: {out:?}"
         );
         assert!(
-            out.content.chars().count() < TOOL_OUTPUT_MAX_CHARS + 1_000,
-            "the shown output exceeded its bound: {}",
+            out.content.chars().count() < 11_000,
+            "the shown output exceeded its 10,000-char bound: {}",
             out.content.chars().count()
         );
         let file = session.path().join("log/outputs/t000_c1.txt");

@@ -109,7 +109,7 @@ pearl-chat "summarize this repo"
 - **稳定前缀比重写前缀便宜。** 两次压缩之间，FreeHand 行保持同一段描述性系统提示词，把每轮消息追加到尾部；mini-swe-agent oneshot 行同样追加工具 observation。因此 provider 的前缀缓存能看到稳定头部，直到固定阈值触发唯一一次摘要重写；压缩前的 transcript 归档在 `.pearl-sessions/<row>/log/outputs/`，不会丢失。
 - **完成的行交接它确立的事实。** 单行 handover 列出改动路径（最多三个名字，其余计数）、落地提交、承诺与实际花费，以及最后确立的结论。后面的行在已结束行原本的轮次位置读到这行，因此短追问不必重新调查同一棵树。
 - **每一行只为自己树的约定付费。** 系统提示词只携带该行工作根的 `AGENTS.md` 与技能名，并在嵌套 git checkout 处停止；superproject 行不带兄弟仓库的指示，submodule 行收到自己树的指示。
-- **工具结果只在进入线上时截断一次。** FreeHand bash 把完整输出保存在该行 session 的 `log/outputs/`，展示时在 20,000 字符以上做中段截断；read/search 有自己的预算；mini-swe-agent 的 observation 超过 10,000 字符时保留首尾各 5,000 并写 `elided_chars`。完整结果仍可按 `seq` 从日志读取。
+- **工具结果只在进入线上时截断一次。** FreeHand bash 把完整输出保存在该行 session 的 `log/outputs/`，展示时在 10,000 字符以上做中段截断；read/search 有自己的预算；mini-swe-agent 的 observation 超过 10,000 字符时保留首尾各 5,000 并写 `elided_chars`。完整结果仍可按 `seq` 从日志读取。
 - **状态栏读一分钟，而不是一帧噪声。** 上下文填充显示一分钟内的最大值，因为风险在于越过压缩线；缓存命中率、TTFT 与解码速率显示一分钟平均值，其中解码速率是按各轮运行时长加权的每分钟 token 速率，因此一次一两毫秒的突发轮不会把它放大。缓存命中率就在该平均值低于 90% 时告警，一次冷轮不会让健康的一分钟变红；解码速率就在它所显示的那个时间加权速率小于等于 200 token/s 时告警；TTFT 仍保留一分钟内最差样本用于告警——TTFT 大于等于 3 秒——这样一次慢轮不会被平均掉。一分钟内没有样本时保持最后一次读数，而不是掉回零。缓存命中率旁边同时显示本次启动的绝对上行 `up`；行报告和 telemetry 面板还会同时列出绝对 up、平均上下文、每轮 fresh、输出与工具输出字符数，避免高缓存命中率掩盖巨大上下文。
 - **并发是实时旋钮，不是机器猜测。** 默认同时运行两条工作线，最多可用 `N` 或 `: lanes <n>` 放开到八条，同时启动时保留一个上限 worker 池待命。多条工作线共享端点的前缀缓存与 GPU batch，因此无上限默认值主要增加排队延迟和缓存驱逐（Little 定律；vLLM Automatic Prefix Caching、SGLang RadixAttention、PagedAttention）。同一工作线上的行仍然串行；`N` 与 `: lanes` 在下一次轮询生效，无需重启。
 

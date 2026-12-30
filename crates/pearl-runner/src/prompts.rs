@@ -15,10 +15,10 @@ pub(crate) const NORMAL_PROMPT_HEAD: &str = "You are a coding agent. You run ins
 /// The normal-row prompt tail after the tools line and its guidance.
 pub(crate) const NORMAL_PROMPT_TAIL: &str = "After each turn the framework appends one line with the turn number, the current context size, tokens and cost so far, and elapsed time. When the task is done, reply without calling a tool: that reply ends the task, so say what was produced and where.\n";
 
-const READ_SEARCH_GUIDE: &str = "Use read and search to inspect files: their answers are bounded and keep the context small, unlike cat, grep, sed or find through bash.";
+const READ_SEARCH_GUIDE: &str = "Use read and search to inspect files: their answers are bounded and keep the context small, unlike cat, grep, sed or find through bash. Read only the range you need and do not rescan a large file or log with a fresh script.";
 const READ_ONLY_GUIDE: &str =
     "Use read to inspect files: its answer is bounded and keeps the context small.";
-const BASH_GUIDE: &str = "Use bash to run commands.";
+const BASH_GUIDE: &str = "Use bash to run commands. Each bash call starts in the workspace root: prefer relative paths and avoid cd unless a command must leave the root; keep command output small.";
 const EDIT_WRITE_GUIDE: &str = "Use edit and write for file changes.";
 const EDIT_GUIDE: &str = "Use edit for file changes.";
 const WRITE_GUIDE: &str = "Use write for file changes.";
