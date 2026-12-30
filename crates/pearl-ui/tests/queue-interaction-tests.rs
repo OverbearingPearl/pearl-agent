@@ -960,6 +960,41 @@ fn a_new_line_flash_uses_the_line_marker_glyph() {
     );
 }
 
+/// The badge is reversed on its own cells, not painted over the rule's dim
+/// grey: a reversed dim foreground is dark on dark and unreadable.
+#[rstest]
+fn the_new_line_flash_badge_clears_the_border_style_under_it() {
+    let queue = default_queue();
+    let mut app = App::new(queue);
+
+    app.handle_key(key(KeyCode::Char('L')));
+    let drawn = screen(&app, 100, 30);
+    let (y, row) = drawn
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains('\u{256d}') && line.contains("line:rust-2"))
+        .expect("the new-line badge is not on the queue's top rule");
+    let at = row.find("line:rust-2").expect("the badge names the line");
+    let x = row[..at].chars().count() as u16;
+    for dx in 0.."line:rust-2".len() as u16 {
+        let (fg, style) = pearl_ui::cell_style(&app, 100, 30, (x + dx, y as u16));
+        assert!(
+            style.contains(ratatui::style::Modifier::REVERSED),
+            "the flash badge cell is not reversed: {style:?}"
+        );
+        assert!(
+            !style.contains(ratatui::style::Modifier::DIM)
+                && !style.contains(ratatui::style::Modifier::BOLD),
+            "the flash badge kept the border's own weight and dimness: {style:?}"
+        );
+        assert_eq!(
+            fg,
+            ratatui::style::Color::Reset,
+            "the flash badge kept the border's grey foreground"
+        );
+    }
+}
+
 #[rstest]
 fn a_wide_flash_glyph_clears_the_cell_it_covers() {
     let queue = default_queue();

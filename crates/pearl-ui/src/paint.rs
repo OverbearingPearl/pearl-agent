@@ -58,6 +58,16 @@ fn at(buf: &Buffer, x: u16, y: u16) -> Option<usize> {
     Some((y - area.top()) as usize * area.width as usize + (x - area.left()) as usize)
 }
 
+/// Clear the style underneath `area`, keeping the symbols there.
+///
+/// `Cell::set_style` merges, which is what a row's base style wants, but an
+/// overlay drawn on a rule or a filled band wants its own cells: a reversed
+/// badge over a dim grey border would otherwise be drawn in the border's dim,
+/// grey foreground -- dark on dark once swapped -- and the words vanish.
+pub(crate) fn clear_style(buf: &mut Buffer, area: Rect) {
+    buf.set_style(area, Style::reset());
+}
+
 /// Write one symbol and its style into a cell.
 #[inline]
 fn put(buf: &mut Buffer, x: u16, y: u16, symbol: &str, style: Style) {

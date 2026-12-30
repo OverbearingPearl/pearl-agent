@@ -2893,6 +2893,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         let badge_line = Line::from(Span::styled(badge, style::marked()));
         frame.render_widget(
             Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+                paint::clear_style(buf, area);
                 paint::paragraph_line(buf, area, &badge_line, Style::default())
             }),
             Rect {
@@ -2916,6 +2917,7 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         let badge_line = Line::from(Span::styled(badge, style::marked()));
         frame.render_widget(
             Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
+                paint::clear_style(buf, area);
                 paint::paragraph_line(buf, area, &badge_line, Style::default())
             }),
             Rect {
