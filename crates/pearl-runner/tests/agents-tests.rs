@@ -66,7 +66,11 @@ gwt! {
         let words = ground::words_for(dir.path(), &transcript, pearl_provider::Dialect::OpenAi);
 
         assert!(words.starts_with("You are a coding agent."), "{words}");
-        assert!(words.contains("Tool: bash."), "{words}");
+        assert!(
+            words.contains("Tools: read, look, search, edit, write, bash, commit, ask, request_image, skill."),
+            "{words}"
+        );
+        assert!(words.contains("Use read and search to inspect files"), "{words}");
         assert!(words.contains("Your editable context is stored in"), "{words}");
         assert!(words.contains(&transcript.display().to_string()), "{words}");
         assert!(words.contains("an image_url part"), "{words}");
@@ -155,7 +159,20 @@ async fn given_a_normal_row_when_it_asks_the_model_then_the_task_prompt_is_the_s
         "{}",
         system.content
     );
-    assert!(system.content.contains("Tool: bash."), "{}", system.content);
+    assert!(
+        system.content.contains(
+            "Tools: read, look, search, edit, write, bash, commit, ask, request_image, skill."
+        ),
+        "{}",
+        system.content
+    );
+    assert!(
+        system
+            .content
+            .contains("Use read and search to inspect files"),
+        "{}",
+        system.content
+    );
 }
 
 #[tokio::test]

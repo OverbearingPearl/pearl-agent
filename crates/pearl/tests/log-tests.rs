@@ -252,7 +252,12 @@ fn given_a_new_conversation_when_the_ground_is_written_then_the_model_is_told_wh
         said.contains(&root.display().to_string()),
         "the transcript path under the root is missing: {said}"
     );
-    assert!(said.contains("Tool: bash."), "{said}");
+    assert!(
+        said.contains(
+            "Tools: read, look, search, edit, write, bash, commit, ask, request_image, skill."
+        ),
+        "{said}"
+    );
 }
 
 #[rstest]

@@ -6,25 +6,79 @@
 //! Project conventions and the names of skills on offer are appended only when
 //! the tree carries them.
 
-use pearl_provider::Dialect;
+use pearl_provider::{Dialect, ToolSpec};
 use pearl_sandbox::{Network, Policy};
 use std::path::Path;
 
-/// The normal row's system statement, with its two placeholders filled.
+/// The tools a normal row offers when no live surface is attached.
+const NORMAL_TOOLS: &[&str] = &[
+    "read",
+    "look",
+    "search",
+    "edit",
+    "write",
+    "bash",
+    "commit",
+    "ask",
+    "request_image",
+    "skill",
+];
+
+/// The subset available under a read-only policy.
+const READ_ONLY_TOOLS: &[&str] = &[
+    "read",
+    "look",
+    "search",
+    "bash",
+    "ask",
+    "request_image",
+    "skill",
+];
+
+/// The normal row's system statement with the tools this row actually offers.
+/// The runner passes its frozen request specs so the prompt and tool block
+/// never disagree.
+pub(crate) fn words_for_tools(
+    root: &Path,
+    transcript: &Path,
+    dialect: Dialect,
+    tools: &[ToolSpec],
+) -> String {
+    let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
+    words_for_names(root, transcript, dialect, &names)
+}
+
+/// The normal row's system statement, with its two placeholders filled, for
+/// callers that have no tool registry in hand.
 pub fn words_for(root: &Path, transcript: &Path, dialect: Dialect) -> String {
+    words_for_names(root, transcript, dialect, NORMAL_TOOLS)
+}
+
+/// The words a task is born with, on the normal harness. Kept as a small
+/// three-argument wrapper for callers that have no settings handle yet.
+pub fn words(root: &Path, policy: Policy, _network: Network) -> String {
+    let tools = if policy == Policy::ReadOnly {
+        READ_ONLY_TOOLS
+    } else {
+        NORMAL_TOOLS
+    };
+    words_for_names(root, &root.join("transcript.json"), Dialect::OpenAi, tools)
+}
+
+fn words_for_names(root: &Path, transcript: &Path, dialect: Dialect, tools: &[&str]) -> String {
     let image_part = if dialect == Dialect::Anthropic {
         "an image block"
     } else {
         "an image_url part"
     };
     let transcript = transcript.display().to_string();
-    crate::prompts::normal_ground(&instructions(root), &skills(root), &transcript, image_part)
-}
-
-/// The words a task is born with, on the normal harness. Kept as a small
-/// three-argument wrapper for callers that have no settings handle yet.
-pub fn words(root: &Path, _policy: Policy, _network: Network) -> String {
-    words_for(root, &root.join("transcript.json"), Dialect::OpenAi)
+    crate::prompts::normal_ground(
+        &instructions(root),
+        &skills(root),
+        &transcript,
+        image_part,
+        tools,
+    )
 }
 
 /// What the tree says about how its work is to be done: the user-level

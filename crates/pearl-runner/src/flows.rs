@@ -109,8 +109,8 @@ impl<P: Provider + Sync> Runner<P> {
 
     /// The system prompt for a normal row, frozen when the row starts so the
     /// static prefix stays byte-identical across the row's turns.
-    fn normal_system(&self, root: &Path, transcript: &Path) -> String {
-        ground::words_for(root, transcript, self.settings.dialect())
+    fn normal_system(&self, root: &Path, transcript: &Path, specs: &[ToolSpec]) -> String {
+        ground::words_for_tools(root, transcript, self.settings.dialect(), specs)
     }
 
     /// The context estimate for one request, in the meter's scale.
@@ -416,8 +416,8 @@ impl<P: Provider + Sync> Runner<P> {
         let session = self.row_session_dir(id);
         let transcript_path = self.transcript_path(id);
         self.transcript = Some(transcript_path.clone());
-        let system = self.normal_system(&root, &transcript_path);
         let specs = self.request_specs();
+        let system = self.normal_system(&root, &transcript_path, &specs);
         let mut messages = self.seed_messages(id)?;
         // The task just written to the log is the last user turn; make sure
         // the transcript starts with it even when the view read did not yet

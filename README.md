@@ -89,10 +89,11 @@ pearl-chat "summarize this repo"
   a baseline. When those rows settle the line that dispatched opens one continuation that
   reviews their answers; a dispatch batch member never opens a row of its own
   (ADR 189). Normal task rows (`a`/`i`) currently follow FreeHand's loop: its system
-  prompt (with the runtime paragraph placed last for prefix caching), an editable
-  transcript at `.pearl-sessions/line-<line>/transcript.json`, bash plus Pearl's
-  product tools, a `[harness]` status line after every turn, and an ending when
-  the model replies with no tool calls. Oneshot rows (`o`) currently follow mini-swe-agent's loop:
+  prompt (with the real tool list and bounded-inspection guidance, and the runtime
+  paragraph placed last for prefix caching), an editable transcript at
+  `.pearl-sessions/line-<line>/transcript.json`, bash plus Pearl's product tools, a
+  `[harness]` status line after every turn, and an ending when the model replies
+  with no tool calls. Oneshot rows (`o`) currently follow mini-swe-agent's loop:
   one `bash` tool, JSON observations, format-error retries and the
   `COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` sentinel; a oneshot settles inside
   its own row, dispatching nothing and opening no rows except its merge back

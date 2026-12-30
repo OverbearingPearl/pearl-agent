@@ -217,4 +217,5 @@
 | 0218 | [Remove the per-window spend notice](0218-remove-the-per-window-spend-notice.md) | Accepted. |
 | 0219 | [Write the badge legend on the queue frame's bottom rule](0219-write-the-badge-legend-on-the-queue-frame-s-bottom-rule.md) | Accepted. Amends |
 | 0220 | [Match the oneshot instance prompt to mini-swe-agent's rendered whitespace](0220-match-the-oneshot-instance-prompt-to-mini-swe-agent-s-rendered-whitespace.md) | Accepted. Amends [213](0213-remove-flow-modes-and-port-freehand-and-mini-swe-agent-verbatim.md). |
+| 0221 | [Name the real tools in the normal row prompt and bound file inspection](0221-name-the-real-tools-in-the-normal-row-prompt-and-bound-file-inspection.md) | Accepted. Amends [213](0213-remove-flow-modes-and-port-freehand-and-mini-swe-agent-verbatim.md) |
 

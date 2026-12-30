@@ -197,8 +197,9 @@ text is asserted byte for byte against a golden file under
 
 A normal task row added with `a` or `i`. It currently follows FreeHand's
 control flow:
-FreeHand's system prompt with the per-line transcript path and image spelling
-placed in a runtime tail after the static base, an editable `transcript.json`
+FreeHand's system prompt with the real tool list and bounded-inspection
+guidance, and the per-line transcript path and image spelling placed in a
+runtime tail after the static base, an editable `transcript.json`
 under `.pearl-sessions/line-<line>/`, Pearl's product tools plus `bash`, a
 `[harness]` status line appended after every turn,
 transport and empty-reply retries with FreeHand's delays, and an end when the

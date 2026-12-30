@@ -1140,18 +1140,24 @@ nothing on purpose. On the log this was read from, a row ran 135 rounds and
 
 ### The prompt is short, and the prefix is stable
 
-A normal row sends FreeHand's `prompt.md` as a static base message, followed by
-the row root's `AGENTS.md` blocks and skills, then a runtime tail carrying
-`{transcript_path}` and the provider's image spelling. The walk stops at nested
-git checkouts, so a superproject row does not carry a submodule's instructions
-and a submodule row receives its own. Dynamic bytes therefore sit last and the
-common prefix can be cached across rows and lines. The transcript path is per
-line (`<store>/.pearl-sessions/line-<line>/transcript.json`), because rows on a
-line run serially; shell output files and compaction archives stay per row. The
+A normal row sends FreeHand's `prompt.md` as a static base message, with its
+`Tool: bash.` line replaced by the real list of tools the row offers and a short
+guidance to use bounded `read`/`search` over raw `cat`/`grep`/`sed` where it can;
+the row root's `AGENTS.md` blocks and skills follow, then a runtime tail carrying
+`{transcript_path}` and the provider's image spelling. The tool line is built
+from the same frozen `ToolSpec` list as the request, so the prompt and tool block
+cannot disagree; FreeHand itself rewrites `Tool: bash.` the same way when it
+adds `request_user_input`. The walk stops at nested git checkouts, so a
+superproject row does not carry a submodule's instructions and a submodule row
+receives its own. Dynamic bytes therefore sit last and the common prefix can be
+cached across rows and lines. The transcript path is per line
+(`<store>/.pearl-sessions/line-<line>/transcript.json`), because rows on a line
+run serially; shell output files and compaction archives stay per row. The
 system message and tool specs are frozen at row start rather than rebuilt every
 turn. The commit tool description is static across repositories. Every prompt
 byte the model sees lives in `pearl-runner/src/prompts.rs`, is pinned in
-`pearl-runner/tests/golden/`, and changes only with an ADR (ADR 215, ADR 216).
+`pearl-runner/tests/golden/`, and changes only with an ADR (ADR 215, ADR 216,
+ADR 221).
 
 The transcript is editable from bash. Whether the model edits it between requests
 or mid-turn, the runner adopts the external JSON if it parses and keeps the

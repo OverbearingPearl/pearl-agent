@@ -7,10 +7,77 @@
 //! texts out of the logic that renders them also makes "did this change the
 //! system prompt?" a question with a mechanical answer.
 
-/// The normal-row static prompt base, shared by every line and endpoint. It is
+/// The normal-row static prompt head, shared by every line and endpoint. It is
 /// FreeHand's `prompt.md` with the dynamic transcript/image paragraph moved
 /// after the static text so the prefix cache can serve the shared bytes.
-pub(crate) const NORMAL_PROMPT: &str = "You are a coding agent. You run inside a minimal framework: one loop that sends this conversation to you, executes the tools you call, and appends their results. Nothing else is decided for you. How you approach the task, how you use your context, and so on are all yours to manage. We do not restrict how you complete the task; your goal is to complete it as efficiently and accurately as possible, giving it your best effort.\n\nTool: bash.\n\nAfter each turn the framework appends one line with the turn number, the current context size, tokens and cost so far, and elapsed time. When the task is done, reply without calling a tool: that reply ends the task, so say what was produced and where.\n";
+pub(crate) const NORMAL_PROMPT_HEAD: &str = "You are a coding agent. You run inside a minimal framework: one loop that sends this conversation to you, executes the tools you call, and appends their results. Nothing else is decided for you. How you approach the task, how you use your context, and so on are all yours to manage. We do not restrict how you complete the task; your goal is to complete it as efficiently and accurately as possible, giving it your best effort.\n\n";
+
+/// The normal-row prompt tail after the tools line and its guidance.
+pub(crate) const NORMAL_PROMPT_TAIL: &str = "After each turn the framework appends one line with the turn number, the current context size, tokens and cost so far, and elapsed time. When the task is done, reply without calling a tool: that reply ends the task, so say what was produced and where.\n";
+
+const READ_SEARCH_GUIDE: &str = "Use read and search to inspect files: their answers are bounded and keep the context small, unlike cat, grep, sed or find through bash.";
+const READ_ONLY_GUIDE: &str =
+    "Use read to inspect files: its answer is bounded and keeps the context small.";
+const BASH_GUIDE: &str = "Use bash to run commands.";
+const EDIT_WRITE_GUIDE: &str = "Use edit and write for file changes.";
+const EDIT_GUIDE: &str = "Use edit for file changes.";
+const WRITE_GUIDE: &str = "Use write for file changes.";
+const COMMIT_GUIDE: &str = "Use commit for this row's changed paths.";
+const OTHER_GUIDE: &str = "Use the other named tools when they fit the task.";
+
+/// The normal-row prompt with the tools this row actually offers.
+///
+/// FreeHand's `prompt.md` names its single `bash` tool. Pearl exposes the
+/// product tools as well, and the empirical cost report found that a prompt
+/// naming only bash made the model use bash for every file read and search:
+/// 90.9% of 12-30 tool calls were bash, and one audit row accumulated 1 MB of
+/// raw `cat`/`sed`/`grep` output. This keeps FreeHand's words and conditionally
+/// names the real tool list, the way FreeHand itself rewrites `Tool: bash.`
+/// when it adds `request_user_input`.
+pub(crate) fn normal_prompt(tools: &[&str]) -> String {
+    let mut out = String::from(NORMAL_PROMPT_HEAD);
+    if tools.is_empty() {
+        out.push_str("No tools are available in this launch.\n\n");
+    } else {
+        out.push_str("Tools: ");
+        out.push_str(&tools.join(", "));
+        out.push_str(".\n\n");
+        let has = |name: &str| tools.iter().any(|tool| *tool == name);
+        let mut guide: Vec<&str> = Vec::new();
+        if has("read") && has("search") {
+            guide.push(READ_SEARCH_GUIDE);
+        } else if has("read") {
+            guide.push(READ_ONLY_GUIDE);
+        }
+        if has("bash") {
+            guide.push(BASH_GUIDE);
+        }
+        if has("edit") && has("write") {
+            guide.push(EDIT_WRITE_GUIDE);
+        } else if has("edit") {
+            guide.push(EDIT_GUIDE);
+        } else if has("write") {
+            guide.push(WRITE_GUIDE);
+        }
+        if has("commit") {
+            guide.push(COMMIT_GUIDE);
+        }
+        if tools.iter().any(|tool| {
+            !matches!(
+                *tool,
+                "read" | "search" | "bash" | "edit" | "write" | "commit"
+            )
+        }) {
+            guide.push(OTHER_GUIDE);
+        }
+        if !guide.is_empty() {
+            out.push_str(&guide.join(" "));
+            out.push_str("\n\n");
+        }
+    }
+    out.push_str(NORMAL_PROMPT_TAIL);
+    out
+}
 
 /// The normal row's runtime tail: the editable transcript and image spelling.
 pub(crate) const NORMAL_RUNTIME: &str = "Your editable context is stored in {transcript_path}. The framework writes it after every turn. You can edit it to remove, shorten or reorganize anything; if the file changes, your version is what gets sent next. Good context management should reduce overhead and remove irrelevant information from the context so you can stay more focused and do better work. To view an image, add it as {image_part} to {transcript_path}; you will see it on the next turn.";
@@ -46,8 +113,9 @@ pub(crate) fn normal_ground(
     skills: &str,
     transcript: &str,
     image_part: &str,
+    tools: &[&str],
 ) -> String {
-    let mut out = String::from(NORMAL_PROMPT);
+    let mut out = normal_prompt(tools);
     append_block(&mut out, instructions);
     append_block(&mut out, skills);
     append_block(&mut out, &normal_runtime(transcript, image_part));
@@ -257,18 +325,44 @@ mod tests {
     /// The golden lock: every prompt byte is pinned here. Changing a prompt
     /// fails this test; update the expected value together with an ADR (see
     /// AGENTS.md, "System prompts").
+    const NORMAL_TOOLS: &[&str] = &[
+        "read",
+        "look",
+        "search",
+        "edit",
+        "write",
+        "bash",
+        "commit",
+        "ask",
+        "request_image",
+        "surface",
+        "skill",
+    ];
+
     #[test]
     fn prompt_bytes_are_locked() {
         assert_eq!(
-            NORMAL_PROMPT,
+            normal_prompt(NORMAL_TOOLS),
             include_str!("../tests/golden/normal-prompt.txt")
         );
         assert_eq!(
-            normal_ground("", "", "/tmp/transcript.json", "an image_url part"),
+            normal_ground(
+                "",
+                "",
+                "/tmp/transcript.json",
+                "an image_url part",
+                NORMAL_TOOLS,
+            ),
             include_str!("../tests/golden/normal-prompt-openai.txt")
         );
         assert_eq!(
-            normal_ground("", "", "/tmp/transcript.json", "an image block"),
+            normal_ground(
+                "",
+                "",
+                "/tmp/transcript.json",
+                "an image block",
+                NORMAL_TOOLS,
+            ),
             include_str!("../tests/golden/normal-prompt-anthropic.txt")
         );
         assert_eq!(
@@ -277,6 +371,7 @@ mod tests {
                 "SKILLS",
                 "/tmp/transcript.json",
                 "an image_url part",
+                NORMAL_TOOLS,
             ),
             include_str!("../tests/golden/normal-ground-openai.txt")
         );
@@ -352,5 +447,26 @@ mod tests {
             COMMIT_ABOUT,
             include_str!("../tests/golden/commit-about.txt")
         );
+    }
+
+    #[test]
+    fn the_prompt_names_only_the_tools_the_row_offers() {
+        let read_only = normal_prompt(&[
+            "read",
+            "look",
+            "search",
+            "bash",
+            "ask",
+            "request_image",
+            "skill",
+        ]);
+        assert!(read_only.contains("Tools: read, look, search, bash, ask, request_image, skill."));
+        assert!(read_only.contains("Use read and search to inspect files"));
+        assert!(!read_only.contains("edit and write"));
+        assert!(!read_only.contains("Use commit"));
+
+        let none = normal_prompt(&[]);
+        assert!(none.contains("No tools are available in this launch."));
+        assert!(!none.contains("Tools:"));
     }
 }
