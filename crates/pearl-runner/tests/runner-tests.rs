@@ -1387,3 +1387,45 @@ async fn given_a_cached_prompt_that_shrank_when_billed_then_fresh_is_what_the_ca
     let fresh: u32 = node.bills.iter().filter_map(|bill| bill.added).sum();
     assert_eq!(fresh, 11_000);
 }
+
+/// The pinned Anthropic wire reports `input_tokens` without cache reads; the
+/// runner must put the cache-served part into the prompt total before billing.
+struct AnthropicCacheUsage;
+
+impl Provider for AnthropicCacheUsage {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        Ok(Completion {
+            content: String::from("done"),
+            reasoning: None,
+            model: String::from("mock"),
+            tool_calls: Vec::new(),
+            usage: pearl_provider::Usage {
+                prompt_tokens: 100,
+                completion_tokens: 2,
+                cached_tokens: 250,
+                cost_nano_usd: None,
+            },
+        })
+    }
+}
+
+#[tokio::test]
+async fn given_anthropic_cache_reads_when_a_row_settles_then_the_prompt_total_includes_them() {
+    let dir = TempDir::new().unwrap();
+    let store = Store::open(dir.path().join("log.jsonl")).unwrap();
+    let settings = pearl_settings::Settings::new("mock");
+    settings.apply("dialect anthropic").unwrap();
+    let mut runner =
+        Runner::new(Queue::new(), AnthropicCacheUsage, store, "mock").with_settings(settings);
+    let (id, _) = runner.queue.append("answer it");
+    runner.run().await.unwrap();
+    let bill = &runner.queue.get(id).unwrap().bills[0];
+    assert_eq!(bill.cost.up, 350, "cache reads were left out of prompt");
+    assert_eq!(bill.cost.cached, 250);
+    assert_eq!(bill.added, Some(100));
+    assert_eq!(bill.cost.cache_rate(), Some(71));
+}
