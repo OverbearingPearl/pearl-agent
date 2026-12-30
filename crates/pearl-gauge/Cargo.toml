@@ -12,7 +12,6 @@ keywords = ["gauge", "meter", "tokens"]
 categories = ["development-tools"]
 
 [dependencies]
-pearl-core.workspace = true
 pearl-cost.workspace = true
 pearl-runtime.workspace = true
 

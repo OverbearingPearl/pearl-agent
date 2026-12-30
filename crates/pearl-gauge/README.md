@@ -7,5 +7,5 @@ Part of the [PEARL](https://github.com/OverbearingPearl/pearl-agent) family.
 
 ## In the family
 
-- **Built on:** `pearl-core`, `pearl-cost` and `pearl-runtime`.
+- **Built on:** `pearl-cost` and `pearl-runtime`.
 - **Used by:** `pearl-runner`, `pearl-ui` and `pearl-agent`.

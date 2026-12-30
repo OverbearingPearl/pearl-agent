@@ -1787,7 +1787,6 @@ dependencies = [
 name = "pearl-gauge"
 version = "0.18.4"
 dependencies = [
- "pearl-core",
  "pearl-cost",
  "pearl-runtime",
  "rstest",
@@ -1953,7 +1952,6 @@ dependencies = [
 name = "pearl-runner"
 version = "0.18.4"
 dependencies = [
- "futures",
  "jiff",
  "pearl-context",
  "pearl-core",
