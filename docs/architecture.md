@@ -186,6 +186,12 @@ meaningful message from the diff and recent history when the call omits one,
 and the repository's commit-msg hook judges it. Reclaiming a workline's
 worktree stays conservative (ADRs 138, 139, 142).
 
+A typed draft whose own structure names several tasks -- one instruction per
+line or list item, semicolons, or explicit "then/also" joins -- lands as one
+row per task on the line the draft named. The split is read locally from the
+text, never from a model round, and keeps the children in the author's order
+(ADR 232). Fenced code, wrapped prose and staged pictures stay one row.
+
 A row whose text names another line is auto-dispatched. Routing is free in
 every direction -- baseline to baseline, superproject to submodule and back,
 sibling to sibling, cross-repository, and workline to baseline -- with one
@@ -1190,6 +1196,15 @@ not edited away. After every turn FreeHand's status line is appended last:
 $... | N.N min elapsed`. It is saved in the transcript, and the final turn's
 line is not sent again. The loop retries transport failures with 200/400/800/
 1600 ms backoff and an empty reply after 200 ms, failing after three empties.
+
+The normal prompt also carries FreeHand's progress-update paragraph: one short
+sentence before the first tool call and at key findings, direction changes and
+blockers, beside the next tool call. Five consecutive tool replies with no
+prose, or sixty seconds without prose, append one bounded harness reminder to
+the next request (at most three; prose resets both). The prose is logged as the
+assistant message's own content, survives replay, and is drawn on its round
+line in the report without opening the round (ADR 231). Reasoning is still not
+replayed (ADR 155).
 
 A oneshot row currently sends mini-swe-agent's one-line system message and its rendered
 instance prompt (task, workflow, command rules, uname and the Darwin `sed -i ''`

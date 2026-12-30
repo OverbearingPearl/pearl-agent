@@ -227,4 +227,6 @@
 | 0228 | [Start a retried row with a fresh conversation](0228-start-a-retried-row-with-a-fresh-conversation.md) | Accepted. |
 | 0229 | [Materialize submodules in a superproject worktree](0229-materialize-submodules-in-a-superproject-worktree.md) | Accepted. Complements [190](0190-dispatch-along-the-repository-hierarchy.md) |
 | 0230 | [Send a oneshot row's model to the endpoint its candidate names](0230-send-a-oneshot-row-s-model-to-the-endpoint-its-candidate-names.md) | Accepted |
+| 0231 | [Tell the human what a normal row is doing](0231-tell-the-human-what-a-normal-row-is-doing.md) | Accepted |
+| 0232 | [Split a typed draft into the rows it names](0232-split-a-typed-draft-into-the-rows-it-names.md) | Accepted |
 
