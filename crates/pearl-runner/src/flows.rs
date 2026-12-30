@@ -677,6 +677,13 @@ impl<P: Provider + Sync> Runner<P> {
                 return Ok(());
             }
 
+            // Pictures in the request just sent have now been seen. Clear
+            // them before the next turn's tail is appended so one image is
+            // not paid for on every later request; its label stays in the
+            // text and `look` can attach the pixels again when needed.
+            for message in &mut messages {
+                message.image_parts.clear();
+            }
             // The assistant's calls enter the transcript before their results,
             // exactly as the endpoint requires on the next request.
             let turn_start_len = messages.len();

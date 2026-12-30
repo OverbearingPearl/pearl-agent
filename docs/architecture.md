@@ -1161,9 +1161,11 @@ three consecutive failures end the row as `RepeatedFormatError`.
 FreeHand bash keeps full output under the row session's `log/outputs/` and
 shows a middle-truncated view above 40,000 characters; the product read and
 search tools keep their own bounds, and mini-swe-agent elides observations above
-10,000 characters to 5,000 from each end. Old tool results are not rewritten
-later. Between compaction points a normal row sends the same system prefix plus
-an appended tail, which is what the provider's prefix cache matches.
+10,000 characters to 5,000 from each end. An image is sent for one model request
+and then its pixels are cleared from older messages; the label stays and `look`
+can attach them again. Old tool results are not rewritten later. Between
+compaction points a normal row sends the same system prefix plus an appended
+tail, which is what the provider's prefix cache matches.
 
 ### A finished row is a line
 

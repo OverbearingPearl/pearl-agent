@@ -62,6 +62,89 @@ async fn given_a_queued_task_when_run_then_it_completes_and_persists() {
     assert!(entries.len() >= 2);
 }
 
+/// A provider that asks to look at a picture, runs one harmless tool, then
+/// answers. It keeps each request so the story can see how long the pixels
+/// stayed in the conversation.
+struct LookThenToolThenFinal {
+    calls: AtomicUsize,
+    asked: std::sync::Mutex<Vec<CompletionRequest>>,
+}
+
+impl Provider for LookThenToolThenFinal {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        self.asked.lock().unwrap().push(request);
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        let call = |name: &str, arguments: &str| ToolCall {
+            id: format!("call-{n}"),
+            kind: "function".into(),
+            function: Function {
+                name: name.into(),
+                arguments: arguments.into(),
+            },
+        };
+        let tool_calls = match n {
+            0 => vec![call("look", r#"{"name":"shot.png"}"#)],
+            1 => vec![call("bash", r#"{"command":"true"}"#)],
+            _ => Vec::new(),
+        };
+        Ok(Completion {
+            content: if tool_calls.is_empty() {
+                String::from("done")
+            } else {
+                String::new()
+            },
+            reasoning: None,
+            model: "mock".into(),
+            tool_calls,
+            usage: Default::default(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn given_a_looked_at_picture_when_the_next_turn_asks_then_the_pixels_are_not_resent() {
+    let dir = TempDir::new().unwrap();
+    let image_path = dir.path().join("shot.png");
+    let bytes = b"not-a-real-png-but-fingerprinted";
+    std::fs::write(&image_path, bytes).unwrap();
+    let reference = pearl_image::ImageRef::new("1", &image_path, bytes).unwrap();
+    let store = Store::open(dir.path().join("s.jsonl")).unwrap();
+    let provider = LookThenToolThenFinal {
+        calls: AtomicUsize::new(0),
+        asked: std::sync::Mutex::new(Vec::new()),
+    };
+    let mut a = Runner::new(Queue::new(), provider, store, "mock")
+        .with_tools(dir.path(), pearl_sandbox::Policy::WorkspaceWrite);
+    let (id, _) = a.queue.append("look at the picture");
+    a.queue.attach_images(id, vec![reference]).unwrap();
+    a.run().await.unwrap();
+
+    let asked = a.provider().asked.lock().unwrap();
+    assert_eq!(asked.len(), 3, "the row did not take three model calls");
+    let images = |request: &CompletionRequest| -> usize {
+        request
+            .messages
+            .iter()
+            .map(|message| message.image_parts.len())
+            .sum()
+    };
+    assert_eq!(images(&asked[0]), 0);
+    assert_eq!(
+        images(&asked[1]),
+        1,
+        "the model never saw the picture it looked at"
+    );
+    assert_eq!(
+        images(&asked[2]),
+        0,
+        "the picture was sent again after it had already been seen"
+    );
+}
+
 #[tokio::test]
 async fn given_two_rows_on_one_line_when_they_run_then_the_system_and_tools_stay_identical() {
     let dir = TempDir::new().unwrap();
