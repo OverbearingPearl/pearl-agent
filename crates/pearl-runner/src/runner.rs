@@ -471,7 +471,10 @@ impl<P: Provider + Sync> Runner<P> {
     /// window, lowered by any real ceiling the endpoint named.
     pub(crate) fn row_context_budget(&self) -> ContextBudget {
         let model = self.row_model();
-        let mut budget = self.settings.context_budget_for(&model);
+        let endpoint = self.row_endpoint();
+        let mut budget = self
+            .settings
+            .context_budget_for_oneshot(Some(&model), endpoint.as_deref());
         if let Some(learned) = self.learned_window {
             budget = ContextBudget::for_window(budget.window.min(learned));
         }
@@ -484,6 +487,25 @@ impl<P: Provider + Sync> Runner<P> {
             .as_ref()
             .and_then(|o| o.model.clone())
             .unwrap_or_else(|| self.settings.model())
+    }
+
+    /// The endpoint the row in flight asks. A oneshot row's own model carries
+    /// its candidate's endpoint; `None` follows the status bar's candidate.
+    pub(crate) fn row_endpoint(&self) -> Option<String> {
+        let oneshot = self.row_oneshot.as_ref()?;
+        self.settings
+            .endpoint_for_oneshot(oneshot.model.as_deref(), oneshot.endpoint.as_deref())
+    }
+
+    /// The house the row in flight bills: a oneshot row's own model bills at
+    /// its own endpoint's house, not the bar's.
+    pub(crate) fn row_house(&self) -> String {
+        match self.row_oneshot.as_ref() {
+            Some(o) => self
+                .settings
+                .oneshot_house(o.model.as_deref(), o.endpoint.as_deref()),
+            None => self.provider.house(),
+        }
     }
 
     /// The thinking rung this row sends. A oneshot row's own word, when it
@@ -571,7 +593,7 @@ impl<P: Provider + Sync> Runner<P> {
         let cap = oneshot.spend?;
         let explicit_unit = oneshot.spend_unit.clone();
         let unit = explicit_unit.clone().unwrap_or_else(|| String::from("USD"));
-        let provider_house = self.provider.house();
+        let provider_house = self.row_house();
         let row_model = self.row_model();
         let cards = if explicit_unit.is_some() {
             self.price_cards().to_vec()
@@ -710,9 +732,16 @@ impl<P: Provider + Sync> Runner<P> {
                     thinking.push_str(&text);
                 }
             };
+            // The row's own endpoint, when it names one, is the request's
+            // destination: the client asks the route at the moment of the
+            // send, so an endpoint chosen with the model is not lost.
+            let endpoint = self.row_endpoint();
             tokio::time::timeout(
                 std::time::Duration::from_secs(REQUEST_TIMEOUT_SECS),
-                self.provider.stream(request.clone(), &mut on_delta),
+                pearl_runtime::with_endpoint(
+                    endpoint,
+                    self.provider.stream(request.clone(), &mut on_delta),
+                ),
             )
             .await
         };
@@ -767,7 +796,7 @@ impl<P: Provider + Sync> Runner<P> {
         // compaction look new.
         let fresh = billed.saturating_sub(cost.cached);
         let at = stamped_now();
-        let house = self.provider.house();
+        let house = self.row_house();
         let bill = pearl_cost::Bill::reading(cost, fresh, note).at(at);
         let mut bill = bill.model(asked_model);
         if !house.is_empty() {

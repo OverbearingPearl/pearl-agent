@@ -35,10 +35,18 @@ pub const INFINITY: &str = "∞";
 /// status bar rather than keeping a second copy that can drift from it; `None`
 /// on `rounds`, `tokens` and `spend` is `INFINITY`: no ceiling, which is what
 /// the row starts with.
+///
+/// A model is an endpoint and an id together. A row that names a model from
+/// another candidate takes that candidate's endpoint with it: sending an id to
+/// the bar's endpoint is one house answering for another, which is a 400 and
+/// not an answer.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Oneshot {
     /// A model id from the candidate list; `None` follows the chosen one.
     pub model: Option<String>,
+    /// The endpoint the row's own model is asked at; `None` follows the
+    /// chosen candidate's endpoint. `Some("")` is the launch endpoint.
+    pub endpoint: Option<String>,
     /// A rung; `None` follows the status bar's effort, auto included.
     pub effort: Option<Effort>,
     /// The round ceiling; `None` is `INFINITY`.
@@ -307,8 +315,19 @@ impl Settings {
     }
 
     /// The same fact for one model id, including a oneshot row's own model.
+    /// The house is the one the candidate carrying that id names, so a model
+    /// on another house's list is not read against the bar's house.
     pub fn context_window_for(&self, model: &str) -> u32 {
-        context_window(&self.house(), model)
+        context_window(&self.house_for_model(model), model)
+    }
+
+    /// The house a model id bills at: its candidate's endpoint, else the bar's.
+    pub fn house_for_model(&self, model: &str) -> String {
+        let k = self.knobs();
+        match k.candidates.iter().find(|c| c.model == model) {
+            Some(c) if !c.endpoint.is_empty() => c.provider(),
+            _ => Self::house_locked(&k),
+        }
     }
 
     /// The fixed compression policy for the model in force: ninety percent,
@@ -320,6 +339,16 @@ impl Settings {
     /// The same policy for one model id.
     pub fn context_budget_for(&self, model: &str) -> ContextBudget {
         ContextBudget::for_window(self.context_window_for(model))
+    }
+
+    /// The policy for a row that names a model of its own: the window is read
+    /// at the endpoint the model's candidate names, not the bar's.
+    pub fn context_budget_for_oneshot(
+        &self,
+        model: Option<&str>,
+        endpoint: Option<&str>,
+    ) -> ContextBudget {
+        ContextBudget::for_window(self.context_window_for_oneshot(model, endpoint))
     }
 
     /// How many work lines may run at once. The worker fleet is always
@@ -728,6 +757,76 @@ impl Settings {
         self.knobs().oneshot.clone()
     }
 
+    /// The endpoint a oneshot row's own model is asked at, or `None` when the
+    /// row follows the bar. A model without a candidate of its own keeps the
+    /// bar's endpoint; a candidate found by model id brings its endpoint.
+    pub fn oneshot_endpoint(&self) -> Option<String> {
+        let k = self.knobs();
+        Self::oneshot_endpoint_locked(&k)
+    }
+
+    fn oneshot_endpoint_locked(k: &Knobs) -> Option<String> {
+        let o = &k.oneshot;
+        let model = o.model.as_deref()?;
+        if let Some(endpoint) = &o.endpoint {
+            return Some(endpoint.clone());
+        }
+        k.candidates
+            .iter()
+            .find(|c| c.model == model)
+            .map(|c| c.endpoint.clone())
+    }
+
+    /// The endpoint a oneshot row asking `model` is sent to: the candidate
+    /// that carries the id, else the endpoint a stored row named, else the
+    /// bar's own. Used by a row whose spec names a model that was chosen
+    /// before candidates carried endpoints.
+    pub fn endpoint_for_oneshot(
+        &self,
+        model: Option<&str>,
+        endpoint: Option<&str>,
+    ) -> Option<String> {
+        if let Some(endpoint) = endpoint {
+            return Some(endpoint.to_string());
+        }
+        let model = model?;
+        let k = self.knobs();
+        k.candidates
+            .iter()
+            .find(|c| c.model == model)
+            .map(|c| c.endpoint.clone())
+    }
+
+    /// The house a oneshot row asking `model` at `endpoint` bills: the same
+    /// derivation the chosen candidate uses, so a row's own model prices
+    /// against its own house's card.
+    pub fn oneshot_house(&self, model: Option<&str>, endpoint: Option<&str>) -> String {
+        let k = self.knobs();
+        let endpoint = match endpoint {
+            Some(e) => e.to_string(),
+            None => match model.and_then(|m| k.candidates.iter().find(|c| c.model == m)) {
+                Some(c) => c.endpoint.clone(),
+                None => return Self::house_locked(&k),
+            },
+        };
+        if endpoint.trim().is_empty() {
+            k.launch_house.clone()
+        } else {
+            Candidate::new(endpoint, "").provider()
+        }
+    }
+
+    /// The context window of a oneshot row's model, at its own endpoint: a
+    /// model asked at another house is a fact about that house first.
+    pub fn context_window_for_oneshot(&self, model: Option<&str>, endpoint: Option<&str>) -> u32 {
+        let model = match model {
+            Some(m) => m,
+            None => return self.context_window(),
+        };
+        let house = self.oneshot_house(Some(model), endpoint);
+        context_window(&house, model)
+    }
+
     /// Replace the whole set: the form is edited as one reading and applied
     /// once, so a half-filled form never narrows a row already placed.
     pub fn set_oneshot(&self, oneshot: Oneshot) {
@@ -802,16 +901,48 @@ impl Settings {
         if words.len() > max_words {
             return Err(format!("oneshot {field} takes one value"));
         }
+        if !matches!(
+            field,
+            "model" | "effort" | "endpoint" | "rounds" | "tokens" | "spend" | "window"
+        ) {
+            return Err(format!(
+                "no oneshot setting called {field}: model, effort, endpoint, rounds, tokens, spend"
+            ));
+        }
         let mut k = self.knobs();
         let mut o = k.oneshot.clone();
         let said = match field {
             "model" => {
-                let label = if follows(value) {
+                if follows(value) {
                     o.model = None;
-                    k.candidates[k.chosen].label()
+                    o.endpoint = None;
                 } else {
-                    o.model = Some(value.to_string());
-                    value.to_string()
+                    // A typed id is read against the candidate list first: a
+                    // bare id carries its candidate's endpoint, so the row's
+                    // own model is asked where that model lives. The label
+                    // `house/model` names a candidate too. An id no candidate
+                    // knows stays on the bar's endpoint, as before.
+                    let found = k
+                        .candidates
+                        .iter()
+                        .find(|c| c.model == value || c.label() == value);
+                    match found {
+                        Some(c) => {
+                            o.model = Some(c.model.clone());
+                            o.endpoint = Some(c.endpoint.clone());
+                        }
+                        None => {
+                            o.model = Some(value.to_string());
+                            o.endpoint = None;
+                        }
+                    }
+                }
+                let label = match o.model.as_deref() {
+                    Some(m) => match k.candidates.iter().find(|c| c.model == m) {
+                        Some(c) => c.label(),
+                        None => m.to_string(),
+                    },
+                    None => k.candidates[k.chosen].label(),
                 };
                 format!("oneshot model {label}")
             }
@@ -831,6 +962,17 @@ impl Settings {
                     o.effort = Some(rung);
                     format!("oneshot effort {value}")
                 }
+            }
+            "endpoint" => {
+                if follows(value) {
+                    o.endpoint = None;
+                } else {
+                    o.endpoint = Some(Self::read_endpoint(value)?);
+                }
+                format!(
+                    "oneshot endpoint {}",
+                    o.endpoint.as_deref().unwrap_or("follow")
+                )
             }
             "window" => {
                 return Err(String::from(
@@ -930,6 +1072,10 @@ impl Settings {
         lines.push(format!("keys {}", k.keys.as_str()));
         if let Some(m) = &k.oneshot.model {
             lines.push(format!("oneshot model {m}"));
+        }
+        if let Some(at) = &k.oneshot.endpoint {
+            let at = if at.is_empty() { "-" } else { at.as_str() };
+            lines.push(format!("oneshot endpoint {at}"));
         }
         if let Some(e) = k.oneshot.effort {
             lines.push(format!("oneshot effort {}", e.as_str()));

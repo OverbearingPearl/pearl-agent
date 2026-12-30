@@ -91,7 +91,8 @@ explicit message still overrides it. Worktree removal stays conservative.
   cursor rests on one; `i` puts one at the front; `r` rewrites a live
   objective; `s` steers or answers; `o` opens the oneshot picker (model,
   effort, typed round, fresh-token and spend ceilings -- the spend ceiling
-  only when a cost unit is known -- all ceilings starting at `∞`), then the
+  only when a cost unit is known -- all ceilings starting at `∞`; the model
+  carries its candidate's endpoint, ADR 230), then the
   task. A oneshot row currently follows mini-swe-agent's loop and settles
   inside itself.
 - `Tab` cycles the queue through `all lines`, `non-empty lines` and `running

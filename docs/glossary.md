@@ -217,7 +217,8 @@ that fail as `RepeatedFormatError` after three consecutive invalid responses,
 and completion on the `COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` sentinel with a
 zero return code. It never asks a human, dispatches or opens a row except its
 merge back to the baseline; the typed round, fresh-token and spend ceilings
-bound it, all defaulting to `∞`.
+bound it, all defaulting to `∞`. Its own model carries its candidate's
+endpoint (ADR 230), so a model from another house is asked at that house.
 
 ### Context window and compression
 
@@ -708,8 +709,8 @@ share and the decode rate alert on that same average.
 ### Settings
 
 The settings in force: model, thinking effort, lane count, keyboard style,
-dialect, refusal ladder and the oneshot picker defaults (model, effort, round,
-fresh-token and spend ceilings). The context window, compression threshold and
+dialect, refusal ladder and the oneshot picker defaults (model together with
+its candidate's endpoint, effort, round, fresh-token and spend ceilings). The context window, compression threshold and
 history policy are model facts, not settings; there is no window, compression or
 flow knob to set. A handle shared by the surface and the runner, so `:` changes
 the live knobs for the next request rather than the next process.

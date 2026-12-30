@@ -445,3 +445,70 @@ fn given_a_oneshot_setting_when_it_is_saved_and_loaded_then_it_comes_back() {
         "{text}"
     );
 }
+
+#[rstest]
+fn given_two_candidates_when_a_oneshot_names_the_other_one_s_model_then_it_carries_that_candidate_s_endpoint()
+ {
+    let s = Settings::new("deepseek-flash");
+    s.apply("add https://dashscope.aliyuncs.com/compatible-mode/v1 qwen-max")
+        .unwrap();
+    s.apply("choose 1").unwrap();
+    s.apply("oneshot model qwen-max").unwrap();
+    assert_eq!(
+        s.oneshot_endpoint().as_deref(),
+        Some("https://dashscope.aliyuncs.com/compatible-mode/v1")
+    );
+    assert_eq!(
+        s.oneshot_house(Some("qwen-max"), s.oneshot_endpoint().as_deref()),
+        "dashscope"
+    );
+    // The bar stays where it was: only the row's own model moved house.
+    assert_eq!(s.endpoint(), "");
+    assert_eq!(s.model(), "deepseek-flash");
+}
+
+#[rstest]
+fn given_a_oneshot_model_when_it_is_written_to_the_config_then_the_endpoint_is_saved_and_reloaded()
+{
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("config");
+    let s = Settings::new("deepseek-flash");
+    s.apply("add https://dashscope.aliyuncs.com/compatible-mode/v1 qwen-max")
+        .unwrap();
+    s.apply("oneshot model qwen-max").unwrap();
+    s.save(&path).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        text.contains("oneshot endpoint https://dashscope.aliyuncs.com/compatible-mode/v1"),
+        "{text}"
+    );
+    let back = Settings::new("deepseek-flash");
+    back.load(&path).unwrap();
+    assert_eq!(back.oneshot().model.as_deref(), Some("qwen-max"));
+    assert_eq!(
+        back.oneshot_endpoint().as_deref(),
+        Some("https://dashscope.aliyuncs.com/compatible-mode/v1")
+    );
+}
+
+#[rstest]
+fn given_a_oneshot_model_from_no_candidate_when_it_follows_the_bar_then_it_has_no_endpoint_of_its_own()
+ {
+    let s = Settings::new("deepseek-flash");
+    s.apply("oneshot model my-local-model").unwrap();
+    assert_eq!(s.oneshot().model.as_deref(), Some("my-local-model"));
+    assert_eq!(s.oneshot_endpoint(), None);
+    s.apply("oneshot model follow").unwrap();
+    assert_eq!(s.oneshot().model, None);
+    assert_eq!(s.oneshot_endpoint(), None);
+}
+
+#[rstest]
+fn given_a_oneshot_model_when_the_context_window_is_read_then_its_own_house_decides_it() {
+    let s = Settings::new("deepseek-flash");
+    s.apply("add https://dashscope.aliyuncs.com/compatible-mode/v1 qwen-max")
+        .unwrap();
+    s.apply("oneshot model qwen-max").unwrap();
+    let window = s.context_window_for_oneshot(Some("qwen-max"), s.oneshot_endpoint().as_deref());
+    assert_eq!(window, s.context_window_for("qwen-max"));
+}

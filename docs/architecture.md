@@ -792,6 +792,10 @@ asks no human, dispatches nothing and opens no row except its merge back to the
 baseline (ADR 186). Its only ceilings are the typed round, fresh-token and
 spend limits, all starting at `∞`; a
 `COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` sentinel with return code 0 completes it.
+A oneshot row's own model carries the endpoint its candidate names (ADR 230):
+the runner scopes that endpoint on the request's task, so the row asks the
+candidate's server and bills its house, while a row that follows the bar scopes
+nothing.
 
 Dispatch continuations are the one automatic row a line still opens: when every
 member of a dispatch batch has settled, the origin line opens one continuation

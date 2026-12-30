@@ -283,3 +283,111 @@ async fn given_a_normal_row_when_it_answers_then_no_continuation_row_opens() {
     assert_eq!(a.queue.get(id).unwrap().state, NodeState::Done);
     assert_eq!(a.queue.len(), 1, "a normal answer opened another row");
 }
+
+/// A provider that records which endpoint the request in flight was routed to,
+/// and which model it named.
+struct Routed {
+    seen: Mutex<Vec<(Option<String>, String)>>,
+    /// A normal row ends on a reply with no tool calls; a oneshot row needs
+    /// the sentinel, so only the normal-row story asks for plain text.
+    plain_answer: bool,
+}
+
+impl Provider for Routed {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        self.seen
+            .lock()
+            .unwrap()
+            .push((pearl_runtime::current_endpoint(), request.model));
+        if self.plain_answer {
+            return Ok(Completion::text(FINISHED, "mock"));
+        }
+        Ok(Completion {
+            content: String::new(),
+            reasoning: None,
+            model: "mock".into(),
+            tool_calls: vec![ToolCall {
+                id: String::from("call-0"),
+                kind: String::from("function"),
+                function: Function {
+                    name: "bash".into(),
+                    arguments: format!(
+                        "{{\"command\":\"printf 'COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\\nthe answer\\n'\"}}"
+                    ),
+                },
+            }],
+            usage: Default::default(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn given_a_oneshot_row_with_a_model_from_another_candidate_when_it_asks_then_the_request_goes_to_that_candidate_s_endpoint()
+ {
+    let dir = TempDir::new().unwrap();
+    let store = Store::open(dir.path().join("log.jsonl")).unwrap();
+    let settings = Settings::new("deepseek-flash");
+    settings
+        .apply("add https://dashscope.aliyuncs.com/compatible-mode/v1 qwen-max")
+        .unwrap();
+    settings.apply("choose 1").unwrap();
+    let mut a = Runner::new(
+        Queue::new(),
+        Routed {
+            seen: Mutex::new(Vec::new()),
+            plain_answer: false,
+        },
+        store,
+        "deepseek-flash",
+    )
+    .with_settings(settings)
+    .with_tools(dir.path(), Policy::WorkspaceWrite);
+    let id = place_oneshot(
+        &a,
+        Oneshot {
+            model: Some(String::from("qwen-max")),
+            endpoint: Some(String::from(
+                "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            )),
+            ..Oneshot::default()
+        },
+    );
+    a.run().await.unwrap();
+    let node = a.queue.get(id).unwrap();
+    assert_eq!(node.state, NodeState::Done, "{node:?}");
+    let seen = a.provider().seen.lock().unwrap();
+    let first = seen.first().expect("the model was never asked");
+    assert_eq!(
+        first.0.as_deref(),
+        Some("https://dashscope.aliyuncs.com/compatible-mode/v1"),
+        "the oneshot request was not routed to its candidate's endpoint"
+    );
+    assert_eq!(first.1, "qwen-max");
+}
+
+#[tokio::test]
+async fn given_a_normal_row_when_it_asks_then_it_routes_no_endpoint_of_its_own() {
+    let dir = TempDir::new().unwrap();
+    let store = Store::open(dir.path().join("log.jsonl")).unwrap();
+    let mut a = Runner::new(
+        Queue::new(),
+        Routed {
+            seen: Mutex::new(Vec::new()),
+            plain_answer: true,
+        },
+        store,
+        "mock",
+    )
+    .with_settings(Settings::new("mock"))
+    .with_tools(dir.path(), Policy::WorkspaceWrite);
+    a.queue
+        .place(Request::task("normal row"), Position::Last)
+        .unwrap();
+    a.run().await.unwrap();
+    let seen = a.provider().seen.lock().unwrap();
+    assert!(seen.iter().all(|(endpoint, _)| endpoint.is_none()));
+}

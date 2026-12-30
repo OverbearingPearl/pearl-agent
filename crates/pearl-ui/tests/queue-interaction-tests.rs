@@ -4900,3 +4900,41 @@ fn retiring_the_line_under_the_cursor_keeps_down_on_its_next_neighbour() {
         "Down after the line retired jumped to the default line instead of the next line",
     );
 }
+
+#[rstest]
+fn oneshot_model_cycle_carries_the_candidates_endpoint_and_the_page_shows_the_candidate_s_label() {
+    let settings = pearl_settings::Settings::new("deepseek-flash");
+    settings
+        .apply("add https://dashscope.aliyuncs.com/compatible-mode/v1 qwen-max")
+        .unwrap();
+    settings.apply("choose 1").unwrap();
+    let mut app = App::new(Queue::new()).with_settings(settings);
+    app.handle_key(key(KeyCode::Char('o')));
+    let rows = app.picker_rows();
+    // The launch endpoint has no house name, so its label is the bare model;
+    // the row follows what the status bar chose.
+    assert!(
+        rows.iter().any(|r| r.contains("model    deepseek-flash")),
+        "the oneshot page did not show the chosen candidate's label: {rows:?}"
+    );
+    // Step the model row forward once: the second candidate's model and its
+    // endpoint move together.
+    app.handle_key(key(KeyCode::Home));
+    app.handle_key(key(KeyCode::Right));
+    let rows = app.picker_rows();
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("model    dashscope/qwen-max")),
+        "the oneshot page did not move to the second candidate: {rows:?}"
+    );
+    assert_eq!(
+        app.settings.oneshot().model.as_deref(),
+        Some("qwen-max"),
+        "the oneshot model was not set"
+    );
+    assert_eq!(
+        app.settings.oneshot_endpoint().as_deref(),
+        Some("https://dashscope.aliyuncs.com/compatible-mode/v1"),
+        "the oneshot model did not carry its candidate's endpoint"
+    );
+}

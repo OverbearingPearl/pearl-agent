@@ -23,13 +23,21 @@ pub enum Position {
 }
 
 /// The readings a oneshot row carries: it must settle inside its own row, so
-/// it may not open lines or dispatch the work elsewhere. `None` on `model` or
-/// `effort` follows the bar; `None` on `rounds`, `tokens` or `spend` is a
-/// ceiling that is not there.
+/// it may not open lines or dispatch the work elsewhere. `None` on `model`,
+/// `endpoint` or `effort` follows the bar; `None` on `rounds`, `tokens` or
+/// `spend` is a ceiling that is not there.
+///
+/// A model is an endpoint and an id, so the row's own model carries the
+/// endpoint its candidate named: a bare id sent to the bar's endpoint is one
+/// house answering for another, which is a 400 and not an answer.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Oneshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Where the row's own model is asked. Empty or `None` follows the bar's
+    /// chosen candidate, exactly as `model: None` follows its model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

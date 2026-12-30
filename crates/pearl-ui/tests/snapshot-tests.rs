@@ -144,6 +144,7 @@ fn given_a_oneshot_row_when_the_report_is_read_then_it_names_the_row_s_readings_
     let queue = Queue::new();
     let spec = Oneshot {
         model: Some("gpt-5-codex".into()),
+        endpoint: None,
         effort: None,
         rounds: Some(12),
         tokens: None,

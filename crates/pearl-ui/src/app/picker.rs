@@ -227,10 +227,18 @@ impl App {
     /// meaning.
     pub(super) fn oneshot_rows(&self) -> Vec<String> {
         let o = self.settings.oneshot();
-        let model = o
-            .model
-            .clone()
-            .unwrap_or_else(|| self.settings.chosen().model.clone());
+        let model = match o.model.clone() {
+            // The row reads `house/model` for a candidate the list knows, so
+            // the human sees where it goes before writing the task.
+            Some(m) => self
+                .settings
+                .candidates()
+                .iter()
+                .find(|c| c.model == m)
+                .map(|c| c.label())
+                .unwrap_or(m),
+            None => self.settings.chosen().label(),
+        };
         let effort = o
             .effort
             .or(self.settings.effort())
@@ -318,6 +326,10 @@ impl App {
                 let i = c.iter().position(|x| x.model == now).unwrap_or(0);
                 let i = step(i, c.len());
                 next.model = Some(c[i].model.clone());
+                // A model choice is an endpoint and an id together: the
+                // candidate's endpoint travels with its model, so the row is
+                // sent where that model lives.
+                next.endpoint = Some(c[i].endpoint.clone());
             }
             1 => {
                 let mut ladder: Vec<Option<pearl_settings::Effort>> = vec![None];
@@ -339,6 +351,7 @@ impl App {
         let cost_known = self.oneshot_cost_known();
         pearl_core::node::Oneshot {
             model: o.model,
+            endpoint: o.endpoint,
             effort: o.effort.map(|e| e.as_str().to_string()),
             rounds: o.rounds,
             tokens: o.tokens,

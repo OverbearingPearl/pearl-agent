@@ -1074,7 +1074,11 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
                 // the bar changes the line without touching the row.
                 if let Some(o) = &n.oneshot {
                     digest = fold(digest, &[1u8]);
-                    for text in [o.model.as_deref(), o.effort.as_deref()] {
+                    for text in [
+                        o.model.as_deref(),
+                        o.endpoint.as_deref(),
+                        o.effort.as_deref(),
+                    ] {
                         digest = fold_u64(digest, text.map_or(0, str::len) as u64);
                         digest = fold(digest, text.unwrap_or("").as_bytes());
                     }
@@ -1218,10 +1222,7 @@ fn oneshot_lines(app: &App, o: &pearl_core::node::Oneshot, width: usize) -> Vec<
         ),
     };
     rows.push(("effort", effort.0, effort.1));
-    let window = match &o.model {
-        Some(model) => bar.context_window_for(model),
-        None => bar.context_window(),
-    };
+    let window = bar.context_window_for_oneshot(o.model.as_deref(), o.endpoint.as_deref());
     rows.push(("window", window.to_string(), "the model"));
     let infinity = pearl_settings::INFINITY;
     match o.rounds {
