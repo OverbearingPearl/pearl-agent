@@ -1504,10 +1504,7 @@ impl Queue {
     pub fn retire_empty_line(&self, line: NodeId) -> Option<Line> {
         let mut tree = self.tree();
         let found = tree.empty_line(line)?;
-        tree.lines.retain(|held| held.id != line);
-        if tree.focus_line == Some(line) {
-            tree.focus_line = None;
-        }
+        tree.forget_line(line);
         tree.mark_list_changed();
         Some(found)
     }
@@ -1519,10 +1516,7 @@ impl Queue {
     pub fn reclaim_line(&self, line: NodeId) -> Option<Line> {
         let mut tree = self.tree();
         let removed = tree.reclaimable_line(line)?;
-        tree.lines.retain(|held| held.id != line);
-        if tree.focus_line == Some(line) {
-            tree.focus_line = tree.default_line_in();
-        }
+        tree.forget_line(line);
         tree.remove_merge_rows_for(line);
         tree.mark_list_changed();
         Some(removed)
@@ -2839,12 +2833,29 @@ impl Tree {
         {
             return None;
         }
-        self.lines.retain(|held| held.id != line);
-        if self.focus_line == Some(line) {
-            self.focus_line = None;
-        }
+        self.forget_line(line);
         self.mark_list_changed();
         Some(found)
+    }
+
+    /// Remove `line` from the fixed lines. A cursor resting on its header
+    /// moves to the nearest surviving line in display order, so dropping the
+    /// last row of a line and letting the empty line retire never leaves the
+    /// cursor with nothing under it, where the next step would jump to the
+    /// top of the list.
+    fn forget_line(&mut self, line: NodeId) {
+        let ordered = self.ordered_lines();
+        let at = ordered.iter().position(|held| *held == line);
+        self.lines.retain(|held| held.id != line);
+        if self.focus_line == Some(line) {
+            self.focus_line = at.and_then(|at| {
+                ordered
+                    .get(at + 1)
+                    .or_else(|| at.checked_sub(1).and_then(|before| ordered.get(before)))
+                    .copied()
+                    .filter(|id| self.lines.iter().any(|held| held.id == *id))
+            });
+        }
     }
 
     /// Worklines that hold nothing at all: no row, no pending merge. Baselines

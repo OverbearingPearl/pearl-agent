@@ -2711,11 +2711,12 @@ impl App {
     ///
     /// A row that wrote an answer keeps the cursor: the moment it lands is the
     /// moment the human reads it, and moving the cursor would take the report
-    /// away from the one thing there is to look at. A row that stopped without
-    /// one -- a cancel, a failure with no words of its own -- leaves an empty
-    /// page, and the cursor goes to the next row that still has work. Only a
-    /// change under the cursor moves it: a human who walked back to a finished
-    /// task asked for that task, and a walk is not a queue move.
+    /// away from the one thing there is to look at. A cancelled or failed row
+    /// keeps it too, so `R` retries the row under the cursor. Only a done row
+    /// with no words of its own leaves an empty page and hands the cursor to
+    /// the next row that still has work. Only a change under the cursor moves
+    /// it: a human who walked back to a finished task asked for that task, and
+    /// a walk is not a queue move.
     pub fn follow(&mut self) {
         let now = self.carry_cursor();
         self.settle_page_to(now);
@@ -2776,10 +2777,12 @@ impl App {
                 && self
                     .queue
                     .with_task(id, |node| node.and_then(|n| n.result.as_ref()).is_some());
-            // A cancelled row keeps the cursor too: `R` retries it from
-            // where it stands, and a cursor that ran on to the next row made
-            // the retry land on someone else's work or be refused outright.
-            let retryable = changed && state == NodeState::Cancelled;
+            // A cancelled or failed row keeps the cursor too: `R` retries it
+            // from where it stands, and a cursor that ran on to the next row
+            // made the retry land on someone else's work or be refused
+            // outright -- a retry that fails again must stay on the row it
+            // retried.
+            let retryable = changed && matches!(state, NodeState::Cancelled | NodeState::Failed);
             if !changed || !settled(state) || wrote || retryable {
                 let epoch = Some((reading.list_revision, scope));
                 if self.cursor_epoch == epoch
