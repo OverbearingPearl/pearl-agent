@@ -1,7 +1,7 @@
 //! User-flow stories: the lazy vibe coder sees the default line, creates a
 //! submodule line without knowing git, and always knows where new work goes.
 
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pearl_core::{Line, Position, Queue, Request};
 use pearl_gwt::gwt;
 use pearl_ui::{App, Input, InputKind, Mode, key, screen};
@@ -1726,5 +1726,187 @@ gwt! {
             bottom.contains("files 4-8 of 12") && bottom.contains("… 4 more"),
             "the scrolled range counted the overflow note as a file:\n{bottom}"
         );
+    }
+}
+
+gwt! {
+    given "a done row stands above a running row on another line"
+    when "the user presses ] on the queue"
+    then "the cursor lands on the running row crossing the line, and [ says no running row is above" {
+        let queue = Queue::new();
+        queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+        let other = queue.add_line(Line::new(
+            "tokenizer",
+            "/work/rust/vendored/tks",
+            "/work/rust/vendored/tks",
+            "pearl/tokenizer",
+            "abc",
+            true,
+        ));
+        let (done, _) = queue
+            .place(Request::task("first done").with_line(queue.default_line()), Position::Last)
+            .unwrap();
+        queue.start(done).unwrap();
+        queue.complete(done, "ok").unwrap();
+        let (idle, _) = queue
+            .place(Request::task("second idle").with_line(queue.default_line()), Position::Last)
+            .unwrap();
+        let (run, _) = queue
+            .place(Request::task("tokenizer running").with_line(other), Position::Last)
+            .unwrap();
+        queue.start(run).unwrap();
+        queue.focus_on(done).unwrap();
+        let mut app = App::new(queue);
+        app.handle_key(key(KeyCode::Char(']')));
+        assert_eq!(
+            app.queue.focus(),
+            Some(run),
+            "] did not land on the running row across the line"
+        );
+        assert_ne!(app.queue.focus(), Some(idle));
+        app.handle_key(key(KeyCode::Char('[')));
+        assert_eq!(
+            app.queue.focus(),
+            Some(run),
+            "[ moved off the only running row instead of staying put"
+        );
+        let said = app.notice.clone().unwrap_or_default();
+        assert!(
+            said.contains("no running row above"),
+            "[ did not say there is no running row above: {said}"
+        );
+        app.handle_key(key(KeyCode::Char(']')));
+        assert_eq!(app.queue.focus(), Some(run), "] wrapped around the list");
+        let said = app.notice.clone().unwrap_or_default();
+        assert!(
+            said.contains("no running row below"),
+            "] did not say there is no running row below: {said}"
+        );
+    }
+}
+
+gwt! {
+    given "two running rows have finished rows between them"
+    when "the user steps through them with ] and ["
+    then "each press lands on the next running row and ] past the last one stays put" {
+        let queue = Queue::new();
+        queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+        let line = queue.default_line();
+        let mut running = Vec::new();
+        for name in ["first run", "middle run"] {
+            if let Some(last) = running.last() {
+                let (done, _) = queue
+                    .place(Request::task("done between").with_line(line), Position::Last)
+                    .unwrap();
+                queue.start(done).unwrap();
+                queue.complete(done, "ok").unwrap();
+                let _ = last;
+            }
+            let (row, _) = queue
+                .place(Request::task(name).with_line(line), Position::Last)
+                .unwrap();
+            queue.start(row).unwrap();
+            running.push(row);
+        }
+        let (tail, _) = queue
+            .place(Request::task("last done").with_line(line), Position::Last)
+            .unwrap();
+        queue.start(tail).unwrap();
+        queue.complete(tail, "ok").unwrap();
+        queue.focus_on(running[0]).unwrap();
+        let mut app = App::new(queue);
+        app.handle_key(key(KeyCode::Char(']')));
+        assert_eq!(app.queue.focus(), Some(running[1]), "] skipped over the done row");
+        app.handle_key(key(KeyCode::Char('[')));
+        assert_eq!(app.queue.focus(), Some(running[0]), "[ did not step back");
+    }
+}
+
+gwt! {
+    given "the cursor rests on a line header above its running row"
+    when "the user presses ]"
+    then "the cursor enters the line at the running row, past the finished row before it" {
+        let queue = Queue::new();
+        queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+        let line = queue.default_line();
+        let (done, _) = queue
+            .place(Request::task("finished row").with_line(line), Position::Last)
+            .unwrap();
+        queue.start(done).unwrap();
+        queue.complete(done, "ok").unwrap();
+        let (run, _) = queue
+            .place(Request::task("running row").with_line(line), Position::Last)
+            .unwrap();
+        queue.start(run).unwrap();
+        queue.focus_line_on(line).unwrap();
+        let mut app = App::new(queue);
+        app.handle_key(key(KeyCode::Char(']')));
+        assert_eq!(
+            app.queue.focus(),
+            Some(run),
+            "] from the line header did not land on the running row"
+        );
+    }
+}
+
+/// Two running rows with a finished row between them, the cursor on the
+/// finished row: a jump in either direction has to cross it.
+fn styled_app(keys: pearl_settings::Keys) -> App {
+    let settings = pearl_settings::Settings::new("deepseek-chat");
+    while settings.keys() != keys {
+        settings.cycle_keys();
+    }
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let line = queue.default_line();
+    let (first, _) = queue
+        .place(
+            Request::task("first running row").with_line(line),
+            Position::Last,
+        )
+        .unwrap();
+    queue.start(first).unwrap();
+    let (done, _) = queue
+        .place(
+            Request::task("finished row").with_line(line),
+            Position::Last,
+        )
+        .unwrap();
+    queue.start(done).unwrap();
+    queue.complete(done, "ok").unwrap();
+    let (second, _) = queue
+        .place(
+            Request::task("second running row").with_line(line),
+            Position::Last,
+        )
+        .unwrap();
+    queue.start(second).unwrap();
+    queue.focus_on(done).unwrap();
+    App::new(queue).with_settings(settings)
+}
+
+gwt! {
+    given "the keyboard is vim"
+    when "the user presses ] and ["
+    then "the cursor walks to the running row and back to the row it came from" {
+        let mut app = styled_app(pearl_settings::Keys::Vim);
+        let rows = app.queue.view_ids();
+        app.handle_key(key(KeyCode::Char(']')));
+        assert_eq!(app.queue.focus(), Some(rows[2]), "vim ] did not jump to the running row");
+        app.handle_key(key(KeyCode::Char('[')));
+        assert_eq!(app.queue.focus(), Some(rows[0]), "vim [ did not jump back to the running row");
+    }
+}
+
+gwt! {
+    given "the keyboard is emacs"
+    when "the user presses M-} and M-{"
+    then "the cursor walks to the running row and back to the row it came from" {
+        let mut app = styled_app(pearl_settings::Keys::Emacs);
+        let rows = app.queue.view_ids();
+        app.handle_key(KeyEvent::new(KeyCode::Char('}'), KeyModifiers::ALT));
+        assert_eq!(app.queue.focus(), Some(rows[2]), "emacs M-}} did not jump to the running row");
+        app.handle_key(KeyEvent::new(KeyCode::Char('{'), KeyModifiers::ALT));
+        assert_eq!(app.queue.focus(), Some(rows[0]), "emacs M-{{ did not jump back to the running row");
     }
 }

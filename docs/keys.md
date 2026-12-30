@@ -123,6 +123,12 @@ explicit message still overrides it. Worktree removal stays conservative.
   line, puts the cursor on the copy, where `␠` sends it and `c` drops it. A
   carrier that was already sent still answers, so the key does not go dead
   after `␠`.
+- `]` and `[` jump to the next and previous running row, crossing lines in the
+  order the current view shows; emacs uses its own paragraph motion `M-}` and
+  `M-{`. The jump does not wrap: with no running row in that direction the
+  cursor stays put and the notice says `no running row below` or
+  `no running row above`. Paging keys keep their fixed page; only this key
+  stops on a running row.
 - `L` forks a numbered sibling from the line under the cursor (`rust-2`,
   branch `pearl/rust-2`, `wt:pending`) and opens the add draft on it: `L`, the
   words, `⏎`. A line with no rows has nothing to act on yet, so the second key

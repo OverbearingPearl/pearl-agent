@@ -139,6 +139,12 @@ fn motions(style: Keys, capable: bool) -> Vec<Motion> {
                 "the first task and the last",
                 "第一个任务和最后一个",
             ),
+            motion(
+                "queue",
+                "]|[",
+                "the next and previous running row",
+                "下一个和上一个运行行",
+            ),
             motion("report", "Alt+⇧⇩", "one line", "上下滚动一行"),
             motion("report", "Alt+PgUp|PgDn", "one screen", "翻一屏"),
             motion(
@@ -158,6 +164,12 @@ fn motions(style: Keys, capable: bool) -> Vec<Motion> {
                 "the first task and the last",
                 "第一个任务和最后一个",
             ),
+            motion(
+                "queue",
+                "]|[",
+                "the next and previous running row",
+                "下一个和上一个运行行",
+            ),
             motion("report", "M-j|M-k", "one line", "上下滚动一行"),
             motion("report", "M-f|M-b", "one screen", "翻一屏"),
             motion("report", "M-C-d|M-C-u", "half a screen", "翻半屏"),
@@ -176,6 +188,12 @@ fn motions(style: Keys, capable: bool) -> Vec<Motion> {
                 "M-/|M-\\",
                 "the first task and the last",
                 "第一个任务和最后一个",
+            ),
+            motion(
+                "queue",
+                "M-}|M-{",
+                "the next and previous running row",
+                "下一个和上一个运行行",
             ),
             motion("report", "M-n|M-p", "one line", "上下滚动一行"),
             motion(
@@ -2583,6 +2601,80 @@ impl App {
     /// rows) under the current view, clamped to the ends.
     fn move_focus(&mut self, delta: isize) {
         self.queue.focus_step_in(self.focus_scope(), delta);
+    }
+
+    /// Move the cursor to the next or previous running row in the order the
+    /// current queue view shows, crossing lines. It never wraps: a jump past
+    /// the last running row says so instead of landing on the other end,
+    /// which is what `Home`/`End` already do. The search is over the rows the
+    /// view shows, so a hidden row is not a target -- keys do not act on
+    /// something the human cannot see.
+    pub(super) fn jump_running(&mut self, forward: bool) -> bool {
+        enum Item {
+            Line(NodeId),
+            Row(NodeId),
+        }
+        let scope = self.focus_scope();
+        let rows = self.queue.shown_ids(scope);
+        let mut items: Vec<Item> = Vec::with_capacity(rows.len() + self.queue.lines().len());
+        let mut rest = rows.into_iter().peekable();
+        for line in self.queue.shown_lines(scope) {
+            items.push(Item::Line(line));
+            while rest
+                .peek()
+                .is_some_and(|id| self.queue.line_of(*id) == Some(line))
+            {
+                if let Some(id) = rest.next() {
+                    items.push(Item::Row(id));
+                }
+            }
+        }
+        let current = match (self.queue.focus(), self.queue.focus_line()) {
+            (Some(id), _) => items
+                .iter()
+                .position(|item| matches!(item, Item::Row(row) if *row == id)),
+            (None, Some(line)) => items
+                .iter()
+                .position(|item| matches!(item, Item::Line(held) if *held == line)),
+            _ => None,
+        };
+        let running = |id: NodeId| {
+            self.queue.with_task(id, |node| {
+                node.is_some_and(|node| node.state == NodeState::Running)
+            })
+        };
+        let target = match (current, forward) {
+            (Some(at), true) => items[at + 1..].iter().find_map(|item| match item {
+                Item::Row(id) if running(*id) => Some(*id),
+                _ => None,
+            }),
+            (Some(at), false) => items[..at].iter().rev().find_map(|item| match item {
+                Item::Row(id) if running(*id) => Some(*id),
+                _ => None,
+            }),
+            (None, true) => items.iter().find_map(|item| match item {
+                Item::Row(id) if running(*id) => Some(*id),
+                _ => None,
+            }),
+            (None, false) => items.iter().rev().find_map(|item| match item {
+                Item::Row(id) if running(*id) => Some(*id),
+                _ => None,
+            }),
+        };
+        match target {
+            Some(id) => {
+                self.notice = None;
+                let _ = self.queue.focus_on(id);
+            }
+            None => {
+                self.notice = Some(String::from(if forward {
+                    "run: no running row below"
+                } else {
+                    "run: no running row above"
+                }));
+            }
+        }
+        true
     }
 
     /// Where the attention goes when the task in front of you settles: away

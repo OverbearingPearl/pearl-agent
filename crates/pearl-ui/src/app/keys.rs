@@ -310,10 +310,16 @@ impl App {
             _ => {}
         }
         match style {
-            Keys::Plain => false,
+            Keys::Plain => match key.code {
+                KeyCode::Char(']') if bare => return self.jump_running(true),
+                KeyCode::Char('[') if bare => return self.jump_running(false),
+                _ => false,
+            },
             Keys::Vim => match key.code {
                 KeyCode::Char('j') if bare => return self.queue_line(1),
                 KeyCode::Char('k') if bare => return self.queue_line(-1),
+                KeyCode::Char(']') if bare => return self.jump_running(true),
+                KeyCode::Char('[') if bare => return self.jump_running(false),
                 KeyCode::Char('J') if bare => return self.queue_line(qpage),
                 KeyCode::Char('K') if bare => return self.queue_line(-qpage),
                 KeyCode::Char('j') if alt_only => return self.report_line(1),
@@ -353,6 +359,10 @@ impl App {
                 KeyCode::Char('p') if alt_only => return self.report_line(-1),
                 KeyCode::Char('/') if alt_only => return self.queue_line(isize::MIN / 2),
                 KeyCode::Char('\\') if alt_only => return self.queue_line(isize::MAX / 2),
+                // Emacs's own paragraph motion, beside `M-/` and `M-\` that
+                // already reach the list's ends.
+                KeyCode::Char('}') if alt_only => return self.jump_running(true),
+                KeyCode::Char('{') if alt_only => return self.jump_running(false),
                 KeyCode::Char('<') if ctrl_alt => {
                     self.report_oldest();
                     return true;
