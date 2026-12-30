@@ -2059,20 +2059,14 @@ pub(crate) fn work(completion: &Completion, root: Option<&Path>) -> String {
     const NAMED: usize = 2;
     // Up to two calls are named on the row. A file tool names the path it
     // touched, because the path is what says what the round was about: two
-    // reads are the same word and different rounds. A shell command names the
-    // start of what it ran, clipped at GLANCE so a long pipeline reads as its
-    // first words instead of filling the row the bill rides on -- the whole
-    // text is still in the `call` block T opens. Past the two, the tail is
-    // counted (`+2`).
-    const GLANCE: usize = 48;
+    // reads are the same word and different rounds. A shell command keeps its
+    // whole text too: the report knows the pane width and wraps the note to
+    // it, so the row is as long as the window allows without covering the
+    // bill on its right. Past the two calls, the tail is counted (`+2`).
     let mut said: Vec<String> = Vec::new();
     for call in completion.tool_calls.iter().take(NAMED) {
         let args: Value = serde_json::from_str(&call.function.arguments).unwrap_or(Value::Null);
         let named = act(&call.function.name, &args, root);
-        let named = match call.function.name.as_str() {
-            "read" | "search" | "write" | "edit" => named,
-            _ => clip_said(&named, GLANCE),
-        };
         said.push(named);
     }
     let rest = completion.tool_calls.len().saturating_sub(said.len());

@@ -563,7 +563,7 @@ async fn given_a_turn_with_two_calls_when_it_is_costed_then_the_note_says_what_e
 }
 
 #[tokio::test]
-async fn given_a_command_longer_than_a_glance_when_it_is_billed_then_the_call_keeps_the_whole_of_it()
+async fn given_a_command_longer_than_a_glance_when_it_is_billed_then_the_note_keeps_it_whole_for_the_report_to_wrap()
  {
     let dir = TempDir::new().unwrap();
     const SAID: &str = "echo alpha bravo charlie delta echo foxtrot golf hotel india juliet";
@@ -579,8 +579,9 @@ async fn given_a_command_longer_than_a_glance_when_it_is_billed_then_the_call_ke
     a.run().await.unwrap();
     let bill = &a.queue.get(id).unwrap().bills[0];
     assert_eq!(
-        bill.note, "bash echo alpha bravo charlie delta echo foxtrot…",
-        "the round's line did not clip the command to a glance: {SAID}"
+        bill.note,
+        format!("bash {SAID}"),
+        "the round's note clipped the command before the report could fit it to the window"
     );
     assert_eq!(
         bill.turns[0].call,
