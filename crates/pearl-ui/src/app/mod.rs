@@ -65,7 +65,7 @@ fn group_names(group: &str) -> (&'static str, &'static str) {
     match group {
         "start" => ("start", "开始"),
         "look" => ("look", "浏览"),
-        "work" => ("work", "干活"),
+        "work" => ("work", "操作"),
         "record" => ("record", "记录"),
         _ => ("set", "设置"),
     }
@@ -131,13 +131,13 @@ fn motions(style: Keys, capable: bool) -> Vec<Motion> {
     let (oldest, newest) = emacs_ends(capable);
     match style {
         Keys::Plain => vec![
-            motion("queue", "⇧⇩", "one task", "上下一个任务"),
-            motion("queue", "PgUp|PgDn", "one screen of them", "翻一屏"),
+            motion("queue", "⇧⇩", "one task", "上/下一个任务"),
+            motion("queue", "PgUp|PgDn", "one screen of them", "向上/下翻一屏"),
             motion(
                 "queue",
                 "Home|End",
                 "the first task and the last",
-                "第一个任务和最后一个",
+                "第一个任务 / 最后一个任务",
             ),
             motion(
                 "queue",
@@ -145,24 +145,24 @@ fn motions(style: Keys, capable: bool) -> Vec<Motion> {
                 "the next and previous running row",
                 "下一个和上一个运行行",
             ),
-            motion("report", "Alt+⇧⇩", "one line", "上下滚动一行"),
-            motion("report", "Alt+PgUp|PgDn", "one screen", "翻一屏"),
+            motion("report", "Alt+⇧⇩", "one line", "上/下滚动一行"),
+            motion("report", "Alt+PgUp|PgDn", "one screen", "向上/下翻一屏"),
             motion(
                 "report",
                 "Alt+Home|End",
                 "the oldest line and back to the newest",
-                "最旧的一行和回到最新",
+                "最旧的一行 / 回到最新一行",
             ),
         ],
         Keys::Vim => vec![
-            motion("queue", "j|k", "one task", "上下一个任务"),
-            motion("queue", "f|b", "one screen of them", "翻一屏"),
-            motion("queue", "C-d|C-u", "half a screen", "翻半屏"),
+            motion("queue", "j|k", "one task", "上/下一个任务"),
+            motion("queue", "f|b", "one screen of them", "向上/下翻一屏"),
+            motion("queue", "C-d|C-u", "half a screen", "向上/下翻半屏"),
             motion(
                 "queue",
                 "gg|G",
                 "the first task and the last",
-                "第一个任务和最后一个",
+                "第一个任务 / 最后一个任务",
             ),
             motion(
                 "queue",
@@ -170,24 +170,24 @@ fn motions(style: Keys, capable: bool) -> Vec<Motion> {
                 "the next and previous running row",
                 "下一个和上一个运行行",
             ),
-            motion("report", "M-j|M-k", "one line", "上下滚动一行"),
-            motion("report", "M-f|M-b", "one screen", "翻一屏"),
-            motion("report", "M-C-d|M-C-u", "half a screen", "翻半屏"),
+            motion("report", "M-j|M-k", "one line", "上/下滚动一行"),
+            motion("report", "M-f|M-b", "one screen", "向上/下翻一屏"),
+            motion("report", "M-C-d|M-C-u", "half a screen", "向上/下翻半屏"),
             motion(
                 "report",
                 "M-gg|M-G",
                 "the oldest line and back to the newest",
-                "最旧的一行和回到最新",
+                "最旧的一行 / 回到最新一行",
             ),
         ],
         Keys::Emacs => vec![
-            motion("queue", "C-n|C-p", "one task", "上下一个任务"),
-            motion("queue", "C-v|M-v", "one screen of them", "翻一屏"),
+            motion("queue", "C-n|C-p", "one task", "上/下一个任务"),
+            motion("queue", "C-v|M-v", "one screen of them", "向上/下翻一屏"),
             motion(
                 "queue",
                 "M-/|M-\\",
                 "the first task and the last",
-                "第一个任务和最后一个",
+                "第一个任务 / 最后一个任务",
             ),
             motion(
                 "queue",
@@ -195,30 +195,30 @@ fn motions(style: Keys, capable: bool) -> Vec<Motion> {
                 "the next and previous running row",
                 "下一个和上一个运行行",
             ),
-            motion("report", "M-n|M-p", "one line", "上下滚动一行"),
+            motion("report", "M-n|M-p", "one line", "上/下滚动一行"),
             motion(
                 "report",
                 format!("{page_down}|{page_up}"),
                 "one screen",
-                "翻一屏",
+                "向上/下翻一屏",
             ),
             motion(
                 "report",
                 format!("{oldest}|{newest}"),
                 "the oldest line and back to the newest",
-                "最旧的一行和回到最新",
+                "最旧的一行 / 回到最新一行",
             ),
             motion(
                 "report",
                 "C-l",
                 "in a report, jump back to the newest",
-                "报告里直接回到最新",
+                "在报告中直接回到最新一行",
             ),
             motion(
                 "look",
                 "C-l",
                 "in a draft, the caret's row mid, top and bottom",
-                "草稿里光标行居中、顶、底",
+                "在草稿中把光标行移到中间、顶部或底部",
             ),
         ],
     }
@@ -285,14 +285,30 @@ fn full_bindings(style: Keys) -> Vec<Binding> {
             zh: String::from(verb.zh),
         });
     }
-    let editor: Vec<(String, String, String)> = match style {
+    for (keys, en, zh) in editor_help(style) {
+        all.push(Binding {
+            window: "editor",
+            keys,
+            en,
+            zh,
+        });
+    }
+    all
+}
+
+/// The editor's own keys in both languages: the English table comes from the
+/// editor crate, and the Chinese is translated here so a plain field is not
+/// left wearing an English sentence with a Chinese suffix. A row this table
+/// does not know keeps its English rather than inventing words.
+pub(super) fn editor_help(style: Keys) -> Vec<(String, String, String)> {
+    match style {
         Keys::Plain => pearl_text::plain_help()
             .into_iter()
             .map(|(keys, meaning)| {
                 (
                     String::from(keys),
                     String::from(meaning),
-                    format!("{meaning}（编辑器原表）"),
+                    String::from(plain_help_zh(keys, meaning)),
                 )
             })
             .collect(),
@@ -310,16 +326,29 @@ fn full_bindings(style: Keys) -> Vec<Binding> {
                 (String::from(keys), String::from(meaning), String::from(zh))
             })
             .collect(),
-    };
-    for (keys, en, zh) in editor {
-        all.push(Binding {
-            window: "editor",
-            keys,
-            en,
-            zh,
-        });
     }
-    all
+}
+
+fn plain_help_zh<'a>(keys: &str, meaning: &'a str) -> &'a str {
+    match keys {
+        "\u{21e6}|\u{21e8}" => "光标左/右移动一个字符",
+        "\u{21e7}|\u{21e9}" => "光标上/下移动一行",
+        "Home|End" => "跳到行首 / 行尾",
+        "\u{232b}|Del" => "删除光标前 / 后的字符",
+        "\u{23ce}" => "提交输入",
+        "S-\u{23ce}|M-\u{23ce}" => "换行",
+        "Tab|\u{241b}" => "离开输入框，并放下草稿",
+        "C-z|C-y" => "撤销上一步编辑，或恢复",
+        "C-a" => "全选草稿",
+        "C-SPC" => "标记选区起点，或取消标记",
+        "C-c|C-x|C-v" => "复制、剪切和粘贴选中的文字",
+        "C-k|C-w" => "删除到行尾，或删除光标前的词",
+        "C-f" => "查找：每输入一个字母缩小范围，C-f 继续查找，⏎ 确认，⎋ 或 C-g 把光标放回",
+        "C-r" => "替换；未被并成退格键时 C-h 也是替换；⏎ 逐个匹配，按 y/n/!/q 处理",
+        "Tab" => "在查找和替换输入框之间切换",
+        "\\v" => "以 \\v 开头的查找使用共享的 lite 正则语法",
+        _ => meaning,
+    }
 }
 
 /// The bindings this style can honestly offer on a terminal of `support`.
@@ -453,7 +482,7 @@ const VERBS: &[Verb] = &[
         row: Some("a add"),
         tail: false,
         en: "add a task on the line under the cursor, after the focused row when it rests on one; the row waits for ␠ to start it",
-        zh: "在光标所在的工作线加一个任务；光标停在任务行上时插在该行之后，新行等着按 ␠ 才开始",
+        zh: "在光标所在的线上新增任务；光标停在任务行上时插在该行之后，新行按 ␠ 才开始",
     },
     Verb {
         group: "start",
@@ -469,7 +498,7 @@ const VERBS: &[Verb] = &[
         row: Some("␛ put back"),
         tail: false,
         en: "close whatever is open -- a prompt, a list, a screen, or the answer beside the work",
-        zh: "关掉当前打开的东西：输入行、清单、整屏，或者旁边那个回答",
+        zh: "关闭当前打开的内容：输入行、选择清单、整屏，或工作旁边的回答",
     },
     Verb {
         group: "look",
@@ -477,7 +506,7 @@ const VERBS: &[Verb] = &[
         row: Some("1|2|3 panes"),
         tail: false,
         en: "show the queue, the report, or both on the screen",
-        zh: "只看队列 / 只看报告 / 都看",
+        zh: "切换为只显示队列 / 只显示报告 / 两者都显示",
     },
     Verb {
         group: "look",
@@ -485,7 +514,7 @@ const VERBS: &[Verb] = &[
         row: Some("d telemetry"),
         tail: false,
         en: "open the telemetry dashboard: spend curves, tokens, latency, cache, memory, context window, the queue and the current house and model, on a screen of their own; Tab switches the time span and the keyboard's own motion keys scroll",
-        zh: "打开遥测仪表盘：花费曲线、token、延迟、缓存、内存、上下文窗口、队列以及当前供应商和模型的明细，独占一屏；Tab 切换时间跨度，当前按键风格的移动键滚动",
+        zh: "打开遥测面板：花费曲线、token、延迟、缓存、内存、上下文窗口、队列，以及当前供应商和模型的明细，独占一屏；Tab 切换时间跨度，当前按键风格的移动键可滚动",
     },
     Verb {
         group: "look",
@@ -493,7 +522,7 @@ const VERBS: &[Verb] = &[
         row: None,
         tail: false,
         en: "open this table: every key the screen answers, grouped by what the hand is doing, with the editor's own keys below; scroll with the keyboard's own motion keys and close it with ␛",
-        zh: "打开这张表：屏幕上每个按键，按手上的事分组，下面是编辑器自己的按键；用当前按键风格的移动键滚动，␛ 关掉",
+        zh: "打开这张按键表：屏幕上的每个按键按操作分组，下面是编辑器键位；用当前按键风格的移动键滚动，␛ 关闭",
     },
     Verb {
         group: "look",
@@ -501,7 +530,7 @@ const VERBS: &[Verb] = &[
         row: None,
         tail: false,
         en: "read the focused task's request in full: a queue row shortens a long title where the screen ends",
-        zh: "看当前任务的完整原始输入：队列里的标题放不下时会截断，这里能看到全文",
+        zh: "查看当前任务的完整原始输入：队列里的标题在屏幕边缘会被截断，这里显示全文",
     },
     Verb {
         group: "record",
@@ -509,7 +538,7 @@ const VERBS: &[Verb] = &[
         row: Some("f files"),
         tail: false,
         en: "read what the focused task touched: the writes it is on the hook for, oldest first, and the commands it ran",
-        zh: "看这条任务碰过什么：它写过的文件和跑过的命令，从旧到新",
+        zh: "查看这条任务碰过的东西：它写过的文件（从旧到新）和运行过的命令",
     },
     Verb {
         group: "look",
@@ -517,7 +546,7 @@ const VERBS: &[Verb] = &[
         row: Some("X scope"),
         tail: false,
         en: "put a git-ignored path into discovery, or name a path with - in front to take it back: the header keeps the exceptions in sight",
-        zh: "把一个被 git 忽略的路径纳入可搜索范围，或在路径前加 - 撤回：顶栏会一直显示这些例外",
+        zh: "把被 git 忽略的路径加入可发现范围，或在路径前加 - 取消：顶栏会一直显示这些例外",
     },
     Verb {
         group: "work",
@@ -525,7 +554,7 @@ const VERBS: &[Verb] = &[
         row: None,
         tail: false,
         en: "when the queue has the keys, cycle the queue through all lines, non-empty lines and lines with a running row; Tab parks a focused draft and Enter brings it back to the words; Esc puts a draft down and a second Esc drops it",
-        zh: "队列持有按键时在全部线、非空线和有运行任务的线之间循环；Tab 把正在编辑的草稿放下，Enter 回到草稿继续写；Esc 放下草稿，再按一次丢弃",
+        zh: "队列持有按键时，在全部线、非空线和有运行任务的线之间循环；Tab 暂存正在编辑的草稿，Enter 把按键交还给草稿继续写；Esc 放下草稿，再按一次丢弃",
     },
     Verb {
         group: "work",
@@ -533,7 +562,7 @@ const VERBS: &[Verb] = &[
         row: Some("i first"),
         tail: false,
         en: "put a task at the front of the list on the line under the cursor; the new row waits for ␠",
-        zh: "在光标所在的工作线把任务放到列表最前面；新行等 ␠ 才跑",
+        zh: "在光标所在的线把任务放到列表最前面；新行按 ␠ 才开始",
     },
     Verb {
         group: "work",
@@ -541,7 +570,7 @@ const VERBS: &[Verb] = &[
         row: Some("C carried"),
         tail: false,
         en: "jump to the newest row carried over from another line: it pins that line and puts the cursor on the copy, where `␠` sends it and `c` drops it",
-        zh: "跳到最新一条从别的线带过来的行：固定它所在的线并把光标放到那份副本上，`␠` 送出，`c` 丢弃",
+        zh: "跳到最新一条从别的线复制过来的任务：固定它所在的线并把光标移到副本上，`␠` 发送，`c` 丢弃",
     },
     Verb {
         group: "work",
@@ -549,7 +578,7 @@ const VERBS: &[Verb] = &[
         row: Some("l lines"),
         tail: false,
         en: "open the line picker: Enter puts the cursor on that line's header so new tasks join it, `m` moves the focused row onto it, `c` copies it as a held carrier; shows repository, classification, state, worktree, branch, row count and merge hint",
-        zh: "打开线选择器：回车把光标移到该线行首、新任务随之归入该线，`m` 把当前行移动到该线，`c` 复制为待发副本；显示仓库、分类、状态、worktree、分支、行数和合并提示",
+        zh: "打开线选择器：回车把光标移到该线行首，新任务随之归入该线；`m` 把当前行移到该线，`c` 复制为待发副本；每行显示仓库、分类、状态、worktree、分支、行数和合并提示",
     },
     Verb {
         group: "work",
@@ -557,7 +586,7 @@ const VERBS: &[Verb] = &[
         row: Some("L new line"),
         tail: false,
         en: "fork a numbered sibling workline from the line under the cursor; outside `l` it opens the add draft on the new line, inside `l` it keeps the picker on the new line so `m` moves or `c` copies the focused row onto it; the runner creates its worktree on first use and never on the UI thread",
-        zh: "从光标所在线 fork 一条编号兄弟 workline；在 `l` 外直接进入它的添加草稿，在 `l` 内则停在新线上，可用 `m` 移动或 `c` 复制当前行；runner 在首次运行时创建 worktree，UI 线程不做 git/IO",
+        zh: "从光标所在的线 fork 一条编号兄弟 workline；在 `l` 外直接打开新线的添加草稿，在 `l` 内则让选择器停在新线上，便于用 `m` 移动或 `c` 复制当前行；runner 在首次运行时创建 worktree，UI 线程不执行 git/IO",
     },
     Verb {
         group: "work",
@@ -565,7 +594,7 @@ const VERBS: &[Verb] = &[
         row: Some("r rewrite"),
         tail: false,
         en: "rewrite a live task where it is: a waiting or stopped one gets new words, a running one is re-planned around them, and it keeps its place and the work already done",
-        zh: "就地改写当前任务：还在等的换成新的说法，已经开跑的围绕新目标重新计划，位置和已经做完的部分都保留",
+        zh: "就地改写当前任务：等待中或已暂停的任务换成新的说法，运行中的任务围绕新目标重新规划，位置和已经完成的工作都保留",
     },
     Verb {
         group: "work",
@@ -573,7 +602,7 @@ const VERBS: &[Verb] = &[
         row: Some("s steer"),
         tail: false,
         en: "say something to the focused task: a note while it is queued, running or paused, without stopping it, or the answer when it is waiting on you",
-        zh: "给当前任务说一句：它在排队、运行或暂停时补一句提示、不打断它，它等你答话时这就是回答",
+        zh: "对当前任务说一句话：排队、运行或暂停时作为补充提示，不打断它；它正在等你回答时，这句话就是回答",
     },
     Verb {
         group: "work",
@@ -581,7 +610,7 @@ const VERBS: &[Verb] = &[
         row: Some("␠ pause"),
         tail: false,
         en: "one key for both ways: the row says which one this task takes -- `␠ pause` stops it where it is, `␠ run` lets a stopped one go on or starts one just written",
-        zh: "两个方向一个键，底行会按当前任务写明是哪个：`␠ pause` 就地停住，`␠ run` 让停下的接着跑，也让刚写好还没开始的那一行开始",
+        zh: "一键两用，底行会按当前任务写明是哪一个：`␠ pause` 就地暂停，`␠ run` 让已暂停的任务继续，或启动刚写好的任务",
     },
     Verb {
         group: "work",
@@ -589,7 +618,7 @@ const VERBS: &[Verb] = &[
         row: Some("R retry"),
         tail: false,
         en: "run a finished task again from the start: one that failed, was cancelled, or already answered",
-        zh: "把已经结束的任务从头再跑一遍：失败的、取消的、答完的都可以",
+        zh: "把已经结束的任务从头再跑一遍：失败、取消或已经答完的都可以",
     },
     Verb {
         group: "work",
@@ -597,7 +626,7 @@ const VERBS: &[Verb] = &[
         row: Some("! resume"),
         tail: false,
         en: "resume every paused row or question left waiting -- the held `⋄` rows that have not begun stay where they are; each line of work still runs one round at a time",
-        zh: "恢复所有已暂停或等待回答的行；尚未开始的 held `⋄` 行保持不动；每条工作线仍是一次只跑一轮",
+        zh: "恢复所有已暂停或等待回答的行；尚未开始的 `⋄` 行保持不动；每条线仍然一次只跑一行",
     },
     Verb {
         group: "work",
@@ -605,7 +634,7 @@ const VERBS: &[Verb] = &[
         row: Some("c cancel"),
         tail: false,
         en: "the row names it for the row at hand: `c cancel` stops a live task, `c drop` takes a finished row off the list; the work stays in git",
-        zh: "底行按当前那一行换词：`c cancel` 停掉还在的任务，`c drop` 把已结束的那一行从列表去掉；工作都在 git 里",
+        zh: "底行会按当前任务换词：`c cancel` 停止运行中的任务，`c drop` 把已结束的行从列表移除；工作成果都留在 git 里",
     },
     Verb {
         group: "record",
@@ -613,7 +642,7 @@ const VERBS: &[Verb] = &[
         row: Some("y copy"),
         tail: false,
         en: "copy the focused task to the system clipboard: its words, what the environment noted about it, and the answer, without the bills the report adds",
-        zh: "把当前任务复制到系统剪贴板：任务内容、环境提示和答案，不含报告里那些计量",
+        zh: "把当前任务复制到系统剪贴板：任务内容、环境记录和答案，不含报告里的计量明细",
     },
     Verb {
         group: "look",
@@ -621,7 +650,7 @@ const VERBS: &[Verb] = &[
         row: Some("T reason"),
         tail: false,
         en: "show or hide the model's reasoning under each answer and the detail under each round's line",
-        zh: "显示或隐藏模型在每个回答下面的思考过程，以及每轮账单行下面的执行细节",
+        zh: "显示或隐藏每个回答下面的模型思考，以及每轮账单行下面的执行细节",
     },
     Verb {
         group: "set",
@@ -629,7 +658,7 @@ const VERBS: &[Verb] = &[
         row: None,
         tail: false,
         en: "walk the models this endpoint offered, or pick one from the list: the header prints the model beside this key",
-        zh: "在这些模型之间走，或从清单里挑一个：表头就在这组键旁边显示当前模型",
+        zh: "切换端点提供的模型，或从清单里挑选一个：表头在这组键旁边显示当前模型",
     },
     Verb {
         group: "set",
@@ -637,7 +666,7 @@ const VERBS: &[Verb] = &[
         row: None,
         tail: false,
         en: "walk how hard the model thinks; auto lets the task decide",
-        zh: "在思考档位之间走；auto 表示由任务自己决定",
+        zh: "切换思考强度档位；auto 表示由任务自行决定",
     },
     Verb {
         group: "set",
@@ -645,7 +674,7 @@ const VERBS: &[Verb] = &[
         row: None,
         tail: false,
         en: "walk the number of worklines that may be in flight at once; lowering it keeps the shared endpoint\'s prefix cache warm and shortens every answer\'s queue",
-        zh: "切换同时运行的 workline 数量；调低可保持共享端点的前缀缓存命中，并缩短每轮回答的排队时间",
+        zh: "切换同时运行的 workline 数量；调低可保持共享端点的前缀缓存命中，并缩短每轮回答的等待时间",
     },
     Verb {
         group: "set",
@@ -653,7 +682,7 @@ const VERBS: &[Verb] = &[
         row: None,
         tail: false,
         en: "switch the keyboard between plain, vim and emacs: the header names the one in use",
-        zh: "在 plain、vim、emacs 三种按键风格之间切换：表头显示当前用的是哪种",
+        zh: "在 plain、vim、emacs 三种按键风格之间切换：表头会显示当前风格",
     },
     Verb {
         group: "set",
@@ -661,7 +690,7 @@ const VERBS: &[Verb] = &[
         row: None,
         tail: false,
         en: "ask the selected row's house for its balance again, ignoring the refresh interval; a house with no balance endpoint stays silent",
-        zh: "让当前行的供应商重新报一次余额，不受刷新间隔限制；不支持余额的供应商保持沉默",
+        zh: "让当前任务所在供应商重新查询余额，忽略刷新间隔；不支持余额查询的供应商会保持沉默",
     },
     Verb {
         group: "set",
@@ -669,7 +698,7 @@ const VERBS: &[Verb] = &[
         row: Some("S save"),
         tail: false,
         en: "save these settings to ~/.pearl/config, so the next run starts with them",
-        zh: "把这些设置存进 ~/.pearl/config，下次启动直接沿用",
+        zh: "把当前设置保存到 ~/.pearl/config，下次启动直接沿用",
     },
     Verb {
         group: "set",
@@ -677,7 +706,7 @@ const VERBS: &[Verb] = &[
         row: Some(": set"),
         tail: false,
         en: "name a setting directly, for values the lists do not cover",
-        zh: "直接敲一条设置，用来设定清单里没有的值",
+        zh: "直接输入一条设置命令，用于设置列表中未覆盖的值",
     },
     Verb {
         group: "set",
@@ -685,7 +714,7 @@ const VERBS: &[Verb] = &[
         row: Some("q quit"),
         tail: true,
         en: "quit, leaving the queue as it is; it waits while a task is running -- cancel the rows first -- and C-c puts a draft down and closes a list before it quits; in a plain field C-c copies instead",
-        zh: "退出，队列保持原样；还有任务在跑时不会退出，要先把那些行取消掉；C-c 会先放下草稿、关掉列表，再退出；plain 输入框里 C-c 是复制",
+        zh: "退出并保持队列原样；有任务正在运行时会等待退出，需先取消这些行；C-c 会先暂存草稿、关闭列表，然后才退出；在 plain 输入框中 C-c 是复制",
     },
 ];
 
