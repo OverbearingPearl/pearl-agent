@@ -686,7 +686,9 @@ impl<P: Provider + Sync> Runner<P> {
             let turn_start_len = messages.len();
             let mut assistant = ChatMessage::assistant_calls(completion.tool_calls.clone());
             assistant.content = completion.content.clone();
-            assistant.reasoning_content = completion.reasoning.clone();
+            // ADR 155: the provider fills an empty reasoning_content on
+            // DeepSeek tool-call turns at no prompt cost. Replaying the whole
+            // thought here would charge it on every later request.
             messages.push(assistant.clone());
             let calls_json = serde_json::to_string(&completion.tool_calls).unwrap_or_default();
             self.store.append_asked(
@@ -1067,7 +1069,7 @@ impl<P: Provider + Sync> Runner<P> {
 
             let mut assistant = ChatMessage::assistant_calls(completion.tool_calls.clone());
             assistant.content = completion.content.clone();
-            assistant.reasoning_content = completion.reasoning.clone();
+            // ADR 155: do not replay the whole thought on later requests.
             messages.push(assistant);
 
             let mut submission = None;

@@ -119,3 +119,82 @@ gwt! {
         }
     }
 }
+
+/// A provider that returns a whole `reasoning` beside a tool call, then an
+/// answer. The reasoning is for the log and the human; it must not ride the
+/// next request back to the endpoint.
+struct WholeReasoningThenFinal {
+    asked: Mutex<Vec<CompletionRequest>>,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl Provider for WholeReasoningThenFinal {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        self.asked.lock().unwrap().push(request);
+        let round = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if round == 0 {
+            return Ok(Completion {
+                content: String::new(),
+                reasoning: Some(String::from("SECRET WHOLE THOUGHT")),
+                model: String::from("mock"),
+                tool_calls: vec![pearl_provider::ToolCall {
+                    id: String::from("c0"),
+                    kind: String::from("function"),
+                    function: pearl_provider::Function {
+                        name: String::from("bash"),
+                        arguments: r#"{"command":"true"}"#.into(),
+                    },
+                }],
+                usage: Default::default(),
+            });
+        }
+        Ok(Completion::text("done", "mock"))
+    }
+}
+
+gwt! {
+    #[tokio::test]
+    async
+    given "a tool-call round that returns whole reasoning"
+    when "the next round is asked"
+    then "the reasoning stays in the log and not on the wire" {
+        let dir = TempDir::new().unwrap();
+        let store = Store::open(dir.path().join("reasoning.jsonl")).unwrap();
+        let provider = WholeReasoningThenFinal {
+            asked: Mutex::new(Vec::new()),
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        };
+        let mut runner = Runner::new(Queue::new(), provider, store, "mock")
+            .with_tools(dir.path(), pearl_runner::Policy::WorkspaceWrite);
+        let (id, _) = runner.queue.append("run a tool");
+        runner.run().await.unwrap();
+
+        let row = runner.queue.get(id).unwrap();
+        assert_eq!(row.state, NodeState::Done);
+        let entries = runner.log().read().unwrap();
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry.role == EntryRole::Reasoning
+                    && entry.content.contains("SECRET WHOLE THOUGHT")),
+            "the whole reasoning was not kept in the log"
+        );
+        let asked = runner.provider().asked.lock().unwrap();
+        assert!(asked.len() >= 2);
+        for request in asked.iter() {
+            for message in &request.messages {
+                assert!(
+                    !message
+                        .reasoning_content
+                        .as_deref()
+                        .is_some_and(|thought| thought.contains("SECRET WHOLE THOUGHT")),
+                    "the whole reasoning was replayed on the wire: {message:?}"
+                );
+            }
+        }
+    }
+}
