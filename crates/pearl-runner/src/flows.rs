@@ -352,7 +352,6 @@ impl<P: Provider + Sync> Runner<P> {
             began.elapsed().as_millis() as u64,
             timing,
             note,
-            turn,
             model,
             request_images(&request.messages),
             completion
@@ -606,7 +605,6 @@ impl<P: Provider + Sync> Runner<P> {
                     elapsed_ms,
                     timing,
                     note,
-                    turns,
                     &model,
                     request_images(&request.messages),
                     completion
@@ -646,7 +644,6 @@ impl<P: Provider + Sync> Runner<P> {
                 elapsed_ms,
                 timing,
                 note,
-                turns,
                 &model,
                 request_images(&request.messages),
                 completion
@@ -1020,7 +1017,6 @@ impl<P: Provider + Sync> Runner<P> {
                         elapsed_ms,
                         timing,
                         format!("format error: {}", clip_said(&failure.error, 80)),
-                        model_calls,
                         &model,
                         request_images(&request.messages),
                         completion
@@ -1058,7 +1054,6 @@ impl<P: Provider + Sync> Runner<P> {
                 elapsed_ms,
                 timing,
                 note,
-                model_calls,
                 &model,
                 request_images(&request.messages),
                 completion
@@ -1171,7 +1166,6 @@ impl<P: Provider + Sync> Runner<P> {
             began.elapsed().as_millis() as u64,
             timing,
             String::from("context compaction"),
-            0,
             model,
             request_images(&request.messages),
             completion

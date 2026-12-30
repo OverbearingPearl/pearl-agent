@@ -384,10 +384,9 @@ impl<P: Provider + Sync> Runner<P> {
         };
         self.queue
             .leave(id, facts::handover(&row, stopped.as_deref()))?;
-        // A settled row's spend notices, cache watch and picture marks belong
-        // to that run. A retry starts a new run and must not inherit them; a
-        // row the human drops must not leave a map entry behind for the life
-        // of the process.
+        // A settled row's cache watch and picture marks belong to that run.
+        // A retry starts a new run and must not inherit them; a row the human
+        // drops must not leave a map entry behind for the life of the process.
         self.forget(id);
         Ok(())
     }
@@ -396,7 +395,6 @@ impl<P: Provider + Sync> Runner<P> {
     /// vanished, so a long-lived runner does not grow with every row ever run.
     pub(crate) fn forget(&mut self, id: NodeId) {
         self.row_oneshot = None;
-        self.spend_told.remove(&id);
         self.cache.remove(&id);
         self.images_logged.remove(&id);
     }

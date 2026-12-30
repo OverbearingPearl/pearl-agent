@@ -214,4 +214,5 @@
 | 0215 | [Keep every system prompt in one module, locked by golden tests and an ADR](0215-keep-every-system-prompt-in-one-module-locked-by-golden-tests-and-an-adr.md) | Accepted. Amends |
 | 0216 | [Keep request prefixes cache-stable and bound carried context](0216-keep-request-prefixes-cache-stable-and-bound-carried-context.md) | Accepted. Amends |
 | 0217 | [Add a hidden developer help that lists hidden launch items](0217-add-a-hidden-developer-help-that-lists-hidden-launch-items.md) | Accepted |
+| 0218 | [Remove the per-window spend notice](0218-remove-the-per-window-spend-notice.md) | Accepted |
 

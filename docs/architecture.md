@@ -1091,8 +1091,7 @@ request the original history is kept and the notice says so. The log keeps every
 original entry and bill. The provider's own prompt tokens calibrate
 `pearl_context::Meter` so the next estimate tracks the endpoint's count. A cache
 share that falls from a warm prefix to a cold one is noted once, so a rewritten
-prefix or an evicted cache is visible; the spend note likewise reports once when
-a row has billed a whole window upstream without settling.
+prefix or an evicted cache is visible.
 
 ### A row says what it changed
 

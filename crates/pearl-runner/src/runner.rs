@@ -200,8 +200,6 @@ pub struct Runner<P: Provider> {
     /// bill is final only once its tools have run, so it is written after the
     /// round rather than inside it.
     pub(crate) billed: usize,
-    /// How many whole windows each row has been told it paid.
-    pub(crate) spend_told: std::collections::HashMap<NodeId, u32>,
     /// Each row's cache watch: the last cached share and whether the fall
     /// was already named. The rule itself lives in `pearl_context`.
     pub(crate) cache: std::collections::HashMap<NodeId, CacheWatch>,
@@ -251,7 +249,6 @@ impl<P: Provider + Sync> Runner<P> {
             task: None,
             row_head: None,
             billed: 0,
-            spend_told: std::collections::HashMap::new(),
             cache: std::collections::HashMap::new(),
             asking: None,
             images_logged: std::collections::HashMap::new(),
@@ -735,7 +732,6 @@ impl<P: Provider + Sync> Runner<P> {
         ms: u64,
         timing: Option<StreamTiming>,
         note: String,
-        rounds: usize,
         asked_model: &str,
         images: u32,
         reasoning_tokens: u32,
@@ -777,25 +773,11 @@ impl<P: Provider + Sync> Runner<P> {
         } else {
             self.gauge.charge_for_model(cost, at, house, asked_model);
         }
-        self.tell_the_spend(id, rounds == 1);
         self.tell_the_cache(id, fresh > 0, billed, cost.cached.min(billed));
         let estimated = wire_total(messages, &self.meter);
         self.meter.observe(estimated, billed);
     }
 
-    /// Tell the human what a row has paid, once per whole window.
-    ///
-    /// The window is the model's context window. A row that
-    /// has sent more than that without settling is a row paid for twice over
-    /// -- every round re-sends the whole conversation -- and the report
-    /// already carries the bill of each round; what it does not say is that
-    /// the total has crossed the line a person can act on. The number is
-    /// what the endpoint billed across the row's rounds, and most of it is
-    /// the conversation re-sent, not new work: the notice says so, because a
-    /// total that reads like the row's own appetite reads as a lie to anyone
-    /// who checks. Said once per window, and never on a stretch's first
-    /// round: a row the human resumed was born billed, and the notice it
-    /// earned before is still on the row.
     /// A notice stamped with the clock, since the queue keeps the line and the
     /// runner is the one that knows when. Every notice the loop writes goes
     /// through here, so the report never has to guess.
@@ -852,49 +834,6 @@ impl<P: Provider + Sync> Runner<P> {
             use std::io::Write;
             let _ = writeln!(file, "{record}");
         }
-    }
-
-    pub(crate) fn tell_the_spend(&mut self, id: NodeId, first_round: bool) {
-        let window = u64::from(self.row_context_budget().window);
-        if window == 0 {
-            return;
-        }
-        let Some(node) = self.queue.get(id) else {
-            return;
-        };
-        let paid = u64::from(node.cost.up);
-        let rounds = node.cost.rounds;
-        let bills = self.queue.bills_since(id, 0);
-        let mut new = 0u64;
-        let mut before = 0u32;
-        for (at, bill) in bills.iter().enumerate() {
-            new += match bill.added {
-                Some(added) => u64::from(added),
-                None if at == 0 => u64::from(bill.cost.up),
-                None => u64::from(bill.cost.up.saturating_sub(before)),
-            };
-            before = bill.cost.up;
-        }
-        let new = new.min(paid);
-        let windows = (paid / window) as u32;
-        let told = self.spend_told.get(&id).copied().unwrap_or(0);
-        if windows == 0 || windows <= told {
-            return;
-        }
-        self.spend_told.insert(id, windows);
-        if first_round {
-            return;
-        }
-        let _ = self.noticed(
-            id,
-            rounds as usize,
-            format!(
-                "spend: {rounds} rounds have billed {} up, {} of it new -- the \
-                 rest was this conversation re-sent every round",
-                pearl_cost::tokens(node.cost.up),
-                pearl_cost::tokens(new as u32),
-            ),
-        );
     }
 
     /// Tell the human when a row's cache let go.
