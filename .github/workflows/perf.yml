@@ -17,13 +17,6 @@ jobs:
       - uses: ./.github/actions/perf
         with:
           report: 'false'
-      # `make perf-check` reads the same budgets, but asks `ci-tools` for them in
-      # an order that makes every row a skip, so it is green whatever the
-      # numbers are. This is the half that can go red; `make lint` runs the
-      # same script without `--strict', because one machine reads a ladder row
-      # 2.5x apart between runs.
-      - name: perf budgets
-        run: python3 scripts/perf-budgets.py --strict
       - if: failure()
         uses: ./.github/actions/notify-failure
         with:

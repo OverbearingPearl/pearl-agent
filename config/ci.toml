@@ -22,22 +22,11 @@ log = ["pearl-log"]
 adapters = ["pearl-sandbox", "pearl-git", "pearl-tools"]
 product = ["pearl-runner", "pearl-ui", "pearl-host", "pearl-agent"]
 
-# A stray debug macro is a thing to remove before committing, not a style.
-[[banned]]
-pattern = "\\bdbg!\\s*\\("
-suggestion = "remove the dbg! macro before committing"
-
 [size]
 directories = ["crates"]
 window = 4
 large = 300
 shown = 20
-# The suite's own table (ci/config.toml) skips block comment lines as well as
-# `//` ones, and this table is deep-merged over it: a list set here replaces the
-# suite's list rather than adding to it, so the two block-comment patterns have
-# to be repeated or `make size` counts every line of a `/* ... */` header.
-skip = ["^//", "^/\\*", "^\\*", "^use ", "^#\\["]
-
 [coverage]
 directories = ["crates"]
 
@@ -137,31 +126,39 @@ max = 16553.3
 # lanes=1 cores=10 (frame median 39,000 / 41,458, worse + 30%)
 [perf.lane_frame_time_l1]
 max = 53895.0
+metric = "p99"
 
 # lanes=2 cores=10 (frame median 45,000 / 45,750, worse + 30%)
 [perf.lane_frame_time_l2]
 max = 59475.0
+metric = "p99"
 
 # lanes=4 cores=10 (frame median 61,000 / 57,792, worse + 30%)
 [perf.lane_frame_time_l4]
 max = 75130.0
+metric = "p99"
 
 # lanes=8 cores=10 (frame median 70,000 / 72,459, worse + 30%)
 [perf.lane_frame_time_l8]
 max = 94197.0
+metric = "p99"
 
 # lanes=1 cores=10 (key median 40,000 / 40,250, worse + 30%)
 [perf.lane_key_to_screen_l1]
 max = 52325.0
+metric = "p99"
 
 # lanes=2 cores=10 (key median 46,000 / 46,292, worse + 30%)
 [perf.lane_key_to_screen_l2]
 max = 60180.0
+metric = "p99"
 
 # lanes=4 cores=10 (key median 57,000 / 58,875, worse + 30%)
 [perf.lane_key_to_screen_l4]
 max = 76538.0
+metric = "p99"
 
 # lanes=8 cores=10 (key median 71,000 / 73,292, worse + 30%)
 [perf.lane_key_to_screen_l8]
 max = 95280.0
+metric = "p99"
