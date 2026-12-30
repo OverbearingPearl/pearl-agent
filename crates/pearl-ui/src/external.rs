@@ -59,6 +59,45 @@ fn takes_no_terminal(program: &str, args: &[String]) -> Option<String> {
     Some(format!("{why}: {ADVICE}"))
 }
 
+/// The program to start. On Unix the name is handed to the spawn as it was
+/// written: the shell's own lookup already knows what a bare `code` means.
+///
+/// On Windows a bare `code` is not an executable at all -- what the PATH holds
+/// is a `.cmd` shim, and `CreateProcessW` appends only `.exe`, so a name the
+/// human's own shell runs without a thought came back as "would not start".
+/// The lookup walks PATH with the PATHEXT extensions the machine names, and
+/// returns the shim it found.
+#[cfg(windows)]
+fn resolve(program: &str) -> String {
+    use std::path::Path;
+    if program.contains(['\\', '/', ':']) || Path::new(program).extension().is_some() {
+        return program.to_string();
+    }
+    let exts = std::env::var("PATHEXT").unwrap_or_else(|_| String::from(".COM;.EXE;.BAT;.CMD"));
+    let mut names: Vec<String> = exts
+        .split(';')
+        .filter(|ext| !ext.is_empty())
+        .map(|ext| format!("{program}{ext}"))
+        .collect();
+    names.push(program.to_string());
+    let dirs = std::env::var("PATH").unwrap_or_default();
+    for dir in dirs.split(';').filter(|dir| !dir.is_empty()) {
+        for name in &names {
+            let candidate = Path::new(dir).join(name);
+            if candidate.is_file() {
+                return candidate.to_string_lossy().into_owned();
+            }
+        }
+    }
+    program.to_string()
+}
+
+/// No lookup is needed off Windows; the name goes to the spawn as written.
+#[cfg(not(windows))]
+fn resolve(program: &str) -> String {
+    program.to_string()
+}
+
 /// The file the child edits. Named by process and frame so two surfaces in one
 /// session never write the same path, under the temporary directory the
 /// platform gave this process.
@@ -104,7 +143,10 @@ pub fn edit(text: &str, asked: bool) -> Result<String, String> {
         let _ = out.flush();
         let _ = disable_raw_mode();
     }
-    let ran = Command::new(&program).args(&args).arg(&path).status();
+    let ran = Command::new(resolve(&program))
+        .args(&args)
+        .arg(&path)
+        .status();
     if raw {
         let _ = enable_raw_mode();
         let mut out = std::io::stdout();
@@ -131,4 +173,45 @@ pub fn edit(text: &str, asked: bool) -> Result<String, String> {
         let _ = std::fs::remove_dir_all(dir);
     }
     taken
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn given_a_plain_name_on_unix_when_resolved_then_it_is_the_name_written() {
+        #[cfg(not(windows))]
+        assert_eq!(super::resolve("emacsclient"), "emacsclient");
+        #[cfg(not(windows))]
+        assert_eq!(super::resolve("code --wait"), "code --wait");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn given_a_cmd_shim_on_the_path_when_resolved_then_the_shim_is_returned() {
+        let dir = std::env::temp_dir().join(format!("pearl-editor-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let shim = dir.join("code.cmd");
+        std::fs::write(&shim, "@echo off\r\n").unwrap();
+        let old_path = std::env::var("PATH").unwrap_or_default();
+        let old_ext = std::env::var("PATHEXT").ok();
+        unsafe {
+            std::env::set_var("PATH", dir.to_string_lossy().into_owned());
+            std::env::set_var("PATHEXT", ".EXE;.CMD");
+        }
+        let resolved = super::resolve("code");
+        unsafe {
+            std::env::set_var("PATH", old_path);
+            match old_ext {
+                Some(ext) => std::env::set_var("PATHEXT", ext),
+                None => std::env::remove_var("PATHEXT"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            resolved.to_lowercase(),
+            shim.to_string_lossy().to_lowercase()
+        );
+    }
 }
