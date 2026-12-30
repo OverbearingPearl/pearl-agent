@@ -50,7 +50,9 @@ impl RowTotals {
     fn add(&mut self, usage: pearl_provider::Usage) {
         self.turns += 1;
         self.input = self.input.saturating_add(u64::from(usage.prompt_tokens));
-        self.cached = self.cached.saturating_add(u64::from(usage.cached_tokens));
+        self.cached = self
+            .cached
+            .saturating_add(u64::from(usage.cached_tokens.min(usage.prompt_tokens)));
         self.output = self
             .output
             .saturating_add(u64::from(usage.completion_tokens));

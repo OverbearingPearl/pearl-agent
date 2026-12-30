@@ -203,3 +203,14 @@ fn given_a_bill_from_before_the_reading_was_kept_when_it_is_read_then_it_is_stil
     .expect("an older bill did not read");
     assert_eq!(bill.describe(), "answer  ↑1.5k+0 ↓20 2.0s");
 }
+
+#[rstest]
+fn given_cached_tokens_above_the_prompt_when_the_rate_is_read_then_it_is_capped() {
+    let cost = pearl_cost::Cost {
+        up: 100,
+        cached: 250,
+        ..pearl_cost::Cost::default()
+    };
+    assert_eq!(cost.fresh(), 0);
+    assert_eq!(cost.cache_rate(), Some(100));
+}

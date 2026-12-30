@@ -712,7 +712,8 @@ impl<P: Provider + Sync> Runner<P> {
                 "request timed out after {REQUEST_TIMEOUT_SECS}s"
             ))),
         };
-        let completion = completed?;
+        let mut completion = completed?;
+        normalize_usage(request.dialect, &mut completion.usage);
         let ended = std::time::Instant::now();
         let timing = first.map(|at| StreamTiming {
             ttft_ms: at.saturating_duration_since(began).as_millis() as u64,
@@ -739,21 +740,22 @@ impl<P: Provider + Sync> Runner<P> {
         turns: Vec<pearl_cost::Turn>,
     ) {
         let billed = usage.prompt_tokens;
-        self.gauge.spent_with_cache(billed, usage.cached_tokens);
+        let cached = usage.cached_tokens.min(billed);
+        self.gauge.spent_with_cache(billed, cached);
         let mut cost =
             pearl_cost::Cost::round_with_images(billed, usage.completion_tokens, images, ms);
         if let Some(timing) = timing {
             cost.ttft_ms = Some(timing.ttft_ms);
             cost.gen_ms = Some(timing.gen_ms);
         }
-        cost.cached = usage.cached_tokens;
+        cost.cached = cached;
         cost.reasoning = reasoning_tokens;
         cost.actual_usd_nano = usage.cost_nano_usd;
         // The bill prints the prompt as fresh plus cached. Fresh is the part
         // the cache did not serve; comparing this round's prompt with the last
         // one instead made a compaction look free and a re-read after a
         // compaction look new.
-        let fresh = billed.saturating_sub(cost.cached.min(billed));
+        let fresh = billed.saturating_sub(cost.cached);
         let at = stamped_now();
         let house = self.provider.house();
         let bill = pearl_cost::Bill::reading(cost, fresh, note).at(at);
@@ -773,7 +775,7 @@ impl<P: Provider + Sync> Runner<P> {
         } else {
             self.gauge.charge_for_model(cost, at, house, asked_model);
         }
-        self.tell_the_cache(id, fresh > 0, billed, cost.cached.min(billed));
+        self.tell_the_cache(id, fresh > 0, billed, cost.cached);
         let estimated = wire_total(messages, &self.meter);
         self.meter.observe(estimated, billed);
     }
@@ -2052,6 +2054,23 @@ pub(crate) fn work(completion: &Completion, root: Option<&Path>) -> String {
     pearl_core::one_line(&line)
 }
 
+/// Put provider usage onto Pearl's cost contract: `prompt_tokens` is the
+/// whole prompt, including the cache-served part.
+///
+/// The pinned `pearl-anthropic-messages` wire maps Anthropic's `input_tokens`
+/// to `prompt_tokens` and `cache_read_input_tokens` to `cached_tokens`.
+/// Anthropic's `input_tokens` excludes cache reads and cache writes, so without
+/// this normalization the cache share could exceed 100% and the fresh split
+/// could underflow. Cache-write tokens are not exposed by the pinned provider
+/// revision and cannot be recovered here; when its wire adds them to the
+/// prompt total, this adjustment should be removed.
+pub(crate) fn normalize_usage(dialect: pearl_provider::Dialect, usage: &mut pearl_provider::Usage) {
+    if dialect == pearl_provider::Dialect::Anthropic {
+        usage.prompt_tokens = usage.prompt_tokens.saturating_add(usage.cached_tokens);
+    }
+    usage.cached_tokens = usage.cached_tokens.min(usage.prompt_tokens);
+}
+
 /// What a round's tool did, when it was not what was asked.
 ///
 /// The shell answers with a number and every other tool with its own words, so
@@ -2357,5 +2376,35 @@ mod round_outcome_tests {
                 "killed after 30s timeout"
             )))
         );
+    }
+}
+
+#[cfg(test)]
+mod usage_normalization_tests {
+    use super::normalize_usage;
+    use pearl_provider::{Dialect, Usage};
+
+    #[test]
+    fn anthropic_cache_reads_are_added_to_the_prompt_total() {
+        let mut usage = Usage {
+            prompt_tokens: 100,
+            cached_tokens: 250,
+            ..Usage::default()
+        };
+        normalize_usage(Dialect::Anthropic, &mut usage);
+        assert_eq!(usage.prompt_tokens, 350);
+        assert_eq!(usage.cached_tokens, 250);
+    }
+
+    #[test]
+    fn cached_tokens_can_never_exceed_the_prompt() {
+        let mut usage = Usage {
+            prompt_tokens: 300,
+            cached_tokens: 400,
+            ..Usage::default()
+        };
+        normalize_usage(Dialect::OpenAi, &mut usage);
+        assert_eq!(usage.prompt_tokens, 300);
+        assert_eq!(usage.cached_tokens, 300);
     }
 }

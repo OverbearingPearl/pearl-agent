@@ -155,13 +155,22 @@ impl Cost {
         }
     }
 
+    /// The fresh part of the prompt: what the cache did not serve.
+    pub fn fresh(&self) -> u32 {
+        self.up.saturating_sub(self.cached.min(self.up))
+    }
+
     /// The share of the prompt the cache served, or `None` when nothing was
     /// billed: an unknown rate is not a zero rate.
+    ///
+    /// Clamped to the prompt: a provider or an old record that reports more
+    /// cached tokens than prompt tokens must not read as over 100%.
     pub fn cache_rate(&self) -> Option<u32> {
         if self.up == 0 {
             return None;
         }
-        Some(self.cached * 100 / self.up)
+        let cached = self.cached.min(self.up);
+        Some(((u64::from(cached) * 100) / u64::from(self.up)) as u32)
     }
 
     /// Whether anything has been measured yet. An empty cost is not shown:
