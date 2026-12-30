@@ -8,7 +8,9 @@ Accepted. Supersedes the aggressive/cautious split of
 [207](0207-why-the-ceiling-continues-a-row-and-an-answer-does-not.md),
 [209](0209-why-both-flows-share-one-round-budget.md) and
 [211](0211-halve-the-repeated-context-budgets.md). Amended by
-[214](0214-make-context-compression-fixed-and-model-derived-and-split-line-and-submodule-modules.md).
+[214](0214-make-context-compression-fixed-and-model-derived-and-split-line-and-submodule-modules.md),
+[216](0216-keep-request-prefixes-cache-stable-and-bound-carried-context.md) and
+[220](0220-match-the-oneshot-instance-prompt-to-mini-swe-agent-s-rendered-whitespace.md).
 
 ## Context
 

@@ -12,7 +12,7 @@ This workflow should be done step-by-step so that you can iterate on your change
 4. Verify your fix works by running your script again
 5. Test edge cases to ensure your fix is robust
 6. Submit your changes and finish your work by issuing the following command: `echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT`.
-Do not combine it with any other command. <important>After this command, you cannot continue working on this task.</important>
+   Do not combine it with any other command. <important>After this command, you cannot continue working on this task.</important>
 
 ## Command Execution Rules
 
@@ -35,7 +35,7 @@ Each response should include:
 - Directory or environment variable changes are not persistent. Every action is executed in a new subshell.
 - However, you can prefix any action with `MY_ENV_VAR=MY_VALUE cd /path/to/working/dir && ...` or write/load environment variables from files
 - Submit your changes and finish your work by issuing the following command: `echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT`.
-Do not combine it with any other command. <important>After this command, you cannot continue working on this task.</important>
+  Do not combine it with any other command. <important>After this command, you cannot continue working on this task.</important>
 
 Example of a CORRECT response:
 <example_response>

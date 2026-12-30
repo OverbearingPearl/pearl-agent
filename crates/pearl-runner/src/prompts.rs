@@ -86,8 +86,7 @@ This workflow should be done step-by-step so that you can iterate on your change
 3. Edit the source code to resolve the issue\n\
 4. Verify your fix works by running your script again\n\
 5. Test edge cases to ensure your fix is robust\n\
-6. Submit your changes and finish your work by issuing the following command: `echo {sentinel}`.\n\
-   Do not combine it with any other command. <important>After this command, you cannot continue working on this task.</important>\n\n\
+6. Submit your changes and finish your work by issuing the following command: `echo {sentinel}`.\n   Do not combine it with any other command. <important>After this command, you cannot continue working on this task.</important>\n\n\
 ## Command Execution Rules\n\n\
 You are operating in an environment where\n\n\
 1. You issue at least one command\n\
@@ -102,8 +101,7 @@ Each response should include:\n\n\
 - Your response MUST include AT LEAST ONE bash tool call\n\
 - Directory or environment variable changes are not persistent. Every action is executed in a new subshell.\n\
 - However, you can prefix any action with `MY_ENV_VAR=MY_VALUE cd /path/to/working/dir && ...` or write/load environment variables from files\n\
-- Submit your changes and finish your work by issuing the following command: `echo {sentinel}`.\n\
-  Do not combine it with any other command. <important>After this command, you cannot continue working on this task.</important>\n\n\
+- Submit your changes and finish your work by issuing the following command: `echo {sentinel}`.\n  Do not combine it with any other command. <important>After this command, you cannot continue working on this task.</important>\n\n\
 Example of a CORRECT response:\n\
 <example_response>\n\
 I need to understand the structure of the repository first. Let me check what files are in the current directory to get a better understanding of the codebase.\n\n\
