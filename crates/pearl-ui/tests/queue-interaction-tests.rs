@@ -4919,3 +4919,70 @@ fn cycling_the_oneshot_model_carries_its_endpoint_and_places_it_on_the_row() {
     assert_eq!(oneshot.model.as_deref(), Some("deepseek-v4.1-flash-1214"));
     assert_eq!(oneshot.endpoint.as_deref(), Some(dubai));
 }
+
+#[rstest]
+fn a_typed_task_that_names_two_commands_lands_as_two_rows_in_order() {
+    let mut app = App::new(default_queue());
+    app.handle_key(key(KeyCode::Char('a')));
+    app.mode = Mode::Input(Input::new(
+        InputKind::Append,
+        "修 oneshot bug，然后深挖 Windows 问题",
+    ));
+    app.handle_key(key(KeyCode::Enter));
+
+    let titles: Vec<String> = app
+        .queue
+        .view()
+        .into_iter()
+        .map(|node| node.title)
+        .collect();
+    assert_eq!(
+        titles,
+        vec!["修 oneshot bug", "深挖 Windows 问题"],
+        "the two commands did not land as two ordered rows: {:?}",
+        app.notice
+    );
+    assert!(
+        said(&app, "added 2 rows"),
+        "the surface did not say it split the draft: {:?}",
+        app.notice
+    );
+}
+
+#[rstest]
+fn a_marked_list_in_one_draft_lands_one_row_per_item() {
+    let mut app = App::new(default_queue());
+    app.handle_key(key(KeyCode::Char('i')));
+    app.mode = Mode::Input(Input::new(
+        InputKind::InsertNow,
+        "请做两件事：\n1. 修 oneshot bug\n2. 深挖 Windows 问题",
+    ));
+    app.handle_key(key(KeyCode::Enter));
+
+    let titles: Vec<String> = app
+        .queue
+        .view()
+        .into_iter()
+        .map(|node| node.title)
+        .collect();
+    assert_eq!(
+        titles,
+        vec!["修 oneshot bug", "深挖 Windows 问题"],
+        "the list did not land as two rows: {:?}",
+        app.notice
+    );
+}
+
+#[rstest]
+fn a_single_command_stays_one_row() {
+    let mut app = App::new(default_queue());
+    app.handle_key(key(KeyCode::Char('a')));
+    typed_enter(&mut app, "修 oneshot bug");
+    let titles: Vec<String> = app
+        .queue
+        .view()
+        .into_iter()
+        .map(|node| node.title)
+        .collect();
+    assert_eq!(titles, vec!["修 oneshot bug"]);
+}

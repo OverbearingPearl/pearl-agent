@@ -1532,20 +1532,35 @@ impl App {
                 // is no exception: a typed task joins the line under the
                 // cursor, and `L` is the way to ask for a new workline.
                 let target = opened_on.or_else(|| self.target_line());
-                let mut request = Request::task(text);
-                request.line = target;
-                if matches!(kind, InputKind::Oneshot) {
-                    request.oneshot = Some(self.oneshot_spec());
+                // A sentence that plainly names several commands becomes one
+                // row each before any model call. Pictures stay with a single
+                // row because they cannot be split between children.
+                let tasks = if pictures.is_empty() && !text.trim().is_empty() {
+                    pearl_core::split_tasks(&text)
+                } else {
+                    vec![text]
+                };
+                let readings = matches!(kind, InputKind::Oneshot).then(|| self.oneshot_spec());
+                let position = if append {
+                    Position::After
+                } else {
+                    Position::Now
+                };
+                let requests: Vec<Request> = tasks
+                    .into_iter()
+                    .map(|title| {
+                        let mut request = Request::task(title);
+                        request.line = target;
+                        request.oneshot = readings.clone();
+                        request
+                    })
+                    .collect();
+                if requests.len() == 1 {
+                    landed =
+                        self.place_in_view(verb, requests.into_iter().next().unwrap(), position);
+                } else {
+                    landed = self.place_tasks_in_view(verb, requests, position);
                 }
-                landed = self.place_in_view(
-                    verb,
-                    request,
-                    if append {
-                        Position::After
-                    } else {
-                        Position::Now
-                    },
-                );
             }
             InputKind::Steer(id) => {
                 let outcome = self.queue.steer(id, text.clone());
@@ -1744,6 +1759,67 @@ impl App {
         };
         if self.did(verb, outcome).is_some() {
             self.notice = Some(self.landed(said, None, waits));
+        }
+        landed
+    }
+
+    /// Place a typed draft that split into several rows, in the order the
+    /// human wrote them. Only the first row carries the act's position; the
+    /// rest follow it, so an `append` keeps its order and a `insert` does not
+    /// reverse the list. The cursor rests on the first child.
+    fn place_tasks_in_view(
+        &mut self,
+        verb: &str,
+        requests: Vec<Request>,
+        position: Position,
+    ) -> Option<NodeId> {
+        let total = requests.len();
+        let mut landed = None;
+        let mut previous = None;
+        let mut failure = None;
+        for request in requests {
+            let at = previous.map(Position::AfterRow).unwrap_or(position);
+            match self.queue.place_held(request, at) {
+                Ok((id, _)) => {
+                    landed.get_or_insert(id);
+                    previous = Some(id);
+                }
+                Err(why) => {
+                    failure = Some(why);
+                    break;
+                }
+            }
+        }
+        if let Some(id) = landed {
+            let _ = self.queue.focus_on(id);
+        }
+        if let Some(why) = failure {
+            let _: Option<()> = self.did(verb, Err(why));
+            return landed;
+        }
+        let waits = landed.is_some_and(|id| {
+            self.queue.with_task(id, |node| {
+                node.is_some_and(|n| {
+                    n.state == NodeState::Paused
+                        || (n.state == NodeState::Queued && n.held)
+                        || n.state == NodeState::AwaitingInput
+                })
+            })
+        });
+        let said = match verb {
+            "append" => "added",
+            "insert" => "inserted",
+            other => other,
+        };
+        if self.did(verb, Ok(())).is_some() {
+            self.notice = Some(if total > 1 {
+                format!(
+                    "{said} {total} rows{}",
+                    if waits { "; ⇥ runs them" } else { "" }
+                )
+            } else {
+                self.landed(said, None, waits)
+            });
         }
         landed
     }
