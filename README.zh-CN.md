@@ -58,7 +58,7 @@ DEEPSEEK_API_KEY=... cargo run -p pearl-agent -- run "summarize this repo"
 `●运行 ▶排队 ○等待` 数量与独立颜色，行首 `❯ ▾ ⑂ line:名字` 同色；选择器不再保留 `*` 列。
 
 - `a`：在光标所在的工作线添加普通任务（光标停在任务行上时插在该行之后；停在行首时归入该线），现阶段由 FreeHand 循环运行；`i` 插到列表最前（同样是普通任务行）；`o` 打开 oneshot 选择器（模型、推理强度，以及按真实数值输入的轮数、上行 fresh token（不含 cache）与费用上限——只有知道费用单位时才显示费用上限；默认均为 `∞`），选完再写任务，现阶段由 mini-swe-agent 循环在本行内完成。
-- 普通任务行现阶段沿用 FreeHand：FreeHand 的系统提示词、可编辑的 `.pearl-sessions/<row>/transcript.json`、bash 与 PEARL 产品工具、每轮末尾的 `[harness]` 状态行，模型不调用工具即结束。oneshot 行现阶段沿用 mini-swe-agent：只暴露 `bash` 工具、JSON observation、格式错误重试与 `COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` 哨兵；它只在本行内完成，除回 baseline 的 merge 外不派发、不开新行，只受输入的轮数、fresh token 与费用上限约束。上下文窗口是模型事实而不是设置：从模型 id 解析，配有模型家族/house 回退，并从真实 overflow 报错中学习；压缩线固定为窗口的 90% 与 `window - 20,000` 安全余量中较早者，触线即告警并用模型生成的摘要替换旧历史、保留最新工作。状态栏固定显示该窗口与当前填充，不提供任何调整入口。
+- 普通任务行现阶段沿用 FreeHand：FreeHand 的系统提示词（运行时段落放在末尾以便复用前缀缓存）、可编辑的 `.pearl-sessions/line-<line>/transcript.json`、bash 与 PEARL 产品工具、每轮末尾的 `[harness]` 状态行，模型不调用工具即结束。oneshot 行现阶段沿用 mini-swe-agent：只暴露 `bash` 工具、JSON observation、格式错误重试与 `COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` 哨兵；它只在本行内完成，除回 baseline 的 merge 外不派发、不开新行，只受输入的轮数、fresh token 与费用上限约束。上下文窗口是模型事实而不是设置：从模型 id 解析，配有模型家族/house 回退，并从真实 overflow 报错中学习；压缩线固定为窗口的 90% 与 `window - 20,000` 安全余量中较早者，触线即告警并用模型生成的摘要替换旧历史、保留最新工作。状态栏固定显示该窗口与当前填充，不提供任何调整入口。
 - `Tab`：在主界面循环切换全部线、非空线和有运行任务的线（默认线与光标所在线常驻）；正在写草稿时按 `Tab` 把草稿放下，按 `Enter` 回到草稿，草稿放下期间 `Tab` 仍可切换队列视图。
 - `l`：打开工作线选择器（`Enter` 把光标移到该线行首，`m` 移动当前行，`c` 复制为待发副本，`L` fork 新线）；`L`：一键 fork 编号兄弟线。
 - `␠`（空格）：开始或暂停光标这一条任务。

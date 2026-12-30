@@ -267,9 +267,9 @@ git commit, and reverting a move, a row or its files is git (`reset`,
 ## Row kinds and context
 
 `a` and `i` add normal task rows. They currently follow FreeHand's control flow: FreeHand's
-system prompt (`{transcript_path}` points at the row's
-`.pearl-sessions/<row>/transcript.json`, `{image_part}` follows the provider
-dialect), an editable transcript adopted before the next request and mid-turn,
+system prompt with the runtime tail last (`{transcript_path}` points at the
+line's `.pearl-sessions/line-<line>/transcript.json`, `{image_part}` follows the
+provider dialect), an editable transcript adopted before the next request and mid-turn,
 Pearl's product tools plus bash, a `[harness]` status line after every turn,
 and an end when the assistant replies without tool calls.
 

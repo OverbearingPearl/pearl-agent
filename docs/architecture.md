@@ -1895,8 +1895,10 @@ sit inside the tree. Without it a row could read a repository and not commit to
 it, which is the one thing a repository is for (ADR 64).
 
 **The prompt is the harness's own.** A normal row currently sends FreeHand's
-`prompt.md` verbatim and a oneshot row sends mini-swe-agent's prompt verbatim; Pearl does
-not prepend a second runtime statement. All prompt text lives in
+`prompt.md` as its static base, with the runtime transcript/image paragraph
+moved last for prefix caching, and a oneshot row sends mini-swe-agent's system,
+instance and format-error prompts verbatim; Pearl does not prepend a second
+runtime statement. All prompt text lives in
 `pearl-runner/src/prompts.rs` and is locked by golden files under
 `pearl-runner/tests/golden/` (ADR 215). Sandbox policy, network and write root
 are enforced by the OS and the tool registry, and each tool description says
