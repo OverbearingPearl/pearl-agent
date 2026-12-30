@@ -5,16 +5,16 @@
 
 use super::*;
 
-/// Below this share the last minute's cache reading carries `!` and `alert`.
+/// Below this share the last minute's cache reading takes the `alert` style.
 const LOW_CACHE_SHARE: u32 = 90;
-/// Above this wait for the first token, in milliseconds, the endpoint's ttft
-/// reading carries `!` and `alert`. A healthy endpoint answers inside a
+/// Above this wait for the first token, in milliseconds, the endpoint's
+/// ttft reading takes the `alert` style. A healthy endpoint answers inside a
 /// second; a minute that waited three has gone slow.
-const SLOW_TTFT_MS: u32 = 3_000;
+pub(super) const SLOW_TTFT_MS: u32 = 3_000;
 /// Below this decode rate, in output tokens per second, the endpoint's
-/// reading carries `!` and `alert`. A healthy endpoint streams near two
+/// reading takes the `alert` style. A healthy endpoint streams near two
 /// hundred and fifty; a minute that fell under two hundred has slowed.
-const SLOW_DECODE_PER_S: u32 = 200;
+pub(super) const SLOW_DECODE_PER_S: u32 = 200;
 
 impl App {
     /// What `c` does to the row at hand, chosen by the queue's own table.
@@ -904,29 +904,18 @@ impl App {
     pub fn settings_items(&self) -> Vec<String> {
         let effort = self.settings.effort().map(|e| e.as_str()).unwrap_or("auto");
         let model = self.model_label();
+        let budget = self.settings.context_budget();
+        let context = format!("ctx {}", self.gauge.fill(budget.window));
         let mut items = vec![
             format!("{model}(m|M)"),
             match self.settings.stated_dialect() {
                 Some(d) => format!("{effort} {}(e)", d.as_str()),
                 None => format!("{effort}(e)"),
             },
-            format!(
-                "{}(A)",
-                match self.settings.flow() {
-                    pearl_settings::Flow::Aggressive => "aggr",
-                    pearl_settings::Flow::Cautious => "caut",
-                }
-            ),
-            format!(
-                "{}(w)",
-                self.gauge
-                    .fill_and_fold(self.settings.window(), self.settings.fold_at())
-            ),
-            format!("ttl {}(t)", self.settings.ttl()),
+            context,
             format!("lanes {}(N)", self.settings.lanes()),
             format!("{}(\\)", self.settings.keys().as_str()),
         ];
-        items.extend(self.gauge.beside(self.focused()));
         items.extend(self.cache_item());
         items.extend(self.endpoint_items());
         if let Some(mem) = &self.footprint {
@@ -941,47 +930,66 @@ impl App {
         items
     }
 
-    /// The worst cache share the last minute saw, beside the spend readings.
-    /// The minute's peak rather than the latest reply alone: a single cold
-    /// round is the one worth seeing, and it stays in sight for the minute
-    /// after it rather than vanishing with the next warm answer. Marked `!`
-    /// below nine tenths so the warning survives a surface with no colour;
-    /// nothing is shown before a round reports its cache share, since an
-    /// unknown rate is not a zero rate.
+    /// Whether a rendered status item is in an alert band. The text carries no
+    /// warning glyph: the alert style is the warning, and the band is read from
+    /// the same gauge, settings and balance state that formatted the item.
+    pub fn item_is_loud(&self, item: &str) -> bool {
+        if item.starts_with("ctx ") {
+            let budget = self.settings.context_budget();
+            return budget.reached(self.gauge.peak_prompt_tokens());
+        }
+        if item.starts_with("cache ") {
+            return self
+                .gauge
+                .cache_window()
+                .is_some_and(|window| window.worst < LOW_CACHE_SHARE);
+        }
+        if item.starts_with("ttft ") {
+            return self
+                .gauge
+                .endpoint_window()
+                .is_some_and(|window| window.ttft_worst_ms >= SLOW_TTFT_MS);
+        }
+        if item.starts_with("dec ") {
+            return self.gauge.endpoint_window().is_some_and(|window| {
+                window
+                    .decode_worst_per_s
+                    .or(window.decode_avg_per_s)
+                    .is_some_and(|rate| rate <= SLOW_DECODE_PER_S)
+            });
+        }
+        if item.starts_with("bal ") {
+            return self.balance_is_low();
+        }
+        false
+    }
+
+    /// The cache average of the last minute, beside the spend readings. The
+    /// average is the steady behaviour; the worst share of the same minute
+    /// still marks the reading loud when it drops below nine tenths, so a cold
+    /// round is not averaged out of the warning. Nothing is shown before a
+    /// round reports its cache share.
     fn cache_item(&self) -> Option<String> {
-        let rate = self.gauge.peak_cache_rate()?;
-        Some(format!(
-            "cache {}{rate}%",
-            if rate < LOW_CACHE_SHARE { "!" } else { "" }
-        ))
+        let window = self.gauge.cache_window()?;
+        Some(format!("cache {}%", window.average))
     }
 
     /// The endpoint's readings as status-row items: `ttft 5.2s`, `dec 170/s`.
     /// The wait for the first token and the decode rate are the two numbers
-    /// that say the answer is slow before the clock on a round does, and both
-    /// carry `!` once they leave the band a healthy endpoint stays in.
+    /// that say the answer is slow before the clock on a round does. Their
+    /// alert band is read from the same one-minute worst sample by
+    /// [`App::item_is_loud`], while `telemetry` paints the same averages and
+    /// worst values beside them, so both surfaces agree on what is healthy.
     fn endpoint_items(&self) -> Vec<String> {
-        self.endpoint_peak_items()
-            .into_iter()
-            .map(|(label, value, loud)| format!("{label} {}{value}", if loud { "!" } else { "" }))
-            .collect()
-    }
-
-    /// The endpoint's worst readings inside the last minute as (label, value,
-    /// whether the value is past its band). The status row and the telemetry
-    /// board both paint these, so the threshold that turns a reading loud is
-    /// decided in one place.
-    pub(super) fn endpoint_peak_items(&self) -> Vec<(&'static str, String, bool)> {
-        let Some(peak) = self.gauge.endpoint_peak() else {
+        let Some(window) = self.gauge.endpoint_window() else {
             return Vec::new();
         };
-        let mut items = vec![(
-            "ttft",
-            format!("{:.1}s", f64::from(peak.ttft_ms) / 1000.0),
-            peak.ttft_ms >= SLOW_TTFT_MS,
+        let mut items = vec![format!(
+            "ttft {:.1}s",
+            f64::from(window.ttft_avg_ms) / 1000.0
         )];
-        if let Some(decode) = peak.decode_per_s {
-            items.push(("dec", format!("{decode}/s"), decode <= SLOW_DECODE_PER_S));
+        if let Some(decode) = window.decode_avg_per_s {
+            items.push(format!("dec {decode}/s"));
         }
         items
     }

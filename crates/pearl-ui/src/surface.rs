@@ -1,4 +1,4 @@
-//! surface --- one frame of the flow surface: the queue and its report, then
+//! surface --- one frame of the PEARL surface: the queue and its report, then
 //! a line for each thing the human is owed.
 //!
 //! Everything here is a pure function of the `App` and the frame: the event
@@ -74,8 +74,7 @@ pub(crate) fn draw_screen(app: &App, frame: &mut ratatui::Frame) {
     header.extend(s.iter().skip(4).cloned());
     header.extend(meter_items);
     let head = header_row(&header, money.as_deref(), inner);
-    let over = app.gauge.peak_prompt_tokens() > app.settings.fold_at();
-    let head_line = styled_header(&head, &app.flash, over);
+    let head_line = styled_header(&head, &app.flash, |item| app.item_is_loud(item));
     frame.render_widget(
         Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
             paint::paragraph_line(buf, area, &head_line, ratatui::style::Style::default());
@@ -238,23 +237,16 @@ fn lit(frame: &mut ratatui::Frame, text: String, at: Rect) {
 /// columns beforehand: a row that keeps `ctx` and `plain` is a row that still
 /// says everything a hand needs, and one that does not is not.
 fn header_row(header: &[String], money: Option<&str>, width: usize) -> String {
-    let folded = header
-        .iter()
-        .find(|item| item.starts_with("folded "))
-        .cloned();
     let mem = header.iter().find(|item| item.starts_with("mem ")).cloned();
     let head: Vec<String> = header
         .iter()
-        .filter(|item| !item.starts_with("folded ") && !item.starts_with("mem "))
+        .filter(|item| !item.starts_with("mem "))
         .cloned()
         .collect();
     let sep = pearl_core::FIELD_SEP;
     let mut readings: Vec<String> = Vec::new();
     if let Some(mem) = &mem {
         readings.push(mem.clone());
-    }
-    if let Some(count) = &folded {
-        readings.push(count.clone());
     }
     let join = |parts: &[String]| -> String {
         parts
@@ -296,9 +288,8 @@ fn header_row(header: &[String], money: Option<&str>, width: usize) -> String {
     if !readings.is_empty() {
         candidates.push(readings.clone());
     }
-    if let (Some(folded), Some(_)) = (&folded, &mem) {
-        candidates.push(vec![folded.clone()]);
-        candidates.push(vec![mem.clone().unwrap_or_default()]);
+    if let Some(mem) = &mem {
+        candidates.push(vec![mem.clone()]);
     }
     for parts in candidates {
         let row = with(&join(&parts));
@@ -396,7 +387,11 @@ pub fn cell_style(
 /// the money stand out; separators, paths and key hints stay quiet. The text
 /// is untouched -- a story that reads the row sees the same words it did --
 /// only the weight and the hue move.
-fn styled_header(text: &str, flash: &pearl_tui::Flash, over: bool) -> Line<'static> {
+fn styled_header(
+    text: &str,
+    flash: &pearl_tui::Flash,
+    item_is_loud: impl Fn(&str) -> bool,
+) -> Line<'static> {
     let sep = pearl_core::FIELD_SEP;
     let mut spans: Vec<Span<'static>> = Vec::new();
     for (i, item) in text.split(sep).enumerate() {
@@ -405,15 +400,10 @@ fn styled_header(text: &str, flash: &pearl_tui::Flash, over: bool) -> Line<'stat
         }
         // A label and its reading are one item; the reading is what a band
         // can leave, so the label keeps its plain weight and only the number
-        // is painted. `bal !` and `bal ~!` are a low balance, `cache !` is a
-        // minute billed mostly fresh, and `ttft !` / `dec !` are an endpoint
-        // answering slowly; all are warnings, not failures.
-        let low = item.starts_with("bal !")
-            || item.starts_with("bal ~!")
-            || item.starts_with("cache !")
-            || item.starts_with("ttft !")
-            || item.starts_with("dec !");
-        let loud = low || over_mem(item) || at_ceiling(item) || unbounded(item);
+        // is painted. The bands -- a low balance, a cold cache minute, a slow
+        // endpoint, a full context window -- are read from state rather than
+        // spelled with a glyph; `alert` is the warning.
+        let loud = item_is_loud(item) || over_mem(item) || at_ceiling(item) || unbounded(item);
         let base = if i == 0 {
             style::cursor()
         } else if i == 1
@@ -427,7 +417,6 @@ fn styled_header(text: &str, flash: &pearl_tui::Flash, over: bool) -> Line<'stat
             || item.starts_with("sandbox:")
             || item.starts_with("net:")
             || item.starts_with("scope")
-            || item.starts_with("folded ")
         {
             style::dim()
         } else {
@@ -435,16 +424,11 @@ fn styled_header(text: &str, flash: &pearl_tui::Flash, over: bool) -> Line<'stat
         };
         let flashing = (item.contains("(m|M)") && flash.is_active("model"))
             || (item.contains("(e)") && flash.is_active("effort"))
-            || (item.ends_with("(A)") && flash.is_active("flow"))
-            || (item.contains("(w)") && flash.is_active("window"))
-            || (item.contains("(t)") && flash.is_active("ttl"))
             || (item.ends_with("(\\)") && flash.is_active("keys"));
         if flashing {
             spans.push(Span::styled(item.to_string(), style::marked()));
         } else if loud {
             push_loud(&mut spans, item);
-        } else if over && item.contains("(w)") {
-            push_over_window(&mut spans, item, base);
         } else {
             push_hint(&mut spans, item, base);
         }
@@ -452,9 +436,6 @@ fn styled_header(text: &str, flash: &pearl_tui::Flash, over: bool) -> Line<'stat
     Line::from(spans)
 }
 
-/// The key hint at the end of a reading (`(m|M)`, `(w)`, `(\)`) is
-/// furniture: the value is what the eye reads, the parenthesis is what the
-/// hand reaches for.
 /// Whether a `mem` item has left the band, in megabytes: the number the item
 /// says after its label, read the same way the status row spells it.
 fn over_mem(item: &str) -> bool {
@@ -482,44 +463,16 @@ fn unbounded(item: &str) -> bool {
     hint.is_none() && reading == "full-access"
 }
 
-/// The window reading once the request has gone past the point the history
-/// folds at: the numerator is the one figure that says so, so it carries
-/// `alert` while the window and the share stay as quiet as they were.
-fn push_over_window(spans: &mut Vec<Span<'static>>, item: &str, base: ratatui::style::Style) {
-    let (reading, hint) = pearl_tui::style::split_hint(item);
-    let (fill, rest) = match reading.split_once('/') {
-        Some((fill, rest)) => (fill, format!("/{rest}")),
-        None => (reading, String::new()),
-    };
-    spans.push(Span::styled(fill.to_string(), style::alert()));
-    if !rest.is_empty() {
-        spans.push(Span::styled(rest, base));
-    }
-    if let Some(hint) = hint {
-        spans.push(Span::styled(hint.to_string(), style::dim()));
-    }
-}
-
-/// A knob set to its ceiling: reasoning effort at `max`, the context window at
-/// the ladder's top, or the TTL or lane count at its maximum. The ceiling is
-/// the most costly setting the knob takes, so the reading carries `alert` the
-/// way a balance or cache share past its band does.
+/// A knob set to its ceiling: reasoning effort at `max` or the lane count at
+/// its maximum. The ceiling is the most costly setting the knob takes, so the
+/// reading carries `alert` the way a balance or cache share past its band does.
 fn at_ceiling(item: &str) -> bool {
-    let (reading, hint) = pearl_tui::style::split_hint(item);
+    let (reading, _) = pearl_tui::style::split_hint(item);
     if reading == "max" || reading.starts_with("max ") {
         return true;
     }
-    if let Some(value) = reading.strip_prefix("ttl ") {
-        return value.trim().parse::<usize>() == Ok(pearl_settings::MAX_TTL);
-    }
     if let Some(value) = reading.strip_prefix("lanes ") {
         return value.trim().parse::<usize>() == Ok(pearl_settings::MAX_LANES);
-    }
-    if hint == Some("(w)")
-        && let Some((_, window)) = reading.split_once('/')
-    {
-        let digits: String = window.chars().take_while(|c| c.is_ascii_digit()).collect();
-        return digits.parse::<u32>() == Ok(pearl_settings::MAX_WINDOW / 1000);
     }
     false
 }
@@ -538,7 +491,7 @@ fn push_loud(spans: &mut Vec<Span<'static>>, item: &str) {
             if label == "bal"
                 || label == "mem"
                 || label == "cache"
-                || label == "ttl"
+                || label == "ctx"
                 || label == "lanes"
                 || label == "ttft"
                 || label == "dec" =>
@@ -551,7 +504,6 @@ fn push_loud(spans: &mut Vec<Span<'static>>, item: &str) {
         spans.push(Span::styled(reading.to_string(), alert));
     } else {
         spans.push(Span::styled(format!("{label} "), style::strong()));
-        let value = value.trim_start_matches(['!', '~']);
         let countdown = (label == "bal")
             .then(|| value.rsplit_once(' '))
             .flatten()
@@ -577,6 +529,9 @@ fn is_countdown(token: &str) -> bool {
             .is_some_and(|secs| !secs.is_empty() && secs.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// The key hint at the end of a reading (`(m|M)`, `(N)`, `(\\)`) is
+/// furniture: the value is what the eye reads, the parenthesis is what the
+/// hand reaches for.
 fn push_hint(spans: &mut Vec<Span<'static>>, item: &str, base: ratatui::style::Style) {
     if let Some(at) = item.rfind('(')
         && item.ends_with(')')
@@ -639,7 +594,7 @@ fn draw_picker(app: &App, at: usize, frame: &mut ratatui::Frame, area: Rect) {
             Some(_) => "address",
             None => "new address",
         },
-        Pick::Oneshot => "oneshot · aggressive (fixed)",
+        Pick::Oneshot => "oneshot",
     };
     let hint = match app.pick_kind {
         Pick::Model => format!("{motion} move  ⏎/1-9 pick  a add  e edit  d drop"),
@@ -1509,7 +1464,7 @@ mod tests {
 
     #[test]
     fn a_low_balance_alerts_only_the_money() {
-        let spans = painted("bal !¥4.8 280s");
+        let spans = painted("bal ¥4.8 280s");
         assert_eq!(
             spans,
             vec![
@@ -1521,13 +1476,13 @@ mod tests {
     }
 
     #[test]
-    fn a_stale_low_balance_keeps_the_countdown_strong_beside_a_due_mark() {
-        let spans = painted("bal ~!¥4.8 due");
+    fn a_stale_low_balance_keeps_its_tilde_and_countdown_beside_alert_money() {
+        let spans = painted("bal ~¥4.8 due");
         assert_eq!(
             spans,
             vec![
                 ("bal ".to_string(), style::strong()),
-                ("¥4.8".to_string(), style::alert()),
+                ("~¥4.8".to_string(), style::alert()),
                 (" due".to_string(), style::strong()),
             ]
         );
@@ -1535,7 +1490,7 @@ mod tests {
 
     #[test]
     fn a_money_unit_with_a_space_stays_with_the_alert_money() {
-        let spans = painted("bal !7.5 SGD 280s");
+        let spans = painted("bal 7.5 SGD 280s");
         assert_eq!(
             spans,
             vec![
@@ -1543,6 +1498,31 @@ mod tests {
                 ("7.5 SGD".to_string(), style::alert()),
                 (" 280s".to_string(), style::strong()),
             ]
+        );
+    }
+
+    #[test]
+    fn a_low_balance_with_a_countdown_reaches_the_alert_style_through_the_header() {
+        let text = format!("model(m|M){}bal 6.7 280s", pearl_core::FIELD_SEP);
+        let line = styled_header(&text, &pearl_tui::Flash::default(), |item| {
+            item.starts_with("bal ")
+        });
+        let spans: Vec<(String, ratatui::style::Style)> = line
+            .spans
+            .into_iter()
+            .map(|span| (span.content.into_owned(), span.style))
+            .collect();
+        assert!(
+            spans
+                .iter()
+                .any(|(text, style)| text == "6.7" && *style == style::alert()),
+            "the alert money was not painted: {spans:?}"
+        );
+        assert!(
+            spans
+                .iter()
+                .all(|(text, _)| text != "6.7!" && text != "!6.7"),
+            "a glyph survived in the painted reading: {spans:?}"
         );
     }
 
@@ -1570,7 +1550,7 @@ mod tests {
 
     #[test]
     fn a_low_cache_share_alerts_only_the_percentage() {
-        let spans = painted("cache !87%");
+        let spans = painted("cache 87%");
         assert_eq!(
             spans,
             vec![
@@ -1582,7 +1562,7 @@ mod tests {
 
     #[test]
     fn a_slow_first_token_alerts_only_the_reading() {
-        let spans = painted("ttft !5.2s");
+        let spans = painted("ttft 5.2s");
         assert_eq!(
             spans,
             vec![
@@ -1594,7 +1574,7 @@ mod tests {
 
     #[test]
     fn a_slow_decode_rate_alerts_only_the_reading() {
-        let spans = painted("dec !150/s");
+        let spans = painted("dec 150/s");
         assert_eq!(
             spans,
             vec![

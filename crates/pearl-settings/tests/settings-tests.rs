@@ -52,55 +52,47 @@ fn given_a_settings_line_when_the_effort_is_named_then_it_changes() {
 }
 
 #[rstest]
-fn given_a_settings_line_when_the_window_is_named_then_the_threshold_moves_with_it() {
+fn given_the_model_when_the_context_window_is_read_then_the_model_decides_it() {
     let settings = Settings::new("m");
-    let before = settings.fold_at();
-    settings.apply("window 64000").unwrap();
-    assert_eq!(settings.window(), 64_000);
-    assert_eq!(
-        settings.fold_at(),
-        before / 2,
-        "the fold point kept its fraction of the window"
-    );
-}
-
-/// The context threshold is one product decision: three eighths of the window.
-/// The window is the only size the human sets, so there is no trigger or
-/// separate budget that can disagree with it.
-#[rstest]
-fn given_the_defaults_when_the_fold_point_is_read_then_it_is_three_eighths_of_the_window() {
-    let settings = Settings::new("m");
-    assert_eq!(pearl_settings::DEFAULT_WINDOW, 128_000);
-    assert_eq!(settings.window(), pearl_settings::DEFAULT_WINDOW);
-    assert_eq!(settings.fold_at(), 48_000);
+    assert_eq!(settings.context_window(), 128_000);
+    assert_eq!(settings.context_budget().compress_at, 108_000);
+    settings.set_model("deepseek-flash");
+    assert_eq!(settings.context_window(), 1_000_000);
+    settings.set_model("gpt-6-astra");
+    assert_eq!(settings.context_window(), 272_000);
+    assert_eq!(settings.context_budget().compress_at, 244_800);
 }
 
 #[rstest]
-fn given_the_trigger_or_budget_when_it_is_named_then_it_says_the_ratio_is_fixed() {
+fn given_a_window_line_when_it_is_applied_then_it_is_refused_because_the_model_decides() {
     let settings = Settings::new("m");
-    for line in ["trigger 0.5", "trigger 2", "budget 32000"] {
+    let err = settings.apply("window 64000").unwrap_err();
+    assert!(err.contains("model"), "{err}");
+    assert_eq!(settings.context_window(), 128_000);
+}
+
+#[rstest]
+fn given_the_trigger_budget_ttl_or_mode_when_it_is_named_then_it_says_the_loop_is_fixed() {
+    let settings = Settings::new("m");
+    for line in [
+        "trigger 0.5",
+        "trigger 2",
+        "budget 32000",
+        "ttl 16",
+        "mode aggressive",
+    ] {
         let err = settings.apply(line).unwrap_err();
-        assert!(err.contains("3/8"), "{line}: {err}");
-        assert!(err.contains("window"), "{line}: {err}");
+        assert!(!err.is_empty(), "{line}: {err}");
     }
-    assert_eq!(settings.window(), 128_000);
-    assert_eq!(settings.fold_at(), 48_000);
+    assert_eq!(settings.context_window(), 128_000);
 }
 
 #[rstest]
-fn given_a_window_when_it_answers_then_it_names_the_fold_point() {
-    let settings = Settings::new("m");
-    let said = settings.apply("window 16000").unwrap();
-    assert!(said.contains("6000"), "{said}");
-    assert_eq!(settings.fold_at(), 6_000);
-}
-
-#[rstest]
-fn given_a_settings_when_it_is_described_then_the_fold_point_is_the_number_in_force() {
+fn given_a_settings_when_it_is_described_then_it_names_the_window() {
     let settings = Settings::new("m");
     let line = settings.describe();
     assert!(line.contains("window 128000"), "{line}");
-    assert!(line.contains("folds at 48000"), "{line}");
+    assert!(!line.contains("folds at"), "{line}");
 }
 
 #[rstest]
@@ -132,59 +124,6 @@ fn given_a_settings_when_it_is_described_then_the_line_names_what_is_in_force() 
 }
 
 #[rstest]
-fn given_defaults_when_ttl_is_read_then_two_results_ride_whole() {
-    let settings = Settings::new("m");
-    assert_eq!(pearl_settings::DEFAULT_TTL, 2);
-    assert_eq!(settings.ttl(), 2);
-    assert!(
-        settings.describe().contains("ttl 2"),
-        "{}",
-        settings.describe()
-    );
-}
-
-#[rstest]
-fn given_a_settings_line_when_ttl_is_named_then_it_changes_and_validates() {
-    let settings = Settings::new("m");
-    let said = settings.apply("ttl 8").unwrap();
-    assert_eq!(settings.ttl(), 8);
-    assert!(said.contains("8"), "{said}");
-    for bad in ["ttl 0", "ttl 65", "ttl wide", "ttl"] {
-        assert!(settings.apply(bad).is_err(), "{bad} was accepted");
-        assert_eq!(settings.ttl(), 8, "{bad} changed the ttl");
-    }
-}
-
-#[rstest]
-fn given_a_ttl_when_it_is_cycled_then_it_walks_the_ladder_and_wraps() {
-    let s = Settings::new("m");
-    let first = s.ttl();
-    s.cycle_ttl();
-    assert_ne!(s.ttl(), first);
-    let mut steps = 1;
-    while s.ttl() != first && steps < 32 {
-        s.cycle_ttl();
-        steps += 1;
-    }
-    assert_eq!(s.ttl(), first, "the ttl ladder did not wrap");
-    assert!(steps > 2, "the ladder stopped at {steps} steps");
-}
-
-#[rstest]
-fn given_a_ttl_when_saved_and_loaded_then_it_comes_back() {
-    let dir = tempfile::TempDir::new().unwrap();
-    let path = dir.path().join("config");
-    let s = Settings::new("deepseek-chat");
-    s.apply("ttl 16").unwrap();
-    s.save(&path).unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.lines().any(|l| l == "ttl 16"), "{text}");
-    let back = Settings::new("deepseek-chat");
-    back.load(&path).unwrap();
-    assert_eq!(back.ttl(), 16);
-}
-
-#[rstest]
 fn given_a_model_when_it_is_cycled_then_it_moves_to_the_next_and_wraps() {
     let s = Settings::new("deepseek-chat");
     s.apply("add - deepseek-reasoner").unwrap();
@@ -208,24 +147,6 @@ fn given_no_effort_when_it_is_cycled_then_it_steps_through_the_ladder_and_back_t
 }
 
 #[rstest]
-fn given_a_window_when_it_is_cycled_then_it_steps_through_the_ladder() {
-    let s = Settings::new("m");
-    let first = s.window();
-    s.cycle_window();
-    assert_ne!(s.window(), first);
-    let mut steps = 1;
-    while s.window() != first && steps < 32 {
-        s.cycle_window();
-        steps += 1;
-    }
-    assert_eq!(s.window(), first, "the window ladder did not wrap");
-    assert!(
-        steps > 4,
-        "the ladder stopped at {steps} steps: it cannot reach a large window"
-    );
-}
-
-#[rstest]
 fn given_a_model_off_the_ladder_when_it_is_cycled_then_it_joins_the_ladder() {
     let s = Settings::new("some-local-model");
     s.apply("add - another").unwrap();
@@ -241,11 +162,10 @@ fn given_no_config_file_when_it_is_loaded_then_the_defaults_stand() {
     assert_eq!(s.load(dir.path().join("absent")).unwrap(), 0);
     assert_eq!(s.model(), "deepseek-chat");
     assert_eq!(
-        s.window(),
+        s.context_window(),
         128_000,
-        "a launch with no config file must start at the 128k default"
+        "an unknown model starts from the conservative default"
     );
-    assert_eq!(s.fold_at(), 48_000);
 }
 
 #[rstest]
@@ -261,11 +181,10 @@ fn given_a_config_without_a_window_when_it_is_loaded_then_the_128k_default_stand
     s.load(&path).unwrap();
     assert_eq!(s.model(), "deepseek-chat");
     assert_eq!(
-        s.window(),
+        s.context_window(),
         128_000,
-        "a config that never named a window must not change the context default"
+        "a config line cannot change the model's window"
     );
-    assert_eq!(s.fold_at(), 48_000);
 }
 
 #[rstest]
@@ -279,8 +198,8 @@ fn given_a_saved_config_when_it_is_read_as_text_then_it_is_the_same_language_as_
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.lines().any(|l| l == "effort low"), "{text}");
     assert!(
-        text.lines().any(|l| l == "window 128000"),
-        "a config written before the window was set must name the 128k default: {text}"
+        !text.lines().any(|l| l.starts_with("window ")),
+        "the context window is a model fact, not a saved knob: {text}"
     );
 }
 
@@ -311,38 +230,17 @@ fn given_a_chosen_keyboard_when_the_defaults_are_saved_and_loaded_then_it_return
 }
 
 #[rstest]
-fn given_the_window_when_it_is_saved_and_loaded_then_the_fold_point_comes_back() {
+fn given_a_window_line_in_a_legacy_config_when_it_is_loaded_then_it_is_ignored() {
     let dir = tempfile::TempDir::new().unwrap();
     let path = dir.path().join("config");
+    std::fs::write(
+        &path,
+        "window 64000\ntrigger 0.875\nbudget 32000\nmode aggressive\nttl 16\noneshot ttl 8\n",
+    )
+    .unwrap();
     let s = Settings::new("deepseek-chat");
-    s.apply("window 32000").unwrap();
-    s.save(&path).unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    assert!(
-        !text
-            .lines()
-            .any(|l| l.starts_with("trigger ") || l.starts_with("budget ")),
-        "a second context knob leaked into the config: {text}"
-    );
-    let back = Settings::new("deepseek-chat");
-    back.load(&path).unwrap();
-    assert_eq!(back.window(), 32_000);
-    assert_eq!(
-        back.fold_at(),
-        12_000,
-        "the point is three eighths of the window"
-    );
-}
-
-#[rstest]
-fn given_a_legacy_config_with_trigger_and_budget_when_it_is_loaded_then_only_the_window_is_taken() {
-    let dir = tempfile::TempDir::new().unwrap();
-    let path = dir.path().join("config");
-    std::fs::write(&path, "window 64000\ntrigger 0.875\nbudget 32000\n").unwrap();
-    let s = Settings::new("deepseek-chat");
-    assert_eq!(s.load(&path).unwrap(), 1);
-    assert_eq!(s.window(), 64_000);
-    assert_eq!(s.fold_at(), 24_000);
+    assert_eq!(s.load(&path).unwrap(), 0);
+    assert_eq!(s.context_window(), 128_000);
 }
 
 #[rstest]
@@ -372,39 +270,17 @@ fn given_an_unknown_endpoint_when_models_are_offered_then_the_chosen_one_is_left
     );
 }
 
-#[test]
-fn given_the_window_ladder_when_it_is_walked_then_it_reaches_the_windows_models_actually_have() {
-    let s = Settings::new("m");
-    let mut seen = vec![s.window()];
-    for _ in 0..16 {
-        s.cycle_window();
-        if seen.contains(&s.window()) {
-            break;
-        }
-        seen.push(s.window());
-    }
-    assert!(
-        seen.contains(&200_000),
-        "no 200k step for a Claude-sized window: {seen:?}"
-    );
-    assert!(
-        seen.contains(&1_000_000),
-        "no million step for a Gemini-sized window: {seen:?}"
-    );
-}
-
 #[rstest]
-fn given_cautious_mode_when_saved_and_loaded_it_survives() {
-    let dir = tempfile::TempDir::new().unwrap();
-    let path = dir.path().join("config");
+fn given_a_removed_flow_mode_when_it_is_applied_then_it_is_refused() {
     let s = Settings::new("deepseek-flash");
-    assert_eq!(s.flow(), pearl_settings::Flow::Cautious);
-    s.apply("mode aggressive").unwrap();
-    assert_eq!(s.flow(), pearl_settings::Flow::Aggressive);
-    s.save(&path).unwrap();
-    let loaded = Settings::new("deepseek-flash");
-    loaded.load(&path).unwrap();
-    assert_eq!(loaded.flow(), pearl_settings::Flow::Aggressive);
+    for line in [
+        "mode aggressive",
+        "mode cautious",
+        "ttl 16",
+        "flow aggressive",
+    ] {
+        assert!(s.apply(line).is_err(), "{line} was accepted");
+    }
 }
 
 #[rstest]
@@ -471,7 +347,9 @@ fn given_a_fresh_settings_when_oneshot_is_read_then_every_ceiling_is_infinity() 
     assert!(said.contains("rounds ∞"), "{said}");
     assert!(said.contains("tokens ∞"), "{said}");
     assert!(said.contains("spend ∞"), "{said}");
-    assert!(said.contains("aggressive"), "{said}");
+    assert!(!said.contains("window"), "{said}");
+    assert!(!said.contains("aggressive"), "{said}");
+    assert!(!said.contains("ttl"), "{said}");
     assert!(!said.contains("lanes"), "{said}");
 }
 
@@ -548,7 +426,7 @@ fn given_a_oneshot_setting_when_it_is_saved_and_loaded_then_it_comes_back() {
     let dir = tempfile::TempDir::new().unwrap();
     let path = dir.path().join("config");
     let s = Settings::new("deepseek-chat");
-    s.apply("oneshot window 64000").unwrap();
+    assert!(s.apply("oneshot window 64000").is_err());
     s.apply("oneshot rounds 9").unwrap();
     s.apply("oneshot tokens 123456").unwrap();
     s.apply("oneshot spend 1.25 USD").unwrap();
@@ -562,5 +440,8 @@ fn given_a_oneshot_setting_when_it_is_saved_and_loaded_then_it_comes_back() {
     assert_eq!(back.oneshot_tokens(), Some(123_456));
     assert_eq!(back.oneshot_spend(), Some(1_250_000_000));
     assert_eq!(back.oneshot_spend_unit().as_deref(), Some("USD"));
-    assert_eq!(back.oneshot().window, Some(64_000));
+    assert!(
+        !text.lines().any(|l| l.starts_with("oneshot window ")),
+        "{text}"
+    );
 }

@@ -1,10 +1,10 @@
 //! settings --- the knobs the human may set while the work runs.
 //!
-//! A knob that only works before launch is not a knob: the model is wrong, the
-//! thinking is too shallow, the window folds too late, and the human notices
-//! mid-task. Settings is a handle like the queue -- the surface and the runner
-//! hold the same one, so an edit is felt by the next request rather than by the
-//! next process.
+//! A knob that only works before launch is not a knob: the model is wrong and
+//! the thinking is too shallow, and the human notices mid-task. The context
+//! window is not a knob at all: it is a fact about the chosen model. Settings
+//! is a handle like the queue -- the surface and the runner hold the same one,
+//! so an edit is felt by the next request rather than by the next process.
 
 use std::collections::BTreeMap;
 use std::sync::MutexGuard;
@@ -12,20 +12,9 @@ use std::sync::MutexGuard;
 use pearl_runtime::Shared;
 
 use crate::catalog::{Candidate, complete_endpoint, protocol_complaint};
+use pearl_context::{ContextBudget, context_window};
 
 pub use pearl_provider::Effort;
-
-/// The context window a launch uses when no config or prompt has named one:
-/// 128k, with the fixed three-eighths fold point at 48k. A file that omits
-/// `window` leaves this default in force; an explicit `window` line still
-/// overrides it.
-pub const DEFAULT_WINDOW: u32 = 128_000;
-
-/// How many of the newest tool results a request carries whole before the
-/// older ones fold to stubs. Two keeps the work in hand at half the tail a
-/// request re-sends every round; a result the model needs again is asked for
-/// by its handle rather than kept on the wire.
-pub const DEFAULT_TTL: usize = 2;
 
 /// How many work lines one launch drives at once. Two keeps the shared
 /// endpoint's prefix cache warm; more lines multiply the context each round
@@ -37,31 +26,21 @@ pub const DEFAULT_LANES: usize = 2;
 /// or raising the lane count in the status bar takes effect without a restart.
 pub const MAX_LANES: usize = 8;
 
-/// The most tool results kept whole. The clamp and the status reading use the
-/// same ceiling, so a header at its maximum never disagrees with the setter.
-pub const MAX_TTL: usize = 64;
-
-/// The largest context window the window key walks, and the ceiling the
-/// header reads as a maximum.
-pub const MAX_WINDOW: u32 = 1_000_000;
-
 /// How a ceiling that is not there is written: the top rung of the round and
 /// spend ladders, and the default on both. A symbol rather than a huge number,
 /// because a number that means "never" is a number someone raises.
 pub const INFINITY: &str = "∞";
 
-/// A oneshot row's own readings. `None` on the four the status bar also has
-/// means "follow the bar" rather than a second copy that can drift from it;
-/// `None` on `rounds`, `tokens` and `spend` is `INFINITY`: no ceiling, which is
-/// what the row starts with.
+/// A oneshot row's own readings. `None` on `model` or `effort` follows the
+/// status bar rather than keeping a second copy that can drift from it; `None`
+/// on `rounds`, `tokens` and `spend` is `INFINITY`: no ceiling, which is what
+/// the row starts with.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Oneshot {
     /// A model id from the candidate list; `None` follows the chosen one.
     pub model: Option<String>,
     /// A rung; `None` follows the status bar's effort, auto included.
     pub effort: Option<Effort>,
-    pub window: Option<u32>,
-    pub ttl: Option<usize>,
     /// The round ceiling; `None` is `INFINITY`.
     pub rounds: Option<usize>,
     /// The uplink fresh-token ceiling (cache reads excluded); `None` is
@@ -180,18 +159,9 @@ struct Knobs {
     candidates: Vec<Candidate>,
     chosen: usize,
     effort: Option<Effort>,
-    /// The model's context window. It is the only context-size knob: the
-    /// context folds at a fixed three eighths of it, so there is one number in
-    /// force and no second budget to keep in agreement.
-    window: u32,
-    /// The tool-result TTL: how many of the newest tool outputs ride whole.
-    /// Older ones fold to stubs, so a smaller value makes the cached prefix
-    /// shorter while a larger one keeps more of the work in hand.
-    ttl: usize,
     /// How many work lines may be in flight at once.
     lanes: usize,
     keys: Keys,
-    flow: Flow,
     /// A dialect the human stated, overriding the house's. None means read it
     /// off the endpoint, which is right until the endpoint proves otherwise.
     dialect: Option<crate::dialect::Dialect>,
@@ -208,37 +178,6 @@ struct Knobs {
     /// is bounded by, kept apart from the knobs the status bar shows so an
     /// edit there does not silently rewrite a oneshot.
     oneshot: Oneshot,
-}
-
-/// How much automation and rope the loop gets.
-///
-/// Cautious is the default: half the round budget and no automatic line
-/// changes. A launch that has not said otherwise keeps the rows it was given
-/// and hands moves back as offers, because an aggressive launch spends its
-/// budget opening rows and lines nobody asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Flow {
-    /// Long autonomous runs, automatic line routing/forking.
-    Aggressive,
-    /// Default: narrower round budgets and no automatic line changes.
-    #[default]
-    Cautious,
-}
-
-impl Flow {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Flow::Aggressive => "aggressive",
-            Flow::Cautious => "cautious",
-        }
-    }
-    pub fn parse(s: &str) -> Option<Self> {
-        match s.trim() {
-            "aggressive" | "auto" => Some(Flow::Aggressive),
-            "cautious" | "careful" => Some(Flow::Cautious),
-            _ => None,
-        }
-    }
 }
 
 /// How the human moves. A style owns motion; the product's actions keep their
@@ -283,20 +222,17 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Defaults for a DeepSeek-shaped endpoint: its chat model, no effort
-    /// preference, and a 128k window. The context folds at three eighths of
-    /// the window, so the default fold point is 48k.
+    /// Defaults for a DeepSeek-shaped endpoint: its chat model and no effort
+    /// preference. The context window is a fact about the chosen model, never
+    /// a knob the human sets.
     pub fn new(model: impl Into<String>) -> Self {
         Self {
             knobs: Shared::new(Knobs {
                 candidates: vec![Candidate::new("", model.into())],
                 chosen: 0,
                 effort: None,
-                window: DEFAULT_WINDOW,
-                ttl: DEFAULT_TTL,
                 lanes: DEFAULT_LANES,
                 keys: Keys::Plain,
-                flow: Flow::default(),
                 dialect: None,
                 launch_house: String::from("deepseek"),
                 refused: BTreeMap::new(),
@@ -307,23 +243,6 @@ impl Settings {
 
     fn knobs(&self) -> MutexGuard<'_, Knobs> {
         self.knobs.lock()
-    }
-
-    pub fn flow(&self) -> Flow {
-        self.knobs().flow
-    }
-
-    pub fn set_flow(&self, flow: Flow) {
-        self.knobs().flow = flow;
-    }
-
-    pub fn toggle_flow(&self) -> Flow {
-        let mut k = self.knobs();
-        k.flow = match k.flow {
-            Flow::Aggressive => Flow::Cautious,
-            Flow::Cautious => Flow::Aggressive,
-        };
-        k.flow
     }
 
     pub fn model(&self) -> String {
@@ -379,13 +298,28 @@ impl Settings {
         self.knobs().effort
     }
 
-    pub fn window(&self) -> u32 {
-        self.knobs().window
+    /// The context window of the model in force, resolved from the model id.
+    /// There is no setter: the window is a fact about the model, not a knob.
+    pub fn context_window(&self) -> u32 {
+        let k = self.knobs();
+        let model = &k.candidates[k.chosen].model;
+        context_window(&Self::house_locked(&k), model)
     }
 
-    /// How many newest tool results stay whole. The rest fold to stubs.
-    pub fn ttl(&self) -> usize {
-        self.knobs().ttl
+    /// The same fact for one model id, including a oneshot row's own model.
+    pub fn context_window_for(&self, model: &str) -> u32 {
+        context_window(&self.house(), model)
+    }
+
+    /// The fixed compression policy for the model in force: ninety percent,
+    /// with a twenty-thousand-token safety floor.
+    pub fn context_budget(&self) -> ContextBudget {
+        ContextBudget::for_window(self.context_window())
+    }
+
+    /// The same policy for one model id.
+    pub fn context_budget_for(&self, model: &str) -> ContextBudget {
+        ContextBudget::for_window(self.context_window_for(model))
     }
 
     /// How many work lines may run at once. The worker fleet is always
@@ -399,35 +333,13 @@ impl Settings {
         self.knobs().lanes = n.clamp(1, MAX_LANES);
     }
 
-    /// Where context work folds: a fixed three eighths of the model window.
-    /// The window is the only context-size knob the human sets; the ratio is
-    /// a product invariant, so there is no second number that can drift out of
-    /// agreement with it. This is the number every surface draws and every
-    /// limit is taken from: the fold mark, the room line, the page seam and
-    /// the overflow drop.
-    pub fn fold_at(&self) -> u32 {
-        Self::fold_point_of(&self.knobs())
-    }
-
-    /// Where context work folds for a window: three eighths of it. Exposed
-    /// so a row carrying its own window (a oneshot row) folds at the same
-    /// share of it without a second copy of the ratio.
-    pub fn fold_at_window(window: u32) -> u32 {
-        ((u64::from(window) * 3) / 8) as u32
-    }
-
-    /// The same, for a caller already holding the knobs.
-    fn fold_point_of(k: &Knobs) -> u32 {
-        Self::fold_at_window(k.window)
-    }
-
     /// Apply one line the human typed. Nothing changes unless the whole line
     /// parses, so a typo cannot leave half a configuration in force.
     pub fn apply(&self, line: &str) -> Result<String, String> {
         let words: Vec<&str> = line.split_whitespace().collect();
-        let key = *words.first().ok_or(
-            "nothing to set: models, model, effort, mode, window, ttl, lanes, keys, dialect",
-        )?;
+        let key = *words
+            .first()
+            .ok_or("nothing to set: models, model, effort, lanes, keys, dialect")?;
         match key {
             "models" => {
                 return Ok(self
@@ -477,11 +389,6 @@ impl Settings {
         let value = Self::one_value(&words)?;
         let mut k = self.knobs();
         match key {
-            "mode" => {
-                let flow = Flow::parse(value).ok_or("mode is aggressive or cautious")?;
-                k.flow = flow;
-                Ok(format!("mode {}", flow.as_str()))
-            }
             "model" => {
                 drop(k);
                 self.set_model(value);
@@ -523,24 +430,9 @@ impl Settings {
                 k.keys = Keys::parse(value).ok_or("keys is plain, vim or emacs")?;
                 Ok(format!("keys {value}"))
             }
-            "window" => {
-                let n: u32 = value.parse().map_err(|_| "window is a number of tokens")?;
-                if n < 1_000 {
-                    return Err(String::from("window is at least 1000 tokens"));
-                }
-                k.window = n;
-                Ok(format!("window {n}, folds at {}", Self::fold_point_of(&k)))
-            }
-            "ttl" => {
-                let n: usize = value
-                    .parse()
-                    .map_err(|_| "ttl is a number of tool results kept whole")?;
-                if !(1..=MAX_TTL).contains(&n) {
-                    return Err(format!("ttl keeps 1 to {MAX_TTL} tool results whole"));
-                }
-                k.ttl = n;
-                Ok(format!("ttl {n}"))
-            }
+            "window" => Err(String::from(
+                "window is a fact about the model, not a setting; choose a model instead",
+            )),
             "lanes" => {
                 let n: usize = value
                     .parse()
@@ -551,11 +443,11 @@ impl Settings {
                 k.lanes = n;
                 Ok(format!("lanes {n}"))
             }
-            "trigger" | "budget" => Err(String::from(
-                "context folds at 3/8 of the window; only window is settable",
+            "trigger" | "budget" | "ttl" | "mode" | "flow" => Err(String::from(
+                "there is no compression, window, budget, TTL or flow knob: normal rows and oneshot rows use their own fixed loops",
             )),
             other => Err(format!(
-                "no setting called {other}: models, add, remove, edit, choose, model, effort, refused, window, ttl, lanes, keys, dialect"
+                "no setting called {other}: models, add, remove, edit, choose, model, effort, refused, lanes, keys, dialect"
             )),
         }
     }
@@ -810,39 +702,6 @@ impl Settings {
         k.effort = ladder[(at + 1) % ladder.len()];
     }
 
-    /// The next context window on the ladder. The fold threshold rides along
-    /// as a share, so a smaller window folds sooner without a second edit.
-    pub fn cycle_window(&self) {
-        let ladder = Self::windows();
-        let mut k = self.knobs();
-        let at = ladder.iter().position(|w| *w == k.window);
-        k.window = match at {
-            Some(i) => ladder[(i + 1) % ladder.len()],
-            None => ladder[0],
-        };
-    }
-
-    /// The next tool-result TTL on the ladder. The fold line moves with it:
-    /// fewer whole results means the stubs start closer to the live work.
-    pub fn cycle_ttl(&self) {
-        let ladder = Self::ttls();
-        let mut k = self.knobs();
-        k.ttl = match ladder.iter().position(|n| *n == k.ttl) {
-            Some(i) => ladder[(i + 1) % ladder.len()],
-            None => ladder
-                .iter()
-                .copied()
-                .find(|n| *n > k.ttl)
-                .unwrap_or(ladder[0]),
-        };
-    }
-
-    /// The TTL steps the key walks. One list, so the cycle and any picker
-    /// cannot disagree about what the setting can be.
-    pub fn ttls() -> Vec<usize> {
-        vec![1, 2, 4, 8, 16, 32, MAX_TTL]
-    }
-
     /// The next live lane limit on the ladder.
     pub fn cycle_lanes(&self) {
         let ladder = Self::lane_counts();
@@ -856,21 +715,6 @@ impl Settings {
     /// The lane counts the key walks, from one line to the fleet's ceiling.
     pub fn lane_counts() -> Vec<usize> {
         vec![1, 2, 3, 4, 6, MAX_LANES]
-    }
-
-    /// The sizes the window key walks. One list, so the key that cycles and
-    /// the list that chooses cannot offer different sizes.
-    pub fn windows() -> Vec<u32> {
-        vec![
-            16_000,
-            32_000,
-            64_000,
-            DEFAULT_WINDOW,
-            200_000,
-            256_000,
-            400_000,
-            MAX_WINDOW,
-        ]
     }
 
     /// The keyboard the human moves with. Actions keep their letters in every
@@ -920,8 +764,6 @@ impl Settings {
             .clone()
             .unwrap_or_else(|| k.candidates[k.chosen].model.clone());
         let effort = o.effort.or(k.effort).map(Effort::as_str).unwrap_or("auto");
-        let window = o.window.unwrap_or(k.window);
-        let ttl = o.ttl.unwrap_or(k.ttl);
         let rounds = o
             .rounds
             .map(|n| n.to_string())
@@ -937,9 +779,7 @@ impl Settings {
             },
             None => String::from(INFINITY),
         };
-        format!(
-            "{model} | effort {effort} | aggressive | window {window} | ttl {ttl} | rounds {rounds} | tokens {tokens} | spend {spend}"
-        )
+        format!("{model} | effort {effort} | rounds {rounds} | tokens {tokens} | spend {spend}")
     }
 
     /// The oneshot readings a typed line sets, or the reason it refused.
@@ -993,30 +833,9 @@ impl Settings {
                 }
             }
             "window" => {
-                if follows(value) {
-                    o.window = None;
-                } else {
-                    let n: u32 = value.parse().map_err(|_| "window is a number of tokens")?;
-                    if n < 1_000 {
-                        return Err(String::from("window is at least 1000 tokens"));
-                    }
-                    o.window = Some(n);
-                }
-                format!("oneshot window {}", o.window.unwrap_or(k.window))
-            }
-            "ttl" => {
-                if follows(value) {
-                    o.ttl = None;
-                } else {
-                    let n: usize = value
-                        .parse()
-                        .map_err(|_| "ttl is a number of tool results kept whole")?;
-                    if !(1..=MAX_TTL).contains(&n) {
-                        return Err(format!("ttl keeps 1 to {MAX_TTL} tool results whole"));
-                    }
-                    o.ttl = Some(n);
-                }
-                format!("oneshot ttl {}", o.ttl.unwrap_or(k.ttl))
+                return Err(String::from(
+                    "window is a fact about the model, not a setting; choose a model instead",
+                ));
             }
             "rounds" => {
                 let n = parse_ceiling_count(value, "rounds")?
@@ -1063,7 +882,7 @@ impl Settings {
             }
             other => {
                 return Err(format!(
-                    "no oneshot setting called {other}: model, effort, window, ttl, rounds, tokens, spend"
+                    "no oneshot setting called {other}: model, effort, rounds, tokens, spend"
                 ));
             }
         };
@@ -1107,22 +926,13 @@ impl Settings {
                 lines.push(format!("refused {at} {}", rung.as_str()));
             }
         }
-        lines.push(format!("window {}", k.window));
-        lines.push(format!("ttl {}", k.ttl));
         lines.push(format!("lanes {}", k.lanes));
         lines.push(format!("keys {}", k.keys.as_str()));
-        lines.push(format!("mode {}", k.flow.as_str()));
         if let Some(m) = &k.oneshot.model {
             lines.push(format!("oneshot model {m}"));
         }
         if let Some(e) = k.oneshot.effort {
             lines.push(format!("oneshot effort {}", e.as_str()));
-        }
-        if let Some(w) = k.oneshot.window {
-            lines.push(format!("oneshot window {w}"));
-        }
-        if let Some(t) = k.oneshot.ttl {
-            lines.push(format!("oneshot ttl {t}"));
         }
         if let Some(r) = k.oneshot.rounds {
             lines.push(format!("oneshot rounds {r}"));
@@ -1161,10 +971,16 @@ impl Settings {
             .map(str::trim)
             .filter(|l| !l.is_empty() && !l.starts_with('#'))
         {
-            // Older configs carried a trigger fraction and a working budget.
-            // Both are gone: the fold point is fixed at three eighths of the
-            // window, so skip the old lines instead of making the file fail.
-            if line.starts_with("trigger ") || line.starts_with("budget ") {
+            // Older configs carried removed knobs. Skip their lines instead
+            // of making the file fail.
+            if line.starts_with("trigger ")
+                || line.starts_with("budget ")
+                || line.starts_with("mode ")
+                || line.starts_with("ttl ")
+                || line.starts_with("oneshot ttl ")
+                || line.starts_with("window ")
+                || line.starts_with("oneshot window ")
+            {
                 continue;
             }
             if line.starts_with("candidate ") && !listed {
@@ -1188,12 +1004,11 @@ impl Settings {
     pub fn describe(&self) -> String {
         let k = self.knobs();
         let effort = k.effort.map(Effort::as_str).unwrap_or("auto");
+        let model = &k.candidates[k.chosen].model;
         format!(
-            "{} | effort {effort} | window {} | folds at {} | ttl {} | lanes {}",
+            "{} | effort {effort} | window {} | lanes {}",
             k.candidates[k.chosen].label(),
-            k.window,
-            Self::fold_point_of(&k),
-            k.ttl,
+            context_window(&Self::house_locked(&k), model),
             k.lanes
         )
     }

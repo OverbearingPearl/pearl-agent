@@ -4254,23 +4254,36 @@ fn the_report_ends_on_a_rule_that_says_so_in_the_middle() {
 }
 
 #[rstest]
-fn pressing_t_walks_the_tool_result_ttl_and_the_header_shows_it() {
+fn the_header_shows_the_model_window_and_the_sticky_readings_without_ttl_or_flow() {
+    let app = App::new(Queue::new());
+    app.gauge.spent_with_cache(40_000, 38_000);
+    let drawn = screen(&app, 180, 24);
+    let head = drawn.lines().next().unwrap_or_default();
+    assert!(
+        head.contains("ctx 40k/1000k"),
+        "the fixed context window is missing: {head:?}"
+    );
+    assert!(
+        head.contains("cache 95%"),
+        "the cache average is missing: {head:?}"
+    );
+    assert!(
+        !head.contains("ttl "),
+        "a removed ttl reading remains: {head:?}"
+    );
+    assert!(
+        !head.contains("aggr"),
+        "a removed flow reading remains: {head:?}"
+    );
+}
+
+#[rstest]
+fn pressing_t_does_nothing_because_the_tool_result_ttl_is_gone() {
     let mut app = App::new(Queue::new());
-    let drawn = screen(&app, 160, 24);
-    let head = drawn.lines().next().unwrap_or_default();
-    assert!(
-        head.contains("ttl 2(t)"),
-        "the header did not name the tool-result ttl: {head:?}"
-    );
+    let before = screen(&app, 160, 24);
     app.handle_key(key(KeyCode::Char('t')));
-    assert_eq!(app.settings.ttl(), 4, "t did not step the ttl");
-    assert!(app.flash.is_active("ttl"), "the ttl reading did not flash");
-    let drawn = screen(&app, 160, 24);
-    let head = drawn.lines().next().unwrap_or_default();
-    assert!(
-        head.contains("ttl 4(t)"),
-        "the header did not follow the ttl: {head:?}"
-    );
+    let after = screen(&app, 160, 24);
+    assert_eq!(before, after, "t still changed a removed setting");
 }
 
 /// Put the cursor on a ceiling's own row on the oneshot page and press Enter,
@@ -4283,9 +4296,9 @@ fn open_oneshot_field(app: &mut App, field: pearl_ui::OneshotField) {
         app.handle_key(key(KeyCode::Char('o')));
     }
     let row = match field {
-        pearl_ui::OneshotField::Rounds => 4,
-        pearl_ui::OneshotField::Tokens => 5,
-        pearl_ui::OneshotField::Spend => 6,
+        pearl_ui::OneshotField::Rounds => 2,
+        pearl_ui::OneshotField::Tokens => 3,
+        pearl_ui::OneshotField::Spend => 4,
     };
     // Home lands on the first row without wrapping, so the walk to the
     // ceiling's row is the same however many rows the page carries.
@@ -4337,6 +4350,20 @@ fn oneshot_picker_offers_tokens_and_hides_spend_without_a_cost_reading() {
 }
 
 #[rstest]
+fn oneshot_picker_navigation_wraps_to_the_last_visible_row() {
+    let mut app = App::new(Queue::new());
+    app.handle_key(key(KeyCode::Char('o')));
+    let rows = app.picker_rows();
+    app.handle_key(key(KeyCode::Home));
+    app.handle_key(key(KeyCode::Up));
+    assert_eq!(
+        app.picker,
+        Some(rows.len() - 1),
+        "the picker count disagreed with the rows it drew: {rows:?}"
+    );
+}
+
+#[rstest]
 fn oneshot_picker_shows_spend_in_the_balance_unit_when_a_cost_reading_exists() {
     let mut app = App::new(Queue::new()).with_balance(
         "deepseek",
@@ -4352,7 +4379,7 @@ fn oneshot_picker_shows_spend_in_the_balance_unit_when_a_cost_reading_exists() {
     commit_oneshot_value(&mut app, pearl_ui::OneshotField::Spend, "12.5");
     assert_eq!(app.settings.oneshot_spend(), Some(12_500_000_000));
     assert_eq!(app.settings.oneshot_spend_unit().as_deref(), Some("CNY"));
-    assert_eq!(app.picker, Some(6), "the picker did not return to spend");
+    assert_eq!(app.picker, Some(4), "the picker did not return to spend");
     let rows = app.picker_rows();
     assert!(
         rows.iter().any(|row| row.contains("spend    ¥12.5")),
@@ -4364,9 +4391,9 @@ fn oneshot_picker_shows_spend_in_the_balance_unit_when_a_cost_reading_exists() {
 fn typing_an_infinity_ceiling_keeps_the_oneshot_page_open_under_the_prompt() {
     let mut app = App::new(Queue::new());
     app.handle_key(key(KeyCode::Char('o')));
-    // Row 5 is rounds: Enter on it opens the edit on its own row, not a draft
+    // Row 3 is rounds: Enter on it opens the edit on its own row, not a draft
     // and not the footer.
-    for _ in 0..4 {
+    for _ in 0..2 {
         app.handle_key(key(KeyCode::Down));
     }
     app.handle_key(key(KeyCode::Enter));
@@ -4420,7 +4447,7 @@ fn typing_an_infinity_ceiling_keeps_the_oneshot_page_open_under_the_prompt() {
     app.handle_key(key(KeyCode::Enter));
     assert_eq!(
         app.picker,
-        Some(4),
+        Some(2),
         "the page did not stay on the rounds row"
     );
     assert_eq!(app.settings.oneshot_rounds(), None);
@@ -4469,7 +4496,7 @@ fn oneshot_rounds_and_tokens_take_whole_numbers_and_zero_or_negative_is_infinity
     let mut app = App::new(Queue::new());
     commit_oneshot_value(&mut app, pearl_ui::OneshotField::Rounds, "12");
     assert_eq!(app.settings.oneshot_rounds(), Some(12));
-    assert_eq!(app.picker, Some(4), "the picker did not return to rounds");
+    assert_eq!(app.picker, Some(2), "the picker did not return to rounds");
 
     commit_oneshot_value(&mut app, pearl_ui::OneshotField::Rounds, "0");
     assert_eq!(app.settings.oneshot_rounds(), None);
@@ -4503,7 +4530,7 @@ fn oneshot_rounds_and_tokens_take_whole_numbers_and_zero_or_negative_is_infinity
         "a refused token ceiling opened a draft: {:?}",
         app.mode
     );
-    assert_eq!(app.picker, Some(5), "the page left the tokens row");
+    assert_eq!(app.picker, Some(3), "the page left the tokens row");
 }
 
 #[rstest]
@@ -4547,8 +4574,8 @@ fn oneshot_spend_row_takes_the_balance_unit_and_a_typed_one() {
 fn oneshot_picker_action_row_opens_the_oneshot_task_prompt() {
     let mut app = App::new(Queue::new());
     app.handle_key(key(KeyCode::Char('o')));
-    // No cost reading: six readings plus the action row, numbered 7.
-    app.handle_key(key(KeyCode::Char('7')));
+    // No cost reading: four readings plus the action row, numbered 5.
+    app.handle_key(key(KeyCode::Char('5')));
     assert!(
         app.picker.is_none(),
         "the action row did not close the picker"

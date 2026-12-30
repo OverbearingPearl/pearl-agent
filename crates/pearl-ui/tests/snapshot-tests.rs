@@ -145,8 +145,6 @@ fn given_a_oneshot_row_when_the_report_is_read_then_it_names_the_row_s_readings_
     let spec = Oneshot {
         model: Some("gpt-5-codex".into()),
         effort: None,
-        window: Some(200_000),
-        ttl: None,
         rounds: Some(12),
         tokens: None,
         spend: None,
@@ -164,8 +162,12 @@ fn given_a_oneshot_row_when_the_report_is_read_then_it_names_the_row_s_readings_
     let report = snapshot_text(&snapshot(&app, 120, 30), "report").unwrap();
 
     assert!(
-        report.contains("aggressive (fixed)"),
+        report.contains("settles in this row"),
         "the report does not say the row is a oneshot run:\n{report}"
+    );
+    assert!(
+        !report.contains("aggressive"),
+        "the removed flow label remains in the report:\n{report}"
     );
     assert!(
         report.contains("model   gpt-5-codex · this row"),
@@ -174,6 +176,10 @@ fn given_a_oneshot_row_when_the_report_is_read_then_it_names_the_row_s_readings_
     assert!(
         report.contains("· the status bar"),
         "the reading that follows the bar is not told apart from the row's own:\n{report}"
+    );
+    assert!(
+        report.contains("window  400000 · the model"),
+        "the report did not use the row model's own context window:\n{report}"
     );
     assert!(
         report.contains("rounds  12 · this row"),

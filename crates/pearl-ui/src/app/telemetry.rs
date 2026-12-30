@@ -7,6 +7,7 @@
 //! It is read-only, drawn from the same `Gauge` and `Queue` as the rest of the
 //! surface, and scrolls with the keyboard style the human chose.
 
+use super::status::{SLOW_DECODE_PER_S, SLOW_TTFT_MS};
 use super::*;
 use crate::style;
 use pearl_core::{Node, NodeState};
@@ -499,7 +500,7 @@ impl App {
             let left_w = (avail * 55 / 100).max(24);
             let right_w = avail.saturating_sub(left_w).max(24);
             let left = self.spend_card(&data, left_w.saturating_sub(4));
-            let right = self.flow_card(&data, right_w.saturating_sub(4));
+            let right = self.activity_card(&data, right_w.saturating_sub(4));
             out.extend(pair(&left, &right, left_w, right_w, gap));
             out.push(Line::raw(""));
 
@@ -518,7 +519,7 @@ impl App {
         } else {
             let cards = [
                 self.spend_card(&data, width.saturating_sub(4)),
-                self.flow_card(&data, width.saturating_sub(4)),
+                self.activity_card(&data, width.saturating_sub(4)),
                 self.context_card(&data, width.saturating_sub(4)),
                 self.model_card(&data, width.saturating_sub(4)),
                 self.queue_card(&data, width.saturating_sub(4)),
@@ -640,8 +641,8 @@ impl App {
         card
     }
 
-    fn flow_card(&self, data: &Board, inner: usize) -> Card {
-        let mut card = Card::new("Flow");
+    fn activity_card(&self, data: &Board, inner: usize) -> Card {
+        let mut card = Card::new("Activity");
         let avg = if data.total.rounds == 0 {
             0.0
         } else {
@@ -649,8 +650,8 @@ impl App {
         };
         let cache = self
             .gauge
-            .cache_rate()
-            .map(|rate| format!("{rate}%"))
+            .cache_window()
+            .map(|window| format!("{}%", window.average))
             .unwrap_or_else(|| String::from("—"));
         let timing = timing_summary(&data.charges);
         let ttft = timing
@@ -661,14 +662,15 @@ impl App {
             .tpot_ms
             .map(|ms| format!("{ms:.0}ms"))
             .unwrap_or_else(|| String::from("—"));
+        let budget = self.settings.context_budget();
+        let context = self.gauge.fill(budget.window);
         let metrics = [
             ("rounds", data.total.rounds.to_string()),
             ("avg round", format!("{avg:.0}ms")),
             ("ttft", ttft),
             ("tpot", tpot),
             ("cache", cache),
-            ("folds", data.total.folded.to_string()),
-            ("window full", data.total.window_full.to_string()),
+            ("context", context),
         ];
         if inner >= 38 {
             let half = inner.saturating_sub(2) / 2;
@@ -697,22 +699,34 @@ impl App {
                 card.push(kv_strong(label, value, 11));
             }
         }
-        // The endpoint's own state beside the averages above: the worst of
-        // the last minute, read through the same thresholds the status row
-        // uses, so a slowdown shows up as a change of state instead of a mean
-        // that drifts a point at a time.
-        let peaks = self.endpoint_peak_items();
-        if !peaks.is_empty() {
+        // The endpoint's own state beside the averages above: the average
+        // the status row shows and the worst sample of the last minute that
+        // drives its warning. The threshold is shared with the status row.
+        if let Some(window) = self.gauge.endpoint_window() {
             let mut spans: Vec<Span<'static>> =
                 vec![Span::styled(pad_right("last 1m", 11), style::dim())];
-            for (i, (label, value, loud)) in peaks.iter().enumerate() {
-                if i > 0 {
-                    spans.push(Span::raw("  "));
-                }
-                spans.push(Span::styled(format!("{label} "), style::dim()));
+            spans.push(Span::styled("ttft ", style::dim()));
+            spans.push(Span::styled(
+                format!(
+                    "{} (worst {})",
+                    duration_label(f64::from(window.ttft_avg_ms)),
+                    duration_label(f64::from(window.ttft_worst_ms))
+                ),
+                if window.ttft_worst_ms >= SLOW_TTFT_MS {
+                    style::alert()
+                } else {
+                    style::strong()
+                },
+            ));
+            if let Some(decode) = window.decode_avg_per_s {
+                spans.push(Span::raw("  "));
+                spans.push(Span::styled("dec ", style::dim()));
                 spans.push(Span::styled(
-                    value.clone(),
-                    if *loud {
+                    format!(
+                        "{decode}/s (worst {}/s)",
+                        window.decode_worst_per_s.unwrap_or(decode)
+                    ),
+                    if window.decode_worst_per_s.unwrap_or(decode) <= SLOW_DECODE_PER_S {
                         style::alert()
                     } else {
                         style::strong()
@@ -857,42 +871,51 @@ impl App {
 
     fn context_card(&self, data: &Board, inner: usize) -> Card {
         let mut card = Card::new("Context");
-        let window = self.settings.window();
-        let fold = self.settings.fold_at();
+        let budget = self.settings.context_budget();
+        let window = budget.window;
+        let threshold = budget.compress_at;
         let fill = self.gauge.peak_prompt_tokens();
         let bar_w = inner.clamp(10, 64);
-        let fill_cells = if window == 0 {
-            0
-        } else {
-            (u64::from(fill) * bar_w as u64 / u64::from(window)) as usize
-        }
-        .min(bar_w);
-        let fold_cell = if window == 0 {
-            0
-        } else {
-            (u64::from(fold) * bar_w as u64 / u64::from(window)) as usize
-        }
-        .min(bar_w.saturating_sub(1));
+        let fill_cells =
+            (u64::from(fill) * bar_w as u64 / u64::from(window.max(1))).min(bar_w as u64) as usize;
+        let threshold_cell = (u64::from(threshold) * bar_w as u64 / u64::from(window.max(1)))
+            .min(bar_w.saturating_sub(1) as u64) as usize;
         let mut bar: Vec<Span<'static>> = Vec::new();
         for i in 0..bar_w {
             if i < fill_cells {
-                bar.push(Span::styled("█", style::cursor()));
-            } else if i == fold_cell {
+                bar.push(Span::styled(
+                    "█",
+                    if budget.reached(fill) {
+                        style::alert()
+                    } else {
+                        style::cursor()
+                    },
+                ));
+            } else if i == threshold_cell {
                 bar.push(Span::styled("┊", style::asking()));
             } else {
                 bar.push(Span::styled("░", style::dim()));
             }
         }
         card.push(Line::from(bar));
-        let pct = if window == 0 {
-            0
-        } else {
-            u64::from(fill) * 100 / u64::from(window)
-        };
+        let pct = u64::from(fill) * 100 / u64::from(window.max(1));
         card.push(Line::from(vec![
             Span::styled(pad_right("window", 10), style::dim()),
-            Span::styled(self.gauge.fill_and_fold(window, fold), style::strong()),
-            Span::styled(format!(" {pct}% full"), style::dim()),
+            Span::styled(
+                self.gauge.fill(window),
+                if budget.reached(fill) {
+                    style::alert()
+                } else {
+                    style::strong()
+                },
+            ),
+            Span::styled(
+                format!(
+                    " {pct}% full  ·  compress at {}",
+                    pearl_cost::tokens(threshold)
+                ),
+                style::dim(),
+            ),
         ]));
         let prompt_total = self.gauge.prompt_total();
         let cache_hit = self.gauge.cache_hit();
@@ -961,14 +984,13 @@ impl App {
             format!("{dialect}  ·  effort {effort}"),
             label_w,
         ));
-        let window = self.settings.window();
-        let fold = self.settings.fold_at();
+        let budget = self.settings.context_budget();
         card.push(kv(
             "window",
             format!(
-                "{}  ·  fold {}",
-                self.gauge.fill_and_fold(window, fold).trim(),
-                self.gauge.fold_share(window, fold).trim()
+                "{}  ·  compress at {}",
+                self.gauge.fill(budget.window),
+                pearl_cost::tokens(budget.compress_at)
             ),
             label_w,
         ));

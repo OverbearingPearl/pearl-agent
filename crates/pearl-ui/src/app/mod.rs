@@ -30,6 +30,19 @@ const SPEND_SETTLE_MS: i64 = 500;
 /// ask parks the surface instead of ticking forever.
 const BALANCE_ASK_WINDOW_MS: i64 = 3_000;
 
+/// A balance below this many units of its own currency is drawn in `alert`.
+/// The comparison never converts: the vendor's number and its unit stay
+/// together, so the threshold means ten of whatever unit the house reports.
+const LOW_BALANCE: f64 = 10.0;
+
+fn balance_value_is_low(value: &str) -> bool {
+    value
+        .trim()
+        .replace(',', "")
+        .parse::<f64>()
+        .is_ok_and(|v| v < LOW_BALANCE)
+}
+
 /// One key, one row, one sentence. The bottom row and the key screen are two
 /// views of this table, so a key named in one is named in the other and a key
 /// whose job changes changes it in both. `row` is `None` when a contextual
@@ -429,8 +442,8 @@ const VERBS: &[Verb] = &[
         keys: "o",
         row: Some("o oneshot"),
         tail: false,
-        en: "a task that settles inside its own row: it opens no line and dispatches nothing but its merge back to the baseline; choose the model, effort, window, ttl, round ceiling, fresh-token ceiling and spend ceiling first (all ceilings start at ∞, flow is fixed aggressive), then write the task",
-        zh: "只在这一行里解决的任务：不开新行，除 merge 回 baseline 外不做任何 dispatch；先选模型、推理强度、上下文大小、ttl、round 上限、fresh token 上限与费用上限（默认均为 ∞，flow 固定 aggressive），再写任务",
+        en: "a task that settles inside its own row and runs the oneshot row's uninterrupted loop: it opens no line and dispatches nothing but its merge back to the baseline; choose the model, effort, round ceiling, fresh-token ceiling and spend ceiling first (all ceilings start at ∞), then write the task",
+        zh: "只在这一行里解决、按 oneshot 行不受干扰循环运行的任务：不开新行，除 merge 回 baseline 外不做任何 dispatch；先选模型、推理强度、round 上限、fresh token 上限与费用上限（默认均为 ∞），再写任务",
     },
     Verb {
         group: "start",
@@ -529,14 +542,6 @@ const VERBS: &[Verb] = &[
         zh: "从光标所在线 fork 一条编号兄弟 workline；在 `l` 外直接进入它的添加草稿，在 `l` 内则停在新线上，可用 `m` 移动或 `c` 复制当前行；runner 在首次运行时创建 worktree，UI 线程不做 git/IO",
     },
     Verb {
-        group: "set",
-        keys: "A",
-        row: None,
-        tail: false,
-        en: "toggle flow mode between cautious (the default: half the round budget) and aggressive (long autonomous runs)",
-        zh: "在 cautious（默认：轮次预算减半）与 aggressive（更长自主运行）之间切换",
-    },
-    Verb {
         group: "work",
         keys: "r",
         row: Some("r rewrite"),
@@ -618,22 +623,6 @@ const VERBS: &[Verb] = &[
     },
     Verb {
         group: "set",
-        keys: "w",
-        row: None,
-        tail: false,
-        en: "walk the context window sizes; a smaller window folds its history sooner",
-        zh: "在上下文窗口大小之间走；窗口越小，历史越早被压缩",
-    },
-    Verb {
-        group: "set",
-        keys: "t",
-        row: None,
-        tail: false,
-        en: "walk the tool-result ttl: how many newest tool outputs ride whole before older ones fold to stubs; Type `: ttl <n>` for 1 to 64",
-        zh: "切换工具结果 TTL：最新多少个工具输出完整保留，更早的折叠为摘要；输入 `: ttl <n>` 可设 1 到 64",
-    },
-    Verb {
-        group: "set",
         keys: "N",
         row: None,
         tail: false,
@@ -711,8 +700,8 @@ pub enum Pick {
     /// from what is already in use before an id is typed against it -- an
     /// endpoint is the half a human reuses.
     Endpoint(Option<usize>),
-    /// The oneshot page: the readings a oneshot row carries, with the flow it
-    /// is fixed to. Lanes are not a oneshot decision and have no row here.
+    /// The oneshot page: the readings a oneshot row carries. Lanes and the
+    /// context window are not oneshot decisions and have no row here.
     Oneshot,
 }
 
@@ -1423,7 +1412,7 @@ pub struct App {
     pub line_repos: Vec<(String, std::path::PathBuf)>,
     /// Which queued-row layout line groups are shown in.
     pub line_view: LineView,
-    /// Short-lived change flashes (new line, model, effort, flow).
+    /// Short-lived change flashes (new line, model, effort, lanes).
     pub flash: pearl_tui::Flash,
     /// Last visible position of the focused row, for a row removed elsewhere.
     cursor_at: Option<(NodeId, usize)>,
@@ -1976,14 +1965,6 @@ impl App {
     }
 
     fn balance_line(&self, state: &BalanceState, at: i64, now: i64) -> String {
-        const LOW_BALANCE: f64 = 10.0;
-        let warn = |value: &str| -> bool {
-            value
-                .trim()
-                .replace(',', "")
-                .parse::<f64>()
-                .is_ok_and(|v| v < LOW_BALANCE)
-        };
         let when = || -> String {
             let left = pearl_balance::TTL_MS - now.saturating_sub(at);
             if left > 0 {
@@ -1997,18 +1978,36 @@ impl App {
             BalanceState::Pending => String::from("bal …"),
             BalanceState::Failed => String::from("bal ?"),
             BalanceState::Ready(balance) => format!(
-                "bal {}{} {}",
-                if warn(&balance.value) { "!" } else { "" },
+                "bal {} {}",
                 pearl_price::money(&balance.value, &balance.unit),
                 when()
             ),
             BalanceState::Stale(balance) => format!(
-                "bal ~{}{} {}",
-                if warn(&balance.value) { "!" } else { "" },
+                "bal ~{} {}",
                 pearl_price::money(&balance.value, &balance.unit),
                 when()
             ),
         }
+    }
+
+    /// Whether the balance in force is below the low-balance line. Read from
+    /// the same slot/state the status item comes from, so the alert style and
+    /// the money can never disagree.
+    pub(super) fn balance_is_low(&self) -> bool {
+        let low = |state: &BalanceState| match state {
+            BalanceState::Ready(balance) | BalanceState::Stale(balance) => {
+                balance_value_is_low(&balance.value)
+            }
+            _ => false,
+        };
+        if let Some(slot) = &self.balance_slot {
+            if let Ok(guard) = slot.lock() {
+                if let Some((_, state, _)) = guard.as_ref() {
+                    return low(state);
+                }
+            }
+        }
+        self.balance.as_ref().is_some_and(low)
     }
 
     /// Spend in three spans, spoken only as money. Token counts already sit

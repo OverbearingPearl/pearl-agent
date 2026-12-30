@@ -461,7 +461,6 @@ impl App {
         let title = self.title_of(id);
         let outcome = self.queue.withdraw(id);
         if self.did("drop", outcome).is_some() {
-            self.gauge.forget(id);
             self.notice = Some(format!("dropped \"{title}\""));
         }
     }
@@ -524,28 +523,6 @@ impl App {
                 self.flash.flash("model");
             }
             KeyCode::Char('M') => self.open_picker(Pick::Model),
-            KeyCode::Char('w') => {
-                self.flash.flash("window");
-                let was = self.settings.window();
-                self.settings.cycle_window();
-                if self.settings.window() == was {
-                    self.notice = Some(format!(
-                        "window: nothing to step to -- the ladder is one size ({}); `window <n>` takes any size from 1000 tokens",
-                        self.settings.window()
-                    ));
-                }
-            }
-            KeyCode::Char('t') => {
-                self.flash.flash("ttl");
-                let was = self.settings.ttl();
-                self.settings.cycle_ttl();
-                if self.settings.ttl() == was {
-                    self.notice = Some(format!(
-                        "ttl: nothing to step to -- the ladder is one size ({}); `ttl <n>` takes 1 to 64",
-                        self.settings.ttl()
-                    ));
-                }
-            }
             KeyCode::Char('T') => self.toggle_thinking(),
             KeyCode::Char('N') => {
                 self.flash.flash("lanes");
@@ -586,11 +563,6 @@ impl App {
             KeyCode::Char('i') => self.prompt(InputKind::InsertNow),
             KeyCode::Char('o') => self.open_picker(Pick::Oneshot),
             KeyCode::Char('L') => self.create_line(),
-            KeyCode::Char('A') => {
-                let flow = self.settings.toggle_flow();
-                self.flash.flash("flow");
-                self.notice = Some(format!("mode {}", flow.as_str()));
-            }
             KeyCode::Char('l') => self.open_picker(Pick::Lines),
             KeyCode::Char('s') => {
                 if let Some(id) = self.target("steer") {

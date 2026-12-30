@@ -334,64 +334,70 @@ fn telemetry_is_contiguous_and_renders() {
             || !drawn.is_empty()
     );
 }
-/// Past the fold point the window's numerator is the one figure that says the
-/// request is over the line, so it is the one figure that carries `alert`.
-///
-/// What `alert` paints with is the theme's business -- a hue where there is
-/// colour, weight alone where there is not -- so the story finds the reading
-/// on the drawn row and asks what those cells look like: the numerator must
-/// carry `alert`, and the window and the share beside it must not.
+/// The context reading is fixed by the model: it shows the window and turns
+/// loud only once the fixed compression threshold is reached.
 #[rstest]
-fn the_window_numerator_warns_only_after_the_fold_point() {
-    let drawn = |tokens: u32| -> (
-        String,
-        Vec<(ratatui::style::Color, ratatui::style::Modifier)>,
-    ) {
-        let gauge = pearl_gauge::Gauge::new();
-        gauge.spent(tokens);
-        let app = App::new(Queue::new()).with_gauge(gauge);
-        let head = screen(&app, 120, 24)
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .to_string();
-        let cells = (0..120u16)
-            .map(|x| pearl_ui::cell_style(&app, 120, 24, (x, 0)))
-            .collect();
-        (head, cells)
-    };
-    let alert = pearl_ui::style::alert();
-    let looks_loud = |cell: (ratatui::style::Color, ratatui::style::Modifier)| {
-        cell.1.contains(ratatui::style::Modifier::BOLD) && alert.fg.is_none_or(|hue| cell.0 == hue)
-    };
-    // The reading is the numerator, the `/1000` window and the share after it;
-    // only the numerator may take the alert style.
-    let probe = |tokens: u32, label: &str| {
-        let (head, cells) = drawn(tokens);
-        let reading = format!("{}k/", tokens / 1000);
-        let at = head
-            .find(&reading)
-            .unwrap_or_else(|| panic!("{label}: no {reading} in {head:?}"));
-        // The wordmark is wide glyphs, so a character index is not a column.
-        let column = unicode_width::UnicodeWidthStr::width(&head[..at]);
-        let numerator = column..column + reading.len() - 1;
-        let beside = numerator.end..numerator.end + 8;
-        (cells, numerator, beside, head)
-    };
-    let (calm, under, _, head) = probe(10_000, "under the fold point");
-    assert!(
-        !calm[under.clone()].iter().any(|cell| looks_loud(*cell)),
-        "a reading under the point must stay quiet: {head:?}"
+fn the_context_reading_warns_only_after_the_compression_threshold() {
+    let gauge = pearl_gauge::Gauge::new();
+    gauge.spent(10_000);
+    let app = App::new(Queue::new()).with_gauge(gauge);
+    let ctx = app
+        .settings_items()
+        .into_iter()
+        .find(|item| item.starts_with("ctx "))
+        .expect("no context reading");
+    assert_eq!(
+        ctx, "ctx 10k/1000k",
+        "the window is the model's, not a knob"
     );
-    // The window default folds at 48k, so 50k is the first reading over it.
-    let (loud, over, beside, head) = probe(50_000, "past the fold point");
+    assert!(!app.item_is_loud("ctx 10k/1000k"));
+    let head = header_of(&app);
     assert!(
-        loud[over.clone()].iter().all(|cell| looks_loud(*cell)),
-        "the numerator past the fold point is not in alert: {head:?}"
+        !span_is_loud(&app, &head, "ctx 10k/1000k", "10k/1000k"),
+        "a quiet context reading took the alert style: {head:?}"
     );
+
+    let gauge = pearl_gauge::Gauge::new();
+    gauge.spent(950_000);
+    let app = App::new(Queue::new()).with_gauge(gauge);
+    let ctx = app
+        .settings_items()
+        .into_iter()
+        .find(|item| item.starts_with("ctx "))
+        .expect("no context reading");
+    assert_eq!(ctx, "ctx 950k/1000k", "past the threshold it must alert");
+    assert!(app.item_is_loud(&ctx), "the context band was not detected");
+    let head = header_of(&app);
     assert!(
-        !loud[beside].iter().any(|cell| looks_loud(*cell)),
-        "the window and the share must stay quiet beside a loud numerator: {head:?}"
+        span_is_loud(&app, &head, "ctx 950k/1000k", "950k/1000k"),
+        "the context reading past the threshold stayed quiet: {head:?}"
+    );
+}
+
+#[rstest]
+#[case("9.50", true)]
+#[case("10.00", false)]
+fn a_balance_below_ten_alerts_its_money_without_a_glyph(#[case] value: &str, #[case] loud: bool) {
+    let app = App::new(Queue::new()).with_balance(
+        "deepseek",
+        pearl_ui::BalanceState::Ready(pearl_balance::Balance::new("deepseek", value, "CNY")),
+        0,
+    );
+    let item = app
+        .settings_items()
+        .into_iter()
+        .find(|item| item.starts_with("bal "))
+        .expect("no balance reading");
+    assert!(
+        !item.contains('!'),
+        "the balance warning still carries a glyph: {item:?}"
+    );
+    let money = pearl_price::money(value, "CNY");
+    assert!(item.contains(&money), "the money is missing from {item:?}");
+    assert_eq!(
+        app.item_is_loud(&item),
+        loud,
+        "balance {value} alert mismatch for {item:?}"
     );
 }
 
@@ -499,12 +505,12 @@ mod ceiling {
     use pearl_gwt::gwt;
 
     gwt! {
-        given "a settings surface at the default effort, window, ttl and lanes"
+        given "a settings surface at the default effort, model window and lanes"
         when "the user looks at the header"
-        then "every knob reading stays quiet" {
+        then "every reading stays quiet" {
             let app = App::new(Queue::new());
             let head = header_of(&app);
-            for needle in ["auto", "128k", "ttl 2", "lanes 2"] {
+            for needle in ["auto", "ctx 0k/1000k", "lanes 2"] {
                 assert!(
                     !span_is_loud(&app, &head, needle, needle),
                     "{needle:?} is not at its ceiling and must stay quiet: {head:?}"
@@ -516,7 +522,7 @@ mod ceiling {
     gwt! {
         given "a settings surface at the default effort"
         when "the user sets the reasoning effort to max"
-        then "the effort reading turns to the alert colour and the other knobs stay quiet" {
+        then "the effort reading turns to the alert colour and the other readings stay quiet" {
             let mut app = App::new(Queue::new());
             set(&mut app, "effort max");
             let head = header_of(&app);
@@ -525,54 +531,9 @@ mod ceiling {
                 "effort max is not in alert: {head:?}"
             );
             assert!(
-                !span_is_loud(&app, &head, "128k", "128k")
-                    && !span_is_loud(&app, &head, "ttl 2", "ttl 2")
+                !span_is_loud(&app, &head, "ctx 0k/1000k", "ctx 0k/1000k")
                     && !span_is_loud(&app, &head, "lanes 2", "lanes 2"),
-                "the other knobs must stay quiet beside a max effort: {head:?}"
-            );
-        }
-    }
-
-    gwt! {
-        given "a settings surface at the default window"
-        when "the user sets the context window to its maximum"
-        then "the window reading turns to the alert colour and the other knobs stay quiet" {
-            let mut app = App::new(Queue::new());
-            set(&mut app, "window 1000000");
-            let head = header_of(&app);
-            assert!(
-                span_is_loud(&app, &head, "0k/1000k", "0k/1000k"),
-                "the largest window is not in alert: {head:?}"
-            );
-            assert!(
-                !span_is_loud(&app, &head, "auto", "auto")
-                    && !span_is_loud(&app, &head, "ttl 2", "ttl 2")
-                    && !span_is_loud(&app, &head, "lanes 2", "lanes 2"),
-                "the other knobs must stay quiet beside the largest window: {head:?}"
-            );
-        }
-    }
-
-    gwt! {
-        given "a settings surface at the default ttl"
-        when "the user sets the ttl to its maximum"
-        then "the ttl value turns to the alert colour, its label and the other knobs stay quiet" {
-            let mut app = App::new(Queue::new());
-            set(&mut app, "ttl 64");
-            let head = header_of(&app);
-            assert!(
-                span_is_loud(&app, &head, "64", "64"),
-                "the largest ttl is not in alert: {head:?}"
-            );
-            assert!(
-                !span_is_hued(&app, &head, "ttl 64", "ttl"),
-                "the ttl label must not take the alert hue: {head:?}"
-            );
-            assert!(
-                !span_is_loud(&app, &head, "auto", "auto")
-                    && !span_is_loud(&app, &head, "128k", "128k")
-                    && !span_is_loud(&app, &head, "lanes 2", "lanes 2"),
-                "the other knobs must stay quiet beside the largest ttl: {head:?}"
+                "the other readings must stay quiet beside a max effort: {head:?}"
             );
         }
     }
@@ -580,11 +541,10 @@ mod ceiling {
     gwt! {
         given "a settings surface at the default lane count"
         when "the user sets the lanes to their maximum"
-        then "the lanes value turns to the alert colour, its label and the other knobs stay quiet" {
+        then "the lanes value turns to the alert colour, its label and the other readings stay quiet" {
             let mut app = App::new(Queue::new());
             set(&mut app, "lanes 8");
             let head = header_of(&app);
-            // The label keeps its weight; only the number takes alert.
             assert!(
                 !span_is_hued(&app, &head, "lanes 8", "lanes"),
                 "the lanes label must not take the alert hue: {head:?}"
@@ -595,9 +555,8 @@ mod ceiling {
             );
             assert!(
                 !span_is_loud(&app, &head, "auto", "auto")
-                    && !span_is_loud(&app, &head, "128k", "128k")
-                    && !span_is_loud(&app, &head, "ttl 2", "ttl 2"),
-                "the other knobs must stay quiet beside the largest lane count: {head:?}"
+                    && !span_is_loud(&app, &head, "ctx 0k/1000k", "ctx 0k/1000k"),
+                "the other readings must stay quiet beside the largest lane count: {head:?}"
             );
         }
     }

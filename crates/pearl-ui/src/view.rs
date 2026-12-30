@@ -872,7 +872,7 @@ fn state_tag(state: NodeState) -> u8 {
 
 /// Every figure a row's readings are drawn from: the ledger is printed from
 /// the cost's own counts, and a cost that grew while the digest stood still is
-/// a row that keeps saying it never folded.
+/// a row whose report never refreshed.
 fn fold_cost(hash: u64, cost: &pearl_cost::Cost) -> u64 {
     let mut h = fold_u32(hash, cost.rounds);
     h = fold_u32(h, cost.up);
@@ -883,9 +883,6 @@ fn fold_cost(hash: u64, cost: &pearl_cost::Cost) -> u64 {
     h = fold_u32(h, cost.reasoning);
     h = fold_u64(h, cost.ttft_ms.unwrap_or(u64::MAX));
     h = fold_u64(h, cost.gen_ms.unwrap_or(u64::MAX));
-    h = fold_u32(h, cost.folded);
-    h = fold_u32(h, cost.window_full);
-    h = fold_u32(h, cost.left_out);
     fold_u64(h, cost.actual_usd_nano.unwrap_or(0))
 }
 
@@ -1000,8 +997,6 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
                         digest = fold_u64(digest, text.map_or(0, str::len) as u64);
                         digest = fold(digest, text.unwrap_or("").as_bytes());
                     }
-                    digest = fold_u32(digest, o.window.unwrap_or(0));
-                    digest = fold_u64(digest, o.ttl.unwrap_or(0) as u64);
                     digest = fold_u64(digest, o.rounds.map_or(u64::MAX, |r| r as u64));
                     digest = fold_u64(digest, o.tokens.unwrap_or(u64::MAX));
                     digest = fold_u64(digest, o.spend.unwrap_or(u64::MAX));
@@ -1013,8 +1008,7 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
                     digest = fold(digest, &[0u8]);
                 }
                 digest = fold(digest, app.settings.model().as_bytes());
-                digest = fold_u32(digest, app.settings.window());
-                digest = fold_u64(digest, app.settings.ttl() as u64);
+                digest = fold_u32(digest, app.settings.context_window());
                 if let Some(BalanceState::Ready(b) | BalanceState::Stale(b)) = &app.balance {
                     digest = fold(digest, b.unit.as_bytes());
                 }
@@ -1143,14 +1137,11 @@ fn oneshot_lines(app: &App, o: &pearl_core::node::Oneshot, width: usize) -> Vec<
         ),
     };
     rows.push(("effort", effort.0, effort.1));
-    match o.window {
-        Some(w) => rows.push(("window", w.to_string(), own)),
-        None => rows.push(("window", bar.window().to_string(), bar_said)),
-    }
-    match o.ttl {
-        Some(t) => rows.push(("ttl", t.to_string(), own)),
-        None => rows.push(("ttl", bar.ttl().to_string(), bar_said)),
-    }
+    let window = match &o.model {
+        Some(model) => bar.context_window_for(model),
+        None => bar.context_window(),
+    };
+    rows.push(("window", window.to_string(), "the model"));
     let infinity = pearl_settings::INFINITY;
     match o.rounds {
         Some(n) => rows.push(("rounds", n.to_string(), own)),
@@ -1168,7 +1159,7 @@ fn oneshot_lines(app: &App, o: &pearl_core::node::Oneshot, width: usize) -> Vec<
     }
     let mut lines: Vec<Line<'static>> = Vec::new();
     let head = String::from(
-        "  aggressive (fixed) · settles in this row · nothing is dispatched but its merge back to the baseline",
+        "  settles in this row · nothing is dispatched but its merge back to the baseline",
     );
     lines.push(Line::from(vec![
         Span::styled("oneshot", style::key()),

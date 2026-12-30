@@ -42,11 +42,8 @@ gwt! {
             "the single default line has no overview strip:\n{drawn}"
         );
         assert!(app.line_banner().unwrap().contains("line:rust"));
-        assert!(drawn.contains("caut(A)"), "flow mode missing from status bar:\n{drawn}");
-        app.handle_key(key(KeyCode::Char('A')));
-        assert_eq!(app.settings.flow(), pearl_settings::Flow::Aggressive);
-        assert!(app.flash.is_active("flow"));
-        assert!(app.notice.as_deref().unwrap_or_default().contains("aggressive"));
+        assert!(drawn.contains("ctx "), "context window missing from status bar:\n{drawn}");
+        assert!(!drawn.contains("aggr"), "flow mode survived in the status bar:\n{drawn}");
         app.handle_key(key(KeyCode::Char('m')));
         assert!(app.flash.is_active("model"));
         app.handle_key(key(KeyCode::Char('e')));
@@ -457,20 +454,16 @@ gwt! {
 gwt! {
     given "a launch whose earlier rounds rode the endpoint's cache and whose latest round was billed mostly fresh"
     when "the surface draws its status row"
-    then "the cache reading names that latest round and marks the drop below nine tenths" {
+    then "the cache reading shows the last minute's average and alerts on its worst sample" {
         let gauge = pearl_gauge::Gauge::new();
         gauge.spent_with_cache(10_000, 9_500);
         gauge.spent_with_cache(20_000, 10_000);
         let app = App::new(Queue::new()).with_gauge(gauge);
-        let drawn = screen(&app, 120, 24);
+        let drawn = screen(&app, 160, 24);
         let head = drawn.lines().next().unwrap_or_default();
         assert!(
-            head.contains("cache 50%"),
-            "the status row did not name the latest round's cache share: {head:?}"
-        );
-        assert!(
-            !head.contains("cache 65%"),
-            "the status row averaged the launch's rounds instead of naming the last: {head:?}"
+            head.contains("cache 73%"),
+            "the status row did not show the average and the cold alert: {head:?}"
         );
     }
 }
@@ -544,46 +537,38 @@ gwt! {
 }
 
 gwt! {
-    given "a settings surface at the default window with no list open"
+    given "a settings surface with a model-selected window and no list open"
     when "the user presses W"
-    then "no list opens and the window stays where it was" {
+    then "no list opens and the window stays the model's fact" {
         let settings = pearl_settings::Settings::new("deepseek-chat");
         let mut app = App::new(Queue::new()).with_settings(settings);
-        let before = app.settings.window();
+        let before = app.settings.context_window();
         app.handle_key(key(KeyCode::Char('W')));
-        assert!(
-            app.picker.is_none(),
-            "W still opened a list for a setting that only steps"
-        );
+        assert!(app.picker.is_none(), "W opened a list for a removed setting");
         assert_eq!(
-            app.settings.window(),
+            app.settings.context_window(),
             before,
-            "W moved the window without opening a list"
+            "W moved a window the model owns"
         );
     }
 }
 
 gwt! {
-    given "a settings surface at default effort and the default window"
-    when "the user steps the effort with e and sets the window by name with :window"
-    then "the lower-case step and the config line still reach the ladder the lists offered" {
+    given "a settings surface at default effort and the model's window"
+    when "the user steps the effort with e and tries to set the window by name"
+    then "the effort moves and the window stays a fact about the model" {
         let settings = pearl_settings::Settings::new("deepseek-chat");
         let mut app = App::new(Queue::new()).with_settings(settings);
         app.handle_key(key(KeyCode::Char('e')));
-        assert!(
-            app.settings.effort().is_some(),
-            "e did not step the effort off auto"
-        );
+        assert!(app.settings.effort().is_some(), "e did not step the effort");
         app.handle_key(key(KeyCode::Char(':')));
         typed(&mut app, "window 32000");
-        assert_eq!(
-            app.settings.window(),
-            32_000,
-            ":window no longer sets a size the list offered"
-        );
+        assert_eq!(app.settings.context_window(), 128_000);
+        assert!(app.picker.is_none(), "setting the window opened a list");
         assert!(
-            app.picker.is_none(),
-            "setting the window by name opened a list"
+            app.notice.as_deref().unwrap_or_default().contains("model"),
+            "the refusal did not explain that the model owns the window: {:?}",
+            app.notice
         );
     }
 }
@@ -1621,13 +1606,15 @@ gwt! {
         let app = App::new(Queue::new()).with_gauge(gauge);
         let items = app.settings_items();
         assert!(
-            items.iter().any(|item| item == "ttft !5.2s"),
-            "the slow first token carries no alert mark: {items:?}"
+            items.iter().any(|item| item == "ttft 5.2s"),
+            "the slow first token is missing from the status row: {items:?}"
         );
         assert!(
-            items.iter().any(|item| item == "dec !166/s"),
-            "the slow decode rate carries no alert mark: {items:?}"
+            items.iter().any(|item| item == "dec 166/s"),
+            "the slow decode rate is missing from the status row: {items:?}"
         );
+        assert!(app.item_is_loud("ttft 5.2s"));
+        assert!(app.item_is_loud("dec 166/s"));
         let drawn = screen(&app, 160, 24);
         let head = drawn.lines().next().unwrap_or_default();
         assert!(
@@ -1675,6 +1662,8 @@ gwt! {
             items.iter().any(|item| item == "dec 250/s"),
             "a healthy decode rate was marked loud: {items:?}"
         );
+        assert!(!app.item_is_loud("ttft 0.8s"));
+        assert!(!app.item_is_loud("dec 250/s"));
         let drawn = screen(&app, 160, 24);
         let head = drawn.lines().next().unwrap_or_default();
         assert!(head.contains("ttft 0.8s"), "the fast wait is missing: {head:?}");

@@ -245,17 +245,14 @@ fn given_a_new_conversation_when_the_ground_is_written_then_the_model_is_told_wh
     let shown = store.read().unwrap();
     let said = shown
         .iter()
-        .find(|e| e.content.contains("Your workspace is"))
+        .find(|e| e.content.contains("You are a coding agent"))
         .map(|e| e.content.clone())
-        .expect("the conversation does not say where the work stands");
+        .expect("the conversation does not carry FreeHand's statement");
     assert!(
         said.contains(&root.display().to_string()),
-        "the root is missing: {said}"
+        "the transcript path under the root is missing: {said}"
     );
-    assert!(
-        said.contains("refuses"),
-        "the model is not told the rest is refused: {said}"
-    );
+    assert!(said.contains("Tool: bash."), "{said}");
 }
 
 #[rstest]
@@ -302,15 +299,15 @@ fn given_a_message_that_asks_for_no_work_when_the_ground_is_written_then_it_says
         .read()
         .unwrap()
         .iter()
-        .find(|e| e.content.contains("Your workspace is"))
+        .find(|e| e.content.contains("You are a coding agent"))
         .map(|e| e.content.clone())
-        .expect("the conversation does not say what the work is");
+        .expect("the conversation does not carry FreeHand's statement");
     assert!(
-        said.contains("calls no tool"),
-        "the model is not told a greeting needs no tool: {said}"
+        said.contains("reply without calling a tool"),
+        "the model is not told how a task ends: {said}"
     );
     assert!(
-        said.contains("be efficient and accurate"),
+        said.contains("efficiently and accurately"),
         "the model is not told to act efficiently: {said}"
     );
 }
@@ -349,7 +346,8 @@ fn given_a_log_whose_ground_was_written_by_an_older_build_when_it_is_opened_then
     assert_eq!(grounds.len(), 2, "the log lost or multiplied its ground");
     let current = grounds[1].content.clone();
     assert!(
-        current.contains("calls no tool"),
+        current.contains("You are a coding agent")
+            && current.contains("reply without calling a tool"),
         "the newest ground is not the current one: {current}"
     );
 }

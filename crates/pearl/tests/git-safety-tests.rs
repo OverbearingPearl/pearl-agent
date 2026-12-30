@@ -74,7 +74,8 @@ impl Provider for Scripted {
 }
 
 /// A row stuck on a task it cannot finish: every answer names the same
-/// multi-submodule move again, the shape the ping-pong loop took in the log.
+/// multi-submodule move again, the shape a dispatch continuation took in
+/// the log.
 struct Repeats {
     calls: AtomicUsize,
 }

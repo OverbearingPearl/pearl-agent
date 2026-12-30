@@ -14,6 +14,7 @@ categories = ["development-tools"]
 [dependencies]
 pearl-runtime.workspace = true
 pearl-provider.workspace = true
+pearl-context.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

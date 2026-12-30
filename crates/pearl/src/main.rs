@@ -299,7 +299,7 @@ fn surface(
     };
     // Repository discovery reads `.gitmodules`; keep one list for both the
     // line chooser and the submodule auto-provisioning below.
-    let line_repos = pearl_git::worktree::repositories(&root);
+    let line_repos = pearl_git::submodule::repositories(&root);
     let mut app = App::new(queue.clone())
         .with_line_repos(line_repos.clone())
         .with_scope(scope.clone())

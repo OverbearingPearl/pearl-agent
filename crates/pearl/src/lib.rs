@@ -142,7 +142,7 @@ enum Command {
         #[arg(long, default_value = "deepseek-flash")]
         model: String,
     },
-    /// Open the queue as a live flow surface. This is what no subcommand
+    /// Open the queue as the live surface. This is what no subcommand
     /// means, so it is kept as a name and left out of the help.
     #[command(hide = true)]
     Queue {},
@@ -367,7 +367,7 @@ fn launch_note(policy: Policy, network: Network) -> String {
 /// Keep the log a fresh start is about to put out of the view.
 ///
 /// `--fresh` does not truncate: it appends a launch mark, and every reader --
-/// `read_restore`, `view`, a fold -- begins after the newest mark (ADR 23).
+/// replay, view, restore -- begins after the newest mark (ADR 23).
 /// The bytes survive, but nothing in the product reads across the mark, so
 /// starting over on the same file is a one-way door wearing the clothes of a
 /// mode switch. Before the mark is written, copy the file beside it and hand

@@ -39,18 +39,6 @@ fn exact_money(value: &str, unit: &str) -> String {
     }
 }
 
-/// A context window in the unit the oneshot page reads it in: thousands of
-/// tokens, so the ladder is `16k` through `1000k` rather than a column of
-/// zeros.
-fn window_k(window: u32) -> String {
-    let k = window / 1000;
-    if window % 1000 == 0 {
-        format!("{k}k")
-    } else {
-        window.to_string()
-    }
-}
-
 /// The characters a ceiling typed on its row takes: digits, a sign, a
 /// decimal point, a space between amount and unit, the unit's letters and
 /// the `∞` of an unlimited ceiling.
@@ -233,10 +221,10 @@ impl App {
 
     /// The rows of the oneshot page: the readings a oneshot row carries, each
     /// beside the value it would take, and the action row that writes the
-    /// task. The flow is not a choice here -- a oneshot row must settle inside
-    /// itself, so it runs aggressive and the picker title says so. The spend
-    /// row is shown only when the surface can name its unit: an amount with no
-    /// cost reading would be a number without a meaning.
+    /// task. The context window is a fact about the chosen model and has no
+    /// row here. The spend row is shown only when the surface can name its
+    /// unit: an amount with no cost reading would be a number without a
+    /// meaning.
     pub(super) fn oneshot_rows(&self) -> Vec<String> {
         let o = self.settings.oneshot();
         let model = o
@@ -248,8 +236,6 @@ impl App {
             .or(self.settings.effort())
             .map(|e| e.as_str().to_string())
             .unwrap_or_else(|| String::from("auto"));
-        let window = o.window.unwrap_or_else(|| self.settings.window());
-        let ttl = o.ttl.unwrap_or_else(|| self.settings.ttl());
         let rounds = o
             .rounds
             .map(|n| n.to_string())
@@ -261,8 +247,6 @@ impl App {
         let mut rows = vec![
             format!("model    {model}"),
             format!("effort   {effort}"),
-            format!("window   {}", window_k(window)),
-            format!("ttl      {ttl}"),
             format!("rounds   {rounds}"),
             format!("tokens   {tokens}"),
         ];
@@ -312,8 +296,8 @@ impl App {
     }
 
     /// Step one reading of the oneshot page to the next rung on its ladder.
-    /// Only the four bar-following readings have a ladder; the three ceilings
-    /// are typed as values instead.
+    /// Only the model and effort have a ladder; the three ceilings are typed
+    /// as values instead.
     fn cycle_oneshot_field(&mut self, at: usize, forward: bool) {
         let o = self.settings.oneshot();
         let mut next = o.clone();
@@ -342,18 +326,6 @@ impl App {
                 let i = ladder.iter().position(|e| *e == now).unwrap_or(0);
                 next.effort = ladder[step(i, ladder.len())];
             }
-            2 => {
-                let ladder = Settings::windows();
-                let now = o.window.unwrap_or_else(|| self.settings.window());
-                let i = ladder.iter().position(|w| *w == now).unwrap_or(0);
-                next.window = Some(ladder[step(i, ladder.len())]);
-            }
-            3 => {
-                let ladder = Settings::ttls();
-                let now = o.ttl.unwrap_or_else(|| self.settings.ttl());
-                let i = ladder.iter().position(|n| *n == now).unwrap_or(0);
-                next.ttl = Some(ladder[step(i, ladder.len())]);
-            }
             _ => return,
         }
         self.settings.set_oneshot(next);
@@ -368,8 +340,6 @@ impl App {
         pearl_core::node::Oneshot {
             model: o.model,
             effort: o.effort.map(|e| e.as_str().to_string()),
-            window: o.window,
-            ttl: o.ttl,
             rounds: o.rounds,
             tokens: o.tokens,
             spend: if cost_known { o.spend } else { None },
@@ -539,7 +509,7 @@ impl App {
             Pick::Model => self.settings.candidates().len(),
             Pick::Lines => self.queue.line_count(),
             Pick::Endpoint(_) => self.endpoint_choices().len() + 1,
-            Pick::Oneshot => 6 + usize::from(self.oneshot_cost_known()) + 1,
+            Pick::Oneshot => 5 + usize::from(self.oneshot_cost_known()),
         }
     }
 
@@ -739,15 +709,15 @@ impl App {
                 };
             }
             Pick::Oneshot => {
-                let spend_row = self.oneshot_cost_known().then_some(6);
-                let action_row = 6 + usize::from(spend_row.is_some());
+                let spend_row = self.oneshot_cost_known().then_some(4);
+                let action_row = 4 + usize::from(spend_row.is_some());
                 if at == action_row {
                     self.picker = None;
                     self.prompt(InputKind::Oneshot);
-                } else if at >= 4 {
+                } else if at >= 2 {
                     let field = match at {
-                        4 => OneshotField::Rounds,
-                        5 => OneshotField::Tokens,
+                        2 => OneshotField::Rounds,
+                        3 => OneshotField::Tokens,
                         _ => OneshotField::Spend,
                     };
                     // The ceiling is typed on its own row, not in a draft
@@ -917,9 +887,9 @@ impl App {
     /// The row on the oneshot page a ceiling is written on.
     pub(crate) fn oneshot_field_row(field: OneshotField) -> usize {
         match field {
-            OneshotField::Rounds => 4,
-            OneshotField::Tokens => 5,
-            OneshotField::Spend => 6,
+            OneshotField::Rounds => 2,
+            OneshotField::Tokens => 3,
+            OneshotField::Spend => 4,
         }
     }
 
