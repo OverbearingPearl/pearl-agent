@@ -4986,3 +4986,24 @@ fn a_single_command_stays_one_row() {
         .collect();
     assert_eq!(titles, vec!["修 oneshot bug"]);
 }
+
+#[rstest]
+fn a_rounds_progress_sentence_is_visible_without_opening_the_round() {
+    let queue = default_queue();
+    let (id, _) = queue.append("work");
+    let mut bill =
+        pearl_cost::Bill::doing(pearl_cost::Cost::round(1_200, 40, 2_000), "bash cargo test");
+    bill.turns.push(pearl_cost::Turn {
+        said: String::from("checking the endpoint routing"),
+        call: String::from("bash cargo test"),
+        result: String::new(),
+    });
+    queue.charge(id, bill);
+    queue.focus_on(id).unwrap();
+    let app = App::new(queue);
+    let drawn = screen(&app, 120, 24);
+    assert!(
+        drawn.contains("checking the endpoint routing"),
+        "the model's progress sentence was hidden until T: {drawn}"
+    );
+}

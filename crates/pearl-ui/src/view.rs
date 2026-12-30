@@ -523,6 +523,35 @@ fn paint_round(laid: RoundBox, mark: Option<&str>) -> Vec<Line<'static>> {
         .collect()
 }
 
+/// What the model said beside the round's tool calls, if it wrote anything.
+/// It is the progress update the prompt asks for; the round's bill line still
+/// names the tool it ran, so the two are not confused.
+fn progress_lines(paid: &Bill, width: usize) -> Vec<Line<'static>> {
+    let Some(said) = paid
+        .turns
+        .iter()
+        .map(|turn| turn.said.trim())
+        .find(|said| !said.is_empty())
+    else {
+        return Vec::new();
+    };
+    let said = pearl_core::one_line(said);
+    let lead = "    ";
+    let room = width.saturating_sub(crate::fit::width_of(lead)).max(1);
+    let mut bodies: Vec<String> = Vec::new();
+    for row in wrap_words(&said, room) {
+        if crate::fit::width_of(&row) <= room {
+            bodies.push(row);
+        } else {
+            bodies.extend(wrap(&row, room));
+        }
+    }
+    bodies
+        .into_iter()
+        .map(|body| Line::styled(format!("{lead}{body}"), style::dim()))
+        .collect()
+}
+
 /// The round's bill as drawn lines.
 ///
 /// A round whose tools did not do what was asked says so at the head of its
@@ -1455,6 +1484,9 @@ fn lay_out(
         for (i, bill) in n.bills.iter().enumerate() {
             let money = app.round_money_with(bill, ctx);
             lines.extend(bill_line(i + 1, bill, money.as_deref(), width));
+            // The model's own sentence beside its tool call is the human's
+            // progress report; it stays visible without opening the round.
+            lines.extend(progress_lines(bill, width));
             if app.show_rounds {
                 lines.extend(round_detail(i + 1, bill, width));
             }
