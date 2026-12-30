@@ -107,8 +107,8 @@ impl<P: Provider + Sync> Runner<P> {
         }
     }
 
-    /// The system prompt for a normal row, rebuilt per call so a changed
-    /// dialect or tree is reflected.
+    /// The system prompt for a normal row, frozen when the row starts so the
+    /// static prefix stays byte-identical across the row's turns.
     fn normal_system(&self, root: &Path, transcript: &Path) -> String {
         ground::words_for(root, transcript, self.settings.dialect())
     }
@@ -265,9 +265,10 @@ impl<P: Provider + Sync> Runner<P> {
                 budget.window, budget.compress_at
             ),
         );
-        let _ = self
-            .queue
-            .note(id, format!("context {pct}%: summarizing older history"));
+        let _ = self.queue.note(
+            id,
+            format!("context {pct}%: reached the fixed compression threshold"),
+        );
     }
 
     /// Keep the transcript archive the normal row writes before replacing
@@ -1187,9 +1188,18 @@ impl<P: Provider + Sync> Runner<P> {
             return Ok(None);
         };
         let message = ChatMessage::new(Role::User, compaction::oneshot_summary_message(&summary));
-        let mut compacted = vec![context[0].clone(), context[1].clone(), message.clone()];
+        let compacted = vec![context[0].clone(), context[1].clone(), message.clone()];
         let after = context_estimate_full(&self.meter, &compacted);
-        compacted.clear();
+        if after >= before {
+            let _ = self.noticed(
+                id,
+                0,
+                format!(
+                    "context: the summary would not shrink the request ({before} -> {after} tokens); keeping the original context"
+                ),
+            );
+            return Ok(None);
+        }
         let _ = self.noticed(
             id,
             0,

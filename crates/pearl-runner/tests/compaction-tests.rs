@@ -305,3 +305,100 @@ async fn given_a_oneshot_row_over_the_threshold_when_it_asks_again_then_it_compa
         })
     }));
 }
+
+/// A oneshot row whose summary comes back larger than the history it was
+/// meant to replace must keep the history instead of paying for an even larger
+/// request. The summary is still billed and recorded, so its own call count is
+/// the evidence that the guard ran.
+struct BloatedSummary {
+    main_calls: AtomicUsize,
+    summary_calls: AtomicUsize,
+}
+
+impl Provider for BloatedSummary {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        if is_summary(&request) {
+            self.summary_calls.fetch_add(1, Ordering::SeqCst);
+            return Ok(Completion::text("z".repeat(600_000), "mock"));
+        }
+        let n = self.main_calls.fetch_add(1, Ordering::SeqCst);
+        if n < 4 {
+            return Ok(Completion {
+                content: "x".repeat(120_000),
+                reasoning: None,
+                model: "mock".into(),
+                tool_calls: vec![ToolCall {
+                    id: format!("grow-{n}"),
+                    kind: "function".into(),
+                    function: Function {
+                        name: "bash".into(),
+                        arguments: r#"{"command":"true"}"#.into(),
+                    },
+                }],
+                usage: Default::default(),
+            });
+        }
+        Ok(Completion {
+            content: String::new(),
+            reasoning: None,
+            model: "mock".into(),
+            tool_calls: vec![ToolCall {
+                id: "submit".into(),
+                kind: "function".into(),
+                function: Function {
+                    name: "bash".into(),
+                    arguments: r#"{"command":"printf 'COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\nfinished\n'"}"#.into(),
+                },
+            }],
+            usage: Default::default(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn given_a_oneshot_summary_that_does_not_shrink_the_context_then_the_history_is_kept() {
+    let dir = TempDir::new().unwrap();
+    let store = Store::open(dir.path().join("log.jsonl")).unwrap();
+    let mut runner = Runner::new(
+        Queue::new(),
+        BloatedSummary {
+            main_calls: AtomicUsize::new(0),
+            summary_calls: AtomicUsize::new(0),
+        },
+        store,
+        "mock",
+    )
+    .with_settings(Settings::new("mock"))
+    .with_tools(dir.path(), Policy::WorkspaceWrite);
+    let (id, _) = runner
+        .queue
+        .place(
+            Request::task("long oneshot").with_oneshot(Default::default()),
+            Position::Last,
+        )
+        .unwrap();
+    runner.run().await.unwrap();
+    let node = runner.queue.get(id).unwrap();
+    assert_eq!(node.state, NodeState::Done);
+    assert!(
+        node.notices
+            .iter()
+            .any(|notice| notice.contains("summary would not shrink")),
+        "the non-shrinking summary was not named: {:?}",
+        node.notices
+    );
+    assert_eq!(
+        runner.provider().summary_calls.load(Ordering::SeqCst),
+        1,
+        "the row paid for more than one summary attempt"
+    );
+    let asked = runner.provider().main_calls.load(Ordering::SeqCst);
+    assert!(
+        asked >= 5,
+        "the row never continued after refusing the summary"
+    );
+}
