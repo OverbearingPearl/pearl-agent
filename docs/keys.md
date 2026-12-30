@@ -165,7 +165,8 @@ explicit message still overrides it. Worktree removal stays conservative.
 The status bar shows the flow mode beside reasoning effort as `aggr(A)` or
 `caut(A)`; `A` toggles it directly. Changing model (`m`), effort (`e`) or flow
 (`A`) flashes that header item inverted for one second via the shared
-`pearl_tui::Flash` component (the uppercase model picker `M` does not flash).
+`pearl_tui::Flash` component, blinking it three times inside the second (the
+uppercase model picker `M` does not flash).
 `:mode aggressive` (default) runs without a human: it asks the model to start
 concluding from round 16, answers the row's own `ask` and `request_image`
 calls, and tells the model not to hand a decision back. An ordinary answer's
@@ -175,7 +176,7 @@ budgets to 16, leaves every `next` move as an offer, and waits for the human to
 answer questions. Neither mode changes where a task lands: `a` puts the row on
 the line under the cursor either way, and `L` and `l` remain available. The
 mode is saved with `S`. `L` flashes the new `line:<name>` badge inverted in the
-queue's top-left for one second.
+queue's top-left for one second, blinking three times.
 
 `o` opens a oneshot row: fixed to the aggressive pace, but it must settle
 inside its own row, opening no new rows and dispatching nothing except its

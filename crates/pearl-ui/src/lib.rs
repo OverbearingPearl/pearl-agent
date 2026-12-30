@@ -340,8 +340,8 @@ pub fn run_with_stop(
         // out, so a fresh `Runtime::new().waker()` here would send to a channel
         // that was dropped with the temporary and wake nobody. The place read
         // stays off the loop's thread; its answer lands in the slot and is
-        // taken on the next frame (a key, a tick while work moves, or the one
-        // tick that clears a flash). An idle surface parks and reads the place
+        // taken on the next frame (a key, a tick while work moves, or a tick on
+        // a flash's blink edge). An idle surface parks and reads the place
         // when the person next presses a key, which is the first moment it can
         // be acted on.
         let workspace = app.workspace.clone();
@@ -402,21 +402,22 @@ pub fn run_with_stop(
 }
 
 /// Whether the loop must keep waking on its own: a row is moving, the surface
-/// is stopping, a change flash still has to be erased after its second, or a
-/// spend has not yet settled into a balance ask. An idle screen asks for no
-/// tick at all and parks in the terminal's reader.
+/// is stopping, a change flash is still blinking, or a spend has not yet
+/// settled into a balance ask. An idle screen asks for no tick at all and
+/// parks in the terminal's reader.
 pub fn surface_moving(app: &App) -> bool {
     app.stopping
         || app.queue.moving()
         || app.queue.dispatch_pending()
         || app.gauge.seed_pending()
-        || app.flash.active().is_some()
+        || app.flash.running().is_some()
         || app.balance_waiting()
         || app.balance_listening(app::now_millis())
 }
 
 /// How far apart the self-driven wakes are. Moving work wants the busy rate;
-/// a lone flash or an unsettled spend needs only one wake after its window.
+/// a lone flash wakes at each edge of its blink and an unsettled spend needs
+/// one wake after its window.
 pub fn surface_tick(app: &App) -> Duration {
     if app.stopping
         || app.queue.moving()
@@ -424,6 +425,8 @@ pub fn surface_tick(app: &App) -> Duration {
         || app.gauge.seed_pending()
     {
         pearl_tui::BUSY_TICK
+    } else if let Some(wake) = app.flash.next_wake() {
+        wake.min(Duration::from_secs(1))
     } else {
         Duration::from_secs(1)
     }
@@ -579,6 +582,26 @@ mod tests {
 
         app.flash.flash("model");
         assert!(surface_moving(&app), "a flash must get its clearing tick");
+        let wake = surface_tick(&app);
+        assert!(
+            wake < Duration::from_millis(200),
+            "a blinking flash must wake at its next edge, not a whole second out: {wake:?}"
+        );
+        // Between two lit beats the item is dark, but the flash is still
+        // running and still owns the wake that draws the next beat.
+        std::thread::sleep(Duration::from_millis(180));
+        assert!(!app.flash.is_active("model"), "the flash did not go dark");
+        assert!(
+            surface_moving(&app),
+            "a dark beat of a live flash must keep ticking"
+        );
+        let next = surface_tick(&app);
+        assert!(next <= Duration::from_millis(200), "{next:?}");
+        std::thread::sleep(Duration::from_millis(900));
+        assert!(
+            !surface_moving(&app),
+            "an expired flash must let the screen park again"
+        );
         assert_eq!(surface_tick(&app), Duration::from_secs(1));
     }
 

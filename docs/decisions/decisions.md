@@ -201,5 +201,6 @@
 | 0202 | [Let a settled dispatch wake its continuation and refuse a repeated failed action](0202-let-a-settled-dispatch-wake-its-continuation-and-refuse-a-repeated-failed-action.md) | Accepted. Amends |
 | 0203 | [Let a developer launch turn the sandbox off and stop a row that keeps hitting it](0203-let-a-developer-launch-turn-the-sandbox-off-and-stop-a-row-that-keeps-hitting-it.md) | Accepted |
 | 0204 | [Let a next block say whether its move is needed](0204-let-a-next-block-say-whether-its-move-is-needed.md) | Accepted. Amends |
-| 0205 | [Keep one spare row below the queue cursor while the list continues](0205-keep-one-spare-row-below-the-queue-cursor-while-the-list-continues.md) | Accepted |
+| 0205 | [Keep one spare row below the queue cursor while the list continues](0205-keep-one-spare-row-below-the-queue-cursor-while-the-list-continues.md) | Accepted. Amends [135](0135-why-the-list-window-is-fixed-and-rows-are-cached-one-at-a-time.md)'s |
+| 0206 | [Blink a flash three times and wake on each edge](0206-blink-a-flash-three-times-and-wake-on-each-edge.md) | Accepted. Amends [176](0176-share-the-snapshot-s-documents-and-let-an-idle-screen-park.md)'s |
 
