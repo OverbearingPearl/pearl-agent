@@ -995,6 +995,63 @@ fn the_new_line_flash_badge_clears_the_border_style_under_it() {
     }
 }
 
+/// The words a rule carries -- its name, the keys that move the window and the
+/// table of what the badges mean -- are written into a dim grey border, so
+/// each keeps the pane's own ink: a title, a key hint or a badge legend drawn
+/// in the rule's dim grey is the darkest reading on a screen the human is
+/// trying to read.
+#[rstest]
+fn rule_words_keep_the_pane_ink_and_not_the_border_grey() {
+    let queue = default_queue();
+    let mut app = App::new(queue);
+
+    let drawn = screen(&app, 120, 30);
+    let (y, row) = drawn
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains('\u{256d}'))
+        .expect("the queue's top rule is not on screen");
+    for needle in ["queue 0 of 0", "task", "view"] {
+        let at = row
+            .find(needle)
+            .unwrap_or_else(|| panic!("{needle:?} is not on the queue's top rule: {row:?}"));
+        let x = row[..at].chars().count() as u16;
+        let (fg, style) = pearl_ui::cell_style(&app, 120, 30, (x, y as u16));
+        assert_eq!(
+            fg,
+            ratatui::style::Color::Reset,
+            "{needle:?} kept the rule's grey foreground: {style:?}"
+        );
+        assert!(
+            !style.contains(ratatui::style::Modifier::DIM),
+            "{needle:?} was drawn as dim as the rule it names: {style:?}"
+        );
+    }
+
+    // The badge legend on the bottom rule wears the same ink as its glyphs.
+    let drawn = screen(&app, 120, 30);
+    let (y, row) = drawn
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains("queued"))
+        .expect("the queue's badge legend is not on screen");
+    let at = row
+        .find("queued")
+        .expect("the legend names the queued badge");
+    let x = row[..at].chars().count() as u16;
+    let (fg, style) = pearl_ui::cell_style(&app, 120, 30, (x, y as u16));
+    assert_eq!(
+        fg,
+        ratatui::style::Color::Reset,
+        "the badge legend kept the rule's grey foreground: {style:?}"
+    );
+    assert!(
+        !style.contains(ratatui::style::Modifier::DIM),
+        "the badge legend was drawn as dim as the rule it names: {style:?}"
+    );
+    let _ = &mut app;
+}
+
 #[rstest]
 fn a_wide_flash_glyph_clears_the_cell_it_covers() {
     let queue = default_queue();

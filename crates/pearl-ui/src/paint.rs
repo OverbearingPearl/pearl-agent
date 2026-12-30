@@ -442,13 +442,21 @@ pub(crate) fn paragraph_text(buf: &mut Buffer, area: Rect, text: &str, para_styl
 }
 
 /// Left and right titles on one rule row, as a `Block` lays them out.
+///
+/// Each run is written over the rule, so the cells it covers are cleared of the
+/// rule's own style first: a title, a key hint or a legend written into a dim
+/// grey border otherwise keeps that dimness and that grey (`Cell::set_style`
+/// merges), and the words a reader most needs on the line are the darkest on
+/// the screen.
 fn titles(buf: &mut Buffer, span: Rect, title: &Line<'_>, hint: Option<&Line<'_>>) {
     if span.width == 0 {
         return;
     }
     let title_width = fit::width_of(&line_text(title)).min(u16::MAX as usize) as u16;
     let width = title_width.min(span.width);
-    line(buf, Rect { width, ..span }, title);
+    let at = Rect { width, ..span };
+    clear_style(buf, at);
+    line(buf, at, title);
     if let Some(hint) = hint {
         right_hint(buf, span, hint);
     }
@@ -459,7 +467,9 @@ fn right_hint(buf: &mut Buffer, span: Rect, hint: &Line<'_>) {
     let hint_width = fit::width_of(&line_text(hint)).min(u16::MAX as usize) as u16;
     let x = span.right().saturating_sub(hint_width).max(span.x);
     let width = hint_width.min(span.width);
-    line(buf, Rect { x, width, ..span }, hint);
+    let at = Rect { x, width, ..span };
+    clear_style(buf, at);
+    line(buf, at, hint);
 }
 
 /// The queue's rounded frame with its top rule and optional bottom legend.

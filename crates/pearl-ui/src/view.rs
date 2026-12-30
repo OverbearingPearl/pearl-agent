@@ -110,9 +110,13 @@ fn badge_legend() -> Line<'static> {
         if i > 0 {
             spans.push(Span::styled("\u{00b7} ", style::dim()));
         }
-        spans.push(Span::styled(glyph, style::key()));
-        spans.push(Span::styled(" ", style::dim()));
-        spans.push(Span::styled(word, style::dim()));
+        // The glyph is what the reader looks up and the word is what it
+        // says, so both wear the pane's own ink: the legend sits on the
+        // frame's rule, and words written in the rule's dim grey are the
+        // hardest reading on the screen.
+        spans.push(Span::styled(glyph, style::strong()));
+        spans.push(Span::raw(" "));
+        spans.push(Span::raw(word));
     }
     Line::from(spans)
 }
@@ -929,11 +933,15 @@ fn rule_hint(hint: &str) -> Line<'static> {
         if i > 0 {
             spans.push(Span::styled(sep.to_string(), style::dim()));
         }
+        // Only weight says where the fingers go: the key carries it and the
+        // sentence beside it stays in the pane's own ink. `style::key()` adds
+        // the furniture dim the rule's own glyphs wear, and a dim sentence on
+        // a dim rule is a key nobody can read.
         if let Some((key, said)) = item.split_once(' ') {
-            spans.push(Span::styled(key.to_string(), style::key()));
-            spans.push(Span::styled(format!(" {said}"), style::dim()));
+            spans.push(Span::styled(key.to_string(), style::strong()));
+            spans.push(Span::raw(format!(" {said}")));
         } else {
-            spans.push(Span::styled(item.to_string(), style::key()));
+            spans.push(Span::styled(item.to_string(), style::strong()));
         }
     }
     if let Some(tail) = tail {
@@ -2938,7 +2946,11 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
         Some(rest) => {
             let mut spans = vec![Span::styled("─ ", style::border())];
             if phase > 0 {
-                spans.extend(style::shimmer_spans(rest, style::dim(), phase));
+                // The quiet cells are the title's own weight, not furniture
+                // dim: the shimmer sits in the pane's rule, and a dim run of
+                // words on a rule a reader is trying to read is the one part
+                // of the frame they cannot make out.
+                spans.extend(style::shimmer_spans(rest, Style::default(), phase));
             } else {
                 spans.push(Span::styled(rest.to_string(), style::strong()));
             }
