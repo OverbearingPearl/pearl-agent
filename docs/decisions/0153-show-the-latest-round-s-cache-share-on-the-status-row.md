@@ -4,7 +4,8 @@ Date: 2026-12-24
 
 ## Status
 
-Accepted.
+Accepted. Amended by [224](0224-alert-the-cache-share-on-the-minute-s-average-not-its-worst-sample.md):
+the share read is the last minute's average and it alerts on that average.
 
 ## Context
 

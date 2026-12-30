@@ -6,6 +6,8 @@ Date: 2026-12-29
 
 Accepted. Amends
 [213](0213-remove-flow-modes-and-port-freehand-and-mini-swe-agent-verbatim.md).
+Amended by [224](0224-alert-the-cache-share-on-the-minute-s-average-not-its-worst-sample.md):
+the cache share alerts on its average, not a kept minimum.
 
 ## Context
 

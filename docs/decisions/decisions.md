@@ -149,7 +149,7 @@
 | 0150 | [Read a small log view in one pass](0150-read-a-small-log-view-in-one-pass.md) | Accepted. Extends [143](0143-why-replay-reads-the-log-in-one-plan.md) from |
 | 0151 | [Trust a row's own commit when settling](0151-trust-a-row-s-own-commit-when-settling.md) | Accepted. |
 | 0152 | [Let `a` land on the line the cursor named](0152-let-a-land-on-the-line-the-cursor-named.md) | Accepted. Amends [149](0149-let-the-queue-cursor-rest-on-line-headers.md) on |
-| 0153 | [Show the latest round's cache share on the status row](0153-show-the-latest-round-s-cache-share-on-the-status-row.md) | Accepted. |
+| 0153 | [Show the latest round's cache share on the status row](0153-show-the-latest-round-s-cache-share-on-the-status-row.md) | Accepted. Amended by [224](0224-alert-the-cache-share-on-the-minute-s-average-not-its-worst-sample.md): |
 | 0154 | [Keep the commit prompt and status wording off the wire](0154-keep-the-commit-prompt-and-status-wording-off-the-wire.md) | Accepted. |
 | 0155 | [Speak DeepSeek reasoning without replaying its cost](0155-speak-deepseek-reasoning-without-replaying-its-cost.md) | Accepted. |
 | 0156 | [Price each tool result once against the fold point](0156-price-each-tool-result-once-against-the-fold-point.md) | Accepted. |
@@ -220,4 +220,5 @@
 | 0221 | [Name the real tools in the normal row prompt and bound file inspection](0221-name-the-real-tools-in-the-normal-row-prompt-and-bound-file-inspection.md) | Accepted. Amends [213](0213-remove-flow-modes-and-port-freehand-and-mini-swe-agent-verbatim.md) |
 | 0222 | [Blink a flash three times and wake on each edge](0222-blink-a-flash-three-times-and-wake-on-each-edge.md) | Accepted. Amends [176](0176-share-the-snapshot-s-documents-and-let-an-idle-screen-park.md)'s |
 | 0223 | [Give each blink a full second and let the flash grow](0223-give-each-blink-a-full-second-and-let-the-flash-grow.md) | Accepted. Amends [222](0222-blink-a-flash-three-times-and-wake-on-each-edge.md). |
+| 0224 | [Alert the cache share on the minute's average, not its worst sample](0224-alert-the-cache-share-on-the-minute-s-average-not-its-worst-sample.md) | Accepted. Amends |
 

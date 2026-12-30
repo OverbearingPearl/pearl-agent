@@ -31,10 +31,8 @@ struct Reading {
     /// How full the window got inside the last minute: the maximum, because
     /// the risk is crossing the compression line, not the latest short reply.
     fill_peak: Sticky,
-    /// Cache share: the average is the steady reading, while the minimum is
-    /// kept for the alert so one cold round is not averaged out of existence.
+    /// Cache share: the average is both the steady reading and the alert.
     cache_average: Sticky,
-    cache_worst: Sticky,
     /// First-token wait: the average is what responsiveness feels like, while
     /// the maximum is the alert threshold.
     ttft_average: Sticky,
@@ -132,12 +130,11 @@ pub struct EndpointWindow {
     pub decode_worst_per_s: Option<u32>,
 }
 
-/// The cache readings over the last minute: the steady average the row shows
-/// and the worst share that still raises an alert.
+/// The cache reading over the last minute: the steady average the row shows
+/// and the alert reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CacheWindow {
     pub average: u32,
-    pub worst: u32,
 }
 
 impl Default for Reading {
@@ -153,7 +150,6 @@ impl Default for Reading {
             seed_pending: false,
             fill_peak: Sticky::new(Aggregate::Max),
             cache_average: Sticky::new(Aggregate::Average),
-            cache_worst: Sticky::new(Aggregate::Min),
             ttft_average: Sticky::new(Aggregate::Average),
             ttft_worst: Sticky::new(Aggregate::Max),
             decode_average: Sticky::new(Aggregate::Average),
@@ -220,7 +216,6 @@ impl Gauge {
             let share =
                 (u64::from(cached.min(prompt_tokens)) * 100 / u64::from(prompt_tokens)) as u32;
             r.cache_average.record(at, share);
-            r.cache_worst.record(at, share);
         }
     }
 
@@ -251,18 +246,17 @@ impl Gauge {
         self.reading().fill_peak.read(now).unwrap_or(0)
     }
 
-    /// The cache average the status row shows and the worst share that raises
-    /// its alert, over the sliding minute.
+    /// The cache average the status row shows and alerts on, over the
+    /// sliding minute.
     pub fn cache_window(&self) -> Option<CacheWindow> {
         self.cache_window_at(now_millis())
     }
 
-    /// The same cache readings at `now`.
+    /// The same cache reading at `now`.
     pub fn cache_window_at(&self, now: i64) -> Option<CacheWindow> {
         let mut r = self.reading();
         let average = r.cache_average.read(now)?;
-        let worst = r.cache_worst.read(now).unwrap_or(average);
-        Some(CacheWindow { average, worst })
+        Some(CacheWindow { average })
     }
 
     /// The endpoint window the status row shows: the average first-token wait

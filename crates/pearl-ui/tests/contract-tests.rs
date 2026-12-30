@@ -401,7 +401,7 @@ fn a_balance_below_ten_alerts_its_money_without_a_glyph(#[case] value: &str, #[c
     );
 }
 
-/// The latest round's cache share warns below nine tenths and only there:
+/// The last minute's cache average warns below nine tenths and only there:
 /// the label stays strong and the percentage alone carries `alert`.
 #[rstest]
 #[case(10_000, 9_500, "95%", false)]
@@ -445,6 +445,41 @@ fn the_cache_share_warns_only_below_ninety_percent(
             "{reading:?} at or above ninety percent must stay quiet: {head:?}"
         );
     }
+}
+
+/// One cold round inside a healthy minute is averaged in: the row reads the
+/// average and stays quiet while that average is at least nine tenths.
+#[rstest]
+fn a_cold_round_inside_a_healthy_cache_minute_stays_quiet() {
+    let gauge = pearl_gauge::Gauge::new();
+    for cached in [9_800, 9_800, 9_800, 9_800] {
+        gauge.spent_with_cache(10_000, cached);
+    }
+    gauge.spent_with_cache(10_000, 5_000);
+    let app = App::new(Queue::new()).with_gauge(gauge);
+    let reading = app
+        .settings_items()
+        .into_iter()
+        .find(|item| item.starts_with("cache "))
+        .expect("no cache reading");
+    assert_eq!(reading, "cache 88%", "the minute's average is missing");
+    assert!(app.item_is_loud(&reading));
+    let gauge = pearl_gauge::Gauge::new();
+    for cached in [9_800; 9] {
+        gauge.spent_with_cache(10_000, cached);
+    }
+    gauge.spent_with_cache(10_000, 5_000);
+    let app = App::new(Queue::new()).with_gauge(gauge);
+    let reading = app
+        .settings_items()
+        .into_iter()
+        .find(|item| item.starts_with("cache "))
+        .expect("no cache reading");
+    assert_eq!(reading, "cache 93%", "the minute's average is missing");
+    assert!(
+        !app.item_is_loud(&reading),
+        "a cold round reddened a {reading:?} average"
+    );
 }
 
 /// Where a reading sits on the drawn header, in columns: the words are wide

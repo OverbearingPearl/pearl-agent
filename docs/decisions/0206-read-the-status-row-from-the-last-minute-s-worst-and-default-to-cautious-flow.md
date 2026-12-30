@@ -6,7 +6,9 @@ Date: 2026-12-28
 
 Accepted. Amends [186](0186-make-aggressive-run-without-a-human-and-let-a-oneshot-row-finish-inside-itself.md)'s
 default flow. Amended by [209](0209-why-both-flows-share-one-round-budget.md):
-the two flows share one round budget.
+the two flows share one round budget. Amended by
+[224](0224-alert-the-cache-share-on-the-minute-s-average-not-its-worst-sample.md):
+the cache share alerts on the minute's average rather than its worst sample.
 
 ## Context
 

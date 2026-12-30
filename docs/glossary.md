@@ -615,11 +615,13 @@ against earlier rows. The report still displays one if a provider writes it.
 ### Cache share
 
 The status row's `cache 93%` is the average cache share of the last minute's
-billed requests, across every line the launch runs. The worst sample of the same
-minute drives the alert: below nine tenths the reading takes the alert style. It is not the launch total in the money's `+` half: a
-prefix that just stopped being cached should show up on the next answer instead
-of dissolving into an old total. Nothing is printed before a request reports
-its share, and an empty minute keeps the last reading rather than zero.
+billed requests, across every line the launch runs. The same average drives
+the alert: below nine tenths the reading takes the alert style, so the number
+and the colour agree and one cold round does not redden a healthy minute. It is
+not the launch total in the money's `+` half: a prefix that just stopped being
+cached should show up on the next answer instead of dissolving into an old
+total. Nothing is printed before a request reports its share, and an empty
+minute keeps the last reading rather than zero.
 
 ### Rate card
 
@@ -699,8 +701,8 @@ The live reading shared by the runner and the surface: prompt fill, cache share,
 first-token wait and decode rate over a sliding minute, plus launch spend and
 bills. Each sticky metric picks its aggregate: window fill is the minute's
 maximum (the risk is crossing the compression line), while cache, TTFT and
-decode show the minute's average and keep the minute's worst sample for the
-alert style.
+decode show the minute's average. TTFT and decode keep the minute's worst
+sample for the alert style; the cache share alerts on that same average.
 
 ### Settings
 

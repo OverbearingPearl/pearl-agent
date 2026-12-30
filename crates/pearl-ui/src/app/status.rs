@@ -5,7 +5,7 @@
 
 use super::*;
 
-/// Below this share the last minute's cache reading takes the `alert` style.
+/// Below this share the last minute's cache average takes the `alert` style.
 const LOW_CACHE_SHARE: u32 = 90;
 /// Above this wait for the first token, in milliseconds, the endpoint's
 /// ttft reading takes the `alert` style. A healthy endpoint answers inside a
@@ -920,7 +920,7 @@ impl App {
             return self
                 .gauge
                 .cache_window()
-                .is_some_and(|window| window.worst < LOW_CACHE_SHARE);
+                .is_some_and(|window| window.average < LOW_CACHE_SHARE);
         }
         if item.starts_with("ttft ") {
             return self
@@ -943,10 +943,10 @@ impl App {
     }
 
     /// The cache average of the last minute, beside the spend readings. The
-    /// average is the steady behaviour; the worst share of the same minute
-    /// still marks the reading loud when it drops below nine tenths, so a cold
-    /// round is not averaged out of the warning. Nothing is shown before a
-    /// round reports its cache share.
+    /// same average marks the reading loud below nine tenths: a single cold
+    /// round is the shape of the work rather than an incident, so it does not
+    /// redden a healthy minute. Nothing is shown before a round reports its
+    /// cache share.
     fn cache_item(&self) -> Option<String> {
         let window = self.gauge.cache_window()?;
         Some(format!("cache {}%", window.average))

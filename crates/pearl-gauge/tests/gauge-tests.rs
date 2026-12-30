@@ -161,10 +161,7 @@ fn given_a_round_that_served_nothing_from_cache_then_the_rate_is_zero() {
     gauge.spent_with_cache(1_000, 0);
     assert_eq!(
         gauge.cache_window(),
-        Some(pearl_gauge::CacheWindow {
-            average: 0,
-            worst: 0,
-        })
+        Some(pearl_gauge::CacheWindow { average: 0 })
     );
     assert_eq!(gauge.cache_rate(), Some(0));
 }
@@ -175,10 +172,7 @@ fn given_a_cache_count_larger_than_the_prompt_then_the_rate_is_capped() {
     gauge.spent_with_cache(1_000, 1_200);
     assert_eq!(
         gauge.cache_window(),
-        Some(pearl_gauge::CacheWindow {
-            average: 100,
-            worst: 100,
-        })
+        Some(pearl_gauge::CacheWindow { average: 100 })
     );
 }
 
@@ -328,11 +322,10 @@ fn given_two_fills_inside_a_minute_when_the_peak_is_read_then_it_names_the_fulle
 }
 
 /// The status row reads the cache share as a sliding minute, held past the
-/// last sample until the next one arrives; a cold round stays visible in the
-/// window's worst reading for the minute after it.
+/// last sample until the next one arrives, and a cold round is averaged in
+/// rather than kept as a worst sample of its own.
 #[rstest]
-fn given_a_cold_round_inside_the_minute_when_the_cache_window_is_read_then_it_holds_the_worst_share()
- {
+fn given_a_cold_round_inside_the_minute_when_the_cache_window_is_read_then_it_averages_it_in() {
     let gauge = Gauge::new();
     let at = 2_000_000_000_000i64;
     gauge.spent_with_cache_at(10_000, 9_800, at);
@@ -340,25 +333,16 @@ fn given_a_cold_round_inside_the_minute_when_the_cache_window_is_read_then_it_ho
     gauge.spent_with_cache_at(10_000, 9_900, at + 10_000);
     assert_eq!(
         gauge.cache_window_at(at + 10_000),
-        Some(pearl_gauge::CacheWindow {
-            average: 82,
-            worst: 50,
-        })
+        Some(pearl_gauge::CacheWindow { average: 82 })
     );
     assert_eq!(
         gauge.cache_window_at(at + 120_000),
-        Some(pearl_gauge::CacheWindow {
-            average: 82,
-            worst: 50,
-        })
+        Some(pearl_gauge::CacheWindow { average: 82 })
     );
     gauge.spent_with_cache_at(10_000, 9_900, at + 120_000);
     assert_eq!(
         gauge.cache_window_at(at + 120_000),
-        Some(pearl_gauge::CacheWindow {
-            average: 99,
-            worst: 99,
-        })
+        Some(pearl_gauge::CacheWindow { average: 99 })
     );
 }
 
@@ -427,10 +411,10 @@ fn given_a_reply_that_never_streamed_when_the_endpoint_window_is_read_then_it_is
     assert_eq!(gauge.endpoint_window_at(at), None);
 }
 
-/// The status row shows the steady average of a reading over the last minute
-/// and keeps the worst sample beside it for its alert.
+/// The status row shows the steady average of a reading over the last minute,
+/// which is also what its alert reads.
 #[rstest]
-fn given_cache_samples_inside_a_minute_the_window_reports_the_average_and_the_worst() {
+fn given_cache_samples_inside_a_minute_the_window_reports_the_average() {
     let gauge = Gauge::new();
     let at = 2_000_000_000_000i64;
     gauge.spent_with_cache_at(10_000, 9_000, at);
@@ -438,10 +422,7 @@ fn given_cache_samples_inside_a_minute_the_window_reports_the_average_and_the_wo
     gauge.spent_with_cache_at(10_000, 9_900, at + 2_000);
     assert_eq!(
         gauge.cache_window_at(at + 2_000),
-        Some(pearl_gauge::CacheWindow {
-            average: 80,
-            worst: 50,
-        })
+        Some(pearl_gauge::CacheWindow { average: 80 })
     );
 }
 
