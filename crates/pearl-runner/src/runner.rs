@@ -99,35 +99,6 @@ const REQUEST_TIMEOUT_SECS: u64 = 300;
 /// and doubles on each attempt.
 const RETRY_DELAYS_MS: [u64; 4] = [200, 400, 800, 1_600];
 
-tokio::task_local! {
-    /// The endpoint a row in flight names, when it names one of its own.
-    /// The provider's endpoint closure reads this through [`endpoint_or`].
-    static ROW_ENDPOINT: String;
-}
-
-/// The endpoint a row in flight names, else `default`.
-///
-/// The production provider is one handle shared by every lane, and its
-/// endpoint closure takes no arguments. A oneshot row carries its model's
-/// endpoint on the row; scoping that endpoint around the request lets the
-/// closure route this request to the server the model belongs to, without
-/// touching another lane's request or the status bar's chosen candidate.
-pub fn endpoint_or(default: String) -> String {
-    ROW_ENDPOINT
-        .try_with(|endpoint| endpoint.clone())
-        .unwrap_or(default)
-}
-
-/// Run `work` with the row's endpoint in scope, when it has one.
-pub(crate) async fn with_endpoint<F: std::future::Future>(
-    endpoint: Option<String>,
-    work: F,
-) -> F::Output {
-    match endpoint {
-        Some(endpoint) => ROW_ENDPOINT.scope(endpoint, work).await,
-        None => work.await,
-    }
-}
 /// The normal row retries an empty response after this pause, at most twice.
 pub(crate) const EMPTY_REPLY_DELAY_MS: u64 = 200;
 /// The normal row's current `max_turns` safety cap, not a workflow.
@@ -796,7 +767,7 @@ impl<P: Provider + Sync> Runner<P> {
                 )
                 .await
             };
-            with_endpoint(endpoint, work).await
+            pearl_runtime::with_endpoint(endpoint, work).await
         };
         let completed = match answer {
             Ok(result) => result,

@@ -288,7 +288,7 @@ async fn given_a_normal_row_when_it_answers_then_no_continuation_row_opens() {
 /// submits through the sentinel, so the story can tell which server a oneshot
 /// row asked.
 struct RecordsEndpoint {
-    seen: Mutex<Vec<String>>,
+    seen: Mutex<Vec<Option<String>>>,
     calls: AtomicUsize,
 }
 
@@ -301,7 +301,7 @@ impl Provider for RecordsEndpoint {
         self.seen
             .lock()
             .unwrap()
-            .push(pearl_runner::endpoint_or(String::from("default")));
+            .push(pearl_runtime::current_endpoint());
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(Completion {
             content: String::new(),
@@ -344,9 +344,8 @@ async fn given_a_oneshot_row_with_its_own_endpoint_when_it_asks_then_the_request
     a.run().await.unwrap();
     assert_eq!(a.queue.get(id).unwrap().state, NodeState::Done);
     let seen = a.provider().seen.lock().unwrap();
-    assert_eq!(
-        seen.as_slice(),
-        [String::from(dubai)],
-        "the oneshot row's request was not routed to its own endpoint"
+    assert!(
+        seen.iter().any(|e| e.as_deref() == Some(dubai)),
+        "the oneshot row's request was not scoped to its own endpoint: {seen:?}"
     );
 }

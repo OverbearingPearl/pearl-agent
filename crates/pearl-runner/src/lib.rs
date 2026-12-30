@@ -21,5 +21,5 @@ pub type LineClaims = pearl_runtime::LineClaims<pearl_core::NodeId>;
 pub use drive::{cleanup_empty_lines, sweep_empty_lines, sweep_merge_requests};
 pub use pearl_sandbox::{Network, Policy};
 pub use replay::replay;
-pub use runner::{Runner, RunnerError, SurfaceRead, endpoint_or};
+pub use runner::{Runner, RunnerError, SurfaceRead};
 pub use tools::ToolRegistry;

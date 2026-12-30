@@ -486,7 +486,7 @@ fn surface(
 fn houses(settings: &pearl_settings::Settings) -> Client<impl Fn() -> String + use<>> {
     let live = settings.clone();
     Client::new(Protocol::OpenAiChatCompletions, base_url(), move || {
-        pearl_runner::endpoint_or(live.endpoint())
+        pearl_runtime::current_endpoint().unwrap_or_else(|| live.endpoint())
     })
 }
 
