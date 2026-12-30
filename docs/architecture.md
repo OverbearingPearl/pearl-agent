@@ -1205,9 +1205,10 @@ sentence before the first tool call and at key findings, direction changes and
 blockers, beside the next tool call. Five consecutive tool replies with no
 prose, or sixty seconds without prose, append one bounded harness reminder to
 the next request (at most three; prose resets both). The prose is logged as the
-assistant message's own content, survives replay, and is drawn on its round
-line in the report without opening the round (ADR 231). Reasoning is still not
-replayed (ADR 155).
+assistant message's own content, survives replay, and is drawn under its round
+line in the report without opening the round, in the report's normal ink and
+framed by a `├─ ` rule that closes at the pane's edge (ADR 231, ADR 234).
+Reasoning is still not replayed (ADR 155).
 
 A oneshot row currently sends mini-swe-agent's one-line system message and its rendered
 instance prompt (task, workflow, command rules, uname and the Darwin `sed -i ''`
@@ -1278,11 +1279,14 @@ read at three scopes, so the readings add up instead of being three opinions:
   about -- two reads are the same word and different rounds, so a round that
   asked for two tools said `read, bash` and told the reader nothing. Past two
   file calls the note counts its tail (`+2`) rather than running off the edge
-  of the pane. A shell command keeps its whole text on the note too: the
-  report knows the pane width and wraps the note to it, so the row is as long
-  as the window allows without covering the bill on its right, and the `call`
-  block `T` opens carries the command itself. A bill with no subject says a
-  numbers follow it. What the bill knows beyond its line is laid under it in
+  of the pane. A shell command keeps its whole text on the note too, and the
+  report cuts it to the room the bill leaves: a working round is one row, its
+  note ending in `…` where the window ran out, so the readings (`↑`, `↓`, the
+  time, the estimate) stay in one column down the page and are never covered
+  (ADR 234). A round whose tools did not do what was asked is the exception:
+  its refusal wraps under itself whole, however many rows it takes, because
+  that is the news the human came for. The `call` block `T` opens carries the
+  whole command either way. A bill with no subject says a numbers follow it. What the bill knows beyond its line is laid under it in
   short rows when `T` opens the rounds -- what it spent, who billed it, then the
   guess the loop made before it went out -- so no reading is cut in the middle
   of a word. The wait is not repeated: the round's own line above already says

@@ -397,28 +397,67 @@ pub fn key_name(keys: Keys) -> &'static str {
 /// against the arrow, and `;}EOF↑5.0k` reads as one word.
 const ROUND_GAP: usize = 2;
 
+/// The least room a working round's note is given beside its bill before the
+/// bill takes a row of its own instead. Below this, a head cut to the room
+/// left is an ellipsis that names nothing -- a row of `round 3  …` where the
+/// round used to say what it did -- so the note keeps a row of its own there
+/// and the bill closes it flush right, the way a failed round's bill does.
+const ROUND_NOTE_LEAST: usize = 8;
+
 fn round_lead(number: usize) -> String {
     format!("round {number}  ")
 }
 
-/// A round's line in pieces: the `round N` at the head, the note wrapped under
-/// itself, and the bill closing the last row.
+/// A round's line in pieces: the `round N` at the head, the note laid out
+/// beside it, and the bill closing the row on the right.
 ///
-/// The report is a document and not an index: it scrolls, so a round has as
-/// many rows as its work needs and none of them is cut. The note is wrapped
-/// between its words rather than shortened in the middle, because the middle of
-/// a command is where its arguments are -- and the money no longer competes
-/// with the words for the same room, so a priced round shows its estimate
-/// whether the work was long or short and whether the round worked or failed.
+/// A round that worked is one row: its note is cut to the room the window
+/// leaves beside the bill, with `…` marking the cut, so a long command never
+/// pushes the readings (`↑`, `↓`, the time, the estimate) off the right edge
+/// or wraps the list of rounds into a wall of text. A round that failed is
+/// the exception: its refusal is the news the human came for, so it wraps
+/// under itself whole, however many rows it takes, with the bill closing the
+/// last row or a flush-right row of its own.
 struct RoundBox {
     rows: Vec<String>,
 }
 
-fn lay_round(number: usize, note: &str, cost: &str, width: usize) -> RoundBox {
+fn lay_round(number: usize, note: &str, cost: &str, width: usize, broken: bool) -> RoundBox {
     let lead = round_lead(number);
     let hang = crate::fit::width_of(&lead);
-    let room = width.saturating_sub(hang).max(1);
     let said = pearl_core::one_line(note);
+    if !broken {
+        // One row: the note takes what the bill and the gap leave, and the
+        // bill is never covered. `head` puts its `…` inside the room it is
+        // given, so the row still ends on the pane's own edge.
+        let tail = crate::fit::width_of(cost);
+        let beside = if cost.is_empty() { 0 } else { ROUND_GAP + tail };
+        let room = width.saturating_sub(hang + beside);
+        if cost.is_empty() || room >= ROUND_NOTE_LEAST {
+            let mut row = format!("{lead}{}", crate::fit::head(&said, room));
+            if !cost.is_empty() {
+                let have = crate::fit::width_of(&row);
+                if have + ROUND_GAP + tail <= width {
+                    row.push_str(&" ".repeat(width - have - tail));
+                    row.push_str(cost);
+                    return RoundBox { rows: vec![row] };
+                }
+            }
+            return RoundBox { rows: vec![row] };
+        }
+        // A pane too narrow to show a word of the note beside the bill: the
+        // note takes its row and the bill closes the row under it, flush
+        // right, never overlapping the words.
+        let room = width.saturating_sub(hang).max(1);
+        return RoundBox {
+            rows: vec![
+                format!("{lead}{}", crate::fit::head(&said, room)),
+                format!("{}{cost}", " ".repeat(width.saturating_sub(tail))),
+            ],
+        };
+    }
+    // A failed round: the whole refusal, wrapped under itself word by word.
+    let room = width.saturating_sub(hang).max(1);
     let mut bodies: Vec<String> = Vec::new();
     for row in wrap_words(&said, room) {
         // A word is what a move is read as, so words are kept whole -- but a
@@ -536,8 +575,18 @@ fn progress_lines(paid: &Bill, width: usize) -> Vec<Line<'static>> {
         return Vec::new();
     };
     let said = pearl_core::one_line(said);
-    let lead = "    ";
-    let room = width.saturating_sub(crate::fit::width_of(lead)).max(1);
+    if said.is_empty() {
+        return Vec::new();
+    }
+    // The sentence is the model's own words, not furniture: it is drawn in the
+    // report's normal ink, set into a rule that closes on the last row, so a
+    // reader scanning the rounds sees where one round's report ends and the
+    // next begins -- `├─ ` opens the aside, `│  ` carries it on, and the last
+    // row trails a stretch of rule to the pane's edge.
+    let first = "  ├─ ";
+    let hang = "  │  ";
+    let bar = crate::fit::width_of(first);
+    let room = width.saturating_sub(bar).max(1);
     let mut bodies: Vec<String> = Vec::new();
     for row in wrap_words(&said, room) {
         if crate::fit::width_of(&row) <= room {
@@ -546,9 +595,34 @@ fn progress_lines(paid: &Bill, width: usize) -> Vec<Line<'static>> {
             bodies.extend(wrap(&row, room));
         }
     }
+    if bodies.is_empty() {
+        bodies.push(String::new());
+    }
+    let last = bodies.len() - 1;
     bodies
         .into_iter()
-        .map(|body| Line::styled(format!("{lead}{body}"), style::dim()))
+        .enumerate()
+        .map(|(i, body)| {
+            let lead = if i == 0 { first } else { hang };
+            if width <= bar {
+                return Line::styled(crate::fit::head(&body, width), Style::default());
+            }
+            let used = bar + crate::fit::width_of(&body);
+            let mut spans = vec![
+                Span::styled(lead.to_string(), style::border()),
+                Span::styled(body, Style::default()),
+            ];
+            // The rule closes the last row, one cell of air after the words.
+            let dash = crate::fit::char_width('\u{2500}').max(1);
+            if i == last && width >= used + 1 + dash {
+                let fill = (width - used - 1) / dash;
+                spans.push(Span::styled(
+                    format!(" {}", "\u{2500}".repeat(fill)),
+                    style::border(),
+                ));
+            }
+            Line::from(spans)
+        })
         .collect()
 }
 
@@ -581,7 +655,10 @@ fn bill_line(number: usize, paid: &Bill, money: Option<&str>, width: usize) -> V
         (Some(mark), true) => mark.clone(),
         (None, _) => paid.note.clone(),
     };
-    paint_round(lay_round(number, &note, &reading, width), mark.as_deref())
+    paint_round(
+        lay_round(number, &note, &reading, width, mark.is_some()),
+        mark.as_deref(),
+    )
 }
 
 /// What a round's bill knows beyond its line, laid under it when the human
@@ -756,7 +833,7 @@ fn live_line(number: usize, ms: u64, first: Option<u64>, width: usize) -> Vec<Li
         Some(ttft) => format!("{time} so far · first {:.1}s", ttft as f64 / 1000.0),
         None => format!("{time} so far"),
     };
-    paint_round(lay_round(number, "in flight", &reading, width), None)
+    paint_round(lay_round(number, "in flight", &reading, width, false), None)
 }
 
 /// Render the queue's current view into a frame: the list above, the report of

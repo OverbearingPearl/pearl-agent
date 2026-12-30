@@ -230,4 +230,5 @@
 | 0231 | [Tell the human what a normal row is doing](0231-tell-the-human-what-a-normal-row-is-doing.md) | Accepted |
 | 0232 | [Split a typed draft into the rows it names](0232-split-a-typed-draft-into-the-rows-it-names.md) | Accepted |
 | 0233 | [Wait a minute out before a lost network fails a row](0233-wait-a-minute-out-before-a-lost-network-fails-a-row.md) | Accepted. |
+| 0234 | [Clip a working round's line beside its bill and frame its progress sentence](0234-clip-a-working-round-s-line-beside-its-bill-and-frame-its-progress-sentence.md) | Accepted |
 

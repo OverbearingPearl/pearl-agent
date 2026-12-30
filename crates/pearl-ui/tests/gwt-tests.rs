@@ -784,7 +784,7 @@ gwt! {
 gwt! {
     given "a priced round and a pane too narrow for the work's words and its money together"
     when "the user looks at the round's lines in the report"
-    then "the note wraps under itself, the money stays on the last row and nothing is cut" {
+    then "the note is cut to the room beside the money with an ellipsis and the money stays on the row" {
         let said = "read the manifest and check every crate's licence";
         let bill = pearl_cost::Bill::reading(
             pearl_cost::Cost::round(1_000_000, 0, 500),
@@ -815,14 +815,22 @@ gwt! {
             .collect::<Vec<_>>()
             .join(" ");
         assert!(
-            joined.contains(said),
-            "a narrow pane lost part of the note: {round:#?}"
+            joined.starts_with("round 1  read"),
+            "a narrow pane lost the start of the note: {round:#?}"
+        );
+        assert!(
+            joined.contains('…'),
+            "the note was dropped whole instead of cut with an ellipsis: {round:#?}"
         );
         assert!(
             round
                 .last()
                 .is_some_and(|row| row.contains("≈$0.15")),
             "a narrow pane dropped the money: {round:#?}"
+        );
+        assert!(
+            !joined.contains(said),
+            "the narrow pane kept the whole note, so it must be covering the money: {round:#?}"
         );
         for row in &round {
             assert!(
@@ -944,7 +952,7 @@ gwt! {
 gwt! {
     given "a round whose note is a long command"
     when "the user looks at the round's lines in the report"
-    then "the whole command is drawn across the rows it takes, not slit in the middle" {
+    then "the note is cut to the room beside the readings with an ellipsis, never covering them" {
         let said = "bash cargo test --all-targets -- --nocapture | tee /tmp/log";
         let bill = pearl_cost::Bill::reading(
             pearl_cost::Cost::round(1_000_000, 0, 500),
@@ -973,8 +981,185 @@ gwt! {
             .collect::<Vec<_>>()
             .join(" ");
         assert!(
-            joined.contains(said),
-            "the middle of a long command was lost: {round:#?}"
+            joined.starts_with("round 1  bash"),
+            "the start of the command was lost: {round:#?}"
+        );
+        assert!(
+            joined.contains('…'),
+            "the long note was not cut with an ellipsis: {round:#?}"
+        );
+        assert!(
+            joined.contains("↑1.0m+0 ↓0 0.5s ≈$0.15"),
+            "the cut note covered or dropped the readings on the right: {round:#?}"
+        );
+        for row in &round {
+            assert!(
+                pearl_tui::fit::width_of(row) <= 40,
+                "a round row overflowed its pane: {row:?}"
+            );
+        }
+    }
+}
+
+gwt! {
+    given "a working round in a pane too narrow to show a word beside its bill"
+    when "the user looks at the round's lines in the report"
+    then "the note keeps a row of its own and the readings close the row under it, flush right" {
+        let bill = pearl_cost::Bill::reading(
+            pearl_cost::Cost::round(1_000_000, 0, 500),
+            1_000_000,
+            "read the manifest",
+        )
+        .at(1_700_000_000_000)
+        .house("deepseek")
+        .model("deepseek-chat");
+        let (queue, _id) = billed_run(bill);
+        let app = App::new(queue)
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"))
+            .with_cards(vec![priced_card("USD")]);
+        let rows = report_rows(&app, 30);
+        let at = rows
+            .iter()
+            .position(|row| row.starts_with("round 1"))
+            .unwrap_or_else(|| panic!("no round line:\n{rows:#?}"));
+        let round: Vec<&String> = rows[at..]
+            .iter()
+            .take_while(|row| !row.is_empty())
+            .collect();
+        assert!(
+            round.len() == 2,
+            "a pane this narrow should fold the readings onto their own row: {round:#?}"
+        );
+        assert!(
+            round[0].starts_with("round 1  read"),
+            "the note was not given a row of its own: {round:#?}"
+        );
+        assert!(
+            round[1].starts_with(' ') && round[1].ends_with("↑1.0m+0 ↓0 0.5s ≈$0.15"),
+            "the readings did not close the round flush right: {round:#?}"
+        );
+        for row in &round {
+            assert!(
+                pearl_tui::fit::width_of(row) <= 30,
+                "a round row overflowed its pane: {row:?}"
+            );
+        }
+    }
+}
+
+gwt! {
+    given "a failed round whose refusal is longer than the pane"
+    when "the user looks at the round's lines in the report"
+    then "the whole refusal is drawn across the rows it takes while the readings still stay on the right" {
+        let refusal = "path escapes the root: /Users/ada/Projects/rust/pearl/tools/src/config.rs (workspace root is /Users/ada/Projects/.pearl-line-rust-rust-4) sandbox: a write was refused (outside the workspace)";
+        let mut bill = pearl_cost::Bill::reading(
+            pearl_cost::Cost::round(1_000_000, 0, 500),
+            1_000_000,
+            "edit /Users/ada/Projects/rust/pearl/tools/src/config.rs",
+        )
+        .at(1_700_000_000_000)
+        .house("deepseek")
+        .model("deepseek-chat");
+        bill.outcome = Some(pearl_cost::RoundOutcome::Refused(String::from(refusal)));
+        let (queue, _id) = billed_run(bill);
+        let app = App::new(queue)
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"))
+            .with_cards(vec![priced_card("USD")]);
+        let rows = report_rows(&app, 60);
+        let at = rows
+            .iter()
+            .position(|row| row.starts_with("round 1"))
+            .unwrap_or_else(|| panic!("no round line:\n{rows:#?}"));
+        let round: Vec<&String> = rows[at..]
+            .iter()
+            .take_while(|row| !row.is_empty())
+            .collect();
+        let joined = round
+            .iter()
+            .map(|row| row.trim())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            joined.contains(refusal),
+            "the failed round cut its own refusal: {round:#?}"
+        );
+        assert!(
+            round.len() > 1,
+            "the refusal did not wrap past one row: {round:#?}"
+        );
+        assert!(
+            round
+                .last()
+                .is_some_and(|row| row.contains("↑1.0m+0 ↓0 0.5s ≈$0.15")),
+            "the failed round lost its readings: {round:#?}"
+        );
+        for row in &round {
+            assert!(
+                pearl_tui::fit::width_of(row) <= 60,
+                "a round row overflowed its pane: {row:?}"
+            );
+        }
+    }
+}
+
+gwt! {
+    given "a round whose model wrote a progress sentence beside its tool call"
+    when "the user looks at the round's lines in the report"
+    then "the sentence is drawn in normal ink, framed by a rule that closes at the pane's edge" {
+        use ratatui::style::Modifier;
+
+        let mut bill = pearl_cost::Bill::reading(
+            pearl_cost::Cost::round(1_000_000, 0, 500),
+            1_000_000,
+            "bash cargo test",
+        )
+        .at(1_700_000_000_000)
+        .house("deepseek")
+        .model("deepseek-chat");
+        bill.turns.push(pearl_cost::Turn {
+            said: String::from("checking the endpoint routing"),
+            call: String::from("bash cargo test"),
+            result: String::new(),
+        });
+        let (queue, _id) = billed_run(bill);
+        let app = App::new(queue)
+            .with_settings(pearl_settings::Settings::new("deepseek-chat"))
+            .with_cards(vec![priced_card("USD")]);
+        let lines = pearl_ui::report_lines(&app, 60);
+        let said_line = lines
+            .iter()
+            .find(|line| {
+                line.spans
+                    .iter()
+                    .any(|span| span.content.contains("checking the endpoint routing"))
+            })
+            .unwrap_or_else(|| panic!("no progress sentence in the report"));
+        let text: String = said_line
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert!(
+            text.trim_start().starts_with("\u{251c}\u{2500} "),
+            "the progress sentence did not open a rule: {text:?}"
+        );
+        assert!(
+            text.ends_with('\u{2500}'),
+            "the rule did not close at the pane's edge: {text:?}"
+        );
+        assert!(
+            pearl_tui::fit::width_of(&text) <= 60,
+            "the rule ran past the pane: {text:?}"
+        );
+        let body = said_line
+            .spans
+            .iter()
+            .find(|span| span.content.contains("checking the endpoint routing"))
+            .expect("the sentence is a span of its own");
+        assert!(
+            !body.style.add_modifier.contains(Modifier::DIM),
+            "the progress sentence was drawn dim: {:?}",
+            body.style
         );
     }
 }
