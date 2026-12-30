@@ -2,8 +2,6 @@
 //! repository, seeing what changed, and committing a line's worktree through
 //! messages the repository's commit-msg hook accepts.
 
-#![cfg(not(windows))]
-
 use pearl_git::testkit::{commit_count, git, git_out, repo, repo_ignoring, worktree};
 use pearl_git::worktree::{
     CommitOutcome, MergeOutcome, SyncOutcome, abort_merge, branch_at, branch_head_sha,
@@ -805,6 +803,7 @@ fn git_tip(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
+#[cfg(unix)]
 #[rstest]
 fn given_a_project_commit_msg_hook_when_committing_then_the_project_style_decides() {
     use std::os::unix::fs::PermissionsExt;
@@ -906,6 +905,7 @@ fn given_a_non_fast_forward_merge_when_merged_then_it_waits_for_the_commit_tool(
     );
 }
 
+#[cfg(unix)]
 #[rstest]
 fn given_a_commit_msg_hook_when_a_merge_needs_committing_then_the_hook_decides_the_message() {
     use std::os::unix::fs::PermissionsExt;
@@ -1010,6 +1010,7 @@ fn given_another_merge_in_progress_when_a_line_merges_then_the_human_merge_is_le
     git(dir.path(), &["merge", "--abort"]);
 }
 
+#[cfg(unix)]
 #[rstest]
 fn given_a_rebase_sync_with_a_commit_msg_hook_then_only_a_hook_valid_message_finishes_it() {
     use std::os::unix::fs::PermissionsExt;
