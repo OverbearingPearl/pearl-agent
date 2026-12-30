@@ -349,3 +349,108 @@ async fn given_a_oneshot_row_with_its_own_endpoint_when_it_asks_then_the_request
         "the oneshot row's request was not scoped to its own endpoint: {seen:?}"
     );
 }
+
+/// A provider that runs six tool rounds with no progress prose and then
+/// answers, or writes one progress sentence on the first round. It records
+/// every request so the story can see whether a reminder rode the sixth one.
+struct QuietRounds {
+    calls: AtomicUsize,
+    asked: Mutex<Vec<CompletionRequest>>,
+    speak_first: bool,
+}
+
+impl Provider for QuietRounds {
+    async fn stream(
+        &self,
+        request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        self.asked.lock().unwrap().push(request);
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        if n >= 6 {
+            return Ok(Completion::text("finished", "mock"));
+        }
+        Ok(Completion {
+            content: if n == 0 && self.speak_first {
+                String::from("inspecting the row")
+            } else {
+                String::new()
+            },
+            reasoning: None,
+            model: "mock".into(),
+            tool_calls: vec![ToolCall {
+                id: format!("call-{n}"),
+                kind: "function".into(),
+                function: Function {
+                    name: "bash".into(),
+                    arguments: r#"{"command":"true"}"#.into(),
+                },
+            }],
+            usage: Default::default(),
+        })
+    }
+}
+
+fn has_progress_reminder(request: &CompletionRequest) -> bool {
+    request.messages.iter().any(|message| {
+        message.role == pearl_provider::Role::User
+            && message
+                .content
+                .starts_with("[harness] The user hasn't heard from you in a while.")
+    })
+}
+
+#[tokio::test]
+async fn given_five_silent_tool_rounds_when_the_sixth_request_goes_out_then_it_carries_the_progress_reminder()
+ {
+    let dir = TempDir::new().unwrap();
+    let mut a = runner(
+        &dir,
+        QuietRounds {
+            calls: AtomicUsize::new(0),
+            asked: Mutex::new(Vec::new()),
+            speak_first: false,
+        },
+    );
+    let (id, _) = a.queue.append("work quietly");
+    a.run().await.unwrap();
+    assert_eq!(a.queue.get(id).unwrap().state, NodeState::Done);
+    let asked = a.provider().asked.lock().unwrap();
+    assert!(
+        asked.len() >= 6,
+        "the provider did not take six requests: {}",
+        asked.len()
+    );
+    assert!(!has_progress_reminder(&asked[4]));
+    assert!(
+        has_progress_reminder(&asked[5]),
+        "the sixth request did not carry the reminder after five silent rounds"
+    );
+}
+
+#[tokio::test]
+async fn given_a_progress_sentence_when_later_rounds_are_silent_then_the_sentence_resets_the_reminder()
+ {
+    let dir = TempDir::new().unwrap();
+    let mut a = runner(
+        &dir,
+        QuietRounds {
+            calls: AtomicUsize::new(0),
+            asked: Mutex::new(Vec::new()),
+            speak_first: true,
+        },
+    );
+    let (id, _) = a.queue.append("work with one update");
+    a.run().await.unwrap();
+    let node = a.queue.get(id).unwrap();
+    assert_eq!(node.state, NodeState::Done);
+    assert_eq!(
+        node.bills[0].turns[0].said, "inspecting the row",
+        "the progress sentence did not reach the bill's first turn"
+    );
+    let asked = a.provider().asked.lock().unwrap();
+    assert!(
+        !has_progress_reminder(&asked[5]),
+        "one progress sentence did not reset the silence count"
+    );
+}

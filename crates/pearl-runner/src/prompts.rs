@@ -15,6 +15,12 @@ pub(crate) const NORMAL_PROMPT_HEAD: &str = "You are a coding agent. You run ins
 /// The normal-row prompt tail after the tools line and its guidance.
 pub(crate) const NORMAL_PROMPT_TAIL: &str = "After each turn the framework appends one line with the turn number, the current context size, tokens and cost so far, and elapsed time. When the task is done, reply without calling a tool: that reply ends the task, so say what was produced and where.\n";
 
+/// FreeHand's progress-update paragraph, kept static so every row shares the
+/// same cached prefix. It asks for short, user-facing prose beside a tool
+/// call, which is also the only memory the model gets of its own plan on the
+/// next request (ADR 155).
+pub(crate) const NORMAL_PROGRESS: &str = "\n## Progress updates\nBefore your first tool call, state in one sentence what you are about to do. While working, give short updates at key moments: when you find something, change direction, or hit a blocker. Brief is good; silent is not. One sentence per update is almost always enough. Use the person's language.\nShare useful findings, decisions and next steps, not your internal deliberation. Group related operations into one update rather than narrating each tool call. Do not invent progress or repeat an update when nothing has changed.\nBefore a lengthy operation, briefly say what you are doing and why. If work remains, include your update with the next tool call in the same response: a reply without a tool call ends your turn. Finish with the result, not a promise to keep working.\n";
+
 const READ_SEARCH_GUIDE: &str = "Use read and search to inspect files: their answers are bounded and keep the context small, unlike cat, grep, sed or find through bash. Read only the range you need and do not rescan a large file or log with a fresh script.";
 const READ_ONLY_GUIDE: &str =
     "Use read to inspect files: its answer is bounded and keeps the context small.";
@@ -76,6 +82,7 @@ pub(crate) fn normal_prompt(tools: &[&str]) -> String {
         }
     }
     out.push_str(NORMAL_PROMPT_TAIL);
+    out.push_str(NORMAL_PROGRESS);
     out
 }
 

@@ -57,8 +57,12 @@ fn given_a_runtime_statement_when_it_is_written_then_it_is_the_normal_row_prompt
         "Tools: read, look, search, edit, write, bash, commit, ask, request_image, skill."
     ));
     assert!(words.contains("Use read and search to inspect files"));
+    assert!(
+        words.contains("## Progress updates"),
+        "the normal prompt does not ask for a progress sentence"
+    );
     let estimate = pearl_context::estimate_text(&words);
-    assert!(estimate < 600, "runtime statement estimate: {estimate}");
+    assert!(estimate < 700, "runtime statement estimate: {estimate}");
     for forbidden in [
         "```plan",
         "```next",

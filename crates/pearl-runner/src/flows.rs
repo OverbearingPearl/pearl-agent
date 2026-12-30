@@ -14,6 +14,7 @@ use crate::compaction;
 use crate::facts;
 use crate::ground;
 use crate::oneshot;
+use crate::progress::Reminder;
 use crate::replay::{look_image, normalize_tool_pairs, request_images};
 use crate::runner::{EMPTY_REPLY_DELAY_MS, MAX_NORMAL_TURNS, Runner, RunnerError};
 use crate::runner::{act, clip_said, outcome_of, round_turns, work};
@@ -433,6 +434,7 @@ impl<P: Provider + Sync> Runner<P> {
         }
         let mut last_written = self.write_transcript(&transcript_path, &messages)?;
         let started = Instant::now();
+        let mut progress = Reminder::new(started);
         let mut totals = RowTotals::new();
         let mut empty_replies = 0usize;
         let mut overflowed = false;
@@ -458,6 +460,10 @@ impl<P: Provider + Sync> Runner<P> {
                 messages.push(message);
             }
             self.adopt_transcript_edit(id, &transcript_path, &mut messages, &mut last_written);
+            if let Some(note) = progress.note(Instant::now()) {
+                messages.push(ChatMessage::new(Role::User, note));
+                last_written = self.write_transcript(&transcript_path, &messages)?;
+            }
             turns += 1;
             let budget = self.row_context_budget();
             let model = self.row_model();
@@ -638,6 +644,7 @@ impl<P: Provider + Sync> Runner<P> {
                 continue;
             }
             empty_replies = 0;
+            progress.observe(&completion.content, Instant::now());
             last_prompt = completion.usage.prompt_tokens;
             totals.add(completion.usage);
             self.learn(
@@ -694,10 +701,8 @@ impl<P: Provider + Sync> Runner<P> {
             // thought here would charge it on every later request.
             messages.push(assistant.clone());
             let calls_json = serde_json::to_string(&completion.tool_calls).unwrap_or_default();
-            self.store.append_asked(
-                calls_json,
-                format!("[calling {} tool(s)]", completion.tool_calls.len()),
-            )?;
+            self.store
+                .append_asked(calls_json, completion.content.clone())?;
 
             let tool_began = Instant::now();
             for (at, call) in completion.tool_calls.iter().enumerate() {
