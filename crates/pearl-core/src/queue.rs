@@ -3706,6 +3706,7 @@ impl Tree {
         n.question = None;
         n.activity = None;
         n.handover = None;
+        n.commits = None;
         if n.merge_of.is_some() {
             n.merge_attempts = 0;
         }

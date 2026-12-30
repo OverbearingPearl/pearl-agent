@@ -25,6 +25,15 @@ impl<P: Provider + Sync> Runner<P> {
     /// merge back.
     pub(crate) fn after_row(&mut self, id: NodeId) -> Result<(), RunnerError> {
         let before = self.row_head.take();
+        // A row the human paused is still in hand: its checkout is mid-edit
+        // and it goes on from where it stopped when resumed. What the tree and
+        // the branch hold so far is still recorded, so the list stays true,
+        // but the follow-ups a settled row earns -- a commit row for the dirty
+        // paths, a resolve row for a conflict, a retry row for a refused push,
+        // the merge of a workline -- wait until the row actually settles.
+        // Opening them here spent a model round committing half-done work the
+        // human had just asked to wait for.
+        let settled = self.queue.get(id).is_some_and(|n| n.is_settled());
         let workspace = self.queue.get(id).and_then(|node| node.workspace);
         let Some(line) = self.queue.line_of(id).and_then(|lid| self.queue.line(lid)) else {
             return Ok(());
@@ -80,7 +89,7 @@ impl<P: Provider + Sync> Runner<P> {
         }
         let _ = self.queue.changed_to(id, changed.clone());
         let merging = pearl_git::worktree::in_merge(&root);
-        if merging {
+        if merging && settled {
             let conflicts = pearl_git::worktree::conflict_paths(&root);
             if conflicts.is_empty() {
                 // The row resolved the merge but did not commit it. Pearl does
@@ -129,7 +138,7 @@ impl<P: Provider + Sync> Runner<P> {
                     },
                 );
             }
-        } else if !changed.is_empty() {
+        } else if !merging && !changed.is_empty() {
             let tools = self.tools.as_ref();
             // A row whose last write was its own commit already knows every
             // changed path is clean; do not spend a git status to confirm it.
@@ -152,13 +161,15 @@ impl<P: Provider + Sync> Runner<P> {
                 // A line with no next row queued still lands its work: the
                 // commit row is opened here rather than left to whichever row
                 // is chosen next (ADR 196). A commit, resolve or oneshot row
-                // opens none.
+                // opens none, and neither does a row that has not settled:
+                // a pause is not a row's end, and a commit row there would
+                // spend a model round landing work the human just held.
                 let node = self.queue.get(id);
                 let handoff = node.as_ref().is_some_and(|n| {
                     n.commit_of.is_some() || n.commit_only || n.resolve || n.oneshot.is_some()
                 });
                 let continued = self.queue.continuation_of(id).is_some();
-                let commit = if handoff || continued {
+                let commit = if !settled || handoff || continued {
                     None
                 } else {
                     let title = format!(
@@ -175,29 +186,42 @@ impl<P: Provider + Sync> Runner<P> {
                         Err(_) => None,
                     }
                 };
-                let said = match commit {
-                    Some(commit) => {
-                        let serial = self.queue.get(commit).map(|n| n.serial).unwrap_or(0);
-                        format!(
-                            "git: {} changed path(s) left uncommitted on {}; queued commit row #{serial} after this one",
-                            dirty.len(),
-                            line.branch
-                        )
-                    }
-                    None => format!(
-                        "git: {} changed path(s) left uncommitted on {}; the next row on this line commits them first",
+                let said = if !settled {
+                    format!(
+                        "git: {} changed path(s) left uncommitted on {}",
                         dirty.len(),
                         line.branch
-                    ),
+                    )
+                } else {
+                    match commit {
+                        Some(commit) => {
+                            let serial = self.queue.get(commit).map(|n| n.serial).unwrap_or(0);
+                            format!(
+                                "git: {} changed path(s) left uncommitted on {}; queued commit row #{serial} after this one",
+                                dirty.len(),
+                                line.branch
+                            )
+                        }
+                        None => format!(
+                            "git: {} changed path(s) left uncommitted on {}; the next row on this line commits them first",
+                            dirty.len(),
+                            line.branch
+                        ),
+                    }
                 };
                 let _ = self.queue.notice_topic(id, 0, said);
+            } else if settled {
+                // The row's own work is clean at its end. A path list a pause
+                // recorded mid-row is no longer true and must not block the
+                // next row behind a commit row.
+                self.queue.clear_uncommitted(id);
             }
         }
         // A row Pearl opened to commit another row's uncommitted paths forgets
         // them only when git no longer sees any of those paths dirty. Leftover
         // paths stay recorded on the row that left them; the commit row is
         // never blocked again, so this settles in one attempt.
-        if let Some(blocker) = self.queue.commit_of(id) {
+        if settled && let Some(blocker) = self.queue.commit_of(id) {
             let still = pearl_git::worktree::dirty_paths(&root);
             let left: Vec<String> = self
                 .queue
@@ -241,10 +265,11 @@ impl<P: Provider + Sync> Runner<P> {
         // fix is fetch, rebase and push again. Queue one retry row after this
         // one on the same line; a retry row that loses the race again is said
         // in a notice rather than chained without end.
-        if let Some(reason) = self
-            .tools
-            .as_ref()
-            .and_then(|tools| tools.push_rejected().map(str::to_string))
+        if settled
+            && let Some(reason) = self
+                .tools
+                .as_ref()
+                .and_then(|tools| tools.push_rejected().map(str::to_string))
         {
             let settles_itself = self
                 .queue
@@ -282,11 +307,19 @@ impl<P: Provider + Sync> Runner<P> {
     /// merged back; the default line already is the current branch and has
     /// nothing to merge.
     pub(crate) fn count_row_commits(&self, id: NodeId, line: &pearl_core::Line, gained: u32) {
-        if gained == 0 {
-            return;
+        // A row paused and resumed runs in stretches, and each stretch counts
+        // the commits it made from its own starting head. Add them up, or the
+        // commits made before the pause vanish when the last stretch made
+        // none or fewer.
+        let earlier = self.queue.get(id).and_then(|n| n.commits).unwrap_or(0);
+        let total = earlier.saturating_add(gained);
+        if gained > 0 {
+            let _ = self.queue.commits_to(id, Some(total));
         }
-        let _ = self.queue.commits_to(id, Some(gained));
-        if line.is_workline() && line.has_linked_worktree() {
+        // Only a settled row asks its workline to merge back: a paused one
+        // still has work to do and its commits are not the line's last word.
+        let settled = self.queue.get(id).is_some_and(|n| n.is_settled());
+        if settled && total > 0 && line.is_workline() && line.has_linked_worktree() {
             self.queue.request_merge(line.id);
         }
     }

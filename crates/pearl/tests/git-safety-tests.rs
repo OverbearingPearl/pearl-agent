@@ -73,6 +73,45 @@ impl Provider for Scripted {
     }
 }
 
+/// A provider that holds the row the way a human's `␠` does when the model
+/// is asked its next round: the row has written a file and not committed it.
+struct Pauses {
+    queue: Queue,
+    row: std::sync::Arc<std::sync::OnceLock<pearl_core::NodeId>>,
+    calls: AtomicUsize,
+}
+
+impl Provider for Pauses {
+    async fn stream(
+        &self,
+        _request: CompletionRequest,
+        _on_delta: &mut (dyn FnMut(pearl_provider::Delta) + Send),
+    ) -> Result<Completion, ProviderError> {
+        let at = self.calls.fetch_add(1, Ordering::SeqCst);
+        if at == 0 {
+            return Ok(Completion {
+                content: String::new(),
+                reasoning: None,
+                model: "mock".into(),
+                tool_calls: vec![ToolCall {
+                    id: String::from("call-0"),
+                    kind: "function".into(),
+                    function: Function {
+                        name: String::from("write"),
+                        arguments: write_args("left.txt"),
+                    },
+                }],
+                usage: Default::default(),
+            });
+        }
+        if at == 1 {
+            let id = self.row.get().copied().expect("the row id");
+            self.queue.hold(id, "").unwrap();
+        }
+        Ok(Completion::text("done", "mock"))
+    }
+}
+
 /// A row stuck on a task it cannot finish: every answer names the same
 /// multi-submodule move again, the shape a dispatch continuation took in
 /// the log.
@@ -2358,4 +2397,66 @@ async fn given_a_forked_workline_row_that_leaves_work_uncommitted_when_the_commi
         "the baseline did not receive the commit the commit row landed"
     );
     std::fs::remove_dir_all(&planned).ok();
+}
+
+#[rstest]
+#[tokio::test]
+async fn given_a_row_the_human_pauses_then_no_commit_row_is_queued_for_its_work() {
+    let dir = repo();
+    let head = git(dir.path(), &["rev-parse", "HEAD"]);
+    let queue = Queue::new();
+    let row = std::sync::Arc::new(std::sync::OnceLock::new());
+    let mut runner = runner(
+        &queue,
+        dir.path(),
+        Pauses {
+            queue: queue.clone(),
+            row: std::sync::Arc::clone(&row),
+            calls: AtomicUsize::new(0),
+        },
+    );
+    let (id, _) = queue.append("write half a file and wait");
+    row.set(id).unwrap();
+    runner.run().await.unwrap();
+
+    let paused = queue.get(id).unwrap();
+    assert_eq!(
+        paused.state,
+        NodeState::Paused,
+        "the hold did not pause the row: {paused:?}"
+    );
+    let commit_row = queue
+        .view()
+        .into_iter()
+        .find(|node| node.commit_of == Some(id));
+    assert!(
+        commit_row.is_none(),
+        "pausing the row still queued a commit row for its half-done work: {commit_row:?}"
+    );
+    assert_eq!(
+        git(dir.path(), &["rev-parse", "HEAD"]),
+        head,
+        "the pause committed the row's half-done work"
+    );
+    let status = worktree_status(dir.path());
+    assert!(
+        status.contains("left.txt"),
+        "the paused row's work did not stay in the tree: {status}"
+    );
+
+    // The commit row was only held back, not lost: once the human lets the
+    // row go on and it settles, the uncommitted work earns its commit row.
+    queue.run(id).unwrap();
+    runner.run().await.unwrap();
+    assert_eq!(
+        queue.get(id).unwrap().state,
+        NodeState::Done,
+        "the resumed row did not settle"
+    );
+    let commit_row = queue
+        .view()
+        .into_iter()
+        .find(|node| node.commit_of == Some(id))
+        .expect("the settled row's uncommitted work opened no commit row");
+    assert_eq!(commit_row.state, NodeState::Done, "{commit_row:?}");
 }

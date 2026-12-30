@@ -1754,7 +1754,10 @@ stay in the line's checkout and the row says so. When a row settles with
 uncommitted paths, Pearl queues a commit row right after it on the same line,
 even when nothing else is queued on that line, and the commit row lands those
 paths through Pearl's commit tool. A commit, resolve or oneshot row opens no
-commit row (ADR 196). Each workline's merge is
+commit row (ADR 196). A paused row is not a row's end: its checkout is still
+mid-work, so a pause spends nothing and queues no commit, resolve or retry row;
+the work it left dirty is recorded, and the commit row opens only when the row
+settles. Each workline's merge is
 requested as a real row on the baseline of the same repository: it is queued
 immediately so that baseline's serial queue schedules it, and it becomes
 runnable once the source line is idle. When it runs, it syncs the source

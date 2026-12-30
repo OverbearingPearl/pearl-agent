@@ -627,6 +627,7 @@ fn given_a_cancelled_paused_row_when_retried_then_stale_run_state_is_cleared() {
     q.note(id, "old activity").unwrap();
     q.hold(id, "halfway").unwrap();
     q.leave(id, "old handover").unwrap();
+    q.commits_to(id, Some(3)).unwrap();
     q.cancel(id).unwrap();
     q.retry(id).unwrap();
     let node = q.get(id).unwrap();
@@ -638,6 +639,10 @@ fn given_a_cancelled_paused_row_when_retried_then_stale_run_state_is_cleared() {
     assert!(
         node.handover.is_none(),
         "a retried row kept its old handover"
+    );
+    assert!(
+        node.commits.is_none(),
+        "a retried row kept the commit count of the run before it"
     );
 }
 
