@@ -201,7 +201,7 @@ impl App {
             look.push(HelpRow {
                 keys: String::from(window),
                 en: line(true),
-                zh: format!("{}  {}", window_names(window), line(false)),
+                zh: format!("{}：{}", window_names(window), line(false)),
             });
         }
         let mut groups: Vec<(&'static str, &'static str, Vec<HelpRow>)> = Vec::new();
@@ -224,34 +224,10 @@ impl App {
                 }
             }
         }
-        let editor_rows: Vec<HelpRow> = match self.settings.keys() {
-            Keys::Plain => pearl_text::plain_help()
-                .into_iter()
-                .map(|(keys, meaning)| HelpRow {
-                    keys: String::from(keys),
-                    en: String::from(meaning),
-                    zh: format!("{meaning}（编辑器原表）"),
-                })
-                .collect(),
-            Keys::Vim => pearl_vim::help()
-                .into_iter()
-                .zip(pearl_vim::help_zh())
-                .map(|((keys, meaning), (_, zh))| HelpRow {
-                    keys: String::from(keys),
-                    en: String::from(meaning),
-                    zh: String::from(zh),
-                })
-                .collect(),
-            Keys::Emacs => pearl_emacs::help()
-                .into_iter()
-                .zip(pearl_emacs::help_zh())
-                .map(|((keys, meaning), (_, zh))| HelpRow {
-                    keys: String::from(keys),
-                    en: String::from(meaning),
-                    zh: String::from(zh),
-                })
-                .collect(),
-        };
+        let editor_rows: Vec<HelpRow> = editor_help(self.settings.keys())
+            .into_iter()
+            .map(|(keys, en, zh)| HelpRow { keys, en, zh })
+            .collect();
         let editor_rows: Vec<HelpRow> = if self.support == pearl_terminal::Support::Full {
             editor_rows
         } else {
@@ -270,22 +246,22 @@ impl App {
                 row(
                     "task",
                     "one thing, run once; `a` adds one after the focused row, `i` at the front of the list",
-                    "task：一件事，跑一次；`a` 在光标所在行之后新增，`i` 放到列表最前",
+                    "task：一个任务，只跑一次；`a` 在光标所在行之后新增，`i` 放到列表最前",
                 ),
                 row(
                     "line",
                     "a line binds one git repository and one branch, with an optional worktree: a line without a worktree is a baseline and rows commit directly to its branch; a line with a worktree is a workline and rows commit there. A line whose repository is the launch root is the default line, and any other repository is a submodule line. Rows on one line run serially, lines run in parallel. `Tab` cycles all lines, non-empty lines and lines with a running row, pinning the default line and the cursor's line; `l` opens the line picker (Enter moves the cursor to that line's header, `m` moves the focused row, `c` copies it as a held carrier, `L` forks a new numbered workline), `L` outside the picker one-key forks a numbered sibling; the runner creates a workline's worktree on first run. A workline merges back into its own repository's baseline with plain `git merge <branch>`; a row commits only its own changed paths",
-                    "line：一条线绑定一个 git 仓库和一个分支，worktree 可选：没有 worktree 的是 baseline，行直接提交到其分支；有 worktree 的是 workline，行在其中提交。仓库为启动根目录的线是 default line，其余仓库是 submodule line。同线串行、跨线并行。`Tab` 在全部线、非空线和有运行任务的线之间循环，默认线与光标所在线常驻；`l` 打开线选择器（回车选定目标线，`m` 移动当前行，`c` 复制为待发副本，`L` fork 新编号 workline），选择器外 `L` 一键 fork 编号兄弟线；runner 在首次运行时创建 workline 的 worktree。workline 用普通 `git merge <分支>` 合回本仓库的 baseline；每行只提交自己改过的路径",
+                    "line：一条线绑定一个 git 仓库和一个分支，worktree 可选：没有 worktree 的叫 baseline，行直接在它的分支上提交；有 worktree 的叫 workline，行在其中提交。仓库为启动根目录的线是 default line，其余仓库的线是 submodule line。同线串行、跨线并行。`Tab` 在全部线、非空线和有运行任务的线之间循环，默认线与光标所在线始终显示；`l` 打开线选择器（回车把光标移到该线行首，`m` 移动当前行，`c` 复制为待发副本，`L` fork 新的编号 workline），选择器外按 `L` 一键 fork 编号兄弟线；runner 在首次运行时创建 workline 的 worktree。workline 用普通 `git merge <分支>` 合回本仓库的 baseline；每行只提交自己改过的路径",
                 ),
                 row(
                     "⋄ waiting",
                     "a row just written waits for `␠` to start; `!` resumes paused rows and waiting questions but leaves `⋄` rows waiting",
-                    "⋄ 等待：刚写好的行等 `␠` 才开始；`!` 只恢复暂停的行和等待回答的问题，`⋄` 行继续等着",
+                    "⋄ 等待：刚写好的行等 `␠` 才开始；`!` 只恢复已暂停的行和等待回答的问题，`⋄` 行继续等待",
                 ),
                 row(
                     "steer",
                     "`s` adds a note to a queued, running or paused row, or answers its waiting question, without stopping it",
-                    "steer：`s` 给排队、运行或暂停中的行补一句话，或回答它等待的问题，不打断它",
+                    "steer：`s` 给排队、运行或暂停中的行补充一句话，或回答它正在等待的问题，不打断它",
                 ),
             ],
         ));
@@ -910,13 +886,6 @@ impl App {
                 Some(d) => format!("{effort} {}(e)", d.as_str()),
                 None => format!("{effort}(e)"),
             },
-            format!(
-                "{}(A)",
-                match self.settings.flow() {
-                    pearl_settings::Flow::Aggressive => "aggr",
-                    pearl_settings::Flow::Cautious => "caut",
-                }
-            ),
             format!(
                 "{}(w)",
                 self.gauge
