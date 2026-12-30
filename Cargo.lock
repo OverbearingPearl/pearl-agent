@@ -1859,7 +1859,7 @@ dependencies = [
 [[package]]
 name = "pearl-input"
 version = "0.14.7"
-source = "git+https://github.com/OverbearingPearl/pearl-tui.git?rev=5c866d849d88f05afa72b9e3c0288568c4f0c710#5c866d849d88f05afa72b9e3c0288568c4f0c710"
+source = "git+https://github.com/OverbearingPearl/pearl-tui.git?rev=0b3bd40ee6da4f5e78d116f6aaf2c113c103be57#0b3bd40ee6da4f5e78d116f6aaf2c113c103be57"
 dependencies = [
  "pearl-text",
  "pearl-tui",
@@ -2050,7 +2050,7 @@ dependencies = [
 [[package]]
 name = "pearl-tui"
 version = "0.14.7"
-source = "git+https://github.com/OverbearingPearl/pearl-tui.git?rev=5c866d849d88f05afa72b9e3c0288568c4f0c710#5c866d849d88f05afa72b9e3c0288568c4f0c710"
+source = "git+https://github.com/OverbearingPearl/pearl-tui.git?rev=0b3bd40ee6da4f5e78d116f6aaf2c113c103be57#0b3bd40ee6da4f5e78d116f6aaf2c113c103be57"
 dependencies = [
  "crossterm",
  "pearl-terminal",
