@@ -104,6 +104,11 @@ explicit message still overrides it. Worktree removal stays conservative.
   cursor. With a draft focused, `Tab` parks the draft and takes the keys to
   the queue; `Enter` returns to the words, and while the draft is parked `Tab`
   still cycles the queue view.
+- The queue frame's bottom rule carries the badge legend on its right end, in
+  the same weight the rule's top hint uses: `◌ queued· ◉ running· ? asks· ⋄
+  held· ⏸ paused· ✓ done· ✗ failed· ⊘ cancelled· ✎ changed· ⏏ committed· ⤓
+  landed ──╯`. A window too narrow for the whole legend drops it whole rather
+  than printing half of it, so the bottom rule is just the rule there.
 - `l` opens the work-line picker (a reusable `pearl-tui` Chooser). Every row
   shows its owner (`default`, `yours`, `pearl`), state counts (running,
   runnable, held, settled), `settled/total row(s)`, branch, worktree, first

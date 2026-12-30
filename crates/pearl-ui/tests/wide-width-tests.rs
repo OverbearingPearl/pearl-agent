@@ -137,3 +137,37 @@ fn given_a_wide_console_when_the_files_card_is_drawn_then_every_path_and_edge_st
         shot.frame
     );
 }
+
+#[test]
+fn given_a_wide_console_when_the_queue_frame_is_drawn_then_the_badge_legend_stays_inside_the_window()
+ {
+    unsafe { std::env::set_var("PEARL_AMBIGUOUS_WIDTH", "wide") };
+    let queue = Queue::new();
+    queue.set_default_line("/work/rust", "/work/rust", "main", "abc");
+    let (id, _) = queue.append("read the badge legend");
+    queue.start(id).unwrap();
+    queue.complete(id, "done").unwrap();
+    let app = App::new(queue);
+
+    let shot = snapshot(&app, 140, 30);
+    for line in shot.frame.lines() {
+        assert!(
+            fit::width_of(line) <= 140,
+            "a wide-mode queue line ran past the window ({:?} columns):\n{line}",
+            fit::width_of(line)
+        );
+    }
+    let bottom = shot
+        .frame
+        .lines()
+        .find(|line| line.contains('╰') && line.contains('╯'))
+        .expect("the queue frame's bottom rule is not on screen");
+    assert!(
+        bottom.contains("queued") && bottom.contains("landed"),
+        "the wide console dropped the badge legend:\n{bottom}"
+    );
+    assert!(
+        bottom.trim_end().ends_with("──╯"),
+        "the legend did not close into the corner on a wide console:\n{bottom}"
+    );
+}

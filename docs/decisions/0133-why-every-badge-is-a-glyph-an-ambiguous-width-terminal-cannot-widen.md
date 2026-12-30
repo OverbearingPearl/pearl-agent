@@ -8,7 +8,9 @@ Accepted. Amends [24](0024-why-the-surface-owns-weight-not-colours.md), which
 named the badge set, and extends [102](0102-why-both-status-rows-share-one-punctuation.md)'s
 rule to the badge column. Amended 2026-12-25: the paused badge is `⏸` U+23F8,
 a pause mark rather than the broken stem `¦` that read as a smudge between
-words.
+words. Amended by
+[219](0219-write-the-badge-legend-on-the-queue-frame-s-bottom-rule.md): the
+badge legend the cost note named now sits on the queue frame's bottom rule.
 
 ## Context
 

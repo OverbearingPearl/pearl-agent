@@ -83,6 +83,63 @@ pub const COMMITTED: &str = "⏏";
 /// Neutral like every badge and one cell wide in any terminal.
 pub const LANDED: &str = "⤓";
 
+/// What every badge on a task row means, in the order a row wears them, for
+/// the queue frame's bottom rule.
+///
+/// The entries are built from the same glyphs `badge` and the mark constants
+/// draw, so a glyph that moves cannot leave the legend naming an old shape.
+/// The words match the glossary and the ADRs (`changed`, `committed`,
+/// `landed`); the question mark says `asks` because `awaiting input` does not
+/// fit the rule as a one-word legend.
+fn badge_legend() -> Line<'static> {
+    let entries = [
+        (badge(NodeState::Queued), "queued"),
+        (badge(NodeState::Running), "running"),
+        (badge(NodeState::AwaitingInput), "asks"),
+        (HELD, "held"),
+        (badge(NodeState::Paused), "paused"),
+        (badge(NodeState::Done), "done"),
+        (badge(NodeState::Failed), "failed"),
+        (badge(NodeState::Cancelled), "cancelled"),
+        (CHANGED, "changed"),
+        (COMMITTED, "committed"),
+        (LANDED, "landed"),
+    ];
+    let mut spans = Vec::with_capacity(entries.len() * 3);
+    for (i, (glyph, word)) in entries.into_iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::styled("\u{00b7} ", style::dim()));
+        }
+        spans.push(Span::styled(glyph, style::key()));
+        spans.push(Span::styled(" ", style::dim()));
+        spans.push(Span::styled(word, style::dim()));
+    }
+    Line::from(spans)
+}
+
+/// The badge legend dressed for the queue frame's bottom rule: one cell of
+/// air at the left and the rule's closing stub at the right, kept only when
+/// the whole legend fits the rule. Whole or nothing: half a legend leaves the
+/// badges it names unexplained, and the top rule already yields its hint the
+/// same way.
+fn badge_legend_that_fits(area: Rect, legend: Line<'static>) -> Option<Line<'static>> {
+    let width: usize = legend
+        .spans
+        .iter()
+        .map(|span| crate::fit::width_of(span.content.as_ref()))
+        .sum();
+    // One cell of air at the left, a space and the closing `──` at the right.
+    let room = area.width.saturating_sub(2) as usize;
+    if width + 4 > room {
+        return None;
+    }
+    let mut spans = Vec::with_capacity(legend.spans.len() + 2);
+    spans.push(Span::raw(" "));
+    spans.extend(legend.spans);
+    spans.push(Span::styled(" ──", style::border()));
+    Some(Line::from(spans))
+}
+
 /// The badge for the facts a row states: its state, whether the human has held
 /// it, whether the row's line is a baseline, and whether that line's merge
 /// already landed in the baseline. A queued row that no one will pick up must
@@ -2639,9 +2696,17 @@ fn render_list(app: &App, frame: &mut Frame, area: Rect) {
     };
     let hint_line =
         hint_that_fits(area, &shown, motions).map(|hint| rule_hint(&hint).right_aligned());
+    let legend = badge_legend_that_fits(area, badge_legend());
     frame.render_widget(
         Paint(|area: Rect, buf: &mut ratatui::buffer::Buffer| {
-            paint::rounded_box(buf, area, &title_line, hint_line.as_ref(), style::border())
+            paint::rounded_box(
+                buf,
+                area,
+                &title_line,
+                hint_line.as_ref(),
+                legend.as_ref(),
+                style::border(),
+            )
         }),
         area,
     );

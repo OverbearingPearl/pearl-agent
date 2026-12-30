@@ -440,20 +440,27 @@ fn titles(buf: &mut Buffer, span: Rect, title: &Line<'_>, hint: Option<&Line<'_>
     let width = title_width.min(span.width);
     line(buf, Rect { width, ..span }, title);
     if let Some(hint) = hint {
-        let hint_width = fit::width_of(&line_text(hint)).min(u16::MAX as usize) as u16;
-        let x = span.right().saturating_sub(hint_width).max(span.x);
-        let width = hint_width.min(span.width);
-        line(buf, Rect { x, width, ..span }, hint);
+        right_hint(buf, span, hint);
     }
 }
 
-/// The queue's rounded frame with its top rule. Same cells as a rounded
-/// `Block` with `Borders::ALL`, without the area-wide style sweep.
+/// A right-aligned hint inside one rule's span.
+fn right_hint(buf: &mut Buffer, span: Rect, hint: &Line<'_>) {
+    let hint_width = fit::width_of(&line_text(hint)).min(u16::MAX as usize) as u16;
+    let x = span.right().saturating_sub(hint_width).max(span.x);
+    let width = hint_width.min(span.width);
+    line(buf, Rect { x, width, ..span }, hint);
+}
+
+/// The queue's rounded frame with its top rule and optional bottom legend.
+/// Same cells as a rounded `Block` with `Borders::ALL`, without the
+/// area-wide style sweep.
 pub(crate) fn rounded_box(
     buf: &mut Buffer,
     area: Rect,
     title: &Line<'_>,
     hint: Option<&Line<'_>>,
+    legend: Option<&Line<'_>>,
     edge: Style,
 ) {
     let area = area.intersection(buf.area);
@@ -487,6 +494,18 @@ pub(crate) fn rounded_box(
         height: 1,
     };
     titles(buf, span, title, hint);
+    if let Some(legend) = legend {
+        // The bottom rule's right end carries the legend, mirroring the top
+        // rule's hint: the closing `──` stands in for the corner's stub just
+        // before `╯`, and the rule itself stays between the two ends.
+        let span = Rect {
+            x: left.saturating_add(1),
+            y: bottom,
+            width: area.width.saturating_sub(2),
+            height: 1,
+        };
+        right_hint(buf, span, legend);
+    }
 }
 
 /// The report's bottom rule with its heading. Same cells as a

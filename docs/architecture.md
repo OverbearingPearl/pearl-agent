@@ -553,6 +553,16 @@ into the corner reads as a rule that was severed rather than one that ends. The
 gap is two cells and not one because a rule's own glyph bleeds into the cell
 beside it in most monospace fonts, so `─ ⇧⇩` is a gap the eye cannot see.
 
+The queue frame's bottom rule carries what the row badges mean at its right
+end, in the same weight the top rule gives its hint: `── ◌ queued· ◉ running·
+? asks· ⋄ held· ⏸ paused· ✓ done· ✗ failed· ⊘ cancelled· ✎ changed· ⏏
+committed· ⤓ landed ──╯`. The legend is built from the badge constants the
+rows themselves draw, so a glyph that moves cannot leave the legend naming an
+old shape, and each entry closes with `· ` (no air before the dot) so the
+whole table fits a 120-column window. A rule too narrow for the whole legend
+drops it whole rather than printing half of it, and the badge's meaning still
+lives in the glossary and `?`.
+
 The columns that frame all of this belong to `pearl_tui::frame` (re-exported as
 `pearl_ui::frame`), not to the
 strings drawn into them (ADR 103). An `Insets` counts four edges clockwise;

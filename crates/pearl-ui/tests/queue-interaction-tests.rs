@@ -2,10 +2,13 @@
 //! and drafts. These drive the pure key handler the way a person does.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
-use pearl_core::Queue;
+use pearl_core::{NodeState, Queue};
 use pearl_settings::Keys;
 use pearl_tools::Scope;
-use pearl_ui::{App, ClipboardPicture, Input, InputKind, Mode, Panes, key, screen};
+use pearl_ui::{
+    App, CHANGED, COMMITTED, ClipboardPicture, HELD, Input, InputKind, LANDED, Mode, Panes, badge,
+    key, screen,
+};
 use rstest::rstest;
 
 fn app_with_keys(keys: Keys, queue: Queue) -> App {
@@ -983,6 +986,60 @@ fn a_wide_flash_glyph_clears_the_cell_it_covers() {
     assert!(
         !shown.starts_with("\u{256d}\u{2500}"),
         "the rule's stub showed through the flash badge: {flash_line:?}"
+    );
+}
+
+/// The queue frame's bottom rule as the screen drew it.
+fn queue_bottom_rule(drawn: &str) -> &str {
+    drawn
+        .lines()
+        .find(|line| line.contains('\u{2570}') && line.contains('\u{256f}'))
+        .expect("the queue frame's bottom rule is not on screen")
+}
+
+#[rstest]
+fn the_queue_frame_bottom_rule_carries_the_badge_legend() {
+    let (queue, _) = queued_row("a task to read");
+    let app = App::new(queue);
+    let drawn = screen(&app, 140, 30);
+    let bottom = queue_bottom_rule(&drawn);
+    let expected = format!(
+        "{} queued\u{00b7} {} running\u{00b7} {} asks\u{00b7} {} held\u{00b7} {} paused\u{00b7} {} done\u{00b7} {} failed\u{00b7} {} cancelled\u{00b7} {} changed\u{00b7} {} committed\u{00b7} {} landed",
+        badge(NodeState::Queued),
+        badge(NodeState::Running),
+        badge(NodeState::AwaitingInput),
+        HELD,
+        badge(NodeState::Paused),
+        badge(NodeState::Done),
+        badge(NodeState::Failed),
+        badge(NodeState::Cancelled),
+        CHANGED,
+        COMMITTED,
+        LANDED,
+    );
+    assert!(
+        bottom.contains(&expected),
+        "the queue frame's bottom rule lost its badge legend: {bottom:?}"
+    );
+    assert!(
+        bottom.trim_end().ends_with("\u{2500}\u{2500}\u{256f}"),
+        "the legend did not close into the frame's corner: {bottom:?}"
+    );
+}
+
+#[rstest]
+fn a_narrow_queue_frame_drops_the_badge_legend_whole() {
+    let (queue, _) = queued_row("a task to read");
+    let app = App::new(queue);
+    let drawn = screen(&app, 80, 24);
+    let bottom = queue_bottom_rule(&drawn);
+    assert!(
+        !bottom.contains("queued") && !bottom.contains("landed"),
+        "a narrow frame drew half a legend: {bottom:?}"
+    );
+    assert!(
+        bottom.trim_start().starts_with("\u{2570}\u{2500}\u{2500}"),
+        "the narrow frame lost its bottom rule: {bottom:?}"
     );
 }
 

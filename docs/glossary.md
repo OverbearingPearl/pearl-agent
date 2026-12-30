@@ -434,6 +434,12 @@ A relaunch holds every unfinished row, so a row that was `◌` wears `⋄` too;
 what separated it from one the human never started is kept on the row, which is
 why `!` can let that one go and leave the other waiting for its `␠`.
 
+The queue frame's bottom rule names every badge at its right end, right-aligned
+like the top rule's hint: `◌ queued· ◉ running· ? asks· ⋄ held· ⏸ paused· ✓
+done· ✗ failed· ⊘ cancelled· ✎ changed· ⏏ committed· ⤓ landed`. A window too
+narrow for the whole legend drops it whole, and the reading stays in this
+section and on the `?` key screen.
+
 ### Balance
 
 The selected house's last reported account balance, shown on the status row as
