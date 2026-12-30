@@ -1,0 +1,1 @@
+Write a whole file at a path from the workspace root (a relative name, or an absolute path inside the root).

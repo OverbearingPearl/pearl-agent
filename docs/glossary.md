@@ -185,6 +185,14 @@ once per repository which of Pearl's ignore lines are missing, walk
 from its `HEAD`. One ignore call and one walk per launch; the scan is finished
 before the list paints (ADR 174).
 
+### Prompt module
+
+`crates/pearl-runner/src/prompts.rs`: the one home for every system prompt,
+prompt template, summary prompt and tool description the model sees. Each
+text is asserted byte for byte against a golden file under
+`crates/pearl-runner/tests/golden/`, and a changed byte needs an ADR
+(ADR 215).
+
 ### Normal row
 
 A normal task row added with `a` or `i`. It currently follows FreeHand's

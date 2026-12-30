@@ -875,35 +875,35 @@ impl ToolRegistry {
         let mut specs = vec![
             ToolSpec::new(
                 "read",
-                "Read text files under the workspace root as numbered lines. Pass `paths` to read several in one call. Pass `seq` to read one entry from this directory's log by its number instead of a file path.",
+                crate::prompts::READ_ABOUT,
                 json!({"type":"object","properties":{"path":{"type":"string"},"paths":{"type":"array","items":{"type":"string"}},"seq":{"type":"integer"},"offset":{"type":"integer"},"limit":{"type":"integer"}}}),
             ),
             ToolSpec::new(
                 "look",
-                "Look again at a picture this row carries; pass its `label` or `name`.",
+                crate::prompts::LOOK_ABOUT,
                 json!({"type":"object","properties":{"label":{"type":"string"},"name":{"type":"string"}}}),
             ),
             ToolSpec::new(
                 "search",
-                "Find literal text across the workspace as path:line:text; optional `path`, `glob` (`*.rs` by file name; `crates/**/*.rs` by path), `ignore_case`. Honors .gitignore and skips ignored directories.",
+                crate::prompts::SEARCH_ABOUT,
                 json!({"type":"object","properties":{"text":{"type":"string"},"path":{"type":"string"},"glob":{"type":"string"},"ignore_case":{"type":"boolean"}},"required":["text"]}),
             ),
         ];
         if self.policy != Policy::ReadOnly {
             specs.push(ToolSpec::new(
                 "edit",
-                "Replace unique anchors in a file, atomically; pass `edits` to batch changes.",
+                crate::prompts::EDIT_ABOUT,
                 json!({"type":"object","properties":{"path":{"type":"string"},"anchor":{"type":"string"},"replacement":{"type":"string"},"edits":{"type":"array","items":{"type":"object","properties":{"anchor":{"type":"string"},"replacement":{"type":"string"}},"required":["anchor","replacement"]}}},"required":["path"]}),
             ));
             specs.push(ToolSpec::new(
                 "write",
-                "Write a whole file at a path from the workspace root (a relative name, or an absolute path inside the root).",
+                crate::prompts::WRITE_ABOUT,
                 json!({"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}),
             ));
         }
         specs.push(ToolSpec::new(
             "bash",
-            BASH_ABOUT,
+            crate::prompts::BASH_ABOUT,
             json!({"type":"object","properties":{"command":{"type":"string"},"timeout_s":{"type":"integer","description":"seconds before the command is killed"}},"required":["command"],"additionalProperties":false}),
         ));
         if self.policy != Policy::ReadOnly {
@@ -1413,19 +1413,8 @@ impl ToolRegistry {
 
 /// The normal-row bash tool description, with the user it runs as (`root`),
 /// currently matching FreeHand's `TOOLS = tool_specs("root")`.
-const BASH_ABOUT: &str = "Run a bash command (bash -lc) as root in the workdir from config.json. Returns combined stdout+stderr and the exit code; the process group is killed after timeout_s seconds (default from config.json). For a job that should keep running, start it detached and log to a file: nohup CMD > LOG 2>&1 &  then read LOG later.";
-
-/// What the commit tool tells the model about writing a message. The full
-/// house prompt stays on disk and is read only when a commit is actually
-/// written, so its bytes are not resent in every request's tool schemas.
 fn commit_about(root: &Path) -> String {
-    let mut base = String::from(
-        "Commit the paths this row changed in its worktree; unrelated dirty or staged files are left alone. Pass the commit `message`, written in the repository's style.",
-    );
-    if root.join("ci").join("commit-message-prompt.md").is_file() {
-        base.push_str(" The style lives in ci/commit-message-prompt.md.");
-    }
-    base
+    crate::prompts::commit_about(root.join("ci").join("commit-message-prompt.md").is_file())
 }
 
 /// Whether `path` names `base` or lies below it, on the platform's spelling.

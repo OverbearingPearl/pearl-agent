@@ -1136,6 +1136,8 @@ and `{image_part}` by the provider's image spelling. When the row root carries
 walk stops at nested git checkouts, so a superproject row does not carry a
 submodule's instructions and a submodule row receives its own. The system
 message is rebuilt from that template before each request rather than stored.
+Every prompt byte the model sees lives in `pearl-runner/src/prompts.rs`, is
+pinned in `pearl-runner/tests/golden/`, and changes only with an ADR (ADR 215).
 
 The transcript is editable from bash. Whether the model edits it between requests
 or mid-turn, the runner adopts the external JSON if it parses and keeps the
@@ -1873,7 +1875,9 @@ it, which is the one thing a repository is for (ADR 64).
 
 **The prompt is the harness's own.** A normal row currently sends FreeHand's
 `prompt.md` verbatim and a oneshot row sends mini-swe-agent's prompt verbatim; Pearl does
-not prepend a second runtime statement. Sandbox policy, network and write root
+not prepend a second runtime statement. All prompt text lives in
+`pearl-runner/src/prompts.rs` and is locked by golden files under
+`pearl-runner/tests/golden/` (ADR 215). Sandbox policy, network and write root
 are enforced by the OS and the tool registry, and each tool description says
 what that tool does. When a row root carries `AGENTS.md` files or skill names
 they are appended to the normal row's system message; the walk stops at nested

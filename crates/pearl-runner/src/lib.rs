@@ -10,6 +10,7 @@ pub mod facts;
 mod flows;
 pub mod ground;
 mod oneshot;
+mod prompts;
 pub mod replay;
 pub mod runner;
 mod settle;

@@ -10,13 +10,12 @@ use pearl_provider::{Completion, ToolSpec};
 use serde_json::Value;
 
 /// The oneshot system template, currently copied from mini-swe-agent.
-pub(crate) const SYSTEM_TEMPLATE: &str =
-    "You are a helpful assistant that can interact with a computer.";
+pub(crate) const SYSTEM_TEMPLATE: &str = crate::prompts::ONESHOT_SYSTEM;
 
 /// The bash tool's name.
 pub(crate) const BASH: &str = "bash";
 /// The bash tool's description.
-pub(crate) const BASH_DESCRIPTION: &str = "Execute a bash command";
+pub(crate) const BASH_DESCRIPTION: &str = crate::prompts::ONESHOT_BASH_DESCRIPTION;
 /// The sentinel echo that submits a oneshot task.
 pub(crate) const SENTINEL: &str = "COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT";
 /// The oneshot consecutive-format-error ceiling, currently mini-swe-agent's
@@ -58,83 +57,7 @@ pub(crate) fn bash_spec() -> ToolSpec {
 /// `instance_template`, rendered for a task on this machine.
 pub(crate) fn instance_prompt(task: &str) -> String {
     let (system, release, version, machine) = uname();
-    let sed = if system == "Darwin" {
-        "### Edit files with sed:<important>\nYou are on MacOS. For all the below examples, you need to use `sed -i ''` instead of `sed -i`.\n</important>```bash\n"
-    } else {
-        "### Edit files with sed:```bash\n"
-    };
-    format!(
-        "Please solve this issue: {task}\n\n\
-You can execute bash commands and edit files to implement the necessary changes.\n\n\
-## Recommended Workflow\n\n\
-This workflow should be done step-by-step so that you can iterate on your changes and any possible problems.\n\n\
-1. Analyze the codebase by finding and reading relevant files\n\
-2. Create a script to reproduce the issue\n\
-3. Edit the source code to resolve the issue\n\
-4. Verify your fix works by running your script again\n\
-5. Test edge cases to ensure your fix is robust\n\
-6. Submit your changes and finish your work by issuing the following command: `echo {sentinel}`.\n\
-   Do not combine it with any other command. <important>After this command, you cannot continue working on this task.</important>\n\n\
-## Command Execution Rules\n\n\
-You are operating in an environment where\n\n\
-1. You issue at least one command\n\
-2. The system executes the command(s) in a subshell\n\
-3. You see the result(s)\n\
-4. You write your next command(s)\n\n\
-Each response should include:\n\n\
-1. **Reasoning text** where you explain your analysis and plan\n\
-2. At least one tool call with your command\n\n\
-**CRITICAL REQUIREMENTS:**\n\n\
-- Your response SHOULD include reasoning text explaining what you're doing\n\
-- Your response MUST include AT LEAST ONE bash tool call\n\
-- Directory or environment variable changes are not persistent. Every action is executed in a new subshell.\n\
-- However, you can prefix any action with `MY_ENV_VAR=MY_VALUE cd /path/to/working/dir && ...` or write/load environment variables from files\n\
-- Submit your changes and finish your work by issuing the following command: `echo {sentinel}`.\n\
-  Do not combine it with any other command. <important>After this command, you cannot continue working on this task.</important>\n\n\
-Example of a CORRECT response:\n\
-<example_response>\n\
-I need to understand the structure of the repository first. Let me check what files are in the current directory to get a better understanding of the codebase.\n\n\
-[Makes bash tool call with {{\"command\": \"ls -la\"}} as arguments]\n\
-</example_response>\n\n\
-<system_information>\n\
-{system} {release} {version} {machine}\n\
-</system_information>\n\n\
-## Useful command examples\n\n\
-### Create a new file:\n\n\
-```bash\n\
-cat <<'EOF' > newfile.py\n\
-import numpy as np\n\
-hello = \"world\"\n\
-print(hello)\n\
-EOF\n\
-```\n\n\
-{sed}\
-# Replace all occurrences\n\
-sed -i 's/old_string/new_string/g' filename.py\n\n\
-# Replace only first occurrence\n\
-sed -i 's/old_string/new_string/' filename.py\n\n\
-# Replace first occurrence on line 1\n\
-sed -i '1s/old_string/new_string/' filename.py\n\n\
-# Replace all occurrences in lines 1-10\n\
-sed -i '1,10s/old_string/new_string/g' filename.py\n\
-```\n\n\
-### View file content:\n\n\
-```bash\n\
-# View specific lines with numbers\n\
-nl -ba filename.py | sed -n '10,20p'\n\
-```\n\n\
-### Any other command you want to run\n\n\
-```bash\n\
-anything\n\
-```",
-        task = task,
-        sentinel = SENTINEL,
-        system = system,
-        release = release,
-        version = version,
-        machine = machine,
-        sed = sed,
-    )
+    crate::prompts::oneshot_instance_prompt(task, SENTINEL, &system, &release, &version, &machine)
 }
 
 /// The `system`, `release`, `version`, `machine` fields `platform.uname()`
@@ -159,16 +82,7 @@ fn uname() -> (String, String, String, String) {
 /// mini-swe-agent. The pinned
 /// provider has no `finish_reason`, so the generic branch is always the one.
 pub(crate) fn format_error(error: &str) -> String {
-    format!(
-        "Tool call error:\n\n<error>\n{error}\n</error>\n\n\
-Here is general guidance on how to submit correct toolcalls:\n\n\
-Every response needs to use the 'bash' tool at least once to execute commands.\n\n\
-Call the bash tool with your command as the argument:\n\
-- Tool: bash\n\
-- Arguments: {{\"command\": \"your_command_here\"}}\n\n\
-If you want to end the task, please issue the following command: `echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT`\n\
-without any other command."
-    )
+    crate::prompts::oneshot_format_error(error)
 }
 
 /// One bash action parsed from a model tool call.

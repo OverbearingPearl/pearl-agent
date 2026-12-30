@@ -1,0 +1,1 @@
+Replace unique anchors in a file, atomically; pass `edits` to batch changes.

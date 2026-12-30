@@ -1,0 +1,1 @@
+Read text files under the workspace root as numbered lines. Pass `paths` to read several in one call. Pass `seq` to read one entry from this directory's log by its number instead of a file path.

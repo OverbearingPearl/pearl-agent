@@ -1,0 +1,5 @@
+[Context compaction] Your earlier work on this task was replaced by the summary below to free up context space. The task description above still applies, and the state of the environment (files, installed packages, etc.) is unchanged. Continue working on the task from where you left off.
+
+<summary>
+s
+</summary>

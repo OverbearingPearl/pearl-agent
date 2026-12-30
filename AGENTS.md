@@ -46,6 +46,19 @@
   (Cargo strips `path` dependencies when packaging).
 - Remove unused `pub` items before a minor bump, in the same commit.
 
+## System prompts
+
+- Every system prompt, prompt template and tool description the model sees
+  lives in `crates/pearl-runner/src/prompts.rs`; do not inline prompt text in
+  logic modules.
+- A change to any prompt byte must update the golden files under
+  `crates/pearl-runner/tests/golden/` and be recorded by an ADR (new or
+  amending [213](docs/decisions/0213-remove-flow-modes-and-port-freehand-and-mini-swe-agent-verbatim.md)
+  or [214](docs/decisions/0214-make-context-compression-fixed-and-model-derived-and-split-line-and-submodule-modules.md)),
+  stating why the prompt moved away from its FreeHand / mini-swe-agent source.
+- Prompt changes that could alter model behaviour should be confirmed with the
+  user before being accepted, rather than merged on a passing test alone.
+
 ## ADRs
 
 - Location: `docs/decisions/NNNN-kebab-title.md`; numbering lock

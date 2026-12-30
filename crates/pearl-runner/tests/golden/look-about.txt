@@ -1,0 +1,1 @@
+Look again at a picture this row carries; pass its `label` or `name`.
