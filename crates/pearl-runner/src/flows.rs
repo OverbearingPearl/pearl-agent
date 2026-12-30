@@ -1036,7 +1036,7 @@ impl<P: Provider + Sync> Runner<P> {
                             .map(estimate_text)
                             .unwrap_or(0),
                         completion.reasoning.clone(),
-                        Vec::new(),
+                        round_turns(&completion, Some(&root)),
                     );
                     let error_text = oneshot::format_error(&failure.error);
                     messages.push(ChatMessage::new(Role::User, error_text));
@@ -1051,13 +1051,10 @@ impl<P: Provider + Sync> Runner<P> {
                     continue;
                 }
             };
-            let note = format!(
-                "bash: {}",
-                actions
-                    .first()
-                    .map(|a| clip_said(&a.command.to_string(), 80))
-                    .unwrap_or_default()
-            );
+            // The round names its work the same way a normal round does: the
+            // call it asked for, with the answer beside its calls, so the two
+            // loops draw one kind of round line and `T` opens the same blocks.
+            let note = work(&completion, Some(&root));
             self.learn(
                 id,
                 &request.messages,
@@ -1073,7 +1070,7 @@ impl<P: Provider + Sync> Runner<P> {
                     .map(estimate_text)
                     .unwrap_or(0),
                 completion.reasoning.clone(),
-                Vec::new(),
+                round_turns(&completion, Some(&root)),
             );
 
             let mut assistant = ChatMessage::assistant_calls(completion.tool_calls.clone());
@@ -1082,16 +1079,21 @@ impl<P: Provider + Sync> Runner<P> {
             messages.push(assistant);
 
             let mut submission = None;
-            for action in actions {
+            let tool_began = Instant::now();
+            for (at, action) in actions.into_iter().enumerate() {
                 if let Some(tools) = self.tools.as_mut() {
-                    let _ = self.queue.note(
-                        id,
-                        format!("bash: {}", clip_said(&action.command.to_string(), 50)),
-                    );
+                    let args = serde_json::json!({ "command": action.command.clone() });
+                    let _ = self.queue.note(id, act(oneshot::BASH, &args, Some(&root)));
                     let output = tools.oneshot_bash(&action.command).await;
                     if let Some(done) = oneshot::check_finished(&output.output, output.returncode) {
                         submission = Some(done);
                         break;
+                    }
+                    // The round's outcome goes onto its own bill, the way a
+                    // normal row's does: a non-zero exit reads `✗ 101` at
+                    // the head of the round's line.
+                    if let Some(outcome) = oneshot::outcome(&output) {
+                        self.queue.mark_round(id, outcome);
                     }
                     let observation = oneshot::render_observation(
                         output.returncode,
@@ -1100,15 +1102,19 @@ impl<P: Provider + Sync> Runner<P> {
                     );
                     let observation_chars = observation.chars().count() as u64;
                     self.gauge.note_tool_output(observation_chars);
-                    self.queue.note_tool_output(id, observation_chars);
                     self.store
                         .append_answered(action.tool_call_id.clone(), observation.clone())?;
+                    // What came back joins the round's own turn, so `T` reads
+                    // the call and its answer together as on a normal round.
+                    self.queue.heard_round(id, at, observation.clone());
                     messages.push(ChatMessage::tool_result(
                         action.tool_call_id.clone(),
                         observation,
                     ));
                 }
             }
+            self.queue
+                .add_time(id, tool_began.elapsed().as_millis() as u64);
             if let Some(done) = submission {
                 let answer = done.trim().to_string();
                 self.store.append(EntryRole::Assistant, answer.clone())?;
@@ -1129,7 +1135,6 @@ impl<P: Provider + Sync> Runner<P> {
                 self.queue.complete(id, answer)?;
                 return Ok(());
             }
-            let _ = root;
         }
     }
 

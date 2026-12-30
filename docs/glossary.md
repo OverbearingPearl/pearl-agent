@@ -605,7 +605,9 @@ soft/hard nudge or automatic continuation; 1,000 turns is only a runaway safety
 ceiling. A oneshot row has no ceiling unless the human typed one and keeps
 working inside itself until it submits or reaches its typed rounds, fresh
 tokens or spend ceiling. Rounds are the unit the status line, bills and oneshot
-ceilings count.
+ceilings count. A round is recorded the same way on either kind of row: its
+note names the call it asked for, its outcome marks the line when the tools did
+not do what was asked, and `T` opens the same said/call/result blocks (ADR 235).
 
 ### Plan
 

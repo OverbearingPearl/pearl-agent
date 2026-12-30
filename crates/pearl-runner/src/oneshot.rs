@@ -160,6 +160,20 @@ pub(crate) fn parse_actions(completion: &Completion) -> Result<Vec<Action>, Form
     Ok(actions)
 }
 
+/// What a oneshot bash call did, when it was not what was asked: the same
+/// reading a normal row writes onto its round's bill, so a round that failed
+/// carries the mark on its own line on either kind of row. A call the harness
+/// could not run at all (a timeout, a refused spawn) has no exit code to name,
+/// so its reason is the refusal's own words.
+pub(crate) fn outcome(output: &crate::tools::OneshotBash) -> Option<pearl_cost::RoundOutcome> {
+    if !output.exception_info.is_empty() {
+        return Some(pearl_cost::RoundOutcome::Refused(
+            output.exception_info.clone(),
+        ));
+    }
+    (output.returncode != 0).then_some(pearl_cost::RoundOutcome::Exit(output.returncode))
+}
+
 /// Translate a serde_json parse error to Python `json.JSONDecodeError`
 /// wording. Python includes a line/column and a character offset; serde's
 /// line/column are the same for the errors we can classify.

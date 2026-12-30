@@ -1220,6 +1220,12 @@ note), with only the `bash` tool. Observations are JSON (head/tail elision above
 10,000 characters), and invalid actions get mini's format-error message until
 three consecutive failures end the row as `RepeatedFormatError`.
 
+Its control flow is mini-swe-agent's; the rounds it records are Pearl's, the
+same ones a normal row records (ADR 235). The note is the round's call, the
+round keeps its `said`, `call` and `result` turns, a non-zero exit marks the
+round `✗ <code>` and the tool time lands on the bill, so a round line and the
+blocks `T` opens read the same on either kind of row.
+
 FreeHand bash keeps full output under the row session's `log/outputs/` and
 shows a middle-truncated view above 10,000 characters; the product read and
 search tools keep their own bounds, and mini-swe-agent elides observations above
@@ -1277,8 +1283,9 @@ confinement actually in force rather than a second opinion about it.
 the provider's own usage and the clock around the request. The same ledger is
 read at three scopes, so the readings add up instead of being three opinions:
 
-- a **round** is itemised in the report, and the line names the round's work
-  beside its bill (`round 2  read crates/x.rs  ↑1.2k+0 ↓340 0.4s`): a file tool
+- a **round** is itemised in the report on either kind of row (ADR 235), and
+  the line names the round's work beside its bill
+  (`round 2  read crates/x.rs  ↑1.2k+0 ↓340 0.4s`): a file tool
   names the path it touched, because the path is what says what the round was
   about -- two reads are the same word and different rounds, so a round that
   asked for two tools said `read, bash` and told the reader nothing. Past two
