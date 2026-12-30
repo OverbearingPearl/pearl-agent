@@ -227,10 +227,7 @@ impl App {
     /// meaning.
     pub(super) fn oneshot_rows(&self) -> Vec<String> {
         let o = self.settings.oneshot();
-        let model = o
-            .model
-            .clone()
-            .unwrap_or_else(|| self.settings.chosen().model.clone());
+        let model = self.settings.oneshot_model_label();
         let effort = o
             .effort
             .or(self.settings.effort())
@@ -311,13 +308,23 @@ impl App {
         match at {
             0 => {
                 let c = self.settings.candidates();
-                let now = o
-                    .model
-                    .clone()
-                    .unwrap_or_else(|| self.settings.chosen().model.clone());
-                let i = c.iter().position(|x| x.model == now).unwrap_or(0);
+                let chosen = self.settings.chosen();
+                let i = match (&o.model, &o.endpoint) {
+                    (Some(model), Some(endpoint)) => c
+                        .iter()
+                        .position(|x| &x.model == model && &x.endpoint == endpoint),
+                    (Some(model), None) => c
+                        .iter()
+                        .position(|x| &x.model == model && x.endpoint == chosen.endpoint)
+                        .or_else(|| c.iter().position(|x| &x.model == model)),
+                    (None, _) => c
+                        .iter()
+                        .position(|x| x.model == chosen.model && x.endpoint == chosen.endpoint),
+                }
+                .unwrap_or(0);
                 let i = step(i, c.len());
                 next.model = Some(c[i].model.clone());
+                next.endpoint = Some(c[i].endpoint.clone());
             }
             1 => {
                 let mut ladder: Vec<Option<pearl_settings::Effort>> = vec![None];
@@ -339,6 +346,7 @@ impl App {
         let cost_known = self.oneshot_cost_known();
         pearl_core::node::Oneshot {
             model: o.model,
+            endpoint: o.endpoint,
             effort: o.effort.map(|e| e.as_str().to_string()),
             rounds: o.rounds,
             tokens: o.tokens,

@@ -1078,6 +1078,10 @@ pub fn report_lines(app: &App, width: usize) -> std::sync::Arc<Vec<Line<'static>
                         digest = fold_u64(digest, text.map_or(0, str::len) as u64);
                         digest = fold(digest, text.unwrap_or("").as_bytes());
                     }
+                    if let Some(endpoint) = &o.endpoint {
+                        digest = fold_u64(digest, endpoint.len() as u64);
+                        digest = fold(digest, endpoint.as_bytes());
+                    }
                     digest = fold_u64(digest, o.rounds.map_or(u64::MAX, |r| r as u64));
                     digest = fold_u64(digest, o.tokens.unwrap_or(u64::MAX));
                     digest = fold_u64(digest, o.spend.unwrap_or(u64::MAX));
@@ -1204,9 +1208,14 @@ fn oneshot_lines(app: &App, o: &pearl_core::node::Oneshot, width: usize) -> Vec<
     let own = "this row";
     let bar_said = "the status bar";
     let mut rows: Vec<(&str, String, &str)> = Vec::new();
-    match &o.model {
-        Some(m) => rows.push(("model", m.clone(), own)),
-        None => rows.push(("model", bar.model(), bar_said)),
+    match (&o.model, &o.endpoint) {
+        (Some(m), Some(endpoint)) => rows.push((
+            "model",
+            pearl_settings::Candidate::new(endpoint.clone(), m.clone()).label(),
+            own,
+        )),
+        (Some(m), None) => rows.push(("model", m.clone(), own)),
+        (None, _) => rows.push(("model", bar.model(), bar_said)),
     }
     let effort = match &o.effort {
         Some(word) => (word.clone(), own),
@@ -1218,9 +1227,10 @@ fn oneshot_lines(app: &App, o: &pearl_core::node::Oneshot, width: usize) -> Vec<
         ),
     };
     rows.push(("effort", effort.0, effort.1));
-    let window = match &o.model {
-        Some(model) => bar.context_window_for(model),
-        None => bar.context_window(),
+    let window = match (&o.model, &o.endpoint) {
+        (Some(model), Some(endpoint)) => bar.context_window_for_endpoint(model, endpoint),
+        (Some(model), None) => bar.context_window_for(model),
+        (None, _) => bar.context_window(),
     };
     rows.push(("window", window.to_string(), "the model"));
     let infinity = pearl_settings::INFINITY;

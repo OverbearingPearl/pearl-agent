@@ -4900,3 +4900,39 @@ fn retiring_the_line_under_the_cursor_keeps_down_on_its_next_neighbour() {
         "Down after the line retired jumped to the default line instead of the next line",
     );
 }
+
+#[rstest]
+fn cycling_the_oneshot_model_carries_its_endpoint_and_places_it_on_the_row() {
+    let mut app = App::new(Queue::new());
+    let dubai = "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1";
+    app.settings
+        .apply(&format!("add {dubai} deepseek-v4.1-flash-1214"))
+        .unwrap();
+    app.settings.apply("choose 1").unwrap();
+
+    app.handle_key(key(KeyCode::Char('o')));
+    app.handle_key(key(KeyCode::Right));
+    assert_eq!(
+        app.settings.oneshot_model().as_deref(),
+        Some("deepseek-v4.1-flash-1214")
+    );
+    assert_eq!(app.settings.oneshot_endpoint().as_deref(), Some(dubai));
+    let rows = app.picker_rows();
+    assert!(
+        rows[0].contains("dashscope/deepseek-v4.1-flash-1214"),
+        "the model row did not name the house and model: {rows:?}"
+    );
+
+    app.handle_key(key(KeyCode::Char('5')));
+    app.mode = Mode::Input(Input::new(InputKind::Oneshot, "route this oneshot"));
+    app.handle_key(key(KeyCode::Enter));
+    let node = app
+        .queue
+        .view()
+        .into_iter()
+        .find(|node| node.oneshot.is_some())
+        .expect("the oneshot row was not placed");
+    let oneshot = node.oneshot.expect("the placed row lost its readings");
+    assert_eq!(oneshot.model.as_deref(), Some("deepseek-v4.1-flash-1214"));
+    assert_eq!(oneshot.endpoint.as_deref(), Some(dubai));
+}

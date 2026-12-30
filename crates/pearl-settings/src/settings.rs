@@ -39,6 +39,12 @@ pub const INFINITY: &str = "∞";
 pub struct Oneshot {
     /// A model id from the candidate list; `None` follows the chosen one.
     pub model: Option<String>,
+    /// The endpoint that model belongs to. `None` follows the chosen
+    /// candidate, `Some("")` is the launch endpoint, and `Some(url)` is the
+    /// candidate's own address. The model and endpoint travel as a pair so a
+    /// model chosen from one candidate is never sent to another candidate's
+    /// server.
+    pub endpoint: Option<String>,
     /// A rung; `None` follows the status bar's effort, auto included.
     pub effort: Option<Effort>,
     /// The round ceiling; `None` is `INFINITY`.
@@ -180,6 +186,83 @@ struct Knobs {
     oneshot: Oneshot,
 }
 
+impl Knobs {
+    /// The model a oneshot page shows: the candidate label when the row's
+    /// model and endpoint name one, else its bare model id, else the chosen
+    /// candidate. A label names the house and the model together, which is
+    /// what the human needs to tell two servers with one model id apart.
+    fn oneshot_model_label(&self) -> String {
+        let at = self.chosen.min(self.candidates.len().saturating_sub(1));
+        let chosen = &self.candidates[at];
+        match (&self.oneshot.model, &self.oneshot.endpoint) {
+            (None, _) => chosen.label(),
+            (Some(model), Some(endpoint)) => {
+                Candidate::new(endpoint.clone(), model.clone()).label()
+            }
+            (Some(model), None) => self
+                .candidates
+                .iter()
+                .find(|c| &c.model == model && c.endpoint == chosen.endpoint)
+                .or_else(|| self.candidates.iter().find(|c| &c.model == model))
+                .map(Candidate::label)
+                .unwrap_or_else(|| model.clone()),
+        }
+    }
+}
+
+/// Read a model a human typed on the oneshot page. A candidate label wins
+/// first (`house/model`), then a model id that names exactly one candidate,
+/// then the chosen candidate's endpoint for an id the list has never heard
+/// of. A model id on several endpoints is refused rather than sent to the
+/// wrong one.
+fn resolve_oneshot_model(k: &Knobs, value: &str) -> Result<Candidate, String> {
+    for matches in [
+        k.candidates
+            .iter()
+            .filter(|c| c.label() == value)
+            .collect::<Vec<_>>(),
+        k.candidates
+            .iter()
+            .filter(|c| c.label().eq_ignore_ascii_case(value))
+            .collect::<Vec<_>>(),
+    ] {
+        if let [one] = matches.as_slice() {
+            return Ok((*one).clone());
+        }
+        if matches.len() > 1 {
+            let chosen = &k.candidates[k.chosen.min(k.candidates.len().saturating_sub(1))];
+            if let Some(c) = matches.iter().find(|c| c.endpoint == chosen.endpoint) {
+                return Ok((*c).clone());
+            }
+            let labels: Vec<String> = matches.iter().map(|c| c.label()).collect();
+            return Err(format!(
+                "`{value}` names more than one candidate; edit one: {}",
+                labels.join(", ")
+            ));
+        }
+    }
+    let matches: Vec<&Candidate> = k.candidates.iter().filter(|c| c.model == value).collect();
+    match matches.as_slice() {
+        [] => {
+            let chosen = &k.candidates[k.chosen.min(k.candidates.len().saturating_sub(1))];
+            Ok(Candidate::new(chosen.endpoint.clone(), value.to_string()))
+        }
+        [one] => Ok((*one).clone()),
+        many => {
+            let chosen = &k.candidates[k.chosen.min(k.candidates.len().saturating_sub(1))];
+            if let Some(c) = many.iter().find(|c| c.endpoint == chosen.endpoint) {
+                Ok((*c).clone())
+            } else {
+                let labels: Vec<String> = many.iter().map(|c| c.label()).collect();
+                Err(format!(
+                    "`{value}` is on more than one endpoint; name one: {}",
+                    labels.join(", ")
+                ))
+            }
+        }
+    }
+}
+
 /// How the human moves. A style owns motion; the product's actions keep their
 /// letters, so learning a second style is learning four keys, not a new tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -309,6 +392,12 @@ impl Settings {
     /// The same fact for one model id, including a oneshot row's own model.
     pub fn context_window_for(&self, model: &str) -> u32 {
         context_window(&self.house(), model)
+    }
+
+    /// The same fact for a model on one endpoint, when a oneshot row names
+    /// both and must not borrow the chosen candidate's house.
+    pub fn context_window_for_endpoint(&self, model: &str, endpoint: &str) -> u32 {
+        context_window(&self.house_for_endpoint(endpoint), model)
     }
 
     /// The fixed compression policy for the model in force: ninety percent,
@@ -734,6 +823,50 @@ impl Settings {
         self.knobs().oneshot = oneshot;
     }
 
+    /// The oneshot page's model id, when one was named rather than followed.
+    pub fn oneshot_model(&self) -> Option<String> {
+        self.knobs().oneshot.model.clone()
+    }
+
+    /// The endpoint paired with `oneshot_model`; `Some("")` is the launch
+    /// endpoint and `None` follows the chosen candidate.
+    pub fn oneshot_endpoint(&self) -> Option<String> {
+        self.knobs().oneshot.endpoint.clone()
+    }
+
+    /// The oneshot model as the surface shows it: a candidate label when the
+    /// model and endpoint name one, else the chosen candidate's label.
+    pub fn oneshot_model_label(&self) -> String {
+        self.knobs().oneshot_model_label()
+    }
+
+    /// The house the launch endpoint belongs to.
+    pub fn launch_house(&self) -> String {
+        self.knobs().launch_house.clone()
+    }
+
+    /// The house an endpoint names, read off its host. An empty endpoint is
+    /// the launch endpoint, whose house the process stated at start.
+    pub fn house_for_endpoint(&self, endpoint: &str) -> String {
+        if endpoint.is_empty() {
+            self.launch_house()
+        } else {
+            Candidate::new(endpoint, "").provider()
+        }
+    }
+
+    /// The dialect for a house, with the same Silent correction the chosen
+    /// endpoint gets: silence is a fact a refusal taught, not a guess from a
+    /// host name.
+    pub fn dialect_for_house(&self, house: &str) -> crate::dialect::Dialect {
+        let k = self.knobs();
+        k.dialect
+            .unwrap_or_else(|| match crate::dialect::Dialect::for_house(house) {
+                crate::dialect::Dialect::Silent => crate::dialect::Dialect::OpenAi,
+                other => other,
+            })
+    }
+
     /// The round ceiling in force for a oneshot row, or `None` for `∞`.
     pub fn oneshot_rounds(&self) -> Option<usize> {
         self.knobs().oneshot.rounds
@@ -759,10 +892,7 @@ impl Settings {
     pub fn describe_oneshot(&self) -> String {
         let k = self.knobs();
         let o = &k.oneshot;
-        let model = o
-            .model
-            .clone()
-            .unwrap_or_else(|| k.candidates[k.chosen].model.clone());
+        let model = k.oneshot_model_label();
         let effort = o.effort.or(k.effort).map(Effort::as_str).unwrap_or("auto");
         let rounds = o
             .rounds
@@ -808,12 +938,29 @@ impl Settings {
             "model" => {
                 let label = if follows(value) {
                     o.model = None;
+                    o.endpoint = None;
                     k.candidates[k.chosen].label()
                 } else {
-                    o.model = Some(value.to_string());
-                    value.to_string()
+                    let candidate = resolve_oneshot_model(&k, value)?;
+                    o.model = Some(candidate.model.clone());
+                    o.endpoint = Some(candidate.endpoint.clone());
+                    candidate.label()
                 };
                 format!("oneshot model {label}")
+            }
+            "endpoint" => {
+                let said = if value == "-" {
+                    o.endpoint = Some(String::new());
+                    String::from("-")
+                } else if follows(value) {
+                    o.endpoint = None;
+                    String::from("follow")
+                } else {
+                    let endpoint = Self::read_endpoint(value)?;
+                    o.endpoint = Some(endpoint.clone());
+                    endpoint
+                };
+                format!("oneshot endpoint {said}")
             }
             "effort" => {
                 if follows(value) || value == "auto" {
@@ -882,7 +1029,7 @@ impl Settings {
             }
             other => {
                 return Err(format!(
-                    "no oneshot setting called {other}: model, effort, rounds, tokens, spend"
+                    "no oneshot setting called {other}: model, endpoint, effort, rounds, tokens, spend"
                 ));
             }
         };
@@ -929,7 +1076,32 @@ impl Settings {
         lines.push(format!("lanes {}", k.lanes));
         lines.push(format!("keys {}", k.keys.as_str()));
         if let Some(m) = &k.oneshot.model {
-            lines.push(format!("oneshot model {m}"));
+            let exact = k.oneshot.endpoint.as_ref().and_then(|endpoint| {
+                k.candidates
+                    .iter()
+                    .find(|c| &c.model == m && &c.endpoint == endpoint)
+            });
+            let unique = exact.is_some_and(|c| {
+                let label = c.label();
+                k.candidates
+                    .iter()
+                    .filter(|other| other.label() == label)
+                    .count()
+                    == 1
+            });
+            if unique {
+                lines.push(format!("oneshot model {}", k.oneshot_model_label()));
+            } else {
+                lines.push(format!("oneshot model {m}"));
+                if let Some(endpoint) = &k.oneshot.endpoint {
+                    let at = if endpoint.is_empty() {
+                        "-"
+                    } else {
+                        endpoint.as_str()
+                    };
+                    lines.push(format!("oneshot endpoint {at}"));
+                }
+            }
         }
         if let Some(e) = k.oneshot.effort {
             lines.push(format!("oneshot effort {}", e.as_str()));

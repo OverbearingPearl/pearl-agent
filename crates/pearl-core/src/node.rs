@@ -25,11 +25,15 @@ pub enum Position {
 /// The readings a oneshot row carries: it must settle inside its own row, so
 /// it may not open lines or dispatch the work elsewhere. `None` on `model` or
 /// `effort` follows the bar; `None` on `rounds`, `tokens` or `spend` is a
-/// ceiling that is not there.
+/// ceiling that is not there. `endpoint` is the endpoint the chosen `model`
+/// belongs to: `None` follows the status bar's candidate, `Some("")` is the
+/// launch endpoint, and `Some(url)` is a candidate's own address.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Oneshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

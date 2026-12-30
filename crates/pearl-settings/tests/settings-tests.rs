@@ -445,3 +445,107 @@ fn given_a_oneshot_setting_when_it_is_saved_and_loaded_then_it_comes_back() {
         "{text}"
     );
 }
+
+#[rstest]
+fn given_candidates_on_two_endpoints_when_oneshot_model_is_picked_then_its_endpoint_travels_with_it()
+ {
+    let s = Settings::new("deepseek-flash");
+    let dubai = "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1";
+    s.apply(&format!("add {dubai} deepseek-v4.1-flash-1214"))
+        .unwrap();
+    s.apply("choose 1").unwrap();
+
+    let said = s.apply("oneshot model deepseek-v4.1-flash-1214").unwrap();
+    assert!(
+        said.contains("dashscope/deepseek-v4.1-flash-1214"),
+        "the house was not named: {said}"
+    );
+    assert_eq!(
+        s.oneshot_model().as_deref(),
+        Some("deepseek-v4.1-flash-1214")
+    );
+    assert_eq!(s.oneshot_endpoint().as_deref(), Some(dubai));
+    assert_eq!(
+        s.house_for_endpoint(s.oneshot_endpoint().as_deref().unwrap()),
+        "dashscope"
+    );
+    assert!(
+        s.describe_oneshot()
+            .contains("dashscope/deepseek-v4.1-flash-1214"),
+        "{}",
+        s.describe_oneshot()
+    );
+
+    s.apply("oneshot model follow").unwrap();
+    assert_eq!(s.oneshot_model(), None);
+    assert_eq!(s.oneshot_endpoint(), None);
+}
+
+#[rstest]
+fn given_a_candidate_label_when_oneshot_model_is_typed_then_model_and_endpoint_are_taken_together()
+{
+    let s = Settings::new("deepseek-flash");
+    let dubai = "https://dashscope.aliyuncs.com/compatible-mode/v1";
+    s.apply(&format!("add {dubai} qwen-max")).unwrap();
+    s.apply("oneshot model dashscope/qwen-max").unwrap();
+    assert_eq!(s.oneshot_model().as_deref(), Some("qwen-max"));
+    assert_eq!(s.oneshot_endpoint().as_deref(), Some(dubai));
+}
+
+#[rstest]
+fn given_a_model_on_two_endpoints_when_oneshot_model_is_ambiguous_then_it_is_refused() {
+    let s = Settings::new("deepseek-flash");
+    s.apply("add https://api.deepseek.com shared-model")
+        .unwrap();
+    s.apply("add https://dashscope.aliyuncs.com/compatible-mode/v1 shared-model")
+        .unwrap();
+    let err = s.apply("oneshot model shared-model").unwrap_err();
+    assert!(err.contains("more than one endpoint"), "{err}");
+    assert_eq!(s.oneshot_model(), None);
+}
+
+#[rstest]
+fn given_a_oneshot_model_with_an_endpoint_when_settings_are_saved_then_it_round_trips() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("config");
+    let s = Settings::new("deepseek-flash");
+    let dubai = "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1";
+    s.apply(&format!("add {dubai} deepseek-v4.1-flash-1214"))
+        .unwrap();
+    s.apply("oneshot model deepseek-v4.1-flash-1214").unwrap();
+    s.save(&path).unwrap();
+    let back = Settings::new("deepseek-flash");
+    back.load(&path).unwrap();
+    assert_eq!(
+        back.oneshot_model().as_deref(),
+        Some("deepseek-v4.1-flash-1214")
+    );
+    assert_eq!(back.oneshot_endpoint().as_deref(), Some(dubai));
+}
+
+#[rstest]
+fn given_the_config_that_mixed_dashscope_model_with_deepseek_chosen_when_loaded_then_the_oneshot_carries_its_own_endpoint()
+ {
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("config");
+    let dubai = "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1";
+    std::fs::write(
+        &path,
+        format!(
+            "candidate - deepseek-flash\ncandidate {dubai} deepseek-v4.1-flash-1214\nchoose 1\noneshot model deepseek-v4.1-flash-1214\n"
+        ),
+    )
+    .unwrap();
+    let s = Settings::new("deepseek-flash");
+    s.load(&path).unwrap();
+    // The status bar still asks DeepSeek for its own model.
+    assert_eq!(s.chosen().model, "deepseek-flash");
+    assert_eq!(s.endpoint(), "");
+    // The oneshot row carries the model and the endpoint it belongs to.
+    assert_eq!(
+        s.oneshot_model().as_deref(),
+        Some("deepseek-v4.1-flash-1214")
+    );
+    assert_eq!(s.oneshot_endpoint().as_deref(), Some(dubai));
+    assert_eq!(s.house_for_endpoint(dubai), "dashscope");
+}
